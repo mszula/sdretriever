@@ -267,6 +267,19 @@ export type DabReport = {
   seconds: number;
 };
 
+/** DVB-T2 from its P1 symbols (`dvbt2::Report`). */
+export type Dvbt2Report = {
+  p1: { at_us: number; s1: number; s2: number; quality: number; freq_offset_hz: number }[];
+  /** "T2-SISO", "T2-MISO", "T2-Lite SISO", "T2-Lite MISO", "FEF". */
+  preamble: string | null;
+  fft: string | null;
+  guards: string | null;
+  mixed: boolean;
+  frame_ms: number | null;
+  bandwidth_mhz: number;
+  seconds: number;
+};
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -281,6 +294,7 @@ export type Identified = {
   am: AmReport | null;
   wifi: WifiReport | null;
   dab: DabReport | null;
+  dvbt2: Dvbt2Report | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

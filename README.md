@@ -34,7 +34,8 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
   detektor na nagraniu z `hackrf_sweep -r`.
 - Rozpoznawanie: cechy sygnału (`features.rs`) i klasa (`classify.rs`), potwierdzane dekoderami: RDS (`rds.rs`), LTE PCI (`lte.rs`), BLE (`ble.rs`), ADS-B (`adsb.rs`), TETRA (`tetra.rs`), DECT (`dect.rs`), AM (`am.rs`), a także beacony Wi-Fi 802.11b (`wifi.rs`, `cargo run --release --example wifi -- nagranie.cs8
   2437`, nagranie 20 MS/s) i FIC DAB z nazwami stacji (`dab.rs`, `cargo run --release --example dab --
-  nagranie.cs8`, nagranie 2,048 MS/s na środku bloku). `--example identify` puszcza całą ścieżkę
+  nagranie.cs8`, nagranie 2,048 MS/s na środku bloku), i symbol P1 DVB-T2 (`dvbt2.rs`, `--example dvbt2`,
+  nagranie 64/7 MS/s na środku kanału). `--example identify` puszcza całą ścieżkę
   rozpoznania z aplikacji.
 - Słuchanie: radio FM z RDS (`fm.rs`, `rds.rs`) i odbiornik do ręcznego słuchania NFM, AM, USB, LSB i CW z
   wyborem szerokości i blokadą szumu (`receiver.rs`).

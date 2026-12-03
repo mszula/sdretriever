@@ -144,7 +144,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // Band III and L-band
         "ofdm_dab" | "dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
-        "ofdm_dvbt" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
+        "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
         "ofdm_lte_nr" | "lte" => &[(410.0, 7125.0)],
         "adsb" => &[(1085.0, 1095.0)],
@@ -159,7 +159,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "fm_broadcast"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -258,6 +258,21 @@ pub fn confirm_dab(c: &mut Classification, r: Option<&crate::dab::Report>) {
     c.class = "dab";
     c.confidence = 0.99;
     c.evidence.push(ev_d("dab_fibs", r.fibs_ok as f32, r.fibs.to_string()));
+}
+
+/// DVB-T2's P1 symbol: the C-A-B structure is nothing else's, and its S1/S2 say the preamble type and FFT size.
+pub fn confirm_dvbt2(c: &mut Classification, r: &crate::dvbt2::Report) {
+    // what the looks said about the OFDM symbol is superseded (a 32K symbol is too long for a short capture's
+    // prefix correlation, which then latches onto something else)
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_"));
+    c.class = "dvbt2";
+    c.family = "tv";
+    c.confidence = 0.99;
+    let detail = [r.preamble.as_deref(), r.fft.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    c.evidence.push(ev_d("dvbt2_p1", r.p1.len() as f32, detail));
+    if let Some(ms) = r.frame_ms {
+        c.evidence.push(ev("dvbt2_frame_ms", ms));
+    }
 }
 
 /// Wi-Fi beacons with a good FCS: the access points have named themselves. DSSS bursts without one still say

@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { AdsbReport, Aircraft, BleReport, DabReport, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, DabReport, Dvbt2Report, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
-import { dabBlock, wifiChannel } from "../screens.ts";
+import { dabBlock, tvChannel, wifiChannel } from "../screens.ts";
 import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
@@ -21,7 +21,7 @@ import { AircraftMap, label } from "./AircraftMap.tsx";
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "ism_device"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -74,6 +74,7 @@ export function SignalDetail({ entry, onShow }: Props) {
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={shownFreq(entry)} />}
+      {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={shownFreq(entry)} />}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
@@ -259,6 +260,45 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
+  const ch = tvChannel(freq);
+  const quality = t2.p1.length ? t2.p1.reduce((s, p) => s + p.quality, 0) / t2.p1.length : 0;
+  return (
+    <div className="rds dvbt2">
+      <div className="ps">DVB-T2{ch ? `, kanał ${ch}` : ""}</div>
+      <div className="meta">
+        Z {count(t2.p1.length, "symbolu P1", "symboli P1", "symboli P1")} w {t2.seconds.toFixed(1).replace(".", ",")} s
+        nagrania, zgodność wzorców {Math.round(quality * 100)}%.
+      </div>
+      <ul className="devices">
+        {t2.preamble && (
+          <li>
+            <div className="what">{t2.preamble}</div>
+            <div className="meta">
+              {t2.preamble.includes("MISO") ? "dwa nadajniki nadają ten sam sygnał inaczej zakodowany (MISO)" : "jedna antena nadawcza na sygnał (SISO)"}
+              {t2.preamble.includes("Lite") ? "; profil T2-Lite dla odbiorników przenośnych" : ""}
+            </div>
+          </li>
+        )}
+        {t2.fft && (
+          <li>
+            <div className="what">FFT {t2.fft}</div>
+            <div className="meta">odstęp ochronny: {t2.guards}</div>
+          </li>
+        )}
+        <li>
+          <div className="what">Kanał {t2.bandwidth_mhz} MHz</div>
+          <div className="meta">
+            {t2.frame_ms ? `ramka T2 co ${t2.frame_ms.toFixed(1).replace(".", ",")} ms` : "jedna ramka w nagraniu"}
+            {t2.mixed ? "; w superramce są też inne rodzaje preambuły" : ""}
+          </div>
+        </li>
+      </ul>
+      <p className="note small">Nazw programów eter jeszcze nie odczytuje (są w strumieniu MPEG-TS za dekoderem LDPC).</p>
     </div>
   );
 }

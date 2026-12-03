@@ -7,6 +7,7 @@ pub mod ble;
 pub mod classify;
 pub mod dab;
 pub mod dect;
+pub mod dvbt2;
 pub mod detector;
 pub mod features;
 pub mod filter;

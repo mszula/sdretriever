@@ -1,7 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, so another language is a second table, not a change in the DSP.
 import { count, plural } from "./words.ts";
-import type { AdsbReport, BleReport, Classification, DabReport, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 
 export type Family =
@@ -46,6 +46,7 @@ const CLASS_LABELS: Record<string, string> = {
   wifi_dsss: "Wi-Fi 802.11b (DSSS)",
   ofdm_dab: "Radio cyfrowe DAB",
   dab: "Multipleks DAB+",
+  dvbt2: "Telewizja DVB-T2",
   ofdm_dvbt: "OFDM o parametrach DVB-T/T2",
   ofdm: "OFDM, nieznany standard",
   fsk_packets: "Paczki danych FSK",
@@ -60,7 +61,7 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport },
+  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -75,6 +76,9 @@ export function classLabel(
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
   if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
   if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
+  if (c.class === "dvbt2" && c.dvbt2) {
+    return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}${c.dvbt2.preamble ? `, ${c.dvbt2.preamble}` : ""}`;
+  }
   if (c.class === "dab" && c.dab) {
     const n = c.dab.services.filter((s) => s.label).length;
     return `DAB+: ${c.dab.ensemble ?? "multipleks"}${n ? `, ${count(n, "stacja", "stacje", "stacji")}` : ""}`;
@@ -122,6 +126,10 @@ export function evidenceText(e: Evidence): string | null {
       return `RDS odebrane (${num(e.value)} grup)`;
     case "lte_cells":
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
+    case "dvbt2_p1":
+      return `${count(e.value, "symbol P1", "symbole P1", "symboli P1")} DVB-T2 (1K z przesuniętymi kopiami C i B, czego nie ma nic innego)${e.detail ? `: ${e.detail}` : ""}`;
+    case "dvbt2_frame_ms":
+      return `ramka T2 co ${num(e.value, 1)} ms`;
     case "dab_frames":
       return `${count(e.value, "ramka", "ramki", "ramek")} DAB po symbolu zerowym co 96 ms (moc spada w nim o ${e.detail ?? "?"} dB)`;
     case "dab_fibs":

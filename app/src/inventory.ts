@@ -3,7 +3,7 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, BleReport, Classification, DabReport, DectReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
@@ -29,6 +29,8 @@ export type Identity = Classification & {
   ism?: { devices: IsmDevice[]; at: number };
   /** A DAB ensemble and its stations, over all captures (labels come round in the FIC once a second). */
   dab?: DabReport & { at: number };
+  /** DVB-T2 parameters from the latest P1 symbols. */
+  dvbt2?: Dvbt2Report;
   /** Wi-Fi networks whose beacons came through here, over all captures. */
   wifi?: { networks: SeenNetwork[]; at: number };
 };
@@ -301,6 +303,7 @@ export class Inventory {
     ism: IsmEvent[] | null = null,
     wifi: WifiReport | null = null,
     dab: DabReport | null = null,
+    dvbt2: Dvbt2Report | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -324,6 +327,7 @@ export class Inventory {
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
     if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
+    if (dvbt2) e.identity.dvbt2 = dvbt2;
     if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;

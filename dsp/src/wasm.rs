@@ -202,6 +202,15 @@ fn dab_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Opti
     Some(crate::dab::report(iq, fs, 0.0))
 }
 
+/// DVB-T2 in a capture at a TV channel's elementary rate, centred on the channel.
+fn dvbt2_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Option<crate::dvbt2::Report> {
+    let rate = (fs - crate::dvbt2::FS_8MHZ).abs() < 10.0 || (fs - crate::dvbt2::FS_7MHZ).abs() < 10.0;
+    if !rate || (target_hz - center_hz).abs() > 4e6 {
+        return None;
+    }
+    crate::dvbt2::report(iq, fs, 0.0)
+}
+
 /// One target's result from an IQ capture.
 #[derive(Serialize)]
 struct Identified {
@@ -218,6 +227,7 @@ struct Identified {
     am: Option<crate::am::Report>,
     wifi: Option<crate::wifi::Report>,
     dab: Option<crate::dab::Report>,
+    dvbt2: Option<crate::dvbt2::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -313,6 +323,10 @@ impl Identifier {
                 classify::confirm_dab(&mut classification, r.as_ref());
             }
             let dab = dab.flatten();
+            let dvbt2 = dvbt2_report(&iq, fs, center_hz, center_hz + off);
+            if let Some(r) = &dvbt2 {
+                classify::confirm_dvbt2(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -331,6 +345,7 @@ impl Identifier {
                     (f0, f0)
                 }
                 "adsb" => (Some(1090e6), Some(1090e6)),
+                "dvbt2" => (dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz), Some(center_hz)),
                 "dab" | "ofdm_dab" if dab.is_some() => {
                     (dab.as_ref().map(|r| center_hz + r.freq_offset_hz), Some(center_hz))
                 }
@@ -352,7 +367,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -573,6 +588,13 @@ pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
 pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let aps = if channel == 6 { crate::wifi::demo_aps(channel) } else { crate::wifi::demo_cafe(channel) };
     crate::wifi::synth_capture(&aps, crate::wifi::FS, offset_hz, t0, seconds, seed as u64)
+}
+
+/// A DVB-T2 multiplex as Polish ones broadcast (T2-SISO, 32K) as a cs8 capture at 64/7 MS/s, `offset_hz` from the
+/// centre, `t0` seconds in (the demo).
+#[wasm_bindgen]
+pub fn synth_dvbt2(offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::dvbt2::synth_capture(0, 0b1110, crate::dvbt2::FS_8MHZ, 210.0, offset_hz, 3_500.0, t0, seconds, seed as u64)
 }
 
 /// The demo's DAB ensembles (`which` 0 or 1) as a 2.048 MS/s cs8 capture, `offset_hz` from the centre, with a

@@ -146,6 +146,14 @@ export function tvChannel(hz: number): number | null {
   return null;
 }
 
+/** Centre of the TV channel holding `hz` (UHF 21–69, 8 MHz; VHF 5–12, 7 MHz), Hz. */
+export function tvChannelCentre(hz: number): number | null {
+  const mhz = hz / 1e6;
+  if (mhz >= 470 && mhz <= 862) return (306 + 8 * Math.round((mhz - 306) / 8)) * 1e6;
+  if (mhz >= 174 && mhz <= 230) return (177.5 + 7 * (Math.round((mhz - 177.5) / 7))) * 1e6;
+  return null;
+}
+
 /** DAB block (5A…13F) of an ensemble centre in Band III. */
 const DAB_BLOCKS: [string, number][] = [
   ["5A", 174.928], ["5B", 176.64], ["5C", 178.352], ["5D", 180.064], ["6A", 181.936], ["6B", 183.648], ["6C", 185.36],
