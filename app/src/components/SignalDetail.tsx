@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { AdsbReport, Aircraft, BleReport, DabReport, Dvbt2Report, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, VorReport, DabReport, Dvbt2Report, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
@@ -15,15 +15,18 @@ import { dabBlock, tvChannel, wifiChannel } from "../screens.ts";
 import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
+import { toMorse } from "../morse.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
+import { AprsCardBlock } from "./Aprs.tsx";
+import { isAprs } from "../aprs.ts";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -77,11 +80,13 @@ export function SignalDetail({ entry, onShow }: Props) {
       {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={shownFreq(entry)} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={shownFreq(entry)} />}
+      {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
         <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={shownFreq(entry)} />
       )}
+      {isAprs(shownFreq(entry)) && entry.radio === "hackrf" && <AprsCardBlock />}
       {(trackingHere || canTrack) && (
         <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
       )}
@@ -424,6 +429,42 @@ function estimateText(e: Estimate, from: { lat: number; lon: number }, fromYou: 
   const who = fromYou ? "Ciebie" : "ostatniego miejsca";
   if (o.m < at.radiusM) return `Nadajnik jest prawdopodobnie blisko ${who}, w promieniu ok. ${formatDistance(at.radiusM)}.`;
   return `Nadajnik jest prawdopodobnie ok. ${formatDistance(o.m)} na ${compass(o.deg)} od ${who}, ±${formatDistance(at.radiusM)}.`;
+}
+
+function VorBlock({ vor }: { vor: VorReport & { at: number } }) {
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  return (
+    <div className="rds vor">
+      <div className="ps">
+        {vor.kind === "ils" ? "ILS" : "VOR"} {vor.ident ?? ""}
+      </div>
+      {vor.ident && (
+        <div className="meta morse" aria-label={`znak ${vor.ident} w alfabecie Morse'a`}>
+          {toMorse(vor.ident)}
+        </div>
+      )}
+      <div className="meta">
+        {vor.kind === "vor" && vor.radial_deg !== null && (
+          <>
+            Jesteś na radialu <strong>{Math.round(vor.radial_deg)}°</strong>: to kierunek magnetyczny od radiolatarni do
+            Ciebie
+            {vor.radial_spread_deg === null ? "" : vor.radial_spread_deg < 1 ? ", stały przez całe nagranie" : `, wahał się o ±${Math.round(vor.radial_spread_deg)}°`}.
+          </>
+        )}
+        {vor.kind === "ils" &&
+          vor.ddm !== null &&
+          `Localizer wyznacza oś podejścia do pasa. Tony 90 i 150 Hz różnią się o ${(Math.abs(vor.ddm) * 100).toFixed(1).replace(".", ",")}% głębokości: ${Math.abs(vor.ddm) < 0.005 ? "jesteś na przedłużeniu osi" : vor.ddm > 0 ? "jesteś na lewo od osi (patrząc od podchodzącego samolotu)" : "jesteś na prawo od osi (patrząc od podchodzącego samolotu)"}.`}
+        {!vor.ident && " Znak w Morse'ie nie doszedł w całości, spróbuje następnym razem."}
+      </div>
+      <div className="facts">
+        nośna {Math.round(vor.cnr_db)} dB nad szumem,{" "}
+        {vor.kind === "vor"
+          ? `modulacja 30 Hz ${pct(vor.var_depth)}, podnośna 9960 Hz ${pct(vor.sub_depth)} z dewiacją ${Math.round(vor.ref_deviation_hz)} Hz`
+          : `90 Hz ${pct(vor.loc90)}, 150 Hz ${pct(vor.loc150)}`}
+        , {Math.round(vor.seconds)} s nagrania, {ago(vor.at)}
+      </div>
+    </div>
+  );
 }
 
 function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; starred: boolean; watched: boolean; hidden: boolean }) {

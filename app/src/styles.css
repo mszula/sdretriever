@@ -808,6 +808,46 @@ select.btn {
   border-radius: 4px;
 }
 
+.aircraft-map .aprs-mark {
+  overflow: visible;
+}
+
+.aircraft-map .aprs-mark span {
+  position: absolute;
+  left: 20px;
+  top: 1px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgb(247 249 251 / 0.85);
+  font-family: var(--condensed);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.detail .vor .morse {
+  font-size: 18px;
+  letter-spacing: 0.05em;
+  color: var(--ink);
+}
+
+.summary .aprs {
+  margin: 0 0 18px;
+}
+
+table.aprs-log caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 10px 0 4px;
+}
+
+table.aprs-log td:first-child {
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
 .aircraft-map .plane {
   display: flex;
   align-items: center;

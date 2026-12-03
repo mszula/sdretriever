@@ -235,6 +235,7 @@ struct Identified {
     wifi: Option<crate::wifi::Report>,
     dab: Option<crate::dab::Report>,
     dvbt2: Option<crate::dvbt2::Report>,
+    vor: Option<crate::vor::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -334,6 +335,15 @@ impl Identifier {
             if let Some(r) = &dvbt2 {
                 classify::confirm_dvbt2(&mut classification, r);
             }
+            // a long narrow capture in the navaid band: a VOR or a localizer
+            let vor = if (107.9e6..=118.1e6).contains(&(center_hz + off)) && iq.len() as f64 / fs >= 5.0 {
+                crate::vor::report(&iq, fs).filter(|r| r.kind.is_some())
+            } else {
+                None
+            };
+            if let Some(r) = &vor {
+                classify::confirm_vor(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -373,13 +383,17 @@ impl Identifier {
                     let f0 = dect.as_ref().map(|d| center_hz + d.offset_hz);
                     (f0, f0.and_then(|v| snap(v, 1897.344e6, 1.728e6, 150e3)))
                 }
+                "vor" | "ils_loc" => {
+                    let f0 = vor.as_ref().map(|r| center_hz + r.carrier_offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 50e3, 3e3)))
+                }
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -673,4 +687,125 @@ impl RdsDecoder {
         self.acc.add(&d.groups);
         serde_wasm_bindgen::to_value(&self.acc.station()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
+}
+
+/// APRS on 144.800 MHz: IQ around the channel (`offset_hz` from the tuned frequency) in; stations and the recent
+/// packets out.
+#[wasm_bindgen]
+pub struct AprsListener {
+    inner: crate::aprs::Listener,
+}
+
+#[wasm_bindgen]
+impl AprsListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::aprs::Listener::new(fs, offset_hz) }
+    }
+
+    /// New samples; returns how many packets they completed.
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn packets(&self) -> f64 {
+        self.inner.stations.packets as f64
+    }
+
+    /// Stations heard in the last `max_age_s`, most recent first.
+    pub fn stations(&self, max_age_s: f64) -> Result<JsValue, JsValue> {
+        self.inner
+            .stations
+            .recent(self.inner.seconds(), max_age_s)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The last packets, oldest first.
+    pub fn log(&self) -> Result<JsValue, JsValue> {
+        self.inner
+            .stations
+            .log
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's APRS channel around (lat, lon), `t0` seconds in, as cs8 at `fs` with the channel `offset_hz` from
+/// the centre.
+#[wasm_bindgen]
+pub fn synth_aprs(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    crate::aprs::synth_capture(lat, lon, t0, seconds, fs, offset_hz, seed as u64)
+}
+
+/// A long narrow capture: IQ streamed at `fs`, the band `offset_hz` from the tuned frequency moved to zero and
+/// decimated by `factor`, kept until `finish` hands it over as cs8 (scaled to use the bytes well).
+#[wasm_bindgen]
+pub struct NarrowCapture {
+    mixer: fm::Mixer,
+    stages: Vec<crate::filter::ComplexDecimator>,
+    out: Vec<Complex32>,
+    buf: Vec<Complex32>,
+    buf2: Vec<Complex32>,
+}
+
+#[wasm_bindgen]
+impl NarrowCapture {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64, factor: u32) -> Self {
+        use crate::filter::{ComplexDecimator, lowpass};
+        let mut stages = Vec::new();
+        let (mut d, mut rate) = (factor.max(1) as usize, fs);
+        while d > 1 {
+            let k = (2..=10).rev().find(|k| d % k == 0).unwrap_or(d);
+            let out = rate / k as f64;
+            stages.push(ComplexDecimator::new(lowpass(8 * k + 1, out * 0.42, rate), k));
+            rate = out;
+            d /= k;
+        }
+        Self { mixer: fm::Mixer::new(offset_hz, fs), stages, out: Vec::new(), buf: Vec::new(), buf2: Vec::new() }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.buf = cs8_to_complex(cs8);
+        self.mixer.process(&mut self.buf);
+        for st in self.stages.iter_mut() {
+            self.buf2.clear();
+            st.process(&self.buf, &mut self.buf2);
+            std::mem::swap(&mut self.buf, &mut self.buf2);
+        }
+        self.out.extend_from_slice(&self.buf);
+    }
+
+    /// Output samples so far.
+    pub fn samples(&self) -> u32 {
+        self.out.len() as u32
+    }
+
+    /// The capture as cs8, the largest components (bar a few in a thousand) at ±100.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let mut mags: Vec<f32> = self.out.iter().step_by(7).map(|v| v.re.abs().max(v.im.abs())).collect();
+        mags.sort_by(f32::total_cmp);
+        let top = mags.get(mags.len() * 998 / 1000).copied().unwrap_or(1.0).max(1e-6);
+        let k = 100.0 / top;
+        let out = std::mem::take(&mut self.out);
+        out.iter()
+            .flat_map(|v| [(v.re * k).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * k).round().clamp(-127.0, 127.0) as i8 as u8])
+            .collect()
+    }
+}
+
+/// A VOR on `radial_deg` (NaN: a localizer with `ddm` instead) named `ident`, as cs8 at `fs`, `offset_hz` from
+/// the centre, for the demo.
+#[wasm_bindgen]
+pub fn synth_vor(fs: f64, offset_hz: f64, seconds: f64, radial_deg: f64, ddm: f32, ident: &str, seed: u32) -> Vec<u8> {
+    let vor = (!radial_deg.is_nan()).then_some(radial_deg);
+    crate::vor::synth(fs, offset_hz, seconds, vor, ddm, ident, 0.4, 0.15, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
 }

@@ -3,6 +3,7 @@
 
 pub mod adsb;
 pub mod am;
+pub mod aprs;
 pub mod ble;
 pub mod classify;
 pub mod dab;
@@ -22,4 +23,5 @@ pub mod wifi_ofdm;
 pub mod rtl_sweep;
 pub mod sweep;
 pub mod tetra;
+pub mod vor;
 pub mod wasm;

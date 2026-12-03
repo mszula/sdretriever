@@ -9,6 +9,8 @@ import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
+import { AprsSection } from "./Aprs.tsx";
+import { toMorse } from "../morse.ts";
 import { AircraftTable } from "./SignalDetail.tsx";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
@@ -333,6 +335,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const snap = useStore();
   const adsb = entries.find((e) => e.identity?.class === "adsb");
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort((a, b) => shownFreq(a) - shownFreq(b));
+  const navaids = entries.filter((e) => e.identity?.vor).sort((a, b) => shownFreq(a) - shownFreq(b));
   const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
@@ -353,6 +356,25 @@ function AviationSummary({ entries, onSelect }: SProps) {
       </p>
       {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
       {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+      {navaids.length > 0 && (
+        <ul className="plain">
+          {navaids.map((e) => {
+            const v = e.identity!.vor!;
+            return (
+              <li key={e.key}>
+                <button className="link" onClick={pick(e, onSelect)}>
+                  {v.kind === "ils" ? "ILS" : "VOR"} {v.ident ?? "?"}
+                </button>{" "}
+                <span className="sub">
+                  {f(shownFreq(e))}
+                  {v.kind === "vor" && v.radial_deg !== null && `, jesteś na radialu ${Math.round(v.radial_deg)}°`}
+                  {v.ident && `, ${toMorse(v.ident)}`}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {voice.length > 0 && (
         <table className="stations">
           <caption>Kanały głosowe</caption>
@@ -393,38 +415,44 @@ function VoiceSummary({ entries, onSelect }: SProps) {
   const tetra = entries.filter((e) => e.identity?.tetra);
   const dect = entries.filter((e) => e.identity?.dect);
   const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect);
-  if (!tetra.length && !dect.length && !other.length) return <Empty text="Jeszcze nic rozpoznanego." />;
   return (
-    <ul className="plain summary">
-      {tetra.map((e) => (
-        <li key={e.key}>
-          <button className="link" onClick={pick(e, onSelect)}>
-            TETRA {e.identity!.tetra!.mcc}/{e.identity!.tetra!.mnc}
-          </button>{" "}
-          <span className="sub">
-            {country(e.identity!.tetra!.mcc)}, kod koloru {e.identity!.tetra!.colour}, {f(shownFreq(e))}
-          </span>
-        </li>
-      ))}
-      {dect.map((e) => (
-        <li key={e.key}>
-          <button className="link" onClick={pick(e, onSelect)}>
-            Baza DECT
-          </button>{" "}
-          <span className="sub">
-            {e.identity!.dect!.bases.map((b) => `${dectMaker(b.ari_class, b.emc)} ${b.rfpi}`).join(", ")}
-          </span>
-        </li>
-      ))}
-      {other.map((e) => (
-        <li key={e.key}>
-          <button className="link" onClick={pick(e, onSelect)}>
-            {e.emitter?.label || classLabel(e.identity!, e.rds)}
-          </button>{" "}
-          <span className="sub">{f(shownFreq(e))}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="summary">
+      <AprsSection />
+      {tetra.length + dect.length + other.length === 0 ? (
+        <Empty text="Poza APRS jeszcze nic rozpoznanego." />
+      ) : (
+        <ul className="plain">
+          {tetra.map((e) => (
+            <li key={e.key}>
+              <button className="link" onClick={pick(e, onSelect)}>
+                TETRA {e.identity!.tetra!.mcc}/{e.identity!.tetra!.mnc}
+              </button>{" "}
+              <span className="sub">
+                {country(e.identity!.tetra!.mcc)}, kod koloru {e.identity!.tetra!.colour}, {f(shownFreq(e))}
+              </span>
+            </li>
+          ))}
+          {dect.map((e) => (
+            <li key={e.key}>
+              <button className="link" onClick={pick(e, onSelect)}>
+                Baza DECT
+              </button>{" "}
+              <span className="sub">
+                {e.identity!.dect!.bases.map((b) => `${dectMaker(b.ari_class, b.emc)} ${b.rfpi}`).join(", ")}
+              </span>
+            </li>
+          ))}
+          {other.map((e) => (
+            <li key={e.key}>
+              <button className="link" onClick={pick(e, onSelect)}>
+                {e.emitter?.label || classLabel(e.identity!, e.rds)}
+              </button>{" "}
+              <span className="sub">{f(shownFreq(e))}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

@@ -143,6 +143,9 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "fm_broadcast" | "fm_broadcast_mono" => &[(64.0, 110.0)],
         // Band III and L-band
         "ofdm_dab" | "dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
+        // aeronautical radionavigation: VOR across 108–117.975, localizers on the odd tenths of 108–111.975
+        "vor" => &[(107.9, 118.1)],
+        "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
@@ -160,7 +163,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -203,6 +206,27 @@ pub fn confirm_tetra(c: &mut Classification, cell: &crate::tetra::Cell) {
     c.family = "voice";
     c.confidence = 0.99;
     c.evidence.push(ev_d("tetra_bsch", cell.good as f32, format!("{:.1}", cell.seconds)));
+}
+
+/// A VOR (a 30 Hz reference on a 9960 Hz subcarrier against 30 Hz AM) or an ILS localizer (90 and 150 Hz):
+/// an aeronautical radio beacon, with its Morse name when that came through.
+pub fn confirm_vor(c: &mut Classification, r: &crate::vor::Report) {
+    match r.kind {
+        Some("vor") => {
+            c.class = "vor";
+            c.evidence.push(ev("vor_radial", r.radial_deg.unwrap_or(0.0) as f32));
+        }
+        Some("ils") => {
+            c.class = "ils_loc";
+            c.evidence.push(ev("ils_ddm", r.ddm.unwrap_or(0.0)));
+        }
+        _ => return,
+    }
+    c.family = "aviation";
+    c.confidence = if r.ident.is_some() { 0.99 } else { 0.9 };
+    if let Some(id) = &r.ident {
+        c.evidence.push(ev_d("navaid_ident", r.idents.len() as f32, id.clone()));
+    }
 }
 
 /// A DECT base's synchronisation field and A-fields with a good R-CRC (a cordless phone's base station).

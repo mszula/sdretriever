@@ -1,12 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2 } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import type { Aircraft, FromRadio, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { Aircraft, AprsHeard, AprsStation, FromRadio, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -24,8 +24,11 @@ const SCENE: Emitter[] = [
     db: 34 - (i % 4) * 5,
     duty: 1,
   })),
+  { mhz: 109.3, widthKhz: 25, db: 22, duty: 1 }, // ILS localizer "IDM"
+  { mhz: 113.75, widthKhz: 25, db: 26, duty: 1 }, // VOR "DMO"
   { mhz: 127.6, widthKhz: 10, db: 22, duty: 0.35 },
   { mhz: 131.725, widthKhz: 10, db: 20, duty: 0.2 },
+  { mhz: 144.8, widthKhz: 12, db: 24, duty: 0.15 },
   { mhz: 223.936, widthKhz: 1536, db: 24, duty: 1 },
   { mhz: 229.072, widthKhz: 1536, db: 20, duty: 1 },
   { mhz: 425.5, widthKhz: 25, db: 26, duty: 1 },
@@ -118,6 +121,16 @@ const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
 
 /** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
 function capture(id: number, centerHz: number, fs: number, seconds: number) {
+  // the navaids, in the long narrow captures the app asks for in their band
+  const navaid = [
+    { hz: 113.75e6, radial: 245, ddm: 0, ident: "DMO" },
+    { hz: 109.3e6, radial: NaN, ddm: 0.05, ident: "IDM" },
+  ].find((n) => Math.abs(n.hz - centerHz) < fs / 2 - 15e3);
+  if (navaid && fs === 125_000) {
+    const cs8 = synth_vor(fs, navaid.hz - centerHz, seconds, navaid.radial, navaid.ddm, navaid.ident, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   const station = 868.3e6;
   if (Math.abs(station - centerHz) < fs / 2 - 200e3) {
     // half a second before the station's next packet, so the capture catches one
@@ -198,6 +211,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopListen(false, false);
   stopTrack(false);
   stopSense(false);
+  stopAprs(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 2_280_000;
@@ -228,6 +242,7 @@ function sense(freqHz: number) {
   stopListen(false);
   stopTrack(false);
   stopSense(false, false);
+  stopAprs(false);
   if (timer) clearInterval(timer);
   timer = null;
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
@@ -259,6 +274,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopListen(false);
   stopTrack(false, false);
   stopSense(false);
+  stopAprs(false);
   if (timer) clearInterval(timer);
   timer = null;
   sky = around ?? DEMO_SKY;
@@ -283,6 +299,43 @@ function stopTrack(resume = true, announce = true) {
   tracker?.free();
   tracker = null;
   if (announce) post({ type: "tracking", freqHz: null });
+  if (resume && lastScan) void scan(lastScan, true);
+}
+
+let aprsTimer: ReturnType<typeof setInterval> | null = null;
+let aprs: AprsListener | null = null;
+
+/** The demo's APRS stations: a packet every 5 s, 0.5 s of synthetic 2 MS/s at a time, at real-time pace. */
+function startAprs(freqHz: number, around: { lat: number; lon: number } | null) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false, false);
+  if (timer) clearInterval(timer);
+  timer = null;
+  const at = around ?? DEMO_SKY;
+  const a = new AprsListener(2e6, 300e3);
+  aprs = a;
+  let t = 3; // the first packet comes 2 s in
+  let last = performance.now();
+  post({ type: "aprsListening", freqHz });
+  aprsTimer = setInterval(() => {
+    a.push(synth_aprs(2e6, 300e3, t, 0.5, at.lat, at.lon, Math.round(t * 2)));
+    t += 0.5;
+    if (performance.now() - last >= 1000) {
+      last = performance.now();
+      post({ type: "aprs", stations: a.stations(86_400) as AprsStation[], log: a.log() as AprsHeard[], packets: a.packets(), seconds: a.seconds() });
+    }
+  }, 500);
+}
+
+function stopAprs(resume = true, announce = true) {
+  if (!aprsTimer) return;
+  clearInterval(aprsTimer);
+  aprsTimer = null;
+  aprs?.free();
+  aprs = null;
+  if (announce) post({ type: "aprsListening", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
 }
 
@@ -334,10 +387,13 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopTrack") stopTrack();
   else if (m.type === "sense") sense(m.freqHz);
   else if (m.type === "stopSense") stopSense();
+  else if (m.type === "aprs") startAprs(m.freqHz, m.around);
+  else if (m.type === "stopAprs") stopAprs();
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);
     stopSense(false);
+    stopAprs(false);
     lastScan = null;
     if (timer) clearInterval(timer);
     timer = null;

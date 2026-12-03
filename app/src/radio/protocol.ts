@@ -28,7 +28,7 @@ export type ToRadio =
   | { type: "stop" }
   | { type: "close" }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
-  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number }
+  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
    *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. */
   | { type: "listen"; freqHz: number; settings: ListenSettings; deemphasisUs: number }
@@ -38,7 +38,10 @@ export type ToRadio =
   | { type: "stopTrack" }
   /** Pause the sweep and listen for 433/868 MHz devices (rtl_433) at `freqHz`. */
   | { type: "sense"; freqHz: number }
-  | { type: "stopSense" };
+  | { type: "stopSense" }
+  /** Pause the sweep and decode APRS packets at `freqHz` (144.800 MHz). `around`: where the demo's stations are. */
+  | { type: "aprs"; freqHz: number; around: { lat: number; lon: number } | null }
+  | { type: "stopAprs" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw";
@@ -67,7 +70,75 @@ export type FromRadio =
   | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }
   | { type: "sensing"; freqHz: number | null }
   /** New device messages; `seconds` of stream looked at so far. */
-  | { type: "ismEvents"; events: IsmEvent[]; seconds: number };
+  | { type: "ismEvents"; events: IsmEvent[]; seconds: number }
+  | { type: "aprsListening"; freqHz: number | null }
+  /** Once a second while decoding APRS: stations heard this session and the last packets. */
+  | { type: "aprs"; stations: AprsStation[]; log: AprsHeard[]; packets: number; seconds: number };
+
+/** dsp/src/aprs.rs: Weather. Wind in km/h, temperature in °C, rain over the last hour in mm. */
+export type AprsWeather = {
+  temp_c: number | null;
+  humidity: number | null;
+  pressure_hpa: number | null;
+  wind_dir: number | null;
+  wind_kmh: number | null;
+  gust_kmh: number | null;
+  rain_1h_mm: number | null;
+};
+
+/** dsp/src/aprs.rs: Packet. */
+export type AprsPacket = {
+  source: string;
+  dest: string;
+  /** "SR9DIG*" for a digipeater the packet has been through. */
+  path: string[];
+  kind: "position" | "object" | "item" | "status" | "message" | "weather" | "telemetry" | "other";
+  name: string | null;
+  killed: boolean;
+  lat: number | null;
+  lon: number | null;
+  ambiguity_m: number | null;
+  symbol: string | null;
+  course: number | null;
+  speed_kmh: number | null;
+  altitude_m: number | null;
+  comment: string;
+  message: { to: string; text: string } | null;
+  weather: AprsWeather | null;
+  mic_e: boolean;
+  /** The radio, when Mic-E names it. */
+  device: string | null;
+  raw: string;
+};
+
+/** dsp/src/aprs.rs: Station (an object or item is a station too, with `by` who reports it). Seconds of stream. */
+export type AprsStation = {
+  call: string;
+  by: string | null;
+  kind: AprsPacket["kind"];
+  lat: number | null;
+  lon: number | null;
+  ambiguity_m: number | null;
+  symbol: string | null;
+  symbol_label: string | null;
+  course: number | null;
+  speed_kmh: number | null;
+  altitude_m: number | null;
+  comment: string;
+  status: string | null;
+  weather: AprsWeather | null;
+  path: string[];
+  /** Some copy came straight from it, not through a digipeater. */
+  direct: boolean;
+  packets: number;
+  first_s: number;
+  last_s: number;
+  trail: [number, number][];
+  killed: boolean;
+  device: string | null;
+};
+
+export type AprsHeard = { t: number; packet: AprsPacket };
 
 export type SignalKind = "continuous" | "intermittent" | "bursts";
 
@@ -297,6 +368,7 @@ export type Identified = {
   wifi: WifiReport | null;
   dab: DabReport | null;
   dvbt2: Dvbt2Report | null;
+  vor: VorReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
@@ -305,6 +377,28 @@ export type Identified = {
   features?: { width_hz: number; envelope: { duty: number } };
   /** rtl_433's messages, added by the analysis worker. */
   ism?: IsmEvent[] | null;
+};
+
+/** dsp/src/vor.rs: Report. A VOR beacon or an ILS localizer from a narrow capture of ~20 s. */
+export type VorReport = {
+  kind: "vor" | "ils" | null;
+  carrier_offset_hz: number;
+  cnr_db: number;
+  /** The Morse name read most often, and every reading. */
+  ident: string | null;
+  idents: string[];
+  /** Magnetic bearing from the beacon to the receiver, degrees, and how much it wandered in 3 s pieces. */
+  radial_deg: number | null;
+  radial_spread_deg: number | null;
+  var_depth: number;
+  sub_depth: number;
+  ref_deviation_hz: number;
+  loc90: number;
+  loc150: number;
+  /** Localizer: 90 Hz minus 150 Hz depth (positive: left of the course for an approaching aircraft). */
+  ddm: number | null;
+  ident_depth: number;
+  seconds: number;
 };
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };

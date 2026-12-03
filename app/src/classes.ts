@@ -40,6 +40,8 @@ const CLASS_LABELS: Record<string, string> = {
   tetra: "TETRA: sieć radiowa służb i firm",
   dect: "DECT: baza telefonu bezprzewodowego",
   ism_device: "Urządzenie 433/868 MHz",
+  vor: "VOR: radiolatarnia lotnicza",
+  ils_loc: "ILS: kierunek podejścia do lądowania (localizer)",
   ofdm_wifi: "Wi-Fi",
   wifi_beacons: "Wi-Fi: punkt dostępowy (beacony)",
   wifi: "Wi-Fi: sieć",
@@ -158,6 +160,12 @@ export function evidenceText(e: Evidence): string | null {
       return `rtl_433 rozpoznał ${count(e.value, "wiadomość", "wiadomości", "wiadomości")}${e.detail ? `: ${e.detail}` : ""} (protokół i suma kontrolna urządzenia)`;
     case "dect_sync":
       return `${count(e.value, "pole", "pola", "pól")} synchronizacji bazy DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} z poprawną sumą kontrolną` : ""}`;
+    case "vor_radial":
+      return `faza 30 Hz z AM i z podnośnej 9960 Hz: jesteś na radialu ${num(e.value)}° (kierunek magnetyczny od radiolatarni)`;
+    case "ils_ddm":
+      return `tony 90 i 150 Hz, różnica głębokości ${num(e.value * 100, 1)}% (${Math.abs(e.value) < 0.005 ? "na osi pasa" : e.value > 0 ? "na lewo od osi podejścia" : "na prawo od osi podejścia"})`;
+    case "navaid_ident":
+      return `znak ${e.detail} w Morse'ie (1020 Hz), ${count(e.value, "odczyt", "odczyty", "odczytów")}`;
     case "tetra_bsch":
       return `${count(e.value, "blok", "bloki", "bloków")} synchronizacji TETRA z poprawną sumą kontrolną${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
     case "adsb_frames":

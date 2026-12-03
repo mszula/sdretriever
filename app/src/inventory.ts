@@ -3,14 +3,14 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, BleReport, Classification, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AdsbReport, AprsStation, BleReport, Classification, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 13;
+export const RECOGNITION_VERSION = 14;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -31,6 +31,8 @@ export type Identity = Classification & {
   dab?: DabReport & { at: number };
   /** DVB-T2 parameters from the latest P1 symbols. */
   dvbt2?: Dvbt2Report;
+  /** A VOR's name and radial, or a localizer's, from the latest long capture. */
+  vor?: VorReport & { at: number };
   /** Wi-Fi networks whose beacons came through here, over all captures. */
   wifi?: { networks: SeenNetwork[]; at: number };
 };
@@ -76,7 +78,7 @@ export type Flag = "star" | "watch" | "hide";
 export type JournalEvent = {
   id?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -125,16 +127,22 @@ type Schema = {
   sessions: { key: number; value: Session };
   fingerprints: { key: string; value: Fingerprint };
   events: { key: number; value: JournalEvent; indexes: { at: number } };
+  aprs: { key: string; value: AprsSaved };
 };
+
+/** An APRS station over all listening sessions: the newest of each field, times in ms since the epoch. */
+export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: number; last: number };
 
 export class Inventory {
   private db!: IDBPDatabase<Schema>;
   /** All known emitters, kept in memory (a few thousand at most). */
   emitters = new Map<number, Emitter>();
+  /** APRS stations ever heard, by callsign (or object name). */
+  aprs = new Map<string, AprsSaved>();
   private lastSave = new Map<RadioKind, number>();
 
   async open() {
-    this.db = await openDB<Schema>("eter", 3, {
+    this.db = await openDB<Schema>("eter", 4, {
       upgrade(db, from) {
         if (from < 1) {
           const e = db.createObjectStore("emitters", { keyPath: "id", autoIncrement: true });
@@ -143,9 +151,11 @@ export class Inventory {
         }
         if (from < 2) db.createObjectStore("fingerprints", { keyPath: "key" });
         if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
+        if (from < 4) db.createObjectStore("aprs", { keyPath: "call" });
       },
     });
     for (const e of await this.db.getAll("emitters")) this.emitters.set(e.id!, e);
+    for (const a of await this.db.getAll("aprs")) this.aprs.set(a.call, a);
   }
 
   /** The newest `n` journal events, newest first. */
@@ -304,6 +314,7 @@ export class Inventory {
     wifi: WifiReport | null = null,
     dab: DabReport | null = null,
     dvbt2: Dvbt2Report | null = null,
+    vor: VorReport | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -328,6 +339,8 @@ export class Inventory {
     if (dect?.bases.length) e.identity.dect = dect;
     if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
     if (dvbt2) e.identity.dvbt2 = dvbt2;
+    // a reading without the name keeps the name an earlier one heard
+    if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
     if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
@@ -368,16 +381,28 @@ export class Inventory {
   async forgetAll() {
     await this.db.clear("emitters");
     await this.db.clear("events");
+    await this.db.clear("aprs");
     this.emitters.clear();
+    this.aprs.clear();
+  }
+
+  async saveAprs(stations: AprsSaved[]) {
+    const tx = this.db.transaction("aprs", "readwrite");
+    for (const a of stations) {
+      this.aprs.set(a.call, a);
+      void tx.store.put(a);
+    }
+    await tx.done;
   }
 
   async exportJson(): Promise<string> {
-    const [emitters, sessions, events] = await Promise.all([
+    const [emitters, sessions, events, aprs] = await Promise.all([
       this.db.getAll("emitters"),
       this.db.getAll("sessions"),
       this.db.getAll("events"),
+      this.db.getAll("aprs"),
     ]);
-    return JSON.stringify({ format: "eter-inventory/2", exported: new Date().toISOString(), emitters, sessions, events });
+    return JSON.stringify({ format: "eter-inventory/3", exported: new Date().toISOString(), emitters, sessions, events, aprs });
   }
 }
 

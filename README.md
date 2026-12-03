@@ -40,6 +40,13 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - Słuchanie: radio FM z RDS (`fm.rs`, `rds.rs`) i odbiornik do ręcznego słuchania NFM, AM, USB, LSB i CW z
   wyborem szerokości i blokadą szumu (`receiver.rs`).
 - Nagrania IQ z karty sygnału jako archiwa SigMF (`app/src/sigmf.ts`): próbki ci8 i opis z tym, co rozpoznano.
+- APRS na 144,800 MHz (`aprs.rs`): AFSK 1200 z kanału NFM, AX.25, pozycje (zwykłe, skompresowane, Mic-E),
+  obiekty, statusy, wiadomości i pogoda; `cargo run --release --example aprs -- nagranie.cs8 144.5 2e6`.
+  W aplikacji nasłuch na ekranie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
+- VOR i ILS na 108–118 MHz (`vor.rs`): z 20 s wąskiego zapisu znak radiolatarni w Morse'ie (1020 Hz) i radial,
+  czyli kierunek magnetyczny od VOR do Ciebie (faza 30 Hz z AM względem 30 Hz z FM podnośnej 9960 Hz); dla
+  localizera ILS różnica głębokości 90 i 150 Hz. Zapis wąski robi worker radia: 2 MS/s decymowane w locie do
+  125 kS/s (`NarrowCapture`).
 - Pozycja z odbiornika GPS na USB (NMEA przez Web Serial, `app/src/gps.ts`, `nmea.ts`) zamiast lokalizacji
   z przeglądarki, a na karcie sygnału ślady: mapa miejsc, w których go słychać, z siłą odbioru i zgrubnym
   położeniem nadajnika (`locate.ts`). Testy części w TypeScripcie: `npm test` w `app/` (Node 22).

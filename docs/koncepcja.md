@@ -140,10 +140,11 @@ do przeniesienia, "łatwe" - gotowy wzorzec do przeniesienia lub kompilacji, "ś
 | AM, fale krótkie | 0,5-30 | stacje, dźwięk, FT8/WSPR | własne, ft8_lib (C) | R (V4) | trudne sprzętowo |
 | Lotnictwo głos | 118-137 | aktywne kanały, ATIS, dźwięk | własne | H R | jest |
 | ADS-B | 1090 | znak, wysokość, pozycja → mapa | własne | R H | jest |
+| VOR, ILS | 108-118 | znak radiolatarni (Morse), radial, czyli kierunek od VOR do Ciebie; localizer: strona osi podejścia | własny (`vor.rs`) | H | jest |
 | ACARS, VDL2 | 131,725, 136,975 | wiadomości z samolotów | acarsdec, dumpvdl2 (C) | R | łatwe |
 | AIS | 161,975, 162,025 | statki → mapa (jeśli w zasięgu jest woda) | AIS-catcher (C++) | R | łatwe |
 | Radiosondy | 400-406 | sondy IMGW (Legionowo, Łeba, Wrocław): pozycja, wysokość, temperatura, miejsce lądowania | dekodery rs1729 (C) z radiosonde_auto_rx | R | łatwe |
-| APRS | 144,800 | stacje krótkofalowców, pozycje | direwolf, multimon-ng (C) | R | łatwe |
+| APRS | 144,800 | stacje krótkofalowców, pozycje, pogoda | własny (`aprs.rs`), wzorem direwolf | H | jest |
 | Krótkofalowcy, PMR446, CB | 27, 144-146, 430-440, 446 | aktywne kanały, przemienniki, CTCSS, dźwięk | własny demod FM/AM | R H | łatwe |
 | Pagery POCSAG/FLEX | różne | wykrycie i parametry | multimon-ng (C) | R | łatwe |
 | ISM 433/868 | 433,92, 868 | czujniki pogody, piloty, TPMS, alarmy (ponad 200 protokołów) | rtl_433 (C99, oficjalnego WASM brak) | R H | średnie |

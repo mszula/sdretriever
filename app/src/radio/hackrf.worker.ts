@@ -1,12 +1,12 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
-import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, HackrfSweep, NarrowCapture, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type Aircraft, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, type Aircraft, type AprsHeard, type AprsStation, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -184,7 +184,7 @@ function splitGain(total: number): { lna: number; vga: number } {
 
 async function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener || tracker || senseToken) throw new Error("HackRF is busy listening");
+  if (listener || tracker || senseToken || aprs) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
   try {
     const key = Math.round(centerHz / 10e6);
@@ -209,6 +209,61 @@ async function capture(id: number, centerHz: number, fs: number, seconds: number
   }
 }
 
+const NARROW_FS = 2_000_000;
+const NARROW_OFFSET = 300e3; // the target off HackRF's DC spike
+
+/** A long capture of a narrow band: streamed at 2 MS/s beside the target, moved to zero and decimated in WASM as
+ *  it comes, so 20 s take a few MB instead of 80. */
+async function narrowCapture(id: number, centerHz: number, outRate: number, seconds: number) {
+  if (!radio) throw new Error("HackRF is not open");
+  if (listener || tracker || senseToken || aprs) throw new Error("HackRF is busy listening");
+  const r = radio;
+  const resume = await pauseSweep();
+  const nc = new NarrowCapture(NARROW_FS, NARROW_OFFSET, Math.round(NARROW_FS / outRate));
+  try {
+    const tuned = centerHz - NARROW_OFFSET;
+    // the full capture level: weak carriers (a VOR 50 km away) must stand above HackRF's own spurs, and steady
+    // signals need no headroom for pulses
+    const vga = await autoGain(tuned, NARROW_FS);
+    const want = Math.round(outRate * seconds);
+    let skip = Math.round(NARROW_FS * 0.01) * 2; // the first 10 ms after tuning are unsettled
+    let received = 0;
+    let done!: () => void;
+    const full = new Promise<void>((res) => (done = res));
+    await r.startReceive(tuned, NARROW_FS, { lna: LNA, vga, amp: false }, (d) => {
+      if (nc.samples() >= want) return;
+      let b = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+      received += b.length;
+      if (skip > 0) {
+        const k = Math.min(skip, b.length);
+        b = b.subarray(k);
+        skip -= k;
+      }
+      nc.push(b);
+      if (nc.samples() >= want) done();
+    });
+    let seen = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stalled = new Promise<never>((_, reject) => {
+      timer = setInterval(() => {
+        if (received === seen) reject(new Error("HackRF: no data for 3 s"));
+        seen = received;
+      }, 3000);
+    });
+    try {
+      await Promise.race([full, r.done(), stalled]);
+    } finally {
+      clearInterval(timer);
+      await r.stop();
+    }
+    const cs8 = nc.finish();
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: outRate, centerHz, vga, rms: 0 }, [cs8.buffer as ArrayBuffer]);
+  } finally {
+    nc.free();
+    if (resume && lastScan) await scan(lastScan, true);
+  }
+}
+
 const LISTEN_FS = 2_280_000; // 5 × 456 kHz: integer decimation all the way down to audio
 const LISTEN_OFFSET = 300e3; // keep the station away from HackRF's DC spike
 
@@ -224,6 +279,7 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   await stopListen(false, false);
   await stopTrack(false);
   await stopSense(false);
+  await stopAprs(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - LISTEN_OFFSET;
@@ -255,6 +311,7 @@ async function track(freqHz: number) {
   await stopListen(false);
   await stopTrack(false, false);
   await stopSense(false);
+  await stopAprs(false);
   await pauseSweep();
   const r = radio;
   const vga = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
@@ -293,6 +350,7 @@ async function sense(freqHz: number) {
   await stopListen(false);
   await stopTrack(false);
   await stopSense(false, false);
+  await stopAprs(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - SENSE_OFFSET;
@@ -317,6 +375,45 @@ async function stopSense(resume = true, announce = true) {
   if (resume && lastScan) await scan(lastScan, true);
 }
 
+const APRS_FS = 2_000_000;
+const APRS_OFFSET = 300e3; // keep the channel away from HackRF's DC spike
+let aprs: AprsListener | null = null;
+
+async function startAprs(freqHz: number) {
+  if (!radio) throw new Error("HackRF is not open");
+  await stopListen(false);
+  await stopTrack(false);
+  await stopSense(false);
+  await stopAprs(false, false);
+  await pauseSweep();
+  const r = radio;
+  const center = freqHz - APRS_OFFSET;
+  const vga = await autoGain(center, APRS_FS, TRACK_RMS);
+  const a = new AprsListener(APRS_FS, APRS_OFFSET);
+  aprs = a;
+  let last = performance.now();
+  post({ type: "aprsListening", freqHz });
+  await r.startReceive(center, APRS_FS, { lna: LNA, vga, amp: false }, (d) => {
+    if (aprs !== a) return;
+    a.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+    const now = performance.now();
+    if (now - last >= 1000) {
+      last = now;
+      post({ type: "aprs", stations: a.stations(86_400) as AprsStation[], log: a.log() as AprsHeard[], packets: a.packets(), seconds: a.seconds() });
+    }
+  });
+}
+
+async function stopAprs(resume = true, announce = true) {
+  if (!aprs) return;
+  const a = aprs;
+  aprs = null;
+  await radio?.stop();
+  a.free();
+  if (announce) post({ type: "aprsListening", freqHz: null });
+  if (resume && lastScan) await scan(lastScan, true);
+}
+
 // messages are handled one at a time, so a capture never overlaps a restart of the sweep
 let queue: Promise<void> = Promise.resolve();
 
@@ -336,6 +433,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         await stopListen(false);
         await stopTrack(false);
         await stopSense(false);
+        await stopAprs(false);
         await pauseSweep();
         post({ type: "stopped" });
       } else if (m.type === "close") {
@@ -344,7 +442,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         post({ type: "closed" });
       } else if (m.type === "capture") {
         try {
-          await capture(m.id, m.centerHz, m.sampleRate, m.seconds);
+          if (m.narrow) await narrowCapture(m.id, m.centerHz, m.sampleRate, m.seconds);
+          else await capture(m.id, m.centerHz, m.sampleRate, m.seconds);
         } catch (err) {
           post({ type: "captureFailed", id: m.id, message: err instanceof Error ? err.message : String(err) });
         }
@@ -354,6 +453,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       else if (m.type === "stopTrack") await stopTrack();
       else if (m.type === "sense") await sense(m.freqHz);
       else if (m.type === "stopSense") await stopSense();
+      else if (m.type === "aprs") await startAprs(m.freqHz);
+      else if (m.type === "stopAprs") await stopAprs();
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });
     }

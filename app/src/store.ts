@@ -11,10 +11,13 @@ import { classLabel, evidenceText } from "./classes.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
-import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
+import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
+import { APRS_HZ, stationWhat } from "./aprs.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
   Aircraft,
+  AprsHeard,
+  AprsStation,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -59,6 +62,9 @@ const DAB = { sampleRate: 2_048_000, seconds: 1.0 };
 /** DVB-T2: the channel's elementary rate (64/7 MS/s for 8 MHz, 8 MS/s for 7 MHz) and long enough for two P1
  *  symbols (a T2-frame lasts up to 250 ms). */
 const TV = { rate8: 64e6 / 7, rate7: 8e6, seconds: 0.5 };
+/** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
+ *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
+const VOR = { sampleRate: 125_000, seconds: 20 };
 const PLAN_EVERY_MS = 20_000;
 const JOBS_PER_ROUND = 4;
 const JOB_GAP_MS = 2_000;
@@ -148,6 +154,17 @@ export type Tracking = {
   live: boolean;
 };
 
+export type AprsSession = {
+  freqHz: number;
+  stations: AprsStation[];
+  log: AprsHeard[];
+  packets: number;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch: a station's seconds plus this is when it was heard. */
+  startedAt: number;
+};
+
 export type Sensing = {
   freqHz: number;
   emitterId?: number;
@@ -173,7 +190,7 @@ function emptyRadio(kind: RadioKind): RadioState {
   };
 }
 
-type CaptureJob = { id: number; centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[] };
+type CaptureJob = { id: number; centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean };
 
 type Snapshot = {
   version: number;
@@ -203,6 +220,7 @@ type Snapshot = {
   volume: number;
   tracking: Tracking | null;
   sensing: Sensing | null;
+  aprs: AprsSession | null;
   /** Bumped when the journal gets a line. */
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
@@ -267,6 +285,7 @@ class Store {
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
     sensing: null,
+    aprs: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
     focus: null,
@@ -374,6 +393,7 @@ class Store {
       if (this.snap.listening) void this.endListening();
       if (this.snap.tracking) this.set({ tracking: null });
       if (this.snap.sensing) this.set({ sensing: null });
+      if (this.snap.aprs) this.set({ aprs: null });
     }
     if (!Object.keys(this.workers).length && this.snap.scanning) this.stop();
   }
@@ -496,6 +516,30 @@ class Store {
           this.set({ sensing: { ...this.snap.sensing, live: true } });
         }
         break;
+      case "aprsListening":
+        if (m.freqHz === null) {
+          if (this.snap.aprs) void this.keepAprs(this.snap.aprs);
+          this.set({ aprs: null });
+        } else if (this.snap.aprs) {
+          this.set({ aprs: { ...this.snap.aprs, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "aprs": {
+        const a = this.snap.aprs;
+        if (!a) break;
+        const next = { ...a, stations: m.stations, log: m.log, packets: m.packets, seconds: m.seconds };
+        this.set({ aprs: next });
+        for (const st of m.stations) {
+          if (this.aprsBase.has(st.call) || this.aprsLogged.has(st.call)) continue;
+          this.aprsLogged.add(st.call);
+          void this.log({ at: Date.now(), kind: "station", name: st.call, detail: stationWhat(st), freq: a.freqHz, family: "voice" });
+        }
+        if (Date.now() - this.aprsSavedAt > 15_000) {
+          this.aprsSavedAt = Date.now();
+          void this.keepAprs(next);
+        }
+        break;
+      }
       case "ismEvents": {
         const sn = this.snap.sensing;
         if (!sn) break;
@@ -556,6 +600,7 @@ class Store {
       !this.snap.listening &&
       !this.snap.tracking &&
       !this.snap.sensing &&
+      !this.snap.aprs &&
       h.status === "scanning" &&
       !h.recording &&
       !!this.workers.hackrf
@@ -603,7 +648,9 @@ class Store {
     // DAB ensembles (or pieces of them) in Band III get a capture of their own: whole frames at DAB's rate
     const dab = candidates.filter((c) => isDab(c.s)).map((c) => targetOf(c.s, c.e));
     const tv = candidates.filter((c) => !isDab(c.s) && isTv(c.s, c.e)).map((c) => targetOf(c.s, c.e));
-    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e));
+    // steady carriers in the navaid band: a long narrow capture each (a VOR's name comes every ~10 s)
+    const vor = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && isNavaid(c.s)).map((c) => targetOf(c.s, c.e));
+    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s));
     const narrowAll = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
     const wide = mergeWide(
@@ -613,6 +660,7 @@ class Store {
     const jobs = [
       ...cluster(narrow, NARROW.span).map((ts) => this.job(ts, NARROW.sampleRate, NARROW.seconds, true)),
       ...this.dabJobs(dab),
+      ...vor.map((t) => this.vorJob(t)),
       ...this.tvJobs(tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...cluster(wide.filter((t) => !isWifi(t)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
@@ -636,6 +684,11 @@ class Store {
       seconds: TV.seconds,
       targets: ts,
     }));
+  }
+
+  /** A navaid: one long narrow capture centred on it. */
+  private vorJob(t: CaptureTarget): CaptureJob {
+    return { id: this.nextJobId++, centerHz: t.freqHz, sampleRate: VOR.sampleRate, seconds: VOR.seconds, targets: [t], narrow: true };
   }
 
   /** One capture per DAB block, centred on it. */
@@ -671,7 +724,7 @@ class Store {
     if (!job) return;
     this.jobInFlight = job;
     this.sent.set(job.id, job);
-    this.toRadio("hackrf", { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds });
+    this.toRadio("hackrf", { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow });
   }
 
   private scheduleNextJob() {
@@ -697,7 +750,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2);
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2, r.vor);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -713,6 +766,12 @@ class Store {
   recognizeNow(s: DetectedSignal) {
     if (!this.canCapture()) return;
     const narrow = s.freq_hi - s.freq_lo <= NARROW_MAX_HZ;
+    if (isNavaid(s)) {
+      this.jobs.unshift(this.vorJob(targetOf(s, this.inventory.match(s))));
+      this.setRecognition({ queued: this.jobs.length });
+      this.runNextJob();
+      return;
+    }
     if (isDab(s) || isTv(s, this.inventory.match(s))) {
       const t = targetOf(s, this.inventory.match(s));
       const job = isDab(s) ? this.dabJobs([t])[0] : this.tvJobs([t])[0];
@@ -837,6 +896,7 @@ class Store {
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.aprs) this.endAprs();
     if (this.snap.tracking) void this.keepSky(this.snap.tracking);
     this.set({ tracking: { freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
     const p = this.geo.position;
@@ -873,6 +933,7 @@ class Store {
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
+    if (this.snap.aprs) this.endAprs();
     // switching to another frequency: what was heard so far stays on its card
     if (this.snap.sensing) void this.keepDevices(this.snap.sensing);
     this.set({ sensing: { freqHz, emitterId, devices: [], messages: 0, seconds: 0, live: false } });
@@ -888,6 +949,70 @@ class Store {
   private async keepDevices(sn: Sensing) {
     if (sn.emitterId === undefined || !sn.devices.length) return;
     await this.inventory.setIsm(sn.emitterId, sn.devices);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  // ---------- APRS ----------
+
+  /** Stations as saved before this session, to merge into and to tell new ones apart. */
+  private aprsBase = new Map<string, AprsSaved>();
+  private aprsLogged = new Set<string>();
+  private aprsSavedAt = 0;
+
+  /** Decodes APRS packets on 144.800 MHz; the sweep pauses meanwhile. */
+  listenAprs(freqHz = APRS_HZ) {
+    if (!this.workers.hackrf) return;
+    this.dropJobs();
+    if (this.snap.listening) void this.endListening();
+    if (this.snap.tracking) this.endTracking();
+    if (this.snap.sensing) this.endSensing();
+    if (this.snap.aprs) void this.keepAprs(this.snap.aprs);
+    this.aprsBase = new Map(this.inventory.aprs);
+    this.aprsSavedAt = Date.now();
+    this.set({ aprs: { freqHz, stations: [], log: [], packets: 0, seconds: 0, live: false, startedAt: Date.now() } });
+    const p = this.geo.position;
+    this.toRadio("hackrf", { type: "aprs", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
+  }
+
+  endAprs() {
+    this.toRadio("hackrf", { type: "stopAprs" });
+    if (this.snap.aprs) void this.keepAprs(this.snap.aprs);
+    this.set({ aprs: null });
+  }
+
+  /** This session's stations on top of what earlier sessions heard of them (a field missing now keeps its old value). */
+  mergedAprs(a: AprsSession): AprsSaved[] {
+    return a.stations.map((st) => {
+      const b = this.aprsBase.get(st.call);
+      const { first_s, last_s, ...rest } = st;
+      const moved = st.lat !== null;
+      return {
+        ...rest,
+        lat: moved ? st.lat : (b?.lat ?? null),
+        lon: moved ? st.lon : (b?.lon ?? null),
+        ambiguity_m: moved ? st.ambiguity_m : (b?.ambiguity_m ?? null),
+        course: moved ? st.course : (b?.course ?? null),
+        speed_kmh: moved ? st.speed_kmh : (b?.speed_kmh ?? null),
+        symbol: st.symbol ?? b?.symbol ?? null,
+        symbol_label: st.symbol_label ?? b?.symbol_label ?? null,
+        altitude_m: st.altitude_m ?? b?.altitude_m ?? null,
+        comment: st.comment || b?.comment || "",
+        status: st.status ?? b?.status ?? null,
+        weather: st.weather ?? b?.weather ?? null,
+        device: st.device ?? b?.device ?? null,
+        kind: st.kind !== "other" ? st.kind : (b?.kind ?? "other"),
+        direct: st.direct || !!b?.direct,
+        packets: st.packets + (b?.packets ?? 0),
+        trail: [...(b?.trail ?? []), ...st.trail].slice(-100),
+        first: b?.first ?? a.startedAt + first_s * 1000,
+        last: a.startedAt + last_s * 1000,
+      };
+    });
+  }
+
+  private async keepAprs(a: AprsSession) {
+    if (!a.stations.length) return;
+    await this.inventory.saveAprs(this.mergedAprs(a));
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
@@ -921,7 +1046,8 @@ class Store {
     }
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || now - this.snap.sessionStart < ABSENT_MS) return;
+    // the sweep pauses while listening, tracking or decoding: silence then says nothing
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || now - this.snap.sessionStart < ABSENT_MS) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
     for (const e of gone) {
       await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
@@ -1124,6 +1250,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.aprs) this.endAprs();
     for (const k of Object.keys(this.workers) as RadioKind[]) this.toRadio(k, { type: "stop" });
     if (this.sessionId !== null) void this.inventory.endSession(this.sessionId);
     this.sessionId = null;
@@ -1221,6 +1348,9 @@ function notify(title: string, body: string, tag: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   new Notification(title, { body, tag, icon: "/icon.svg" });
 }
+
+/** A carrier in the VOR/ILS band, narrow enough to be one beacon (the sweep's ~100 kHz bins may merge two). */
+const isNavaid = (s: DetectedSignal) => s.freq >= 107.95e6 && s.freq <= 118e6 && s.freq_hi - s.freq_lo <= 400e3;
 
 /** A DAB ensemble or a piece of one: at most 2.5 MHz wide, in Band III, near a block centre. */
 const isDab = (s: DetectedSignal) =>

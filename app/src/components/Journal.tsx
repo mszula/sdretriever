@@ -5,6 +5,7 @@ import {
   EyeOff,
   Play,
   Plane,
+  RadioTower,
   ScanSearch,
   Sparkles,
   Square,
@@ -56,6 +57,8 @@ function text(ev: JournalEvent): string {
       return `Ucichł obserwowany: ${what}${at}`;
     case "device":
       return `Nowe urządzenie: ${what}${at}`;
+    case "station":
+      return `Nowa stacja APRS: ${ev.name}${ev.detail ? ` (${ev.detail})` : ""}`;
     case "aircraft":
       return `Śledzenie samolotów: ${count(ev.count ?? 0, "samolot", "samoloty", "samolotów")}${ev.detail ? ` (${ev.detail})` : ""}`;
   }
@@ -72,6 +75,7 @@ const KIND_ICONS: Record<JournalEvent["kind"], LucideIcon> = {
   gone: BellOff,
   aircraft: Plane,
   device: Thermometer,
+  station: RadioTower,
 };
 
 function iconOf(ev: JournalEvent): LucideIcon {

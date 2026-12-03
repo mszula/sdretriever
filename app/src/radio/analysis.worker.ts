@@ -16,12 +16,29 @@ let lastRun = 0;
 let minSweeps = 1;
 
 /** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
-const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2"]);
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc"]);
 
 /** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
-function ismCandidate(r: Identified): boolean {
+/** Where rtl_433's devices are allowed anywhere in the world: 27 and 40 MHz remotes, 169 MHz wM-Bus, 300–470 MHz
+ *  (315, 345, 390, 418, 433.92 MHz) and 860–930 MHz (868, 915, 920 MHz). Elsewhere a match is noise taken for a
+ *  device (it happened on interference in the VOR band). */
+const ISM_BANDS: [number, number][] = [
+  [26.9e6, 27.3e6],
+  [40.6e6, 40.8e6],
+  [169.3e6, 169.6e6],
+  [300e6, 470e6],
+  [860e6, 930e6],
+];
+
+function ismCandidate(r: Identified, freqHz: number): boolean {
   const f = r.features;
-  return !!f && f.width_hz < 600e3 && f.envelope.duty < 0.9 && !DECODED.has(r.classification.class);
+  return (
+    !!f &&
+    f.width_hz < 600e3 &&
+    f.envelope.duty < 0.9 &&
+    !DECODED.has(r.classification.class) &&
+    ISM_BANDS.some(([lo, hi]) => freqHz >= lo && freqHz <= hi)
+  );
 }
 
 function analyze() {
@@ -81,8 +98,8 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
     // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
     for (let i = 0; i < results.length; i++) {
       const r = results[i];
-      if (!ismCandidate(r)) continue;
       const t = m.targets[i];
+      if (!ismCandidate(r, t.freqHz)) continue;
       const events = await decode433(ism_cu8(cs8, m.sampleRate, t.freqHz - m.centerHz), t.freqHz);
       if (!events.length) continue;
       r.ism = events;
