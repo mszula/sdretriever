@@ -1,36 +1,50 @@
-// Current detections from all radios, joined with the band plan and the inventory.
-import { CATEGORIES, bandAt, type Band } from "./bands.ts";
-import type { Emitter } from "./inventory.ts";
-import type { DetectedSignal, RadioKind } from "./radio/protocol.ts";
-import { store, type RadioState } from "./store.ts";
+// Current detections from all radios, joined with the inventory (what they turned out to be) and, as a hint only,
+// with the band plan of the chosen region.
+import { bandAt, type Band } from "./bands.ts";
+import { FAMILIES, type Family } from "./classes.ts";
+import type { Emitter, Identity } from "./inventory.ts";
+import type { DetectedSignal, RadioKind, RdsStation } from "./radio/protocol.ts";
+import { store, type BandPlan, type RadioState } from "./store.ts";
 
 export type Entry = {
   key: string;
   radio: RadioKind;
   s: DetectedSignal;
-  band: Band;
+  /** What the band plan of the chosen region says lives there; null when hints are off or nothing matches. */
+  hint: Band | null;
+  family: Family;
   color: string;
   emitter?: Emitter;
+  identity?: Identity;
+  rds?: RdsStation;
   /** Not in the inventory before this scan session. */
   isNew: boolean;
+  /** Looks like a HackRF clock line and nothing recognised it as a transmitter: hidden by default. */
+  spur: boolean;
 };
 
 export type Selection = { radio: RadioKind; freq: number } | null;
 
-export function currentEntries(radios: Record<RadioKind, RadioState>, sessionStart: number): Entry[] {
+export function currentEntries(radios: Record<RadioKind, RadioState>, sessionStart: number, plan: BandPlan): Entry[] {
   const out: Entry[] = [];
   for (const r of Object.values(radios)) {
     for (const s of r.signals) {
-      const band = bandAt(s.freq);
       const emitter = store.inventory.match(s);
+      const identity = emitter?.identity;
+      const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
+      const band = plan === "pl" ? bandAt(s.freq) : null;
       out.push({
         key: `${r.kind}:${Math.round(s.freq / 1e3)}`,
         radio: r.kind,
         s,
-        band,
-        color: CATEGORIES[band.category].color,
+        hint: band && band.category !== "other" ? band : null,
+        family,
+        color: FAMILIES[family].color,
         emitter,
+        identity,
+        rds: emitter?.rds,
         isNew: !emitter || emitter.firstSeen >= sessionStart,
+        spur: s.clock_spur && !(identity && identity.family !== "unknown" && identity.family !== "carrier"),
       });
     }
   }

@@ -1,0 +1,177 @@
+//! Small DSP building blocks shared by the decoders: FIR design, FFT convolution, decimating FIR filters.
+
+use rustfft::FftPlanner;
+use rustfft::num_complex::Complex32;
+
+/// Low-pass FIR, Hamming window, unity gain at DC (as scipy.signal.firwin with default arguments).
+pub fn lowpass(taps: usize, cutoff_hz: f64, fs: f64) -> Vec<f32> {
+    let taps = taps | 1; // odd length keeps the delay a whole number of samples
+    let fc = cutoff_hz / fs;
+    let mid = (taps - 1) as f64 / 2.0;
+    let mut h: Vec<f64> = (0..taps)
+        .map(|i| {
+            let x = i as f64 - mid;
+            let sinc = if x == 0.0 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x) };
+            let w = 0.54 - 0.46 * (2.0 * std::f64::consts::PI * i as f64 / (taps - 1) as f64).cos();
+            sinc * w
+        })
+        .collect();
+    let sum: f64 = h.iter().sum();
+    for v in &mut h {
+        *v /= sum;
+    }
+    h.into_iter().map(|v| v as f32).collect()
+}
+
+/// Odd tap count scaled with the sample rate, so a filter keeps its shape when `fs` changes.
+pub fn taps_for(reference_taps: usize, reference_fs: f64, fs: f64) -> usize {
+    ((reference_taps as f64 * fs / reference_fs).round() as usize).max(3) | 1
+}
+
+/// Convolution in "same" mode (output as long as `x`, centred), through one FFT.
+pub fn convolve_same(x: &[Complex32], h: &[f32]) -> Vec<Complex32> {
+    let full = x.len() + h.len() - 1;
+    let n = full.next_power_of_two();
+    let mut planner = FftPlanner::<f32>::new();
+    let fwd = planner.plan_fft_forward(n);
+    let inv = planner.plan_fft_inverse(n);
+    let mut a = vec![Complex32::default(); n];
+    a[..x.len()].copy_from_slice(x);
+    let mut b = vec![Complex32::default(); n];
+    for (d, &v) in b.iter_mut().zip(h) {
+        *d = Complex32::new(v, 0.0);
+    }
+    fwd.process(&mut a);
+    fwd.process(&mut b);
+    let scale = 1.0 / n as f32;
+    for (p, q) in a.iter_mut().zip(&b) {
+        *p = *p * *q * scale;
+    }
+    inv.process(&mut a);
+    let start = (h.len() - 1) / 2;
+    a[start..start + x.len()].to_vec()
+}
+
+pub fn convolve_same_real(x: &[f32], h: &[f32]) -> Vec<f32> {
+    let c: Vec<Complex32> = x.iter().map(|&v| Complex32::new(v, 0.0)).collect();
+    convolve_same(&c, h).into_iter().map(|v| v.re).collect()
+}
+
+/// Streaming FIR low-pass + decimation for complex samples. Keeps its history between calls.
+pub struct ComplexDecimator {
+    taps: Vec<f32>,
+    factor: usize,
+    history: Vec<Complex32>,
+    phase: usize,
+}
+
+impl ComplexDecimator {
+    pub fn new(taps: Vec<f32>, factor: usize) -> Self {
+        let history = vec![Complex32::default(); taps.len() - 1];
+        Self { taps, factor, history, phase: 0 }
+    }
+
+    pub fn process(&mut self, x: &[Complex32], out: &mut Vec<Complex32>) {
+        let t = self.taps.len();
+        let mut buf = std::mem::take(&mut self.history);
+        buf.extend_from_slice(x);
+        // output i uses buf[i .. i + t]; buf[t - 1 + k] is input sample k
+        let mut i = self.phase;
+        while i + t <= buf.len() {
+            let mut acc = Complex32::default();
+            for (c, s) in self.taps.iter().rev().zip(&buf[i..i + t]) {
+                acc += *s * *c;
+            }
+            out.push(acc);
+            i += self.factor;
+        }
+        self.phase = i - (buf.len() - (t - 1));
+        self.history = buf[buf.len() - (t - 1)..].to_vec();
+    }
+}
+
+/// Streaming FIR low-pass + decimation for real samples.
+pub struct RealDecimator {
+    taps: Vec<f32>,
+    factor: usize,
+    history: Vec<f32>,
+    phase: usize,
+}
+
+impl RealDecimator {
+    pub fn new(taps: Vec<f32>, factor: usize) -> Self {
+        let history = vec![0.0; taps.len() - 1];
+        Self { taps, factor, history, phase: 0 }
+    }
+
+    pub fn process(&mut self, x: &[f32], out: &mut Vec<f32>) {
+        let t = self.taps.len();
+        let mut buf = std::mem::take(&mut self.history);
+        buf.extend_from_slice(x);
+        let mut i = self.phase;
+        while i + t <= buf.len() {
+            let acc: f32 = self.taps.iter().rev().zip(&buf[i..i + t]).map(|(c, s)| c * s).sum();
+            out.push(acc);
+            i += self.factor;
+        }
+        self.phase = i - (buf.len() - (t - 1));
+        self.history = buf[buf.len() - (t - 1)..].to_vec();
+    }
+}
+
+/// cs8 bytes (I, Q as signed bytes) to complex samples scaled to ±1.
+pub fn cs8_to_complex(data: &[u8]) -> Vec<Complex32> {
+    data.chunks_exact(2).map(|p| Complex32::new(p[0] as i8 as f32 / 128.0, p[1] as i8 as f32 / 128.0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lowpass_passes_dc_and_stops_above_cutoff() {
+        let h = lowpass(101, 10e3, 100e3);
+        let gain = |f: f64| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, &c) in h.iter().enumerate() {
+                let w = -2.0 * std::f64::consts::PI * f / 100e3 * i as f64;
+                re += c as f64 * w.cos();
+                im += c as f64 * w.sin();
+            }
+            20.0 * (re * re + im * im).sqrt().log10()
+        };
+        assert!(gain(0.0).abs() < 0.01);
+        assert!(gain(5e3) > -1.0);
+        assert!(gain(20e3) < -40.0);
+    }
+
+    #[test]
+    fn streaming_decimator_matches_one_shot() {
+        let x: Vec<Complex32> = (0..10_000).map(|i| Complex32::new((i as f32 * 0.01).sin(), (i as f32 * 0.003).cos())).collect();
+        let taps = lowpass(41, 1e3, 20e3);
+        let mut one = ComplexDecimator::new(taps.clone(), 5);
+        let mut a = Vec::new();
+        one.process(&x, &mut a);
+        let mut chunked = ComplexDecimator::new(taps, 5);
+        let mut b = Vec::new();
+        for c in x.chunks(777) {
+            chunked.process(c, &mut b);
+        }
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().zip(&b).all(|(p, q)| (p - q).norm() < 1e-5));
+    }
+
+    #[test]
+    fn fft_convolution_matches_direct() {
+        let x: Vec<f32> = (0..500).map(|i| ((i * 7919) % 101) as f32 / 50.0 - 1.0).collect();
+        let h = lowpass(31, 2e3, 20e3);
+        let fast = convolve_same_real(&x, &h);
+        let half = (h.len() - 1) / 2;
+        for i in [0usize, 10, 250, 499] {
+            let direct: f32 = (0..h.len())
+                .filter_map(|k| (i + half).checked_sub(k).filter(|&j| j < x.len()).map(|j| h[k] * x[j]))
+                .sum();
+            assert!((fast[i] - direct).abs() < 1e-4, "{i}: {} vs {direct}", fast[i]);
+        }
+    }
+}

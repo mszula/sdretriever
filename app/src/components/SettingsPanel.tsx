@@ -72,6 +72,30 @@ export function SettingsPanel() {
         )}
       </fieldset>
 
+      <fieldset>
+        <legend>Rozpoznawanie</legend>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={snap.recognition.enabled}
+            onChange={(e) => store.setRecognitionEnabled(e.target.checked)}
+          />
+          Rozpoznawaj sygnały automatycznie: w przerwach skanu HackRF nagrywa krótkie wycinki IQ i sprawdza, jak
+          sygnał wygląda
+        </label>
+        <label>
+          Podpowiedzi z planu pasm
+          <select value={snap.bandPlan} onChange={(e) => store.setBandPlan(e.target.value as "pl" | "off")}>
+            <option value="pl">Polska</option>
+            <option value="off">Wyłączone</option>
+          </select>
+        </label>
+        <p className="note">
+          Plan pasm różni się między krajami, więc służy tylko za podpowiedź. Rozpoznanie opiera się na cechach
+          sygnału.
+        </p>
+      </fieldset>
+
       <Fingerprints radios={Object.values(snap.radios).filter((r) => r.status !== "absent")} scanning={snap.scanning} />
 
       <fieldset>

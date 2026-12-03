@@ -1,7 +1,13 @@
 //! eter DSP. The core is plain Rust with no JS types, so `cargo test` and the examples run natively;
 //! the thin `wasm` layer exposes it to the browser through wasm-bindgen.
 
+pub mod classify;
 pub mod detector;
+pub mod features;
+pub mod filter;
+pub mod fm;
+pub mod rds;
+pub mod rds_synth;
 pub mod rtl_sweep;
 pub mod sweep;
 pub mod wasm;

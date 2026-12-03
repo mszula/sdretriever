@@ -52,7 +52,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
     return () => ro.disconnect();
   }, []);
 
-  const visible = entries.filter((e) => showSpurs || !e.s.clock_spur);
+  const visible = entries.filter((e) => showSpurs || !e.spur);
   const selected = findEntry(entries, selection);
 
   useEffect(() => {
@@ -362,7 +362,7 @@ function draw(
     const x0 = X(e.s.freq_lo);
     const x1 = X(e.s.freq_hi);
     if (x1 < 0 || x0 > width) continue;
-    ctx.globalAlpha = e === selected ? 0.32 : e.s.clock_spur ? 0.08 : 0.18;
+    ctx.globalAlpha = e === selected ? 0.32 : e.spur ? 0.08 : 0.18;
     ctx.fillStyle = e.color;
     ctx.fillRect(x0, top - 6, Math.max(2, x1 - x0), SPEC_H - top + 6);
     ctx.globalAlpha = 1;
@@ -385,10 +385,10 @@ function draw(
   const taken: [number, number][] = [];
   const zoomedIn = view.hi - view.lo < 400e6;
   const ordered = [...entries]
-    .filter((e) => !e.s.clock_spur && X(e.s.freq) >= 0 && X(e.s.freq) <= width)
+    .filter((e) => !e.spur && X(e.s.freq) >= 0 && X(e.s.freq) <= width)
     .sort((a, b) => (a === selected ? -1 : b === selected ? 1 : b.s.peak_db - a.s.peak_db));
   for (const e of ordered.slice(0, 40)) {
-    const text = e.emitter?.label || formatFreq(e.s.freq, zoomedIn ? 3 : 1);
+    const text = e.emitter?.label || e.rds?.ps.trim() || formatFreq(e.s.freq, zoomedIn ? 3 : 1);
     const w = ctx.measureText(text).width + 8;
     const x = Math.min(Math.max(X(e.s.freq) - w / 2, 2), width - w - 2);
     if (taken.some(([a, b]) => x < b + 4 && x + w > a - 4)) continue;

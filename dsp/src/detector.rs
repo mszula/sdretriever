@@ -186,6 +186,10 @@ impl Detector {
             };
         }
         groups.extend(current);
+        // a crowded band (FM, many carriers side by side) joins into one wide group: split it into transmitters
+        let profile: Vec<f32> =
+            (0..b).map(|i| if (mean[i] - floor[i]).is_finite() { mean[i] - floor[i] } else { f32::NEG_INFINITY }).collect();
+        let groups: Vec<(usize, usize)> = groups.into_iter().flat_map(|g| split_group(g, &profile)).collect();
 
         let freq = |i: usize| self.start_hz + (i as f64 + 0.5) * self.bin_hz;
         let nanmax = |it: &mut dyn Iterator<Item = f32>| it.filter(|x| x.is_finite()).fold(f32::NAN, f32::max);
@@ -230,6 +234,65 @@ impl Detector {
         signals.sort_by(|x, y| y.peak_db.partial_cmp(&x.peak_db).unwrap_or(std::cmp::Ordering::Equal));
         Analysis { mean, max, floor, signals, sweeps: n }
     }
+}
+
+/// Splits a group of active bins into separate transmitters. First at valleys at least `VALLEY_DB` below both
+/// neighbouring peaks; then each part keeps only its core (bins within `CORE_DB` of its peak), and what lies
+/// outside the core becomes separate, weaker groups. A strong station so stops borrowing the width of the weak
+/// humps next to it, while a flat OFDM block (ripple of a few dB) stays whole.
+fn split_group((a, z): (usize, usize), p: &[f32]) -> Vec<(usize, usize)> {
+    const VALLEY_DB: f32 = 8.0;
+    const CORE_DB: f32 = 10.0;
+    if z - a < 4 {
+        return vec![(a, z)];
+    }
+    let peaks: Vec<usize> =
+        (a..=z).filter(|&i| (i == a || p[i] >= p[i - 1]) && (i == z || p[i] > p[i + 1])).collect();
+    let mut cuts = Vec::new();
+    if let Some(&first) = peaks.first() {
+        let mut cur = first;
+        for &q in &peaks[1..] {
+            let (vi, v) = (cur..=q).map(|i| (i, p[i])).fold((cur, f32::INFINITY), |m, x| if x.1 < m.1 { x } else { m });
+            if p[cur].min(p[q]) - v >= VALLEY_DB {
+                cuts.push(vi);
+                cur = q;
+            } else if p[q] > p[cur] {
+                cur = q;
+            }
+        }
+    }
+    let mut parts = Vec::new();
+    let mut start = a;
+    for c in cuts {
+        if c > start {
+            parts.push((start, c - 1));
+        }
+        start = c + 1;
+    }
+    if start <= z {
+        parts.push((start, z));
+    }
+    let mut out = Vec::new();
+    for (s, e) in parts {
+        let k = (s..=e).fold(s, |m, i| if p[i] > p[m] { i } else { m });
+        let edge = p[k] - CORE_DB;
+        let mut lo = k;
+        while lo > s && p[lo - 1] >= edge {
+            lo -= 1;
+        }
+        let mut hi = k;
+        while hi < e && p[hi + 1] >= edge {
+            hi += 1;
+        }
+        if lo > s {
+            out.push((s, lo - 1));
+        }
+        out.push((lo, hi));
+        if hi < e {
+            out.push((hi + 1, e));
+        }
+    }
+    out
 }
 
 /// Median like np.nanmedian (mean of the two middle values for even counts). Reorders `v`.
@@ -401,6 +464,41 @@ mod tests {
         assert_eq!(with.len(), 2, "{with:#?}");
         assert!(with.iter().any(|s| (s.freq - 4060.05e6).abs() < 1e3), "the transmitter on the line stays");
         assert!(with.iter().all(|s| (s.freq - 4020.05e6).abs() > 1e3), "the bare line is gone");
+    }
+
+    #[test]
+    fn crowded_band_splits_into_stations() {
+        // FM-like: weak humps (+8 dB) side by side over 3 MHz, a strong station (+30 dB, 3 bins) among them, and a
+        // second strong one 1 MHz away; then a flat 8 MHz OFDM-like block with ±2 dB ripple further up
+        let (bins, start, bin_hz) = (600usize, 85e6, 100e3);
+        let mut d = Detector::new(bins, start, bin_hz, 30);
+        let mut rng = Rng(11);
+        for _ in 0..30 {
+            let mut x: Vec<f32> = (0..bins).map(|_| -80.0 + rng.noise() * 0.5).collect();
+            for v in &mut x[40..70] {
+                *v = -72.0;
+            }
+            for v in &mut x[49..52] {
+                *v = -50.0; // 90.0 MHz
+            }
+            for v in &mut x[59..62] {
+                *v = -55.0; // 91.0 MHz
+            }
+            for (i, v) in x[300..380].iter_mut().enumerate() {
+                *v = -60.0 + 2.0 * ((i as f32) * 0.7).sin();
+            }
+            d.push(&x);
+        }
+        let s = d.analyze().signals;
+        let near = |f: f64| s.iter().find(|x| x.freq_lo <= f && f <= x.freq_hi).unwrap_or_else(|| panic!("{f}: {s:#?}"));
+        let a = near(90.05e6);
+        assert!(a.freq_hi - a.freq_lo <= 400e3, "station keeps its own width: {a:?}");
+        let b = near(91.05e6);
+        assert!(b.freq_hi - b.freq_lo <= 400e3 && b.freq != a.freq);
+        let ofdm = near(119.0e6);
+        assert!(ofdm.freq_hi - ofdm.freq_lo >= 7.5e6, "flat block stays whole: {ofdm:?}");
+        // the weak humps are still there, as their own signals
+        assert!(s.iter().any(|x| x.freq_hi <= 89.95e6 && x.freq_lo >= 88.95e6), "{s:#?}");
     }
 
     #[test]

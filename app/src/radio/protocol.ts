@@ -20,7 +20,12 @@ export type ToRadio =
   | { type: "open"; vendorId: number; productId: number; serial: string }
   | { type: "scan"; settings: ScanSettings }
   | { type: "stop" }
-  | { type: "close" };
+  | { type: "close" }
+  /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
+  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number }
+  /** Pause the sweep and play a broadcast FM station; `deemphasisUs` 50 or 75 depending on the region. */
+  | { type: "listen"; freqHz: number; deemphasisUs: number }
+  | { type: "stopListen" };
 
 export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
@@ -29,7 +34,12 @@ export type FromRadio =
   | { type: "row"; row: Float32Array; partial: boolean; sweep: number; sweepMs: number; mbps: number }
   | { type: "stopped" }
   | { type: "closed" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number }
+  | { type: "captureFailed"; id: number; message: string }
+  | { type: "listening"; freqHz: number | null }
+  | { type: "audio"; samples: Float32Array; rate: number }
+  | { type: "listenRds"; station: RdsStation | null; powerDb: number };
 
 export type SignalKind = "continuous" | "intermittent" | "bursts";
 
@@ -48,22 +58,50 @@ export type DetectedSignal = {
   clock_spur: boolean;
 };
 
+/** Mirrors `rds::Station` in dsp/src/rds.rs. */
+export type RdsStation = {
+  pi: number;
+  ps: string;
+  rt: string;
+  pty: number | null;
+  tp: boolean;
+  ta: boolean;
+  af_mhz: number[];
+  clock: { utc_ms: number; offset_min: number } | null;
+  groups: number;
+  group_types: [string, number][];
+  ps_complete: boolean;
+};
+
+export type Evidence = { key: string; value: number; detail?: string };
+
+/** Mirrors `classify::Classification`. */
+export type Classification = { class: string; family: string; confidence: number; evidence: Evidence[] };
+
+/** One target's result from a capture (`wasm::Identified`). */
+export type Identified = { key: string; classification: Classification; rds: RdsStation | null };
+
+export type CaptureTarget = { key: string; freqHz: number; widthHz: number };
+
 export type ToAnalysis =
   /** `minSweeps`: no analysis before that many sweeps (single-FFT rows are too noisy on their own). */
   | { type: "grid"; grid: Grid; capacity: number; minSweeps: number }
   | { type: "row"; row: Float32Array }
   /** The radio's own fingerprint for the current grid and gains (null: none). */
   | { type: "baseline"; mean: Float32Array | null }
-  | { type: "clear" };
+  | { type: "clear" }
+  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[] };
 
-export type FromAnalysis = {
-  type: "analysis";
-  mean: Float32Array;
-  max: Float32Array;
-  floor: Float32Array;
-  signals: DetectedSignal[];
-  sweeps: number;
-};
+export type FromAnalysis =
+  | {
+      type: "analysis";
+      mean: Float32Array;
+      max: Float32Array;
+      floor: Float32Array;
+      signals: DetectedSignal[];
+      sweeps: number;
+    }
+  | { type: "identified"; id: number; results: Identified[]; ms: number };
 
 /** Finds a device this origin already has permission for (workers cannot show the chooser). */
 export async function findDevice(vendorId: number, productId: number, serial: string): Promise<USBDevice> {

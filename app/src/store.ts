@@ -1,16 +1,21 @@
-// Main-thread state: radio and analysis workers, the inventory and GPS. React reads it via useSyncExternalStore;
-// the canvas reads the large arrays straight from here and redraws when `version` changes.
+// Main-thread state: radio and analysis workers, recognition captures, listening, the inventory and GPS.
+// React reads it via useSyncExternalStore; the canvas reads the large arrays straight from here and redraws when
+// `version` changes.
 import { useSyncExternalStore } from "react";
 
+import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
-import { Inventory } from "./inventory.ts";
+import { Inventory, type Emitter } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
+  CaptureTarget,
   DetectedSignal,
   FromAnalysis,
   FromRadio,
   Grid,
+  Identified,
   RadioKind,
+  RdsStation,
   ScanSettings,
   ToAnalysis,
   ToRadio,
@@ -29,6 +34,15 @@ const DETECTOR_SWEEPS: Record<RadioKind, number> = { hackrf: 120, rtlsdr: 20 };
 // RTL rows already average ~128 FFTs per step.
 const MIN_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 2 };
 const FINGERPRINT_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 3 };
+
+// Recognition captures. Narrow candidates share 4.56 MS/s captures (10 × 456 kHz, so FM decimates evenly);
+// wide ones (OFDM) get short 20 MS/s captures.
+const NARROW_MAX_HZ = 1.2e6;
+const NARROW = { sampleRate: 4_560_000, seconds: 1.5, span: 2.0e6, minWidth: 250e3 };
+const WIDE = { sampleRate: 20_000_000, seconds: 0.08, span: 12e6 };
+const PLAN_EVERY_MS = 20_000;
+const JOBS_PER_ROUND = 4;
+const JOB_GAP_MS = 2_000;
 
 export type RadioStatus = "absent" | "connecting" | "ready" | "scanning" | "error";
 
@@ -72,10 +86,22 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "ism",
-    label: "ISM i krótkofalówki 400–900 MHz",
+    label: "Wąsko 400–900 MHz",
     settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: 40 },
   },
 ];
+
+/** Where the band-plan hints come from. Recognition itself never depends on it. */
+export type BandPlan = "pl" | "off";
+
+export type Listening = {
+  freqHz: number;
+  emitterId?: number;
+  station: RdsStation | null;
+  powerDb: number | null;
+  /** The radio confirmed it is tuned and playing. */
+  live: boolean;
+};
 
 function emptyRadio(kind: RadioKind): RadioState {
   return {
@@ -93,6 +119,8 @@ function emptyRadio(kind: RadioKind): RadioState {
   };
 }
 
+type CaptureJob = { id: number; centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[] };
+
 type Snapshot = {
   version: number;
   radios: Record<RadioKind, RadioState>;
@@ -103,15 +131,27 @@ type Snapshot = {
   inventoryVersion: number;
   sessionStart: number;
   usbSupported: boolean;
+  bandPlan: BandPlan;
+  recognition: { enabled: boolean; queued: number; busy: boolean; done: number };
+  listening: Listening | null;
 };
+
+const BAND_PLAN_KEY = "eter.bandPlan";
+const RECOGNITION_KEY = "eter.recognition";
 
 class Store {
   readonly inventory = new Inventory();
   readonly geo = new Geo();
+  readonly audio = new AudioPlayer();
   private workers = {} as Record<RadioKind, { radio: Worker; analysis: Worker }>;
   private listeners = new Set<() => void>();
   private sessionId: number | null = null;
   private recordings: Partial<Record<RadioKind, { sum: Float64Array; count: Uint16Array; done: number; target: number }>> = {};
+  private jobs: CaptureJob[] = [];
+  private jobInFlight: CaptureJob | null = null;
+  private nextJobId = 1;
+  private lastPlan = 0;
+  private jobTimer: ReturnType<typeof setTimeout> | null = null;
 
   snap: Snapshot = {
     version: 0,
@@ -123,6 +163,14 @@ class Store {
     inventoryVersion: 0,
     sessionStart: Date.now(),
     usbSupported: typeof navigator !== "undefined" && "usb" in navigator,
+    bandPlan: (typeof localStorage !== "undefined" && (localStorage.getItem(BAND_PLAN_KEY) as BandPlan)) || "pl",
+    recognition: {
+      enabled: typeof localStorage === "undefined" || localStorage.getItem(RECOGNITION_KEY) !== "off",
+      queued: 0,
+      busy: false,
+      done: 0,
+    },
+    listening: null,
   };
 
   async init() {
@@ -157,6 +205,10 @@ class Store {
 
   private setRadio(kind: RadioKind, patch: Partial<RadioState>) {
     this.set({ radios: { ...this.snap.radios, [kind]: { ...this.snap.radios[kind], ...patch } } });
+  }
+
+  private setRecognition(patch: Partial<Snapshot["recognition"]>) {
+    this.set({ recognition: { ...this.snap.recognition, ...patch } });
   }
 
   /** Shows Chrome's device chooser; needs a click. */
@@ -197,11 +249,15 @@ class Store {
     w.analysis.terminate();
     delete this.workers[kind];
     this.setRadio(kind, emptyRadio(kind));
+    if (kind === "hackrf") {
+      this.dropJobs();
+      if (this.snap.listening) void this.endListening();
+    }
     if (!Object.keys(this.workers).length && this.snap.scanning) this.stop();
   }
 
-  private toRadio(kind: RadioKind, m: ToRadio) {
-    this.workers[kind]?.radio.postMessage(m);
+  private toRadio(kind: RadioKind, m: ToRadio, transfer: Transferable[] = []) {
+    this.workers[kind]?.radio.postMessage(m, transfer);
   }
 
   private toAnalysis(kind: RadioKind, m: ToAnalysis, transfer: Transferable[] = []) {
@@ -253,15 +309,196 @@ class Store {
         break;
       case "closed":
         break;
+      case "capture": {
+        const job = this.jobInFlight;
+        this.jobInFlight = null;
+        if (job && job.id === m.id) {
+          this.toAnalysis(
+            kind,
+            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets },
+            [m.cs8],
+          );
+        }
+        this.setRecognition({ busy: false });
+        this.scheduleNextJob();
+        break;
+      }
+      case "captureFailed":
+        this.jobInFlight = null;
+        this.setRecognition({ busy: false });
+        this.scheduleNextJob();
+        break;
+      case "listening":
+        if (m.freqHz === null) {
+          if (this.snap.listening) this.set({ listening: null });
+          void this.audio.stop();
+        } else if (this.snap.listening) {
+          this.set({ listening: { ...this.snap.listening, live: true } });
+        }
+        break;
+      case "audio":
+        this.audio.push(m.samples, m.rate);
+        break;
+      case "listenRds": {
+        const l = this.snap.listening;
+        if (!l) break;
+        this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb } });
+        if (m.station && l.emitterId !== undefined) {
+          const e = this.inventory.emitters.get(l.emitterId);
+          if (e) void this.inventory.update({ ...e, rds: m.station });
+        }
+        break;
+      }
     }
   }
 
   private onAnalysis(kind: RadioKind, m: FromAnalysis) {
+    if (m.type === "identified") {
+      void this.applyIdentified(m.results);
+      return;
+    }
     this.setRadio(kind, { mean: m.mean, max: m.max, floor: m.floor, signals: m.signals });
     void this.inventory.record(kind, m.signals, this.geo.position).then((saved) => {
       if (saved) this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
     });
+    if (kind === "hackrf") this.planRecognition();
   }
+
+  // ---------- recognition ----------
+
+  private canCapture(): boolean {
+    const h = this.snap.radios.hackrf;
+    return (
+      this.snap.recognition.enabled &&
+      this.snap.scanning &&
+      !this.snap.listening &&
+      h.status === "scanning" &&
+      !h.recording &&
+      !!this.workers.hackrf
+    );
+  }
+
+  /** Picks detections that have not been recognised (or only weakly, or long ago) and plans IQ captures. */
+  private planRecognition(force = false) {
+    if (!this.canCapture() || this.jobs.length || this.jobInFlight) return;
+    const now = Date.now();
+    if (!force && now - this.lastPlan < PLAN_EVERY_MS) return;
+    this.lastPlan = now;
+    const stale = (e?: Emitter) => {
+      const id = e?.identity;
+      if (!id) return true;
+      const age = now - id.at;
+      // a station whose name has not come through yet is worth another short capture soon
+      if (e?.rds && !e.rds.ps_complete) return age > 60_000;
+      return id.confidence < 0.6 ? age > 120_000 : age > 900_000;
+    };
+    // suspected HackRF clock lines still get checked, with a small handicap: a real station can sit on a
+    // multiple of 10 MHz (a station on 90.0 MHz looks exactly like one in the sweep)
+    const rank = (s: DetectedSignal) => s.peak_db - (s.clock_spur ? 6 : 0);
+    const candidates = this.snap.radios.hackrf.signals
+      .filter((s) => s.peak_db >= 10)
+      .map((s) => ({ s, e: this.inventory.match(s) }))
+      .filter(({ e }) => stale(e))
+      .sort((a, b) => rank(b.s) - rank(a.s))
+      .slice(0, 12);
+    if (!candidates.length) return;
+    const narrow = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    const wide = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    const jobs = [
+      ...cluster(narrow, NARROW.span).map((ts) => this.job(ts, NARROW.sampleRate, NARROW.seconds, true)),
+      ...cluster(wide, WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
+    ];
+    this.jobs = jobs.slice(0, JOBS_PER_ROUND);
+    this.setRecognition({ queued: this.jobs.length });
+    this.runNextJob();
+  }
+
+  private job(targets: CaptureTarget[], sampleRate: number, seconds: number, avoidDc: boolean): CaptureJob {
+    const lo = Math.min(...targets.map((t) => t.freqHz));
+    const hi = Math.max(...targets.map((t) => t.freqHz));
+    let centerHz = (lo + hi) / 2;
+    // HackRF's DC spike sits at the centre: keep narrow targets off it
+    if (avoidDc && targets.some((t) => Math.abs(t.freqHz - centerHz) < 120e3)) centerHz -= 250e3;
+    return { id: this.nextJobId++, centerHz, sampleRate, seconds, targets };
+  }
+
+  private runNextJob() {
+    if (this.jobInFlight || !this.canCapture()) return;
+    const job = this.jobs.shift();
+    this.setRecognition({ queued: this.jobs.length, busy: !!job });
+    if (!job) return;
+    this.jobInFlight = job;
+    this.toRadio("hackrf", { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds });
+  }
+
+  private scheduleNextJob() {
+    if (this.jobTimer) clearTimeout(this.jobTimer);
+    // let the sweep run a little between captures, so the map does not freeze
+    this.jobTimer = setTimeout(() => this.runNextJob(), JOB_GAP_MS);
+  }
+
+  private dropJobs() {
+    this.jobs = [];
+    this.jobInFlight = null;
+    this.setRecognition({ queued: 0, busy: false });
+  }
+
+  private async applyIdentified(results: Identified[]) {
+    for (const r of results) {
+      let id: number | undefined;
+      if (r.key.startsWith("e")) id = Number(r.key.slice(1));
+      else {
+        const f = Number(r.key.slice(1)) * 1e3;
+        id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
+      }
+      if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds);
+    }
+    this.setRecognition({ done: this.snap.recognition.done + results.length });
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** Recognise one signal now (from its card). */
+  recognizeNow(s: DetectedSignal) {
+    if (!this.canCapture()) return;
+    const narrow = s.freq_hi - s.freq_lo <= NARROW_MAX_HZ;
+    const t = targetOf(s, this.inventory.match(s));
+    const job = narrow ? this.job([t], NARROW.sampleRate, NARROW.seconds, true) : this.job([t], WIDE.sampleRate, WIDE.seconds, false);
+    this.jobs.unshift(job);
+    this.setRecognition({ queued: this.jobs.length });
+    this.runNextJob();
+  }
+
+  setRecognitionEnabled(on: boolean) {
+    localStorage.setItem(RECOGNITION_KEY, on ? "on" : "off");
+    this.setRecognition({ enabled: on });
+    if (!on) this.jobs = [];
+    else this.planRecognition(true);
+  }
+
+  setBandPlan(p: BandPlan) {
+    localStorage.setItem(BAND_PLAN_KEY, p);
+    this.set({ bandPlan: p });
+  }
+
+  // ---------- listening ----------
+
+  /** Tunes the HackRF to a broadcast FM station and plays it; the sweep pauses meanwhile. */
+  listen(freqHz: number, emitterId?: number) {
+    if (!this.workers.hackrf) return;
+    this.dropJobs();
+    const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
+    this.set({ listening: { freqHz, emitterId, station: e?.rds ?? null, powerDb: null, live: false } });
+    // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
+    this.toRadio("hackrf", { type: "listen", freqHz, deemphasisUs: 50 });
+  }
+
+  async endListening() {
+    this.toRadio("hackrf", { type: "stopListen" });
+    this.set({ listening: null });
+    await this.audio.stop();
+  }
+
+  // ---------- fingerprint ----------
 
   private fingerprintKey(kind: RadioKind): string | null {
     const g = this.snap.radios[kind].grid;
@@ -283,6 +520,7 @@ class Store {
   recordFingerprint(kind: RadioKind) {
     const g = this.snap.radios[kind].grid;
     if (!g || !this.snap.scanning) return;
+    this.dropJobs();
     const target = FINGERPRINT_SWEEPS[kind];
     this.recordings[kind] = { sum: new Float64Array(g.bins), count: new Uint16Array(g.bins), done: 0, target };
     this.setRadio(kind, { recording: { done: 0, target } });
@@ -328,6 +566,8 @@ class Store {
     this.setRadio(kind, { fingerprint: undefined });
   }
 
+  // ---------- scanning ----------
+
   choosePreset(id: string) {
     const p = PRESETS.find((x) => x.id === id);
     if (p) this.applySettings(p.settings, id);
@@ -362,11 +602,14 @@ class Store {
   }
 
   private restart() {
+    this.dropJobs();
     for (const k of this.readyRadios()) this.toRadio(k, { type: "scan", settings: this.snap.settings });
   }
 
   stop() {
     this.set({ scanning: false });
+    this.dropJobs();
+    if (this.snap.listening) void this.endListening();
     for (const k of Object.keys(this.workers) as RadioKind[]) this.toRadio(k, { type: "stop" });
     if (this.sessionId !== null) void this.inventory.endSession(this.sessionId);
     this.sessionId = null;
@@ -385,6 +628,29 @@ class Store {
     a.click();
     URL.revokeObjectURL(a.href);
   }
+}
+
+/** A detection as a capture target: narrow ones by their peak and a channel wide enough for broadcast FM,
+ *  wide ones by the middle of their band. */
+function targetOf(s: DetectedSignal, e?: Emitter): CaptureTarget {
+  const narrow = s.freq_hi - s.freq_lo <= NARROW_MAX_HZ;
+  return {
+    key: e?.id !== undefined ? `e${e.id}` : `f${Math.round(s.freq / 1e3)}`,
+    freqHz: narrow ? s.freq : (s.freq_lo + s.freq_hi) / 2,
+    widthHz: narrow ? Math.max(s.freq_hi - s.freq_lo, NARROW.minWidth) : s.freq_hi - s.freq_lo,
+  };
+}
+
+/** Groups targets (sorted by frequency) so each group fits in one capture of the given span. */
+function cluster(targets: CaptureTarget[], span: number): CaptureTarget[][] {
+  const sorted = [...targets].sort((a, b) => a.freqHz - b.freqHz);
+  const out: CaptureTarget[][] = [];
+  for (const t of sorted) {
+    const last = out.at(-1);
+    if (last && t.freqHz - last[0].freqHz + t.widthHz / 2 <= span) last.push(t);
+    else out.push([t]);
+  }
+  return out;
 }
 
 function kindOf(d: USBDevice): RadioKind | null {

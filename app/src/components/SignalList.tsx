@@ -1,6 +1,7 @@
 import { useState } from "react";
 
-import { CATEGORIES, formatFreq, formatWidth, type Category } from "../bands.ts";
+import { formatFreq, formatWidth } from "../bands.ts";
+import { FAMILIES, classLabel, type Family } from "../classes.ts";
 import { ago, findEntry, kindShort, plural, type Entry, type Selection } from "../signals.ts";
 import type { RadioState } from "../store.ts";
 
@@ -15,20 +16,21 @@ type Props = {
   onFingerprint: () => void;
 };
 
-const ORDER = Object.keys(CATEGORIES) as Category[];
+const ORDER = Object.keys(FAMILIES) as Family[];
 const PER_GROUP = 8;
 
 export function SignalList(props: Props) {
   const { entries, selection, onSelect, showSpurs, onShowSpurs, scanning, radios, onFingerprint } = props;
-  const [open, setOpen] = useState<Set<Category>>(new Set());
-  const spurs = entries.filter((e) => e.s.clock_spur).length;
-  const shown = entries.filter((e) => showSpurs || !e.s.clock_spur);
+  const [open, setOpen] = useState<Set<Family>>(new Set());
+  const spurs = entries.filter((e) => e.spur).length;
+  const shown = entries.filter((e) => showSpurs || !e.spur);
   const selected = findEntry(entries, selection);
-  const groups = ORDER.map((c) => ({
-    category: c,
-    items: shown.filter((e) => e.band.category === c).sort((a, b) => b.s.peak_db - a.s.peak_db),
+  const groups = ORDER.map((f) => ({
+    family: f,
+    items: shown.filter((e) => e.family === f).sort((a, b) => b.s.peak_db - a.s.peak_db),
   })).filter((g) => g.items.length);
-  const fresh = shown.filter((e) => e.isNew && !e.s.clock_spur).length;
+  const fresh = shown.filter((e) => e.isNew && !e.spur).length;
+  const known = shown.filter((e) => e.identity).length;
 
   return (
     <section aria-labelledby="around-title">
@@ -36,7 +38,7 @@ export function SignalList(props: Props) {
         <h2 id="around-title">Wokół Ciebie</h2>
         {shown.length > 0 && (
           <span className="count">
-            {shown.length} {plural(shown.length, "sygnał", "sygnały", "sygnałów")}
+            {shown.length} {plural(shown.length, "sygnał", "sygnały", "sygnałów")}, rozpoznanych {known}
             {fresh > 0 && `, ${fresh} ${plural(fresh, "nowy", "nowe", "nowych")}`}
           </span>
         )}
@@ -62,24 +64,24 @@ export function SignalList(props: Props) {
         <p className="note">
           {scanning
             ? "Detektor zbiera przebiegi: z HackRF potrzebuje ok. 20 (15 sekund), żeby odróżnić sygnał od szumu."
-            : "Lista wypełni się po pierwszych przebiegach. Każdy sygnał trafia też do inwentarza w przeglądarce, więc przy następnym skanie zobaczysz, co jest nowe."}
+            : "Lista wypełni się po pierwszych przebiegach. Potem eter nagrywa krótkie wycinki IQ i rozpoznaje sygnały po tym, jak wyglądają, a nie po częstotliwości."}
         </p>
       )}
 
       {groups.map((g) => {
-        const expanded = open.has(g.category);
+        const expanded = open.has(g.family);
         const visible = expanded ? g.items : g.items.filter((e, i) => i < PER_GROUP || e === selected);
         const toggle = () => {
           const next = new Set(open);
-          if (expanded) next.delete(g.category);
-          else next.add(g.category);
+          if (expanded) next.delete(g.family);
+          else next.add(g.family);
           setOpen(next);
         };
         return (
-          <div className="group" key={g.category}>
+          <div className="group" key={g.family}>
             <h3>
-              <span className="swatch" style={{ background: CATEGORIES[g.category].color }} />
-              {CATEGORIES[g.category].label}
+              <span className="swatch" style={{ background: FAMILIES[g.family].color }} />
+              {FAMILIES[g.family].label}
               <span className="n">{g.items.length}</span>
             </h3>
             {visible.map((e) => (
@@ -100,9 +102,10 @@ export function SignalList(props: Props) {
 function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelect: (s: Selection) => void }) {
   const s = e.s;
   const strength = Math.max(4, Math.min(100, (s.peak_db / 50) * 100));
+  const name = e.emitter?.label || (e.identity ? classLabel(e.identity, e.rds) : null);
   return (
     <button
-      className={`signal${s.clock_spur ? " spur" : ""}`}
+      className={`signal${e.spur ? " spur" : ""}`}
       aria-pressed={active}
       onClick={() => onSelect({ radio: e.radio, freq: s.freq })}
     >
@@ -110,12 +113,12 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
       <span className="freq">{formatFreq(s.freq, s.freq >= 1e9 ? 4 : 3)}</span>
       <span className="what">
         <div className="name">
-          {e.emitter?.label || e.band.label}
-          {e.isNew && !s.clock_spur && <span className="new">nowy</span>}
+          {name ?? <span className="pending">{e.hint ? `${e.hint.label}?` : "Jeszcze nie sprawdzony"}</span>}
+          {e.isNew && !e.spur && <span className="new">nowy</span>}
         </div>
         <div className="sub">
-          {formatWidth(s.freq_hi - s.freq_lo)}, {kindShort(s)}
-          {!e.isNew && e.emitter && `, znany od ${ago(e.emitter.firstSeen).replace("przed chwilą", "chwili")}`}
+          {e.rds?.rt ? e.rds.rt : `${formatWidth(s.freq_hi - s.freq_lo)}, ${kindShort(s)}`}
+          {!e.rds?.rt && !e.isNew && e.emitter && `, znany od ${ago(e.emitter.firstSeen).replace("przed chwilą", "chwili")}`}
           {e.radio === "rtlsdr" && ", RTL-SDR"}
         </div>
       </span>

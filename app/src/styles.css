@@ -474,6 +474,11 @@ select.btn {
   white-space: nowrap;
 }
 
+.signal .pending {
+  color: var(--ink-2);
+  font-style: italic;
+}
+
 .signal .what .sub {
   color: var(--ink-2);
   font-size: 13px;
@@ -593,6 +598,65 @@ select.btn {
 
 .detail dd {
   margin: 0;
+}
+
+.detail .rds {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--paper);
+}
+
+.detail .rds .ps {
+  font-family: var(--condensed);
+  font-weight: 700;
+  font-size: 26px;
+  line-height: 1.1;
+  white-space: pre;
+}
+
+.detail .rds .rt {
+  margin-top: 4px;
+  font-size: 15px;
+}
+
+.detail .rds .meta {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.detail .listen {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+
+.detail .why {
+  margin: 0 0 16px;
+}
+
+.detail .why h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.detail .why .conf {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.detail .why ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+.note.small {
+  font-size: 12px;
 }
 
 .detail .warn {

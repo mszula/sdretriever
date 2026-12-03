@@ -16,9 +16,9 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const entries = useMemo(
-    () => currentEntries(snap.radios, snap.sessionStart),
+    () => currentEntries(snap.radios, snap.sessionStart, snap.bandPlan),
     // the inventory changes on its own schedule; inventoryVersion says when
-    [snap.radios, snap.sessionStart, snap.inventoryVersion],
+    [snap.radios, snap.sessionStart, snap.inventoryVersion, snap.bandPlan],
   );
 
   if (!snap.usbSupported) {
@@ -84,8 +84,20 @@ function Stats() {
   const snap = useStore();
   const radios = Object.values(snap.radios).filter((r) => r.status !== "absent");
   if (!radios.length) return null;
+  const rec = snap.recognition;
   return (
     <div className="stats">
+      {snap.listening && (
+        <span>
+          Słuchasz {snap.listening.station?.ps.trim() || `${(snap.listening.freqHz / 1e6).toFixed(2).replace(".", ",")} MHz`}, skan
+          wstrzymany
+        </span>
+      )}
+      {snap.scanning && rec.enabled && !snap.listening && (rec.busy || rec.queued > 0) && (
+        <span>
+          Rozpoznaję: nagrywam wycinek IQ{rec.queued > 0 && `, w kolejce ${rec.queued}`}
+        </span>
+      )}
       {radios.map((r) => (
         <span key={r.kind} className={r.status === "error" ? "err" : undefined}>
           {r.status === "error"

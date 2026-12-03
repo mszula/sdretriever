@@ -1,0 +1,428 @@
+//! RDS from the FM MPX signal. The 57 kHz carrier comes from the tripled phase
+//! of the 19 kHz pilot, the bit clock too (a bit is 16 pilot periods), then biphase, differential decoding,
+//! 26-bit blocks with CRC and offset words, groups 0A/0B (name, AF), 2A/2B (RadioText), 4A (clock).
+//!
+//! This works at any MPX sample rate (filters scale with it) and does not name PTY codes:
+//! RDS (Europe) and RBDS (North America) use different tables, so naming belongs to the UI and its region.
+
+use std::collections::HashMap;
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+use crate::filter::{convolve_same, lowpass, taps_for};
+
+const REF_FS: f64 = 228e3; // tap counts below are for 228 kHz and scaled from there
+const PILOT_HZ: f64 = 19e3;
+
+/// EBU character set (G0) for codes 0x80–0xFF.
+const G0: &str = "áàéèíìóòúùÑÇŞβ¡Ĳâäêëîïôöûüñçşğıĳªα©‰Ǧěňőπ€£$←↑→↓º¹²³±İńűµ¿÷°¼½¾§\
+                  ÁÀÉÈÍÌÓÒÚÙŘČŠŽĐĿÂÄÊËÎÏÔÖÛÜřčšžđŀÃÅÆŒŷÝÕØÞŊŔĆŚŹŦðãåæœŵýõøþŋŕćśźŧ ";
+
+fn char_of(c: u16) -> char {
+    match c {
+        0x20..=0x7E => c as u8 as char,
+        0x80..=0xFF => G0.chars().nth((c - 0x80) as usize).unwrap_or('·'),
+        _ => '·',
+    }
+}
+
+pub fn crc10(info: u16) -> u16 {
+    let mut reg = (info as u32) << 10;
+    for i in (10..=25).rev() {
+        if reg >> i & 1 == 1 {
+            reg ^= 0x5B9 << (i - 10);
+        }
+    }
+    (reg & 0x3FF) as u16
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+pub enum Offset {
+    A,
+    B,
+    C,
+    Cp,
+    D,
+}
+
+pub const OFFSET_WORDS: [(u16, Offset); 5] =
+    [(0x0FC, Offset::A), (0x198, Offset::B), (0x168, Offset::C), (0x350, Offset::Cp), (0x1B4, Offset::D)];
+
+/// A group: blocks A..D, C and D missing when their CRC failed.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Group {
+    pub a: u16,
+    pub b: u16,
+    pub c: Option<u16>,
+    pub d: Option<u16>,
+}
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct Clock {
+    /// UTC, milliseconds since 1970.
+    pub utc_ms: f64,
+    /// Local time offset from UTC, minutes.
+    pub offset_min: i32,
+}
+
+/// What one MPX buffer yielded.
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct Decoded {
+    pub pilot_hz: f64,
+    /// Pilot power over the noise next to it, dB: > ~10 dB means a stereo broadcast FM station.
+    pub pilot_snr_db: f64,
+    pub bits: usize,
+    pub blocks: usize,
+    pub groups: Vec<Group>,
+}
+
+/// Recovers RDS groups from MPX samples at `fs`.
+pub fn decode_mpx(m: &[f32], fs: f64) -> Decoded {
+    let n = m.len();
+    if n < (fs * 0.2) as usize {
+        return Decoded::default();
+    }
+    let mc: Vec<Complex32> = m.iter().map(|&v| Complex32::new(v, 0.0)).collect();
+
+    // pilot: shift 19 kHz to zero and keep ±150 Hz
+    let w0 = 2.0 * std::f64::consts::PI * PILOT_HZ / fs;
+    let shifted: Vec<Complex32> = mc
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let (s, c) = (w0 * i as f64).sin_cos();
+            v * Complex32::new(c as f32, -s as f32)
+        })
+        .collect();
+    let narrow = lowpass(taps_for(2001, REF_FS, fs), 150.0, fs);
+    let pilot = convolve_same(&shifted, &narrow);
+    let pilot_power: f64 = pilot.iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / n as f64;
+
+    // noise next to the pilot (17.5 kHz, same filter) for the pilot SNR
+    let w1 = 2.0 * std::f64::consts::PI * 17.5e3 / fs;
+    let beside: Vec<Complex32> = mc
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let (s, c) = (w1 * i as f64).sin_cos();
+            v * Complex32::new(c as f32, -s as f32)
+        })
+        .collect();
+    let noise_power: f64 =
+        convolve_same(&beside, &narrow).iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / n as f64;
+    let pilot_snr_db = 10.0 * ((pilot_power + 1e-30) / (noise_power + 1e-30)).log10();
+
+    // absolute pilot phase (f64: it grows to ~2π·19000·t)
+    let mut phase = vec![0f64; n];
+    let mut prev = 0f64;
+    let mut unwrapped = 0f64;
+    for (i, p) in pilot.iter().enumerate() {
+        let a = p.arg() as f64;
+        let mut d = a - prev;
+        if d > std::f64::consts::PI {
+            d -= 2.0 * std::f64::consts::PI;
+        } else if d < -std::f64::consts::PI {
+            d += 2.0 * std::f64::consts::PI;
+        }
+        unwrapped += if i == 0 { a } else { d };
+        prev = a;
+        phase[i] = unwrapped + w0 * i as f64;
+    }
+    let pilot_hz = slope(&phase, fs) / (2.0 * std::f64::consts::PI);
+
+    // RDS: 57 kHz (3 × pilot phase) to zero, ±2.4 kHz, BPSK rotated onto the real axis
+    let base: Vec<Complex32> = m
+        .iter()
+        .zip(&phase)
+        .map(|(&v, &ph)| {
+            let (s, c) = (3.0 * ph).sin_cos();
+            Complex32::new(v * c as f32, -v * s as f32)
+        })
+        .collect();
+    let mut b = convolve_same(&base, &lowpass(taps_for(801, REF_FS, fs), 2400.0, fs));
+    let sq: Complex32 = b.iter().map(|v| v * v).sum();
+    let rot = Complex32::from_polar(1.0, -sq.arg() / 2.0);
+    for v in &mut b {
+        *v *= rot;
+    }
+
+    // bit timing from the pilot phase: try 32 offsets, keep the one with the most decisive soft bits
+    let u: Vec<f64> = phase.iter().map(|ph| ph / (2.0 * std::f64::consts::PI * 16.0)).collect();
+    let mut best: Option<(f64, Vec<f64>)> = None;
+    for step in 0..32 {
+        let o = step as f64 / 32.0;
+        // without a pilot the phase may wander backwards, so size the bins from the real extremes
+        let (lo, hi) = u.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+        let k0 = (lo - o).floor() as i64;
+        let len = ((hi - o).floor() as i64 - k0 + 1) as usize;
+        let mut soft = vec![0f64; len];
+        for (uv, bv) in u.iter().zip(&b) {
+            let f = uv - o;
+            let k = f.floor();
+            let pol = if f - k < 0.5 { 1.0 } else { -1.0 };
+            soft[(k as i64 - k0) as usize] += bv.re as f64 * pol;
+        }
+        if soft.len() < 3 {
+            continue;
+        }
+        let soft = soft[1..soft.len() - 1].to_vec();
+        let e: f64 = soft.iter().map(|v| v.abs()).sum();
+        if best.as_ref().is_none_or(|(be, _)| e > *be) {
+            best = Some((e, soft));
+        }
+    }
+    let Some((_, soft)) = best else { return Decoded { pilot_hz, pilot_snr_db, ..Default::default() } };
+    let hard: Vec<u8> = soft.iter().map(|&v| (v > 0.0) as u8).collect();
+    let bits: Vec<u8> = hard.windows(2).map(|w| w[0] ^ w[1]).collect();
+
+    let blocks = find_blocks(&bits);
+    let groups = assemble(&blocks);
+    Decoded { pilot_hz, pilot_snr_db, bits: bits.len(), blocks: blocks.len(), groups }
+}
+
+/// Least-squares slope of y over time.
+fn slope(y: &[f64], fs: f64) -> f64 {
+    let n = y.len() as f64;
+    let mt = (n - 1.0) / 2.0 / fs;
+    let my = y.iter().sum::<f64>() / n;
+    let (mut num, mut den) = (0.0, 0.0);
+    for (i, v) in y.iter().enumerate() {
+        let t = i as f64 / fs - mt;
+        num += t * (v - my);
+        den += t * t;
+    }
+    num / den
+}
+
+/// Every position where 26 bits carry a valid CRC with a known offset word: (position, offset, info).
+pub fn find_blocks(bits: &[u8]) -> Vec<(usize, Offset, u16)> {
+    let mut w: u32 = 0;
+    let mut out = Vec::new();
+    for (i, &bt) in bits.iter().enumerate() {
+        w = ((w << 1) | bt as u32) & ((1 << 26) - 1);
+        if i >= 25 {
+            let info = (w >> 10) as u16;
+            let chk = (w & 0x3FF) as u16;
+            let syndrome = chk ^ crc10(info);
+            if let Some((_, o)) = OFFSET_WORDS.iter().find(|(word, _)| *word == syndrome) {
+                out.push((i - 25, *o, info));
+            }
+        }
+    }
+    out
+}
+
+fn assemble(blocks: &[(usize, Offset, u16)]) -> Vec<Group> {
+    let at: HashMap<(usize, u8), u16> = blocks.iter().map(|&(p, o, v)| ((p, o as u8), v)).collect();
+    let get = |p: usize, o: Offset| at.get(&(p, o as u8)).copied();
+    blocks
+        .iter()
+        .filter(|(_, o, _)| *o == Offset::A)
+        .filter_map(|&(p, _, a)| {
+            let b = get(p + 26, Offset::B)?;
+            let c = get(p + 52, Offset::C).or(get(p + 52, Offset::Cp));
+            Some(Group { a, b, c, d: get(p + 78, Offset::D) })
+        })
+        .collect()
+}
+
+/// Station details gathered from groups, possibly over many captures. Missing characters stay '\0' until heard.
+#[derive(Clone, Debug, Serialize)]
+pub struct Station {
+    pub pi: u16,
+    pub ps: String,
+    pub rt: String,
+    pub pty: Option<u8>,
+    pub tp: bool,
+    pub ta: bool,
+    pub af_mhz: Vec<f32>,
+    pub clock: Option<Clock>,
+    pub groups: u32,
+    pub group_types: Vec<(String, u32)>,
+    /// Name complete (all four segments heard).
+    pub ps_complete: bool,
+}
+
+#[derive(Default)]
+pub struct Accumulator {
+    pi_votes: HashMap<u16, u32>,
+    ps: [char; 8],
+    ps_seen: u8,
+    rt: Vec<char>,
+    rt_seen: u32,
+    rt_ab: Option<bool>,
+    rt_end: Option<usize>,
+    pty: HashMap<u8, u32>,
+    tp: (u32, u32),
+    ta: (u32, u32),
+    af: std::collections::BTreeSet<u16>,
+    clock: Option<Clock>,
+    types: HashMap<String, u32>,
+    groups: u32,
+}
+
+impl Accumulator {
+    pub fn new() -> Self {
+        Self { ps: ['\0'; 8], rt: vec!['\0'; 64], ..Default::default() }
+    }
+
+    pub fn add(&mut self, groups: &[Group]) {
+        for g in groups {
+            *self.pi_votes.entry(g.a).or_default() += 1;
+        }
+        let Some(pi) = self.pi() else { return };
+        for g in groups.iter().filter(|g| g.a == pi) {
+            self.groups += 1;
+            let (t, ver) = (g.b >> 12 & 0xF, g.b >> 11 & 1);
+            *self.types.entry(format!("{t}{}", if ver == 0 { 'A' } else { 'B' })).or_default() += 1;
+            *self.pty.entry((g.b >> 5 & 0x1F) as u8).or_default() += 1;
+            if g.b >> 10 & 1 == 1 {
+                self.tp.0 += 1
+            } else {
+                self.tp.1 += 1
+            }
+            match (t, ver) {
+                (0, _) => {
+                    if let Some(d) = g.d {
+                        let seg = (g.b & 3) as usize;
+                        self.ps[2 * seg] = char_of(d >> 8);
+                        self.ps[2 * seg + 1] = char_of(d & 0xFF);
+                        self.ps_seen |= 1 << seg;
+                    }
+                    if g.b >> 4 & 1 == 1 {
+                        self.ta.0 += 1
+                    } else {
+                        self.ta.1 += 1
+                    }
+                    if ver == 0
+                        && let Some(c) = g.c
+                    {
+                        for code in [c >> 8, c & 0xFF] {
+                            if (1..=204).contains(&code) {
+                                self.af.insert(code);
+                            }
+                        }
+                    }
+                }
+                (2, _) => {
+                    // the A/B flag flips when the station starts a new text
+                    let ab = g.b >> 4 & 1 == 1;
+                    if self.rt_ab.is_some_and(|x| x != ab) {
+                        self.rt = vec!['\0'; 64];
+                        self.rt_seen = 0;
+                        self.rt_end = None;
+                    }
+                    self.rt_ab = Some(ab);
+                    let seg = (g.b & 0xF) as usize;
+                    let chars: Vec<u16> = match (ver, g.c, g.d) {
+                        (0, Some(c), Some(d)) => vec![c >> 8, c & 0xFF, d >> 8, d & 0xFF],
+                        (1, _, Some(d)) => vec![d >> 8, d & 0xFF],
+                        _ => continue,
+                    };
+                    let base = seg * chars.len();
+                    for (j, &ch) in chars.iter().enumerate() {
+                        if ch == 0x0D {
+                            self.rt_end = Some(self.rt_end.map_or(base + j, |e| e.min(base + j)));
+                        } else if base + j < 64 {
+                            self.rt[base + j] = char_of(ch);
+                        }
+                    }
+                    self.rt_seen |= 1 << seg;
+                }
+                (4, 0) => {
+                    if let (Some(c), Some(d)) = (g.c, g.d) {
+                        self.clock = Some(clock(g.b, c, d));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn pi(&self) -> Option<u16> {
+        self.pi_votes.iter().max_by_key(|(_, n)| **n).map(|(pi, _)| *pi)
+    }
+
+    pub fn station(&self) -> Option<Station> {
+        let pi = self.pi()?;
+        let ps: String = self.ps.iter().map(|&c| if c == '\0' { ' ' } else { c }).collect();
+        let end = self.rt_end.unwrap_or(64);
+        let rt: String = self.rt[..end].iter().map(|&c| if c == '\0' { ' ' } else { c }).collect();
+        let mut group_types: Vec<(String, u32)> = self.types.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        group_types.sort();
+        Some(Station {
+            pi,
+            ps,
+            rt: rt.trim_end().to_string(),
+            pty: self.pty.iter().max_by_key(|(_, n)| **n).map(|(p, _)| *p),
+            tp: self.tp.0 > self.tp.1,
+            ta: self.ta.0 > self.ta.1,
+            af_mhz: self.af.iter().map(|&c| 87.5 + 0.1 * c as f32).collect(),
+            clock: self.clock.clone(),
+            groups: self.groups,
+            group_types,
+            ps_complete: self.ps_seen == 0xF,
+        })
+    }
+}
+
+fn clock(b: u16, c: u16, d: u16) -> Clock {
+    let mjd = (((b & 3) as i64) << 15) | (c >> 1) as i64;
+    let hour = (((c & 1) << 4) | (d >> 12)) as i64;
+    let minute = (d >> 6 & 0x3F) as i64;
+    let offset = (d & 0x1F) as i32 * 30 * if d >> 5 & 1 == 1 { -1 } else { 1 };
+    // MJD 40587 is 1970-01-01
+    let utc_ms = ((mjd - 40587) * 86_400 + hour * 3600 + minute * 60) as f64 * 1000.0;
+    Clock { utc_ms, offset_min: offset }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::cs8_to_complex;
+    use crate::fm::mpx_of;
+    use crate::rds_synth::{SynthStation, synth_cs8};
+
+    #[test]
+    fn crc_of_a_known_block() {
+        // checked by hand against the generator polynomial
+        let info = 0x3201u16;
+        let check = crc10(info);
+        let word = ((info as u32) << 10) | (check ^ 0x0FC) as u32;
+        let bits: Vec<u8> = (0..26).rev().map(|i| (word >> i & 1) as u8).collect();
+        assert_eq!(find_blocks(&bits), vec![(0, Offset::A, info)]);
+    }
+
+    #[test]
+    fn decodes_a_synthetic_station_end_to_end() {
+        let fs = 2.28e6;
+        let st = SynthStation::example(300e3);
+        let cs8 = synth_cs8(fs, 3.0, &[st.clone()], 0.02, 7);
+        let iq = cs8_to_complex(&cs8);
+        let (mpx, fs_mpx, _) = mpx_of(&iq, fs, 300e3);
+        let d = decode_mpx(&mpx, fs_mpx);
+        assert!((d.pilot_hz - 19e3).abs() < 1.0, "pilot {}", d.pilot_hz);
+        assert!(d.pilot_snr_db > 20.0, "pilot snr {}", d.pilot_snr_db);
+        let mut acc = Accumulator::new();
+        acc.add(&d.groups);
+        let s = acc.station().expect("RDS");
+        assert_eq!(s.pi, st.pi);
+        assert_eq!(s.ps, st.ps);
+        assert!(s.ps_complete);
+        assert_eq!(s.rt, st.rt);
+        assert_eq!(s.pty, Some(st.pty));
+        let c = s.clock.expect("clock");
+        assert_eq!(c.offset_min, 60);
+    }
+
+    #[test]
+    fn no_station_means_no_pilot_and_no_groups() {
+        let fs = 2.28e6;
+        let cs8 = synth_cs8(fs, 1.0, &[], 0.05, 3);
+        let (mpx, fs_mpx, _) = mpx_of(&cs8_to_complex(&cs8), fs, 300e3);
+        let d = decode_mpx(&mpx, fs_mpx);
+        assert!(d.pilot_snr_db < 6.0, "pilot snr {}", d.pilot_snr_db);
+        assert!(d.groups.is_empty());
+    }
+}

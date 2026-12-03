@@ -1,13 +1,14 @@
 // Runs the detector (Rust/WASM) for one radio. Separate from the radio worker so a slow analysis never
 // stalls USB reads.
-import init, { Detector } from "../dsp/pkg/eter_dsp.js";
+import init, { Detector, Identifier } from "../dsp/pkg/eter_dsp.js";
 import { scope } from "./scope.ts";
-import type { DetectedSignal, FromAnalysis, ToAnalysis } from "./protocol.ts";
+import type { DetectedSignal, FromAnalysis, Identified, ToAnalysis } from "./protocol.ts";
 
 const MIN_INTERVAL_MS = 1000;
 
 const ready = init();
 let detector: Detector | null = null;
+let identifier: Identifier | null = null;
 let dirty = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lastRun = 0;
@@ -54,5 +55,18 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
     schedule();
   } else if (m.type === "clear") {
     detector?.clear();
+  } else if (m.type === "identify") {
+    // the recogniser lives as long as the worker, so RDS keeps filling in across captures
+    identifier ??= new Identifier();
+    const t0 = performance.now();
+    const results = identifier.identify(
+      new Uint8Array(m.cs8),
+      m.sampleRate,
+      Float64Array.from(m.targets, (t) => t.freqHz - m.centerHz),
+      Float64Array.from(m.targets, (t) => t.widthHz),
+      m.targets.map((t) => t.key),
+    ) as Identified[];
+    const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0 };
+    scope.postMessage(msg);
   }
 };

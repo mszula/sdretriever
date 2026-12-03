@@ -3,9 +3,12 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { DetectedSignal, RadioKind, ScanSettings, SignalKind } from "./radio/protocol.ts";
+import type { Classification, DetectedSignal, RadioKind, RdsStation, ScanSettings, SignalKind } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
+
+/** What the signal turned out to be after an IQ capture. */
+export type Identity = Classification & { at: number };
 
 export type Emitter = {
   id?: number;
@@ -26,6 +29,8 @@ export type Emitter = {
   places: Sighting[];
   label?: string;
   note?: string;
+  identity?: Identity;
+  rds?: RdsStation;
 };
 
 /** Mean level per bin recorded with the antenna off: what the radio produces on its own. */
@@ -144,6 +149,18 @@ export class Inventory {
 
   async deleteFingerprint(key: string) {
     await this.db.delete("fingerprints", key);
+  }
+
+  /** Stores what a capture found out. A confident older answer is not replaced by a weaker new one. */
+  async setIdentity(id: number, c: Classification, rds: RdsStation | null) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const old = e.identity;
+    const fresh = !old || c.confidence >= old.confidence - 0.15 || Date.now() - old.at > 3_600_000;
+    if (fresh) e.identity = { ...c, at: Date.now() };
+    else e.identity = { ...old, at: Date.now() };
+    if (rds) e.rds = rds;
+    await this.db.put("emitters", e);
   }
 
   async update(e: Emitter) {

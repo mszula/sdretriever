@@ -95,18 +95,33 @@ Ekrany zamiast trybów demodulacji:
 
 ## Jak rozpoznawać sygnały
 
-Cztery warstwy, od taniej do pewnej:
+Po tym, jak sygnał wygląda i co da się z niego zdekodować, a nie po częstotliwości. Plany pasm różnią się między
+krajami (FM w Japonii od 76 MHz, OIRT 66–74 MHz, ISM 433 MHz w Europie i 915 MHz w USA), a eter ma docelowo
+działać u każdego. Decyzja z 2026-12-03.
 
-1. **Plan pasm.** Częstotliwość i szerokość dają listę hipotez. Tabela pasm to zaczątek;
-   docelowo dane z Krajowej Tablicy Przeznaczeń Częstotliwości.
-2. **Cechy sygnału.** Szerokość, kształt widma, zachowanie w czasie (ciągły, paczki, okresowy), szybkość
-   symboli. Dla OFDM korelacja przedrostka cyklicznego zdradza długość FFT, a ta jednoznacznie odróżnia DVB-T2
-   od DAB, LTE i Wi-Fi. Reguły, a nie sieć neuronowa: tanie i da się wyjaśnić użytkownikowi.
-3. **Potwierdzenie dekoderem.** Dopasowany dekoder próbuje odebrać ramkę. Poprawne CRC albo synchronizacja to
-   pewne rozpoznanie bez fałszywych alarmów (PSS → LTE, BSCH z CRC → TETRA, PI z RDS → konkretna stacja FM).
-4. **Bazy zewnętrzne.** Kontekst: pozwolenia radiowe UKE (maszty, nadajniki FM i TV), BTSearch, FMLIST,
-   SatNOGS DB (nadajniki satelitów), Signal Identification Wiki. Bez backendu nie pobierzemy ich w locie (CORS),
-   więc skrypt przy budowaniu zamienia je na statyczny JSON w aplikacji.
+1. **Wykrycie w przemiataniu.** Detektor (`dsp/src/detector.rs`) daje kandydatów: zakres, szczyt, charakter
+   (ciągły, przerywany, paczki).
+2. **Wycinek IQ.** Harmonogram w przerwach skanu nagrywa krótkie IQ wokół kandydatów: wąskie razem po kilka w
+   4,56 MS/s przez 1,5 s, szerokie w 20 MS/s przez 80 ms. Wzmocnienie ustawia się samo (cel: RMS ok. 20 poziomów
+   przetwornika, bez obcinania).
+3. **Cechy** (`dsp/src/features.rs`): szerokość zajmowana (99% mocy), płaskość widma, nośna w środku, obwiednia
+   (stała jak FM/FSK albo zmienna jak OFDM/AM), paczki i ich rytm, OFDM z przedrostka cyklicznego (czas symbolu
+   wprost wskazuje standard: Wi-Fi 3,2 µs, LTE/NR 66,7 µs, DAB 1 ms, DVB-T/T2 112–3584 µs, ISDB-T), pilot
+   stereo 19 kHz i RDS, poziomy i szybkość FSK.
+4. **Klasa z dowodami** (`dsp/src/classify.rs`): klasa, rodzina, pewność i lista dowodów jako klucze z liczbami.
+   Słowa do nich są w `app/src/classes.ts`, więc inny język to druga tabela.
+5. **Potwierdzenie dekoderem.** Poprawne CRC albo synchronizacja to pewne rozpoznanie (RDS → konkretna stacja
+   FM; dalej PSS → LTE, BSCH → TETRA itd.).
+6. **Plan pasm jako podpowiedź.** Tylko w szczegółach i dla sygnałów jeszcze niesprawdzonych, z regionu
+   wybranego w ustawieniach (na razie Polska albo wyłączone). Nazwy sygnału z niego nie bierzemy.
+7. **Bazy zewnętrzne** (później): pozwolenia radiowe, BTSearch, FMLIST, SatNOGS DB, Signal Identification Wiki,
+   też zależnie od kraju.
+
+Na prawdziwym sygnale (korpus `skany/korpus/`, antena w słabym miejscu): LTE na 813,5 MHz i blok 945–951 MHz
+rozpoznane po symbolu 66,7 µs (polski plan nazywa ten drugi "GSM/LTE 900"), na 2,4 GHz OFDM z parametrami
+DVB-T 8K (prawdopodobnie bezprzewodowa kamera albo nadajnik wideo), brak fałszywych OFDM w paśmie lotniczym.
+Pułapki, które wyszły po drodze: okresowy sygnał (grzebień zakłóceń, ton testowy) też pasuje do przedrostka,
+więc sprawdzamy, czy przy 2·Tu korelacja znika; artefakty transferów USB HackRF (ok. 412,8 µs) to nie OFDM.
 
 Klasyfikator ML (np. modele z TorchSig) ma sens dopiero dla nieznanych sygnałów, później.
 
