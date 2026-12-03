@@ -1,3 +1,4 @@
+import { EyeOff, Star } from "lucide-react";
 import { useState } from "react";
 
 import { formatFreq, formatWidth } from "../bands.ts";
@@ -5,7 +6,8 @@ import { categoryLabel } from "../ble.ts";
 import { FAMILIES, classLabel, type Family } from "../classes.ts";
 import { ago, findEntry, kindShort, plural, shownFreq, type Entry, type Selection } from "../signals.ts";
 import type { BleReport } from "../radio/protocol.ts";
-import type { RadioState } from "../store.ts";
+import { FAMILY_ICONS, StateIcon, type RecognitionState } from "../icons.tsx";
+import { MIN_SWEEPS, store, useStore, type RadioState } from "../store.ts";
 
 type Props = {
   entries: Entry[];
@@ -37,11 +39,25 @@ export function SignalList(props: Props) {
   })).filter((g) => g.items.length);
   const fresh = shown.filter((e) => e.isNew && !e.spur).length;
   const known = shown.filter((e) => e.identity).length;
+  const rec = useStore().recognition;
+  const stateOf = (e: Entry): RecognitionState => {
+    // a target is keyed by its emitter, or by frequency when it had none yet when it was planned
+    const keys = [e.emitter?.id !== undefined ? `e${e.emitter.id}` : "", `f${Math.round(e.s.freq / 1e3)}`].filter(Boolean);
+    const has = (list: string[]) => keys.some((k) => list.includes(k));
+    if (has(rec.capturing) || has(rec.analyzing)) return "now";
+    if (has(rec.waiting)) return "waiting";
+    return e.identity ? "done" : "never";
+  };
+  const now = shown.find((e) => stateOf(e) === "now");
+  const hackrf = radios.find((r) => r.kind === "hackrf");
+  const warming = scanning && hackrf && hackrf.status === "scanning" && hackrf.sweeps < MIN_SWEEPS.hackrf;
 
   return (
     <section aria-labelledby="around-title">
       <div className="pane-title">
-        <h2 id="around-title">Wokół Ciebie</h2>
+        <h2 id="around-title" className="sr-only">
+          Wokół Ciebie
+        </h2>
         {shown.length > 0 && (
           <span className="count">
             {shown.length} {plural(shown.length, "sygnał", "sygnały", "sygnałów")}, rozpoznanych {known}
@@ -63,6 +79,21 @@ export function SignalList(props: Props) {
         )}
       </div>
 
+      {warming && hackrf && (
+        <Progress
+          value={hackrf.sweeps}
+          max={MIN_SWEEPS.hackrf}
+          label={`Pierwszy przegląd pasma: przebieg ${hackrf.sweeps} z ${MIN_SWEEPS.hackrf}. Detektor potrzebuje kilkunastu, żeby odróżnić sygnał od szumu.`}
+        />
+      )}
+      {!warming && shown.length > 0 && rec.enabled && known < shown.length && (
+        <Progress
+          value={known}
+          max={shown.length}
+          label={`Rozpoznane ${known} z ${shown.length}${now ? `, teraz ${formatFreq(shownFreq(now), shownFreq(now) >= 1e9 ? 4 : 3)}` : ""}${rec.waiting.length ? `, w kolejce ${rec.waiting.length}` : ""}.${store.snap.listening || store.snap.tracking || store.snap.sensing ? " Wstrzymane, bo radio jest zajęte." : ""}`}
+        />
+      )}
+
       {shown.length > 40 && radios.some((r) => r.kind === "hackrf" && r.grid && !r.fingerprint && !r.recording) && (
         <p className="hint">
           Część tych kresek robi sam HackRF. Nagraj odcisk radia (ok. 15 sekund bez anteny), a znikną z listy.{" "}
@@ -72,7 +103,7 @@ export function SignalList(props: Props) {
         </p>
       )}
 
-      {shown.length === 0 && (
+      {shown.length === 0 && !warming && (
         <p className="note">
           {scanning
             ? "Detektor zbiera przebiegi: z HackRF potrzebuje ok. 20 (15 sekund), żeby odróżnić sygnał od szumu."
@@ -92,12 +123,15 @@ export function SignalList(props: Props) {
         return (
           <div className="group" key={g.family}>
             <h3>
-              <span className="swatch" style={{ background: FAMILIES[g.family].color }} />
+              {(() => {
+                const Icon = FAMILY_ICONS[g.family];
+                return <Icon className="icon" size={16} style={{ color: FAMILIES[g.family].color }} aria-hidden="true" />;
+              })()}
               {FAMILIES[g.family].label}
               <span className="n">{g.items.length}</span>
             </h3>
             {visible.map((e) => (
-              <SignalRow key={e.key} e={e} active={e === selected} onSelect={onSelect} />
+              <SignalRow key={e.key} e={e} active={e === selected} onSelect={onSelect} state={stateOf(e)} />
             ))}
             {g.items.length > PER_GROUP && (
               <button className="more" aria-expanded={expanded} onClick={toggle}>
@@ -111,7 +145,18 @@ export function SignalList(props: Props) {
   );
 }
 
-function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelect: (s: Selection) => void }) {
+function Progress({ value, max, label }: { value: number; max: number; label: string }) {
+  return (
+    <div className="progress">
+      <div className="track" role="progressbar" aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} aria-label={label}>
+        <span style={{ width: `${Math.min(100, (value / Math.max(1, max)) * 100)}%` }} />
+      </div>
+      <span className="label">{label}</span>
+    </div>
+  );
+}
+
+function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; onSelect: (s: Selection) => void; state: RecognitionState }) {
   const s = e.s;
   const strength = Math.max(4, Math.min(100, (s.peak_db / 50) * 100));
   const name = e.emitter?.label || (e.identity ? classLabel(e.identity, e.rds) : null);
@@ -122,10 +167,14 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
       onClick={() => onSelect({ radio: e.radio, freq: s.freq })}
     >
       <span className="bar" style={{ background: e.color }} />
+      <span className="state" title={state === "now" ? "Rozpoznaję" : state === "waiting" ? "W kolejce do rozpoznania" : undefined}>
+        <StateIcon state={state} family={e.family} color={e.color} />
+      </span>
       <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>
       <span className="what">
         <div className="name">
-          {e.emitter?.starred && <span className="mark" title="Oznaczony jako ciekawy">★ </span>}
+          {e.emitter?.starred && <Star className="icon mark" size={14} aria-label="oznaczony jako ciekawy" />}
+          {e.emitter?.hidden && <EyeOff className="icon muted" size={14} aria-label="ukryty" />}
           {name ?? <span className="pending">{e.hint ? `${e.hint.label}?` : "Jeszcze nie sprawdzony"}</span>}
           {e.emitter?.watched && <span className="watch">obserwowany</span>}
           {e.isNew && !e.spur && <span className="new">nowy</span>}

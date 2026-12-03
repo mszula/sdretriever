@@ -1,3 +1,17 @@
+import {
+  Bell,
+  BellOff,
+  BellRing,
+  EyeOff,
+  Play,
+  Plane,
+  ScanSearch,
+  Sparkles,
+  Square,
+  Star,
+  Thermometer,
+  type LucideIcon,
+} from "lucide-react";
 // The journal: what happened, newest first, a day at a time. A line about a signal that is on the air now opens
 // its card.
 import { formatFreq } from "../bands.ts";
@@ -47,6 +61,24 @@ function text(ev: JournalEvent): string {
   }
 }
 
+const KIND_ICONS: Record<JournalEvent["kind"], LucideIcon> = {
+  session_start: Play,
+  session_end: Square,
+  new: Sparkles,
+  new_many: Sparkles,
+  identified: ScanSearch,
+  flag: Star,
+  appeared: BellRing,
+  gone: BellOff,
+  aircraft: Plane,
+  device: Thermometer,
+};
+
+function iconOf(ev: JournalEvent): LucideIcon {
+  if (ev.kind === "flag") return ev.flag === "watch" ? Bell : ev.flag === "hide" ? EyeOff : Star;
+  return KIND_ICONS[ev.kind];
+}
+
 function day(t: number): string {
   const d = new Date(t);
   const today = new Date();
@@ -89,7 +121,10 @@ export function Journal({ entries, onSelect }: Props) {
                   <time dateTime={new Date(ev.at).toISOString()}>
                     {new Date(ev.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}
                   </time>
-                  <span className="dot" style={{ background: family ? FAMILIES[family].color : "transparent" }} />
+                  {(() => {
+                    const Icon = iconOf(ev);
+                    return <Icon className="icon" size={15} style={{ color: family ? FAMILIES[family].color : "var(--ink-3)" }} aria-hidden="true" />;
+                  })()}
                   <span className="what">{text(ev)}</span>
                 </>
               );

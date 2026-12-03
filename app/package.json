@@ -18,6 +18,7 @@
     "@jtarrio/webrtlsdr": "^3.0.7",
     "idb": "^8.0.4",
     "leaflet": "^1.9.4",
+    "lucide-react": "^1.87.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

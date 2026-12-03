@@ -9,7 +9,16 @@ export function SettingsPanel() {
   const snap = useStore();
   const [s, setS] = useState<ScanSettings>(snap.settings);
   const set = (patch: Partial<ScanSettings>) => setS({ ...s, ...patch });
-  const setHackrf = (patch: Partial<ScanSettings["hackrf"]>) => set({ hackrf: { ...s.hackrf, ...patch } });
+  // gains apply at once, while scanning; the range and resolution wait for "Zastosuj" (they change the grid)
+  const setHackrf = (patch: Partial<ScanSettings["hackrf"]>) => {
+    const hackrf = { ...s.hackrf, ...patch };
+    setS({ ...s, hackrf });
+    store.setGains(hackrf, s.rtlGain);
+  };
+  const setRtlGain = (rtlGain: number | null) => {
+    setS({ ...s, rtlGain });
+    store.setGains(s.hackrf, rtlGain);
+  };
   const valid = s.loMhz >= 1 && s.hiMhz <= 6000 && s.hiMhz - s.loMhz >= 20;
 
   return (
@@ -44,6 +53,7 @@ export function SettingsPanel() {
 
       <fieldset>
         <legend>HackRF</legend>
+        <p className="note">Wzmocnienie zmienia się od razu, w trakcie skanu.</p>
         <label>
           Wzmocnienie LNA <output>{s.hackrf.lna} dB</output>
           <input type="range" min={0} max={40} step={8} value={s.hackrf.lna} onChange={(e) => setHackrf({ lna: +e.target.value })} />
@@ -61,13 +71,13 @@ export function SettingsPanel() {
       <fieldset>
         <legend>RTL-SDR</legend>
         <label className="check">
-          <input type="checkbox" checked={s.rtlGain === null} onChange={(e) => set({ rtlGain: e.target.checked ? null : 30 })} />
+          <input type="checkbox" checked={s.rtlGain === null} onChange={(e) => setRtlGain(e.target.checked ? null : 30)} />
           Automatyczne wzmocnienie (poziomy między krokami będą skakać)
         </label>
         {s.rtlGain !== null && (
           <label>
             Wzmocnienie <output>{s.rtlGain} dB</output>
-            <input type="range" min={0} max={50} step={1} value={s.rtlGain} onChange={(e) => set({ rtlGain: +e.target.value })} />
+            <input type="range" min={0} max={50} step={1} value={s.rtlGain} onChange={(e) => setRtlGain(+e.target.value)} />
           </label>
         )}
       </fieldset>

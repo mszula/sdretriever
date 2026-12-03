@@ -33,6 +33,10 @@ async function open(vendorId: number, productId: number, serial: string) {
   post({ type: "opened", name, detail: usb.productName ?? "", ...range });
 }
 
+let pendingGain: number | null | undefined;
+let gridKey = "";
+let scanning = false;
+
 async function scan(s: ScanSettings) {
   if (!rtl) throw new Error("RTL-SDR is not open");
   const dev = rtl;
@@ -45,7 +49,10 @@ async function scan(s: ScanSettings) {
   await dev.resetBuffer();
   const sw = new RtlSweep(lo, hi, s.binHz, FFT);
   const step = sw.usable() * fs * 0.95; // slight overlap between steps
-  post({ type: "grid", grid: { startHz: sw.start_hz(), binHz: sw.bin_hz(), bins: sw.bins() } });
+  const key = `${lo}|${hi}|${s.binHz}`;
+  if (key !== gridKey || !scanning) post({ type: "grid", grid: { startHz: sw.start_hz(), binHz: sw.bin_hz(), bins: sw.bins() } });
+  gridKey = key;
+  scanning = true;
   let sweep = 0;
   try {
     while (run === id) {
@@ -53,6 +60,10 @@ async function scan(s: ScanSettings) {
       let bytes = 0;
       let lastPreview = t0;
       for (let f = lo + step / 2; f - step / 2 < hi && run === id; f += step) {
+        if (pendingGain !== undefined) {
+          await dev.setGain(pendingGain);
+          pendingGain = undefined;
+        }
         await dev.setCenterFrequency(f);
         await dev.readSamples(SETTLE_SAMPLES);
         const block = await dev.readSamples(STEP_SAMPLES);
@@ -82,8 +93,11 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     else if (m.type === "scan") {
       run++; // a scan already running ends at its next step
       void scan(m.settings).catch((err) => post({ type: "error", message: `RTL-SDR: ${err?.message ?? err}` }));
+    } else if (m.type === "gains") {
+      pendingGain = m.rtlGain; // taken at the next step of the sweep
     } else if (m.type === "stop") {
       run++;
+      scanning = false;
       post({ type: "stopped" });
     } else if (m.type === "close") {
       run++;

@@ -1,3 +1,4 @@
+import { MapPin, Play, Settings, Square, Usb } from "lucide-react";
 import type { GeoState } from "../geo.ts";
 import { plural } from "../signals.ts";
 import type { RadioKind } from "../radio/protocol.ts";
@@ -32,15 +33,15 @@ export function TopBar({ settingsOpen, onSettings }: Props) {
         {snap.presetId === "custom" && <option value="custom">Własne ustawienia</option>}
       </select>
       <button className="btn" aria-expanded={settingsOpen} onClick={onSettings}>
-        Ustawienia
+        <Settings className="icon" size={16} aria-hidden="true" /> Ustawienia
       </button>
       {snap.scanning ? (
         <button className="btn primary" onClick={() => store.stop()}>
-          Zatrzymaj
+          <Square className="icon" size={15} aria-hidden="true" /> Zatrzymaj
         </button>
       ) : (
         <button className="btn primary" disabled={!anyReady} onClick={() => void store.start()}>
-          Skanuj
+          <Play className="icon" size={15} aria-hidden="true" /> Skanuj
         </button>
       )}
     </header>
@@ -53,7 +54,7 @@ function RadioChip({ r }: { r: RadioState }) {
   if (r.status === "absent") {
     return (
       <button className="chip add" onClick={() => void store.connect(r.kind).catch(() => {})}>
-        Podłącz {NAMES[r.kind]}
+        <Usb className="icon" size={14} aria-hidden="true" /> Podłącz {NAMES[r.kind]}
       </button>
     );
   }
@@ -94,7 +95,7 @@ function GeoChip({ g }: { g: GeoState }) {
           : "Włącz lokalizację";
   return (
     <button className="chip add" onClick={() => store.geo.start()} disabled={g.status === "waiting"}>
-      {text}
+      <MapPin className="icon" size={14} aria-hidden="true" /> {text}
     </button>
   );
 }

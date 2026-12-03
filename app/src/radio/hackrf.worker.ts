@@ -10,6 +10,7 @@ import { findDevice, type Aircraft, type FromRadio, type ScanSettings, type ToRa
 const ready = init();
 let radio: HackRF | null = null;
 let assembler: HackrfSweep | null = null;
+let asmKey = "";
 let sweep = 0;
 /** The sweep to come back to after a capture or listening. */
 let lastScan: ScanSettings | null = null;
@@ -41,10 +42,13 @@ async function scan(s: ScanSettings, resume = false) {
   lastScan = s;
   const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), 20);
   const ranges = sweepRanges(lo, hi, s.skipMhz ?? []);
+  // a restart on the same grid (other bands skipped) keeps the detector's history
+  const sameGrid = assembler !== null && asmKey === `${lo}|${hi}|${s.binHz}`;
+  asmKey = `${lo}|${hi}|${s.binHz}`;
   assembler?.free();
   const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, s.binHz), SWEEP.sampleRate);
   assembler = asm;
-  if (!resume) post({ type: "grid", grid: { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() } });
+  if (!resume && !sameGrid) post({ type: "grid", grid: { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() } });
   let lastT = performance.now();
   let lastBytes = 0;
   let lastRow: Float32Array | null = null;
@@ -308,6 +312,11 @@ onmessage = (e: MessageEvent<ToRadio>) => {
     try {
       if (m.type === "open") await open(m.vendorId, m.productId, m.serial);
       else if (m.type === "scan") await scan(m.settings);
+      else if (m.type === "gains") {
+        // on the fly while sweeping; captures and listening set their own and come back to these
+        if (lastScan) lastScan = { ...lastScan, hackrf: m.hackrf };
+        if (assembler && radio) await radio.setGains(m.hackrf);
+      }
       else if (m.type === "stop") {
         lastScan = null;
         await stopListen(false);

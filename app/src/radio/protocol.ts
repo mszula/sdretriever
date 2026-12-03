@@ -21,6 +21,8 @@ export type Grid = { startHz: number; binHz: number; bins: number };
 export type ToRadio =
   | { type: "open"; vendorId: number; productId: number; serial: string }
   | { type: "scan"; settings: ScanSettings }
+  /** New gains for the running sweep, applied on the fly. */
+  | { type: "gains"; hackrf: HackrfGains; rtlGain: number | null }
   | { type: "stop" }
   | { type: "close" }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */

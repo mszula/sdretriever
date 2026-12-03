@@ -1,3 +1,4 @@
+import { Radar, ScrollText } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Journal } from "./components/Journal.tsx";
@@ -40,12 +41,8 @@ export function App() {
     setView({ lo, hi: Math.min(FULL_VIEW.hi, e.s.freq_hi + w * 4) });
   };
 
-  const select = (s: Selection) => {
-    setSelection(s);
-    const e = findEntry(entries, s);
-    // zoom in only when the signal is a sliver at the current scale
-    if (e && (e.s.freq_hi - e.s.freq_lo) / (view.hi - view.lo) < 0.002) showOnMap(e);
-  };
+  // selecting marks the signal on the map; zooming is the card's "Przybliż na mapie"
+  const select = (s: Selection) => setSelection(s);
 
   return (
     <div className="app">
@@ -66,10 +63,10 @@ export function App() {
         <div>
           <div className="tabs" role="tablist" aria-label="Widok">
             <button role="tab" aria-selected={pane === "around"} onClick={() => setPane("around")}>
-              Wokół Ciebie
+              <Radar className="icon" size={18} aria-hidden="true" /> Wokół Ciebie
             </button>
             <button role="tab" aria-selected={pane === "journal"} onClick={() => setPane("journal")}>
-              Dziennik
+              <ScrollText className="icon" size={18} aria-hidden="true" /> Dziennik
             </button>
           </div>
           {pane === "around" ? (

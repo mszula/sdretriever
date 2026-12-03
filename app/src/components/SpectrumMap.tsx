@@ -1,3 +1,4 @@
+import { Maximize2 } from "lucide-react";
 // "Mapa eteru": the band plan drawn like an allocation chart, the live sweep over it, detected signals marked,
 // and an activity strip coloured by service. Log frequency axis; wheel zooms, drag pans, double-click resets.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -149,7 +150,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
       {empty && <MapEmpty />}
       {(view.lo !== DEFAULT_VIEW.lo || view.hi !== DEFAULT_VIEW.hi) && (
         <button className="btn reset-view" onClick={() => onView(DEFAULT_VIEW)} title="Też: podwójne kliknięcie albo Esc">
-          Cały zakres
+          <Maximize2 className="icon" size={14} aria-hidden="true" /> Cały zakres
         </button>
       )}
       {hover && (
@@ -372,6 +373,28 @@ function draw(
     ctx.fillRect(x0, top - 6, Math.max(2, x1 - x0), SPEC_H - top + 6);
     ctx.globalAlpha = 1;
     ctx.fillRect(x0, top - 6, Math.max(2, x1 - x0), 3);
+  }
+
+  // the selected one stands out at any zoom: a framed band at least a few pixels wide and a pointer under it
+  if (selected) {
+    const c = (X(selected.s.freq_lo) + X(selected.s.freq_hi)) / 2;
+    const w = Math.max(8, X(selected.s.freq_hi) - X(selected.s.freq_lo));
+    if (c + w / 2 >= 0 && c - w / 2 <= width) {
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = selected.color;
+      ctx.fillRect(c - w / 2, top - 6, w, SPEC_H - top + 6);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(c - w / 2 + 0.75, top - 6 + 0.75, w - 1.5, SPEC_H - top + 4.5);
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(c, SPEC_H - 9);
+      ctx.lineTo(c - 6, SPEC_H);
+      ctx.lineTo(c + 6, SPEC_H);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
   for (const t of traces) {

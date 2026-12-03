@@ -38,7 +38,7 @@ const DETECTOR_SWEEPS: Record<RadioKind, number> = { hackrf: 120, rtlsdr: 20 };
 // HackRF rows hold one FFT per bin, so a bin's mean over n sweeps is Gamma-distributed: over 61k bins the
 // "6 dB above the floor" test lets through ~127 noise bins at n = 8, ~0.02 at 16, ~0.0002 at 20.
 // RTL rows already average ~128 FFTs per step.
-const MIN_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 2 };
+export const MIN_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 2 };
 const FINGERPRINT_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 3 };
 
 // Recognition captures. Narrow candidates share 4.56 MS/s captures (10 × 456 kHz, so FM decimates evenly);
@@ -157,7 +157,16 @@ type Snapshot = {
   sessionStart: number;
   usbSupported: boolean;
   bandPlan: BandPlan;
-  recognition: { enabled: boolean; queued: number; busy: boolean; done: number };
+  recognition: {
+    enabled: boolean;
+    queued: number;
+    busy: boolean;
+    done: number;
+    /** Target keys ("e12", emitter ids) being recorded, being analysed, and waiting. */
+    capturing: string[];
+    analyzing: string[];
+    waiting: string[];
+  };
   listening: Listening | null;
   tracking: Tracking | null;
   sensing: Sensing | null;
@@ -183,6 +192,8 @@ class Store {
   private jobInFlight: CaptureJob | null = null;
   /** Every capture sent to the radio, by id, so a late reply still finds its targets. */
   private sent = new Map<number, CaptureJob>();
+  /** Captures handed to the analysis worker and not answered yet: their target keys. */
+  private analyzing = new Map<number, string[]>();
   private nextJobId = 1;
   private lastPlan = 0;
   private jobTimer: ReturnType<typeof setTimeout> | null = null;
@@ -203,6 +214,9 @@ class Store {
       queued: 0,
       busy: false,
       done: 0,
+      capturing: [],
+      analyzing: [],
+      waiting: [],
     },
     listening: null,
     tracking: null,
@@ -250,7 +264,16 @@ class Store {
   }
 
   private setRecognition(patch: Partial<Snapshot["recognition"]>) {
-    this.set({ recognition: { ...this.snap.recognition, ...patch } });
+    const keys = (jobs: CaptureJob[]) => jobs.flatMap((j) => j.targets.flatMap((t) => t.key.split("+")));
+    this.set({
+      recognition: {
+        ...this.snap.recognition,
+        ...patch,
+        capturing: this.jobInFlight ? keys([this.jobInFlight]) : [],
+        analyzing: [...this.analyzing.values()].flat(),
+        waiting: keys(this.jobs),
+      },
+    });
   }
 
   /** Shows Chrome's device chooser; needs a click. */
@@ -358,6 +381,7 @@ class Store {
         this.sent.delete(m.id);
         if (this.jobInFlight?.id === m.id) this.jobInFlight = null;
         if (job) {
+          this.analyzing.set(m.id, job.targets.flatMap((t) => t.key.split("+")));
           this.toAnalysis(
             kind,
             { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets },
@@ -438,6 +462,7 @@ class Store {
 
   private onAnalysis(kind: RadioKind, m: FromAnalysis) {
     if (m.type === "identified") {
+      this.analyzing.delete(m.id);
       void this.applyIdentified(m.results);
       return;
     }
@@ -793,8 +818,25 @@ class Store {
   }
 
   applySettings(settings: ScanSettings, presetId = "custom") {
+    const cur = this.snap.settings;
+    const sameGrid = cur.loMhz === settings.loMhz && cur.hiMhz === settings.hiMhz && cur.binHz === settings.binHz;
+    if (sameGrid) {
+      // only the gains: on the fly, the sweep and the detector go on
+      this.set({ presetId });
+      this.setGains(settings.hackrf, settings.rtlGain);
+      return;
+    }
     this.set({ settings, presetId });
     if (this.snap.scanning) this.restart();
+  }
+
+  /** New gains while scanning: the radios take them on the fly, the fingerprint for them is loaded. */
+  setGains(hackrf: ScanSettings["hackrf"], rtlGain: number | null) {
+    this.set({ settings: { ...this.snap.settings, hackrf, rtlGain } });
+    for (const k of Object.keys(this.workers) as RadioKind[]) {
+      this.toRadio(k, { type: "gains", hackrf, rtlGain });
+      void this.loadFingerprint(k);
+    }
   }
 
   private readyRadios(): RadioKind[] {

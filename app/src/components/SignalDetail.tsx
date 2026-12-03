@@ -1,3 +1,4 @@
+import { Bell, BellRing, EyeOff, Headphones, Plane, Radar, ScanSearch, Square, Star, ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { formatFreq, formatWidth } from "../bands.ts";
@@ -83,12 +84,12 @@ export function SignalDetail({ entry, onShow }: Props) {
                 {snap.listening!.powerDb !== null && ` Sygnał ${snap.listening!.powerDb.toFixed(0)} dB.`}
               </span>
               <button className="btn primary" onClick={() => void store.endListening()}>
-                Przestań słuchać
+                <Square className="icon" size={15} aria-hidden="true" /> Przestań słuchać
               </button>
             </>
           ) : (
             <button className="btn primary" onClick={() => store.listen(s.freq, emitter?.id, listenMode ?? "fm")}>
-              Słuchaj
+              <Headphones className="icon" size={16} aria-hidden="true" /> Słuchaj
             </button>
           )}
         </div>
@@ -170,11 +171,11 @@ export function SignalDetail({ entry, onShow }: Props) {
       {emitter && <NameForm key={emitter.id} emitterId={emitter.id!} />}
       <div className="actions">
         <button className="btn" onClick={() => onShow(entry)}>
-          Pokaż na mapie
+          <ZoomIn className="icon" size={16} aria-hidden="true" /> Przybliż na mapie
         </button>
         {canRecognize && (
           <button className="btn" onClick={() => store.recognizeNow(s)}>
-            {identity ? "Sprawdź jeszcze raz" : "Rozpoznaj teraz"}
+            <ScanSearch className="icon" size={16} aria-hidden="true" /> {identity ? "Sprawdź jeszcze raz" : "Rozpoznaj teraz"}
           </button>
         )}
       </div>
@@ -254,7 +255,7 @@ function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; sta
   return (
     <div className="flags" role="group" aria-label="Oznaczenia">
       <button className="flag" aria-pressed={starred} onClick={() => void store.setFlag(emitterId, "star", !starred)}>
-        {starred ? "★ Ciekawy" : "☆ Ciekawy"}
+        <Star className="icon" size={14} fill={starred ? "currentColor" : "none"} aria-hidden="true" /> Ciekawy
       </button>
       <button
         className="flag"
@@ -262,10 +263,11 @@ function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; sta
         title="Wpis w dzienniku i powiadomienie, gdy ucichnie albo pojawi się znowu"
         onClick={() => void store.setFlag(emitterId, "watch", !watched)}
       >
+        {watched ? <BellRing className="icon" size={14} aria-hidden="true" /> : <Bell className="icon" size={14} aria-hidden="true" />}{" "}
         {watched ? "Obserwujesz" : "Obserwuj"}
       </button>
       <button className="flag" aria-pressed={hidden} onClick={() => void store.setFlag(emitterId, "hide", !hidden)}>
-        {hidden ? "Ukryty" : "Ukryj z listy"}
+        <EyeOff className="icon" size={14} aria-hidden="true" /> {hidden ? "Ukryty" : "Ukryj z listy"}
       </button>
       {denied && <span className="note small">Powiadomienia są zablokowane w przeglądarce; zostaje dziennik.</span>}
     </div>
@@ -319,11 +321,11 @@ function IsmBlock({
         <div className="listen">
           {sensing ? (
             <button className="btn primary" onClick={() => store.endSensing()}>
-              Przestań nasłuchiwać
+              <Square className="icon" size={15} aria-hidden="true" /> Przestań nasłuchiwać
             </button>
           ) : (
             <button className="btn primary" onClick={() => store.sense(freq, emitterId)}>
-              Nasłuchuj urządzeń
+              <Radar className="icon" size={16} aria-hidden="true" /> Nasłuchuj urządzeń
             </button>
           )}
         </div>
@@ -459,12 +461,12 @@ function AdsbBlock({
       <div className="listen">
         {tracking ? (
           <button className="btn primary" onClick={() => store.endTracking()}>
-            Przestań śledzić
+            <Square className="icon" size={15} aria-hidden="true" /> Przestań śledzić
           </button>
         ) : (
           <>
             <button className="btn primary" onClick={() => store.track(1090e6, emitterId)}>
-              Śledź samoloty
+              <Plane className="icon" size={16} aria-hidden="true" /> Śledź samoloty
             </button>
             <span className="note small">
               HackRF przestanie skanować i zostanie na {formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3)}.
