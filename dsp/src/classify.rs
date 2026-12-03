@@ -161,6 +161,19 @@ pub fn confirm_dect(c: &mut Classification, r: &crate::dect::Report) {
     c.evidence.push(ev_d("dect_sync", r.syncs as f32, format!("{}", r.crc_ok)));
 }
 
+/// An AM channel looked at for speech: audio power with the rhythm of syllables and pauses makes it voice.
+pub fn confirm_am(c: &mut Classification, r: &crate::am::Report) {
+    if r.speech {
+        c.class = "am_voice";
+        c.family = "voice";
+        c.confidence = 0.85;
+        c.evidence.push(ev("am_speech", r.modulation));
+        c.evidence.push(ev("am_carrier_share", r.carrier_share));
+    } else {
+        c.evidence.push(ev("am_no_speech", r.rhythm));
+    }
+}
+
 /// Bluetooth LE advertising packets with a good CRC: the access address, the whitening and the CRC all have to
 /// agree, so one packet is proof enough.
 pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {

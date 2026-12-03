@@ -524,14 +524,14 @@ class Store {
 
   // ---------- listening ----------
 
-  /** Tunes the HackRF to a broadcast FM station and plays it; the sweep pauses meanwhile. */
-  listen(freqHz: number, emitterId?: number) {
+  /** Tunes the HackRF to a channel (broadcast FM or AM voice) and plays it; the sweep pauses meanwhile. */
+  listen(freqHz: number, emitterId?: number, mode: "fm" | "am" = "fm") {
     if (!this.workers.hackrf) return;
     this.dropJobs();
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
     this.set({ listening: { freqHz, emitterId, station: e?.rds ?? null, powerDb: null, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
-    this.toRadio("hackrf", { type: "listen", freqHz, deemphasisUs: 50 });
+    this.toRadio("hackrf", { type: "listen", freqHz, mode, deemphasisUs: 50 });
   }
 
   async endListening() {

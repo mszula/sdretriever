@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_dect, synth_fm, synth_tetra } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_tetra } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { scope } from "./scope.ts";
 import type { Aircraft, FromRadio, RdsStation, ScanSettings, ToRadio } from "./protocol.ts";
@@ -113,6 +113,12 @@ const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
 
 /** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
 function capture(id: number, centerHz: number, fs: number, seconds: number) {
+  const am = SCENE.filter((e) => e.widthKhz === 10).find((e) => Math.abs(e.mhz * 1e6 - centerHz) < fs / 2 - 20e3);
+  if (am) {
+    const cs8 = synth_am(fs, am.mhz * 1e6 - centerHz, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   const dect = SCENE.find((e) => e.mhz === 1899.4)!;
   if (Math.abs(dect.mhz * 1e6 - centerHz) < fs / 2 - 1e6) {
     const cs8 = synth_dect(fs, dect.mhz * 1e6 - centerHz, seconds, id);
@@ -141,16 +147,17 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
 }
 
-function listen(freqHz: number, deemphasisUs: number) {
+function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   stopListen(false);
   stopTrack(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 2_280_000;
   const nearest = fmStations().sort((a, b) => Math.abs(a.e.mhz * 1e6 - freqHz) - Math.abs(b.e.mhz * 1e6 - freqHz))[0];
-  // 4 s of the station at +300 kHz, played in a loop at real-time pace
-  const buf = synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7);
-  const l = new FmListener(fs, 300e3, deemphasisUs);
+  // a few seconds of the station at +300 kHz, played in a loop at real-time pace
+  const buf =
+    mode === "am" ? synth_am(fs, 300e3, 9, 7) : synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7);
+  const l = mode === "am" ? new AmListener(fs, 300e3) : new FmListener(fs, 300e3, deemphasisUs);
   const chunk = 262_144;
   let pos = 0;
   let pending: Float32Array[] = [];
@@ -174,7 +181,7 @@ function listen(freqHz: number, deemphasisUs: number) {
     }
     if (performance.now() - lastRds > 2000) {
       lastRds = performance.now();
-      post({ type: "listenRds", station: l.rds() as RdsStation | null, powerDb: l.power_db() });
+      post({ type: "listenRds", station: l instanceof FmListener ? (l.rds() as RdsStation | null) : null, powerDb: l.power_db() });
     }
   }, (chunk / 2 / fs) * 1000);
 }
@@ -253,7 +260,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     post({ type: "opened", name: "HackRF (demo)", detail: "dane syntetyczne", minHz: 1e6, maxHz: 6000e6 });
   } else if (m.type === "scan") await scan(m.settings);
   else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds);
-  else if (m.type === "listen") listen(m.freqHz, m.deemphasisUs);
+  else if (m.type === "listen") listen(m.freqHz, m.mode, m.deemphasisUs);
   else if (m.type === "stopListen") stopListen();
   else if (m.type === "track") track(m.freqHz, m.around);
   else if (m.type === "stopTrack") stopTrack();

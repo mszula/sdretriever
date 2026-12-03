@@ -14,6 +14,7 @@ import { AircraftMap, label } from "./AircraftMap.tsx";
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
 const FM_CLASSES = new Set(["fm_broadcast", "fm_broadcast_mono"]);
+const AM_CLASSES = new Set(["am", "am_voice"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -31,7 +32,8 @@ export function SignalDetail({ entry, onShow }: Props) {
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
   const last = emitter?.places.at(-1);
   const hackrf = snap.radios.hackrf;
-  const canListen = !!identity && FM_CLASSES.has(identity.class) && hackrf.status !== "absent" && entry.radio === "hackrf";
+  const listenMode = identity && FM_CLASSES.has(identity.class) ? "fm" : identity && AM_CLASSES.has(identity.class) ? "am" : null;
+  const canListen = !!listenMode && hackrf.status !== "absent" && entry.radio === "hackrf";
   const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - s.freq) < 150e3;
   const canRecognize =
     snap.scanning && snap.recognition.enabled && !snap.listening && !snap.tracking && hackrf.status === "scanning";
@@ -73,7 +75,7 @@ export function SignalDetail({ entry, onShow }: Props) {
               </button>
             </>
           ) : (
-            <button className="btn primary" onClick={() => store.listen(s.freq, emitter?.id)}>
+            <button className="btn primary" onClick={() => store.listen(s.freq, emitter?.id, listenMode ?? "fm")}>
               Słuchaj
             </button>
           )}

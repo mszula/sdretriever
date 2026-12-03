@@ -2,6 +2,7 @@
 //! the thin `wasm` layer exposes it to the browser through wasm-bindgen.
 
 pub mod adsb;
+pub mod am;
 pub mod ble;
 pub mod classify;
 pub mod dect;

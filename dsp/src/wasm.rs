@@ -153,6 +153,11 @@ fn dect_candidate(f: &features::Features, fs: f64) -> bool {
     fs >= 3.0e6 && f.envelope.duty < 0.9 && (0.5e6..=2.5e6).contains(&(f.width_hz as f64))
 }
 
+/// Worth listening for speech: anything narrow that is not broadcast FM (the speech test decides).
+fn am_candidate(c: &classify::Classification, f: &features::Features) -> bool {
+    f.width_hz < 30e3 && !c.class.starts_with("fm_broadcast")
+}
+
 /// Worth a TETRA attempt: a channel about 25 kHz wide.
 fn tetra_candidate(f: &features::Features) -> bool {
     (10e3..=40e3).contains(&(f.width_hz as f64))
@@ -171,6 +176,7 @@ struct Identified {
     adsb: Option<crate::adsb::Report>,
     tetra: Option<crate::tetra::Cell>,
     dect: Option<crate::dect::Report>,
+    am: Option<crate::am::Report>,
 }
 
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
@@ -242,7 +248,15 @@ impl Identifier {
             if let Some(r) = &dect {
                 classify::confirm_dect(&mut classification, r);
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect });
+            let am = if tetra.is_none() && am_candidate(&classification, &f) {
+                crate::am::analyse(&iq, fs, crate::am::carrier_offset(&iq, fs, *off))
+            } else {
+                None
+            };
+            if let Some(r) = &am {
+                classify::confirm_am(&mut classification, r);
+            }
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -401,4 +415,37 @@ pub fn synth_tetra(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> 
 #[wasm_bindgen]
 pub fn synth_dect(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::dect::synth_capture(&crate::dect::demo_base(), seconds, fs, offset_hz, seed as u64)
+}
+
+/// Plays an AM channel: IQ in, audio at ~24 kHz out (levelled, squelched).
+#[wasm_bindgen]
+pub struct AmListener {
+    demod: crate::am::AmDemod,
+}
+
+#[wasm_bindgen]
+impl AmListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { demod: crate::am::AmDemod::new(fs, offset_hz) }
+    }
+
+    pub fn audio_rate(&self) -> f64 {
+        self.demod.audio_rate
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
+        self.demod.audio(&cs8_to_complex(cs8))
+    }
+
+    /// Carrier level, dB full scale.
+    pub fn power_db(&self) -> f32 {
+        self.demod.carrier_db()
+    }
+}
+
+/// A synthetic keyed AM voice channel as a cs8 capture at `fs`, `offset_hz` from the centre (the demo).
+#[wasm_bindgen]
+pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
 }

@@ -1,0 +1,360 @@
+//! AM voice (airband 118–137 MHz and elsewhere), with a test for speech.
+//! The signal is moved to zero, decimated to 24 kS/s, filtered to ±4 kHz (8.33 kHz channels) and its envelope
+//! taken. Speech is told by its rhythm: the
+//! audio power of syllables and pauses varies a lot from one 20 ms window to the next, noise does not.
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+use crate::filter::{ComplexDecimator, lowpass};
+use crate::fm::Mixer;
+
+pub const AUDIO_RATE_TARGET: f64 = 24_000.0;
+
+/// Decimation factors (d1, d2) with d1·d2 ≈ fs / 24 kHz, d1 as close to √ as divisors allow.
+fn factors(fs: f64) -> (usize, usize) {
+    let d = (fs / AUDIO_RATE_TARGET).round().max(1.0) as usize;
+    let root = (d as f64).sqrt();
+    let d1 = (1..=d).filter(|k| d % k == 0).min_by(|a, b| ((*a as f64) - root).abs().total_cmp(&((*b as f64) - root).abs())).unwrap_or(1);
+    (d.max(1) / d1, d1)
+}
+
+/// Streaming AM demodulator: IQ in, audio at ~24 kHz out, levelled by the carrier (AGC) and muted while the
+/// channel (±4 kHz) is not clearly louder than the band just beside it (squelch).
+pub struct AmDemod {
+    mixer: Mixer,
+    dec1: ComplexDecimator,
+    dec2: ComplexDecimator,
+    channel: ComplexDecimator,
+    pub audio_rate: f64,
+    carrier: f32,
+    inside: f32,
+    beside: f32,
+    dc: f32,
+    /// Samples still muted while the filters and averages settle.
+    warmup: usize,
+    x1: Vec<Complex32>,
+    x2: Vec<Complex32>,
+    x3: Vec<Complex32>,
+}
+
+impl AmDemod {
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        let (d1, d2) = factors(fs);
+        let fs1 = fs / d1 as f64;
+        let audio_rate = fs1 / d2 as f64;
+        Self {
+            mixer: Mixer::new(offset_hz, fs),
+            dec1: ComplexDecimator::new(lowpass(8 * d1 + 1, (fs1 * 0.4).min(40e3), fs), d1),
+            dec2: ComplexDecimator::new(lowpass(8 * d2 + 1, audio_rate * 0.45, fs1), d2),
+            channel: ComplexDecimator::new(lowpass(129, 4.0e3, audio_rate), 1),
+            audio_rate,
+            carrier: 0.0,
+            inside: 0.0,
+            beside: 0.0,
+            dc: 0.0,
+            warmup: (audio_rate * 0.1) as usize,
+            x1: Vec::new(),
+            x2: Vec::new(),
+            x3: Vec::new(),
+        }
+    }
+
+    /// The envelope of the channel at the audio rate (no levelling), for analysis.
+    pub fn envelope(&mut self, iq: &[Complex32]) -> Vec<f32> {
+        let mut x = iq.to_vec();
+        self.mixer.process(&mut x);
+        self.x1.clear();
+        self.dec1.process(&x, &mut self.x1);
+        self.x2.clear();
+        self.dec2.process(&self.x1, &mut self.x2);
+        self.x3.clear();
+        self.channel.process(&self.x2, &mut self.x3);
+        self.x3.iter().map(|v| v.norm()).collect()
+    }
+
+    /// Audio for the speaker: envelope minus carrier, over the carrier (so depth, not signal strength, sets the
+    /// volume), silent unless the channel's power density is 6 dB over the band beside it.
+    pub fn audio(&mut self, iq: &[Complex32]) -> Vec<f32> {
+        let env = self.envelope(iq);
+        let k_carrier = 1.0 - (-1.0 / (0.15 * self.audio_rate as f32)).exp();
+        let k_dc = 1.0 - (-1.0 / (0.01 * self.audio_rate as f32)).exp();
+        // the squelch has to close within a syllable of the carrier going down: 20 ms
+        let k_sq = 1.0 - (-1.0 / (0.02 * self.audio_rate as f32)).exp();
+        // the channel occupies ±4 kHz of the ±(0.45·rate) left after decimation; the rest is the noise beside it
+        let (bw_in, bw_beside) = (8.0e3, 0.9 * self.audio_rate as f32 - 8.0e3);
+        env.iter()
+            .zip(self.x2.iter().zip(&self.x3))
+            .map(|(&e, (wide, ch))| {
+                self.carrier += k_carrier * (e - self.carrier);
+                self.inside += k_sq * (ch.norm_sqr() - self.inside);
+                self.beside += k_sq * ((wide - ch).norm_sqr() - self.beside);
+                self.dc += k_dc * (e - self.dc);
+                if self.warmup > 0 {
+                    self.warmup -= 1;
+                    return 0.0;
+                }
+                let open = self.inside / bw_in > 4.0 * self.beside / bw_beside;
+                if open { ((e - self.dc) / self.carrier.max(1e-9) * 0.8).clamp(-1.0, 1.0) } else { 0.0 }
+            })
+            .collect()
+    }
+
+    /// Carrier level, dB full scale.
+    pub fn carrier_db(&self) -> f32 {
+        20.0 * (self.carrier.max(1e-9)).log10()
+    }
+}
+
+/// What a capture says about an AM signal.
+#[derive(Clone, Debug, Serialize)]
+pub struct Report {
+    /// Fraction of 100 ms windows with the carrier up (keyed transmissions come and go; ATIS stays).
+    pub carrier_share: f32,
+    /// RMS of the audio over the carrier while it is up: modulation depth.
+    pub modulation: f32,
+    /// Spread of the audio power over 20 ms windows (coefficient of variation): speech ≳ 0.8, noise ≈ 0.2.
+    pub rhythm: f32,
+    /// Share of samples, while the carrier is up, where the envelope falls under a quarter of its mean: AM
+    /// speech keeps its carrier (≈ 0), on-off keyed data keeps dropping to nothing (≈ 0.5).
+    pub dropouts: f32,
+    pub speech: bool,
+    pub seconds: f32,
+}
+
+/// The carrier near `offset_hz`: the strongest line within ±60 kHz (the sweep knows a narrow signal only to its
+/// bin, and the channel filter is ±4 kHz).
+pub fn carrier_offset(iq: &[Complex32], fs: f64, offset_hz: f64) -> f64 {
+    let m = ((fs / 150.0) as usize).next_power_of_two().clamp(1024, 1 << 16);
+    let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(m);
+    let win = crate::sweep::hann(m);
+    let mut psd = vec![0f32; m];
+    for b in iq.chunks_exact(m).take(40) {
+        let mut buf: Vec<Complex32> = b.iter().zip(&win).map(|(v, w)| v * *w).collect();
+        fft.process(&mut buf);
+        for (k, v) in buf.iter().enumerate() {
+            psd[(k + m / 2) % m] += v.norm_sqr();
+        }
+    }
+    let bin = fs / m as f64;
+    (0..m)
+        .map(|k| (k, (k as f64 - (m / 2) as f64) * bin))
+        .filter(|(_, f)| (f - offset_hz).abs() <= 60e3)
+        .max_by(|a, b| psd[a.0].total_cmp(&psd[b.0]))
+        .map_or(offset_hz, |(_, f)| f)
+}
+
+/// Looks at the AM signal at `offset_hz`; None for captures too short to judge (under 0.3 s).
+pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
+    let mut d = AmDemod::new(fs, offset_hz);
+    let env = d.envelope(iq);
+    let rate = d.audio_rate;
+    let skip = (rate * 0.02) as usize; // filter start-up
+    let w100 = (rate * 0.1) as usize;
+    if env.len() < skip + 3 * w100 {
+        return None;
+    }
+    let env = &env[skip..];
+    let levels: Vec<f32> = env.chunks_exact(w100).map(|c| c.iter().sum::<f32>() / c.len() as f32).collect();
+    let max = levels.iter().cloned().fold(0.0, f32::max);
+    let min = levels.iter().cloned().fold(f32::MAX, f32::min);
+    // keyed: the carrier drops well below its peak; a steady carrier counts as up all the time
+    let keyed = min < 0.35 * max;
+    let up: Vec<bool> = levels.iter().map(|&l| !keyed || l > 0.5 * max).collect();
+    let carrier_share = up.iter().filter(|&&u| u).count() as f32 / up.len() as f32;
+    // audio while up: envelope minus its 100 ms mean, over that mean
+    let w20 = (rate * 0.02) as usize;
+    let mut powers = Vec::new();
+    let mut sum2 = 0f64;
+    let mut n = 0usize;
+    for (i, c) in env.chunks_exact(w100).enumerate() {
+        if !up[i] {
+            continue;
+        }
+        let m = levels[i].max(1e-9);
+        for s in c.chunks_exact(w20) {
+            let p = s.iter().map(|&e| ((e - m) / m).powi(2)).sum::<f32>() / s.len() as f32;
+            powers.push(p);
+            sum2 += p as f64 * s.len() as f64;
+            n += s.len();
+        }
+    }
+    let seconds = (iq.len() as f64 / fs) as f32;
+    if powers.len() < 10 {
+        return Some(Report { carrier_share, modulation: 0.0, rhythm: 0.0, dropouts: 0.0, speech: false, seconds });
+    }
+    let (mut low, mut all) = (0usize, 0usize);
+    for (i, c) in env.chunks_exact(w100).enumerate().filter(|(i, _)| up[*i]) {
+        low += c.iter().filter(|&&e| e < 0.25 * levels[i]).count();
+        all += c.len();
+    }
+    let dropouts = low as f32 / all.max(1) as f32;
+    let modulation = (sum2 / n as f64).sqrt() as f32;
+    let mean = powers.iter().sum::<f32>() / powers.len() as f32;
+    let var = powers.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / powers.len() as f32;
+    let rhythm = var.sqrt() / mean.max(1e-12);
+    Some(Report { carrier_share, modulation, rhythm, dropouts, speech: rhythm > 0.7 && modulation > 0.08 && dropouts < 0.1, seconds })
+}
+
+// ---------------------------------------------------------------- synthesis (tests and the demo)
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn gauss(&mut self) -> f32 {
+        let (u, v) = (self.next().max(1e-7), self.next());
+        (-2.0 * u.ln()).sqrt() * (2.0 * std::f32::consts::PI * v).cos()
+    }
+}
+
+/// Something like speech at `rate`: a buzzing voice (pulse train around 120 Hz) through two formants that move
+/// every syllable, syllables of 120–250 ms, words separated by short pauses. Not intelligible, but it has
+/// speech's rhythm and spectrum.
+pub fn synth_voice(rate: f64, seconds: f64, seed: u64) -> Vec<f32> {
+    let mut rng = Lcg(seed ^ 0xA0);
+    let n = (rate * seconds) as usize;
+    let mut out = vec![0f32; n];
+    let mut t = 0usize;
+    let mut phase = 0f32;
+    // two-pole resonators
+    let res = |f: f32, bw: f32| {
+        let r = (-std::f32::consts::PI * bw / rate as f32).exp();
+        let c = 2.0 * r * (2.0 * std::f32::consts::PI * f / rate as f32).cos();
+        (c, -r * r)
+    };
+    let (mut y1, mut y2, mut z1, mut z2) = (0f32, 0f32, 0f32, 0f32);
+    while t < n {
+        let syllables = 2 + (rng.next() * 4.0) as usize;
+        for _ in 0..syllables {
+            let len = ((0.12 + rng.next() * 0.13) * rate as f32) as usize;
+            let (f1, f2) = (300.0 + rng.next() * 500.0, 900.0 + rng.next() * 1400.0);
+            let (a1, b1) = res(f1, 90.0);
+            let (a2, b2) = res(f2, 120.0);
+            let f0 = 105.0 + rng.next() * 40.0;
+            for k in 0..len {
+                if t >= n {
+                    break;
+                }
+                phase += f0 / rate as f32;
+                let pulse = if phase >= 1.0 {
+                    phase -= 1.0;
+                    1.0
+                } else {
+                    0.0
+                };
+                let x = pulse + 0.02 * rng.gauss();
+                let v1 = x + a1 * y1 + b1 * y2;
+                y2 = y1;
+                y1 = v1;
+                let v2 = x + a2 * z1 + b2 * z2;
+                z2 = z1;
+                z1 = v2;
+                let env = (std::f32::consts::PI * k as f32 / len as f32).sin();
+                out[t] = (v1 * 0.6 + v2 * 0.4) * env;
+                t += 1;
+            }
+        }
+        t += ((0.08 + rng.next() * 0.25) * rate as f32) as usize; // between words
+    }
+    let peak = out.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-9);
+    out.iter_mut().for_each(|v| *v /= peak);
+    out
+}
+
+/// An AM channel at `fs`, `offset_hz` from the centre: a keyed transmission (carrier on for `on_s`, off for
+/// `off_s`, repeating) of synthetic speech at 80% peak modulation, over noise of `noise` (int8 levels).
+pub fn synth_capture(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f64, noise: f32, seed: u64) -> Vec<u8> {
+    let rate = AUDIO_RATE_TARGET;
+    let voice = synth_voice(rate, seconds + 0.1, seed);
+    let n = (fs * seconds) as usize;
+    let mut rng = Lcg(seed ^ 0x5A);
+    let step = 2.0 * std::f64::consts::PI * offset_hz / fs;
+    let cycle = on_s + off_s;
+    (0..n)
+        .flat_map(|i| {
+            let t = i as f64 / fs;
+            let pos = t * rate;
+            let k = pos as usize;
+            let fr = (pos - k as f64) as f32;
+            let m = voice[k.min(voice.len() - 2)] * (1.0 - fr) + voice[(k + 1).min(voice.len() - 1)] * fr;
+            let on = off_s == 0.0 || t % cycle < on_s;
+            let a = if on { 40.0 * (1.0 + 0.8 * m) } else { 0.0 };
+            let ph = (step * i as f64) as f32;
+            let v = Complex32::from_polar(a, ph) + Complex32::new(noise * rng.gauss(), noise * rng.gauss());
+            [v.re.round().clamp(-127.0, 127.0) as i8 as u8, v.im.round().clamp(-127.0, 127.0) as i8 as u8]
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::cs8_to_complex;
+
+    #[test]
+    fn speech_is_told_from_an_empty_carrier() {
+        let fs = 2.28e6;
+        let voice = cs8_to_complex(&synth_capture(fs, 200e3, 1.5, 1.0, 0.0, 3.0, 1));
+        let r = analyse(&voice, fs, 200e3).unwrap();
+        assert!(r.speech, "{r:?}");
+        // the same carrier without modulation, and pure noise
+        let mut flat = synth_capture(fs, 200e3, 1.5, 1.0, 0.0, 3.0, 1);
+        let x = cs8_to_complex(&flat);
+        let step = 2.0 * std::f64::consts::PI * 200e3 / fs;
+        for (i, v) in x.iter().enumerate() {
+            let c = Complex32::from_polar(40.0, (step * i as f64) as f32) + (v * 128.0 - Complex32::from_polar(40.0, (step * i as f64) as f32)) * 0.0;
+            flat[2 * i] = c.re.round() as i8 as u8;
+            flat[2 * i + 1] = c.im.round() as i8 as u8;
+        }
+        let r = analyse(&cs8_to_complex(&flat), fs, 200e3).unwrap();
+        assert!(!r.speech && r.modulation < 0.05, "{r:?}");
+    }
+
+    #[test]
+    fn on_off_keyed_data_is_not_speech() {
+        // 433 MHz style telemetry: 2 kb/s OOK packets of 60 ms every 150 ms
+        let fs = 2.28e6;
+        let mut rng = Lcg(9);
+        let bits: Vec<bool> = (0..20_000).map(|_| rng.next() > 0.5).collect();
+        let x: Vec<Complex32> = (0..(fs * 1.5) as usize)
+            .map(|i| {
+                let t = i as f64 / fs;
+                let on = t % 0.15 < 0.06 && bits[(t * 2000.0) as usize % bits.len()];
+                let a = if on { 0.3 } else { 0.0 };
+                Complex32::from_polar(a, (2.0 * std::f64::consts::PI * 100e3 * t) as f32) + Complex32::new(0.01 * rng.gauss(), 0.01 * rng.gauss())
+            })
+            .collect();
+        let r = analyse(&x, fs, 100e3).unwrap();
+        assert!(!r.speech, "{r:?}");
+    }
+
+    #[test]
+    fn keyed_transmission_comes_and_goes() {
+        let fs = 2.28e6;
+        let x = cs8_to_complex(&synth_capture(fs, -150e3, 3.0, 1.0, 1.0, 2.0, 2));
+        let r = analyse(&x, fs, -150e3).unwrap();
+        // on for 0–1 s and 2–3 s
+        assert!((0.55..0.8).contains(&r.carrier_share), "{r:?}");
+        assert!(r.speech, "{r:?}");
+    }
+
+    #[test]
+    fn listener_levels_and_squelches() {
+        let fs = 2.28e6;
+        let x = cs8_to_complex(&synth_capture(fs, 300e3, 3.0, 1.0, 1.0, 2.0, 3));
+        let mut d = AmDemod::new(fs, 300e3);
+        assert!((d.audio_rate - 24_000.0).abs() < 1.0);
+        let mut audio = Vec::new();
+        for c in x.chunks(262_144 / 2) {
+            audio.extend(d.audio(c));
+        }
+        let rms = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+        let r = d.audio_rate as usize;
+        // second 2.2–2.8: carrier on, speech audible; 1.3–1.9: carrier off, muted
+        assert!(rms(&audio[r * 22 / 10..r * 28 / 10]) > 0.05);
+        assert!(rms(&audio[r * 13 / 10..r * 19 / 10]) < 0.01);
+    }
+}

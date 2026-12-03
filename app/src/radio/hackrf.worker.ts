@@ -1,6 +1,6 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
-import init, { AdsbTracker, FmListener, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
 import { scope } from "./scope.ts";
 import { findDevice, type Aircraft, type FromRadio, type RdsStation, type ScanSettings, type ToRadio } from "./protocol.ts";
@@ -11,7 +11,7 @@ let assembler: HackrfSweep | null = null;
 let sweep = 0;
 /** The sweep to come back to after a capture or listening. */
 let lastScan: ScanSettings | null = null;
-let listener: FmListener | null = null;
+let listener: FmListener | AmListener | null = null;
 let tracker: AdsbTracker | null = null;
 /** VGA that gave a good level last time, per 10 MHz, so captures start close to the right gain. */
 const vgaMemory = new Map<number, number>();
@@ -131,7 +131,7 @@ async function capture(id: number, centerHz: number, fs: number, seconds: number
 const LISTEN_FS = 2_280_000; // 5 × 456 kHz: integer decimation all the way down to audio
 const LISTEN_OFFSET = 300e3; // keep the station away from HackRF's DC spike
 
-async function listen(freqHz: number, deemphasisUs: number) {
+async function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   if (!radio) throw new Error("HackRF is not open");
   await stopListen(false);
   await stopTrack(false);
@@ -139,7 +139,7 @@ async function listen(freqHz: number, deemphasisUs: number) {
   const r = radio;
   const center = freqHz - LISTEN_OFFSET;
   const vga = await autoGain(center, LISTEN_FS);
-  const l = new FmListener(LISTEN_FS, LISTEN_OFFSET, deemphasisUs);
+  const l = mode === "am" ? new AmListener(LISTEN_FS, LISTEN_OFFSET) : new FmListener(LISTEN_FS, LISTEN_OFFSET, deemphasisUs);
   listener = l;
   const rate = l.audio_rate();
   let pending: Float32Array[] = [];
@@ -165,7 +165,7 @@ async function listen(freqHz: number, deemphasisUs: number) {
     const now = performance.now();
     if (now - lastRds > 2000) {
       lastRds = now;
-      post({ type: "listenRds", station: l.rds() as RdsStation | null, powerDb: l.power_db() });
+      post({ type: "listenRds", station: l instanceof FmListener ? (l.rds() as RdsStation | null) : null, powerDb: l.power_db() });
     }
   });
 }
@@ -240,7 +240,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         } catch (err) {
           post({ type: "captureFailed", id: m.id, message: err instanceof Error ? err.message : String(err) });
         }
-      } else if (m.type === "listen") await listen(m.freqHz, m.deemphasisUs);
+      } else if (m.type === "listen") await listen(m.freqHz, m.mode, m.deemphasisUs);
       else if (m.type === "stopListen") await stopListen();
       else if (m.type === "track") await track(m.freqHz);
       else if (m.type === "stopTrack") await stopTrack();

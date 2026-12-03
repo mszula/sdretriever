@@ -45,6 +45,7 @@ const CLASS_LABELS: Record<string, string> = {
   fsk_packets: "Paczki danych FSK",
   fsk_continuous: "Ciągła transmisja FSK",
   am: "AM (głos lub nadajnik AM)",
+  am_voice: "Mowa w AM (np. łączność lotnicza)",
   carrier: "Niemodulowana nośna",
   narrow_constant: "Wąska modulacja kątowa (głos FM lub dane)",
   narrow_constant_bursts: "Wąskie paczki ze stałą obwiednią",
@@ -101,6 +102,12 @@ export function evidenceText(e: Evidence): string | null {
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
     case "wifi_beacon_ms":
       return `odzywa się co ${num(e.value, 1)} ms: tak co 100 jednostek czasu (TU) punkty dostępowe Wi-Fi rozgłaszają swoją sieć`;
+    case "am_speech":
+      return `mowa: moc dźwięku zmienia się w rytmie sylab i przerw, modulacja ok. ${num(e.value * 100)}%`;
+    case "am_carrier_share":
+      return e.value < 0.95 ? `nośna włączana na czas mówienia (${num(e.value * 100)}% nagrania)` : "nośna przez całe nagranie";
+    case "am_no_speech":
+      return "w tym nagraniu bez mowy (sama nośna albo cisza)";
     case "dect_sync":
       return `${count(e.value, "pole", "pola", "pól")} synchronizacji bazy DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} z poprawną sumą kontrolną` : ""}`;
     case "tetra_bsch":

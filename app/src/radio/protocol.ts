@@ -23,8 +23,8 @@ export type ToRadio =
   | { type: "close" }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number }
-  /** Pause the sweep and play a broadcast FM station; `deemphasisUs` 50 or 75 depending on the region. */
-  | { type: "listen"; freqHz: number; deemphasisUs: number }
+  /** Pause the sweep and play a channel: broadcast FM (`deemphasisUs` 50 or 75 depending on the region) or AM. */
+  | { type: "listen"; freqHz: number; mode: "fm" | "am"; deemphasisUs: number }
   | { type: "stopListen" }
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -179,6 +179,16 @@ export type DectReport = {
   seconds: number;
 };
 
+/** An AM channel looked at for speech (`am::Report`). */
+export type AmReport = {
+  carrier_share: number;
+  modulation: number;
+  rhythm: number;
+  dropouts: number;
+  speech: boolean;
+  seconds: number;
+};
+
 /** What one capture showed on Mode S (`adsb::Report`). */
 export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[] };
 
@@ -196,6 +206,7 @@ export type Identified = {
   adsb: AdsbReport | null;
   tetra: TetraCell | null;
   dect: DectReport | null;
+  am: AmReport | null;
 };
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };

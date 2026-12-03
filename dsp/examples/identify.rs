@@ -1,6 +1,6 @@
 //! The app's recognition path (features → class → decoder confirmation) on a cs8 capture, natively:
 //!   cargo run --release --example identify -- capture.cs8 FS CENTER_HZ TARGET_HZ WIDTH_HZ [SECONDS]
-use eter_dsp::classify::{classify, confirm_adsb, confirm_ble, confirm_dect, confirm_lte, confirm_tetra};
+use eter_dsp::classify::{classify, confirm_adsb, confirm_am, confirm_ble, confirm_dect, confirm_lte, confirm_tetra};
 use eter_dsp::features::analyze;
 use eter_dsp::filter::cs8_to_complex;
 use eter_dsp::lte::carriers_in;
@@ -58,7 +58,18 @@ fn main() {
     if let Some(r) = &dect {
         confirm_dect(&mut c, r);
     }
+    let am = if tetra.is_none() && f.width_hz < 30e3 && !c.class.starts_with("fm_broadcast") {
+        eter_dsp::am::analyse(&iq, fs, eter_dsp::am::carrier_offset(&iq, fs, target - center))
+    } else {
+        None
+    };
+    if let Some(r) = &am {
+        confirm_am(&mut c, r);
+    }
     println!("class {} ({:.2}), features {} ms, total {} ms", c.class, c.confidence, t_features, t.elapsed().as_millis());
+    if let Some(r) = &am {
+        println!("  AM: {r:?}");
+    }
     if let Some(r) = &dect {
         println!("  DECT {} syncs, {} good R-CRC, bases {:?}", r.syncs, r.crc_ok, r.bases.iter().map(|b| &b.rfpi).collect::<Vec<_>>());
     }
