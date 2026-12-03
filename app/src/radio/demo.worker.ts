@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_fm } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_dect, synth_fm, synth_tetra } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { scope } from "./scope.ts";
 import type { Aircraft, FromRadio, RdsStation, ScanSettings, ToRadio } from "./protocol.ts";
@@ -113,6 +113,18 @@ const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
 
 /** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
 function capture(id: number, centerHz: number, fs: number, seconds: number) {
+  const dect = SCENE.find((e) => e.mhz === 1899.4)!;
+  if (Math.abs(dect.mhz * 1e6 - centerHz) < fs / 2 - 1e6) {
+    const cs8 = synth_dect(fs, dect.mhz * 1e6 - centerHz, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  const tetra = SCENE.find((e) => e.mhz === 425.0125)!;
+  if (Math.abs(tetra.mhz * 1e6 - centerHz) < fs / 2 - 50e3) {
+    const cs8 = synth_tetra(fs, tetra.mhz * 1e6 - centerHz, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   if (Math.abs(centerHz - 1090e6) < fs / 2 - 1e6) {
     const cs8 = synth_adsb(fs, 1090e6 - centerHz, flightTime(), seconds, sky.lat, sky.lon, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);

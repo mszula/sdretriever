@@ -148,6 +148,37 @@ export type Aircraft = {
   trail: [number, number, number][];
 };
 
+/** A TETRA cell from its synchronisation bursts (`tetra::Cell`). */
+export type TetraCell = {
+  bursts: number;
+  good: number;
+  mcc: number;
+  mnc: number;
+  colour: number;
+  system_code: number;
+  sysinfo: {
+    main_carrier: number;
+    band: number;
+    downlink_mhz: number;
+    uplink_mhz: number | null;
+    max_power_dbm: number;
+    rxlev_min_dbm: number;
+    location_area: number;
+    subscriber_classes: number;
+    services: string[];
+  } | null;
+  seconds: number;
+};
+
+/** A DECT base from its broadcast (`dect::Report`). */
+export type DectReport = {
+  syncs: number;
+  crc_ok: number;
+  tails: Record<string, number>;
+  bases: { rfpi: string; ari_class: number; emc: number; fpn: number; rpn: number; count: number; crc_ok: boolean }[];
+  seconds: number;
+};
+
 /** What one capture showed on Mode S (`adsb::Report`). */
 export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[] };
 
@@ -163,6 +194,8 @@ export type Identified = {
   lte: LteCarrier[];
   ble: BleReport | null;
   adsb: AdsbReport | null;
+  tetra: TetraCell | null;
+  dect: DectReport | null;
 };
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };

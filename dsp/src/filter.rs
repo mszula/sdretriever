@@ -220,17 +220,19 @@ pub fn resample_poly(x: &[Complex32], up: usize, down: usize) -> Vec<Complex32> 
         *v *= up as f64 / s;
     }
     let h: Vec<f32> = h.into_iter().map(|v| v as f32).collect();
-    let n_out = (x.len() * up).div_ceil(down);
+    // positions in the upsampled stream outgrow 32 bits (usize in WASM) for long inputs: count them in u64
+    let (up64, down64, half64, len64) = (up as u64, down as u64, half as u64, len as u64);
+    let n_out = (x.len() as u64 * up64).div_ceil(down64) as usize;
     let mut y = Vec::with_capacity(n_out);
-    for m in 0..n_out {
+    for m in 0..n_out as u64 {
         // position in the upsampled, filtered stream, with the filter delay removed
-        let t = m * down + half;
-        let j_hi = (t / up).min(x.len().saturating_sub(1));
-        let j_lo = t.saturating_sub(len - 1).div_ceil(up);
+        let t = m * down64 + half64;
+        let j_hi = (t / up64).min(x.len().saturating_sub(1) as u64);
+        let j_lo = t.saturating_sub(len64 - 1).div_ceil(up64);
         let mut acc = Complex32::default();
         let mut j = j_lo;
         while j <= j_hi {
-            acc += x[j] * h[t - j * up];
+            acc += x[j as usize] * h[(t - j * up64) as usize];
             j += 1;
         }
         y.push(acc);

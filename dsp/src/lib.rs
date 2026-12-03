@@ -4,6 +4,7 @@
 pub mod adsb;
 pub mod ble;
 pub mod classify;
+pub mod dect;
 pub mod detector;
 pub mod features;
 pub mod filter;
@@ -13,4 +14,5 @@ pub mod rds;
 pub mod rds_synth;
 pub mod rtl_sweep;
 pub mod sweep;
+pub mod tetra;
 pub mod wasm;

@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { AdsbReport, Aircraft, BleReport, LteCarrier, RdsStation } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, DectReport, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
+import { dectMaker } from "../dect.ts";
+import { country, serviceLabel } from "../tetra.ts";
 import { count } from "../words.ts";
 import { ago, kindText, type Entry } from "../signals.ts";
 import { store, useStore, type Tracking } from "../store.ts";
@@ -52,6 +54,8 @@ export function SignalDetail({ entry, onShow }: Props) {
       {rds && <RdsBlock rds={rds} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
+      {identity?.tetra && <TetraBlock cell={identity.tetra} />}
+      {identity?.dect && <DectBlock report={identity.dect} />}
       {(trackingHere || canTrack) && (
         <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
       )}
@@ -216,6 +220,50 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+function DectBlock({ report }: { report: DectReport }) {
+  return (
+    <div className="rds">
+      <div className="ps">Baza DECT</div>
+      {report.bases.map((b) => (
+        <div className="rt" key={b.rfpi}>
+          {dectMaker(b.ari_class, b.emc)}, numer bazy RFPI {b.rfpi}
+        </div>
+      ))}
+      <div className="meta">
+        Stacja telefonu bezprzewodowego przedstawia się co 10 ms. Odczytujemy tylko jej identyfikator, nie rozmowy.
+      </div>
+    </div>
+  );
+}
+
+function TetraBlock({ cell }: { cell: TetraCell }) {
+  const si = cell.sysinfo;
+  const mhz = (v: number) => v.toFixed(4).replace(".", ",");
+  const encrypted = si?.services.includes("air_encryption");
+  return (
+    <div className="rds">
+      <div className="ps">TETRA, sieć {cell.mcc}/{cell.mnc}</div>
+      <div className="rt">
+        {country(cell.mcc)}, kod sieci {cell.mnc}, kod koloru komórki {cell.colour}
+        {si && `, obszar ${si.location_area}`}
+      </div>
+      <div className="meta">
+        {si ? (
+          <>
+            Nośna główna {mhz(si.downlink_mhz)} MHz
+            {si.uplink_mhz !== null && `, radiotelefony nadają na ${mhz(si.uplink_mhz)} MHz`}. Usługi:{" "}
+            {si.services.map(serviceLabel).join(", ") || "brak"}.{" "}
+            {encrypted ? "Komórka ogłasza szyfrowanie, więc rozmowy mogą być szyfrowane. " : ""}
+          </>
+        ) : (
+          "Bez SYSINFO w tym nagraniu. "
+        )}
+        Odczytujemy tylko to, jak stacja przedstawia się radiotelefonom, nie rozmowy.
+      </div>
     </div>
   );
 }

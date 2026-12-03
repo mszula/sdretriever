@@ -121,7 +121,11 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
         <div className="sub">
           {e.rds?.rt
             ? e.rds.rt
-            : e.identity?.adsb
+            : e.identity?.dect
+              ? e.identity.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ")
+              : e.identity?.tetra
+              ? `MCC ${e.identity.tetra.mcc}, MNC ${e.identity.tetra.mnc}, kolor ${e.identity.tetra.colour}${e.identity.tetra.sysinfo ? `, obszar ${e.identity.tetra.sysinfo.location_area}` : ""}`
+              : e.identity?.adsb
               ? e.identity.adsb.aircraft.map((a) => a.callsign || a.icao).join(", ")
               : e.identity?.ble
               ? bleSummary(e.identity.ble)

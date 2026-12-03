@@ -145,6 +145,22 @@ pub fn confirm_adsb(c: &mut Classification, r: &crate::adsb::Report) {
     c.evidence.push(ev("adsb_aircraft", r.aircraft.len() as f32));
 }
 
+/// A TETRA synchronisation block whose CRC holds: the cell has introduced itself (network and colour code).
+pub fn confirm_tetra(c: &mut Classification, cell: &crate::tetra::Cell) {
+    c.class = "tetra";
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("tetra_bsch", cell.good as f32, format!("{:.1}", cell.seconds)));
+}
+
+/// A DECT base's synchronisation field and A-fields with a good R-CRC (a cordless phone's base station).
+pub fn confirm_dect(c: &mut Classification, r: &crate::dect::Report) {
+    c.class = "dect";
+    c.family = "voice";
+    c.confidence = if r.crc_ok > 0 { 0.99 } else { 0.8 };
+    c.evidence.push(ev_d("dect_sync", r.syncs as f32, format!("{}", r.crc_ok)));
+}
+
 /// Bluetooth LE advertising packets with a good CRC: the access address, the whitening and the CRC all have to
 /// agree, so one packet is proof enough.
 pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {

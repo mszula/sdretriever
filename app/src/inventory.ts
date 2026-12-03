@@ -3,14 +3,14 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, BleReport, Classification, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DectReport, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 5;
+export const RECOGNITION_VERSION = 8;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -20,6 +20,8 @@ export type Identity = Classification & {
   lte?: LteCarrier;
   ble?: BleReport & { at: number };
   adsb?: AdsbReport & { at: number };
+  tetra?: TetraCell;
+  dect?: DectReport;
 };
 
 export type Emitter = {
@@ -171,6 +173,8 @@ export class Inventory {
     lte: LteCarrier | null = null,
     ble: BleReport | null = null,
     adsb: AdsbReport | null = null,
+    tetra: TetraCell | null = null,
+    dect: DectReport | null = null,
   ) {
     const e = this.emitters.get(id);
     if (!e) return;
@@ -185,6 +189,8 @@ export class Inventory {
     else e.identity = { ...old, at: now };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
+    if (tetra) e.identity.tetra = tetra;
+    if (dect?.bases.length) e.identity.dect = dect;
     if (rds) e.rds = rds;
     await this.db.put("emitters", e);
   }

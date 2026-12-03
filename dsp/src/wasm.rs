@@ -148,6 +148,16 @@ fn adsb_candidate(f: &features::Features, fs: f64) -> bool {
     fs >= 2.0e6 && f.envelope.duty < 0.5 && f.envelope.burst_ms <= 0.5 && f.width_hz >= 0.5e6
 }
 
+/// Worth a DECT attempt: bursts about as wide as a 1.728 MHz DECT channel.
+fn dect_candidate(f: &features::Features, fs: f64) -> bool {
+    fs >= 3.0e6 && f.envelope.duty < 0.9 && (0.5e6..=2.5e6).contains(&(f.width_hz as f64))
+}
+
+/// Worth a TETRA attempt: a channel about 25 kHz wide.
+fn tetra_candidate(f: &features::Features) -> bool {
+    (10e3..=40e3).contains(&(f.width_hz as f64))
+}
+
 /// One target's result from an IQ capture.
 #[derive(Serialize)]
 struct Identified {
@@ -159,6 +169,8 @@ struct Identified {
     lte: Vec<crate::lte::Carrier>,
     ble: Option<crate::ble::Report>,
     adsb: Option<crate::adsb::Report>,
+    tetra: Option<crate::tetra::Cell>,
+    dect: Option<crate::dect::Report>,
 }
 
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
@@ -218,7 +230,19 @@ impl Identifier {
             if let Some(r) = &ble {
                 classify::confirm_ble(&mut classification, r);
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb });
+            let tetra = if tetra_candidate(&f) { crate::tetra::cell(&iq, fs, *off) } else { None };
+            if let Some(t) = &tetra {
+                classify::confirm_tetra(&mut classification, t);
+            }
+            let dect = if adsb.is_none() && ble.is_none() && dect_candidate(&f, fs) {
+                crate::dect::report(&iq, fs, *off).filter(|r| r.crc_ok > 0 || !r.bases.is_empty())
+            } else {
+                None
+            };
+            if let Some(r) = &dect {
+                classify::confirm_dect(&mut classification, r);
+            }
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -365,4 +389,16 @@ impl AdsbTracker {
 #[wasm_bindgen]
 pub fn synth_adsb(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
     crate::adsb::synth_capture(&crate::adsb::demo_fleet(lat, lon), t0, seconds, fs, offset_hz, seed as u64)
+}
+
+/// The demo's TETRA cell as a cs8 capture at `fs`, its main carrier `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_tetra(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::tetra::synth_capture(&crate::tetra::demo_cell(), seconds, fs, offset_hz, seed as u64)
+}
+
+/// The demo's DECT base as a cs8 capture at `fs`, its carrier `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_dect(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::dect::synth_capture(&crate::dect::demo_base(), seconds, fs, offset_hz, seed as u64)
 }

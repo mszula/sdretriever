@@ -1,6 +1,6 @@
 //! The app's recognition path (features → class → decoder confirmation) on a cs8 capture, natively:
 //!   cargo run --release --example identify -- capture.cs8 FS CENTER_HZ TARGET_HZ WIDTH_HZ [SECONDS]
-use eter_dsp::classify::{classify, confirm_adsb, confirm_ble, confirm_lte};
+use eter_dsp::classify::{classify, confirm_adsb, confirm_ble, confirm_dect, confirm_lte, confirm_tetra};
 use eter_dsp::features::analyze;
 use eter_dsp::filter::cs8_to_complex;
 use eter_dsp::lte::carriers_in;
@@ -46,7 +46,25 @@ fn main() {
     if let Some(r) = &ble {
         confirm_ble(&mut c, r);
     }
+    let tetra = if (10e3..=40e3).contains(&(f.width_hz as f64)) { eter_dsp::tetra::cell(&iq, fs, target - center) } else { None };
+    if let Some(cell) = &tetra {
+        confirm_tetra(&mut c, cell);
+    }
+    let dect = if adsb.is_none() && ble.is_none() && fs >= 3.0e6 && f.envelope.duty < 0.9 && (0.5e6..=2.5e6).contains(&(f.width_hz as f64)) {
+        eter_dsp::dect::report(&iq, fs, target - center).filter(|r| r.crc_ok > 0 || !r.bases.is_empty())
+    } else {
+        None
+    };
+    if let Some(r) = &dect {
+        confirm_dect(&mut c, r);
+    }
     println!("class {} ({:.2}), features {} ms, total {} ms", c.class, c.confidence, t_features, t.elapsed().as_millis());
+    if let Some(r) = &dect {
+        println!("  DECT {} syncs, {} good R-CRC, bases {:?}", r.syncs, r.crc_ok, r.bases.iter().map(|b| &b.rfpi).collect::<Vec<_>>());
+    }
+    if let Some(cell) = tetra {
+        println!("  TETRA MCC {} MNC {} colour {}, {}/{} sync bursts, {:?}", cell.mcc, cell.mnc, cell.colour, cell.good, cell.bursts, cell.sysinfo);
+    }
     if let Some(r) = adsb {
         println!("  Mode S: {} frames in {:.1} s", r.frames, r.seconds);
         for a in r.aircraft {

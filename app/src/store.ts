@@ -195,7 +195,8 @@ class Store {
     this.geo.subscribe((g) => this.set({ geo: g }));
     this.geo.resume();
     this.bump({ inventoryVersion: 1 });
-    if (new URLSearchParams(location.search).has("demo")) this.attachDemo();
+    // the demo stands in for the HackRF: leave real radios alone (another tab or tool may be using them)
+    if (new URLSearchParams(location.search).has("demo")) return this.attachDemo();
     if (!this.snap.usbSupported) return;
     // reopen radios this origin already has permission for
     for (const d of await navigator.usb.getDevices()) this.attach(d);
@@ -489,7 +490,7 @@ class Store {
           const f = Number(key.slice(1)) * 1e3;
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
-        if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb);
+        if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect);
       }
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
