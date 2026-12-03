@@ -4,6 +4,7 @@
 //!   cargo run --release --example wifi -- --synth out.cs8 CHANNEL SECONDS
 use eter_dsp::filter::cs8_to_complex;
 use eter_dsp::wifi::{FS, channel_hz, decode, explain, network_of, report};
+use eter_dsp::wifi_ofdm;
 use rustfft::num_complex::Complex32;
 
 fn main() {
@@ -27,12 +28,12 @@ fn main() {
     }
     let channels: Vec<u8> = match a.get(2) {
         Some(c) => vec![c.parse().unwrap()],
-        None => (1..=14)
-            .filter(|&c| (channel_hz(c) - fc).abs() <= 6e6)
-            .collect(),
+        // 5 GHz: the capture is centred on the channel
+        None if fc > 4e9 => vec![0],
+        None => (1..=14).filter(|&c| (channel_hz(c) - fc).abs() <= 6e6).collect(),
     };
     for ch in channels {
-        let off = channel_hz(ch) - fc;
+        let off = if ch == 0 { 0.0 } else { channel_hz(ch) - fc };
         let t = std::time::Instant::now();
         let (frames, dsss) = decode(&iq, FS, off);
         println!(
@@ -43,6 +44,9 @@ fn main() {
         );
         for (at, len, what) in explain(&iq, FS, off) {
             println!("  burst {at:9.1} µs, {len:6.0} µs: {what}");
+        }
+        for (at, len, what) in wifi_ofdm::explain(&iq, FS, off).into_iter().filter(|(_, _, w)| w != "no short training field") {
+            println!("  OFDM {at:9.1} µs, {len:6.0} µs: {what}");
         }
         for f in &frames {
             let kind = (f.bytes[0] >> 2 & 3, f.bytes[0] >> 4);

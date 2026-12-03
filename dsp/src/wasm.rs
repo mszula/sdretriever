@@ -167,7 +167,14 @@ fn tetra_candidate(f: &features::Features) -> bool {
 /// channel that names a network, else the one with the most DSSS bursts.
 fn wifi_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Option<crate::wifi::Report> {
     use crate::wifi::{channel_hz, channel_of};
-    if (fs - crate::wifi::FS).abs() > 1.0 || !(2400e6..2500e6).contains(&target_hz) {
+    if (fs - crate::wifi::FS).abs() > 1.0 {
+        return None;
+    }
+    // 5 and 6 GHz: the app centres the capture on a 20 MHz channel (the primary one carries the beacons)
+    if (4900e6..7125e6).contains(&center_hz) {
+        return ((target_hz - center_hz).abs() <= 45e6).then(|| crate::wifi::report(iq, fs, 0.0)).flatten();
+    }
+    if !(2400e6..2500e6).contains(&target_hz) {
         return None;
     }
     let mut chans: Vec<u8> = (1..=14).filter(|&c| (channel_hz(c) - center_hz).abs() <= 6e6).collect();
@@ -350,7 +357,12 @@ impl Identifier {
                     (dab.as_ref().map(|r| center_hz + r.freq_offset_hz), Some(center_hz))
                 }
                 "wifi" => {
-                    let f0 = wifi.as_ref().and_then(|r| r.networks.first()).and_then(|n| n.channel).filter(|c| (1..=14).contains(c)).map(crate::wifi::channel_hz);
+                    let ch = wifi.as_ref().and_then(|r| r.networks.first()).and_then(|n| n.channel);
+                    let f0 = match ch {
+                        Some(c @ 1..=14) => Some(crate::wifi::channel_hz(c)),
+                        Some(c) if (4900e6..7125e6).contains(&center_hz) => Some(5000e6 + 5e6 * c as f64),
+                        _ => None,
+                    };
                     (f0, f0)
                 }
                 "tetra" => {
@@ -603,6 +615,18 @@ pub fn synth_dvbt2(offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> 
 pub fn synth_dab(which: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let e = if which == 0 { crate::dab::demo_ensemble() } else { crate::dab::demo_second() };
     crate::dab::synth_capture(&e, offset_hz, 2_700.0, t0, seconds, seed as u64)
+}
+
+/// The demo's 5 GHz access points (OFDM beacons at 6 Mb/s) on `channel` as a cs8 capture at 20 MS/s.
+#[wasm_bindgen]
+pub fn synth_wifi5(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut aps = crate::wifi::demo_aps(channel);
+    aps.truncate(2);
+    for ap in &mut aps {
+        ap.ssid = format!("{} 5G", ap.ssid);
+        ap.bssid[5] ^= 0x01;
+    }
+    crate::wifi::synth_capture_ofdm(&aps, crate::wifi::FS, offset_hz, t0, seconds, seed as u64)
 }
 
 /// A capture's target as 1 MS/s cu8 for rtl_433 (433/868 MHz devices).

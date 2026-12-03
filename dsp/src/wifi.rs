@@ -56,6 +56,8 @@ pub struct Network {
     pub level_db: f32,
     /// The BSSID is locally administered: a virtual interface (guest network, mesh, a phone's hotspot).
     pub local: bool,
+    /// Channel width the access point uses (20, 40, 80, 160 MHz), from its HT/VHT operation elements.
+    pub width_mhz: u16,
 }
 
 /// What a capture of a Wi-Fi channel showed.
@@ -63,6 +65,8 @@ pub struct Network {
 pub struct Report {
     /// Bursts that looked like DSSS (Barker correlation).
     pub dsss: u32,
+    /// Bursts that started with OFDM's short training field (802.11a/g/n/ac/ax all do).
+    pub ofdm: u32,
     /// Frames with a good FCS, of any kind.
     pub frames: u32,
     pub networks: Vec<Network>,
@@ -110,10 +114,10 @@ fn descramble(raw: &[u8]) -> Vec<u8> {
 
 // ---------- receiver ----------
 
-/// Stretches of the capture standing over the noise floor long enough to be a beacon, as sample ranges.
-fn bursts(x: &[Complex32]) -> Vec<(usize, usize)> {
+/// Stretches of the capture (20 MS/s) standing over the noise floor for at least `min_us`, as sample ranges.
+pub(crate) fn bursts(x: &[Complex32], min_us: usize) -> Vec<(usize, usize)> {
     let blocks: Vec<f32> = x.chunks_exact(SPS).map(|b| b.iter().map(|v| v.norm_sqr()).sum::<f32>()).collect();
-    if blocks.len() < MIN_BURST_US {
+    if blocks.len() < min_us {
         return Vec::new();
     }
     let mut sorted = blocks.clone();
@@ -132,7 +136,7 @@ fn bursts(x: &[Complex32]) -> Vec<(usize, usize)> {
             // a dip of a few µs (Barker sidelobes, fading) does not end the burst
             if quiet > 3 {
                 let end = i - quiet + 1;
-                if end - s >= MIN_BURST_US {
+                if end - s >= min_us {
                     out.push((s.saturating_sub(2) * SPS, (end + 2).min(blocks.len()) * SPS));
                 }
                 start = None;
@@ -142,7 +146,7 @@ fn bursts(x: &[Complex32]) -> Vec<(usize, usize)> {
     }
     if let Some(s) = start {
         let end = blocks.len() - quiet;
-        if end - s >= MIN_BURST_US {
+        if end - s >= min_us {
             out.push((s.saturating_sub(2) * SPS, blocks.len() * SPS));
         }
     }
@@ -336,7 +340,7 @@ pub fn explain(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<(f64, f64, Stri
         Mixer::new(offset_hz, fs).process(&mut x);
     }
     let tmpl = template();
-    bursts(&x)
+    bursts(&x, MIN_BURST_US)
         .into_iter()
         .map(|(s, e)| {
             let b = &x[s..e];
@@ -365,7 +369,7 @@ pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32) {
     let tmpl = template();
     let mut frames = Vec::new();
     let mut dsss = 0;
-    for (s, e) in bursts(&x) {
+    for (s, e) in bursts(&x, MIN_BURST_US) {
         let b = &x[s..e];
         // DSSS bursts count even without a good frame: "Wi-Fi, but no beacon caught" is not "not DSSS"
         let Some(decoded) = decode_burst(b, &tmpl) else { continue };
@@ -426,6 +430,7 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
     let interval_tu = u16::from_le_bytes([b[32], b[33]]);
     let capability = u16::from_le_bytes([b[34], b[35]]);
     let (mut ssid, mut channel, mut country, mut rsn, mut wpa) = (None, None, None, None, false);
+    let (mut ht_primary, mut width_mhz) = (None, 20u16);
     let mut rates: Vec<u8> = Vec::new();
     let (mut ht, mut vht, mut he, mut eht) = (false, false, false, false);
     let mut i = 36;
@@ -438,6 +443,21 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
             3 if len == 1 => channel = Some(v[0]),
             7 if len >= 2 => country = Some(String::from_utf8_lossy(&v[..2]).into_owned()).filter(|c| c.chars().all(|ch| ch.is_ascii_alphabetic())),
             45 => ht = true,
+            // HT operation: the primary channel (5 GHz beacons often leave out the DS parameter set), and 40 MHz
+            61 if len >= 2 => {
+                ht_primary = Some(v[0]);
+                if v[1] & 0x04 != 0 {
+                    width_mhz = width_mhz.max(40);
+                }
+            }
+            // VHT operation: 80, 160 or 80+80 MHz
+            192 if !v.is_empty() => {
+                width_mhz = width_mhz.max(match v[0] {
+                    1 => 80,
+                    2 | 3 => 160,
+                    _ => 0,
+                });
+            }
             48 => rsn = Some(v),
             191 => vht = true,
             221 if len >= 4 && v[..4] == [0x00, 0x50, 0xF2, 0x01] => wpa = true,
@@ -450,6 +470,7 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
         }
         i += 2 + len;
     }
+    let channel = channel.or(ht_primary);
     // rates in 500 kb/s units: 1, 2, 5.5, 11 Mb/s are DSSS/CCK (b), the rest OFDM (g in 2.4 GHz, a in 5 GHz)
     let mut standards = Vec::new();
     if rates.iter().any(|r| [2, 4, 11, 22].contains(r)) {
@@ -474,13 +495,17 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
         beacons: 1,
         level_db: frame.level_db,
         local: bssid[0] & 0x02 != 0,
+        width_mhz,
     })
 }
 
-/// Networks heard in a capture of a Wi-Fi channel `offset_hz` from its centre; None when no DSSS burst at all.
+/// Networks heard in a capture of a Wi-Fi channel `offset_hz` from its centre, from DSSS and OFDM beacons; None
+/// when there is no Wi-Fi burst of either kind.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
-    let (frames, dsss) = decode(iq, fs, offset_hz);
-    if dsss == 0 {
+    let (mut frames, dsss) = decode(iq, fs, offset_hz);
+    let (ofdm_frames, ofdm) = crate::wifi_ofdm::decode(iq, fs, offset_hz);
+    frames.extend(ofdm_frames);
+    if dsss == 0 && ofdm == 0 {
         return None;
     }
     let mut by_bssid: BTreeMap<String, Network> = BTreeMap::new();
@@ -500,7 +525,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     }
     let mut networks: Vec<Network> = by_bssid.into_values().collect();
     networks.sort_by(|a, b| b.level_db.total_cmp(&a.level_db));
-    Some(Report { dsss, frames: frames.len() as u32, networks, seconds: (iq.len() as f64 / fs) as f32 })
+    Some(Report { dsss, ofdm, frames: frames.len() as u32, networks, seconds: (iq.len() as f64 / fs) as f32 })
 }
 
 /// Centre of 2.4 GHz channel `ch` (1–14), Hz.
@@ -621,6 +646,15 @@ pub fn demo_cafe(channel: u8) -> Vec<SynthAp> {
 /// cs8 at `fs` (20 MS/s) with the APs' beacons, the channel `offset_hz` from the centre, `t0` seconds into their
 /// schedule, a little carrier offset and noise.
 pub fn synth_capture(aps: &[SynthAp], fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u64) -> Vec<u8> {
+    synth_with(aps, fs, offset_hz, t0, seconds, seed, &|f| modulate(&ppdu_bits(f)))
+}
+
+/// As `synth_capture`, the beacons as 802.11a/g OFDM at 6 Mb/s (5 GHz access points).
+pub fn synth_capture_ofdm(aps: &[SynthAp], fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u64) -> Vec<u8> {
+    synth_with(aps, fs, offset_hz, t0, seconds, seed, &|f| crate::wifi_ofdm::modulate(f, 6.0, 0x5D))
+}
+
+fn synth_with(aps: &[SynthAp], fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u64, wave_of: &dyn Fn(&[u8]) -> Vec<Complex32>) -> Vec<u8> {
     let n = (fs * seconds) as usize;
     let mut x = vec![Complex32::new(0.0, 0.0); n];
     let period = 0.1024;
@@ -632,7 +666,7 @@ pub fn synth_capture(aps: &[SynthAp], fs: f64, offset_hz: f64, t0: f64, seconds:
             if t >= seconds {
                 break;
             }
-            let wave = modulate(&ppdu_bits(&beacon(ap, (k as u16) & 0xFFF, (t * 1e6) as u64)));
+            let wave = wave_of(&beacon(ap, (k as u16) & 0xFFF, (t * 1e6) as u64));
             let start = (t * fs).round() as i64;
             // each AP's own small carrier offset
             let cfo = 2.0 * std::f64::consts::PI * (15e3 * (i as f64 - 1.0) + offset_hz) / fs;

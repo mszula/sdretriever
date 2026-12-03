@@ -610,7 +610,7 @@ class Store {
   /** One capture per 2.4 GHz channel, centred on it (targets on the same channel share it). */
   private wifiJobs(targets: CaptureTarget[]): CaptureJob[] {
     const by = new Map<number, CaptureTarget[]>();
-    for (const t of targets) by.set(wifiCentre(t.freqHz), [...(by.get(wifiCentre(t.freqHz)) ?? []), t]);
+    for (const t of targets) for (const c of wifiCentres(t)) by.set(c, [...(by.get(c) ?? []), t]);
     return [...by].map(([centerHz, ts]) => ({ id: this.nextJobId++, centerHz, sampleRate: WIFI.sampleRate, seconds: WIFI.seconds, targets: ts }));
   }
 
@@ -1161,10 +1161,35 @@ const isTv = (s: DetectedSignal, e?: Emitter) =>
   ((s.freq >= 470e6 && s.freq <= 694e6) || e?.identity?.class === "ofdm_dvbt" || e?.identity?.class === "dvbt2");
 
 /** Wide targets in 2.4 GHz get a Wi-Fi capture (beacons decoded); 5 GHz Wi-Fi is OFDM and goes the usual way. */
-const isWifi = (t: CaptureTarget) => t.freqHz >= 2400e6 && t.freqHz <= 2500e6;
+const isWifi = (t: CaptureTarget) => (t.freqHz >= 2400e6 && t.freqHz <= 2500e6) || isWifi5(t.freqHz);
+
+/** 5 GHz (U-NII 1–3) and the bit of 6 GHz below HackRF's 6 GHz top. */
+const isWifi5 = (hz: number) => (hz >= 5150e6 && hz <= 5895e6) || (hz >= 5925e6 && hz <= 6000e6);
+
+/** 20 MHz channel centres in 5 and 6 GHz: 36–64, 100–144, 149–177; 6 GHz channels 1, 5, 9. */
+const WIFI5_CENTRES = [
+  ...Array.from({ length: 8 }, (_, i) => 5180e6 + 20e6 * i),
+  ...Array.from({ length: 12 }, (_, i) => 5500e6 + 20e6 * i),
+  ...Array.from({ length: 8 }, (_, i) => 5745e6 + 20e6 * i),
+  5955e6,
+  5975e6,
+  5995e6,
+];
+
+/** The channels to capture for a Wi-Fi target: the nearest 2.4 GHz one; in 5/6 GHz every 20 MHz channel the
+ *  target covers (a 40/80/160 MHz channel carries its beacons only in its primary 20 MHz), at most eight. */
+function wifiCentres(t: CaptureTarget): number[] {
+  if (!isWifi5(t.freqHz)) return [wifiCentre(t.freqHz)];
+  const lo = t.freqHz - t.widthHz / 2 - 5e6;
+  const hi = t.freqHz + t.widthHz / 2 + 5e6;
+  const inside = WIFI5_CENTRES.filter((c) => c >= lo && c <= hi);
+  const near = [...WIFI5_CENTRES].sort((a, b) => Math.abs(a - t.freqHz) - Math.abs(b - t.freqHz))[0];
+  return (inside.length ? inside : [near]).slice(0, 8);
+}
 
 /** A narrow piece of a 2.4 GHz Wi-Fi channel: not within 2.5 MHz of a BLE advertising channel (2402, 2426, 2480). */
-const wifiPiece = (t: CaptureTarget) => isWifi(t) && [2402e6, 2426e6, 2480e6].every((f) => Math.abs(t.freqHz - f) > 2.5e6);
+const wifiPiece = (t: CaptureTarget) =>
+  isWifi5(t.freqHz) || (isWifi(t) && [2402e6, 2426e6, 2480e6].every((f) => Math.abs(t.freqHz - f) > 2.5e6));
 
 /** Centre of the 2.4 GHz channel nearest `hz` (1–13 on the 5 MHz raster, 14 at 2484 MHz). */
 function wifiCentre(hz: number): number {

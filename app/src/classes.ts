@@ -138,6 +138,8 @@ export function evidenceText(e: Evidence): string | null {
       return "symbol trwa 1 ms jak w DAB, ale nie ma symbolu zerowego co 96 ms: to raczej zakłócenie powtarzające się co milisekundę (np. ramki USB) niż DAB";
     case "wifi_dsss":
       return `${count(e.value, "paczka", "paczki", "paczek")} 802.11b DSSS (kod Barkera, 11 chipów na bit)${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
+    case "wifi_ofdm":
+      return `${count(e.value, "paczka", "paczki", "paczek")} z preambułą 802.11 OFDM (krótkie i długie pola treningowe)${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
     case "wifi_networks":
       return `beacony z poprawną sumą kontrolną od ${count(e.value, "punktu dostępowego", "punktów dostępowych", "punktów dostępowych")}: sieć przedstawiła się nazwą`;
     case "wifi_beacon_ms":

@@ -305,9 +305,7 @@ function WirelessSummary({ entries, onSelect }: SProps) {
                 </button>{" "}
                 <span className="sub">
                   {classLabel(e.identity!, e.rds)}
-                  {shownFreq(e) >= 2400e6 && shownFreq(e) <= 2500e6
-                    ? "; nazwy sieci przyjdą, gdy złapię beacon 802.11b"
-                    : "; nazw z 5 GHz (beacony OFDM) jeszcze nie odczytuję"}
+                  ; nazwy sieci przyjdą, gdy złapię beacon
                 </span>
               </li>
             );

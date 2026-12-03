@@ -150,7 +150,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "adsb" => &[(1085.0, 1095.0)],
         "ble" => &[(2398.0, 2485.0)],
         // 802.11b DSSS exists only in 2.4 GHz
-        "wifi" | "wifi_dsss" => &[(2398.0, 2500.0)],
+        "wifi_dsss" => &[(2398.0, 2500.0)],
+        "wifi" => &[(2398.0, 2500.0), (4900.0, 7125.0)],
         "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
         "dect" => &[(1875.0, 1935.0)],
         _ => return None,
@@ -278,14 +279,19 @@ pub fn confirm_dvbt2(c: &mut Classification, r: &crate::dvbt2::Report) {
 /// Wi-Fi beacons with a good FCS: the access points have named themselves. DSSS bursts without one still say
 /// 802.11b (Barker chips are nothing else's).
 pub fn confirm_wifi(c: &mut Classification, r: &crate::wifi::Report) {
-    if r.networks.is_empty() && r.dsss < 2 {
+    if r.networks.is_empty() && r.dsss < 2 && r.ofdm < 2 {
         return;
     }
     c.family = "wifi";
-    c.evidence.push(ev_d("wifi_dsss", r.dsss as f32, format!("{:.2}", r.seconds)));
+    if r.dsss > 0 {
+        c.evidence.push(ev_d("wifi_dsss", r.dsss as f32, format!("{:.2}", r.seconds)));
+    }
+    if r.ofdm > 0 {
+        c.evidence.push(ev_d("wifi_ofdm", r.ofdm as f32, format!("{:.2}", r.seconds)));
+    }
     if r.networks.is_empty() {
-        c.class = "wifi_dsss";
-        c.confidence = 0.85;
+        // packets with an 802.11 preamble, but no beacon caught: Wi-Fi all the same
+        (c.class, c.confidence) = if r.dsss >= 2 { ("wifi_dsss", 0.85) } else { ("ofdm_wifi", c.confidence.max(0.85)) };
         return;
     }
     c.class = "wifi";

@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_dab, synth_dvbt2 } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2 } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -137,6 +137,12 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (dab >= 0 && fs === 2_048_000) {
     const ens = [223.936e6, 229.072e6][dab];
     const cs8 = synth_dab(dab, ens - centerHz, (performance.now() / 1000) % 10, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // 5 GHz Wi-Fi: OFDM beacons on channel 36
+  if (Math.abs(centerHz - 5180e6) <= 6e6 && fs === 20e6) {
+    const cs8 = synth_wifi5(36, 5180e6 - centerHz, (performance.now() / 1000) % 100, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }

@@ -237,10 +237,12 @@ export type WifiNetwork = {
   level_db: number;
   /** Locally administered BSSID: a virtual interface (guest network, mesh, a phone's hotspot). */
   local: boolean;
+  /** Channel width the access point uses, MHz. */
+  width_mhz: number;
 };
 
 /** What one capture of a 2.4 GHz Wi-Fi channel showed (`wifi::Report`). */
-export type WifiReport = { dsss: number; frames: number; networks: WifiNetwork[]; seconds: number };
+export type WifiReport = { dsss: number; ofdm: number; frames: number; networks: WifiNetwork[]; seconds: number };
 
 /** A station of a DAB ensemble (`dab::Service`). */
 export type DabService = {

@@ -343,8 +343,7 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
         Wi-Fi{channels.length ? `, ${channels.length > 1 ? "kanały" : "kanał"} ${channels.join(", ")}` : ""}
       </div>
       <div className="meta">
-        {count(wifi.networks.length, "sieć", "sieci", "sieci")} z beaconów 802.11b, ostatnio o {time}. Sieci, które nadają
-        beacony tylko w OFDM (często 5 GHz i nowsze routery), tu nie widać.
+        {count(wifi.networks.length, "sieć", "sieci", "sieci")} z beaconów, ostatnio o {time}.
       </div>
       <ul className="devices">
         {wifi.networks.map((n) => (
@@ -353,6 +352,7 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
             <div className="meta">
               {securityLabel(n.security)}, {standardsLabel(n.standards)}
               {n.channel !== null && `, kanał ${n.channel}`}
+              {n.width_mhz > 20 && `, ${n.width_mhz} MHz`}
             </div>
             <div className="facts">
               {n.bssid}

@@ -224,7 +224,9 @@ export class HackRF {
     await this.setMode(MODE.off).catch(() => {});
     // releasing the interface cancels in-flight transfers; otherwise stale data would reach the next reception
     await this.usb.releaseInterface(0).catch(() => {});
-    await Promise.allSettled(this.loops);
+    // a transfer that never comes back must not hold everything up: captures hung twice with the sweep paused,
+    // and this wait is the likeliest place (not confirmed)
+    await Promise.race([Promise.allSettled(this.loops), new Promise((r) => setTimeout(r, 1000))]);
     this.loops = [];
     await this.usb.claimInterface(0);
   }
