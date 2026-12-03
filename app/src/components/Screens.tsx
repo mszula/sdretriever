@@ -11,6 +11,7 @@ import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { toMorse } from "../morse.ts";
+import { operatorName } from "../plmn.ts";
 import { AircraftTable } from "./SignalDetail.tsx";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
@@ -203,8 +204,9 @@ function TvSummary({ entries, onSelect }: SProps) {
 
 function CellularSummary({ entries, onSelect }: SProps) {
   const lte = entries.filter((e) => e.identity?.lte).sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz);
-  const other = entries.filter((e) => e.identity && !e.identity.lte);
-  if (!lte.length && !other.length) return <Empty text="Jeszcze żadnej rozpoznanej nośnej." />;
+  const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort((a, b) => shownFreq(a) - shownFreq(b));
+  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.gsm);
+  if (!lte.length && !gsm.length && !other.length) return <Empty text="Jeszcze żadnej rozpoznanej nośnej." />;
   // one row per carrier: pieces of one carrier point at the same EARFCN
   const seen = new Set<number>();
   return (
@@ -242,6 +244,35 @@ function CellularSummary({ entries, onSelect }: SProps) {
                   </tr>
                 );
               })}
+          </tbody>
+        </table>
+      )}
+      {gsm.length > 0 && (
+        <table className="cells">
+          <thead>
+            <tr>
+              <th scope="col">GSM</th>
+              <th scope="col">Sieć</th>
+              <th scope="col">LAC</th>
+              <th scope="col">Komórka</th>
+            </tr>
+          </thead>
+          <tbody>
+            {gsm.map((e) => {
+              const g = e.identity!.gsm!;
+              return (
+                <tr key={e.key}>
+                  <th scope="row">
+                    <button className="link" onClick={pick(e, onSelect)}>
+                      {f(shownFreq(e))}
+                    </button>
+                  </th>
+                  <td>{operatorName(g.mcc!, g.mnc!)}</td>
+                  <td className="num">{g.lac ?? "–"}</td>
+                  <td className="num">{g.cell_id ?? "–"}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}

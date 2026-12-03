@@ -43,6 +43,9 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - APRS na 144,800 MHz (`aprs.rs`): AFSK 1200 z kanału NFM, AX.25, pozycje (zwykłe, skompresowane, Mic-E),
   obiekty, statusy, wiadomości i pogoda; `cargo run --release --example aprs -- nagranie.cs8 144.5 2e6`.
   W aplikacji nasłuch na ekranie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
+- GSM (`gsm.rs`): z nośnej rozgłoszeniowej stacji bazowej BSIC, numer ramki i informacje systemowe: sieć
+  (MCC-MNC), obszar (LAC), numer komórki, kanały sąsiadów; FCCH, SCH (CRC-10) i BCCH (kod Fire) z korektorem
+  Viterbiego dla GMSK. `cargo run --release --example gsm -- nagranie.cs8 952.35 2166666.6667 952.8`.
 - VOR i ILS na 108–118 MHz (`vor.rs`): z 20 s wąskiego zapisu znak radiolatarni w Morse'ie (1020 Hz) i radial,
   czyli kierunek magnetyczny od VOR do Ciebie (faza 30 Hz z AM względem 30 Hz z FM podnośnej 9960 Hz); dla
   localizera ILS różnica głębokości 90 i 150 Hz. Zapis wąski robi worker radia: 2 MS/s decymowane w locie do

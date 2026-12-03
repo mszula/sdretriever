@@ -158,6 +158,35 @@ fn am_candidate(c: &classify::Classification, f: &features::Features) -> bool {
     f.width_hz < 30e3 && !c.class.starts_with("fm_broadcast")
 }
 
+/// A GSM base station's broadcast carrier among the 200 kHz channels the target covers (the sweep knows its bins
+/// to ~100 kHz): the channel with the most synchronisation bursts, if any had one.
+fn gsm_report(iq: &[Complex32], fs: f64, center_hz: f64, off: f64, width: f64, f: &features::Features) -> Option<crate::gsm::Report> {
+    let hz = center_hz + off;
+    let in_band = [(869e6, 894e6), (925e6, 960e6), (1805e6, 1880e6), (1930e6, 1990e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz));
+    // a GSM carrier is ~200 kHz; wider is LTE or UMTS sharing the band
+    if !in_band || fs < 1e6 || (iq.len() as f64) < 0.5 * fs || f.width_hz as f64 > 1.2e6 {
+        return None;
+    }
+    let half = width.max(200e3) / 2.0 + 100e3;
+    let first = ((hz - half) / 200e3).ceil() as i64;
+    let last = ((hz + half) / 200e3).floor() as i64;
+    // nearest channels first; a cell that named itself ends the search
+    let mut chans: Vec<f64> = (first..=last).map(|k| k as f64 * 200e3 - center_hz).filter(|o| o.abs() < fs / 2.0 - 150e3).collect();
+    chans.sort_by(|a, b| (a - off).abs().total_cmp(&(b - off).abs()));
+    let mut best: Option<crate::gsm::Report> = None;
+    for o in chans.into_iter().take(6) {
+        let Some(r) = crate::gsm::report(iq, fs, o).filter(|r| r.sch_ok > 0) else { continue };
+        let done = r.mcc.is_some();
+        if best.as_ref().is_none_or(|b| (r.bcch_ok, r.sch_ok) > (b.bcch_ok, b.sch_ok)) {
+            best = Some(r);
+        }
+        if done {
+            break;
+        }
+    }
+    best
+}
+
 /// Worth a TETRA attempt: a channel about 25 kHz wide.
 fn tetra_candidate(f: &features::Features) -> bool {
     (10e3..=40e3).contains(&(f.width_hz as f64))
@@ -236,6 +265,7 @@ struct Identified {
     dab: Option<crate::dab::Report>,
     dvbt2: Option<crate::dvbt2::Report>,
     vor: Option<crate::vor::Report>,
+    gsm: Option<crate::gsm::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -344,6 +374,10 @@ impl Identifier {
             if let Some(r) = &vor {
                 classify::confirm_vor(&mut classification, r);
             }
+            let gsm = gsm_report(&iq, fs, center_hz, *off, *w, &f);
+            if let Some(r) = &gsm {
+                classify::confirm_gsm(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -383,6 +417,10 @@ impl Identifier {
                     let f0 = dect.as_ref().map(|d| center_hz + d.offset_hz);
                     (f0, f0.and_then(|v| snap(v, 1897.344e6, 1.728e6, 150e3)))
                 }
+                "gsm" => {
+                    let f0 = gsm.as_ref().map(|r| center_hz + r.freq_offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 200e3, 30e3)))
+                }
                 "vor" | "ils_loc" => {
                     let f0 = vor.as_ref().map(|r| center_hz + r.carrier_offset_hz);
                     (f0, f0.and_then(|v| snap(v, 0.0, 50e3, 3e3)))
@@ -393,7 +431,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -805,6 +843,16 @@ impl NarrowCapture {
 pub fn synth_vor(fs: f64, offset_hz: f64, seconds: f64, radial_deg: f64, ddm: f32, ident: &str, seed: u32) -> Vec<u8> {
     let vor = (!radial_deg.is_nan()).then_some(radial_deg);
     crate::vor::synth(fs, offset_hz, seconds, vor, ddm, ident, 0.4, 0.15, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+/// The demo's GSM cell (ARFCN 89, 952.8 MHz) as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let fn0 = 51 * (1000 + seed % 1000) - 3;
+    crate::gsm::synth_capture(&crate::gsm::demo_cell(), fn0, seconds, fs, offset_hz, 0.0, 0.05, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

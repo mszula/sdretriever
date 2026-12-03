@@ -152,7 +152,7 @@ do przeniesienia, "łatwe" - gotowy wzorzec do przeniesienia lub kompilacji, "ś
 | wM-Bus | 868,95, 169,4 | ID i producent licznika | rtl_433 | R | łatwe |
 | LTE | 700-2600 | PCI; z MIB/SIB1 operator, TAC, ID komórki → lokalizacja masztu | własne, SIB1 wg LTE-Cell-Scanner / srsRAN | H | średnie |
 | 5G NR | 700, 3400-3800 | PCI z bloku SSB | własny | H | średnie |
-| GSM | 900, 1800 | operator, LAC, CID (o ile 2G jeszcze nadaje w okolicy) | gr-gsm | H | średnie |
+| GSM | 900, 1800 | operator, LAC, CI, BSIC, kanały sąsiadów | własny (`gsm.rs`), wzorem gr-gsm i osmocom | H | jest |
 | TETRA | 380-395, 410-430 | sieć, kolor, LA, sąsiedzi, zajętość szczelin | własne | H R | jest |
 | DMR, dPMR, NXDN | 146-174, 410-470 | kod koloru, grupy, ID radiotelefonów | dsd-fme (C) | R | średnie |
 | DECT | 1880-1900 | stacje bazowe, RFPI, producent | własne | H | jest |

@@ -369,6 +369,7 @@ export type Identified = {
   dab: DabReport | null;
   dvbt2: Dvbt2Report | null;
   vor: VorReport | null;
+  gsm: GsmReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
@@ -377,6 +378,28 @@ export type Identified = {
   features?: { width_hz: number; envelope: { duty: number } };
   /** rtl_433's messages, added by the analysis worker. */
   ism?: IsmEvent[] | null;
+};
+
+/** dsp/src/gsm.rs: Report. A GSM base station's broadcast carrier. */
+export type GsmReport = {
+  freq_offset_hz: number;
+  fcch: number;
+  sch_ok: number;
+  ncc: number | null;
+  bcc: number | null;
+  frame_number: number | null;
+  bcch_ok: number;
+  bcch_tried: number;
+  mcc: string | null;
+  mnc: string | null;
+  lac: number | null;
+  cell_id: number | null;
+  /** Neighbours' channels (SI2) and the cell's own (SI1), as ARFCNs, when listed as a bitmap. */
+  neighbours: number[];
+  cell_channels: number[];
+  system_info: string[];
+  snr_db: number;
+  seconds: number;
 };
 
 /** dsp/src/vor.rs: Report. A VOR beacon or an ILS localizer from a narrow capture of ~20 s. */

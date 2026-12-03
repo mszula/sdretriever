@@ -42,7 +42,7 @@ export const SCREENS: Screen[] = [
     id: "cellular",
     label: "Komórki",
     icon: RadioTower,
-    about: "Nośne LTE i 5G z pasmem, EARFCN i numerami komórek (PCI) z sygnałów synchronizacji.",
+    about: "Stacje bazowe GSM z siecią, obszarem (LAC) i numerem komórki oraz nośne LTE i 5G z pasmem, EARFCN i numerami komórek (PCI).",
     bands: [
       [700, 960],
       [1427, 1518],

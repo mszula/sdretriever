@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { AdsbReport, Aircraft, BleReport, VorReport, DabReport, Dvbt2Report, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, GsmReport, VorReport, DabReport, Dvbt2Report, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
@@ -16,6 +16,7 @@ import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
 import { toMorse } from "../morse.ts";
+import { arfcnHz, operatorName } from "../plmn.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
@@ -26,7 +27,7 @@ import { isAprs } from "../aprs.ts";
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -81,6 +82,7 @@ export function SignalDetail({ entry, onShow }: Props) {
       {identity?.dab && <DabBlock dab={identity.dab} freq={shownFreq(entry)} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={shownFreq(entry)} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
+      {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={shownFreq(entry)} />}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
@@ -429,6 +431,41 @@ function estimateText(e: Estimate, from: { lat: number; lon: number }, fromYou: 
   const who = fromYou ? "Ciebie" : "ostatniego miejsca";
   if (o.m < at.radiusM) return `Nadajnik jest prawdopodobnie blisko ${who}, w promieniu ok. ${formatDistance(at.radiusM)}.`;
   return `Nadajnik jest prawdopodobnie ok. ${formatDistance(o.m)} na ${compass(o.deg)} od ${who}, ±${formatDistance(at.radiusM)}.`;
+}
+
+function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number }) {
+  const ch = arfcnOf(freq);
+  const neighbours = gsm.neighbours.filter((n) => n !== ch);
+  return (
+    <div className="rds gsm">
+      <div className="ps">{gsm.mcc && gsm.mnc ? operatorName(gsm.mcc, gsm.mnc) : "GSM"}</div>
+      <div className="rt">
+        {gsm.lac !== null && `LAC ${gsm.lac}`}
+        {gsm.cell_id !== null && `, komórka ${gsm.cell_id}`}
+        {ch !== null && `, kanał ${ch}`}
+        {gsm.ncc !== null && gsm.bcc !== null && `, BSIC ${gsm.ncc}${gsm.bcc}`}
+      </div>
+      <div className="meta">
+        {neighbours.length
+          ? `Sąsiednie komórki nadają na kanałach ${neighbours.join(", ")}.`
+          : "Listy sąsiadów nie odczytano (w paśmie 1800 MHz bywa zapisana zakresami)."}{" "}
+        LAC to obszar, w którym sieć szuka telefonu, numer komórki wskazuje antenę na maszcie.
+      </div>
+      <div className="facts">
+        {gsm.sch_ok} burstów synchronizacji, {gsm.bcch_ok} z {gsm.bcch_tried} bloków BCCH, informacje systemowe{" "}
+        {gsm.system_info.join(", ")}, {Math.round(gsm.snr_db)} dB, {ago(gsm.at)}
+      </div>
+    </div>
+  );
+}
+
+/** The GSM channel of a frequency on the 200 kHz raster (900 and 1800 MHz). */
+function arfcnOf(hz: number): number | null {
+  for (const n of [...Array(125).keys(), ...Array.from({ length: 49 }, (_, i) => 975 + i), ...Array.from({ length: 374 }, (_, i) => 512 + i)]) {
+    const f = arfcnHz(n);
+    if (f !== null && Math.abs(f - hz) < 60e3) return n;
+  }
+  return null;
 }
 
 function VorBlock({ vor }: { vor: VorReport & { at: number } }) {

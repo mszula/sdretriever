@@ -3,14 +3,14 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, AprsStation, BleReport, Classification, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AdsbReport, AprsStation, BleReport, Classification, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 14;
+export const RECOGNITION_VERSION = 15;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -31,6 +31,8 @@ export type Identity = Classification & {
   dab?: DabReport & { at: number };
   /** DVB-T2 parameters from the latest P1 symbols. */
   dvbt2?: Dvbt2Report;
+  /** A GSM cell's identity, the latest capture that named it on top of what earlier ones read. */
+  gsm?: GsmReport & { at: number };
   /** A VOR's name and radial, or a localizer's, from the latest long capture. */
   vor?: VorReport & { at: number };
   /** Wi-Fi networks whose beacons came through here, over all captures. */
@@ -315,6 +317,7 @@ export class Inventory {
     dab: DabReport | null = null,
     dvbt2: Dvbt2Report | null = null,
     vor: VorReport | null = null,
+    gsm: GsmReport | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -341,6 +344,21 @@ export class Inventory {
     if (dvbt2) e.identity.dvbt2 = dvbt2;
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
+    if (gsm) {
+      // SI2 and SI3 come round every couple of seconds: what one capture missed, an earlier one may have read
+      const o = old?.gsm;
+      e.identity.gsm = {
+        ...gsm,
+        mcc: gsm.mcc ?? o?.mcc ?? null,
+        mnc: gsm.mnc ?? o?.mnc ?? null,
+        lac: gsm.lac ?? o?.lac ?? null,
+        cell_id: gsm.cell_id ?? o?.cell_id ?? null,
+        neighbours: gsm.neighbours.length ? gsm.neighbours : (o?.neighbours ?? []),
+        cell_channels: gsm.cell_channels.length ? gsm.cell_channels : (o?.cell_channels ?? []),
+        system_info: [...new Set([...(o?.system_info ?? []), ...gsm.system_info])].sort(),
+        at: now,
+      };
+    }
     if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;

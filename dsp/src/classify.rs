@@ -145,6 +145,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ofdm_dab" | "dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
         // aeronautical radionavigation: VOR across 108–117.975, localizers on the odd tenths of 108–111.975
         "vor" => &[(107.9, 118.1)],
+        // base station transmit bands: 850, 900 (with E-GSM), 1800, 1900
+        "gsm" => &[(869.0, 894.0), (925.0, 960.0), (1805.0, 1880.0), (1930.0, 1990.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
@@ -163,7 +165,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -226,6 +228,19 @@ pub fn confirm_vor(c: &mut Classification, r: &crate::vor::Report) {
     c.confidence = if r.ident.is_some() { 0.99 } else { 0.9 };
     if let Some(id) = &r.ident {
         c.evidence.push(ev_d("navaid_ident", r.idents.len() as f32, id.clone()));
+    }
+}
+
+/// A GSM broadcast carrier: synchronisation bursts with a good CRC from one base station, and its System
+/// Information when the Fire code held.
+pub fn confirm_gsm(c: &mut Classification, r: &crate::gsm::Report) {
+    c.class = "gsm";
+    c.family = "cellular";
+    c.confidence = if r.mcc.is_some() { 0.99 } else { 0.95 };
+    c.evidence.push(ev_d("gsm_sch", r.sch_ok as f32, format!("{}{}", r.ncc.unwrap_or(0), r.bcc.unwrap_or(0))));
+    if let (Some(mcc), Some(mnc)) = (&r.mcc, &r.mnc) {
+        let cell = r.cell_id.map_or(String::new(), |ci| format!(", CI {ci}"));
+        c.evidence.push(ev_d("gsm_cell", r.bcch_ok as f32, format!("{mcc}-{mnc}, LAC {}{cell}", r.lac.unwrap_or(0))));
     }
 }
 

@@ -13,6 +13,7 @@ pub mod detector;
 pub mod features;
 pub mod filter;
 pub mod fm;
+pub mod gsm;
 pub mod ism;
 pub mod lte;
 pub mod rds;

@@ -65,6 +65,9 @@ const TV = { rate8: 64e6 / 7, rate7: 8e6, seconds: 0.5 };
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
+/** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
+ *  multiframes, so SI2–SI4 all come round. */
+const GSM = { sampleRate: 13e6 / 6, seconds: 2, span: 1.4e6 };
 const PLAN_EVERY_MS = 20_000;
 const JOBS_PER_ROUND = 4;
 const JOB_GAP_MS = 2_000;
@@ -650,7 +653,9 @@ class Store {
     const tv = candidates.filter((c) => !isDab(c.s) && isTv(c.s, c.e)).map((c) => targetOf(c.s, c.e));
     // steady carriers in the navaid band: a long narrow capture each (a VOR's name comes every ~10 s)
     const vor = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && isNavaid(c.s)).map((c) => targetOf(c.s, c.e));
-    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s));
+    // narrow carriers in the base stations' bands: GSM, read at its own rate
+    const gsm = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && isGsm(c.s)).map((c) => targetOf(c.s, c.e));
+    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s));
     const narrowAll = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
     const wide = mergeWide(
@@ -661,6 +666,7 @@ class Store {
       ...cluster(narrow, NARROW.span).map((ts) => this.job(ts, NARROW.sampleRate, NARROW.seconds, true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
+      ...cluster(gsm, GSM.span).map((ts) => this.job(ts, GSM.sampleRate, GSM.seconds, true)),
       ...this.tvJobs(tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...cluster(wide.filter((t) => !isWifi(t)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
@@ -750,7 +756,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2, r.vor);
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -766,6 +772,12 @@ class Store {
   recognizeNow(s: DetectedSignal) {
     if (!this.canCapture()) return;
     const narrow = s.freq_hi - s.freq_lo <= NARROW_MAX_HZ;
+    if (isGsm(s)) {
+      this.jobs.unshift(this.job([targetOf(s, this.inventory.match(s))], GSM.sampleRate, GSM.seconds, true));
+      this.setRecognition({ queued: this.jobs.length });
+      this.runNextJob();
+      return;
+    }
     if (isNavaid(s)) {
       this.jobs.unshift(this.vorJob(targetOf(s, this.inventory.match(s))));
       this.setRecognition({ queued: this.jobs.length });
@@ -1348,6 +1360,12 @@ function notify(title: string, body: string, tag: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   new Notification(title, { body, tag, icon: "/icon.svg" });
 }
+
+/** A narrow carrier where base stations transmit (850, 900, 1800, 1900 MHz): possibly a GSM broadcast carrier
+ *  (LTE and UMTS there are megahertz wide). */
+const isGsm = (s: DetectedSignal) =>
+  s.freq_hi - s.freq_lo <= 600e3 &&
+  [[869e6, 894e6], [925e6, 960e6], [1805e6, 1880e6], [1930e6, 1990e6]].some(([lo, hi]) => s.freq >= lo && s.freq <= hi);
 
 /** A carrier in the VOR/ILS band, narrow enough to be one beacon (the sweep's ~100 kHz bins may merge two). */
 const isNavaid = (s: DetectedSignal) => s.freq >= 107.95e6 && s.freq <= 118e6 && s.freq_hi - s.freq_lo <= 400e3;

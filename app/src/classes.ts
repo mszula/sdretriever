@@ -40,6 +40,7 @@ const CLASS_LABELS: Record<string, string> = {
   tetra: "TETRA: sieć radiowa służb i firm",
   dect: "DECT: baza telefonu bezprzewodowego",
   ism_device: "Urządzenie 433/868 MHz",
+  gsm: "GSM: stacja bazowa 2G",
   vor: "VOR: radiolatarnia lotnicza",
   ils_loc: "ILS: kierunek podejścia do lądowania (localizer)",
   ofdm_wifi: "Wi-Fi",
@@ -160,6 +161,10 @@ export function evidenceText(e: Evidence): string | null {
       return `rtl_433 rozpoznał ${count(e.value, "wiadomość", "wiadomości", "wiadomości")}${e.detail ? `: ${e.detail}` : ""} (protokół i suma kontrolna urządzenia)`;
     case "dect_sync":
       return `${count(e.value, "pole", "pola", "pól")} synchronizacji bazy DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} z poprawną sumą kontrolną` : ""}`;
+    case "gsm_sch":
+      return `${count(e.value, "burst", "bursty", "burstów")} synchronizacji GSM z poprawną sumą kontrolną, BSIC ${e.detail}`;
+    case "gsm_cell":
+      return `informacje systemowe (BCCH, kod Fire w porządku): sieć ${e.detail}`;
     case "vor_radial":
       return `faza 30 Hz z AM i z podnośnej 9960 Hz: jesteś na radialu ${num(e.value)}° (kierunek magnetyczny od radiolatarni)`;
     case "ils_ddm":

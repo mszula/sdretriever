@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -42,6 +42,7 @@ const SCENE: Emitter[] = [
   { mhz: 868.3, widthKhz: 200, db: 24, duty: 0.06 },
   { mhz: 869.525, widthKhz: 250, db: 22, duty: 0.04 },
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
+  { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
   { mhz: 1090, widthKhz: 1200, db: 18, duty: 0.3 },
   { mhz: 1200, widthKhz: 1, db: 20, duty: 1 }, // HackRF clock harmonic
   { mhz: 1842.5, widthKhz: 14000, db: 26, duty: 1 },
@@ -128,6 +129,12 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   ].find((n) => Math.abs(n.hz - centerHz) < fs / 2 - 15e3);
   if (navaid && fs === 125_000) {
     const cs8 = synth_vor(fs, navaid.hz - centerHz, seconds, navaid.radial, navaid.ddm, navaid.ident, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // GSM: the demo cell on 952.8 MHz in a capture at GSM's own rate
+  if (Math.abs(fs - 13e6 / 6) < 1 && Math.abs(952.8e6 - centerHz) < fs / 2 - 150e3) {
+    const cs8 = synth_gsm(fs, 952.8e6 - centerHz, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
