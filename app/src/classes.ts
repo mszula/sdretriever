@@ -3,6 +3,7 @@
 import { count, plural } from "./words.ts";
 import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
+import { operatorName } from "./plmn.ts";
 
 export type Family =
   | "broadcast"
@@ -81,7 +82,10 @@ export function classLabel(
   }
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
   if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
-  if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
+  if (c.class === "lte" && c.lte) {
+    const plmn = c.lte.cell?.sib1?.plmns[0];
+    return `LTE${plmn ? ` ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : ""}${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
+  }
   if (c.class === "dvbt2" && c.dvbt2) {
     return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}${c.dvbt2.preamble ? `, ${c.dvbt2.preamble}` : ""}`;
   }
@@ -132,6 +136,8 @@ export function evidenceText(e: Evidence): string | null {
       return `RDS odebrane (${num(e.value)} grup)`;
     case "lte_cells":
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
+    case "lte_sib1":
+      return `komórka sama się przedstawiła w SIB1: ${e.detail ?? ""}`;
     case "dvbt2_p1":
       return `${count(e.value, "symbol P1", "symbole P1", "symboli P1")} DVB-T2 (1K z przesuniętymi kopiami C i B, czego nie ma nic innego)${e.detail ? `: ${e.detail}` : ""}`;
     case "dvbt2_frame_ms":

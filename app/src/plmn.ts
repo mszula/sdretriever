@@ -26,3 +26,8 @@ export function arfcnHz(n: number): number | null {
   if (n >= 512 && n <= 885) return 1805.2e6 + 0.2e6 * (n - 512);
   return null;
 }
+
+/** Channel width of an LTE carrier from the resource blocks in its MIB, MHz. */
+export function lteWidthMhz(nRb: number): number {
+  return ({ 6: 1.4, 15: 3, 25: 5, 50: 10, 75: 15, 100: 20 } as Record<number, number>)[nRb] ?? nRb * 0.2;
+}

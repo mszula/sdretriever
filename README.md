@@ -58,6 +58,13 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - GSM (`gsm.rs`): z nośnej rozgłoszeniowej stacji bazowej BSIC, numer ramki i informacje systemowe: sieć
   (MCC-MNC), obszar (LAC), numer komórki, kanały sąsiadów; FCCH, SCH (CRC-10) i BCCH (kod Fire) z korektorem
   Viterbiego dla GMSK. `cargo run --release --example gsm -- nagranie.cs8 952.35 2166666.6667 952.8`.
+- LTE (`lte_cell.rs`, `turbo.rs`): z nośnej MIB (szerokość, liczba anten, PHICH, numer ramki) i SIB1: sieć
+  (MCC-MNC), obszar (TAC), numer komórki (eNodeB i sektor), pasmo, minimalny poziom sygnału i lista dalszych
+  bloków SIB. Droga jak w telefonie: PSS i SSS, PBCH (kod splotowy z zawijaniem), PCFICH, wspólna przestrzeń
+  wyszukiwania PDCCH dla SI-RNTI (DCI 1A i 1C), PDSCH z turbo kodem (max-log-MAP) i łączeniem wersji
+  redundancji; 1, 2 i 4 porty anten (SFBC). `cargo run --release --example lte_cell -- nagranie.cs8 801 20e6 796`.
+  W aplikacji przy rozpoznawaniu; nośną, której SIB1 nie zmieścił się w przechwycie, aplikacja nagrywa jeszcze
+  raz, wycentrowaną.
 - VOR i ILS na 108–118 MHz (`vor.rs`): z 20 s wąskiego zapisu znak radiolatarni w Morse'ie (1020 Hz) i radial,
   czyli kierunek magnetyczny od VOR do Ciebie (faza 30 Hz z AM względem 30 Hz z FM podnośnej 9960 Hz); dla
   localizera ILS różnica głębokości 90 i 150 Hz. Zapis wąski robi worker radia: 2 MS/s decymowane w locie do

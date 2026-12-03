@@ -151,7 +151,7 @@ do przeniesienia, "łatwe" - gotowy wzorzec do przeniesienia lub kompilacji, "ś
 | ISM 433/868 | 433,92, 868 | czujniki pogody, piloty, TPMS, alarmy (ponad 200 protokołów) | rtl_433 (C99, oficjalnego WASM brak) | R H | średnie |
 | LoRa, Meshtastic, MeshCore | 868 (Meshtastic 869,525) | wykrycie chirpów, SF/BW; Meshtastic na publicznym kanale: węzły, pozycje, telemetria | gr-lora_sdr, meshtastic-sniffer (C) | R H | średnie |
 | wM-Bus | 868,95, 169,4 | ID i producent licznika | rtl_433 | R | łatwe |
-| LTE | 700-2600 | PCI; z MIB/SIB1 operator, TAC, ID komórki → lokalizacja masztu | własne, SIB1 wg LTE-Cell-Scanner / srsRAN | H | średnie |
+| LTE | 700-2600 | PCI; z MIB szerokość i anteny, z SIB1 operator, TAC, eNodeB i sektor → lokalizacja masztu | własny (`lte.rs`, `lte_cell.rs`, `turbo.rs`), wzorem srsRAN | H | jest |
 | 5G NR | 700, 3400-3800 | PCI z bloku SSB | własny | H | średnie |
 | GSM | 900, 1800 | operator, LAC, CI, BSIC, kanały sąsiadów | własny (`gsm.rs`), wzorem gr-gsm i osmocom | H | jest |
 | TETRA | 380-395, 410-430 | sieć, kolor, LA, sąsiedzi, zajętość szczelin | własne | H R | jest |

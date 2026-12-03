@@ -321,11 +321,19 @@ impl Identifier {
                 acc.station()
             });
             // OFDM with LTE's symbol: confirm with the PSS/SSS and read the cell IDs
-            let lte = if classification.class == "ofdm_lte_nr" {
+            let mut lte = if classification.class == "ofdm_lte_nr" {
                 crate::lte::carriers_in(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0)
             } else {
                 Vec::new()
             };
+            // MIB and SIB1 of the strongest cell: the MIB needs only the middle 1.08 MHz inside the capture,
+            // SIB1 the whole carrier (the app re-centres the capture when it is cut off)
+            for c in lte.iter_mut() {
+                let at = c.freq_hz - center_hz;
+                if let Some(best) = c.cells.first().filter(|_| at.abs() < fs * 0.375 - 0.6e6) {
+                    c.cell = crate::lte_cell::read(&iq, fs, at, Some(best.pci));
+                }
+            }
             if lte.iter().any(|c| !c.cells.is_empty()) {
                 classify::confirm_lte(&mut classification, &lte);
             }
@@ -896,6 +904,50 @@ pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
         .collect()
 }
 
+/// The demo's LTE cells (0: 801 MHz, 10 MHz; 1: 811 MHz, 10 MHz; 2: 1842.5 MHz, 15 MHz) as cs8 at `fs`, each
+/// `offsets[i]` from the centre, starting at frame number `t0 · 100`.
+#[wasm_bindgen]
+pub fn synth_lte(fs: f64, offsets: &[f64], which: &[u32], t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    use crate::lte_cell::synth::{Cell, downlink, sib1_bits};
+    let n = (seconds * fs) as usize;
+    let mut sum = vec![Complex32::default(); n];
+    let ms = (seconds * 1e3).ceil() as usize + 1;
+    let sfn0 = ((t0 * 100.0) as u64 % 1024) as u16;
+    for (&off, &w) in offsets.iter().zip(which) {
+        let (pci, n_rb, ports, plmn, tac, cell_id, band) = match w {
+            // made-up identities (eNodeB 4660, 74565, 11259)
+            0 => (405u16, 50usize, 2usize, ("260", "03"), 1111u16, (4660u32 << 8) | 1, 20u8),
+            1 => (406, 50, 2, ("260", "02"), 2222, (74565 << 8) | 2, 20),
+            _ => (204, 75, 4, ("260", "06"), 3333, (11259 << 8) | 3, 3),
+        };
+        let c = Cell { pci, n_rb, ports, sfn0, sib1: sib1_bits(&[plmn], tac, cell_id, band), use_1c: w == 1 };
+        let (x, fs_c) = downlink(&c, ms, 0.0, seed as u64 + w as u64);
+        let g = crate::filter::resample_poly(&x, fs.round() as usize, fs_c.round() as usize);
+        let mut g = g[..n.min(g.len())].to_vec();
+        crate::fm::Mixer::new(-off, fs).process(&mut g);
+        for (s, v) in sum.iter_mut().zip(&g) {
+            *s += v;
+        }
+    }
+    // about 14 dB over the noise, as a strong carrier really comes in (a cleaner one makes the other PSS roots
+    // show up as cells of their own)
+    let rms = (sum.iter().map(|v| v.norm_sqr()).sum::<f32>() / n.max(1) as f32).sqrt().max(1e-9);
+    let k = 0.16 / rms;
+    let mut x = seed as u64 | 1;
+    let mut noise = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        ((x >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.08
+    };
+    sum.iter()
+        .flat_map(|v| {
+            let (re, im) = (v.re * k + noise(), v.im * k + noise());
+            [(re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]
+        })
+        .collect()
+}
+
 /// DMR on one channel (`offset_hz` from the tuned frequency): IQ in; bursts, calls and colour codes out.
 #[wasm_bindgen]
 pub struct DmrListener {
@@ -1010,4 +1062,27 @@ pub fn synth_vdl2(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> 
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()
+}
+
+#[cfg(test)]
+mod lte_demo_tests {
+    use super::*;
+
+    #[test]
+    fn demo_cells_are_read_from_a_wide_capture() {
+        // the demo's 800 MHz pair in one 20 MS/s capture centred between them, as the recognition plans it
+        let cs8 = synth_lte(20e6, &[-5e6, 5e6], &[0, 1], 3.0, 0.08, 9);
+        let iq = cs8_to_complex(&cs8);
+        let carriers = crate::lte::carriers_in(&iq, 20e6, 806e6, -10e6, 10e6);
+        let mut found = Vec::new();
+        for c in &carriers {
+            let Some(best) = c.cells.first() else { continue };
+            let info = crate::lte_cell::read(&iq, 20e6, c.freq_hz - 806e6, Some(best.pci)).expect("cell");
+            found.push((info.pci, info.sib1.map(|s| s.plmns[0].mnc.clone())));
+        }
+        found.sort();
+        assert_eq!(found, vec![(405, Some("03".into())), (406, Some("02".into()))], "{carriers:?}");
+        let pcis: Vec<u16> = carriers.iter().flat_map(|c| c.cells.iter().map(|x| x.pci)).collect();
+        assert_eq!(pcis.len(), 2, "no ghost cells from the other PSS roots: {pcis:?}");
+    }
 }

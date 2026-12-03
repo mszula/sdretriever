@@ -192,6 +192,8 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
               ? e.identity.adsb.aircraft.map((a) => a.callsign || a.icao).join(", ")
               : e.identity?.ble
               ? bleSummary(e.identity.ble)
+              : e.identity?.lte?.cell?.sib1
+              ? `TAC ${e.identity.lte.cell.sib1.tac}, eNodeB ${e.identity.lte.cell.sib1.enb_id}-${e.identity.lte.cell.sib1.local_cell}, PCI ${e.identity.lte.cell.pci}`
               : e.identity?.lte?.cells.length
               ? `PCI ${e.identity.lte.cells.map((c) => c.pci).join(", ")}${e.identity.lte.earfcn !== null ? `, EARFCN ${e.identity.lte.earfcn}` : ""}`
               : `${formatWidth(s.freq_hi - s.freq_lo)}, ${kindShort(s)}`}

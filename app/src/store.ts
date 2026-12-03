@@ -14,6 +14,7 @@ import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./scree
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { APRS_HZ, stationWhat } from "./aprs.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
+import { lteWidthMhz } from "./plmn.ts";
 import type {
   Aircraft,
   AprsHeard,
@@ -72,6 +73,11 @@ const VOR = { sampleRate: 125_000, seconds: 20 };
 /** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
  *  multiframes, so SI2–SI4 all come round. */
 const GSM = { sampleRate: 13e6 / 6, seconds: 2, span: 1.4e6 };
+/** LTE: a capture centred on a confirmed carrier, so all of it (up to 10 MHz; 15 and 20 MHz carriers lose their
+ *  edges to the 15 MHz filter) is there for SIB1; 80 ms holds four of its transmissions. */
+const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
+/** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
+const LTE_RETRY_MS = 600_000;
 const PLAN_EVERY_MS = 20_000;
 const JOBS_PER_ROUND = 4;
 const JOB_GAP_MS = 2_000;
@@ -226,7 +232,7 @@ function emptyRadio(kind: RadioKind): RadioState {
   };
 }
 
-type CaptureJob = { id: number; centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean };
+type CaptureJob = { id: number; centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number };
 
 type Snapshot = {
   version: number;
@@ -291,6 +297,9 @@ class Store {
   private jobInFlight: CaptureJob | null = null;
   /** Every capture sent to the radio, by id, so a late reply still finds its targets. */
   private sent = new Map<number, CaptureJob>();
+  /** LTE carriers (kHz) given a capture of their own, and when: one that will not give its SIB1 is not captured
+   *  over and over. */
+  private lteTried = new Map<number, number>();
   /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
   private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number }>();
   private nextRecordingId = 1_000_000;
@@ -731,6 +740,8 @@ class Store {
       // a station whose name has not come through yet is worth another short capture soon
       if (e?.rds && !e.rds.ps_complete) return age > 60_000;
       if (id.confidence < 0.6) return age > 120_000;
+      // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
+      if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > LTE_RETRY_MS;
       // what is around changes (phones, watches): their channels are worth a look now and then
       if (id.class === "ble") return age > 900_000;
       if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
@@ -763,7 +774,15 @@ class Store {
     const vor = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && isNavaid(c.s)).map((c) => targetOf(c.s, c.e));
     // narrow carriers in the base stations' bands: GSM, read at its own rate
     const gsm = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && isGsm(c.s)).map((c) => targetOf(c.s, c.e));
-    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s));
+    // LTE carriers confirmed earlier but still without SIB1: a capture centred on each carrier
+    const lteOwn = (c: { e?: Emitter }) => !!c.e?.identity?.lte?.cells.length && !c.e.identity.lte.cell?.sib1;
+    const lte = new Map<number, CaptureJob>();
+    for (const c of candidates.filter(lteOwn)) {
+      const hz = c.e!.identity!.lte!.freq_hz;
+      const k = Math.round(hz / 1e5);
+      if (!lte.has(k)) lte.set(k, this.lteJob(targetOf(c.s, c.e), hz, c.e!.identity!.lte!.cell?.mib?.n_rb));
+    }
+    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s) && !lteOwn(c));
     const narrowAll = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
     const wide = mergeWide(
@@ -775,6 +794,7 @@ class Store {
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
       ...cluster(gsm, GSM.span).map((ts) => this.job(ts, GSM.sampleRate, GSM.seconds, true)),
+      ...lte.values(),
       ...this.tvJobs(tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...cluster(wide.filter((t) => !isWifi(t)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
@@ -798,6 +818,14 @@ class Store {
       seconds: TV.seconds,
       targets: ts,
     }));
+  }
+
+  /** An LTE carrier: a capture centred on it; one known (from its MIB) to be 15 or 20 MHz wide gets the 20 MHz
+   *  filter, which lets a little of the neighbours fold onto its edges but no longer cuts them off. */
+  private lteJob(t: CaptureTarget, carrierHz: number, nRb?: number): CaptureJob {
+    this.lteTried.set(Math.round(carrierHz / 1e3), Date.now());
+    const filterHz = nRb !== undefined && nRb >= 75 ? 20e6 : undefined;
+    return { id: this.nextJobId++, centerHz: carrierHz, sampleRate: LTE.sampleRate, seconds: LTE.seconds, targets: [t], filterHz };
   }
 
   /** A navaid: one long narrow capture centred on it. */
@@ -838,7 +866,7 @@ class Store {
     if (!job) return;
     this.jobInFlight = job;
     this.sent.set(job.id, job);
-    this.toRadio("hackrf", { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow });
+    this.toRadio("hackrf", { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz });
   }
 
   private scheduleNextJob() {
@@ -874,6 +902,20 @@ class Store {
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    // an LTE carrier whose SIB1 did not come through (cut off at the capture's edge, most often): once more,
+    // centred on it
+    let queued = false;
+    for (const r of results)
+      for (const c of r.lte) {
+        const k = Math.round(c.freq_hz / 1e3);
+        if (!c.cells.length || c.cell?.sib1 || Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) continue;
+        this.jobs.unshift(this.lteJob({ key: r.key, freqHz: c.freq_hz, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell?.mib?.n_rb));
+        queued = true;
+      }
+    if (queued) {
+      this.setRecognition({ queued: this.jobs.length });
+      this.runNextJob();
+    }
   }
 
   /** Recognise one signal now (from its card). */
@@ -896,6 +938,13 @@ class Store {
       const t = targetOf(s, this.inventory.match(s));
       const job = isDab(s) ? this.dabJobs([t])[0] : this.tvJobs([t])[0];
       this.jobs.unshift(job);
+      this.setRecognition({ queued: this.jobs.length });
+      this.runNextJob();
+      return;
+    }
+    const lteKnown = this.inventory.match(s)?.identity?.lte;
+    if (lteKnown) {
+      this.jobs.unshift(this.lteJob(targetOf(s, this.inventory.match(s)), lteKnown.freq_hz, lteKnown.cell?.mib?.n_rb));
       this.setRecognition({ queued: this.jobs.length });
       this.runNextJob();
       return;
@@ -1534,7 +1583,9 @@ function mergeWide(cands: { s: DetectedSignal; e?: Emitter }[], all: DetectedSig
 function carrierFor(carriers: LteCarrier[], freq: number | undefined): LteCarrier | null {
   if (!carriers.length || freq === undefined) return null;
   const dist = (c: LteCarrier) => Math.abs(c.freq_hz - freq);
-  const inside = carriers.filter((c) => dist(c) <= Math.max(c.occupied_hz, 1.08e6) / 2 + 0.2e6);
+  // the width the cell gave in its MIB, else the occupied block it was found in
+  const width = (c: LteCarrier) => Math.max(c.occupied_hz, c.cell?.mib ? lteWidthMhz(c.cell.mib.n_rb) * 0.9e6 : 0, 1.08e6);
+  const inside = carriers.filter((c) => dist(c) <= width(c) / 2 + 0.5e6);
   const pool = inside.length ? inside : carriers.filter((c) => dist(c) <= 5e6);
   return pool.sort((a, b) => dist(a) - dist(b))[0] ?? null;
 }

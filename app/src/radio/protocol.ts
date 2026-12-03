@@ -28,7 +28,7 @@ export type ToRadio =
   | { type: "stop" }
   | { type: "close" }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
-  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean }
+  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
    *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. */
   | { type: "listen"; freqHz: number; settings: ListenSettings; deemphasisUs: number }
@@ -203,6 +203,39 @@ export type LteCarrier = {
   band: string | null;
   earfcn: number | null;
   cells: { pci: number; n1: number; n2: number; above_db: number; sss_votes: number; sss_total: number }[];
+  /** MIB and SIB1 of the strongest cell (absent in identities stored before they were read). */
+  cell?: LteCellInfo | null;
+};
+
+/** Mirrors `lte_cell::Mib`. */
+export type LteMib = { n_rb: number; ports: number; phich_ng6: number; phich_extended: boolean; sfn: number };
+
+/** Mirrors `lte_cell::Sib1`: operators, tracking area, cell identity (eNodeB and local cell), band. */
+export type LteSib1 = {
+  plmns: { mcc: string; mnc: string }[];
+  tac: number;
+  cell_id: number;
+  enb_id: number;
+  local_cell: number;
+  barred: boolean;
+  q_rx_lev_min_dbm: number | null;
+  p_max_dbm: number | null;
+  band: number | null;
+  sibs: number[];
+  si_window_ms: number | null;
+  value_tag: number | null;
+};
+
+/** Mirrors `lte_cell::CellInfo`. */
+export type LteCellInfo = {
+  pci: number;
+  cfo_hz: number;
+  frames: number;
+  mib_ok: number;
+  mib: LteMib | null;
+  si_tries: number;
+  si_found: number;
+  sib1: LteSib1 | null;
 };
 
 /** One Bluetooth LE advertiser (`ble::Device`); names for the numbers are in ble.ts. */

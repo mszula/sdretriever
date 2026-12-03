@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2 } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -150,6 +150,13 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   // GSM: the demo cell on 952.8 MHz in a capture at GSM's own rate
   if (Math.abs(fs - 13e6 / 6) < 1 && Math.abs(952.8e6 - centerHz) < fs / 2 - 150e3) {
     const cs8 = synth_gsm(fs, 952.8e6 - centerHz, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // LTE: the scene's carriers on 801, 811 and 1842.5 MHz (synthetic cells with MIB and SIB1) in wide captures
+  const lte = [801e6, 811e6, 1842.5e6].map((hz, i) => ({ hz, i })).filter(({ hz }) => Math.abs(hz - centerHz) < fs / 2 - 1e6);
+  if (lte.length && fs >= 10e6) {
+    const cs8 = synth_lte(fs, Float64Array.from(lte, ({ hz }) => hz - centerHz), Uint32Array.from(lte, ({ i }) => i), (performance.now() / 1000) % 100, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }

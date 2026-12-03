@@ -41,7 +41,7 @@ fn bins_of(d: &[Complex32]) -> (Vec<Complex32>, Vec<usize>) {
     (x, idx)
 }
 
-fn pss(n2: u8) -> Vec<Complex32> {
+pub(crate) fn pss(n2: u8) -> Vec<Complex32> {
     let u = [25.0, 29.0, 34.0][n2 as usize];
     (0..62)
         .map(|n| {
@@ -327,13 +327,17 @@ const OCCUPIED: [f64; 5] = [2.7e6, 4.5e6, 9.0e6, 13.5e6, 18.0e6];
 /// LTE carriers inside the band `lo_off`…`hi_off` (offsets from `center_hz`), strongest first. Neighbouring
 /// operators' carriers often touch, so a block of occupied spectrum can hold several: candidates sit one
 /// standard carrier width in from either edge of each block (and in its middle), are searched ±200 kHz on the
-/// raster and confirmed by the PSS; a confirmed carrier covers its width and the candidates inside it are skipped.
+/// raster and confirmed by the PSS and SSS; a carrier with confirmed cells covers its width and the candidates
+/// inside it are skipped. One without (the PSS also correlates a few raster points off the true one, where the
+/// SSS then disagrees) covers nothing: when the band lies inside a wider carrier, a candidate near its middle
+/// must still get its turn. Such carriers are reported only where no confirmed one sits.
 pub fn carriers_in(iq: &[Complex32], fs: f64, center_hz: f64, lo_off: f64, hi_off: f64) -> Vec<Carrier> {
     let mut blocks = occupied_blocks(iq, fs, lo_off, hi_off);
     if blocks.is_empty() {
         blocks.push((lo_off, hi_off));
     }
     let mut out: Vec<Carrier> = Vec::new();
+    let mut weak: Vec<Carrier> = Vec::new();
     for (a, z) in blocks {
         let mut cands: Vec<(f64, f64)> = Vec::new();
         for o in OCCUPIED.into_iter().filter(|&o| o <= z - a + 0.4e6) {
@@ -349,13 +353,23 @@ pub fn carriers_in(iq: &[Complex32], fs: f64, center_hz: f64, lo_off: f64, hi_of
             }
             tried.push(c);
             if let Some(mut k) = decode_near(iq, fs, center_hz, c, 200e3) {
+                k.occupied_hz = o;
+                if k.cells.is_empty() {
+                    weak.push(k);
+                    continue;
+                }
                 let at = k.freq_hz - center_hz;
                 covered.push((at - o / 2.0, at + o / 2.0));
                 if out.iter().all(|x| (x.freq_hz - k.freq_hz).abs() > 50e3) {
-                    k.occupied_hz = o;
                     out.push(k);
                 }
             }
+        }
+    }
+    for w in weak {
+        let inside = out.iter().any(|x| (x.freq_hz - w.freq_hz).abs() <= x.occupied_hz.max(1.08e6) / 2.0);
+        if !inside && out.iter().all(|x| (x.freq_hz - w.freq_hz).abs() > 1e6) {
+            out.push(w);
         }
     }
     out.sort_by(|a, b| {
@@ -467,6 +481,8 @@ pub struct Carrier {
     pub band: Option<&'static str>,
     pub earfcn: Option<u32>,
     pub cells: Vec<Cell>,
+    /// MIB and SIB1 of the strongest cell, when the capture held enough of the carrier to read them.
+    pub cell: Option<crate::lte_cell::CellInfo>,
 }
 
 /// Looks for an LTE carrier near `offset_hz` (±`span_hz` on the 100 kHz raster; the band centre from the sweep is
@@ -488,5 +504,5 @@ pub fn decode_near(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, sp
     let mut cs: Vec<Cell> = cells(&y).into_iter().filter(|c| c.sss_votes as f32 >= 0.4 * c.sss_total as f32).collect();
     cs.sort_by(|a, b| b.above_db.total_cmp(&a.above_db));
     let e = earfcn(best);
-    Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0), earfcn: e.map(|x| x.1), cells: cs })
+    Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0), earfcn: e.map(|x| x.1), cells: cs, cell: None })
 }

@@ -363,6 +363,9 @@ export class Inventory {
     const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
     const keepWifi = old?.wifi && old.v === RECOGNITION_VERSION;
     const keepDab = old?.dab && old.v === RECOGNITION_VERSION;
+    // a capture that cut the carrier off (or caught a weak moment) keeps what an earlier one read from the cell
+    const oldCell = old?.lte?.cell;
+    if (lte && !lte.cell?.sib1 && oldCell?.sib1 && Math.abs(old!.lte!.freq_hz - lte.freq_hz) < 50e3) lte = { ...lte, cell: oldCell };
     if (fresh)
       e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}) };
     else e.identity = { ...old, at: now };
@@ -400,7 +403,9 @@ export class Inventory {
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through
     const cur = e.identity;
     const changed = cur.family !== "unknown" && cur.confidence >= 0.6 && (!old || old.class !== cur.class);
-    return changed || (!hadName && !!e.rds?.ps_complete);
+    // an LTE cell that named its operator for the first time
+    const named = !!cur.lte?.cell?.sib1 && !oldCell?.sib1;
+    return changed || named || (!hadName && !!e.rds?.ps_complete);
   }
 
   /** Devices heard while listening, merged into the signal's card. */

@@ -16,7 +16,7 @@ import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
 import { toMorse } from "../morse.ts";
-import { arfcnHz, operatorName } from "../plmn.ts";
+import { arfcnHz, lteWidthMhz, operatorName } from "../plmn.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
@@ -245,18 +245,41 @@ function RdsBlock({ rds }: { rds: RdsStation }) {
 }
 
 function LteBlock({ lte }: { lte: LteCarrier }) {
+  const cell = lte.cell ?? null;
+  const mib = cell?.mib ?? null;
+  const sib = cell?.sib1 ?? null;
+  const mhz = (lte.freq_hz / 1e6).toFixed(1).replace(".", ",");
   return (
     <div className="rds">
-      <div className="ps">LTE {(lte.freq_hz / 1e6).toFixed(1).replace(".", ",")} MHz</div>
+      <div className="ps">
+        {sib?.plmns.length ? `${sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ")}, LTE ${mhz} MHz` : `LTE ${mhz} MHz`}
+      </div>
       <div className="rt">
         {lte.band ? `pasmo ${lte.band}` : "pasmo spoza tabeli"}
         {lte.earfcn !== null && `, EARFCN ${lte.earfcn}`}
+        {mib && `, ${String(lteWidthMhz(mib.n_rb)).replace(".", ",")} MHz, ${count(mib.ports, "antena", "anteny", "anten")}`}
       </div>
+      {sib && (
+        <div className="rt">
+          TAC {sib.tac}, eNodeB {sib.enb_id}, komórka {sib.local_cell} (ECI {sib.cell_id}), PCI {cell!.pci}
+          {sib.barred && ", zablokowana dla telefonów"}
+        </div>
+      )}
       <div className="meta">
         {lte.cells.length
-          ? `Komórki (PCI): ${lte.cells.map((c) => `${c.pci} (+${c.above_db.toFixed(0)} dB)`).join(", ")}`
-          : "Bez pewnych numerów komórek"}
-        . PCI to numer komórki z sygnałów synchronizacji; operatora z niego nie odczytamy.
+          ? `Komórki (PCI): ${lte.cells.map((c) => `${c.pci} (+${c.above_db.toFixed(0)} dB)`).join(", ")}. `
+          : "Bez pewnych numerów komórek. "}
+        {sib
+          ? `Z SIB1 komórki ${cell!.pci}: ${[
+              sib.q_rx_lev_min_dbm !== null && `telefon może z niej korzystać od ${sib.q_rx_lev_min_dbm} dBm`,
+              sib.p_max_dbm !== null && `nadaje do niej najwyżej z ${sib.p_max_dbm} dBm`,
+              sib.sibs.length > 0 && `rozgłasza też SIB ${sib.sibs.join(", ")}`,
+            ]
+              .filter(Boolean)
+              .join(", ")}.`
+          : mib
+            ? `MIB odczytany w ${cell!.mib_ok} z ${cell!.frames} ramek; SIB1 (operator, numer komórki) jeszcze nie, aplikacja spróbuje przechwytu wycentrowanego na nośnej.`
+            : "PCI to numer komórki z sygnałów synchronizacji. Operatora i numer komórki poda SIB1, gdy przechwyt obejmie całą nośną."}
       </div>
     </div>
   );

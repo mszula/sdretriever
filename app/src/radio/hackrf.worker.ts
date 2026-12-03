@@ -112,7 +112,7 @@ async function pauseSweep(): Promise<boolean> {
 }
 
 /** Receives exactly `bytes` of IQ at a fixed frequency. */
-async function receive(centerHz: number, fs: number, vga: number, bytes: number, lna = LNA): Promise<Uint8Array> {
+async function receive(centerHz: number, fs: number, vga: number, bytes: number, lna = LNA, filterHz?: number): Promise<Uint8Array> {
   const r = radio!;
   const out = new Uint8Array(bytes);
   let filled = 0;
@@ -124,7 +124,7 @@ async function receive(centerHz: number, fs: number, vga: number, bytes: number,
     out.set(chunk, filled);
     filled += chunk.length;
     if (filled >= bytes) done();
-  });
+  }, filterHz);
   // a stream that stalls (it happened once at 20 MS/s) must not hold the sweep forever
   let seen = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -182,7 +182,7 @@ function splitGain(total: number): { lna: number; vga: number } {
   return { lna, vga: Math.max(0, Math.min(62, Math.floor((total - lna) / 2) * 2)) };
 }
 
-async function capture(id: number, centerHz: number, fs: number, seconds: number) {
+async function capture(id: number, centerHz: number, fs: number, seconds: number, filterHz?: number) {
   if (!radio) throw new Error("HackRF is not open");
   if (listener || tracker || senseToken || aprs || dmr || sonde || vdl2) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
@@ -191,7 +191,7 @@ async function capture(id: number, centerHz: number, fs: number, seconds: number
     let { lna, vga } = splitGain(Math.min(LNA + (await autoGain(centerHz, fs)), gainCeiling.get(key) ?? Infinity));
     const settle = Math.round(fs * 0.01) * 2;
     for (let tries = 0; ; tries++) {
-      const iq = await receive(centerHz, fs, vga, settle + Math.round(fs * seconds) * 2, lna);
+      const iq = await receive(centerHz, fs, vga, settle + Math.round(fs * seconds) * 2, lna, filterHz);
       const body = iq.slice(settle);
       const { rms, clip } = level(body, 0);
       // clipped: once more with less gain, by how much it clipped
@@ -586,7 +586,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       } else if (m.type === "capture") {
         try {
           if (m.narrow) await narrowCapture(m.id, m.centerHz, m.sampleRate, m.seconds);
-          else await capture(m.id, m.centerHz, m.sampleRate, m.seconds);
+          else await capture(m.id, m.centerHz, m.sampleRate, m.seconds, m.filterHz);
         } catch (err) {
           post({ type: "captureFailed", id: m.id, message: err instanceof Error ? err.message : String(err) });
         }

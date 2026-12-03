@@ -179,11 +179,11 @@ export class HackRF {
     this.startLoops(onData);
   }
 
-  /** Plain IQ reception (int8 I/Q) at a fixed frequency. */
-  async startReceive(freqHz: number, sampleRate: number, g: Gains, onData: (d: DataView) => void): Promise<void> {
+  /** Plain IQ reception (int8 I/Q) at a fixed frequency; the baseband filter is 3/4 of the rate unless given. */
+  async startReceive(freqHz: number, sampleRate: number, g: Gains, onData: (d: DataView) => void, filterHz?: number): Promise<void> {
     await this.stop();
     await this.setSampleRate(sampleRate);
-    await this.setBasebandFilter(sampleRate * 0.75);
+    await this.setBasebandFilter(filterHz ?? sampleRate * 0.75);
     await this.setFrequency(freqHz);
     await this.setGains(g);
     await this.setMode(MODE.receive);

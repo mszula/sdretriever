@@ -134,6 +134,13 @@ pub fn confirm_lte(c: &mut Classification, carriers: &[crate::lte::Carrier]) {
     c.confidence = 0.98;
     let pcis: Vec<String> = carriers.iter().flat_map(|k| k.cells.iter().map(|x| x.pci.to_string())).collect();
     c.evidence.push(ev_d("lte_cells", pcis.len() as f32, pcis.join(", ")));
+    // the cell's own system information: operator, tracking area and cell identity
+    for k in carriers {
+        if let Some(s) = k.cell.as_ref().and_then(|x| x.sib1.as_ref()) {
+            let plmn = s.plmns.first().map(|p| format!("{}-{}", p.mcc, p.mnc)).unwrap_or_default();
+            c.evidence.push(ev_d("lte_sib1", s.tac as f32, format!("{plmn} TAC {} eNB {}-{}", s.tac, s.enb_id, s.local_cell)));
+        }
+    }
 }
 
 /// Where each service exists anywhere in the world, MHz (ITU allocations across all regions; generous).

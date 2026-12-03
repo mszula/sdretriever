@@ -14,7 +14,7 @@ import { sourcesText } from "./Dmr.tsx";
 import { sondeFacts } from "./Sonde.tsx";
 import { Vdl2Section } from "./Vdl2.tsx";
 import { toMorse } from "../morse.ts";
-import { operatorName } from "../plmn.ts";
+import { lteWidthMhz, operatorName } from "../plmn.ts";
 import { AircraftTable } from "./SignalDetail.tsx";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
@@ -206,7 +206,10 @@ function TvSummary({ entries, onSelect }: SProps) {
 }
 
 function CellularSummary({ entries, onSelect }: SProps) {
-  const lte = entries.filter((e) => e.identity?.lte).sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz);
+  // carriers in frequency order; of the pieces of one carrier, one that read the cell's SIB1 first
+  const lte = entries
+    .filter((e) => e.identity?.lte)
+    .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort((a, b) => shownFreq(a) - shownFreq(b));
   const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.gsm);
   if (!lte.length && !gsm.length && !other.length) return <Empty text="Jeszcze żadnej rozpoznanej nośnej." />;
@@ -218,10 +221,12 @@ function CellularSummary({ entries, onSelect }: SProps) {
         <table className="cells">
           <thead>
             <tr>
-              <th scope="col">Nośna</th>
+              <th scope="col">LTE</th>
+              <th scope="col">Sieć</th>
               <th scope="col">Pasmo</th>
-              <th scope="col">EARFCN</th>
-              <th scope="col">Komórki (PCI)</th>
+              <th scope="col">TAC</th>
+              <th scope="col">eNodeB-komórka</th>
+              <th scope="col">PCI</th>
             </tr>
           </thead>
           <tbody>
@@ -234,6 +239,8 @@ function CellularSummary({ entries, onSelect }: SProps) {
               })
               .map((e) => {
                 const c = e.identity!.lte!;
+                const sib = c.cell?.sib1;
+                const mib = c.cell?.mib;
                 return (
                   <tr key={e.key}>
                     <th scope="row">
@@ -241,8 +248,13 @@ function CellularSummary({ entries, onSelect }: SProps) {
                         {f(c.freq_hz)}
                       </button>
                     </th>
-                    <td>{c.band ?? "–"}</td>
-                    <td className="num">{c.earfcn ?? "–"}</td>
+                    <td>{sib?.plmns.length ? sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ") : "–"}</td>
+                    <td>
+                      {c.band ?? "–"}
+                      {mib && `, ${String(lteWidthMhz(mib.n_rb)).replace(".", ",")} MHz`}
+                    </td>
+                    <td className="num">{sib?.tac ?? "–"}</td>
+                    <td className="num">{sib ? `${sib.enb_id}-${sib.local_cell}` : "–"}</td>
                     <td>{c.cells.map((x) => x.pci).join(", ") || "–"}</td>
                   </tr>
                 );
