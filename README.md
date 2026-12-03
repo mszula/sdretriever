@@ -43,6 +43,11 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - APRS na 144,800 MHz (`aprs.rs`): AFSK 1200 z kanału NFM, AX.25, pozycje (zwykłe, skompresowane, Mic-E),
   obiekty, statusy, wiadomości i pogoda; `cargo run --release --example aprs -- nagranie.cs8 144.5 2e6`.
   W aplikacji nasłuch na ekranie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
+- DMR (`dmr.rs`): jawna sygnalizacja ETSI DMR bez dźwięku: kto nadaje (przemiennik, radiotelefony, tryb
+  bezpośredni), kod koloru, typy burstów i z nagłówków rozmów grupa albo wywoływane radio i numer dzwoniącego
+  (BPTC(196,96), RS(12,9)). Próba przy rozpoznawaniu wąskich sygnałów w pasmach profesjonalnych i długi nasłuch
+  z karty sygnału. `cargo run --release --example dmr -- --scan nagranie.cs8 435 10e6` szuka DMR na każdym
+  zajętym kanale szerokiego nagrania.
 - GSM (`gsm.rs`): z nośnej rozgłoszeniowej stacji bazowej BSIC, numer ramki i informacje systemowe: sieć
   (MCC-MNC), obszar (LAC), numer komórki, kanały sąsiadów; FCCH, SCH (CRC-10) i BCCH (kod Fire) z korektorem
   Viterbiego dla GMSK. `cargo run --release --example gsm -- nagranie.cs8 952.35 2166666.6667 952.8`.

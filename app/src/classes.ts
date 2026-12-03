@@ -41,6 +41,7 @@ const CLASS_LABELS: Record<string, string> = {
   dect: "DECT: baza telefonu bezprzewodowego",
   ism_device: "Urządzenie 433/868 MHz",
   gsm: "GSM: stacja bazowa 2G",
+  dmr: "DMR: cyfrowa łączność radiowa",
   vor: "VOR: radiolatarnia lotnicza",
   ils_loc: "ILS: kierunek podejścia do lądowania (localizer)",
   ofdm_wifi: "Wi-Fi",
@@ -161,6 +162,12 @@ export function evidenceText(e: Evidence): string | null {
       return `rtl_433 rozpoznał ${count(e.value, "wiadomość", "wiadomości", "wiadomości")}${e.detail ? `: ${e.detail}` : ""} (protokół i suma kontrolna urządzenia)`;
     case "dect_sync":
       return `${count(e.value, "pole", "pola", "pól")} synchronizacji bazy DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} z poprawną sumą kontrolną` : ""}`;
+    case "dmr_sync":
+      return `${count(e.value, "burst", "bursty", "burstów")} DMR rozpoznanych po wzorcu synchronizacji (${(e.detail ?? "").split(",").map((x) => ({ bs: "przemiennik", ms: "radiotelefony", direct: "tryb bezpośredni" })[x] ?? x).join(", ")})`;
+    case "dmr_cc":
+      return `kod koloru ${e.value}`;
+    case "dmr_calls":
+      return `${count(e.value, "rozmowa", "rozmowy", "rozmów")} z nagłówkiem (grupa i numer radia, suma kontrolna Reeda-Solomona w porządku)`;
     case "gsm_sch":
       return `${count(e.value, "burst", "bursty", "burstów")} synchronizacji GSM z poprawną sumą kontrolną, BSIC ${e.detail}`;
     case "gsm_cell":

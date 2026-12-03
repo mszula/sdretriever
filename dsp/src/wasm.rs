@@ -266,6 +266,7 @@ struct Identified {
     dvbt2: Option<crate::dvbt2::Report>,
     vor: Option<crate::vor::Report>,
     gsm: Option<crate::gsm::Report>,
+    dmr: Option<crate::dmr::Summary>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -374,6 +375,18 @@ impl Identifier {
             if let Some(r) = &vor {
                 classify::confirm_vor(&mut classification, r);
             }
+            // narrow channels where professional radio works: DMR's sync patterns
+            let hz = center_hz + off;
+            let dmr = if f.width_hz < 40e3 && [(136e6, 174e6), (400e6, 480e6), (806e6, 941e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
+                // the sweep knows the channel only to its bin: the strongest line nearby is inside it
+                let at = crate::am::carrier_offset(&iq, fs, *off);
+                crate::dmr::report(&iq, fs, at).filter(|s| s.bursts >= 3)
+            } else {
+                None
+            };
+            if let Some(s) = &dmr {
+                classify::confirm_dmr(&mut classification, s);
+            }
             let gsm = gsm_report(&iq, fs, center_hz, *off, *w, &f);
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
@@ -431,7 +444,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -853,6 +866,47 @@ pub fn synth_vor(fs: f64, offset_hz: f64, seconds: f64, radial_deg: f64, ddm: f3
 pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let fn0 = 51 * (1000 + seed % 1000) - 3;
     crate::gsm::synth_capture(&crate::gsm::demo_cell(), fn0, seconds, fs, offset_hz, 0.0, 0.05, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+/// DMR on one channel (`offset_hz` from the tuned frequency): IQ in; bursts, calls and colour codes out.
+#[wasm_bindgen]
+pub struct DmrListener {
+    inner: crate::dmr::Listener,
+}
+
+#[wasm_bindgen]
+impl DmrListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::dmr::Listener::new(fs, offset_hz) }
+    }
+
+    /// New samples; returns how many bursts they completed.
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The last bursts, oldest first.
+    pub fn recent(&self) -> Result<JsValue, JsValue> {
+        self.inner.recent.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo repeater (two calls, colour code 1) as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_dmr(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::dmr::synth_capture(seconds, fs, offset_hz, 0.03, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

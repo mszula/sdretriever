@@ -10,6 +10,7 @@ import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { AprsSection } from "./Aprs.tsx";
+import { sourcesText } from "./Dmr.tsx";
 import { toMorse } from "../morse.ts";
 import { operatorName } from "../plmn.ts";
 import { AircraftTable } from "./SignalDetail.tsx";
@@ -445,11 +446,12 @@ function AviationSummary({ entries, onSelect }: SProps) {
 function VoiceSummary({ entries, onSelect }: SProps) {
   const tetra = entries.filter((e) => e.identity?.tetra);
   const dect = entries.filter((e) => e.identity?.dect);
-  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect);
+  const dmr = entries.filter((e) => e.identity?.dmr);
+  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr);
   return (
     <div className="summary">
       <AprsSection />
-      {tetra.length + dect.length + other.length === 0 ? (
+      {tetra.length + dect.length + dmr.length + other.length === 0 ? (
         <Empty text="Poza APRS jeszcze nic rozpoznanego." />
       ) : (
         <ul className="plain">
@@ -463,6 +465,22 @@ function VoiceSummary({ entries, onSelect }: SProps) {
               </span>
             </li>
           ))}
+          {dmr.map((e) => {
+            const d = e.identity!.dmr!;
+            const last = d.calls.at(-1);
+            return (
+              <li key={e.key}>
+                <button className="link" onClick={pick(e, onSelect)}>
+                  DMR {f(shownFreq(e))}
+                </button>{" "}
+                <span className="sub">
+                  {sourcesText(d.sources)}
+                  {d.colour_codes.length > 0 && `, kod koloru ${d.colour_codes.join(", ")}`}
+                  {last && `, ostatnio ${last.group ? "grupa" : "radio"} ${last.target} ← ${last.source}`}
+                </span>
+              </li>
+            );
+          })}
           {dect.map((e) => (
             <li key={e.key}>
               <button className="link" onClick={pick(e, onSelect)}>

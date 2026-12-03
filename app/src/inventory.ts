@@ -3,7 +3,7 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, AprsStation, BleReport, Classification, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
@@ -31,6 +31,8 @@ export type Identity = Classification & {
   dab?: DabReport & { at: number };
   /** DVB-T2 parameters from the latest P1 symbols. */
   dvbt2?: Dvbt2Report;
+  /** DMR heard here: colour codes, sources, calls (newest last), over recognition and listening. */
+  dmr?: DmrHeard;
   /** A GSM cell's identity, the latest capture that named it on top of what earlier ones read. */
   gsm?: GsmReport & { at: number };
   /** A VOR's name and radial, or a localizer's, from the latest long capture. */
@@ -80,7 +82,7 @@ export type Flag = "star" | "watch" | "hide";
 export type JournalEvent = {
   id?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -133,6 +135,30 @@ type Schema = {
 };
 
 /** An APRS station over all listening sessions: the newest of each field, times in ms since the epoch. */
+/** DMR on a channel over time: calls with times in ms since the epoch. */
+export type DmrHeard = {
+  sources: string[];
+  colour_codes: number[];
+  bursts: number;
+  calls: (Omit<DmrCall, "first_s" | "last_s"> & { first: number; last: number })[];
+  at: number;
+};
+
+/** Adds a summary (times in stream seconds from `startedAt`) to what was heard before; the last 50 calls stay. */
+export function mergeDmr(old: DmrHeard | undefined, s: DmrSummary, startedAt: number, now: number): DmrHeard {
+  const calls = [
+    ...(old?.calls ?? []),
+    ...s.calls.map(({ first_s, last_s, ...c }) => ({ ...c, first: startedAt + first_s * 1000, last: startedAt + last_s * 1000 })),
+  ].slice(-50);
+  return {
+    sources: [...new Set([...(old?.sources ?? []), ...s.sources])],
+    colour_codes: [...new Set([...(old?.colour_codes ?? []), ...s.colour_codes])],
+    bursts: (old?.bursts ?? 0) + s.bursts,
+    calls,
+    at: now,
+  };
+}
+
 export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: number; last: number };
 
 export class Inventory {
@@ -318,6 +344,7 @@ export class Inventory {
     dvbt2: Dvbt2Report | null = null,
     vor: VorReport | null = null,
     gsm: GsmReport | null = null,
+    dmr: DmrSummary | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -344,6 +371,7 @@ export class Inventory {
     if (dvbt2) e.identity.dvbt2 = dvbt2;
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
+    if (dmr) e.identity.dmr = mergeDmr(old?.dmr, dmr, now, now);
     if (gsm) {
       // SI2 and SI3 come round every couple of seconds: what one capture missed, an earlier one may have read
       const o = old?.gsm;
@@ -372,6 +400,18 @@ export class Inventory {
   }
 
   /** Devices heard while listening, merged into the signal's card. */
+  /** What a DMR listening session heard, on the signal it was started from (`startedAt`: the stream's start). */
+  async setDmr(id: number, s: DmrSummary, startedAt: number) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const now = Date.now();
+    const dmr = mergeDmr(e.identity?.dmr, s, startedAt, now);
+    e.identity = e.identity
+      ? { ...e.identity, dmr }
+      : { class: "dmr", family: "voice", confidence: 0.99, evidence: [], at: now, v: RECOGNITION_VERSION, dmr };
+    await this.db.put("emitters", e);
+  }
+
   async setIsm(id: number, devices: IsmDevice[]) {
     const e = this.emitters.get(id);
     if (!e) return;

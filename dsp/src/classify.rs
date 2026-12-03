@@ -147,6 +147,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "vor" => &[(107.9, 118.1)],
         // base station transmit bands: 850, 900 (with E-GSM), 1800, 1900
         "gsm" => &[(869.0, 894.0), (925.0, 960.0), (1805.0, 1880.0), (1930.0, 1990.0)],
+        // professional radio: VHF, UHF and the 800/900 MHz bands
+        "dmr" => &[(66.0, 88.0), (136.0, 174.0), (400.0, 480.0), (806.0, 941.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
@@ -165,7 +167,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -228,6 +230,21 @@ pub fn confirm_vor(c: &mut Classification, r: &crate::vor::Report) {
     c.confidence = if r.ident.is_some() { 0.99 } else { 0.9 };
     if let Some(id) = &r.ident {
         c.evidence.push(ev_d("navaid_ident", r.idents.len() as f32, id.clone()));
+    }
+}
+
+/// DMR: bursts with a 48-bit sync pattern (repeater, radio or direct mode); calls when a voice header's
+/// Reed–Solomon check held.
+pub fn confirm_dmr(c: &mut Classification, s: &crate::dmr::Summary) {
+    c.class = "dmr";
+    c.family = "voice";
+    c.confidence = if s.calls.is_empty() && s.colour_codes.is_empty() { 0.9 } else { 0.99 };
+    c.evidence.push(ev_d("dmr_sync", s.bursts as f32, s.sources.join(",")));
+    if let Some(cc) = s.colour_codes.first() {
+        c.evidence.push(ev("dmr_cc", *cc as f32));
+    }
+    if !s.calls.is_empty() {
+        c.evidence.push(ev("dmr_calls", s.calls.len() as f32));
     }
 }
 

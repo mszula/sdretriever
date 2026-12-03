@@ -154,7 +154,8 @@ do przeniesienia, "łatwe" - gotowy wzorzec do przeniesienia lub kompilacji, "ś
 | 5G NR | 700, 3400-3800 | PCI z bloku SSB | własny | H | średnie |
 | GSM | 900, 1800 | operator, LAC, CI, BSIC, kanały sąsiadów | własny (`gsm.rs`), wzorem gr-gsm i osmocom | H | jest |
 | TETRA | 380-395, 410-430 | sieć, kolor, LA, sąsiedzi, zajętość szczelin | własne | H R | jest |
-| DMR, dPMR, NXDN | 146-174, 410-470 | kod koloru, grupy, ID radiotelefonów | dsd-fme (C) | R | średnie |
+| DMR | 136-174, 400-480 | kto nadaje, kod koloru, grupy, ID radiotelefonów (bez dźwięku) | własny (`dmr.rs`), wzorem dsd i MMDVM | H | jest |
+| dPMR, NXDN | 146-174, 410-470 | kod koloru, grupy, ID radiotelefonów | dsd-fme (C) | R | średnie |
 | DECT | 1880-1900 | stacje bazowe, RFPI, producent | własne | H | jest |
 | BLE | 2402-2480 | urządzenia, producent, Find My | własne | H | jest |
 | Wi-Fi | 2400, 5000 | sieci (SSID z beaconów), kanały, zajętość | gr-ieee802-11 | H | średnie |

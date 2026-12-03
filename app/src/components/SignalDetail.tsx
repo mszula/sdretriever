@@ -22,12 +22,13 @@ import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
+import { DmrBlock, dmrRange } from "./Dmr.tsx";
 import { isAprs } from "../aprs.ts";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -60,6 +61,14 @@ export function SignalDetail({ entry, onShow }: Props) {
     hackrf.status !== "absent" &&
     entry.radio === "hackrf" &&
     (identity?.class === "ism_device" || (s.freq_hi - s.freq_lo < 1e6 && s.kind !== "continuous" && !trackingHere && identity?.class !== "adsb"));
+  // narrow professional-radio channels: DMR is worth listening for (decoded services have their own blocks)
+  const canDmr =
+    hackrf.status !== "absent" &&
+    entry.radio === "hackrf" &&
+    s.freq_hi - s.freq_lo < 300e3 &&
+    dmrRange(shownFreq(entry)) &&
+    !["tetra", "ism_device", "gsm"].includes(identity?.class ?? "") &&
+    !isAprs(shownFreq(entry));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
 
   return (
@@ -83,6 +92,9 @@ export function SignalDetail({ entry, onShow }: Props) {
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={shownFreq(entry)} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={shownFreq(entry)} />}
+      {(identity?.dmr || canDmr || (snap.dmr && Math.abs(snap.dmr.freqHz - shownFreq(entry)) < 6.25e3)) && (
+        <DmrBlock freq={shownFreq(entry)} emitterId={emitter?.id} saved={identity?.dmr ?? null} canListen={canDmr} />
+      )}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (

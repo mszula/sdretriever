@@ -18,6 +18,8 @@ import type {
   Aircraft,
   AprsHeard,
   AprsStation,
+  DmrBurst,
+  DmrSummary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -168,6 +170,17 @@ export type AprsSession = {
   startedAt: number;
 };
 
+export type DmrSession = {
+  freqHz: number;
+  emitterId?: number;
+  summary: DmrSummary | null;
+  recent: DmrBurst[];
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 export type Sensing = {
   freqHz: number;
   emitterId?: number;
@@ -224,6 +237,7 @@ type Snapshot = {
   tracking: Tracking | null;
   sensing: Sensing | null;
   aprs: AprsSession | null;
+  dmr: DmrSession | null;
   /** Bumped when the journal gets a line. */
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
@@ -289,6 +303,7 @@ class Store {
     tracking: null,
     sensing: null,
     aprs: null,
+    dmr: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
     focus: null,
@@ -397,6 +412,7 @@ class Store {
       if (this.snap.tracking) this.set({ tracking: null });
       if (this.snap.sensing) this.set({ sensing: null });
       if (this.snap.aprs) this.set({ aprs: null });
+      if (this.snap.dmr) this.set({ dmr: null });
     }
     if (!Object.keys(this.workers).length && this.snap.scanning) this.stop();
   }
@@ -519,6 +535,26 @@ class Store {
           this.set({ sensing: { ...this.snap.sensing, live: true } });
         }
         break;
+      case "dmrListening":
+        if (m.freqHz === null) {
+          if (this.snap.dmr) void this.keepDmr(this.snap.dmr);
+          this.set({ dmr: null });
+        } else if (this.snap.dmr) {
+          this.set({ dmr: { ...this.snap.dmr, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "dmr": {
+        const d = this.snap.dmr;
+        if (!d) break;
+        // a new call in the journal once its header (with who calls whom) came through
+        const before = d.summary?.calls.length ?? 0;
+        for (const c of m.summary.calls.slice(before)) {
+          const who = `${c.group ? "grupa" : "radio"} ${c.target} ← ${c.source}${c.slot ? `, szczelina ${c.slot}` : ""}`;
+          void this.log({ at: Date.now(), kind: "call", emitterId: d.emitterId, freq: d.freqHz, name: who, family: "voice" });
+        }
+        this.set({ dmr: { ...d, summary: m.summary, recent: m.recent, seconds: m.seconds } });
+        break;
+      }
       case "aprsListening":
         if (m.freqHz === null) {
           if (this.snap.aprs) void this.keepAprs(this.snap.aprs);
@@ -604,6 +640,7 @@ class Store {
       !this.snap.tracking &&
       !this.snap.sensing &&
       !this.snap.aprs &&
+      !this.snap.dmr &&
       h.status === "scanning" &&
       !h.recording &&
       !!this.workers.hackrf
@@ -756,7 +793,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm);
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -909,6 +946,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.sensing) this.endSensing();
     if (this.snap.aprs) this.endAprs();
+    if (this.snap.dmr) this.endDmr();
     if (this.snap.tracking) void this.keepSky(this.snap.tracking);
     this.set({ tracking: { freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
     const p = this.geo.position;
@@ -946,6 +984,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.aprs) this.endAprs();
+    if (this.snap.dmr) this.endDmr();
     // switching to another frequency: what was heard so far stays on its card
     if (this.snap.sensing) void this.keepDevices(this.snap.sensing);
     this.set({ sensing: { freqHz, emitterId, devices: [], messages: 0, seconds: 0, live: false } });
@@ -964,6 +1003,34 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- DMR ----------
+
+  /** Decodes DMR on the channel at `freqHz`; the sweep pauses meanwhile. */
+  listenDmr(freqHz: number, emitterId?: number) {
+    if (!this.workers.hackrf) return;
+    this.dropJobs();
+    if (this.snap.listening) void this.endListening();
+    if (this.snap.tracking) this.endTracking();
+    if (this.snap.sensing) this.endSensing();
+    if (this.snap.aprs) this.endAprs();
+    if (this.snap.dmr) void this.keepDmr(this.snap.dmr);
+    this.set({ dmr: { freqHz, emitterId, summary: null, recent: [], seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio("hackrf", { type: "dmr", freqHz });
+  }
+
+  endDmr() {
+    this.toRadio("hackrf", { type: "stopDmr" });
+    if (this.snap.dmr) void this.keepDmr(this.snap.dmr);
+    this.set({ dmr: null });
+  }
+
+  /** What was heard stays on the signal's card. */
+  private async keepDmr(d: DmrSession) {
+    if (d.emitterId === undefined || !d.summary?.bursts) return;
+    await this.inventory.setDmr(d.emitterId, d.summary, d.startedAt);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- APRS ----------
 
   /** Stations as saved before this session, to merge into and to tell new ones apart. */
@@ -978,6 +1045,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.dmr) this.endDmr();
     if (this.snap.aprs) void this.keepAprs(this.snap.aprs);
     this.aprsBase = new Map(this.inventory.aprs);
     this.aprsSavedAt = Date.now();
@@ -1059,7 +1127,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || now - this.snap.sessionStart < ABSENT_MS) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
     for (const e of gone) {
       await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
@@ -1263,6 +1331,7 @@ class Store {
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
     if (this.snap.aprs) this.endAprs();
+    if (this.snap.dmr) this.endDmr();
     for (const k of Object.keys(this.workers) as RadioKind[]) this.toRadio(k, { type: "stop" });
     if (this.sessionId !== null) void this.inventory.endSession(this.sessionId);
     this.sessionId = null;

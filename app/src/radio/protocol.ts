@@ -41,7 +41,10 @@ export type ToRadio =
   | { type: "stopSense" }
   /** Pause the sweep and decode APRS packets at `freqHz` (144.800 MHz). `around`: where the demo's stations are. */
   | { type: "aprs"; freqHz: number; around: { lat: number; lon: number } | null }
-  | { type: "stopAprs" };
+  | { type: "stopAprs" }
+  /** Pause the sweep and decode DMR bursts on the channel at `freqHz`. */
+  | { type: "dmr"; freqHz: number }
+  | { type: "stopDmr" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw";
@@ -72,6 +75,9 @@ export type FromRadio =
   /** New device messages; `seconds` of stream looked at so far. */
   | { type: "ismEvents"; events: IsmEvent[]; seconds: number }
   | { type: "aprsListening"; freqHz: number | null }
+  | { type: "dmrListening"; freqHz: number | null }
+  /** Once a second while decoding DMR. */
+  | { type: "dmr"; summary: DmrSummary; recent: DmrBurst[]; seconds: number }
   /** Once a second while decoding APRS: stations heard this session and the last packets. */
   | { type: "aprs"; stations: AprsStation[]; log: AprsHeard[]; packets: number; seconds: number };
 
@@ -370,6 +376,7 @@ export type Identified = {
   dvbt2: Dvbt2Report | null;
   vor: VorReport | null;
   gsm: GsmReport | null;
+  dmr: DmrSummary | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
@@ -378,6 +385,48 @@ export type Identified = {
   features?: { width_hz: number; envelope: { duty: number } };
   /** rtl_433's messages, added by the analysis worker. */
   ism?: IsmEvent[] | null;
+};
+
+/** dsp/src/dmr.rs: Call. Times in seconds of stream. */
+export type DmrCall = {
+  slot: number | null;
+  group: boolean;
+  /** Talkgroup (group call) or called radio. */
+  target: number;
+  source: number;
+  emergency: boolean;
+  privacy: boolean;
+  fid: number;
+  cc: number | null;
+  first_s: number;
+  last_s: number;
+  ended: boolean;
+};
+
+/** dsp/src/dmr.rs: Summary. */
+export type DmrSummary = {
+  bursts: number;
+  voice: number;
+  data: number;
+  idle: number;
+  /** "bs" repeater, "ms" radios, "direct" direct mode, "rc". */
+  sources: string[];
+  colour_codes: number[];
+  calls: DmrCall[];
+  csbk: number[];
+  seconds: number;
+};
+
+/** dsp/src/dmr.rs: Burst. */
+export type DmrBurst = {
+  t: number;
+  sync: string;
+  score: number;
+  slot: number | null;
+  cc: number | null;
+  data_type: number | null;
+  lc: { flco: number; fid: number; emergency: boolean; privacy: boolean; target: number; source: number } | null;
+  csbk: [number, number, number[]] | null;
 };
 
 /** dsp/src/gsm.rs: Report. A GSM base station's broadcast carrier. */
