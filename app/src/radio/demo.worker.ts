@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_dab } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -123,6 +123,14 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     // half a second before the station's next packet, so the capture catches one
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // DAB: the scene's two ensembles (blocks 12A and 12D) when the capture is at DAB's rate
+  const dab = [223.936e6, 229.072e6].findIndex((f) => Math.abs(f - centerHz) < 0.8e6);
+  if (dab >= 0 && fs === 2_048_000) {
+    const ens = [223.936e6, 229.072e6][dab];
+    const cs8 = synth_dab(dab, ens - centerHz, (performance.now() / 1000) % 10, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
   // 2.4 GHz Wi-Fi: the scene's access points on channels 6 and 11 (802.11b beacons)

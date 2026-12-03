@@ -1,7 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, so another language is a second table, not a change in the DSP.
 import { count, plural } from "./words.ts";
-import type { AdsbReport, BleReport, Classification, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DabReport, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 
 export type Family =
@@ -45,6 +45,7 @@ const CLASS_LABELS: Record<string, string> = {
   wifi: "Wi-Fi: sieć",
   wifi_dsss: "Wi-Fi 802.11b (DSSS)",
   ofdm_dab: "Radio cyfrowe DAB",
+  dab: "Multipleks DAB+",
   ofdm_dvbt: "OFDM o parametrach DVB-T/T2",
   ofdm: "OFDM, nieznany standard",
   fsk_packets: "Paczki danych FSK",
@@ -59,7 +60,7 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] } },
+  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -74,6 +75,10 @@ export function classLabel(
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
   if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
   if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
+  if (c.class === "dab" && c.dab) {
+    const n = c.dab.services.filter((s) => s.label).length;
+    return `DAB+: ${c.dab.ensemble ?? "multipleks"}${n ? `, ${count(n, "stacja", "stacje", "stacji")}` : ""}`;
+  }
   if (c.class === "wifi" && c.wifi?.networks.length) {
     const n = c.wifi.networks.length;
     const main = mainNetwork(c.wifi.networks)!;
@@ -117,6 +122,12 @@ export function evidenceText(e: Evidence): string | null {
       return `RDS odebrane (${num(e.value)} grup)`;
     case "lte_cells":
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
+    case "dab_frames":
+      return `${count(e.value, "ramka", "ramki", "ramek")} DAB po symbolu zerowym co 96 ms (moc spada w nim o ${e.detail ?? "?"} dB)`;
+    case "dab_fibs":
+      return `${count(e.value, "blok FIC", "bloki FIC", "bloków FIC")} z poprawną sumą kontrolną${e.detail ? ` (z ${e.detail})` : ""}: multipleks przedstawił siebie i swoje stacje`;
+    case "dab_no_null":
+      return "symbol trwa 1 ms jak w DAB, ale nie ma symbolu zerowego co 96 ms: to raczej zakłócenie powtarzające się co milisekundę (np. ramki USB) niż DAB";
     case "wifi_dsss":
       return `${count(e.value, "paczka", "paczki", "paczek")} 802.11b DSSS (kod Barkera, 11 chipów na bit)${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
     case "wifi_networks":

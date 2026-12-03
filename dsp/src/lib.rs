@@ -5,6 +5,7 @@ pub mod adsb;
 pub mod am;
 pub mod ble;
 pub mod classify;
+pub mod dab;
 pub mod dect;
 pub mod detector;
 pub mod features;

@@ -242,6 +242,31 @@ export type WifiNetwork = {
 /** What one capture of a 2.4 GHz Wi-Fi channel showed (`wifi::Report`). */
 export type WifiReport = { dsss: number; frames: number; networks: WifiNetwork[]; seconds: number };
 
+/** A station of a DAB ensemble (`dab::Service`). */
+export type DabService = {
+  sid: string;
+  label: string | null;
+  short: string | null;
+  /** "dab+", "dab" (MPEG Layer II) or "data"; null until the service organisation came. */
+  kind: string | null;
+  subchannel: number | null;
+  bitrate_kbps: number | null;
+};
+
+/** What one capture of a DAB ensemble showed (`dab::Report`). */
+export type DabReport = {
+  frames: number;
+  fibs: number;
+  fibs_ok: number;
+  null_db: number;
+  freq_offset_hz: number;
+  ensemble_id: string | null;
+  ensemble: string | null;
+  ensemble_short: string | null;
+  services: DabService[];
+  seconds: number;
+};
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -255,6 +280,7 @@ export type Identified = {
   dect: DectReport | null;
   am: AmReport | null;
   wifi: WifiReport | null;
+  dab: DabReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

@@ -142,7 +142,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // OIRT 65.8–74, Japan 76–95, the rest 87.5–108
         "fm_broadcast" | "fm_broadcast_mono" => &[(64.0, 110.0)],
         // Band III and L-band
-        "ofdm_dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
+        "ofdm_dab" | "dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
@@ -159,7 +159,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "fm_broadcast"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "fm_broadcast"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -233,6 +233,31 @@ pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {
     c.confidence = 0.99;
     c.evidence.push(ev_d("ble_packets", r.packets as f32, format!("{:.1}", r.seconds)));
     c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+}
+
+/// DAB frames: FIBs with a good CRC name the ensemble and its stations; a null symbol every 96 ms alone already
+/// says DAB. Without a single null symbol, OFDM that only looked like DAB (a symbol of 1 ms) is something else:
+/// interference repeating every millisecond (USB frames) gives the same cyclic-prefix correlation.
+pub fn confirm_dab(c: &mut Classification, r: Option<&crate::dab::Report>) {
+    let Some(r) = r else {
+        if c.class == "ofdm_dab" {
+            c.evidence.push(ev("dab_no_null", 0.0));
+            c.class = "ofdm";
+            c.family = "unknown";
+            c.confidence = c.confidence.min(0.4);
+        }
+        return;
+    };
+    c.family = "broadcast";
+    c.evidence.push(ev_d("dab_frames", r.frames as f32, format!("{:.0}", r.null_db)));
+    if r.fibs_ok == 0 {
+        c.class = "ofdm_dab";
+        c.confidence = c.confidence.max(0.9);
+        return;
+    }
+    c.class = "dab";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("dab_fibs", r.fibs_ok as f32, r.fibs.to_string()));
 }
 
 /// Wi-Fi beacons with a good FCS: the access points have named themselves. DSSS bursts without one still say

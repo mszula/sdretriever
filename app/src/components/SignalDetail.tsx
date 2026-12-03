@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { AdsbReport, Aircraft, BleReport, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, DabReport, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
-import { wifiChannel } from "../screens.ts";
+import { dabBlock, wifiChannel } from "../screens.ts";
+import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
@@ -20,7 +21,7 @@ import { AircraftMap, label } from "./AircraftMap.tsx";
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "ofdm_dvbt", "ism_device"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "ism_device"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -72,6 +73,7 @@ export function SignalDetail({ entry, onShow }: Props) {
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
+      {identity?.dab && <DabBlock dab={identity.dab} freq={shownFreq(entry)} />}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
@@ -257,6 +259,37 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number }) {
+  const time = new Date(dab.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const block = dabBlock(freq);
+  const named = dab.services.filter((s) => s.label);
+  return (
+    <div className="rds dab">
+      <div className="ps">{dab.ensemble ?? "Multipleks DAB"}</div>
+      <div className="meta">
+        Blok {block ?? "?"}
+        {dab.ensemble_id && `, EId ${dab.ensemble_id}`}. Ostatnio o {time}:{" "}
+        {count(dab.frames, "ramka", "ramki", "ramek")}, {dab.fibs_ok} z {dab.fibs} bloków FIC z poprawną sumą kontrolną,
+        odchyłka strojenia {(dab.freq_offset_hz / 1e3).toFixed(1).replace(".", ",")} kHz.
+        {named.length === 0 && " Nazwy stacji jeszcze nie przyszły."}
+      </div>
+      {named.length > 0 && (
+        <ul className="devices">
+          {named.map((s) => (
+            <li key={s.sid}>
+              <div className="what">{s.label}</div>
+              <div className="meta">
+                {[dabKind(s.kind), s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : null, `SId ${s.sid}`].filter(Boolean).join(", ")}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="note small">Dźwięku DAB+ eter jeszcze nie odtwarza (AAC w podkanałach MSC); na razie nazwy i lista stacji.</p>
     </div>
   );
 }

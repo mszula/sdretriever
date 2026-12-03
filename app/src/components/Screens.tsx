@@ -10,6 +10,7 @@ import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
+import { dabKind } from "../dab.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
 import { dabBlock, SCREENS, tvChannel, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
@@ -91,7 +92,9 @@ function Strength({ db }: { db: number }) {
 function RadioSummary({ entries, onSelect }: SProps) {
   const snap = useStore();
   const fm = entries.filter((e) => e.identity?.class.startsWith("fm_broadcast")).sort((a, b) => shownFreq(a) - shownFreq(b));
-  const dab = entries.filter((e) => e.identity?.class === "ofdm_dab");
+  const dab = entries
+    .filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab")
+    .sort((a, b) => shownFreq(a) - shownFreq(b));
   if (!fm.length && !dab.length) return <Empty text="Jeszcze żadnej rozpoznanej stacji. Rozpoznawanie sprawdza sygnały po kolei." />;
   return (
     <div className="summary">
@@ -129,18 +132,44 @@ function RadioSummary({ entries, onSelect }: SProps) {
           </tbody>
         </table>
       )}
-      {dab.length > 0 && (
-        <ul className="plain">
-          {dab.map((e) => (
-            <li key={e.key}>
+      {dab.map((e) => {
+        const d = e.identity?.dab;
+        const block = dabBlock(shownFreq(e));
+        const named = d?.services.filter((s) => s.label) ?? [];
+        return named.length > 0 ? (
+          <table className="stations dab" key={e.key}>
+            <caption>
               <button className="link" onClick={pick(e, onSelect)}>
-                Multipleks DAB{dabBlock(shownFreq(e)) ? ` ${dabBlock(shownFreq(e))}` : ""}
+                {d?.ensemble ?? "Multipleks DAB"}
               </button>{" "}
-              <span className="sub">{f(shownFreq(e))}; lista stacji przyjdzie z dekodowaniem DAB</span>
+              <span className="sub">
+                blok {block ?? "?"}, {f(shownFreq(e))}, {count(named.length, "stacja", "stacje", "stacji")}
+              </span>
+            </caption>
+            <tbody>
+              {named.map((s) => (
+                <tr key={s.sid}>
+                  <th scope="row">{s.label}</th>
+                  <td>{dabKind(s.kind)}</td>
+                  <td className="num">{s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <ul className="plain" key={e.key}>
+            <li>
+              <button className="link" onClick={pick(e, onSelect)}>
+                Multipleks DAB{block ? ` ${block}` : ""}
+              </button>{" "}
+              <span className="sub">
+                {f(shownFreq(e))};{" "}
+                {d ? "ramki DAB widać, ale żaden blok FIC nie przeszedł sumy kontrolnej: sygnał za słaby na nazwy" : "nazwy przyjdą z nagrania całych ramek"}
+              </span>
             </li>
-          ))}
-        </ul>
-      )}
+          </ul>
+        );
+      })}
     </div>
   );
 }

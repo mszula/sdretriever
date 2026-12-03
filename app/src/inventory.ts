@@ -3,14 +3,14 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, BleReport, Classification, DectReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DabReport, DectReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 12;
+export const RECOGNITION_VERSION = 13;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -27,6 +27,8 @@ export type Identity = Classification & {
   channelHz?: number;
   /** 433/868 MHz devices rtl_433 heard here, newest message per device. */
   ism?: { devices: IsmDevice[]; at: number };
+  /** A DAB ensemble and its stations, over all captures (labels come round in the FIC once a second). */
+  dab?: DabReport & { at: number };
   /** Wi-Fi networks whose beacons came through here, over all captures. */
   wifi?: { networks: SeenNetwork[]; at: number };
 };
@@ -298,6 +300,7 @@ export class Inventory {
     freq: { measured: number | null; channel: number | null } = { measured: null, channel: null },
     ism: IsmEvent[] | null = null,
     wifi: WifiReport | null = null,
+    dab: DabReport | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -305,18 +308,22 @@ export class Inventory {
     const hadName = !!e.rds?.ps_complete;
     e.recheck = false;
     const now = Date.now();
+    // a decoder's "no" (no DAB null symbol where the looks said DAB) outweighs any confidence from looks
+    const refuted = c.evidence.some((e) => e.key === "dab_no_null");
     const fresh =
-      !old || old.v !== RECOGNITION_VERSION || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
+      !old || old.v !== RECOGNITION_VERSION || refuted || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
     const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
     const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
     const keepWifi = old?.wifi && old.v === RECOGNITION_VERSION;
+    const keepDab = old?.dab && old.v === RECOGNITION_VERSION;
     if (fresh)
-      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}) };
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}) };
     else e.identity = { ...old, at: now };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
+    if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
     if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
@@ -372,7 +379,19 @@ export class Inventory {
 
 /** Devices by model, id and channel, keeping the newest message of each. `counted` brings counts and first
  *  sightings from a listening session; otherwise every message counts once at `now`. */
-export /** Networks heard before stay; one heard again takes its latest beacon (a hidden network may have shown its name). */
+export /** Stations from an earlier capture stay; a field that came only now fills in. */
+function mergeDab(old: DabReport | undefined, now: DabReport): DabReport {
+  if (!old) return now;
+  const by = new Map(old.services.map((s) => [s.sid, s]));
+  for (const s of now.services) {
+    const o = by.get(s.sid);
+    by.set(s.sid, o ? { ...o, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== null)) } : s);
+  }
+  const services = [...by.values()].sort((a, b) => (a.label ?? "￿").localeCompare(b.label ?? "￿", "pl"));
+  return { ...now, ensemble: now.ensemble ?? old.ensemble, ensemble_short: now.ensemble_short ?? old.ensemble_short, ensemble_id: now.ensemble_id ?? old.ensemble_id, services };
+}
+
+/** Networks heard before stay; one heard again takes its latest beacon (a hidden network may have shown its name). */
 function mergeNetworks(old: SeenNetwork[], heard: WifiNetwork[], now: number): SeenNetwork[] {
   const by = new Map(old.map((n) => [n.bssid, n]));
   for (const n of heard) {

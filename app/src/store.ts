@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
 import { classLabel } from "./classes.ts";
-import { SCREENS, type ScreenId } from "./screens.ts";
+import { dabBlockCentre, SCREENS, type ScreenId } from "./screens.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
@@ -50,6 +50,9 @@ const NARROW = { sampleRate: 4_560_000, seconds: 1.5, span: 2.0e6, minWidth: 250
 const WIDE = { sampleRate: 20_000_000, seconds: 0.08, span: 12e6 };
 /** 2.4 GHz Wi-Fi: a whole channel, long enough for two beacons of every access point (one per 102.4 ms). */
 const WIFI = { sampleRate: 20_000_000, seconds: 0.25 };
+/** DAB: its own rate (2.048 MS/s, 2048 samples a symbol) and about ten 96 ms frames, enough for the labels to
+ *  come round in the FIC. */
+const DAB = { sampleRate: 2_048_000, seconds: 1.0 };
 const PLAN_EVERY_MS = 20_000;
 const JOBS_PER_ROUND = 4;
 const JOB_GAP_MS = 2_000;
@@ -533,6 +536,9 @@ class Store {
       if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
       // known only by its beacon rhythm: in 2.4 GHz the beacons can still give the network's name
       if (id.class === "wifi_beacons" && e && e.freq >= 2400e6 && e.freq <= 2500e6) return age > 600_000;
+      if (id.class === "dab") return age > 1_800_000;
+      // OFDM that looks like DAB: the FIC can still name the ensemble
+      if (id.class === "ofdm_dab") return age > 600_000;
       // a confident answer about a steady transmitter stays until something changes (see Emitter.recheck):
       // capturing it again only holds up the sweep and the signals nobody has looked at yet
       return false;
@@ -548,20 +554,34 @@ class Store {
       .slice(0, 12);
     if (!candidates.length) return;
     // the sweep breaks a Wi-Fi channel into narrow pieces: off the BLE advertising channels they go with Wi-Fi
-    const narrowAll = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    // DAB ensembles (or pieces of them) in Band III get a capture of their own: whole frames at DAB's rate
+    const dab = candidates.filter((c) => isDab(c.s)).map((c) => targetOf(c.s, c.e));
+    const others = candidates.filter((c) => !isDab(c.s));
+    const narrowAll = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
     const wide = mergeWide(
-      candidates.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ),
+      others.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ),
       this.snap.radios.hackrf.signals,
     );
     const jobs = [
       ...cluster(narrow, NARROW.span).map((ts) => this.job(ts, NARROW.sampleRate, NARROW.seconds, true)),
+      ...this.dabJobs(dab),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...cluster(wide.filter((t) => !isWifi(t)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
     ];
     this.jobs = jobs.slice(0, JOBS_PER_ROUND);
     this.setRecognition({ queued: this.jobs.length });
     this.runNextJob();
+  }
+
+  /** One capture per DAB block, centred on it. */
+  private dabJobs(targets: CaptureTarget[]): CaptureJob[] {
+    const by = new Map<number, CaptureTarget[]>();
+    for (const t of targets) {
+      const c = dabBlockCentre(t.freqHz)!;
+      by.set(c, [...(by.get(c) ?? []), t]);
+    }
+    return [...by].map(([centerHz, ts]) => ({ id: this.nextJobId++, centerHz, sampleRate: DAB.sampleRate, seconds: DAB.seconds, targets: ts }));
   }
 
   /** One capture per 2.4 GHz channel, centred on it (targets on the same channel share it). */
@@ -613,7 +633,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi);
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -629,6 +649,13 @@ class Store {
   recognizeNow(s: DetectedSignal) {
     if (!this.canCapture()) return;
     const narrow = s.freq_hi - s.freq_lo <= NARROW_MAX_HZ;
+    if (isDab(s)) {
+      const job = this.dabJobs([targetOf(s, this.inventory.match(s))])[0];
+      this.jobs.unshift(job);
+      this.setRecognition({ queued: this.jobs.length });
+      this.runNextJob();
+      return;
+    }
     const t = narrow
       ? targetOf(s, this.inventory.match(s))
       : mergeWide([{ s, e: this.inventory.match(s) }], this.snap.radios.hackrf.signals)[0];
@@ -1098,6 +1125,10 @@ function notify(title: string, body: string, tag: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   new Notification(title, { body, tag, icon: "/icon.svg" });
 }
+
+/** A DAB ensemble or a piece of one: at most 2.5 MHz wide, in Band III, near a block centre. */
+const isDab = (s: DetectedSignal) =>
+  s.freq_hi - s.freq_lo <= 2.5e6 && s.freq >= 174e6 && s.freq <= 240e6 && dabBlockCentre(s.freq) !== null;
 
 /** Wide targets in 2.4 GHz get a Wi-Fi capture (beacons decoded); 5 GHz Wi-Fi is OFDM and goes the usual way. */
 const isWifi = (t: CaptureTarget) => t.freqHz >= 2400e6 && t.freqHz <= 2500e6;

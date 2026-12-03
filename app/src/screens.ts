@@ -157,6 +157,14 @@ const DAB_BLOCKS: [string, number][] = [
   ["13E", 237.488], ["13F", 239.2],
 ];
 
+/** Centre of the DAB block nearest `hz`, Hz, when within 0.8 MHz of it (Band III only). */
+export function dabBlockCentre(hz: number): number | null {
+  const mhz = hz / 1e6;
+  let best: number | null = null;
+  for (const [, c] of DAB_BLOCKS) if (best === null || Math.abs(c - mhz) < Math.abs(best - mhz)) best = c;
+  return best !== null && Math.abs(best - mhz) <= 0.8 ? best * 1e6 : null;
+}
+
 export function dabBlock(hz: number): string | null {
   const mhz = hz / 1e6;
   let best: [string, number] | null = null;

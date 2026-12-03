@@ -193,6 +193,15 @@ fn wifi_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Opt
     best
 }
 
+/// DAB in a 2.048 MS/s capture centred on a Band III block (the app centres DAB captures on the block).
+fn dab_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Option<Option<crate::dab::Report>> {
+    let band = (170e6..=242e6).contains(&target_hz) || (1450e6..=1495e6).contains(&target_hz);
+    if (fs - crate::dab::FS).abs() > 1.0 || !band || (target_hz - center_hz).abs() > 0.8e6 {
+        return None; // no attempt
+    }
+    Some(crate::dab::report(iq, fs, 0.0))
+}
+
 /// One target's result from an IQ capture.
 #[derive(Serialize)]
 struct Identified {
@@ -208,6 +217,7 @@ struct Identified {
     dect: Option<crate::dect::Report>,
     am: Option<crate::am::Report>,
     wifi: Option<crate::wifi::Report>,
+    dab: Option<crate::dab::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -298,6 +308,11 @@ impl Identifier {
             if let Some(r) = &wifi {
                 classify::confirm_wifi(&mut classification, r);
             }
+            let dab = dab_report(&iq, fs, center_hz, center_hz + off);
+            if let Some(r) = &dab {
+                classify::confirm_dab(&mut classification, r.as_ref());
+            }
+            let dab = dab.flatten();
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -316,6 +331,9 @@ impl Identifier {
                     (f0, f0)
                 }
                 "adsb" => (Some(1090e6), Some(1090e6)),
+                "dab" | "ofdm_dab" if dab.is_some() => {
+                    (dab.as_ref().map(|r| center_hz + r.freq_offset_hz), Some(center_hz))
+                }
                 "wifi" => {
                     let f0 = wifi.as_ref().and_then(|r| r.networks.first()).and_then(|n| n.channel).filter(|c| (1..=14).contains(c)).map(crate::wifi::channel_hz);
                     (f0, f0)
@@ -334,7 +352,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -555,6 +573,14 @@ pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
 pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let aps = if channel == 6 { crate::wifi::demo_aps(channel) } else { crate::wifi::demo_cafe(channel) };
     crate::wifi::synth_capture(&aps, crate::wifi::FS, offset_hz, t0, seconds, seed as u64)
+}
+
+/// The demo's DAB ensembles (`which` 0 or 1) as a 2.048 MS/s cs8 capture, `offset_hz` from the centre, with a
+/// few kilohertz of tuning error, `t0` seconds in.
+#[wasm_bindgen]
+pub fn synth_dab(which: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let e = if which == 0 { crate::dab::demo_ensemble() } else { crate::dab::demo_second() };
+    crate::dab::synth_capture(&e, offset_hz, 2_700.0, t0, seconds, seed as u64)
 }
 
 /// A capture's target as 1 MS/s cu8 for rtl_433 (433/868 MHz devices).
