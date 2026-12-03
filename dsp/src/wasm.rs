@@ -458,30 +458,49 @@ pub fn synth_dect(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::dect::synth_capture(&crate::dect::demo_base(), seconds, fs, offset_hz, seed as u64)
 }
 
-/// Plays an AM channel: IQ in, audio at ~24 kHz out (levelled, squelched).
+/// Plays a narrow channel by hand: NFM, AM, USB, LSB or CW (`mode`), `bandwidth_hz` wide; audio at ~24 kHz out.
+/// The squelch: "off", "auto" (channel over the band beside it) or "level" (`level_db` full scale).
 #[wasm_bindgen]
-pub struct AmListener {
-    demod: crate::am::AmDemod,
+pub struct NarrowListener {
+    rx: crate::receiver::Receiver,
+}
+
+fn squelch_of(kind: &str, level_db: f32) -> crate::receiver::Squelch {
+    use crate::receiver::Squelch;
+    match kind {
+        "auto" => Squelch::Auto,
+        "level" => Squelch::Level(level_db),
+        _ => Squelch::Off,
+    }
 }
 
 #[wasm_bindgen]
-impl AmListener {
+impl NarrowListener {
     #[wasm_bindgen(constructor)]
-    pub fn new(fs: f64, offset_hz: f64) -> Self {
-        Self { demod: crate::am::AmDemod::new(fs, offset_hz) }
+    pub fn new(fs: f64, offset_hz: f64, mode: &str, bandwidth_hz: f64, squelch: &str, level_db: f32) -> Result<NarrowListener, JsError> {
+        let m = crate::receiver::Mode::parse(mode).ok_or_else(|| JsError::new("unknown mode"))?;
+        Ok(Self { rx: crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db)) })
     }
 
     pub fn audio_rate(&self) -> f64 {
-        self.demod.audio_rate
+        self.rx.audio_rate
     }
 
     pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
-        self.demod.audio(&cs8_to_complex(cs8))
+        self.rx.process(&cs8_to_complex(cs8))
     }
 
-    /// Carrier level, dB full scale.
+    pub fn set_squelch(&mut self, squelch: &str, level_db: f32) {
+        self.rx.set_squelch(squelch_of(squelch, level_db));
+    }
+
+    /// Channel power, dB full scale.
     pub fn power_db(&self) -> f32 {
-        self.demod.carrier_db()
+        self.rx.power_db()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.rx.is_open()
     }
 }
 

@@ -7,6 +7,7 @@ import { categoryLabel } from "../ble.ts";
 import { classLabel, FAMILIES } from "../classes.ts";
 import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
+import { guessMode, settingsFor } from "../listen.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
 import { dabBlock, SCREENS, tvChannel, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
@@ -105,7 +106,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
                       className="icon-btn"
                       aria-label={playing ? "Przestań słuchać" : `Słuchaj ${e.rds?.ps.trim() || f(shownFreq(e))}`}
                       aria-pressed={!!playing}
-                      onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), e.emitter?.id, "fm"))}
+                      onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor("wfm"), e.emitter?.id))}
                     >
                       <Headphones size={16} aria-hidden="true" />
                     </button>
@@ -282,10 +283,17 @@ function AviationSummary({ entries, onSelect }: SProps) {
         <table className="stations">
           <caption>Kanały głosowe</caption>
           <tbody>
-            {voice.map((e) => (
-              <tr key={e.key}>
+            {voice.map((e) => {
+              const playing = snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 5e3;
+              return (
+              <tr key={e.key} className={playing ? "playing" : undefined}>
                 <td>
-                  <button className="icon-btn" aria-label={`Słuchaj ${f(shownFreq(e))}`} onClick={() => store.listen(shownFreq(e), e.emitter?.id, "am")}>
+                  <button
+                    className="icon-btn"
+                    aria-label={playing ? "Przestań słuchać" : `Słuchaj ${f(shownFreq(e))}`}
+                    aria-pressed={!!playing}
+                    onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor(guessMode(e)), e.emitter?.id))}
+                  >
                     <Headphones size={16} aria-hidden="true" />
                   </button>
                 </td>
@@ -298,7 +306,8 @@ function AviationSummary({ entries, onSelect }: SProps) {
                   <Strength db={e.s.peak_db} />
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       )}

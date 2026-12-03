@@ -1,11 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
+import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import type { Aircraft, FromRadio, ScanSettings, ToRadio } from "./protocol.ts";
+import type { Aircraft, FromRadio, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -158,7 +159,14 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
 }
 
-function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
+let chain: ListenChain | null = null;
+const rds = () => (rdsClient ??= new RdsClient());
+
+function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) {
+  if (chain?.retune(freqHz, settings)) {
+    post({ type: "listening", freqHz });
+    return;
+  }
   stopListen(false, false);
   stopTrack(false);
   stopSense(false);
@@ -166,40 +174,21 @@ function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   timer = null;
   const fs = 2_280_000;
   const nearest = fmStations().sort((a, b) => Math.abs(a.e.mhz * 1e6 - freqHz) - Math.abs(b.e.mhz * 1e6 - freqHz))[0];
-  // a few seconds of the station at +300 kHz, played in a loop at real-time pace
+  // a few seconds at +300 kHz, played in a loop at real-time pace: the nearest FM station for wide FM, keyed AM
+  // voice for the rest (the demo has nothing else to synthesise)
   const buf =
-    mode === "am" ? synth_am(fs, 300e3, 9, 7) : synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7);
-  const l = mode === "am" ? new AmListener(fs, 300e3) : new FmListener(fs, 300e3, deemphasisUs);
-  if (l instanceof FmListener) {
-    rdsClient ??= new RdsClient();
-    rdsClient.start(l.mpx_rate());
-  }
+    settings.mode === "wfm"
+      ? synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7)
+      : synth_am(fs, 300e3, 9, 7);
+  const c = new ListenChain(fs, freqHz - 300e3, freqHz, settings, deemphasisUs, rds, post);
+  chain = c;
   const chunk = 262_144;
   let pos = 0;
-  let pending: Float32Array[] = [];
-  let lastRds = performance.now();
   post({ type: "listening", freqHz });
   listenTimer = setInterval(() => {
     const end = Math.min(pos + chunk, buf.length);
-    const a = l.push(buf.subarray(pos, end));
-    if (l instanceof FmListener) rdsClient?.push(l.take_mpx());
+    c.push(buf.subarray(pos, end));
     pos = end >= buf.length ? 0 : end;
-    pending.push(a);
-    const total = pending.reduce((n, p) => n + p.length, 0);
-    if (total >= l.audio_rate() * 0.1) {
-      const out = new Float32Array(total);
-      let o = 0;
-      for (const p of pending) {
-        out.set(p, o);
-        o += p.length;
-      }
-      pending = [];
-      post({ type: "audio", samples: out, rate: l.audio_rate() }, [out.buffer]);
-    }
-    if (performance.now() - lastRds > 2000) {
-      lastRds = performance.now();
-      post({ type: "listenRds", station: l instanceof FmListener ? (rdsClient?.station ?? null) : null, powerDb: l.power_db() });
-    }
   }, (chunk / 2 / fs) * 1000);
 }
 
@@ -271,9 +260,10 @@ function stopTrack(resume = true, announce = true) {
 
 function stopListen(resume = true, announce = true) {
   if (!listenTimer) return;
-  rdsClient?.stop();
   clearInterval(listenTimer);
   listenTimer = null;
+  chain?.free();
+  chain = null;
   if (announce) post({ type: "listening", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
 }
@@ -310,7 +300,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     post({ type: "opened", name: "HackRF (demo)", detail: "dane syntetyczne", minHz: 1e6, maxHz: 6000e6 });
   } else if (m.type === "scan") await scan(m.settings);
   else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds);
-  else if (m.type === "listen") listen(m.freqHz, m.mode, m.deemphasisUs);
+  else if (m.type === "listen") listen(m.freqHz, m.settings, m.deemphasisUs);
   else if (m.type === "stopListen") stopListen();
   else if (m.type === "track") track(m.freqHz, m.around);
   else if (m.type === "stopTrack") stopTrack();

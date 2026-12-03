@@ -42,6 +42,7 @@ textarea {
 .app {
   min-height: 100vh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto 1fr;
 }
 
@@ -1279,4 +1280,324 @@ ul.plain.summary li {
 
 .summary .devices {
   margin: 8px 0 0;
+}
+
+.waterfall {
+  display: block;
+  width: calc(100% - 48px);
+  height: 192px;
+  margin: 6px 24px 0;
+  border-radius: 4px;
+  background: rgb(0 0 4);
+  image-rendering: pixelated;
+}
+
+.stats .waterfall-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+/* ---------- receiver (listening by hand) ---------- */
+
+.receiver {
+  --lamp: #e8a317;
+  --panel: #18222f;
+  --panel-2: #243142;
+  --panel-ink: #e9edf1;
+  --panel-ink-2: #9aa6b6;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "head head"
+    "dial controls";
+  gap: 6px 28px;
+  align-items: center;
+  margin: 10px 24px 0;
+  padding: 10px 16px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--panel-ink);
+}
+
+.rx-head {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--panel-ink-2);
+}
+
+.rx-state {
+  color: var(--panel-ink);
+  font-weight: 500;
+}
+
+.rx-rt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lamp {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4a5668;
+}
+
+.lamp.on {
+  background: var(--lamp);
+  box-shadow: 0 0 8px var(--lamp);
+}
+
+.rx-dial {
+  grid-area: dial;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dial,
+.dial-input {
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--condensed);
+  font-size: 38px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.dial {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border-radius: 4px;
+  padding: 2px 4px;
+  cursor: ns-resize;
+}
+
+.dial .dgroup {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.dial:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.dial .d {
+  display: inline-block;
+  min-width: 0.52em;
+  text-align: center;
+  border-bottom: 2px solid transparent;
+}
+
+.dial .d:hover {
+  color: #fff;
+}
+
+.dial .d.lead {
+  color: #4a5668;
+}
+
+.dial .d.active {
+  border-bottom-color: var(--lamp);
+  color: var(--lamp);
+}
+
+.dial .sep {
+  margin: 0 1px;
+}
+
+.dial .gap {
+  display: inline-block;
+  width: 0.22em;
+}
+
+.dial .unit,
+.dial-input .unit {
+  margin-left: 6px;
+  font-size: 16px;
+  color: var(--panel-ink-2);
+}
+
+.dial-input input {
+  width: 6.5em;
+  font: inherit;
+  color: var(--panel-ink);
+  background: var(--panel-2);
+  border: 1px solid #4a5668;
+  border-radius: 4px;
+  padding: 0 6px;
+}
+
+.rx-edit {
+  display: inline-flex;
+  align-self: center;
+  padding: 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--panel-ink-2);
+  cursor: pointer;
+}
+
+.rx-edit:hover {
+  color: var(--panel-ink);
+  background: var(--panel-2);
+}
+
+.rx-step {
+  font-size: 12px;
+  color: var(--panel-ink-2);
+  white-space: nowrap;
+}
+
+.rx-controls {
+  grid-area: controls;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+}
+
+.rx-group {
+  display: inline-flex;
+  border: 1px solid #4a5668;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.rx-group button {
+  padding: 5px 10px;
+  border: 0;
+  border-left: 1px solid #4a5668;
+  background: transparent;
+  color: var(--panel-ink-2);
+  font: 500 13px var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rx-group button:first-child {
+  border-left: 0;
+}
+
+.rx-group button:hover {
+  color: var(--panel-ink);
+}
+
+.rx-group button[aria-checked="true"] {
+  background: var(--panel-ink);
+  color: var(--panel);
+}
+
+.rx-group button:focus-visible,
+.rx-controls input:focus-visible,
+.rx-stop:focus-visible,
+.rx-edit:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.rx-squelch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.rx-meter {
+  position: relative;
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.rx-meter .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: #6b7889;
+  transition: width 0.2s linear;
+}
+
+.rx-meter .fill.open {
+  background: var(--lamp);
+}
+
+.rx-meter .mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--panel-ink);
+}
+
+.rx-squelch input[type="range"] {
+  width: 110px;
+  accent-color: var(--lamp);
+}
+
+.rx-level {
+  min-width: 52px;
+  font-size: 13px;
+  color: var(--panel-ink-2);
+}
+
+.rx-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--panel-ink-2);
+}
+
+.rx-volume input {
+  width: 90px;
+  accent-color: var(--panel-ink);
+}
+
+.btn.rx-stop {
+  margin-left: auto;
+  height: 30px;
+  background: transparent;
+  border-color: #4a5668;
+  color: var(--panel-ink);
+}
+
+.btn.rx-stop:hover {
+  border-color: var(--panel-ink-2);
+}
+
+@media (max-width: 900px) {
+  .receiver {
+    grid-template-columns: 1fr;
+    grid-template-areas: "head" "dial" "controls";
+    margin: 10px 12px 0;
+  }
+
+  .dial,
+  .dial-input {
+    font-size: 30px;
+  }
+
+  .btn.rx-stop {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rx-meter .fill {
+    transition: none;
+  }
 }

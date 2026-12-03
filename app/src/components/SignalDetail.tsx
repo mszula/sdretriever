@@ -8,15 +8,13 @@ import type { AdsbReport, Aircraft, BleReport, DectReport, IsmDevice, LteCarrier
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
+import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
 import { store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
-
-const FM_CLASSES = new Set(["fm_broadcast", "fm_broadcast_mono"]);
-const AM_CLASSES = new Set(["am", "am_voice"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -34,9 +32,10 @@ export function SignalDetail({ entry, onShow }: Props) {
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
   const last = emitter?.places.at(-1);
   const hackrf = snap.radios.hackrf;
-  const listenMode = identity && FM_CLASSES.has(identity.class) ? "fm" : identity && AM_CLASSES.has(identity.class) ? "am" : null;
-  const canListen = !!listenMode && hackrf.status !== "absent" && entry.radio === "hackrf";
-  const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - s.freq) < 150e3;
+  const listenMode = guessMode(entry);
+  const canListen = hackrf.status !== "absent" && entry.radio === "hackrf";
+  const listeningHere =
+    snap.listening && Math.abs(snap.listening.freqHz - shownFreq(entry)) <= Math.max((s.freq_hi - s.freq_lo) / 2, 10e3);
   const canRecognize =
     snap.scanning && snap.recognition.enabled && !snap.listening && !snap.tracking && hackrf.status === "scanning";
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
@@ -80,16 +79,19 @@ export function SignalDetail({ entry, onShow }: Props) {
           {listeningHere ? (
             <>
               <span className="note">
-                {snap.listening!.live ? "Słuchasz. Skan jest wstrzymany." : "Stroję radio…"}
-                {snap.listening!.powerDb !== null && ` Sygnał ${snap.listening!.powerDb.toFixed(0)} dB.`}
+                {snap.listening!.live ? "Słuchasz, skan czeka. Tryb i strojenie zmienisz w odbiorniku pod mapą." : "Stroję radio…"}
               </span>
               <button className="btn primary" onClick={() => void store.endListening()}>
                 <Square className="icon" size={15} aria-hidden="true" /> Przestań słuchać
               </button>
             </>
           ) : (
-            <button className="btn primary" onClick={() => store.listen(s.freq, emitter?.id, listenMode ?? "fm")}>
-              <Headphones className="icon" size={16} aria-hidden="true" /> Słuchaj
+            <button
+              className="btn primary"
+              title={modeInfo(listenMode).label}
+              onClick={() => store.listen(shownFreq(entry), settingsFor(listenMode, snap.listening?.settings), emitter?.id)}
+            >
+              <Headphones className="icon" size={16} aria-hidden="true" /> Słuchaj ({modeInfo(listenMode).short})
             </button>
           )}
         </div>

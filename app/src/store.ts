@@ -20,6 +20,7 @@ import type {
   Identified,
   IsmDevice,
   IsmEvent,
+  ListenSettings,
   LteCarrier,
   RadioKind,
   RdsStation,
@@ -104,8 +105,11 @@ export type BandPlan = "pl" | "off";
 export type Listening = {
   freqHz: number;
   emitterId?: number;
+  settings: ListenSettings;
   station: RdsStation | null;
   powerDb: number | null;
+  /** The squelch lets audio through. */
+  open: boolean;
   /** The radio confirmed it is tuned and playing. */
   live: boolean;
 };
@@ -169,6 +173,8 @@ type Snapshot = {
     waiting: string[];
   };
   listening: Listening | null;
+  /** Speaker volume, 0–1. */
+  volume: number;
   tracking: Tracking | null;
   sensing: Sensing | null;
   /** Bumped when the journal gets a line. */
@@ -182,11 +188,13 @@ type Snapshot = {
 const BAND_PLAN_KEY = "eter.bandPlan";
 const RECOGNITION_KEY = "eter.recognition";
 const SKIP_KNOWN_KEY = "eter.skipKnown";
+const VOLUME_KEY = "eter.volume";
 
 class Store {
   readonly inventory = new Inventory();
   readonly geo = new Geo();
   readonly audio = new AudioPlayer();
+  private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   private workers = {} as Record<RadioKind, { radio: Worker; analysis: Worker }>;
   private listeners = new Set<() => void>();
   private sessionId: number | null = null;
@@ -222,6 +230,7 @@ class Store {
       waiting: [],
     },
     listening: null,
+    volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
     sensing: null,
     journalVersion: 0,
@@ -234,6 +243,7 @@ class Store {
   journal: JournalEvent[] = [];
 
   async init() {
+    this.audio.setVolume(this.snap.volume);
     await this.inventory.open();
     this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
     this.geo.subscribe((g) => this.set({ geo: g }));
@@ -456,7 +466,7 @@ class Store {
       case "listenRds": {
         const l = this.snap.listening;
         if (!l) break;
-        this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb } });
+        this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb, open: m.open } });
         if (m.station && l.emitterId !== undefined) {
           const e = this.inventory.emitters.get(l.emitterId);
           if (e) void this.inventory.update({ ...e, rds: m.station });
@@ -621,17 +631,45 @@ class Store {
 
   // ---------- listening ----------
 
-  /** Tunes the HackRF to a channel (broadcast FM or AM voice) and plays it; the sweep pauses meanwhile. */
-  listen(freqHz: number, emitterId?: number, mode: "fm" | "am" = "fm") {
+  /** Tunes the HackRF to a channel and plays it; the sweep pauses meanwhile. */
+  listen(freqHz: number, settings: ListenSettings, emitterId?: number) {
     if (!this.workers.hackrf) return;
     this.dropJobs();
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
-    this.set({ listening: { freqHz, emitterId, station: e?.rds ?? null, powerDb: null, live: false } });
+    this.set({ listening: { freqHz, emitterId, settings, station: e?.rds ?? null, powerDb: null, open: false, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
-    this.toRadio("hackrf", { type: "listen", freqHz, mode, deemphasisUs: 50 });
+    this.toRadio("hackrf", { type: "listen", freqHz, settings, deemphasisUs: 50 });
+  }
+
+  /** Another frequency or other settings while listening (the radio retunes only when it has to). */
+  tune(change: { freqHz?: number; settings?: ListenSettings }) {
+    const l = this.snap.listening;
+    if (!l) return;
+    const freqHz = Math.round(change.freqHz ?? l.freqHz);
+    const settings = change.settings ?? l.settings;
+    // a new frequency is no longer the signal the card was about (RDS included)
+    const moved = Math.abs(freqHz - l.freqHz) > 100e3;
+    this.set({
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station },
+    });
+    // a turn of the wheel brings many steps: the radio gets the last one
+    if (this.tuneTimer) clearTimeout(this.tuneTimer);
+    this.tuneTimer = setTimeout(() => {
+      this.tuneTimer = null;
+      const now = this.snap.listening;
+      if (now) this.toRadio("hackrf", { type: "listen", freqHz: now.freqHz, settings: now.settings, deemphasisUs: 50 });
+    }, 120);
+  }
+
+  setVolume(v: number) {
+    this.audio.setVolume(v);
+    localStorage.setItem(VOLUME_KEY, String(v));
+    this.set({ volume: v });
   }
 
   async endListening() {
+    if (this.tuneTimer) clearTimeout(this.tuneTimer);
+    this.tuneTimer = null;
     this.toRadio("hackrf", { type: "stopListen" });
     this.set({ listening: null });
     await this.audio.stop();

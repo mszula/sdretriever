@@ -19,20 +19,13 @@ fn factors(fs: f64) -> (usize, usize) {
     (d.max(1) / d1, d1)
 }
 
-/// Streaming AM demodulator: IQ in, audio at ~24 kHz out, levelled by the carrier (AGC) and muted while the
-/// channel (±4 kHz) is not clearly louder than the band just beside it (squelch).
+/// Streaming AM envelope of a ±4 kHz channel at ~24 kHz, for the analysis (listening goes through receiver.rs).
 pub struct AmDemod {
     mixer: Mixer,
     dec1: ComplexDecimator,
     dec2: ComplexDecimator,
     channel: ComplexDecimator,
     pub audio_rate: f64,
-    carrier: f32,
-    inside: f32,
-    beside: f32,
-    dc: f32,
-    /// Samples still muted while the filters and averages settle.
-    warmup: usize,
     x1: Vec<Complex32>,
     x2: Vec<Complex32>,
     x3: Vec<Complex32>,
@@ -49,11 +42,6 @@ impl AmDemod {
             dec2: ComplexDecimator::new(lowpass(8 * d2 + 1, audio_rate * 0.45, fs1), d2),
             channel: ComplexDecimator::new(lowpass(129, 4.0e3, audio_rate), 1),
             audio_rate,
-            carrier: 0.0,
-            inside: 0.0,
-            beside: 0.0,
-            dc: 0.0,
-            warmup: (audio_rate * 0.1) as usize,
             x1: Vec::new(),
             x2: Vec::new(),
             x3: Vec::new(),
@@ -71,38 +59,6 @@ impl AmDemod {
         self.x3.clear();
         self.channel.process(&self.x2, &mut self.x3);
         self.x3.iter().map(|v| v.norm()).collect()
-    }
-
-    /// Audio for the speaker: envelope minus carrier, over the carrier (so depth, not signal strength, sets the
-    /// volume), silent unless the channel's power density is 6 dB over the band beside it.
-    pub fn audio(&mut self, iq: &[Complex32]) -> Vec<f32> {
-        let env = self.envelope(iq);
-        let k_carrier = 1.0 - (-1.0 / (0.15 * self.audio_rate as f32)).exp();
-        let k_dc = 1.0 - (-1.0 / (0.01 * self.audio_rate as f32)).exp();
-        // the squelch has to close within a syllable of the carrier going down: 20 ms
-        let k_sq = 1.0 - (-1.0 / (0.02 * self.audio_rate as f32)).exp();
-        // the channel occupies ±4 kHz of the ±(0.45·rate) left after decimation; the rest is the noise beside it
-        let (bw_in, bw_beside) = (8.0e3, 0.9 * self.audio_rate as f32 - 8.0e3);
-        env.iter()
-            .zip(self.x2.iter().zip(&self.x3))
-            .map(|(&e, (wide, ch))| {
-                self.carrier += k_carrier * (e - self.carrier);
-                self.inside += k_sq * (ch.norm_sqr() - self.inside);
-                self.beside += k_sq * ((wide - ch).norm_sqr() - self.beside);
-                self.dc += k_dc * (e - self.dc);
-                if self.warmup > 0 {
-                    self.warmup -= 1;
-                    return 0.0;
-                }
-                let open = self.inside / bw_in > 4.0 * self.beside / bw_beside;
-                if open { ((e - self.dc) / self.carrier.max(1e-9) * 0.8).clamp(-1.0, 1.0) } else { 0.0 }
-            })
-            .collect()
-    }
-
-    /// Carrier level, dB full scale.
-    pub fn carrier_db(&self) -> f32 {
-        20.0 * (self.carrier.max(1e-9)).log10()
     }
 }
 
@@ -339,22 +295,5 @@ mod tests {
         // on for 0–1 s and 2–3 s
         assert!((0.55..0.8).contains(&r.carrier_share), "{r:?}");
         assert!(r.speech, "{r:?}");
-    }
-
-    #[test]
-    fn listener_levels_and_squelches() {
-        let fs = 2.28e6;
-        let x = cs8_to_complex(&synth_capture(fs, 300e3, 3.0, 1.0, 1.0, 2.0, 3));
-        let mut d = AmDemod::new(fs, 300e3);
-        assert!((d.audio_rate - 24_000.0).abs() < 1.0);
-        let mut audio = Vec::new();
-        for c in x.chunks(262_144 / 2) {
-            audio.extend(d.audio(c));
-        }
-        let rms = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
-        let r = d.audio_rate as usize;
-        // second 2.2–2.8: carrier on, speech audible; 1.3–1.9: carrier off, muted
-        assert!(rms(&audio[r * 22 / 10..r * 28 / 10]) > 0.05);
-        assert!(rms(&audio[r * 13 / 10..r * 19 / 10]) < 0.01);
     }
 }

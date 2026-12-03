@@ -29,8 +29,9 @@ export type ToRadio =
   | { type: "close" }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number }
-  /** Pause the sweep and play a channel: broadcast FM (`deemphasisUs` 50 or 75 depending on the region) or AM. */
-  | { type: "listen"; freqHz: number; mode: "fm" | "am"; deemphasisUs: number }
+  /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
+   *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. */
+  | { type: "listen"; freqHz: number; settings: ListenSettings; deemphasisUs: number }
   | { type: "stopListen" }
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -38,6 +39,14 @@ export type ToRadio =
   /** Pause the sweep and listen for 433/868 MHz devices (rtl_433) at `freqHz`. */
   | { type: "sense"; freqHz: number }
   | { type: "stopSense" };
+
+/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */
+export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw";
+
+/** Squelch: always open, open on a channel standing over the band beside it, or over a power level. */
+export type SquelchKind = "off" | "auto" | "level";
+
+export type ListenSettings = { mode: ListenMode; bandwidthHz: number; squelch: SquelchKind; squelchDb: number };
 
 export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
@@ -51,7 +60,8 @@ export type FromRadio =
   | { type: "captureFailed"; id: number; message: string }
   | { type: "listening"; freqHz: number | null }
   | { type: "audio"; samples: Float32Array; rate: number }
-  | { type: "listenRds"; station: RdsStation | null; powerDb: number }
+  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
+  | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
   | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }

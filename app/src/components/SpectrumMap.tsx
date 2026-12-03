@@ -23,6 +23,8 @@ const LABEL_FONT = "600 12px 'Barlow Condensed'";
 const CHART_FONT = "500 11px 'Barlow Condensed'";
 const INK = "#18222f";
 const SHEET = "#f7f9fb";
+/** The receiver's dial lamp (the same amber as the listening bar). */
+const TUNED = "#e8a317";
 const RADIO_INK: Record<string, string> = { hackrf: INK, rtlsdr: "#5d6f86" };
 
 type Props = {
@@ -65,7 +67,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
     const ctx = el.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     strip.current ??= document.createElement("canvas");
-    draw(ctx, strip.current, width, view, store.snap.radios, visible, selected);
+    draw(ctx, strip.current, width, view, store.snap.radios, visible, selected, store.snap.listening?.freqHz ?? null);
   }, [width, view, version, fontsReady, showSpurs, selection, entries]);
 
   const xToFreq = (x: number) => freqAt(x, width, view);
@@ -199,7 +201,7 @@ function MapEmpty() {
   );
 }
 
-function freqAt(x: number, width: number, v: View): number {
+export function freqAt(x: number, width: number, v: View): number {
   return v.lo * Math.exp((x / width) * Math.log(v.hi / v.lo));
 }
 
@@ -233,7 +235,7 @@ function levelAt(radios: Record<string, RadioState>, f: number): number | undefi
 }
 
 /** Bin range [i0, i1) under each pixel column. */
-function columnBins(grid: Grid, width: number, v: View): Int32Array {
+export function columnBins(grid: Grid, width: number, v: View): Int32Array {
   const out = new Int32Array(width * 2);
   for (let x = 0; x < width; x++) {
     const f0 = freqAt(x, width, v);
@@ -279,6 +281,7 @@ function draw(
   radios: Record<string, RadioState>,
   entries: Entry[],
   selected: Entry | undefined,
+  tuned: number | null,
 ) {
   const X = (f: number) => (Math.log(f / view.lo) / Math.log(view.hi / view.lo)) * width;
   ctx.fillStyle = SHEET;
@@ -405,6 +408,21 @@ function draw(
     line(ctx, t.floor, Y, ink, 0.35, 1, [3, 3]);
     line(ctx, t.row, Y, ink, hasMean ? 0.28 : 0.95, 1);
     if (hasMean) line(ctx, t.mean, Y, ink, 0.95, 1.4);
+  }
+
+  // where the receiver is tuned: a lamp-coloured line through the spectrum
+  if (tuned !== null && tuned >= view.lo && tuned <= view.hi) {
+    const x = Math.round(X(tuned)) + 0.5;
+    ctx.strokeStyle = TUNED;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, top - 6);
+    ctx.lineTo(x, SPEC_H);
+    ctx.stroke();
+    ctx.fillStyle = TUNED;
+    ctx.beginPath();
+    ctx.arc(x, top - 6, 4, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // labels for the strongest signals in view, without overlaps

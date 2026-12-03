@@ -1,7 +1,9 @@
-import { Radar, ScrollText } from "lucide-react";
+import { AudioWaveform, Radar, ScrollText } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { ListenBar } from "./components/ListenBar.tsx";
 import { Journal } from "./components/Journal.tsx";
+import { Waterfall } from "./components/Waterfall.tsx";
 import { ScreenHeader, ScreenSummary, screenColor } from "./components/Screens.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SignalDetail } from "./components/SignalDetail.tsx";
@@ -18,6 +20,11 @@ export function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [showSpurs, setShowSpurs] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [waterfall, setWaterfall] = useState(() => localStorage.getItem("eter.waterfall") === "on");
+  const toggleWaterfall = () => {
+    localStorage.setItem("eter.waterfall", waterfall ? "off" : "on");
+    setWaterfall(!waterfall);
+  };
   const [pane, setPane] = useState<"around" | "journal" | ScreenId>("around");
 
   const entries = useMemo(
@@ -59,7 +66,9 @@ export function App() {
           onSelect={select}
           showSpurs={showSpurs}
         />
-        <Stats />
+        {waterfall && <Waterfall view={view} />}
+        <Stats waterfall={waterfall} onWaterfall={toggleWaterfall} />
+        <ListenBar />
       </div>
       <nav className="screens" role="tablist" aria-label="Widok">
         <button role="tab" aria-selected={pane === "around"} onClick={() => setPane("around")}>
@@ -115,7 +124,7 @@ export function App() {
   );
 }
 
-function Stats() {
+function Stats({ waterfall, onWaterfall }: { waterfall: boolean; onWaterfall: () => void }) {
   const snap = useStore();
   const radios = Object.values(snap.radios).filter((r) => r.status !== "absent");
   if (!radios.length) return null;
@@ -143,6 +152,9 @@ function Stats() {
           Rozpoznaję: nagrywam wycinek IQ{rec.queued > 0 && `, w kolejce ${rec.queued}`}
         </span>
       )}
+      <button className="link waterfall-toggle" aria-pressed={waterfall} onClick={onWaterfall}>
+        <AudioWaveform className="icon" size={14} aria-hidden="true" /> {waterfall ? "Ukryj wodospad" : "Pokaż wodospad"}
+      </button>
       {radios.map((r) => (
         <span key={r.kind} className={r.status === "error" ? "err" : undefined}>
           {r.status === "error"
