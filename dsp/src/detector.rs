@@ -160,6 +160,17 @@ impl Detector {
         let mut bursts = vec![0u32; b];
         let mut steady = vec![false; b];
         let mut active = vec![false; b];
+        // which sweeps each bin clearly stood out in (bit r = ring row r): bins of one transmitter light up
+        // together; 15 dB, as a burst, so that noise flickering around a weak signal's edge does not count
+        let mut pattern = vec![0u128; b];
+        for (j, pat) in pattern.iter_mut().enumerate() {
+            for r in 0..self.filled {
+                let x = dequantize(self.ring[r * self.bins + j]);
+                if x - floor[j] > 15.0 {
+                    *pat |= 1u128 << (r % 128);
+                }
+            }
+        }
         for j in 0..b {
             self.column(j, &mut col);
             let above = col.iter().filter(|&&x| x - floor[j] > 8.0).count();
@@ -189,7 +200,17 @@ impl Detector {
         // a crowded band (FM, many carriers side by side) joins into one wide group: split it into transmitters
         let profile: Vec<f32> =
             (0..b).map(|i| if (mean[i] - floor[i]).is_finite() { mean[i] - floor[i] } else { f32::NEG_INFINITY }).collect();
-        let groups: Vec<(usize, usize)> = groups.into_iter().flat_map(|g| split_group(g, &profile)).collect();
+        let groups: Vec<(usize, usize)> = groups
+            .into_iter()
+            .flat_map(|g| {
+                // a group that is never on for long is split by which sweeps its bins lit up in; its level
+                // profile comes from a handful of bursts and is too ragged for valleys to mean anything
+                // (only with strong bursts: a weak group's patterns are mostly noise at the threshold)
+                let strong = (g.0..=g.1).any(|i| max[i] - floor[i] >= 25.0);
+                let bursty = strong && (g.0..=g.1).all(|i| activity[i] < 0.6);
+                if bursty { split_bursty(g, &profile, &pattern) } else { split_group(g, &profile) }
+            })
+            .collect();
 
         let freq = |i: usize| self.start_hz + (i as f64 + 0.5) * self.bin_hz;
         let nanmax = |it: &mut dyn Iterator<Item = f32>| it.filter(|x| x.is_finite()).fold(f32::NAN, f32::max);
@@ -290,6 +311,92 @@ fn split_group((a, z): (usize, usize), p: &[f32]) -> Vec<(usize, usize)> {
         out.push((lo, hi));
         if hi < e {
             out.push((hi + 1, e));
+        }
+    }
+    out
+}
+
+/// Splits a group of bursty bins into transmitters by co-activity: walking up in frequency, a bin stays with the
+/// current transmitter when most of the sweeps it lit up in are that transmitter's sweeps; a bin with its own
+/// sweeps starts the next one. Inside each transmitter a narrow spike well above its typical level (a Bluetooth
+/// advertising channel inside a Wi-Fi channel) is reported on its own as well, without cutting the wide one.
+fn split_bursty((a, z): (usize, usize), p: &[f32], pat: &[u128]) -> Vec<(usize, usize)> {
+    const SPIKE_DB: f32 = 12.0;
+    const SPIKE_MAX_BINS: usize = 25;
+    let mut clusters: Vec<(usize, usize)> = Vec::new();
+    let (mut start, mut counts) = (a, [0u16; 128]);
+    let mut members = 0u16;
+    let majority = |counts: &[u16; 128], members: u16| -> u128 {
+        let need = ((members as f32 * 0.3).ceil() as u16).max(1);
+        (0..128).filter(|&r| counts[r] >= need).fold(0u128, |m, r| m | 1u128 << r)
+    };
+    for i in a..=z {
+        let own = pat[i];
+        if members >= 3 && own.count_ones() >= 2 {
+            let m = majority(&counts, members);
+            if ((own & m).count_ones() as f32) < 0.5 * own.count_ones() as f32 {
+                clusters.push((start, i - 1));
+                start = i;
+                counts = [0; 128];
+                members = 0;
+            }
+        }
+        for (r, c) in counts.iter_mut().enumerate() {
+            if own >> r & 1 == 1 {
+                *c += 1;
+            }
+        }
+        members += 1;
+    }
+    clusters.push((start, z));
+    // neighbours with the same sweeps are one transmitter after all (a spike inside it with sweeps of its own
+    // makes the walk start a new cluster)
+    let mark = |(s, e): (usize, usize)| -> u128 {
+        let mut c = [0u16; 128];
+        for &q in &pat[s..=e] {
+            for (r, n) in c.iter_mut().enumerate() {
+                if q >> r & 1 == 1 {
+                    *n += 1;
+                }
+            }
+        }
+        majority(&c, (e - s + 1) as u16)
+    };
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for c in clusters {
+        if let Some(last) = merged.last_mut() {
+            let (m1, m2) = (mark(*last), mark(c));
+            let small = m1.count_ones().min(m2.count_ones());
+            if small > 0 && (m1 & m2).count_ones() as f32 >= 0.5 * small as f32 {
+                last.1 = c.1;
+                continue;
+            }
+        }
+        merged.push(c);
+    }
+    let mut out = Vec::new();
+    for (s, e) in merged {
+        out.push((s, e));
+        if e - s < 2 * SPIKE_MAX_BINS {
+            continue;
+        }
+        let mut v: Vec<f32> = (s..=e).map(|i| p[i]).filter(|x| x.is_finite()).collect();
+        if v.is_empty() {
+            continue;
+        }
+        let typical = median(&mut v);
+        let mut i = s;
+        while i <= e {
+            if p[i] >= typical + SPIKE_DB {
+                let lo = i;
+                while i < e && p[i + 1] >= typical + SPIKE_DB {
+                    i += 1;
+                }
+                if i - lo < SPIKE_MAX_BINS {
+                    out.push((lo, i));
+                }
+            }
+            i += 1;
         }
     }
     out
@@ -408,6 +515,43 @@ mod tests {
         assert_eq!(burst.bursts, 1);
         let spur = s.iter().find(|x| (x.freq - 100.05e6).abs() < 0.1e6).unwrap();
         assert!(spur.clock_spur && !station.clock_spur && !burst.clock_spur);
+    }
+
+    /// A Wi-Fi channel caught in a few sweeps: all its bins light up together, each with the scatter of a single
+    /// FFT (±6 dB), so its mean profile is ragged. It must stay one signal, and a neighbour with its own sweeps
+    /// must stay apart.
+    #[test]
+    fn bursty_wide_channel_stays_whole_and_its_neighbour_apart() {
+        let (bins, start, bin_hz) = (1000usize, 2400e6, 100e3);
+        let mut d = Detector::new(bins, start, bin_hz, 64);
+        let mut seed = 7u64;
+        let mut u = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 40) as f32 / (1u64 << 24) as f32).max(1e-6)
+        };
+        for r in 0..64 {
+            let mut x: Vec<f32> = (0..bins).map(|_| -90.0 + 10.0 * (-(u().ln())).log10()).collect();
+            // channel A, 2412–2430 MHz: on in sweeps 5, 20, 33, 51
+            if [5, 20, 33, 51].contains(&r) {
+                for v in &mut x[120..300] {
+                    *v = -50.0 + 10.0 * (-(u().ln())).log10();
+                }
+            }
+            // channel B right next to it, 2431–2448 MHz: its own sweeps
+            if [9, 27, 44, 60].contains(&r) {
+                for v in &mut x[310..480] {
+                    *v = -55.0 + 10.0 * (-(u().ln())).log10();
+                }
+            }
+            d.push(&x);
+        }
+        let a = d.analyze();
+        let wide: Vec<_> = a.signals.iter().filter(|s| s.freq_hi - s.freq_lo > 5e6).collect();
+        assert_eq!(wide.len(), 2, "{:#?}", a.signals);
+        let mut w: Vec<(f64, f64)> = wide.iter().map(|s| (s.freq_lo / 1e6, s.freq_hi / 1e6)).collect();
+        w.sort_by(|p, q| p.0.total_cmp(&q.0));
+        assert!((w[0].0 - 2412.0).abs() < 1.0 && (w[0].1 - 2430.0).abs() < 1.0, "{w:?}");
+        assert!((w[1].0 - 2431.0).abs() < 1.0 && (w[1].1 - 2448.0).abs() < 1.0, "{w:?}");
     }
 
     /// Single-FFT power of white noise is exponentially distributed; with a median from only 20 samples per bin,

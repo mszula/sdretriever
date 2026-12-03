@@ -378,17 +378,34 @@ const UEP_BITRATE: [u32; 64] = [
 
 // ---------- receiver ----------
 
+fn median(v: &mut [f32]) -> f32 {
+    let m = v.len() / 2;
+    *v.select_nth_unstable_by(m, f32::total_cmp).1
+}
+
 /// Starts of null symbols: power over a null's length dips at one place every 96 ms.
 fn null_starts(x: &[Complex32]) -> (Vec<usize>, f32) {
     if x.len() < FRAME + NNULL {
         return (Vec::new(), 0.0);
     }
+    // sample power clipped at ten times the median: impulsive interference (spikes a thousand times the
+    // background) would otherwise make any stretch between two spikes look like a null; an OFDM sample rarely
+    // goes that high (its power is exponential: above 7× the mean once in a thousand)
+    let mut some: Vec<f32> = x.iter().step_by(16).map(|v| v.norm_sqr()).collect();
+    let clip = if some.is_empty() { f32::INFINITY } else { 10.0 * median(&mut some) };
     let mut cum = vec![0f64; x.len() + 1];
     for (i, v) in x.iter().enumerate() {
-        cum[i + 1] = cum[i] + v.norm_sqr() as f64;
+        cum[i + 1] = cum[i] + v.norm_sqr().min(clip) as f64;
     }
     let win = |i: usize| (cum[i + NNULL] - cum[i]) / NNULL as f64;
-    let mean = cum[x.len()] / x.len() as f64;
+    // the power just before and after a null: a real null is a hole between symbols (a mean over the whole
+    // capture would let a few strong impulses make any ordinary stretch look like a dip)
+    let around = |i: usize| -> f64 {
+        let before = if i >= 2 * NS { (cum[i] - cum[i - 2 * NS]) / (2 * NS) as f64 } else { f64::INFINITY };
+        let after = if i + NNULL + 2 * NS <= x.len() { (cum[i + NNULL + 2 * NS] - cum[i + NNULL]) / (2 * NS) as f64 } else { f64::INFINITY };
+        let m = before.min(after);
+        if m.is_finite() { m } else { 0.0 }
+    };
     let first = (0..FRAME.min(x.len() - NNULL)).min_by(|&a, &b| win(a).total_cmp(&win(b))).unwrap_or(0);
     let mut out = Vec::new();
     let mut depth = Vec::new();
@@ -401,7 +418,7 @@ fn null_starts(x: &[Complex32]) -> (Vec<usize>, f32) {
             break;
         }
         let best = (lo..=hi).min_by(|&a, &b| win(a).total_cmp(&win(b))).unwrap();
-        let ratio = win(best) / mean.max(1e-12);
+        let ratio = win(best) / around(best).max(1e-12);
         if ratio > 0.25 {
             // no 6 dB dip: not a null symbol
             if out.is_empty() && at == first {
@@ -846,6 +863,24 @@ mod tests {
         let mp2 = r.services.iter().find(|s| s.sid == "3214").unwrap();
         assert_eq!(mp2.kind.as_deref(), Some("dab"));
         assert_eq!(r.services.len(), 4);
+    }
+
+    #[test]
+    fn impulses_over_weak_noise_are_not_dab() {
+        // as heard at home: background a few units, spikes a thousand times stronger every millisecond (USB
+        // frames, say), one missing in each 96: the gap between two spikes is far below a mean that spikes make
+        let mut st = 11u64;
+        let mut u = || {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (st >> 40) as f32 / (1u64 << 24) as f32 - 0.5
+        };
+        let x: Vec<Complex32> = (0..(FS as usize))
+            .map(|i| {
+                let spike = if i % 2048 < 6 && (i / 2048) % 96 != 0 { 40.0 } else { 1.0 };
+                Complex32::new(u(), u()) * 0.02 * spike
+            })
+            .collect();
+        assert!(report(&x, FS, 0.0).is_none());
     }
 
     #[test]
