@@ -43,6 +43,7 @@ const CLASS_LABELS: Record<string, string> = {
   gsm: "GSM: stacja bazowa 2G",
   dmr: "DMR: cyfrowa łączność radiowa",
   radiosonde: "Radiosonda meteorologiczna (RS41)",
+  vdl2: "VDL2: łącze danych samolotów (ACARS)",
   vor: "VOR: radiolatarnia lotnicza",
   ils_loc: "ILS: kierunek podejścia do lądowania (localizer)",
   ofdm_wifi: "Wi-Fi",
@@ -163,6 +164,8 @@ export function evidenceText(e: Evidence): string | null {
       return `rtl_433 rozpoznał ${count(e.value, "wiadomość", "wiadomości", "wiadomości")}${e.detail ? `: ${e.detail}` : ""} (protokół i suma kontrolna urządzenia)`;
     case "dect_sync":
       return `${count(e.value, "pole", "pola", "pól")} synchronizacji bazy DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} z poprawną sumą kontrolną` : ""}`;
+    case "vdl2_frames":
+      return `${count(e.value, "ramka", "ramki", "ramek")} VDL2 z poprawną sumą kontrolną${e.detail && e.detail !== "0" ? `, samoloty: ${e.detail}` : ""}`;
     case "sonde_frames":
       return `${count(e.value, "ramka", "ramki", "ramek")} RS41 z poprawną sumą kontrolną, numer sondy ${e.detail}`;
     case "sonde_alt":

@@ -1,12 +1,12 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -184,7 +184,7 @@ function splitGain(total: number): { lna: number; vga: number } {
 
 async function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener || tracker || senseToken || aprs || dmr || sonde) throw new Error("HackRF is busy listening");
+  if (listener || tracker || senseToken || aprs || dmr || sonde || vdl2) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
   try {
     const key = Math.round(centerHz / 10e6);
@@ -216,7 +216,7 @@ const NARROW_OFFSET = 300e3; // the target off HackRF's DC spike
  *  it comes, so 20 s take a few MB instead of 80. */
 async function narrowCapture(id: number, centerHz: number, outRate: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener || tracker || senseToken || aprs || dmr || sonde) throw new Error("HackRF is busy listening");
+  if (listener || tracker || senseToken || aprs || dmr || sonde || vdl2) throw new Error("HackRF is busy listening");
   const r = radio;
   const resume = await pauseSweep();
   const nc = new NarrowCapture(NARROW_FS, NARROW_OFFSET, Math.round(NARROW_FS / outRate));
@@ -282,6 +282,7 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   await stopAprs(false);
   await stopDmr(false);
   await stopSonde(false);
+  await stopVdl2(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - LISTEN_OFFSET;
@@ -316,6 +317,7 @@ async function track(freqHz: number) {
   await stopAprs(false);
   await stopDmr(false);
   await stopSonde(false);
+  await stopVdl2(false);
   await pauseSweep();
   const r = radio;
   const vga = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
@@ -357,6 +359,7 @@ async function sense(freqHz: number) {
   await stopAprs(false);
   await stopDmr(false);
   await stopSonde(false);
+  await stopVdl2(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - SENSE_OFFSET;
@@ -393,6 +396,7 @@ async function startAprs(freqHz: number) {
   await stopAprs(false, false);
   await stopDmr(false);
   await stopSonde(false);
+  await stopVdl2(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - APRS_OFFSET;
@@ -424,6 +428,7 @@ async function startDmr(freqHz: number) {
   await stopAprs(false);
   await stopDmr(false, false);
   await stopSonde(false);
+  await stopVdl2(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - DMR_OFFSET;
@@ -455,6 +460,7 @@ async function startSonde(freqHz: number) {
   await stopAprs(false);
   await stopDmr(false);
   await stopSonde(false, false);
+  await stopVdl2(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - SONDE_OFFSET;
@@ -472,6 +478,50 @@ async function startSonde(freqHz: number) {
       post({ type: "sondes", sondes: s.sondes() as Sonde[], frames: s.frames(), seconds: s.seconds() });
     }
   });
+}
+
+// Europe's VDL2 channels, all inside one 2 MS/s stream tuned below them (off HackRF's DC spike)
+const VDL2_FS = 2_000_000;
+const VDL2_CENTER = 136.55e6;
+const VDL2_CHANNELS = [136.725e6, 136.775e6, 136.875e6, 136.975e6];
+let vdl2: Vdl2Listener | null = null;
+
+async function startVdl2() {
+  if (!radio) throw new Error("HackRF is not open");
+  await stopListen(false);
+  await stopTrack(false);
+  await stopSense(false);
+  await stopAprs(false);
+  await stopDmr(false);
+  await stopSonde(false);
+  await stopVdl2(false, false);
+  await pauseSweep();
+  const r = radio;
+  // the full capture level: aircraft hundreds of kilometres away arrive a little over the noise
+  const vga = await autoGain(VDL2_CENTER, VDL2_FS);
+  const v = new Vdl2Listener(VDL2_FS, Float64Array.from(VDL2_CHANNELS, (c) => c - VDL2_CENTER));
+  vdl2 = v;
+  let last = performance.now();
+  post({ type: "vdl2Listening", on: true });
+  await r.startReceive(VDL2_CENTER, VDL2_FS, { lna: LNA, vga, amp: false }, (b) => {
+    if (vdl2 !== v) return;
+    v.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
+    const now = performance.now();
+    if (now - last >= 1000) {
+      last = now;
+      post({ type: "vdl2", summary: v.summary() as Vdl2Summary, seconds: v.seconds() });
+    }
+  });
+}
+
+async function stopVdl2(resume = true, announce = true) {
+  if (!vdl2) return;
+  const v = vdl2;
+  vdl2 = null;
+  await radio?.stop();
+  v.free();
+  if (announce) post({ type: "vdl2Listening", on: false });
+  if (resume && lastScan) await scan(lastScan, true);
 }
 
 async function stopSonde(resume = true, announce = true) {
@@ -526,6 +576,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         await stopAprs(false);
         await stopDmr(false);
         await stopSonde(false);
+        await stopVdl2(false);
         await pauseSweep();
         post({ type: "stopped" });
       } else if (m.type === "close") {
@@ -551,6 +602,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       else if (m.type === "stopDmr") await stopDmr();
       else if (m.type === "sonde") await startSonde(m.freqHz);
       else if (m.type === "stopSonde") await stopSonde();
+      else if (m.type === "vdl2") await startVdl2();
+      else if (m.type === "stopVdl2") await stopVdl2();
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });
     }

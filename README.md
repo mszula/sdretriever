@@ -43,6 +43,10 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - APRS na 144,800 MHz (`aprs.rs`): AFSK 1200 z kanału NFM, AX.25, pozycje (zwykłe, skompresowane, Mic-E),
   obiekty, statusy, wiadomości i pogoda; `cargo run --release --example aprs -- nagranie.cs8 144.5 2e6`.
   W aplikacji nasłuch na ekranie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
+- VDL Mode 2 (`vdl2.rs`): łącze danych samolotów na 136,725–136,975 MHz, wszystkie cztery europejskie kanały
+  naraz: adresy ICAO samolotów i stacji naziemnych, wiadomości ACARS (rejestracja, lot, etykieta, treść).
+  Koherentna demodulacja D8PSK, Reed–Solomon z wymazaniami, ramki AVLC i CRC ACARS.
+  `cargo run --release --example vdl2 -- nagranie.cs8 134 8e6`. W aplikacji "Nasłuchuj VDL2" na ekranie Lotnictwo.
 - Radiosondy Vaisala RS41 na 400–406 MHz (`rs41.rs`): numer sondy, pozycja, wysokość, wznoszenie i dryf z GPS
   sondy (bloki ramki z CRC, ECEF na WGS-84), ślad lotu na mapie i przybliżone miejsce lądowania przy opadaniu.
   Rozpoznawanie z krótkiego nagrania i "Śledź sondę" na karcie sygnału.

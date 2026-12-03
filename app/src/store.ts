@@ -21,6 +21,7 @@ import type {
   DmrBurst,
   DmrSummary,
   Sonde,
+  Vdl2Summary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -171,6 +172,14 @@ export type AprsSession = {
   startedAt: number;
 };
 
+export type Vdl2Session = {
+  summary: Vdl2Summary | null;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 export type SondeSession = {
   freqHz: number;
   emitterId?: number;
@@ -250,6 +259,9 @@ type Snapshot = {
   aprs: AprsSession | null;
   dmr: DmrSession | null;
   sonde: SondeSession | null;
+  vdl2: Vdl2Session | null;
+  /** What the last VDL2 session heard (it stays after stopping, until the page reloads). */
+  vdl2Heard: Vdl2Session | null;
   /** Bumped when the journal gets a line. */
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
@@ -317,6 +329,8 @@ class Store {
     aprs: null,
     dmr: null,
     sonde: null,
+    vdl2: null,
+    vdl2Heard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
     focus: null,
@@ -427,6 +441,7 @@ class Store {
       if (this.snap.aprs) this.set({ aprs: null });
       if (this.snap.dmr) this.set({ dmr: null });
       if (this.snap.sonde) this.set({ sonde: null });
+      if (this.snap.vdl2) this.set({ vdl2: null });
     }
     if (!Object.keys(this.workers).length && this.snap.scanning) this.stop();
   }
@@ -549,6 +564,27 @@ class Store {
           this.set({ sensing: { ...this.snap.sensing, live: true } });
         }
         break;
+      case "vdl2Listening":
+        if (!m.on) {
+          if (this.snap.vdl2) this.set({ vdl2Heard: this.snap.vdl2, vdl2: null });
+        } else if (this.snap.vdl2) {
+          this.set({ vdl2: { ...this.snap.vdl2, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "vdl2": {
+        const v = this.snap.vdl2;
+        if (!v) break;
+        // a new aircraft in the journal once it is named (registration or flight)
+        for (const st of m.summary.stations) {
+          if (st.kind !== "aircraft" || !(st.reg || st.flight)) continue;
+          const had = v.summary?.stations.find((x) => x.addr === st.addr);
+          if (had && (had.reg || had.flight)) continue;
+          const name = [st.reg, st.flight].filter(Boolean).join(", ");
+          void this.log({ at: Date.now(), kind: "aircraft", count: 1, detail: `VDL2: ${name}`, family: "aviation" });
+        }
+        this.set({ vdl2: { ...v, summary: m.summary, seconds: m.seconds } });
+        break;
+      }
       case "sondeListening":
         if (m.freqHz === null) {
           if (this.snap.sonde) void this.keepSonde(this.snap.sonde);
@@ -675,6 +711,7 @@ class Store {
       !this.snap.aprs &&
       !this.snap.dmr &&
       !this.snap.sonde &&
+      !this.snap.vdl2 &&
       h.status === "scanning" &&
       !h.recording &&
       !!this.workers.hackrf
@@ -979,6 +1016,7 @@ class Store {
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.vdl2) this.endVdl2();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
@@ -1018,6 +1056,7 @@ class Store {
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
+    if (this.snap.vdl2) this.endVdl2();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
@@ -1039,6 +1078,27 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- VDL2 ----------
+
+  /** Decodes VDL2 on Europe's four channels; the sweep pauses meanwhile. */
+  listenVdl2() {
+    if (!this.workers.hackrf) return;
+    this.dropJobs();
+    if (this.snap.listening) void this.endListening();
+    if (this.snap.tracking) this.endTracking();
+    if (this.snap.sensing) this.endSensing();
+    if (this.snap.aprs) this.endAprs();
+    if (this.snap.dmr) this.endDmr();
+    if (this.snap.sonde) this.endSonde();
+    this.set({ vdl2: { summary: null, seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio("hackrf", { type: "vdl2" });
+  }
+
+  endVdl2() {
+    this.toRadio("hackrf", { type: "stopVdl2" });
+    if (this.snap.vdl2) this.set({ vdl2Heard: this.snap.vdl2, vdl2: null });
+  }
+
   // ---------- radiosondes ----------
 
   /** Follows RS41 radiosondes on `freqHz`; the sweep pauses meanwhile. */
@@ -1050,6 +1110,7 @@ class Store {
     if (this.snap.sensing) this.endSensing();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
+    if (this.snap.vdl2) this.endVdl2();
     if (this.snap.sonde) void this.keepSonde(this.snap.sonde);
     this.set({ sonde: { freqHz, emitterId, sondes: [], frames: 0, seconds: 0, live: false, startedAt: Date.now() } });
     const p = this.geo.position;
@@ -1078,6 +1139,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.vdl2) this.endVdl2();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) void this.keepDmr(this.snap.dmr);
@@ -1112,6 +1174,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.vdl2) this.endVdl2();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.dmr) this.endDmr();
     if (this.snap.aprs) void this.keepAprs(this.snap.aprs);
@@ -1195,7 +1258,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || now - this.snap.sessionStart < ABSENT_MS) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
     for (const e of gone) {
       await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
@@ -1398,6 +1461,7 @@ class Store {
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
+    if (this.snap.vdl2) this.endVdl2();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();

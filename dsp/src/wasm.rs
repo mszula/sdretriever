@@ -268,6 +268,7 @@ struct Identified {
     gsm: Option<crate::gsm::Report>,
     dmr: Option<crate::dmr::Summary>,
     sonde: Option<crate::rs41::Sonde>,
+    vdl2: Option<crate::vdl2::Summary>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -397,6 +398,20 @@ impl Identifier {
             if let Some(s) = &sonde {
                 classify::confirm_sonde(&mut classification, s);
             }
+            // VDL2 in the aeronautical data link band: Europe's channels the target covers
+            let vdl2 = if (136.65e6..=137.05e6).contains(&hz) && iq.len() as f64 / fs >= 0.3 {
+                [136.725e6, 136.775e6, 136.875e6, 136.975e6]
+                    .iter()
+                    .map(|c| c - center_hz)
+                    .filter(|o| (o - off).abs() <= w / 2.0 + 60e3 && o.abs() < fs / 2.0 - 20e3)
+                    .filter_map(|o| crate::vdl2::report(&iq, fs, o))
+                    .max_by_key(|s| s.frames)
+            } else {
+                None
+            };
+            if let Some(v) = &vdl2 {
+                classify::confirm_vdl2(&mut classification, v);
+            }
             let gsm = gsm_report(&iq, fs, center_hz, *off, *w, &f);
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
@@ -454,7 +469,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, sonde, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, sonde, vdl2, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -956,6 +971,42 @@ impl SondeListener {
 #[wasm_bindgen]
 pub fn synth_rs41(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
     crate::rs41::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+/// VDL Mode 2 on several channels of one stream (`offsets`, Hz from the tuned frequency): aircraft, ground stations
+/// and ACARS messages.
+#[wasm_bindgen]
+pub struct Vdl2Listener {
+    inner: crate::vdl2::Listener,
+}
+
+#[wasm_bindgen]
+impl Vdl2Listener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offsets: &[f64]) -> Self {
+        Self { inner: crate::vdl2::Listener::new(fs, offsets) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's VDL2 traffic (a burst every 0.7 s), `t0` s in, as cs8 at `fs`, the channel `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_vdl2(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::vdl2::synth_capture(&crate::vdl2::demo_bursts(t0, seconds), seconds, fs, offset_hz, 150.0, 0.03, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

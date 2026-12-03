@@ -47,7 +47,10 @@ export type ToRadio =
   | { type: "stopDmr" }
   /** Pause the sweep and follow RS41 radiosondes on `freqHz`. `around`: where the demo's sonde flies. */
   | { type: "sonde"; freqHz: number; around: { lat: number; lon: number } | null }
-  | { type: "stopSonde" };
+  | { type: "stopSonde" }
+  /** Pause the sweep and decode VDL2 on Europe's four channels (136.725–136.975 MHz). */
+  | { type: "vdl2" }
+  | { type: "stopVdl2" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw";
@@ -80,6 +83,9 @@ export type FromRadio =
   | { type: "aprsListening"; freqHz: number | null }
   | { type: "dmrListening"; freqHz: number | null }
   | { type: "sondeListening"; freqHz: number | null }
+  | { type: "vdl2Listening"; on: boolean }
+  /** Once a second while decoding VDL2. */
+  | { type: "vdl2"; summary: Vdl2Summary; seconds: number }
   /** Once a second while following radiosondes. */
   | { type: "sondes"; sondes: Sonde[]; frames: number; seconds: number }
   /** Once a second while decoding DMR. */
@@ -384,6 +390,7 @@ export type Identified = {
   gsm: GsmReport | null;
   dmr: DmrSummary | null;
   sonde: Sonde | null;
+  vdl2: Vdl2Summary | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
@@ -392,6 +399,26 @@ export type Identified = {
   features?: { width_hz: number; envelope: { duty: number } };
   /** rtl_433's messages, added by the analysis worker. */
   ism?: IsmEvent[] | null;
+};
+
+/** dsp/src/vdl2.rs: Acars. */
+export type Acars = {
+  mode: string;
+  reg: string;
+  label: string;
+  block_id: string;
+  flight: string | null;
+  msg_num: string | null;
+  text: string;
+  crc_ok: boolean;
+};
+
+/** dsp/src/vdl2.rs: Summary. Times in seconds of stream; addresses are 24-bit (ICAO for aircraft). */
+export type Vdl2Summary = {
+  bursts: number;
+  frames: number;
+  stations: { addr: number; kind: "aircraft" | "ground"; reg: string | null; flight: string | null; frames: number; first_s: number; last_s: number }[];
+  messages: { t: number; channel_hz: number; from: number; to: number; acars: Acars }[];
 };
 
 /** dsp/src/rs41.rs: Frame. */

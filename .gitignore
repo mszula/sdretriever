@@ -20,3 +20,4 @@ dsp/target/
 # rtl_433 (GPL-2.0) built to WebAssembly by app/scripts/build-rtl433.sh: its source checkout and the output
 app/.rtl_433/
 app/src/rtl433/
+

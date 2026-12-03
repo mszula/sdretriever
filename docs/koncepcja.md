@@ -141,7 +141,8 @@ do przeniesienia, "łatwe" - gotowy wzorzec do przeniesienia lub kompilacji, "ś
 | Lotnictwo głos | 118-137 | aktywne kanały, ATIS, dźwięk | własne | H R | jest |
 | ADS-B | 1090 | znak, wysokość, pozycja → mapa | własne | R H | jest |
 | VOR, ILS | 108-118 | znak radiolatarni (Morse), radial, czyli kierunek od VOR do Ciebie; localizer: strona osi podejścia | własny (`vor.rs`) | H | jest |
-| ACARS, VDL2 | 131,725, 136,975 | wiadomości z samolotów | acarsdec, dumpvdl2 (C) | R | łatwe |
+| VDL2 | 136,725–136,975 | samoloty (ICAO, rejestracja, lot), stacje naziemne, wiadomości ACARS | własny (`vdl2.rs`), wzorem dumpvdl2 i libacars | H | jest |
+| ACARS (VHF) | 131,525, 131,725 | wiadomości z samolotów | acarsdec (C) | R | łatwe |
 | AIS | 161,975, 162,025 | statki → mapa (jeśli w zasięgu jest woda) | AIS-catcher (C++) | R | łatwe |
 | Radiosondy | 400-406 | RS41: numer, pozycja, wysokość, wznoszenie, dryf, ślad lotu, przybliżone lądowanie (bez PTU) | własny (`rs41.rs`), wzorem rs1729 | H | jest |
 | APRS | 144,800 | stacje krótkofalowców, pozycje, pogoda | własny (`aprs.rs`), wzorem direwolf | H | jest |

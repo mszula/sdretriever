@@ -1,12 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41 } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2 } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import type { Aircraft, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { Aircraft, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, Vdl2Summary, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -37,6 +37,7 @@ const SCENE: Emitter[] = [
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 },
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
   { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
+  { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
   { mhz: 801, widthKhz: 9000, db: 30, duty: 1 },
@@ -235,6 +236,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopAprs(false);
   stopDmr(false);
   stopSonde(false);
+  stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 2_280_000;
@@ -268,6 +270,7 @@ function sense(freqHz: number) {
   stopAprs(false);
   stopDmr(false);
   stopSonde(false);
+  stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
@@ -302,6 +305,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAprs(false);
   stopDmr(false);
   stopSonde(false);
+  stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
   sky = around ?? DEMO_SKY;
@@ -340,6 +344,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopAprs(false, false);
   stopDmr(false);
   stopSonde(false);
+  stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
   const at = around ?? DEMO_SKY;
@@ -369,6 +374,7 @@ function startDmr(freqHz: number) {
   stopAprs(false);
   stopDmr(false, false);
   stopSonde(false);
+  stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 250e3;
@@ -400,6 +406,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopAprs(false);
   stopDmr(false);
   stopSonde(false, false);
+  stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
   const at = around ?? DEMO_SKY;
@@ -413,6 +420,42 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
     t += 1;
     post({ type: "sondes", sondes: s.sondes() as Sonde[], frames: s.frames(), seconds: s.seconds() });
   }, 1000);
+}
+
+let vdl2Timer: ReturnType<typeof setInterval> | null = null;
+let vdl2Listener: Vdl2Listener | null = null;
+
+/** The demo's VDL2 traffic on 136.975 MHz: 0.7 s of synthetic 250 kS/s every 0.7 s (a burst in each). */
+function startVdl2() {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false, false);
+  if (timer) clearInterval(timer);
+  timer = null;
+  const fs = 250e3;
+  const v = new Vdl2Listener(fs, Float64Array.from([50e3]));
+  vdl2Listener = v;
+  let t = 0.6;
+  post({ type: "vdl2Listening", on: true });
+  vdl2Timer = setInterval(() => {
+    v.push(synth_vdl2(fs, 50e3, t, 0.7, Math.round(t * 10)));
+    t += 0.7;
+    post({ type: "vdl2", summary: v.summary() as Vdl2Summary, seconds: v.seconds() });
+  }, 700);
+}
+
+function stopVdl2(resume = true, announce = true) {
+  if (!vdl2Timer) return;
+  clearInterval(vdl2Timer);
+  vdl2Timer = null;
+  vdl2Listener?.free();
+  vdl2Listener = null;
+  if (announce) post({ type: "vdl2Listening", on: false });
+  if (resume && lastScan) void scan(lastScan, true);
 }
 
 function stopSonde(resume = true, announce = true) {
@@ -499,6 +542,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopDmr") stopDmr();
   else if (m.type === "sonde") startSonde(m.freqHz, m.around);
   else if (m.type === "stopSonde") stopSonde();
+  else if (m.type === "vdl2") startVdl2();
+  else if (m.type === "stopVdl2") stopVdl2();
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);
@@ -506,6 +551,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopAprs(false);
     stopDmr(false);
     stopSonde(false);
+    stopVdl2(false);
     lastScan = null;
     if (timer) clearInterval(timer);
     timer = null;

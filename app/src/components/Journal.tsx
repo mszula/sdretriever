@@ -66,6 +66,7 @@ function text(ev: JournalEvent): string {
     case "station":
       return `Nowa stacja APRS: ${ev.name}${ev.detail ? ` (${ev.detail})` : ""}`;
     case "aircraft":
+      if (ev.detail?.startsWith("VDL2: ")) return `Samolot w VDL2: ${ev.detail.slice(6)}`;
       return `Śledzenie samolotów: ${count(ev.count ?? 0, "samolot", "samoloty", "samolotów")}${ev.detail ? ` (${ev.detail})` : ""}`;
   }
 }

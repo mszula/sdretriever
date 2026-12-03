@@ -12,6 +12,7 @@ import { AircraftMap } from "./AircraftMap.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { sourcesText } from "./Dmr.tsx";
 import { sondeFacts } from "./Sonde.tsx";
+import { Vdl2Section } from "./Vdl2.tsx";
 import { toMorse } from "../morse.ts";
 import { operatorName } from "../plmn.ts";
 import { AircraftTable } from "./SignalDetail.tsx";
@@ -390,6 +391,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
       </p>
       {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
       {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+      <Vdl2Section />
       {(sondes.length > 0 || snap.sonde?.sondes.length) && (
         <ul className="plain">
           {snap.sonde?.sondes.map((s) => (

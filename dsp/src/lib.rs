@@ -26,5 +26,6 @@ pub mod rs41;
 pub mod rtl_sweep;
 pub mod sweep;
 pub mod tetra;
+pub mod vdl2;
 pub mod vor;
 pub mod wasm;
