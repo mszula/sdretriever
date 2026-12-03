@@ -24,7 +24,9 @@ npm run dev          # buduje dsp/ do WASM i startuje Vite na http://localhost:5
 ```
 
 Wymaga rustupa z celem `wasm32-unknown-unknown` i `wasm-bindgen-cli` w wersji z `dsp/Cargo.lock`
-(`cargo install wasm-bindgen-cli --version 0.2.130`). Pod `http://localhost:5180/?demo` działa syntetyczny HackRF:
+(`cargo install wasm-bindgen-cli --version 0.2.130`). Dekodery 433/868 MHz to rtl_433 (GPL-2.0) skompilowany
+Emscriptenem: przy pierwszym `npm run dev` skrypt `scripts/build-rtl433.sh` pobiera wersję 25.12 i buduje ją do
+`src/rtl433/` (poza gitem). Potrzebny `emcc` (`brew install emscripten`) i Python 3.10+, który skrypt sam wskaże. Pod `http://localhost:5180/?demo` działa syntetyczny HackRF:
 cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 
 - `dsp/` - crate Rust: składanie przebiegów sweep (`sweep.rs`), programowy sweep RTL-SDR (`rtl_sweep.rs`),

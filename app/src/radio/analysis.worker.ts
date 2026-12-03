@@ -1,6 +1,7 @@
 // Runs the detector (Rust/WASM) for one radio. Separate from the radio worker so a slow analysis never
 // stalls USB reads.
-import init, { Detector, Identifier } from "../dsp/pkg/eter_dsp.js";
+import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/eter_dsp.js";
+import { decode433 } from "./rtl433.ts";
 import { scope } from "./scope.ts";
 import type { DetectedSignal, FromAnalysis, Identified, ToAnalysis } from "./protocol.ts";
 
@@ -13,6 +14,15 @@ let dirty = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lastRun = 0;
 let minSweeps = 1;
+
+/** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi"]);
+
+/** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
+function ismCandidate(r: Identified): boolean {
+  const f = r.features;
+  return !!f && f.width_hz < 600e3 && f.envelope.duty < 0.9 && !DECODED.has(r.classification.class);
+}
 
 function analyze() {
   timer = null;
@@ -59,14 +69,31 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
     // the recogniser lives as long as the worker, so RDS keeps filling in across captures
     identifier ??= new Identifier();
     const t0 = performance.now();
+    const cs8 = new Uint8Array(m.cs8);
     const results = identifier.identify(
-      new Uint8Array(m.cs8),
+      cs8,
       m.sampleRate,
       m.centerHz,
       Float64Array.from(m.targets, (t) => t.freqHz - m.centerHz),
       Float64Array.from(m.targets, (t) => t.widthHz),
       m.targets.map((t) => t.key),
     ) as Identified[];
+    // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (!ismCandidate(r)) continue;
+      const t = m.targets[i];
+      const events = await decode433(ism_cu8(cs8, m.sampleRate, t.freqHz - m.centerHz), t.freqHz);
+      if (!events.length) continue;
+      r.ism = events;
+      const models = [...new Set(events.map((ev) => ev.model))];
+      r.classification = {
+        class: "ism_device",
+        family: "data",
+        confidence: 0.99,
+        evidence: [...r.classification.evidence, { key: "rtl433", value: events.length, detail: models.join(", ") }],
+      };
+    }
     const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0 };
     scope.postMessage(msg);
   }

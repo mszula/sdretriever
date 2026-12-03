@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { AdsbReport, Aircraft, BleReport, DectReport, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
+import { ismFacts, ismIdentity } from "../ism.ts";
 import { count } from "../words.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
-import { store, useStore, type Tracking } from "../store.ts";
+import { store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
@@ -40,6 +41,12 @@ export function SignalDetail({ entry, onShow }: Props) {
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
   const canTrack = identity?.class === "adsb" && hackrf.status !== "absent" && entry.radio === "hackrf";
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const sensingHere = snap.sensing && Math.abs(snap.sensing.freqHz - shownFreq(entry)) < 150e3 ? snap.sensing : null;
+  // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
+  const canSense =
+    hackrf.status !== "absent" &&
+    entry.radio === "hackrf" &&
+    (identity?.class === "ism_device" || (s.freq_hi - s.freq_lo < 1e6 && s.kind !== "continuous" && !trackingHere && identity?.class !== "adsb"));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
 
   return (
@@ -60,6 +67,9 @@ export function SignalDetail({ entry, onShow }: Props) {
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
+      {(sensingHere || canSense || identity?.ism) && (
+        <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={shownFreq(entry)} />
+      )}
       {(trackingHere || canTrack) && (
         <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
       )}
@@ -258,6 +268,66 @@ function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; sta
         {hidden ? "Ukryty" : "Ukryj z listy"}
       </button>
       {denied && <span className="note small">Powiadomienia są zablokowane w przeglądarce; zostaje dziennik.</span>}
+    </div>
+  );
+}
+
+function IsmBlock({
+  sensing,
+  saved,
+  canSense,
+  emitterId,
+  freq,
+}: {
+  sensing: Sensing | null;
+  saved: { devices: IsmDevice[]; at: number } | null;
+  canSense: boolean;
+  emitterId?: number;
+  freq: number;
+}) {
+  const devices = sensing ? sensing.devices : (saved?.devices ?? []);
+  const clock = (t: number) => new Date(t).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="rds ism" aria-live="off">
+      <div className="ps">{sensing ? "Nasłuch urządzeń" : "Urządzenia"}</div>
+      <div className="meta">
+        {sensing
+          ? sensing.live
+            ? `${count(devices.length, "urządzenie", "urządzenia", "urządzeń")}, ${count(sensing.messages, "wiadomość", "wiadomości", "wiadomości")} w ${Math.round(sensing.seconds)} s. Czujniki nadają co kilkanaście sekund do minuty. Skan jest wstrzymany.`
+            : "Stroję radio…"
+          : devices.length
+            ? "Dekodowane przez rtl_433 (ponad 200 protokołów czujników, pilotów i liczników)."
+            : "Czujniki pogody, piloty i liczniki nadają krótko i rzadko, więc krótkie nagranie z rozpoznawania łatwo je minie. Nasłuch zostaje na tej częstotliwości i przepuszcza wszystko przez rtl_433."}
+      </div>
+      {devices.length > 0 && (
+        <ul className="devices">
+          {devices.map((d) => (
+            <li key={d.key}>
+              <div className="what">
+                {d.model}
+                {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
+              </div>
+              <div className="facts">{ismFacts(d.message).join("; ") || "bez odczytów"}</div>
+              <div className="meta">
+                {count(d.count, "wiadomość", "wiadomości", "wiadomości")}, ostatnia o {clock(d.last)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(sensing || canSense) && (
+        <div className="listen">
+          {sensing ? (
+            <button className="btn primary" onClick={() => store.endSensing()}>
+              Przestań nasłuchiwać
+            </button>
+          ) : (
+            <button className="btn primary" onClick={() => store.sense(freq, emitterId)}>
+              Nasłuchuj urządzeń
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

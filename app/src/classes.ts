@@ -1,7 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, so another language is a second table, not a change in the DSP.
 import { count } from "./words.ts";
-import type { AdsbReport, BleReport, Classification, Evidence, LteCarrier, RdsStation, TetraCell } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell } from "./radio/protocol.ts";
 
 export type Family =
   | "broadcast"
@@ -38,6 +38,7 @@ const CLASS_LABELS: Record<string, string> = {
   adsb: "ADS-B: transpondery samolotów",
   tetra: "TETRA: sieć radiowa służb i firm",
   dect: "DECT: baza telefonu bezprzewodowego",
+  ism_device: "Urządzenie 433/868 MHz",
   ofdm_wifi: "Wi-Fi",
   wifi_beacons: "Wi-Fi: punkt dostępowy (beacony)",
   ofdm_dab: "Radio cyfrowe DAB",
@@ -55,9 +56,13 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell },
+  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] } },
   rds?: RdsStation | null,
 ): string {
+  if (c.class === "ism_device" && c.ism?.devices.length) {
+    const models = [...new Set(c.ism.devices.map((d) => d.model))];
+    return models.length === 1 ? models[0] : `${count(c.ism.devices.length, "urządzenie", "urządzenia", "urządzeń")} 433/868 MHz`;
+  }
   if (c.class === "tetra" && c.tetra) return `TETRA: sieć ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb) return `ADS-B: ${count(c.adsb.aircraft.length, "samolot", "samoloty", "samolotów")}`;
   if (c.evidence.some((e) => e.key === "image_suspect")) {
@@ -116,6 +121,8 @@ export function evidenceText(e: Evidence): string | null {
       return e.value < 0.95 ? `nośna włączana na czas mówienia (${num(e.value * 100)}% nagrania)` : "nośna przez całe nagranie";
     case "am_no_speech":
       return "w tym nagraniu bez mowy (sama nośna albo cisza)";
+    case "rtl433":
+      return `rtl_433 rozpoznał ${count(e.value, "wiadomość", "wiadomości", "wiadomości")}${e.detail ? `: ${e.detail}` : ""} (protokół i suma kontrolna urządzenia)`;
     case "dect_sync":
       return `${count(e.value, "pole", "pola", "pól")} synchronizacji bazy DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} z poprawną sumą kontrolną` : ""}`;
     case "tetra_bsch":

@@ -40,6 +40,8 @@ function text(ev: JournalEvent): string {
       return `Pojawił się obserwowany: ${what}${at}`;
     case "gone":
       return `Ucichł obserwowany: ${what}${at}`;
+    case "device":
+      return `Nowe urządzenie: ${what}${at}`;
     case "aircraft":
       return `Śledzenie samolotów: ${count(ev.count ?? 0, "samolot", "samoloty", "samolotów")}${ev.detail ? ` (${ev.detail})` : ""}`;
   }

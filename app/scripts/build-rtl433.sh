@@ -32,4 +32,20 @@ emcc -O2 src/CMakeFiles/rtl_433.dir/rtl_433.c.o src/libr_433.a \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createRtl433 -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 \
   -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=worker,node -sFORCE_FILESYSTEM=1 \
   -sEXPORTED_RUNTIME_METHODS=callMain,FS
+# types for the generated module
+cat > "$out/rtl_433.d.mts" <<'TS'
+export interface Rtl433Module {
+  FS: { writeFile(path: string, data: Uint8Array): void };
+  callMain(args: string[]): number;
+}
+export interface Rtl433Options {
+  print?: (s: string) => void;
+  printErr?: (s: string) => void;
+  instantiateWasm?: (
+    imports: WebAssembly.Imports,
+    done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+  ) => object;
+}
+export default function createRtl433(options?: Rtl433Options): Promise<Rtl433Module>;
+TS
 echo "rtl_433 $TAG → $out"

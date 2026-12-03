@@ -2,6 +2,7 @@
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
 import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
+import { IsmClient } from "./ism-client.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { findDevice, type Aircraft, type FromRadio, type ScanSettings, type ToRadio } from "./protocol.ts";
@@ -154,7 +155,7 @@ async function autoGain(centerHz: number, fs: number, target = TARGET_RMS): Prom
 
 async function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener || tracker) throw new Error("HackRF is busy listening");
+  if (listener || tracker || senseToken) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
   try {
     const vga = await autoGain(centerHz, fs);
@@ -173,8 +174,9 @@ const LISTEN_OFFSET = 300e3; // keep the station away from HackRF's DC spike
 
 async function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   if (!radio) throw new Error("HackRF is not open");
-  await stopListen(false);
+  await stopListen(false, false);
   await stopTrack(false);
+  await stopSense(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - LISTEN_OFFSET;
@@ -215,14 +217,15 @@ async function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   });
 }
 
-async function stopListen(resume = true) {
+/** `announce`: tell the UI it ended (not when a new session of the same kind replaces it at once). */
+async function stopListen(resume = true, announce = true) {
   if (!listener) return;
   const l = listener;
   listener = null;
   await radio?.stop();
   rdsClient?.stop();
   l.free();
-  post({ type: "listening", freqHz: null });
+  if (announce) post({ type: "listening", freqHz: null });
   if (resume && lastScan) await scan(lastScan, true);
 }
 
@@ -232,7 +235,8 @@ const TRACK_RMS = 6; // mostly noise between frames: leave the pulses 20 dB of h
 async function track(freqHz: number) {
   if (!radio) throw new Error("HackRF is not open");
   await stopListen(false);
-  await stopTrack(false);
+  await stopTrack(false, false);
+  await stopSense(false);
   await pauseSweep();
   const r = radio;
   const vga = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
@@ -251,13 +255,47 @@ async function track(freqHz: number) {
   });
 }
 
-async function stopTrack(resume = true) {
+async function stopTrack(resume = true, announce = true) {
   if (!tracker) return;
   const t = tracker;
   tracker = null;
   await radio?.stop();
   t.free();
-  post({ type: "tracking", freqHz: null });
+  if (announce) post({ type: "tracking", freqHz: null });
+  if (resume && lastScan) await scan(lastScan, true);
+}
+
+const SENSE_FS = 2_000_000;
+const SENSE_OFFSET = 300e3; // keep the devices away from HackRF's DC spike
+let ismClient: IsmClient | null = null;
+let senseToken: object | null = null;
+
+async function sense(freqHz: number) {
+  if (!radio) throw new Error("HackRF is not open");
+  await stopListen(false);
+  await stopTrack(false);
+  await stopSense(false, false);
+  await pauseSweep();
+  const r = radio;
+  const center = freqHz - SENSE_OFFSET;
+  const vga = await autoGain(center, SENSE_FS, TRACK_RMS);
+  ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
+  ismClient.start(SENSE_FS, SENSE_OFFSET, freqHz);
+  const token = {};
+  senseToken = token;
+  post({ type: "sensing", freqHz });
+  await r.startReceive(center, SENSE_FS, { lna: LNA, vga, amp: false }, (d) => {
+    if (senseToken !== token) return;
+    ismClient!.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+  });
+}
+
+async function stopSense(resume = true, announce = true) {
+  if (!senseToken) return;
+  senseToken = null;
+  await radio?.stop();
+  ismClient?.stop();
+  if (announce) post({ type: "sensing", freqHz: null });
   if (resume && lastScan) await scan(lastScan, true);
 }
 
@@ -274,6 +312,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         lastScan = null;
         await stopListen(false);
         await stopTrack(false);
+        await stopSense(false);
         await pauseSweep();
         post({ type: "stopped" });
       } else if (m.type === "close") {
@@ -290,6 +329,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       else if (m.type === "stopListen") await stopListen();
       else if (m.type === "track") await track(m.freqHz);
       else if (m.type === "stopTrack") await stopTrack();
+      else if (m.type === "sense") await sense(m.freqHz);
+      else if (m.type === "stopSense") await stopSense();
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });
     }

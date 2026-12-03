@@ -30,7 +30,10 @@ export type ToRadio =
   | { type: "stopListen" }
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
-  | { type: "stopTrack" };
+  | { type: "stopTrack" }
+  /** Pause the sweep and listen for 433/868 MHz devices (rtl_433) at `freqHz`. */
+  | { type: "sense"; freqHz: number }
+  | { type: "stopSense" };
 
 export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
@@ -47,7 +50,10 @@ export type FromRadio =
   | { type: "listenRds"; station: RdsStation | null; powerDb: number }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
-  | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number };
+  | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }
+  | { type: "sensing"; freqHz: number | null }
+  /** New device messages; `seconds` of stream looked at so far. */
+  | { type: "ismEvents"; events: IsmEvent[]; seconds: number };
 
 export type SignalKind = "continuous" | "intermittent" | "bursts";
 
@@ -181,6 +187,12 @@ export type DectReport = {
   seconds: number;
 };
 
+/** One message from rtl_433: always a model, usually an id; `at_s`: stream seconds when listening. */
+export type IsmEvent = { model: string; time?: string; at_s?: number } & Record<string, string | number | boolean | null>;
+
+/** A device heard over one or more messages. */
+export type IsmDevice = { key: string; model: string; count: number; first: number; last: number; message: IsmEvent };
+
 /** An AM channel looked at for speech (`am::Report`). */
 export type AmReport = {
   carrier_share: number;
@@ -213,6 +225,10 @@ export type Identified = {
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
+  /** What the features said (only the parts the app looks at). */
+  features?: { width_hz: number; envelope: { duty: number } };
+  /** rtl_433's messages, added by the analysis worker. */
+  ism?: IsmEvent[] | null;
 };
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };

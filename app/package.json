@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dsp": "cd ../dsp && cargo build --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ../app/src/dsp/pkg target/wasm32-unknown-unknown/release/eter_dsp.wasm",
-    "dev": "npm run dsp && vite",
-    "build": "npm run dsp && npm run typecheck && vite build",
+    "rtl433": "test -f src/rtl433/rtl_433.mjs || scripts/build-rtl433.sh",
+    "dev": "npm run dsp && npm run rtl433 && vite",
+    "build": "npm run dsp && npm run rtl433 && npm run typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tools",
     "serve": "vite"

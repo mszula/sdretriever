@@ -3,7 +3,7 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, BleReport, Classification, DectReport, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DectReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
@@ -25,6 +25,8 @@ export type Identity = Classification & {
   /** Measured in the capture (the sweep knows only its 100 kHz bin) and, when the service has one, on its raster. */
   freqHz?: number;
   channelHz?: number;
+  /** 433/868 MHz devices rtl_433 heard here, newest message per device. */
+  ism?: { devices: IsmDevice[]; at: number };
 };
 
 export type Emitter = {
@@ -65,7 +67,7 @@ export type Flag = "star" | "watch" | "hide";
 export type JournalEvent = {
   id?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -289,6 +291,7 @@ export class Inventory {
     tetra: TetraCell | null = null,
     dect: DectReport | null = null,
     freq: { measured: number | null; channel: number | null } = { measured: null, channel: null },
+    ism: IsmEvent[] | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -309,12 +312,25 @@ export class Inventory {
     if (dect?.bases.length) e.identity.dect = dect;
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
+    if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
     if (rds) e.rds = rds;
     await this.db.put("emitters", e);
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through
     const cur = e.identity;
     const changed = cur.family !== "unknown" && cur.confidence >= 0.6 && (!old || old.class !== cur.class);
     return changed || (!hadName && !!e.rds?.ps_complete);
+  }
+
+  /** Devices heard while listening, merged into the signal's card. */
+  async setIsm(id: number, devices: IsmDevice[]) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const now = Date.now();
+    const merged = mergeDevices(e.identity?.ism?.devices ?? [], devices.map((d) => d.message), now, devices);
+    e.identity = e.identity
+      ? { ...e.identity, ism: { devices: merged, at: now } }
+      : { class: "ism_device", family: "data", confidence: 0.99, evidence: [], at: now, v: RECOGNITION_VERSION, ism: { devices: merged, at: now } };
+    await this.db.put("emitters", e);
   }
 
   /** The sky at the end of tracking, on the signal it was started from. */
@@ -344,6 +360,25 @@ export class Inventory {
     ]);
     return JSON.stringify({ format: "eter-inventory/2", exported: new Date().toISOString(), emitters, sessions, events });
   }
+}
+
+/** Devices by model, id and channel, keeping the newest message of each. `counted` brings counts and first
+ *  sightings from a listening session; otherwise every message counts once at `now`. */
+export function mergeDevices(old: IsmDevice[], messages: IsmEvent[], now: number, counted?: IsmDevice[]): IsmDevice[] {
+  const by = new Map(old.map((d) => [d.key, { ...d }]));
+  messages.forEach((m, i) => {
+    const key = `${m.model}|${m.id ?? ""}|${m.channel ?? ""}`;
+    const c = counted?.[i];
+    const d = by.get(key);
+    if (d) {
+      d.count += c?.count ?? 1;
+      d.last = c?.last ?? now;
+      d.message = m;
+    } else {
+      by.set(key, { key, model: m.model, count: c?.count ?? 1, first: c?.first ?? now, last: c?.last ?? now, message: m });
+    }
+  });
+  return [...by.values()].sort((a, b) => b.last - a.last);
 }
 
 function addPlace(e: Emitter, p: Position, peakDb: number) {

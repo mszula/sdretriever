@@ -17,6 +17,8 @@ import type {
   FromRadio,
   Grid,
   Identified,
+  IsmDevice,
+  IsmEvent,
   LteCarrier,
   RadioKind,
   RdsStation,
@@ -117,6 +119,15 @@ export type Tracking = {
   live: boolean;
 };
 
+export type Sensing = {
+  freqHz: number;
+  emitterId?: number;
+  devices: IsmDevice[];
+  messages: number;
+  seconds: number;
+  live: boolean;
+};
+
 function emptyRadio(kind: RadioKind): RadioState {
   return {
     kind,
@@ -149,6 +160,7 @@ type Snapshot = {
   recognition: { enabled: boolean; queued: number; busy: boolean; done: number };
   listening: Listening | null;
   tracking: Tracking | null;
+  sensing: Sensing | null;
   /** Bumped when the journal gets a line. */
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
@@ -194,6 +206,7 @@ class Store {
     },
     listening: null,
     tracking: null,
+    sensing: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
   };
@@ -282,6 +295,7 @@ class Store {
       this.dropJobs();
       if (this.snap.listening) void this.endListening();
       if (this.snap.tracking) this.set({ tracking: null });
+      if (this.snap.sensing) this.set({ sensing: null });
     }
     if (!Object.keys(this.workers).length && this.snap.scanning) this.stop();
   }
@@ -379,6 +393,33 @@ class Store {
           this.set({ tracking: { ...this.snap.tracking, live: true } });
         }
         break;
+      case "sensing":
+        if (m.freqHz === null) {
+          if (this.snap.sensing) void this.keepDevices(this.snap.sensing);
+          this.set({ sensing: null });
+        } else if (this.snap.sensing) {
+          this.set({ sensing: { ...this.snap.sensing, live: true } });
+        }
+        break;
+      case "ismEvents": {
+        const sn = this.snap.sensing;
+        if (!sn) break;
+        const devices = [...sn.devices];
+        for (const ev of m.events) {
+          const key = `${ev.model}|${ev.id ?? ""}|${ev.channel ?? ""}`;
+          const at = Date.now();
+          const i = devices.findIndex((d) => d.key === key);
+          if (i >= 0) devices[i] = { ...devices[i], count: devices[i].count + 1, last: at, message: ev };
+          else {
+            devices.push({ key, model: ev.model, count: 1, first: at, last: at, message: ev });
+            const known = sn.emitterId !== undefined && this.inventory.emitters.get(sn.emitterId)?.identity?.ism?.devices.some((d) => d.key === key);
+            if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq: sn.freqHz, name: deviceName(ev), family: "data" });
+          }
+        }
+        devices.sort((a, b) => b.last - a.last);
+        this.set({ sensing: { ...sn, devices, messages: sn.messages + m.events.length, seconds: m.seconds } });
+        break;
+      }
       case "aircraft":
         if (this.snap.tracking) this.set({ tracking: { ...this.snap.tracking, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds } });
         break;
@@ -418,6 +459,7 @@ class Store {
       this.snap.scanning &&
       !this.snap.listening &&
       !this.snap.tracking &&
+      !this.snap.sensing &&
       h.status === "scanning" &&
       !h.recording &&
       !!this.workers.hackrf
@@ -509,7 +551,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz });
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -571,6 +613,8 @@ class Store {
     if (!this.workers.hackrf) return;
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
+    if (this.snap.sensing) this.endSensing();
+    if (this.snap.tracking) void this.keepSky(this.snap.tracking);
     this.set({ tracking: { freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
     const p = this.geo.position;
     this.toRadio("hackrf", { type: "track", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
@@ -596,6 +640,32 @@ class Store {
       detail: t.aircraft.map((a) => a.callsign || a.icao).join(", "),
       family: "aviation",
     });
+  }
+
+  // ---------- 433/868 MHz devices ----------
+
+  /** Listens for devices (rtl_433) at `freqHz`; the sweep pauses meanwhile. */
+  sense(freqHz: number, emitterId?: number) {
+    if (!this.workers.hackrf) return;
+    this.dropJobs();
+    if (this.snap.listening) void this.endListening();
+    if (this.snap.tracking) this.endTracking();
+    // switching to another frequency: what was heard so far stays on its card
+    if (this.snap.sensing) void this.keepDevices(this.snap.sensing);
+    this.set({ sensing: { freqHz, emitterId, devices: [], messages: 0, seconds: 0, live: false } });
+    this.toRadio("hackrf", { type: "sense", freqHz });
+  }
+
+  endSensing() {
+    this.toRadio("hackrf", { type: "stopSense" });
+    if (this.snap.sensing) void this.keepDevices(this.snap.sensing);
+    this.set({ sensing: null });
+  }
+
+  private async keepDevices(sn: Sensing) {
+    if (sn.emitterId === undefined || !sn.devices.length) return;
+    await this.inventory.setIsm(sn.emitterId, sn.devices);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
   // ---------- journal and flags ----------
@@ -797,6 +867,7 @@ class Store {
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
     if (this.snap.tracking) this.endTracking();
+    if (this.snap.sensing) this.endSensing();
     for (const k of Object.keys(this.workers) as RadioKind[]) this.toRadio(k, { type: "stop" });
     if (this.sessionId !== null) void this.inventory.endSession(this.sessionId);
     this.sessionId = null;
@@ -878,6 +949,11 @@ export function nameOf(e: Emitter): string {
   if (e.label) return e.label;
   if (e.identity && e.identity.family !== "unknown" && e.identity.confidence >= 0.6) return classLabel(e.identity, e.rds);
   return e.band || "sygnał";
+}
+
+/** "Fineoffset-WH65B 191" for the journal. */
+export function deviceName(ev: IsmEvent): string {
+  return [ev.model, ev.id, ev.channel !== undefined ? `kanał ${ev.channel}` : null].filter((v) => v !== undefined && v !== null).join(" ");
 }
 
 function freqText(hz: number): string {

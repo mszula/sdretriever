@@ -133,7 +133,9 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
         <div className="sub">
           {e.rds?.rt
             ? e.rds.rt
-            : e.identity?.dect
+            : e.identity?.ism?.devices.length
+              ? e.identity.ism.devices.map((d) => `${d.model}${d.message.id !== undefined ? ` ${d.message.id}` : ""}`).join(", ")
+              : e.identity?.dect
               ? e.identity.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ")
               : e.identity?.tetra
               ? `MCC ${e.identity.tetra.mcc}, MNC ${e.identity.tetra.mnc}, kolor ${e.identity.tetra.colour}${e.identity.tetra.sysinfo ? `, obszar ${e.identity.tetra.sysinfo.location_area}` : ""}`

@@ -1,7 +1,8 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_tetra } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
+import { IsmClient } from "./ism-client.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import type { Aircraft, FromRadio, ScanSettings, ToRadio } from "./protocol.ts";
@@ -116,6 +117,13 @@ const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
 
 /** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
 function capture(id: number, centerHz: number, fs: number, seconds: number) {
+  const station = 868.3e6;
+  if (Math.abs(station - centerHz) < fs / 2 - 200e3) {
+    // half a second before the station's next packet, so the capture catches one
+    const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   const am = SCENE.filter((e) => e.widthKhz === 10).find((e) => Math.abs(e.mhz * 1e6 - centerHz) < fs / 2 - 20e3);
   if (am) {
     const cs8 = synth_am(fs, am.mhz * 1e6 - centerHz, seconds, id);
@@ -151,8 +159,9 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
 }
 
 function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
-  stopListen(false);
+  stopListen(false, false);
   stopTrack(false);
+  stopSense(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 2_280_000;
@@ -194,13 +203,45 @@ function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   }, (chunk / 2 / fs) * 1000);
 }
 
+let senseTimer: ReturnType<typeof setInterval> | null = null;
+let ismClient: IsmClient | null = null;
+
+/** Listens for devices: the demo's weather station (every 16 s) in 0.25 s pieces at real-time pace. */
+function sense(freqHz: number) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false, false);
+  if (timer) clearInterval(timer);
+  timer = null;
+  ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
+  ismClient.start(2e6, 300e3, freqHz);
+  let t = 10; // a packet comes 6 s in
+  let seed = 1;
+  post({ type: "sensing", freqHz });
+  senseTimer = setInterval(() => {
+    const chunk = synth_ism(2e6, freqHz === 868.3e6 || Math.abs(freqHz - 868.3e6) < 200e3 ? 300e3 + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
+    ismClient!.push(chunk);
+    t += 0.25;
+  }, 250);
+}
+
+function stopSense(resume = true, announce = true) {
+  if (!senseTimer) return;
+  clearInterval(senseTimer);
+  senseTimer = null;
+  ismClient?.stop();
+  if (announce) post({ type: "sensing", freqHz: null });
+  if (resume && lastScan) void scan(lastScan, true);
+}
+
 let trackTimer: ReturnType<typeof setInterval> | null = null;
 let tracker: AdsbTracker | null = null;
 
 /** Follows the demo's aircraft: 0.25 s of synthetic 2 MS/s Mode S at a time, at real-time pace. */
 function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopListen(false);
-  stopTrack(false);
+  stopTrack(false, false);
+  stopSense(false);
   if (timer) clearInterval(timer);
   timer = null;
   sky = around ?? DEMO_SKY;
@@ -218,22 +259,22 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   }, 250);
 }
 
-function stopTrack(resume = true) {
+function stopTrack(resume = true, announce = true) {
   if (!trackTimer) return;
   clearInterval(trackTimer);
   trackTimer = null;
   tracker?.free();
   tracker = null;
-  post({ type: "tracking", freqHz: null });
+  if (announce) post({ type: "tracking", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
 }
 
-function stopListen(resume = true) {
+function stopListen(resume = true, announce = true) {
   if (!listenTimer) return;
   rdsClient?.stop();
   clearInterval(listenTimer);
   listenTimer = null;
-  post({ type: "listening", freqHz: null });
+  if (announce) post({ type: "listening", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
 }
 
@@ -273,9 +314,12 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopListen") stopListen();
   else if (m.type === "track") track(m.freqHz, m.around);
   else if (m.type === "stopTrack") stopTrack();
+  else if (m.type === "sense") sense(m.freqHz);
+  else if (m.type === "stopSense") stopSense();
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);
+    stopSense(false);
     lastScan = null;
     if (timer) clearInterval(timer);
     timer = null;
