@@ -953,3 +953,13 @@ select.btn {
 .journal .appeared .what {
   font-weight: 600;
 }
+
+.map .reset-view {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+  box-shadow: 0 1px 3px rgb(24 34 47 / 0.15);
+}

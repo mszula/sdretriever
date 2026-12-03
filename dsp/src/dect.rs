@@ -155,6 +155,8 @@ pub struct Base {
 /// What one capture showed on a DECT carrier.
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
+    /// Where the bursts were found, relative to the capture centre, Hz.
+    pub offset_hz: f64,
     /// Synchronisation fields of a base (RFP) found.
     pub syncs: u32,
     /// A-fields with a good R-CRC.
@@ -199,18 +201,18 @@ pub fn a_fields(x: &[Complex32]) -> Vec<Vec<u8>> {
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     // the bursts' own centre first (the sweep places a carrier only to its bin), then a little either side
     let centre = crate::ble::burst_centre(iq, fs, offset_hz);
-    let mut best: Option<Vec<Vec<u8>>> = None;
+    let mut best: Option<(Vec<Vec<u8>>, f64)> = None;
     for at in [centre, centre - 100e3, centre + 100e3, offset_hz] {
         let afs = a_fields(&to_dect_rate(iq, fs, at));
         let good = afs.iter().filter(|a| rcrc(a) as u64 == value(&a[48..64])).count();
-        if best.as_ref().is_none_or(|b| afs.len() > b.len()) {
-            best = Some(afs);
+        if best.as_ref().is_none_or(|b| afs.len() > b.0.len()) {
+            best = Some((afs, at));
         }
         if good >= 2 {
             break;
         }
     }
-    let afs = best?;
+    let (afs, found_at) = best?;
     if afs.is_empty() {
         return None;
     }
@@ -246,7 +248,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         })
         .collect();
     bases.sort_by(|a, b| b.count.cmp(&a.count));
-    Some(Report { syncs: afs.len() as u32, crc_ok, tails, bases, seconds: (iq.len() as f64 / fs) as f32 })
+    Some(Report { offset_hz: found_at, syncs: afs.len() as u32, crc_ok, tails, bases, seconds: (iq.len() as f64 / fs) as f32 })
 }
 
 // ---------------------------------------------------------------- synthesis (tests and the demo)

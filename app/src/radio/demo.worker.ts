@@ -2,8 +2,9 @@
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
 import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_tetra } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
+import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import type { Aircraft, FromRadio, RdsStation, ScanSettings, ToRadio } from "./protocol.ts";
+import type { Aircraft, FromRadio, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -51,6 +52,8 @@ const ready = init();
 let timer: ReturnType<typeof setInterval> | null = null;
 const rand = Math.random;
 const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
+
+let rdsClient: RdsClient | null = null;
 
 function post(msg: FromRadio, transfer: Transferable[] = []) {
   scope.postMessage(msg, transfer);
@@ -158,6 +161,10 @@ function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   const buf =
     mode === "am" ? synth_am(fs, 300e3, 9, 7) : synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7);
   const l = mode === "am" ? new AmListener(fs, 300e3) : new FmListener(fs, 300e3, deemphasisUs);
+  if (l instanceof FmListener) {
+    rdsClient ??= new RdsClient();
+    rdsClient.start(l.mpx_rate());
+  }
   const chunk = 262_144;
   let pos = 0;
   let pending: Float32Array[] = [];
@@ -166,6 +173,7 @@ function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   listenTimer = setInterval(() => {
     const end = Math.min(pos + chunk, buf.length);
     const a = l.push(buf.subarray(pos, end));
+    if (l instanceof FmListener) rdsClient?.push(l.take_mpx());
     pos = end >= buf.length ? 0 : end;
     pending.push(a);
     const total = pending.reduce((n, p) => n + p.length, 0);
@@ -181,7 +189,7 @@ function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
     }
     if (performance.now() - lastRds > 2000) {
       lastRds = performance.now();
-      post({ type: "listenRds", station: l instanceof FmListener ? (l.rds() as RdsStation | null) : null, powerDb: l.power_db() });
+      post({ type: "listenRds", station: l instanceof FmListener ? (rdsClient?.station ?? null) : null, powerDb: l.power_db() });
     }
   }, (chunk / 2 / fs) * 1000);
 }
@@ -222,6 +230,7 @@ function stopTrack(resume = true) {
 
 function stopListen(resume = true) {
   if (!listenTimer) return;
+  rdsClient?.stop();
   clearInterval(listenTimer);
   listenTimer = null;
   post({ type: "listening", freqHz: null });

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { categoryLabel } from "../ble.ts";
 import { FAMILIES, classLabel, type Family } from "../classes.ts";
-import { ago, findEntry, kindShort, plural, type Entry, type Selection } from "../signals.ts";
+import { ago, findEntry, kindShort, plural, shownFreq, type Entry, type Selection } from "../signals.ts";
 import type { BleReport } from "../radio/protocol.ts";
 import type { RadioState } from "../store.ts";
 
@@ -122,7 +122,7 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
       onClick={() => onSelect({ radio: e.radio, freq: s.freq })}
     >
       <span className="bar" style={{ background: e.color }} />
-      <span className="freq">{formatFreq(s.freq, s.freq >= 1e9 ? 4 : 3)}</span>
+      <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>
       <span className="what">
         <div className="name">
           {e.emitter?.starred && <span className="mark" title="Oznaczony jako ciekawy">★ </span>}

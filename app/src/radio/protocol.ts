@@ -11,6 +11,8 @@ export type ScanSettings = {
   hackrf: HackrfGains;
   /** Tuner gain in dB, null = AGC. */
   rtlGain: number | null;
+  /** Bands (MHz) the sweep may leave out: the known steady transmitters' (HackRF; whole 20 MHz steps only). */
+  skipMhz?: [number, number][];
 };
 
 /** Bin grid of one radio's sweep rows. */
@@ -207,6 +209,10 @@ export type Identified = {
   tetra: TetraCell | null;
   dect: DectReport | null;
   am: AmReport | null;
+  /** Carrier or channel centre measured in the capture, Hz. */
+  freq_hz: number | null;
+  /** That frequency on the service's channel raster, when it has one. */
+  channel_hz: number | null;
 };
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };

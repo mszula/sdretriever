@@ -10,7 +10,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 9;
+export const RECOGNITION_VERSION = 11;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -22,6 +22,9 @@ export type Identity = Classification & {
   adsb?: AdsbReport & { at: number };
   tetra?: TetraCell;
   dect?: DectReport;
+  /** Measured in the capture (the sweep knows only its 100 kHz bin) and, when the service has one, on its raster. */
+  freqHz?: number;
+  channelHz?: number;
 };
 
 export type Emitter = {
@@ -51,6 +54,9 @@ export type Emitter = {
   hidden?: boolean;
   /** A watched emitter's absence was reported at this time (cleared when it is heard again). */
   absentSince?: number;
+  /** Something changed since it was recognised (it came back after a long silence, or changed character):
+   *  worth a fresh capture even though it is known. */
+  recheck?: boolean;
 };
 
 export type Flag = "star" | "watch" | "hide";
@@ -81,6 +87,7 @@ export type Recorded = {
 
 /** Analyses a new detection has to survive before the journal calls it a new signal. */
 const CONFIRM_SEEN = 3;
+const RECHECK_AFTER_SILENCE_MS = 10 * 60_000;
 /** A watched emitter not heard for this long counts as gone. */
 export const ABSENT_MS = 5 * 60_000;
 const MAX_EVENTS = 5000;
@@ -233,6 +240,10 @@ export class Inventory {
         radios: [],
         places: [],
       };
+      // a known transmitter that went silent for a while or changed character gets looked at again
+      if (e.identity && (now - e.lastSeen > RECHECK_AFTER_SILENCE_MS || (e.kind === "continuous") !== (s.kind === "continuous"))) {
+        e.recheck = true;
+      }
       e.freq = s.freq;
       e.freqLo = s.freq_lo;
       e.freqHi = s.freq_hi;
@@ -277,11 +288,13 @@ export class Inventory {
     adsb: AdsbReport | null = null,
     tetra: TetraCell | null = null,
     dect: DectReport | null = null,
+    freq: { measured: number | null; channel: number | null } = { measured: null, channel: null },
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
     const old = e.identity;
     const hadName = !!e.rds?.ps_complete;
+    e.recheck = false;
     const now = Date.now();
     const fresh =
       !old || old.v !== RECOGNITION_VERSION || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
@@ -294,6 +307,8 @@ export class Inventory {
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
+    if (freq.measured !== null) e.identity.freqHz = freq.measured;
+    if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (rds) e.rds = rds;
     await this.db.put("emitters", e);
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through

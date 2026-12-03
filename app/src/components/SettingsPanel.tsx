@@ -81,8 +81,14 @@ export function SettingsPanel() {
             onChange={(e) => store.setRecognitionEnabled(e.target.checked)}
           />
           Rozpoznawaj sygnały automatycznie: w przerwach skanu HackRF nagrywa krótkie wycinki IQ i sprawdza, jak
-          sygnał wygląda
+          sygnał wygląda. Pewnie rozpoznane wraca do sprawdzenia tylko, gdy się zmieni.
         </label>
+        <label className="check">
+          <input type="checkbox" checked={snap.skipKnown} onChange={(e) => store.setSkipKnown(e.target.checked)} />
+          Pomijaj w przemiatanu pasma znanych stałych nadajników (komórki, Wi-Fi, telewizja). Przebieg jest
+          szybszy, ale zmian w tych pasmach eter nie zauważy.
+        </label>
+        {snap.skipKnown && <SkippedBands />}
         <label>
           Podpowiedzi z planu pasm
           <select value={snap.bandPlan} onChange={(e) => store.setBandPlan(e.target.value as "pl" | "off")}>
@@ -202,5 +208,16 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
         </div>
       ))}
     </fieldset>
+  );
+}
+
+function SkippedBands() {
+  const bands = store.knownSteadyBands().filter(([a, b]) => b - a >= 20);
+  return (
+    <p className="note">
+      {bands.length
+        ? `Pomijane: ${bands.map(([a, b]) => `${Math.round(a)}–${Math.round(b)} MHz`).join(", ")} (tylko całe kroki po 20 MHz).`
+        : "Nie ma jeszcze pewnie rozpoznanych szerokich pasm do pominięcia."}
+    </p>
   );
 }

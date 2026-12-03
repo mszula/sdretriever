@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 
 import { BANDS, CATEGORIES, bandAt, formatFreq } from "../bands.ts";
 import type { Grid } from "../radio/protocol.ts";
-import { findEntry, kindShort, type Entry, type Selection } from "../signals.ts";
+import { findEntry, kindShort, shownFreq, type Entry, type Selection } from "../signals.ts";
 import { store, type RadioState } from "../store.ts";
 
 /** Zoom-out limit. */
@@ -121,7 +121,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
     else if (e.key === "ArrowRight") pan(1);
     else if (e.key === "+" || e.key === "=") zoom(0.7);
     else if (e.key === "-") zoom(1 / 0.7);
-    else if (e.key === "0") onView(DEFAULT_VIEW);
+    else if (e.key === "0" || e.key === "Escape") onView(DEFAULT_VIEW);
     else return;
     e.preventDefault();
   }
@@ -137,7 +137,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
         style={{ height: HEIGHT }}
         tabIndex={0}
         role="img"
-        aria-label={`Mapa eteru od ${formatFreq(view.lo)} do ${formatFreq(view.hi)}. Strzałki przesuwają, plus i minus przybliżają, zero wraca do widoku startowego.`}
+        aria-label={`Mapa eteru od ${formatFreq(view.lo)} do ${formatFreq(view.hi)}. Strzałki przesuwają, plus i minus przybliżają, zero albo Esc wraca do całego zakresu.`}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -147,6 +147,11 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
         onKeyDown={onKey}
       />
       {empty && <MapEmpty />}
+      {(view.lo !== DEFAULT_VIEW.lo || view.hi !== DEFAULT_VIEW.hi) && (
+        <button className="btn reset-view" onClick={() => onView(DEFAULT_VIEW)} title="Też: podwójne kliknięcie albo Esc">
+          Cały zakres
+        </button>
+      )}
       {hover && (
         <>
           <div className="hairline" style={{ left: hover.x }} />
@@ -388,7 +393,7 @@ function draw(
     .filter((e) => !e.spur && X(e.s.freq) >= 0 && X(e.s.freq) <= width)
     .sort((a, b) => (a === selected ? -1 : b === selected ? 1 : b.s.peak_db - a.s.peak_db));
   for (const e of ordered.slice(0, 40)) {
-    const text = e.emitter?.label || e.rds?.ps.trim() || formatFreq(e.s.freq, zoomedIn ? 3 : 1);
+    const text = e.emitter?.label || e.rds?.ps.trim() || formatFreq(shownFreq(e), zoomedIn ? 3 : 1);
     const w = ctx.measureText(text).width + 8;
     const x = Math.min(Math.max(X(e.s.freq) - w / 2, 2), width - w - 2);
     if (taken.some(([a, b]) => x < b + 4 && x + w > a - 4)) continue;

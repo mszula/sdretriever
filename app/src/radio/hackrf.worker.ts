@@ -2,8 +2,9 @@
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
 import init, { AdsbTracker, AmListener, FmListener, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
+import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type Aircraft, type FromRadio, type RdsStation, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, type Aircraft, type FromRadio, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -18,6 +19,8 @@ const vgaMemory = new Map<number, number>();
 
 const LNA = 40;
 const TARGET_RMS = 20; // int8 levels: enough above quantisation, far from clipping (see skany/korpus)
+
+let rdsClient: RdsClient | null = null;
 
 function post(msg: FromRadio, transfer: Transferable[] = []) {
   scope.postMessage(msg, transfer);
@@ -36,17 +39,20 @@ async function scan(s: ScanSettings, resume = false) {
   const r = radio;
   lastScan = s;
   const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), 20);
+  const ranges = sweepRanges(lo, hi, s.skipMhz ?? []);
   assembler?.free();
   const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, s.binHz), SWEEP.sampleRate);
   assembler = asm;
   if (!resume) post({ type: "grid", grid: { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() } });
   let lastT = performance.now();
   let lastBytes = 0;
-  await r.startSweep([[lo, hi]], s.hackrf, (d) => {
+  let lastRow: Float32Array | null = null;
+  await r.startSweep(ranges, s.hackrf, (d) => {
     if (assembler !== asm) return;
     if (asm.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)) === 0) return;
     const row = asm.take_row();
     if (!row) return;
+    if (ranges.length > 1) lastRow = fillGaps(row, lastRow);
     const now = performance.now();
     const mbps = (r.bytes - lastBytes) / (now - lastT) / 1000;
     post({ type: "row", row, partial: false, sweep: ++sweep, sweepMs: now - lastT, mbps }, [row.buffer]);
@@ -54,6 +60,40 @@ async function scan(s: ScanSettings, resume = false) {
     lastBytes = r.bytes;
   });
   r.done().catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+}
+
+const STEP_MHZ = 20;
+const MAX_RANGES = 10; // what HackRF's sweep mode takes
+
+/** lo..hi in 20 MHz steps, leaving out steps that lie wholly in a skipped band. The first step always stays: the
+ *  assembler starts a new row when the sweep comes back to it. */
+function sweepRanges(lo: number, hi: number, skip: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (let f = lo; f < hi; f += STEP_MHZ) {
+    const skipped = f > lo && skip.some(([a, b]) => f >= a && f + STEP_MHZ <= b);
+    if (skipped) continue;
+    const last = out.at(-1);
+    if (last && last[1] === f) last[1] = f + STEP_MHZ;
+    else out.push([f, f + STEP_MHZ]);
+  }
+  // too many pieces: close the narrowest gaps
+  while (out.length > MAX_RANGES) {
+    let k = 0;
+    for (let i = 1; i < out.length - 1; i++) if (out[i + 1][0] - out[i][1] < out[k + 1][0] - out[k][1]) k = i;
+    out.splice(k, 2, [out[k][0], out[k + 1][1]]);
+  }
+  return out.length ? out : [[lo, hi]];
+}
+
+/** Bins of skipped bands keep the last spectrum seen there (or the row's median before any): the detector needs
+ *  whole rows. Returns a copy for next time. */
+function fillGaps(row: Float32Array, last: Float32Array | null): Float32Array {
+  const finite = row.filter((v) => !Number.isNaN(v)).sort();
+  const median = finite.length ? finite[finite.length >> 1] : 0;
+  for (let i = 0; i < row.length; i++) {
+    if (Number.isNaN(row[i])) row[i] = last && last.length === row.length && !Number.isNaN(last[i]) ? last[i] : median;
+  }
+  return row.slice();
 }
 
 async function pauseSweep(): Promise<boolean> {
@@ -142,6 +182,10 @@ async function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   const l = mode === "am" ? new AmListener(LISTEN_FS, LISTEN_OFFSET) : new FmListener(LISTEN_FS, LISTEN_OFFSET, deemphasisUs);
   listener = l;
   const rate = l.audio_rate();
+  if (l instanceof FmListener) {
+    rdsClient ??= new RdsClient();
+    rdsClient.start(l.mpx_rate());
+  }
   let pending: Float32Array[] = [];
   let pendingLen = 0;
   let lastRds = performance.now();
@@ -149,6 +193,7 @@ async function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
   await r.startReceive(center, LISTEN_FS, { lna: LNA, vga, amp: false }, (d) => {
     if (listener !== l) return;
     const a = l.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+    if (l instanceof FmListener) rdsClient?.push(l.take_mpx());
     pending.push(a);
     pendingLen += a.length;
     if (pendingLen >= rate * 0.1) {
@@ -165,7 +210,7 @@ async function listen(freqHz: number, mode: "fm" | "am", deemphasisUs: number) {
     const now = performance.now();
     if (now - lastRds > 2000) {
       lastRds = now;
-      post({ type: "listenRds", station: l instanceof FmListener ? (l.rds() as RdsStation | null) : null, powerDb: l.power_db() });
+      post({ type: "listenRds", station: l instanceof FmListener ? (rdsClient?.station ?? null) : null, powerDb: l.power_db() });
     }
   });
 }
@@ -175,6 +220,7 @@ async function stopListen(resume = true) {
   const l = listener;
   listener = null;
   await radio?.stop();
+  rdsClient?.stop();
   l.free();
   post({ type: "listening", freqHz: null });
   if (resume && lastScan) await scan(lastScan, true);

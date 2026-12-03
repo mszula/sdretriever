@@ -10,6 +10,7 @@ pub mod detector;
 pub mod features;
 pub mod filter;
 pub mod fm;
+pub mod ism;
 pub mod lte;
 pub mod rds;
 pub mod rds_synth;

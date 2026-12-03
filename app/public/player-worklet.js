@@ -21,8 +21,8 @@ class Player extends AudioWorkletProcessor {
 
   process(_inputs, outputs) {
     const out = outputs[0][0];
-    // wait for ~200 ms of audio before starting, so short gaps do not stutter
-    if (!this.started && this.filled < sampleRate * 0.2) return true;
+    // wait for ~400 ms of audio before starting, so the jitter of USB transfers does not stutter
+    if (!this.started && this.filled < sampleRate * 0.4) return true;
     this.started = true;
     for (let i = 0; i < out.length; i++) {
       if (this.filled > 0) {

@@ -1,5 +1,6 @@
-//! From features to "what is this", with the evidence behind it. Nothing here looks at the carrier frequency:
-//! band plans differ between countries, so the frequency only enters later, in the UI, as a regional hint.
+//! From features to "what is this", with the evidence behind it. The class comes from what the signal looks like
+//! and what decodes, never from a country's band plan (those differ, and enter only in the UI as a regional hint).
+//! The frequency enters once, in `realistic`: a service is only named where it exists somewhere in the world.
 //!
 //! Classes and evidence are stable keys with numbers; turning them into sentences (and languages) is the UI's job.
 
@@ -135,6 +136,54 @@ pub fn confirm_lte(c: &mut Classification, carriers: &[crate::lte::Carrier]) {
     c.evidence.push(ev_d("lte_cells", pcis.len() as f32, pcis.join(", ")));
 }
 
+/// Where each service exists anywhere in the world, MHz (ITU allocations across all regions; generous).
+fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
+    Some(match class {
+        // OIRT 65.8–74, Japan 76–95, the rest 87.5–108
+        "fm_broadcast" | "fm_broadcast_mono" => &[(64.0, 110.0)],
+        // Band III and L-band
+        "ofdm_dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
+        // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
+        "ofdm_dvbt" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
+        "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
+        "ofdm_lte_nr" | "lte" => &[(410.0, 7125.0)],
+        "adsb" => &[(1085.0, 1095.0)],
+        "ble" => &[(2398.0, 2485.0)],
+        "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
+        "dect" => &[(1875.0, 1935.0)],
+        _ => return None,
+    })
+}
+
+/// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
+/// mirror image of a strong signal elsewhere.
+const DECODED: [&str; 7] = ["lte", "adsb", "ble", "tetra", "dect", "wifi_beacons", "fm_broadcast"];
+
+/// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
+/// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
+pub fn realistic(c: &mut Classification, freq_hz: f64) {
+    let Some(ranges) = service_ranges(c.class) else { return };
+    let mhz = freq_hz / 1e6;
+    if ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&mhz)) {
+        return;
+    }
+    let decoded = DECODED.contains(&c.class) && (c.class != "fm_broadcast" || c.evidence.iter().any(|e| e.key == "rds_groups"));
+    if decoded {
+        // the content is real but the place is not: not a member of its service's group here
+        c.confidence = c.confidence.min(0.6);
+        c.family = "unknown";
+        c.evidence.push(ev("image_suspect", mhz as f32));
+        return;
+    }
+    c.evidence.push(ev_d("out_of_service_range", mhz as f32, c.class.to_string()));
+    (c.class, c.family) = match c.class {
+        "fm_broadcast" | "fm_broadcast_mono" => ("fm_wide", "unknown"),
+        "wifi_beacons" => ("tdma_bursts", "unknown"),
+        _ => ("ofdm", "unknown"),
+    };
+    c.confidence = c.confidence.min(0.5);
+}
+
 /// Mode S frames with a good CRC from an aircraft (an extended squitter, or the same address in two all-call
 /// replies).
 pub fn confirm_adsb(c: &mut Classification, r: &crate::adsb::Report) {
@@ -191,6 +240,24 @@ mod tests {
     use crate::filter::cs8_to_complex;
     use crate::rds_synth::{SynthStation, synth_cs8};
     use rustfft::num_complex::Complex32;
+
+    #[test]
+    fn services_stay_where_they_exist() {
+        let fm = |class: &'static str, evidence: Vec<Evidence>| Classification { class, family: "broadcast", confidence: 0.5, evidence };
+        // a constant-envelope wide FM-looking signal at 1.88 GHz is not broadcast radio
+        let mut c = fm("fm_broadcast_mono", vec![]);
+        realistic(&mut c, 1880e6);
+        assert_eq!(c.class, "fm_wide");
+        // at 90 MHz it is
+        let mut c = fm("fm_broadcast_mono", vec![]);
+        realistic(&mut c, 90e6);
+        assert_eq!(c.class, "fm_broadcast_mono");
+        // decoded RDS far from the band: real content, probably a mirror image
+        let mut c = fm("fm_broadcast", vec![ev("rds_groups", 12.0)]);
+        realistic(&mut c, 3088e6);
+        assert_eq!(c.class, "fm_broadcast");
+        assert!(c.evidence.iter().any(|e| e.key == "image_suspect"));
+    }
 
     #[test]
     fn synthetic_fm_station_is_broadcast_fm_with_rds() {

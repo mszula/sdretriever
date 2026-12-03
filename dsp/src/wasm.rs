@@ -177,6 +177,16 @@ struct Identified {
     tetra: Option<crate::tetra::Cell>,
     dect: Option<crate::dect::Report>,
     am: Option<crate::am::Report>,
+    /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
+    freq_hz: Option<f64>,
+    /// That frequency on the service's channel raster, when the class has one and it is close.
+    channel_hz: Option<f64>,
+}
+
+/// The nearest point of `origin + k·step` within `tol`.
+fn snap(f: f64, origin: f64, step: f64, tol: f64) -> Option<f64> {
+    let c = origin + ((f - origin) / step).round() * step;
+    ((f - c).abs() <= tol).then_some(c)
 }
 
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
@@ -248,15 +258,44 @@ impl Identifier {
             if let Some(r) = &dect {
                 classify::confirm_dect(&mut classification, r);
             }
-            let am = if tetra.is_none() && am_candidate(&classification, &f) {
-                crate::am::analyse(&iq, fs, crate::am::carrier_offset(&iq, fs, *off))
-            } else {
-                None
-            };
+            let am_at = (tetra.is_none() && am_candidate(&classification, &f)).then(|| crate::am::carrier_offset(&iq, fs, *off));
+            let am = am_at.and_then(|at| crate::am::analyse(&iq, fs, at));
             if let Some(r) = &am {
                 classify::confirm_am(&mut classification, r);
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am });
+            classify::realistic(&mut classification, center_hz + off);
+            // the frequency, measured in the capture and put on the service's raster
+            let (freq_hz, channel_hz) = match classification.class {
+                "fm_broadcast" | "fm_broadcast_mono" => {
+                    let f0 = center_hz + off + f.fm.as_ref().map_or(0.0, |m| m.carrier_offset_hz as f64);
+                    (Some(f0), snap(f0, 0.0, 50e3, 12e3))
+                }
+                "lte" => (lte.first().map(|c| c.freq_hz), lte.first().map(|c| c.freq_hz)),
+                "ble" => {
+                    let ch = ble.as_ref().and_then(|r| r.channels.first().copied());
+                    let f0 = ch.map(|c| match c {
+                        37 => 2402e6,
+                        38 => 2426e6,
+                        _ => 2480e6,
+                    });
+                    (f0, f0)
+                }
+                "adsb" => (Some(1090e6), Some(1090e6)),
+                "tetra" => {
+                    let f0 = tetra.as_ref().map(|t| center_hz + t.offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 2500.0)))
+                }
+                "dect" => {
+                    let f0 = dect.as_ref().map(|d| center_hz + d.offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 1897.344e6, 1.728e6, 150e3)))
+                }
+                "am_voice" => {
+                    let f0 = am_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
+                }
+                _ => (None, None),
+            };
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -280,7 +319,6 @@ pub struct FmListener {
     audio: fm::MonoAudio,
     mpx: Vec<f32>,
     keep: usize,
-    rds: rds::Accumulator,
     disc: Vec<f32>,
 }
 
@@ -292,19 +330,20 @@ impl FmListener {
         let demod = fm::FmDemod::new(fs, offset_hz);
         let audio = fm::MonoAudio::new(demod.fs1, deemphasis_us);
         let keep = (demod.fs_mpx * 4.0) as usize;
-        Self { demod, audio, mpx: Vec::new(), keep, rds: rds::Accumulator::new(), disc: Vec::new() }
+        Self { demod, audio, mpx: Vec::new(), keep, disc: Vec::new() }
     }
 
     pub fn audio_rate(&self) -> f64 {
         self.audio.fs
     }
 
-    /// Raw HackRF bytes in, audio samples out.
+    /// Raw HackRF bytes in, audio samples out. The MPX for RDS piles up until `take_mpx`.
     pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
         let iq = cs8_to_complex(cs8);
         self.disc.clear();
         self.demod.process(&iq, &mut self.disc, &mut self.mpx);
-        if self.mpx.len() > self.keep * 2 {
+        if self.mpx.len() > self.keep {
+            // nobody is taking it: keep only the newest seconds
             self.mpx.drain(..self.mpx.len() - self.keep);
         }
         let mut out = Vec::with_capacity(self.disc.len() / 8);
@@ -312,12 +351,14 @@ impl FmListener {
         out
     }
 
-    /// Decodes RDS from the last ~4 s and merges it into the station; call every couple of seconds.
-    pub fn rds(&mut self) -> Result<JsValue, JsValue> {
-        let start = self.mpx.len().saturating_sub(self.keep);
-        let d = rds::decode_mpx(&self.mpx[start..], self.demod.fs_mpx);
-        self.rds.add(&d.groups);
-        serde_wasm_bindgen::to_value(&self.rds.station()).map_err(|e| JsValue::from_str(&e.to_string()))
+    /// The MPX demodulated since the last call, for RDS decoding elsewhere: decoding a few seconds takes long
+    /// enough to starve the audio and the USB transfers if it ran on the listening thread.
+    pub fn take_mpx(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.mpx)
+    }
+
+    pub fn mpx_rate(&self) -> f64 {
+        self.demod.fs_mpx
     }
 
     /// Mean power of the selected channel, dB (signal strength).
@@ -448,4 +489,50 @@ impl AmListener {
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
+}
+
+/// A capture's target as 1 MS/s cu8 for rtl_433 (433/868 MHz devices).
+#[wasm_bindgen]
+pub fn ism_cu8(cs8: &[u8], fs: f64, offset_hz: f64) -> Vec<u8> {
+    crate::ism::to_cu8(&cs8_to_complex(cs8), fs, offset_hz)
+}
+
+/// The demo's weather station (868 MHz FSK, every 16 s) as a cs8 capture at `fs`, `offset_hz` from the centre,
+/// `t0` seconds into its schedule.
+#[wasm_bindgen]
+pub fn synth_ism(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::ism::synth_station(fs, offset_hz, t0, seconds, seed as u64)
+}
+
+
+/// RDS from the MPX a listener hands over, in its own worker: the last ~4 s are decoded on each call and merged
+/// into the station.
+#[wasm_bindgen]
+pub struct RdsDecoder {
+    fs: f64,
+    mpx: Vec<f32>,
+    keep: usize,
+    acc: rds::Accumulator,
+}
+
+#[wasm_bindgen]
+impl RdsDecoder {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs_mpx: f64) -> Self {
+        Self { fs: fs_mpx, mpx: Vec::new(), keep: (fs_mpx * 4.0) as usize, acc: rds::Accumulator::new() }
+    }
+
+    pub fn push(&mut self, mpx: &[f32]) {
+        self.mpx.extend_from_slice(mpx);
+        if self.mpx.len() > self.keep * 2 {
+            self.mpx.drain(..self.mpx.len() - self.keep);
+        }
+    }
+
+    pub fn decode(&mut self) -> Result<JsValue, JsValue> {
+        let start = self.mpx.len().saturating_sub(self.keep);
+        let d = rds::decode_mpx(&self.mpx[start..], self.fs);
+        self.acc.add(&d.groups);
+        serde_wasm_bindgen::to_value(&self.acc.station()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
 }

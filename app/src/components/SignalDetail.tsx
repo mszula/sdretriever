@@ -7,7 +7,7 @@ import type { AdsbReport, Aircraft, BleReport, DectReport, LteCarrier, RdsStatio
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { count } from "../words.ts";
-import { ago, kindText, type Entry } from "../signals.ts";
+import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
 import { store, useStore, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 
@@ -48,7 +48,7 @@ export function SignalDetail({ entry, onShow }: Props) {
         <span className="swatch" style={{ background: entry.color }} />
         {FAMILIES[entry.family].label}
       </div>
-      <div className="big">{formatFreq(s.freq, s.freq >= 1e9 ? 4 : 3)}</div>
+      <div className="big">{formatFreq(shownFreq(entry), shownFreq(entry) >= 1e9 ? 4 : 3)}</div>
       <p className="title">
         {emitter?.label || (identity ? classLabel(identity, rds) : "Jeszcze nie wiadomo, co to jest")}
       </p>
@@ -112,6 +112,17 @@ export function SignalDetail({ entry, onShow }: Props) {
       )}
 
       <dl>
+        {identity?.freqHz !== undefined && (
+          <>
+            <dt>Częstotliwość</dt>
+            <dd>
+              {identity.channelHz !== undefined
+                ? `kanał ${formatFreq(identity.channelHz, 3)}, zmierzone ${formatFreq(identity.freqHz, 4)} (odchyłka ${((identity.freqHz - identity.channelHz) / 1e3).toFixed(1).replace(".", ",")} kHz)`
+                : `zmierzone ${formatFreq(identity.freqHz, 4)}`}
+              ; przemiatanie widzi tylko binem {formatFreq(s.freq)}
+            </dd>
+          </>
+        )}
         <dt>Szerokość</dt>
         <dd>
           {formatWidth(s.freq_hi - s.freq_lo)} ({formatFreq(s.freq_lo)} do {formatFreq(s.freq_hi)})

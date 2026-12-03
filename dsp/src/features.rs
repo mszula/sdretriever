@@ -44,6 +44,8 @@ pub struct FmBroadcast {
     pub rds_groups: usize,
     /// RMS deviation of the instantaneous frequency, kHz.
     pub deviation_khz: f32,
+    /// Where the carrier really is relative to the analysed offset (mean instantaneous frequency), Hz.
+    pub carrier_offset_hz: f32,
     /// The RDS groups themselves, for accumulating a station over several captures.
     #[serde(skip)]
     pub groups: Vec<crate::rds::Group>,
@@ -137,8 +139,15 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     let fm = if (60e3..=350e3).contains(&width) && envelope.cv < 0.35 {
         let (mpx, fs_mpx, _) = mpx_of(iq, fs, offset_hz);
         let d = decode_mpx(&mpx, fs_mpx);
-        let dev = (mpx.iter().map(|v| v * v).sum::<f32>() / mpx.len().max(1) as f32).sqrt() / 1e3;
-        Some(FmBroadcast { pilot_snr_db: d.pilot_snr_db as f32, rds_groups: d.groups.len(), deviation_khz: dev, groups: d.groups })
+        let mean = mpx.iter().sum::<f32>() / mpx.len().max(1) as f32;
+        let dev = (mpx.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / mpx.len().max(1) as f32).sqrt() / 1e3;
+        Some(FmBroadcast {
+            pilot_snr_db: d.pilot_snr_db as f32,
+            rds_groups: d.groups.len(),
+            deviation_khz: dev,
+            carrier_offset_hz: mean,
+            groups: d.groups,
+        })
     } else {
         None
     };

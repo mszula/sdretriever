@@ -401,6 +401,8 @@ pub fn analyse(y: &[Complex32]) -> (Vec<Burst>, f32) {
 /// What one capture tells about a TETRA cell.
 #[derive(Clone, Debug, Serialize)]
 pub struct Cell {
+    /// Where the carrier was found, relative to the capture centre, Hz.
+    pub offset_hz: f64,
     pub bursts: u32,
     pub good: u32,
     pub mcc: u16,
@@ -457,6 +459,7 @@ pub fn cell(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Cell> {
     let ((mcc, mnc, colour, system_code), _) = votes.into_iter().max_by_key(|x| x.1)?;
     let sysinfo = bursts.iter().filter_map(|b| b.sysinfo.clone()).next();
     Some(Cell {
+        offset_hz,
         bursts: bursts.len() as u32,
         good: good.len() as u32,
         mcc,

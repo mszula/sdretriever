@@ -31,6 +31,7 @@ export const FAMILIES: Record<Family, { label: string; color: string }> = {
 const CLASS_LABELS: Record<string, string> = {
   fm_broadcast: "Radio FM",
   fm_broadcast_mono: "Prawdopodobnie radio FM (mono)",
+  fm_wide: "Szeroka transmisja FM (to nie radiofonia)",
   ofdm_lte_nr: "LTE / 5G",
   lte: "LTE",
   ble: "Bluetooth LE",
@@ -59,6 +60,9 @@ export function classLabel(
 ): string {
   if (c.class === "tetra" && c.tetra) return `TETRA: sieć ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb) return `ADS-B: ${count(c.adsb.aircraft.length, "samolot", "samoloty", "samolotów")}`;
+  if (c.evidence.some((e) => e.key === "image_suspect")) {
+    return `Obraz lustrzany: ${classLabel({ ...c, evidence: c.evidence.filter((e) => e.key !== "image_suspect") }, rds)}`;
+  }
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
   if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
   if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
@@ -102,6 +106,10 @@ export function evidenceText(e: Evidence): string | null {
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
     case "wifi_beacon_ms":
       return `odzywa się co ${num(e.value, 1)} ms: tak co 100 jednostek czasu (TU) punkty dostępowe Wi-Fi rozgłaszają swoją sieć`;
+    case "image_suspect":
+      return `treść się zgadza, ale ta usługa nie nadaje na ${num(e.value, 1)} MHz nigdzie na świecie: najpewniej obraz lustrzany silnego sygnału w HackRF`;
+    case "out_of_service_range":
+      return `wygląda jak ${(CLASS_LABELS[e.detail ?? ""] ?? "znana usługa").toLowerCase()}, ale ta nie nadaje na ${num(e.value, 1)} MHz nigdzie na świecie`;
     case "am_speech":
       return `mowa: moc dźwięku zmienia się w rytmie sylab i przerw, modulacja ok. ${num(e.value * 100)}%`;
     case "am_carrier_share":

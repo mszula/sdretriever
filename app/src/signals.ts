@@ -25,10 +25,28 @@ export type Entry = {
 
 export type Selection = { radio: RadioKind; freq: number } | null;
 
+/** Where a signal is: the frequency measured in its recognition capture (on the channel raster when the service
+ *  has one) or, before that, the peak bin of the sweep. */
+export function shownFreq(e: Entry): number {
+  return e.identity?.channelHz ?? e.identity?.freqHz ?? e.s.freq;
+}
+
 export function currentEntries(radios: Record<RadioKind, RadioState>, sessionStart: number, plan: BandPlan): Entry[] {
   const out: Entry[] = [];
   for (const r of Object.values(radios)) {
+    // a wide station split by the detector into a few pieces is still one transmitter: one row for it
+    const byEmitter = new Map<number, DetectedSignal>();
+    const lone: DetectedSignal[] = [];
     for (const s of r.signals) {
+      const id = store.inventory.match(s)?.id;
+      if (id === undefined) {
+        lone.push(s);
+        continue;
+      }
+      const prev = byEmitter.get(id);
+      byEmitter.set(id, prev ? joined(prev, s) : s);
+    }
+    for (const s of [...byEmitter.values(), ...lone]) {
       const emitter = store.inventory.match(s);
       const identity = emitter?.identity;
       const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
@@ -49,6 +67,18 @@ export function currentEntries(radios: Record<RadioKind, RadioState>, sessionSta
     }
   }
   return out;
+}
+
+/** Two detections of one transmitter as one: the stronger one's peak over both ranges. */
+function joined(a: DetectedSignal, b: DetectedSignal): DetectedSignal {
+  const [top, other] = a.peak_db >= b.peak_db ? [a, b] : [b, a];
+  return {
+    ...top,
+    freq_lo: Math.min(a.freq_lo, b.freq_lo),
+    freq_hi: Math.max(a.freq_hi, b.freq_hi),
+    activity: Math.max(top.activity, other.activity),
+    clock_spur: top.clock_spur && other.clock_spur,
+  };
 }
 
 /** The detection a selection points at: same radio, frequency inside its range (± 50 kHz), nearest peak. */

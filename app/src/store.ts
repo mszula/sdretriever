@@ -151,10 +151,13 @@ type Snapshot = {
   tracking: Tracking | null;
   /** Bumped when the journal gets a line. */
   journalVersion: number;
+  /** Leave the bands of known steady transmitters out of the sweep. */
+  skipKnown: boolean;
 };
 
 const BAND_PLAN_KEY = "eter.bandPlan";
 const RECOGNITION_KEY = "eter.recognition";
+const SKIP_KNOWN_KEY = "eter.skipKnown";
 
 class Store {
   readonly inventory = new Inventory();
@@ -192,6 +195,7 @@ class Store {
     listening: null,
     tracking: null,
     journalVersion: 0,
+    skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
   };
   /** The newest journal events, newest first. */
   journal: JournalEvent[] = [];
@@ -428,11 +432,16 @@ class Store {
     this.lastPlan = now;
     const stale = (e?: Emitter) => {
       const id = e?.identity;
-      if (!id || id.v !== RECOGNITION_VERSION) return true;
+      if (!id || id.v !== RECOGNITION_VERSION || e?.recheck) return true;
       const age = now - id.at;
       // a station whose name has not come through yet is worth another short capture soon
       if (e?.rds && !e.rds.ps_complete) return age > 60_000;
-      return id.confidence < 0.6 ? age > 120_000 : age > 900_000;
+      if (id.confidence < 0.6) return age > 120_000;
+      // what is around changes (phones, watches): their channels are worth a look now and then
+      if (id.class === "ble") return age > 900_000;
+      // a confident answer about a steady transmitter stays until something changes (see Emitter.recheck):
+      // capturing it again only holds up the sweep and the signals nobody has looked at yet
+      return false;
     };
     // suspected HackRF clock lines still get checked, with a small handicap: a real station can sit on a
     // multiple of 10 MHz (a station on 90.0 MHz looks exactly like one in the sweep)
@@ -500,7 +509,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect);
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz });
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -737,7 +746,7 @@ class Store {
     });
     for (const k of radios) {
       this.setRadio(k, { error: undefined });
-      this.toRadio(k, { type: "scan", settings: this.snap.settings });
+      this.toRadio(k, { type: "scan", settings: this.sweepSettings() });
     }
     this.sessionId = await this.inventory.startSession({
       start: Date.now(),
@@ -749,7 +758,35 @@ class Store {
 
   private restart() {
     this.dropJobs();
-    for (const k of this.readyRadios()) this.toRadio(k, { type: "scan", settings: this.snap.settings });
+    for (const k of this.readyRadios()) this.toRadio(k, { type: "scan", settings: this.sweepSettings() });
+  }
+
+  /** The settings with the bands to skip, when the user chose to leave known steady transmitters out. */
+  private sweepSettings(): ScanSettings {
+    return { ...this.snap.settings, skipMhz: this.snap.skipKnown ? this.knownSteadyBands() : [] };
+  }
+
+  /** Bands (MHz) taken by confidently recognised wide, steady transmitters: cellular carriers, Wi-Fi, TV. */
+  knownSteadyBands(): [number, number][] {
+    const steady = new Set(["cellular", "wifi", "tv"]);
+    const spans = [...this.inventory.emitters.values()]
+      .filter((e) => e.identity && steady.has(e.identity.family) && e.identity.confidence >= 0.8 && e.freqHi - e.freqLo >= 1e6)
+      .map((e) => [e.freqLo / 1e6, e.freqHi / 1e6] as [number, number])
+      .sort((a, b) => a[0] - b[0]);
+    const out: [number, number][] = [];
+    for (const [a, b] of spans) {
+      const last = out.at(-1);
+      // neighbouring carriers with a guard band between them make one block
+      if (last && a - last[1] <= 3) last[1] = Math.max(last[1], b);
+      else out.push([a, b]);
+    }
+    return out;
+  }
+
+  setSkipKnown(on: boolean) {
+    localStorage.setItem(SKIP_KNOWN_KEY, on ? "on" : "off");
+    this.set({ skipKnown: on });
+    if (this.snap.scanning) this.restart();
   }
 
   stop() {
