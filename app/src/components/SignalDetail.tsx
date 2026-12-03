@@ -1,4 +1,4 @@
-import { Bell, BellRing, EyeOff, Headphones, Plane, Radar, ScanSearch, Square, Star, ZoomIn } from "lucide-react";
+import { Bell, BellRing, CircleDot, Download, EyeOff, Headphones, Plane, Radar, ScanSearch, Square, Star, ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { formatFreq, formatWidth } from "../bands.ts";
@@ -15,7 +15,7 @@ import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
-import { store, useStore, type Sensing, type Tracking } from "../store.ts";
+import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
@@ -181,6 +181,8 @@ export function SignalDetail({ entry, onShow }: Props) {
           </>
         )}
       </dl>
+
+      {entry.radio === "hackrf" && hackrf.status !== "absent" && <RecordBlock entry={entry} />}
 
       {emitter && <NameForm key={emitter.id} emitterId={emitter.id!} />}
       <div className="actions">
@@ -503,7 +505,7 @@ function distanceKm(a: { lat: number; lon: number }, lat: number, lon: number): 
   return 12742 * Math.asin(Math.sqrt(h));
 }
 
-function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; home: { lat: number; lon: number } | null; now?: number }) {
+export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; home: { lat: number; lon: number } | null; now?: number }) {
   return (
     <table className="aircraft">
       <thead>
@@ -593,6 +595,51 @@ function AdsbBlock({
         )}
       </div>
     </div>
+  );
+}
+
+const DURATIONS = [1, 5, 10, 30];
+
+/** Records IQ around the signal as a SigMF archive; the link appears when it is ready (nothing downloads by
+ *  itself). */
+function RecordBlock({ entry }: { entry: Entry }) {
+  const snap = useStore();
+  const [seconds, setSeconds] = useState(5);
+  const { sampleRate, maxSeconds } = recordingPlan(entry);
+  const rec = snap.recording?.key === entry.key ? snap.recording : null;
+  const busy = snap.recording?.state === "recording";
+  const size = (s: number) => `${Math.round((2 * sampleRate * Math.min(s, maxSeconds)) / 1e6)} MB`;
+  return (
+    <section className="record" aria-label="Nagranie IQ">
+      <h4>Nagranie IQ</h4>
+      <p className="note small">
+        Surowe próbki wokół sygnału ({(sampleRate / 1e6).toLocaleString("pl-PL")} MS/s) w formacie SigMF: otworzysz je w
+        inspectrum, SDRangel, GNU Radio albo Pythonie. Skan na ten czas staje.
+      </p>
+      <div className="record-row">
+        <select className="btn" value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} aria-label="Długość nagrania">
+          {DURATIONS.map((d) => (
+            <option key={d} value={d} disabled={d > maxSeconds && d !== DURATIONS[0]}>
+              {d} s ({size(d)})
+            </option>
+          ))}
+        </select>
+        <button className="btn" disabled={busy} onClick={() => store.recordIq(entry, seconds)}>
+          <CircleDot className="icon" size={15} aria-hidden="true" /> {busy && rec ? "Nagrywam…" : "Nagraj IQ"}
+        </button>
+      </div>
+      {rec?.state === "ready" && rec.url && (
+        <p className="record-ready">
+          <a className="btn primary" href={rec.url} download={rec.file}>
+            <Download className="icon" size={15} aria-hidden="true" /> Pobierz nagranie
+          </a>
+          <span className="note small">
+            {rec.file}, {Math.round((rec.bytes ?? 0) / 1e6)} MB, {rec.seconds} s
+          </span>
+        </p>
+      )}
+      {rec?.state === "failed" && <p className="warn">Nie udało się nagrać: {rec.error}</p>}
+    </section>
   );
 }
 

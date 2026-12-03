@@ -39,6 +39,7 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
   rozpoznania z aplikacji.
 - Słuchanie: radio FM z RDS (`fm.rs`, `rds.rs`) i odbiornik do ręcznego słuchania NFM, AM, USB, LSB i CW z
   wyborem szerokości i blokadą szumu (`receiver.rs`).
+- Nagrania IQ z karty sygnału jako archiwa SigMF (`app/src/sigmf.ts`): próbki ci8 i opis z tym, co rozpoznano.
 - `app/src/radio/` - sterownik HackRF przez WebUSB (`hackrf.ts`) i workery radiów oraz analizy.
 - `app/tools/hackrf-probe.ts` - ten sam sterownik uruchomiony w Node przez pakiet `usb`, do sprawdzenia
   sprzętu bez przeglądarki: `node --experimental-strip-types tools/hackrf-probe.ts 10`.

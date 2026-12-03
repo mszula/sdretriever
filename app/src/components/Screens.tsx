@@ -8,6 +8,8 @@ import { classLabel, FAMILIES } from "../classes.ts";
 import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
+import { AircraftMap } from "./AircraftMap.tsx";
+import { AircraftTable } from "./SignalDetail.tsx";
 import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { dabKind } from "../dab.ts";
@@ -332,6 +334,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const adsb = entries.find((e) => e.identity?.class === "adsb");
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort((a, b) => shownFreq(a) - shownFreq(b));
   const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
+  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
     <div className="summary">
       <p>
@@ -348,6 +351,8 @@ function AviationSummary({ entries, onSelect }: SProps) {
           <Plane className="icon" size={16} aria-hidden="true" /> {snap.tracking ? "Przestań śledzić" : "Śledź samoloty"}
         </button>
       </p>
+      {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
+      {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
       {voice.length > 0 && (
         <table className="stations">
           <caption>Kanały głosowe</caption>

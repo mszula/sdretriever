@@ -6,7 +6,9 @@ import { useSyncExternalStore } from "react";
 
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
-import { classLabel } from "./classes.ts";
+import { classLabel, evidenceText } from "./classes.ts";
+import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
+import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
@@ -110,6 +112,19 @@ export const PRESETS: Preset[] = [
 /** Where the band-plan hints come from. Recognition itself never depends on it. */
 export type BandPlan = "pl" | "off";
 
+/** An IQ recording of one signal, as a SigMF archive to download. */
+export type Recording = {
+  /** The signal it was made of (Entry.key). */
+  key: string;
+  state: "recording" | "ready" | "failed";
+  seconds: number;
+  sampleRate: number;
+  file?: string;
+  url?: string;
+  bytes?: number;
+  error?: string;
+};
+
 export type Listening = {
   freqHz: number;
   emitterId?: number;
@@ -181,6 +196,7 @@ type Snapshot = {
     waiting: string[];
   };
   listening: Listening | null;
+  recording: Recording | null;
   /** Speaker volume, 0–1. */
   volume: number;
   tracking: Tracking | null;
@@ -213,6 +229,9 @@ class Store {
   private jobInFlight: CaptureJob | null = null;
   /** Every capture sent to the radio, by id, so a late reply still finds its targets. */
   private sent = new Map<number, CaptureJob>();
+  /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
+  private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number }>();
+  private nextRecordingId = 1_000_000;
   /** Captures handed to the analysis worker and not answered yet: their target keys. */
   private analyzing = new Map<number, string[]>();
   private nextJobId = 1;
@@ -240,6 +259,7 @@ class Store {
       waiting: [],
     },
     listening: null,
+    recording: null,
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
     sensing: null,
@@ -403,6 +423,14 @@ class Store {
       case "closed":
         break;
       case "capture": {
+        const rec = this.iqRecordings.get(m.id);
+        if (rec) {
+          this.iqRecordings.delete(m.id);
+          const { file, blob } = sigmfArchive({ ...rec, start: rec.start }, m.cs8);
+          if (this.snap.recording?.url) URL.revokeObjectURL(this.snap.recording.url);
+          this.set({ recording: { key: rec.key, state: "ready", seconds: rec.seconds, sampleRate: rec.sampleRate, file, url: URL.createObjectURL(blob), bytes: blob.size } });
+          break;
+        }
         if (import.meta.env.DEV) {
           this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0) });
           if (this.dumps.length > 6) this.dumps.shift();
@@ -423,6 +451,10 @@ class Store {
         break;
       }
       case "captureFailed":
+        if (this.iqRecordings.delete(m.id) && this.snap.recording) {
+          this.set({ recording: { ...this.snap.recording, state: "failed", error: m.message } });
+          break;
+        }
         this.sent.delete(m.id);
         if (this.jobInFlight?.id === m.id) this.jobInFlight = null;
         this.setRecognition({ busy: false });
@@ -741,6 +773,37 @@ class Store {
   async dumpCaptures(): Promise<string[]> {
     for (const d of this.dumps) await fetch(`/__dump?name=${d.name}`, { method: "POST", body: d.cs8 });
     return this.dumps.map((d) => d.name);
+  }
+
+  /** Records `seconds` of IQ around a signal (HackRF) and keeps it as a SigMF archive to download; the sweep
+   *  pauses meanwhile. The rate follows the signal's width; at most 100 MB. */
+  recordIq(e: Entry, seconds: number) {
+    if (!this.workers.hackrf || this.snap.recording?.state === "recording") return;
+    const { sampleRate, centerHz, signalHz, maxSeconds } = recordingPlan(e);
+    const secs = Math.min(seconds, maxSeconds);
+    const id = this.nextRecordingId++;
+    const start = new Date();
+    const id_ = e.identity;
+    const evidence = id_?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
+    const geo = this.snap.geo.status === "ok" ? { lat: this.snap.geo.position.lat, lon: this.snap.geo.position.lon } : undefined;
+    this.iqRecordings.set(id, {
+      key: e.key,
+      seconds: secs,
+      name: recordingName(signalHz, start),
+      sampleRate,
+      centerHz,
+      signalHz,
+      start,
+      hw: this.snap.radios.hackrf.name || "HackRF",
+      lowerHz: e.s.freq_lo,
+      upperHz: e.s.freq_hi,
+      label: e.emitter?.label || (id_ && id_.family !== "unknown" ? classLabel(id_, e.rds) : undefined),
+      comment: evidence.length ? evidence.join("; ") : undefined,
+      geo,
+    });
+    if (this.snap.recording?.url) URL.revokeObjectURL(this.snap.recording.url);
+    this.set({ recording: { key: e.key, state: "recording", seconds: secs, sampleRate } });
+    this.toRadio("hackrf", { type: "capture", id, centerHz, sampleRate, seconds: secs });
   }
 
   setVolume(v: number) {
@@ -1153,6 +1216,16 @@ function notify(title: string, body: string, tag: string) {
 /** A DAB ensemble or a piece of one: at most 2.5 MHz wide, in Band III, near a block centre. */
 const isDab = (s: DetectedSignal) =>
   s.freq_hi - s.freq_lo <= 2.5e6 && s.freq >= 174e6 && s.freq <= 240e6 && dabBlockCentre(s.freq) !== null;
+
+/** How to record a signal: a rate about 2.5× its width (2.28, 8 or 20 MS/s), narrow ones a little off centre to
+ *  keep HackRF's DC spike off them, and how long fits in 100 MB. */
+export function recordingPlan(e: Entry): { sampleRate: number; centerHz: number; signalHz: number; maxSeconds: number } {
+  const width = e.s.freq_hi - e.s.freq_lo;
+  const sampleRate = width <= 0.8e6 ? 2_280_000 : width <= 3e6 ? 8_000_000 : 20_000_000;
+  const at = e.identity?.channelHz ?? e.identity?.freqHz ?? e.s.freq; // as shownFreq (signals.ts imports this module)
+  const centerHz = width <= 0.8e6 ? at - 250e3 : (e.s.freq_lo + e.s.freq_hi) / 2;
+  return { sampleRate, centerHz, signalHz: at, maxSeconds: Math.floor(100e6 / (2 * sampleRate)) };
+}
 
 /** A TV multiplex or a piece of one: anything in 470–694 MHz (UHF TV in Europe since the 700 MHz band went to
  *  mobile), or a signal already recognised as DVB-T/T2, on a TV channel. */

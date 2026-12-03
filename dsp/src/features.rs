@@ -131,7 +131,9 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     if x.len() < 4096 {
         return Features::default();
     }
-    let (width, flatness, carrier, snr_db) = spectrum_shape(&x, fs_c);
+    // the channel filter's passband: past it the spectrum is the filter's stopband, far below the noise
+    let pass_hz = (width_hz * 1.25).max(25e3) * 0.5;
+    let (width, flatness, carrier, snr_db) = spectrum_shape(&x, fs_c, pass_hz);
     let (envelope, bursts) = envelope(&x, fs_c);
     // OFDM sums many carriers, so its envelope varies a lot (Rayleigh, CV ≈ 0.52); a constant-envelope signal
     // that repeats itself (an FM station playing a tone) would otherwise pass the cyclic-prefix test
@@ -178,18 +180,26 @@ fn psd(x: &[Complex32], n: usize) -> Vec<f64> {
     acc
 }
 
-/// (99% power width in Hz, flatness inside it, centre line over its surroundings in dB, SNR in dB).
-fn spectrum_shape(x: &[Complex32], fs: f64) -> (f64, f32, f32, f32) {
+/// (99% power width in Hz, flatness inside it, centre line over its surroundings in dB, SNR in dB), measured
+/// within ±`pass_hz` (the channel filter's passband).
+fn spectrum_shape(x: &[Complex32], fs: f64, pass_hz: f64) -> (f64, f32, f32, f32) {
     let n = 1024.min(x.len().next_power_of_two() / 2).max(64);
     let p = psd(x, n);
-    // remove the noise floor before measuring the width, otherwise noise in the edges inflates it
-    let mut sorted = p.clone();
+    let half = ((pass_hz / fs * n as f64) as usize).clamp(8, n / 2 - 1);
+    let (first, last) = (n / 2 - half, n / 2 + half);
+    // the noise floor from the passband only: the stopband past it lies tens of dB lower, and with it as the floor
+    // the noise in the passband counted as signal (a 25 kHz TETRA carrier came out 320 kHz wide)
+    let mut sorted = p[first..=last].to_vec();
     sorted.sort_by(f64::total_cmp);
-    let floor = sorted[n / 10];
-    let sig: Vec<f64> = p.iter().map(|v| (v - floor).max(0.0)).collect();
-    let total: f64 = sig.iter().sum();
-    let (mut lo, mut hi, mut acc) = (0, n - 1, 0.0);
-    while lo < n && acc + sig[lo] < total * 0.005 {
+    let floor = sorted[sorted.len() / 10];
+    // the width takes away the noise's mean level, not its low edge and not clipped at zero: averaged noise then adds
+    // about nothing (its bins scatter both ways), while over a low edge a few hundred noise bins together outweighed
+    // the 1% of a narrow signal the width leaves out; a weak wide signal (LTE a few dB over the noise) stays whole
+    let noise = sorted[..(sorted.len() * 3 / 10).max(1)].iter().sum::<f64>() / ((sorted.len() * 3 / 10).max(1)) as f64;
+    let sig: Vec<f64> = (0..n).map(|i| if (first..=last).contains(&i) { p[i] - noise } else { 0.0 }).collect();
+    let total: f64 = sig.iter().sum::<f64>().max(1e-30);
+    let (mut lo, mut hi, mut acc) = (first, last, 0.0);
+    while lo < last && acc + sig[lo] < total * 0.005 {
         acc += sig[lo];
         lo += 1;
     }
@@ -197,6 +207,32 @@ fn spectrum_shape(x: &[Complex32], fs: f64) -> (f64, f32, f32, f32) {
     while hi > lo && acc + sig[hi] < total * 0.005 {
         acc += sig[hi];
         hi -= 1;
+    }
+    // a strong signal: the stretch around its peak within 20 dB of it and clearly over the noise (gaps of up to 3
+    // bins bridged); weak lines and skirts elsewhere in the window, which the 99% width takes in, stay out
+    let pk = (first..=last).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(n / 2);
+    if p[pk] >= noise * 10f64.powf(1.5) {
+        let thr = (noise * 1.5).max(p[pk] / 100.0);
+        let grow = |from: usize, step: isize| -> usize {
+            let (mut edge, mut i, mut gap) = (from, from as isize, 0);
+            loop {
+                i += step;
+                if i < first as isize || i > last as isize {
+                    break;
+                }
+                if p[i as usize] >= thr {
+                    edge = i as usize;
+                    gap = 0;
+                } else {
+                    gap += 1;
+                    if gap > 3 {
+                        break;
+                    }
+                }
+            }
+            edge
+        };
+        (lo, hi) = (grow(pk, -1), grow(pk, 1));
     }
     let width = (hi - lo + 1) as f64 * fs / n as f64;
     let band = &p[lo..=hi];

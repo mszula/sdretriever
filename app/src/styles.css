@@ -785,7 +785,7 @@ select.btn {
   color: var(--ink);
 }
 
-.detail table.aircraft {
+table.aircraft {
   width: 100%;
   margin: 10px 0 0;
   border-collapse: collapse;
@@ -793,27 +793,27 @@ select.btn {
   font-variant-numeric: tabular-nums;
 }
 
-.detail table.aircraft th,
-.detail table.aircraft td {
+table.aircraft th,
+table.aircraft td {
   padding: 4px 6px 4px 0;
   border-top: 1px solid var(--rule);
   text-align: left;
   vertical-align: baseline;
 }
 
-.detail table.aircraft thead th {
+table.aircraft thead th {
   border-top: 0;
   font-weight: 500;
   color: var(--ink-2);
 }
 
-.detail table.aircraft tbody th {
+table.aircraft tbody th {
   font-family: var(--condensed);
   font-weight: 700;
   font-size: 15px;
 }
 
-.detail table.aircraft .icao {
+table.aircraft .icao {
   margin-left: 6px;
   font-family: var(--text);
   font-weight: 400;
@@ -821,7 +821,7 @@ select.btn {
   color: var(--ink-3);
 }
 
-.detail table.aircraft .climb {
+table.aircraft .climb {
   color: var(--ink-2);
 }
 
@@ -1605,4 +1605,38 @@ ul.plain.summary li {
 .hidden-ssid {
   font-style: italic;
   color: var(--ink-2);
+}
+
+/* ---------- IQ recording on the card ---------- */
+
+.record {
+  margin-top: 16px;
+}
+
+.record h4 {
+  margin: 0 0 4px;
+}
+
+.record-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.record-ready {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 8px 0 0;
+}
+
+.record-ready .note {
+  overflow-wrap: anywhere;
+}
+
+.record-ready a.btn {
+  text-decoration: none;
 }
