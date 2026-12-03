@@ -223,6 +223,25 @@ export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[]
 /** What one capture of a Bluetooth LE advertising channel showed (`ble::Report`). */
 export type BleReport = { packets: number; channels: number[]; seconds: number; devices: BleDevice[]; radios: number };
 
+/** An access point from its beacons (`wifi::Network`). */
+export type WifiNetwork = {
+  bssid: string;
+  /** null: a hidden network. */
+  ssid: string | null;
+  channel: number | null;
+  security: string;
+  standards: string[];
+  interval_tu: number;
+  country: string | null;
+  beacons: number;
+  level_db: number;
+  /** Locally administered BSSID: a virtual interface (guest network, mesh, a phone's hotspot). */
+  local: boolean;
+};
+
+/** What one capture of a 2.4 GHz Wi-Fi channel showed (`wifi::Report`). */
+export type WifiReport = { dsss: number; frames: number; networks: WifiNetwork[]; seconds: number };
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -235,6 +254,7 @@ export type Identified = {
   tetra: TetraCell | null;
   dect: DectReport | null;
   am: AmReport | null;
+  wifi: WifiReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

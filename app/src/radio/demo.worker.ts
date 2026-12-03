@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -123,6 +123,13 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     // half a second before the station's next packet, so the capture catches one
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // 2.4 GHz Wi-Fi: the scene's access points on channels 6 and 11 (802.11b beacons)
+  const wifi = [6, 11].find((ch) => Math.abs(2407e6 + 5e6 * ch - centerHz) <= 6e6);
+  if (wifi !== undefined && fs === 20e6) {
+    const cs8 = synth_wifi(wifi, 2407e6 + 5e6 * wifi - centerHz, (performance.now() / 1000) % 100, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
   const am = SCENE.filter((e) => e.widthKhz === 10).find((e) => Math.abs(e.mhz * 1e6 - centerHz) < fs / 2 - 20e3);

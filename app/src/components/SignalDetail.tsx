@@ -8,6 +8,9 @@ import type { AdsbReport, Aircraft, BleReport, DectReport, IsmDevice, LteCarrier
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
+import type { SeenNetwork } from "../inventory.ts";
+import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
+import { wifiChannel } from "../screens.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
 import { count } from "../words.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
@@ -15,6 +18,9 @@ import { store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
+
+/** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "ofdm_dvbt", "ism_device"]);
 
 export function SignalDetail({ entry, onShow }: Props) {
   const snap = useStore();
@@ -65,6 +71,7 @@ export function SignalDetail({ entry, onShow }: Props) {
       {rds && <RdsBlock rds={rds} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
+      {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
@@ -87,7 +94,7 @@ export function SignalDetail({ entry, onShow }: Props) {
             </>
           ) : (
             <button
-              className="btn primary"
+              className={`btn${DATA_ONLY.has(identity?.class ?? "") ? "" : " primary"}`}
               title={modeInfo(listenMode).label}
               onClick={() => store.listen(shownFreq(entry), settingsFor(listenMode, snap.listening?.settings), emitter?.id)}
             >
@@ -129,7 +136,9 @@ export function SignalDetail({ entry, onShow }: Props) {
           <>
             <dt>Częstotliwość</dt>
             <dd>
-              {identity.channelHz !== undefined
+              {identity.class === "wifi" && identity.channelHz !== undefined
+                ? `kanał ${wifiChannel(identity.channelHz)} (${formatFreq(identity.channelHz, 3)}), jak ogłasza beacon`
+                : identity.channelHz !== undefined
                 ? `kanał ${formatFreq(identity.channelHz, 3)}, zmierzone ${formatFreq(identity.freqHz, 4)} (odchyłka ${((identity.freqHz - identity.channelHz) / 1e3).toFixed(1).replace(".", ",")} kHz)`
                 : `zmierzone ${formatFreq(identity.freqHz, 4)}`}
               ; przemiatanie widzi tylko binem {formatFreq(s.freq)}
@@ -247,6 +256,39 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
             </li>
           );
         })}
+      </ul>
+    </div>
+  );
+}
+
+function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) {
+  const time = new Date(wifi.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const channels = [...new Set(wifi.networks.map((n) => n.channel).filter((c): c is number => c !== null))].sort((a, b) => a - b);
+  return (
+    <div className="rds wifi">
+      <div className="ps">
+        Wi-Fi{channels.length ? `, ${channels.length > 1 ? "kanały" : "kanał"} ${channels.join(", ")}` : ""}
+      </div>
+      <div className="meta">
+        {count(wifi.networks.length, "sieć", "sieci", "sieci")} z beaconów 802.11b, ostatnio o {time}. Sieci, które nadają
+        beacony tylko w OFDM (często 5 GHz i nowsze routery), tu nie widać.
+      </div>
+      <ul className="devices">
+        {wifi.networks.map((n) => (
+          <li key={n.bssid}>
+            <div className={`what${n.ssid === null ? " hidden-ssid" : ""}`}>{ssidLabel(n)}</div>
+            <div className="meta">
+              {securityLabel(n.security)}, {standardsLabel(n.standards)}
+              {n.channel !== null && `, kanał ${n.channel}`}
+            </div>
+            <div className="facts">
+              {n.bssid}
+              {n.local && " (adres wirtualny: sieć gościnna, mesh albo hotspot telefonu)"},{" "}
+              {count(n.beacons, "beacon", "beacony", "beaconów")}, {n.level_db.toFixed(0)} dBFS
+              {n.country && `, kraj ${n.country}`}
+            </div>
+          </li>
+        ))}
       </ul>
     </div>
   );

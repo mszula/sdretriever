@@ -112,21 +112,34 @@ async function pauseSweep(): Promise<boolean> {
 }
 
 /** Receives exactly `bytes` of IQ at a fixed frequency. */
-async function receive(centerHz: number, fs: number, vga: number, bytes: number): Promise<Uint8Array> {
+async function receive(centerHz: number, fs: number, vga: number, bytes: number, lna = LNA): Promise<Uint8Array> {
   const r = radio!;
   const out = new Uint8Array(bytes);
   let filled = 0;
   let done!: () => void;
   const full = new Promise<void>((res) => (done = res));
-  await r.startReceive(centerHz, fs, { lna: LNA, vga, amp: false }, (d) => {
+  await r.startReceive(centerHz, fs, { lna, vga, amp: false }, (d) => {
     if (filled >= bytes) return;
     const chunk = new Uint8Array(d.buffer, d.byteOffset, Math.min(d.byteLength, bytes - filled));
     out.set(chunk, filled);
     filled += chunk.length;
     if (filled >= bytes) done();
   });
-  await Promise.race([full, r.done()]);
-  await r.stop();
+  // a stream that stalls (it happened once at 20 MS/s) must not hold the sweep forever
+  let seen = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setInterval(() => {
+      if (filled === seen) reject(new Error("HackRF: no data for 3 s"));
+      seen = filled;
+    }, 3000);
+  });
+  try {
+    await Promise.race([full, r.done(), stalled]);
+  } finally {
+    clearInterval(timer);
+    await r.stop();
+  }
   return out;
 }
 
@@ -159,17 +172,38 @@ async function autoGain(centerHz: number, fs: number, target = TARGET_RMS): Prom
   return vga;
 }
 
+/** Highest LNA + VGA that did not clip, per 10 MHz: strong bursts (a Wi-Fi router next door, 3% of the time) slip
+ *  past autoGain's short probes, which then set the gain for the noise between them. */
+const gainCeiling = new Map<number, number>();
+
+/** A total gain as LNA (8 dB steps, kept high for the noise figure) and VGA (2 dB steps). */
+function splitGain(total: number): { lna: number; vga: number } {
+  const lna = Math.max(0, Math.min(LNA, Math.floor(total / 8) * 8));
+  return { lna, vga: Math.max(0, Math.min(62, Math.floor((total - lna) / 2) * 2)) };
+}
+
 async function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
   if (listener || tracker || senseToken) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
   try {
-    const vga = await autoGain(centerHz, fs);
+    const key = Math.round(centerHz / 10e6);
+    let { lna, vga } = splitGain(Math.min(LNA + (await autoGain(centerHz, fs)), gainCeiling.get(key) ?? Infinity));
     const settle = Math.round(fs * 0.01) * 2;
-    const iq = await receive(centerHz, fs, vga, settle + Math.round(fs * seconds) * 2);
-    const body = iq.slice(settle);
-    const { rms } = level(body, 0);
-    post({ type: "capture", id, cs8: body.buffer, sampleRate: fs, centerHz, vga, rms }, [body.buffer]);
+    for (let tries = 0; ; tries++) {
+      const iq = await receive(centerHz, fs, vga, settle + Math.round(fs * seconds) * 2, lna);
+      const body = iq.slice(settle);
+      const { rms, clip } = level(body, 0);
+      // clipped: once more with less gain, by how much it clipped
+      if (clip > 0.005 && tries < 3 && lna + vga > 0) {
+        const total = Math.max(0, lna + vga - (clip > 0.2 ? 30 : clip > 0.02 ? 20 : 12));
+        gainCeiling.set(key, total);
+        ({ lna, vga } = splitGain(total));
+        continue;
+      }
+      post({ type: "capture", id, cs8: body.buffer, sampleRate: fs, centerHz, vga, rms }, [body.buffer]);
+      break;
+    }
   } finally {
     if (resume && lastScan) await scan(lastScan, true);
   }

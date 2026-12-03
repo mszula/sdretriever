@@ -48,6 +48,8 @@ const FINGERPRINT_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 3 };
 const NARROW_MAX_HZ = 1.2e6;
 const NARROW = { sampleRate: 4_560_000, seconds: 1.5, span: 2.0e6, minWidth: 250e3 };
 const WIDE = { sampleRate: 20_000_000, seconds: 0.08, span: 12e6 };
+/** 2.4 GHz Wi-Fi: a whole channel, long enough for two beacons of every access point (one per 102.4 ms). */
+const WIFI = { sampleRate: 20_000_000, seconds: 0.25 };
 const PLAN_EVERY_MS = 20_000;
 const JOBS_PER_ROUND = 4;
 const JOB_GAP_MS = 2_000;
@@ -195,6 +197,8 @@ class Store {
   readonly geo = new Geo();
   readonly audio = new AudioPlayer();
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Dev only: the last few captures, for dumpCaptures(). */
+  private dumps: { name: string; cs8: ArrayBuffer }[] = [];
   private workers = {} as Record<RadioKind, { radio: Worker; analysis: Worker }>;
   private listeners = new Set<() => void>();
   private sessionId: number | null = null;
@@ -393,6 +397,10 @@ class Store {
       case "closed":
         break;
       case "capture": {
+        if (import.meta.env.DEV) {
+          this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0) });
+          if (this.dumps.length > 6) this.dumps.shift();
+        }
         const job = this.sent.get(m.id);
         this.sent.delete(m.id);
         if (this.jobInFlight?.id === m.id) this.jobInFlight = null;
@@ -522,6 +530,9 @@ class Store {
       if (id.confidence < 0.6) return age > 120_000;
       // what is around changes (phones, watches): their channels are worth a look now and then
       if (id.class === "ble") return age > 900_000;
+      if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
+      // known only by its beacon rhythm: in 2.4 GHz the beacons can still give the network's name
+      if (id.class === "wifi_beacons" && e && e.freq >= 2400e6 && e.freq <= 2500e6) return age > 600_000;
       // a confident answer about a steady transmitter stays until something changes (see Emitter.recheck):
       // capturing it again only holds up the sweep and the signals nobody has looked at yet
       return false;
@@ -536,18 +547,28 @@ class Store {
       .sort((a, b) => rank(b.s) - rank(a.s))
       .slice(0, 12);
     if (!candidates.length) return;
-    const narrow = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    // the sweep breaks a Wi-Fi channel into narrow pieces: off the BLE advertising channels they go with Wi-Fi
+    const narrowAll = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    const narrow = narrowAll.filter((t) => !wifiPiece(t));
     const wide = mergeWide(
       candidates.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ),
       this.snap.radios.hackrf.signals,
     );
     const jobs = [
       ...cluster(narrow, NARROW.span).map((ts) => this.job(ts, NARROW.sampleRate, NARROW.seconds, true)),
-      ...cluster(wide, WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
+      ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
+      ...cluster(wide.filter((t) => !isWifi(t)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
     ];
     this.jobs = jobs.slice(0, JOBS_PER_ROUND);
     this.setRecognition({ queued: this.jobs.length });
     this.runNextJob();
+  }
+
+  /** One capture per 2.4 GHz channel, centred on it (targets on the same channel share it). */
+  private wifiJobs(targets: CaptureTarget[]): CaptureJob[] {
+    const by = new Map<number, CaptureTarget[]>();
+    for (const t of targets) by.set(wifiCentre(t.freqHz), [...(by.get(wifiCentre(t.freqHz)) ?? []), t]);
+    return [...by].map(([centerHz, ts]) => ({ id: this.nextJobId++, centerHz, sampleRate: WIFI.sampleRate, seconds: WIFI.seconds, targets: ts }));
   }
 
   private job(targets: CaptureTarget[], sampleRate: number, seconds: number, avoidDc: boolean): CaptureJob {
@@ -592,7 +613,7 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null);
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -611,7 +632,11 @@ class Store {
     const t = narrow
       ? targetOf(s, this.inventory.match(s))
       : mergeWide([{ s, e: this.inventory.match(s) }], this.snap.radios.hackrf.signals)[0];
-    const job = narrow ? this.job([t], NARROW.sampleRate, NARROW.seconds, true) : this.job([t], WIDE.sampleRate, WIDE.seconds, false);
+    const job = narrow && !wifiPiece(t)
+      ? this.job([t], NARROW.sampleRate, NARROW.seconds, true)
+      : isWifi(t)
+        ? this.wifiJobs([t])[0]
+        : this.job([t], WIDE.sampleRate, WIDE.seconds, false);
     this.jobs.unshift(job);
     this.setRecognition({ queued: this.jobs.length });
     this.runNextJob();
@@ -659,6 +684,12 @@ class Store {
       const now = this.snap.listening;
       if (now) this.toRadio("hackrf", { type: "listen", freqHz: now.freqHz, settings: now.settings, deemphasisUs: 50 });
     }, 120);
+  }
+
+  /** Dev only: writes the last captures to skany/dumps through the dev server; returns their names. */
+  async dumpCaptures(): Promise<string[]> {
+    for (const d of this.dumps) await fetch(`/__dump?name=${d.name}`, { method: "POST", body: d.cs8 });
+    return this.dumps.map((d) => d.name);
   }
 
   setVolume(v: number) {
@@ -1066,6 +1097,18 @@ function freqText(hz: number): string {
 function notify(title: string, body: string, tag: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
   new Notification(title, { body, tag, icon: "/icon.svg" });
+}
+
+/** Wide targets in 2.4 GHz get a Wi-Fi capture (beacons decoded); 5 GHz Wi-Fi is OFDM and goes the usual way. */
+const isWifi = (t: CaptureTarget) => t.freqHz >= 2400e6 && t.freqHz <= 2500e6;
+
+/** A narrow piece of a 2.4 GHz Wi-Fi channel: not within 2.5 MHz of a BLE advertising channel (2402, 2426, 2480). */
+const wifiPiece = (t: CaptureTarget) => isWifi(t) && [2402e6, 2426e6, 2480e6].every((f) => Math.abs(t.freqHz - f) > 2.5e6);
+
+/** Centre of the 2.4 GHz channel nearest `hz` (1–13 on the 5 MHz raster, 14 at 2484 MHz). */
+function wifiCentre(hz: number): number {
+  if (hz >= 2482e6) return 2484e6;
+  return 2407e6 + 5e6 * Math.min(13, Math.max(1, Math.round((hz - 2407e6) / 5e6)));
 }
 
 /** Groups targets (sorted by frequency) so each group fits in one capture of the given span. */

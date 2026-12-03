@@ -16,7 +16,7 @@ let lastRun = 0;
 let minSweeps = 1;
 
 /** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
-const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi"]);
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss"]);
 
 /** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
 function ismCandidate(r: Identified): boolean {

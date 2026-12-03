@@ -1,6 +1,6 @@
 //! The app's recognition path (features → class → decoder confirmation) on a cs8 capture, natively:
 //!   cargo run --release --example identify -- capture.cs8 FS CENTER_HZ TARGET_HZ WIDTH_HZ [SECONDS]
-use eter_dsp::classify::{classify, confirm_adsb, confirm_am, confirm_ble, confirm_dect, confirm_lte, confirm_tetra};
+use eter_dsp::classify::{classify, confirm_adsb, confirm_am, confirm_ble, confirm_dect, confirm_lte, confirm_tetra, confirm_wifi};
 use eter_dsp::features::analyze;
 use eter_dsp::filter::cs8_to_complex;
 use eter_dsp::lte::carriers_in;
@@ -66,7 +66,23 @@ fn main() {
     if let Some(r) = &am {
         confirm_am(&mut c, r);
     }
+    // as wasm.rs: the 2.4 GHz channel nearest the target (the app tries its neighbours too)
+    let wifi = if adsb.is_none() && ble.is_none() && (fs - 20e6).abs() < 1.0 && (2400e6..2500e6).contains(&target) {
+        let ch = eter_dsp::wifi::channel_of(target);
+        eter_dsp::wifi::report(&iq, fs, eter_dsp::wifi::channel_hz(ch) - center)
+    } else {
+        None
+    };
+    if let Some(r) = &wifi {
+        confirm_wifi(&mut c, r);
+    }
     println!("class {} ({:.2}), features {} ms, total {} ms", c.class, c.confidence, t_features, t.elapsed().as_millis());
+    if let Some(r) = &wifi {
+        println!("  Wi-Fi: {} DSSS bursts, {} frames", r.dsss, r.frames);
+        for n in &r.networks {
+            println!("    {} {:?} ch {:?} {} {:?} ×{}", n.bssid, n.ssid, n.channel, n.security, n.standards, n.beacons);
+        }
+    }
     if let Some(r) = &am {
         println!("  AM: {r:?}");
     }

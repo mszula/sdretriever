@@ -3,14 +3,14 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, BleReport, Classification, DectReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DectReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 11;
+export const RECOGNITION_VERSION = 12;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -27,7 +27,12 @@ export type Identity = Classification & {
   channelHz?: number;
   /** 433/868 MHz devices rtl_433 heard here, newest message per device. */
   ism?: { devices: IsmDevice[]; at: number };
+  /** Wi-Fi networks whose beacons came through here, over all captures. */
+  wifi?: { networks: SeenNetwork[]; at: number };
 };
+
+/** A Wi-Fi network with when it was first and last heard (ms). */
+export type SeenNetwork = WifiNetwork & { first: number; last: number };
 
 export type Emitter = {
   id?: number;
@@ -292,6 +297,7 @@ export class Inventory {
     dect: DectReport | null = null,
     freq: { measured: number | null; channel: number | null } = { measured: null, channel: null },
     ism: IsmEvent[] | null = null,
+    wifi: WifiReport | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -303,13 +309,15 @@ export class Inventory {
       !old || old.v !== RECOGNITION_VERSION || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
     const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
     const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
+    const keepWifi = old?.wifi && old.v === RECOGNITION_VERSION;
     if (fresh)
-      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}) };
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}) };
     else e.identity = { ...old, at: now };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
+    if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
@@ -364,7 +372,17 @@ export class Inventory {
 
 /** Devices by model, id and channel, keeping the newest message of each. `counted` brings counts and first
  *  sightings from a listening session; otherwise every message counts once at `now`. */
-export function mergeDevices(old: IsmDevice[], messages: IsmEvent[], now: number, counted?: IsmDevice[]): IsmDevice[] {
+export /** Networks heard before stay; one heard again takes its latest beacon (a hidden network may have shown its name). */
+function mergeNetworks(old: SeenNetwork[], heard: WifiNetwork[], now: number): SeenNetwork[] {
+  const by = new Map(old.map((n) => [n.bssid, n]));
+  for (const n of heard) {
+    const o = by.get(n.bssid);
+    by.set(n.bssid, { ...n, ssid: n.ssid ?? o?.ssid ?? null, beacons: (o?.beacons ?? 0) + n.beacons, first: o?.first ?? now, last: now });
+  }
+  return [...by.values()].sort((a, b) => b.last - a.last || b.level_db - a.level_db);
+}
+
+function mergeDevices(old: IsmDevice[], messages: IsmEvent[], now: number, counted?: IsmDevice[]): IsmDevice[] {
   const by = new Map(old.map((d) => [d.key, { ...d }]));
   messages.forEach((m, i) => {
     const key = `${m.model}|${m.id ?? ""}|${m.channel ?? ""}`;

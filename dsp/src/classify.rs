@@ -149,6 +149,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ofdm_lte_nr" | "lte" => &[(410.0, 7125.0)],
         "adsb" => &[(1085.0, 1095.0)],
         "ble" => &[(2398.0, 2485.0)],
+        // 802.11b DSSS exists only in 2.4 GHz
+        "wifi" | "wifi_dsss" => &[(2398.0, 2500.0)],
         "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
         "dect" => &[(1875.0, 1935.0)],
         _ => return None,
@@ -157,7 +159,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: [&str; 7] = ["lte", "adsb", "ble", "tetra", "dect", "wifi_beacons", "fm_broadcast"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "fm_broadcast"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -178,7 +180,7 @@ pub fn realistic(c: &mut Classification, freq_hz: f64) {
     c.evidence.push(ev_d("out_of_service_range", mhz as f32, c.class.to_string()));
     (c.class, c.family) = match c.class {
         "fm_broadcast" | "fm_broadcast_mono" => ("fm_wide", "unknown"),
-        "wifi_beacons" => ("tdma_bursts", "unknown"),
+        "wifi_beacons" | "wifi_dsss" => ("tdma_bursts", "unknown"),
         _ => ("ofdm", "unknown"),
     };
     c.confidence = c.confidence.min(0.5);
@@ -231,6 +233,25 @@ pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {
     c.confidence = 0.99;
     c.evidence.push(ev_d("ble_packets", r.packets as f32, format!("{:.1}", r.seconds)));
     c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+}
+
+/// Wi-Fi beacons with a good FCS: the access points have named themselves. DSSS bursts without one still say
+/// 802.11b (Barker chips are nothing else's).
+pub fn confirm_wifi(c: &mut Classification, r: &crate::wifi::Report) {
+    if r.networks.is_empty() && r.dsss < 2 {
+        return;
+    }
+    c.family = "wifi";
+    c.evidence.push(ev_d("wifi_dsss", r.dsss as f32, format!("{:.2}", r.seconds)));
+    if r.networks.is_empty() {
+        c.class = "wifi_dsss";
+        c.confidence = 0.85;
+        return;
+    }
+    c.class = "wifi";
+    c.confidence = 0.99;
+    let names: Vec<&str> = r.networks.iter().map(|n| n.ssid.as_deref().unwrap_or("")).collect();
+    c.evidence.push(ev_d("wifi_networks", r.networks.len() as f32, names.join("\u{1f}")));
 }
 
 #[cfg(test)]

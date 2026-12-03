@@ -8,6 +8,8 @@ import { classLabel, FAMILIES } from "../classes.ts";
 import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
+import type { SeenNetwork } from "../inventory.ts";
+import { securityLabel, ssidLabel } from "../wifi.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
 import { dabBlock, SCREENS, tvChannel, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
@@ -221,6 +223,19 @@ function CellularSummary({ entries, onSelect }: SProps) {
 
 function WirelessSummary({ entries, onSelect }: SProps) {
   const wifi = entries.filter((e) => e.family === "wifi" && e.identity);
+  // every network once, with the signal it was last heard on
+  const networks = new Map<string, { n: SeenNetwork; e: Entry }>();
+  for (const e of wifi)
+    for (const n of e.identity?.wifi?.networks ?? []) {
+      const had = networks.get(n.bssid);
+      if (!had || n.last > had.n.last) networks.set(n.bssid, { n, e });
+    }
+  const named = [...networks.values()].sort((a, b) => (a.n.channel ?? 99) - (b.n.channel ?? 99) || b.n.level_db - a.n.level_db);
+  // pieces of a channel whose networks are already named say nothing new
+  const namedChannels = new Set(named.map(({ n }) => n.channel));
+  const unnamed = wifi.filter(
+    (e) => !e.identity?.wifi?.networks.length && !namedChannels.has(wifiChannel((e.s.freq_lo + e.s.freq_hi) / 2)),
+  );
   const ble = entries.filter((e) => e.identity?.ble);
   const devices = ble.flatMap((e) => e.identity!.ble!.devices);
   const kinds = new Map<string, number>();
@@ -228,16 +243,43 @@ function WirelessSummary({ entries, onSelect }: SProps) {
   if (!wifi.length && !ble.length) return <Empty text="Jeszcze nic rozpoznanego w 2,4 i 5 GHz." />;
   return (
     <div className="summary">
-      {wifi.length > 0 && (
+      {named.length > 0 && (
+        <table className="stations networks">
+          <caption>Sieci Wi-Fi</caption>
+          <tbody>
+            {named.map(({ n, e }) => (
+              <tr key={n.bssid}>
+                <th scope="row">
+                  <button className={`link${n.ssid === null ? " hidden-ssid" : ""}`} onClick={pick(e, onSelect)}>
+                    {ssidLabel(n)}
+                  </button>
+                  <span className="sub">
+                    {securityLabel(n.security)}
+                    {n.local ? "; adres wirtualny" : ""}
+                  </span>
+                </th>
+                <td className="num">{n.channel !== null ? `kanał ${n.channel}` : ""}</td>
+                <td className="num">{n.level_db.toFixed(0)} dBFS</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {unnamed.length > 0 && (
         <ul className="plain">
-          {wifi.map((e) => {
+          {unnamed.map((e) => {
             const ch = wifiChannel((e.s.freq_lo + e.s.freq_hi) / 2);
             return (
               <li key={e.key}>
                 <button className="link" onClick={pick(e, onSelect)}>
                   Wi-Fi{ch ? `, kanał ${ch}` : ""}
                 </button>{" "}
-                <span className="sub">{classLabel(e.identity!, e.rds)}; nazwy sieci przyjdą z odczytem beaconów</span>
+                <span className="sub">
+                  {classLabel(e.identity!, e.rds)}
+                  {shownFreq(e) >= 2400e6 && shownFreq(e) <= 2500e6
+                    ? "; nazwy sieci przyjdą, gdy złapię beacon 802.11b"
+                    : "; nazw z 5 GHz (beacony OFDM) jeszcze nie odczytuję"}
+                </span>
               </li>
             );
           })}

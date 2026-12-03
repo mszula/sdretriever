@@ -15,6 +15,7 @@ pub mod lte;
 pub mod rds;
 pub mod rds_synth;
 pub mod receiver;
+pub mod wifi;
 pub mod rtl_sweep;
 pub mod sweep;
 pub mod tetra;

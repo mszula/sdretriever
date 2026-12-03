@@ -1601,3 +1601,8 @@ ul.plain.summary li {
     transition: none;
   }
 }
+
+.hidden-ssid {
+  font-style: italic;
+  color: var(--ink-2);
+}

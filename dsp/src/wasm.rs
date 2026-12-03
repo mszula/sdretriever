@@ -163,6 +163,36 @@ fn tetra_candidate(f: &features::Features) -> bool {
     (10e3..=40e3).contains(&(f.width_hz as f64))
 }
 
+/// Beacons on the 2.4 GHz channel nearest `target_hz` (then its neighbours) in a 20 MS/s capture: the first
+/// channel that names a network, else the one with the most DSSS bursts.
+fn wifi_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Option<crate::wifi::Report> {
+    use crate::wifi::{channel_hz, channel_of};
+    if (fs - crate::wifi::FS).abs() > 1.0 || !(2400e6..2500e6).contains(&target_hz) {
+        return None;
+    }
+    let mut chans: Vec<u8> = (1..=14).filter(|&c| (channel_hz(c) - center_hz).abs() <= 6e6).collect();
+    let near = channel_of(target_hz);
+    chans.sort_by_key(|&c| (channel_hz(c) - channel_hz(near)).abs() as i64);
+    let mut best: Option<crate::wifi::Report> = None;
+    for c in chans.into_iter().take(3) {
+        let Some(r) = crate::wifi::report(iq, fs, channel_hz(c) - center_hz) else { continue };
+        if !r.networks.is_empty() {
+            // the beacons say which channel they are on: off by one, the weaker ones are lost, so look there
+            let said = r.networks[0].channel.filter(|&s| s != c && (1..=14).contains(&s) && (channel_hz(s) - center_hz).abs() <= 6e6);
+            if let Some(again) = said.and_then(|s| crate::wifi::report(iq, fs, channel_hz(s) - center_hz)) {
+                if again.networks.len() >= r.networks.len() {
+                    return Some(again);
+                }
+            }
+            return Some(r);
+        }
+        if best.as_ref().is_none_or(|b| r.dsss > b.dsss) {
+            best = Some(r);
+        }
+    }
+    best
+}
+
 /// One target's result from an IQ capture.
 #[derive(Serialize)]
 struct Identified {
@@ -177,6 +207,7 @@ struct Identified {
     tetra: Option<crate::tetra::Cell>,
     dect: Option<crate::dect::Report>,
     am: Option<crate::am::Report>,
+    wifi: Option<crate::wifi::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -263,6 +294,10 @@ impl Identifier {
             if let Some(r) = &am {
                 classify::confirm_am(&mut classification, r);
             }
+            let wifi = if adsb.is_none() && ble.is_none() { wifi_report(&iq, fs, center_hz, center_hz + off) } else { None };
+            if let Some(r) = &wifi {
+                classify::confirm_wifi(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -281,6 +316,10 @@ impl Identifier {
                     (f0, f0)
                 }
                 "adsb" => (Some(1090e6), Some(1090e6)),
+                "wifi" => {
+                    let f0 = wifi.as_ref().and_then(|r| r.networks.first()).and_then(|n| n.channel).filter(|c| (1..=14).contains(c)).map(crate::wifi::channel_hz);
+                    (f0, f0)
+                }
                 "tetra" => {
                     let f0 = tetra.as_ref().map(|t| center_hz + t.offset_hz);
                     (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 2500.0)))
@@ -295,7 +334,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -508,6 +547,14 @@ impl NarrowListener {
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
+}
+
+/// The demo's access points (802.11b beacons) on 2.4 GHz `channel` as a cs8 capture at 20 MS/s, the channel
+/// `offset_hz` from the centre, `t0` seconds into their schedule.
+#[wasm_bindgen]
+pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let aps = if channel == 6 { crate::wifi::demo_aps(channel) } else { crate::wifi::demo_cafe(channel) };
+    crate::wifi::synth_capture(&aps, crate::wifi::FS, offset_hz, t0, seconds, seed as u64)
 }
 
 /// A capture's target as 1 MS/s cu8 for rtl_433 (433/868 MHz devices).

@@ -1,5 +1,8 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 // Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers. "credentialless"
@@ -9,9 +12,33 @@ const isolation = {
   "Cross-Origin-Embedder-Policy": "credentialless",
 };
 
+// Dev only: the app's recent IQ captures to ../skany/dumps (store.dumpCaptures()), for looking at them natively
+const dumps: Plugin = {
+  name: "eter-dumps",
+  configureServer(server) {
+    const dir = resolve(__dirname, "../skany/dumps");
+    server.middlewares.use("/__dump", (req, res) => {
+      if (req.method !== "POST") {
+        res.statusCode = 405;
+        res.end();
+        return;
+      }
+      const name = (new URL(req.url ?? "", "http://x").searchParams.get("name") ?? "capture.cs8").replace(/[^\w.-]/g, "_");
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, name), Buffer.concat(chunks));
+        res.end(join(dir, name));
+      });
+    });
+  },
+};
+
 export default defineConfig({
   plugins: [
     react(),
+    dumps,
     VitePWA({
       registerType: "autoUpdate",
       manifest: {

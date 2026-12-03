@@ -1,7 +1,8 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, so another language is a second table, not a change in the DSP.
-import { count } from "./words.ts";
-import type { AdsbReport, BleReport, Classification, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell } from "./radio/protocol.ts";
+import { count, plural } from "./words.ts";
+import type { AdsbReport, BleReport, Classification, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import { mainNetwork, ssidLabel } from "./wifi.ts";
 
 export type Family =
   | "broadcast"
@@ -41,6 +42,8 @@ const CLASS_LABELS: Record<string, string> = {
   ism_device: "Urządzenie 433/868 MHz",
   ofdm_wifi: "Wi-Fi",
   wifi_beacons: "Wi-Fi: punkt dostępowy (beacony)",
+  wifi: "Wi-Fi: sieć",
+  wifi_dsss: "Wi-Fi 802.11b (DSSS)",
   ofdm_dab: "Radio cyfrowe DAB",
   ofdm_dvbt: "OFDM o parametrach DVB-T/T2",
   ofdm: "OFDM, nieznany standard",
@@ -56,7 +59,7 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] } },
+  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] } },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -71,6 +74,11 @@ export function classLabel(
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
   if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
   if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
+  if (c.class === "wifi" && c.wifi?.networks.length) {
+    const n = c.wifi.networks.length;
+    const main = mainNetwork(c.wifi.networks)!;
+    return `Wi-Fi: ${ssidLabel(main)}${n > 1 ? ` i ${n - 1} ${plural(n - 1, "inna", "inne", "innych")}` : ""}`;
+  }
   return CLASS_LABELS[c.class] ?? c.class;
 }
 
@@ -109,6 +117,10 @@ export function evidenceText(e: Evidence): string | null {
       return `RDS odebrane (${num(e.value)} grup)`;
     case "lte_cells":
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
+    case "wifi_dsss":
+      return `${count(e.value, "paczka", "paczki", "paczek")} 802.11b DSSS (kod Barkera, 11 chipów na bit)${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
+    case "wifi_networks":
+      return `beacony z poprawną sumą kontrolną od ${count(e.value, "punktu dostępowego", "punktów dostępowych", "punktów dostępowych")}: sieć przedstawiła się nazwą`;
     case "wifi_beacon_ms":
       return `odzywa się co ${num(e.value, 1)} ms: tak co 100 jednostek czasu (TU) punkty dostępowe Wi-Fi rozgłaszają swoją sieć`;
     case "image_suspect":
