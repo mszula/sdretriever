@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
 import { classLabel } from "./classes.ts";
+import { SCREENS, type ScreenId } from "./screens.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
@@ -174,6 +175,8 @@ type Snapshot = {
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
   skipKnown: boolean;
+  /** The screen whose bands alone are swept (null: the settings' whole range). */
+  focus: ScreenId | null;
 };
 
 const BAND_PLAN_KEY = "eter.bandPlan";
@@ -223,7 +226,10 @@ class Store {
     sensing: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
+    focus: null,
   };
+  /** The settings to go back to when a screen's focus ends. */
+  private beforeFocus: ScanSettings | null = null;
   /** The newest journal events, newest first. */
   journal: JournalEvent[] = [];
 
@@ -893,6 +899,22 @@ class Store {
       else out.push([a, b]);
     }
     return out;
+  }
+
+  /** Sweep only a screen's bands (null: back to what was swept before). */
+  focusOn(id: ScreenId | null) {
+    const screen = SCREENS.find((x) => x.id === id);
+    if (!id || !screen?.bands) {
+      const back = this.beforeFocus;
+      this.beforeFocus = null;
+      this.set({ focus: null, settings: back ?? { ...this.snap.settings, focusMhz: undefined } });
+    } else {
+      this.beforeFocus ??= this.snap.settings;
+      const lo = Math.min(...screen.bands.map((b) => b[0]));
+      const hi = Math.max(...screen.bands.map((b) => b[1]));
+      this.set({ focus: id, settings: { ...this.snap.settings, loMhz: Math.max(1, lo), hiMhz: Math.min(6000, hi), focusMhz: screen.bands } });
+    }
+    if (this.snap.scanning) this.restart();
   }
 
   setSkipKnown(on: boolean) {

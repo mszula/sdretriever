@@ -13,6 +13,8 @@ export type ScanSettings = {
   rtlGain: number | null;
   /** Bands (MHz) the sweep may leave out: the known steady transmitters' (HackRF; whole 20 MHz steps only). */
   skipMhz?: [number, number][];
+  /** Only these bands (MHz): a screen's "sweep only this" (HackRF; steps that touch them). */
+  focusMhz?: [number, number][];
 };
 
 /** Bin grid of one radio's sweep rows. */

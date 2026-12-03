@@ -41,7 +41,7 @@ async function scan(s: ScanSettings, resume = false) {
   const r = radio;
   lastScan = s;
   const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), 20);
-  const ranges = sweepRanges(lo, hi, s.skipMhz ?? []);
+  const ranges = sweepRanges(lo, hi, s.skipMhz ?? [], s.focusMhz ?? []);
   // a restart on the same grid (other bands skipped) keeps the detector's history
   const sameGrid = assembler !== null && asmKey === `${lo}|${hi}|${s.binHz}`;
   asmKey = `${lo}|${hi}|${s.binHz}`;
@@ -70,12 +70,13 @@ async function scan(s: ScanSettings, resume = false) {
 const STEP_MHZ = 20;
 const MAX_RANGES = 10; // what HackRF's sweep mode takes
 
-/** lo..hi in 20 MHz steps, leaving out steps that lie wholly in a skipped band. The first step always stays: the
- *  assembler starts a new row when the sweep comes back to it. */
-function sweepRanges(lo: number, hi: number, skip: [number, number][]): [number, number][] {
+/** lo..hi in 20 MHz steps, leaving out steps that lie wholly in a skipped band or (with a focus) touch none of
+ *  the focus bands. The first step always stays: the assembler starts a new row when the sweep comes back to it. */
+function sweepRanges(lo: number, hi: number, skip: [number, number][], focus: [number, number][]): [number, number][] {
   const out: [number, number][] = [];
   for (let f = lo; f < hi; f += STEP_MHZ) {
-    const skipped = f > lo && skip.some(([a, b]) => f >= a && f + STEP_MHZ <= b);
+    const outside = focus.length > 0 && !focus.some(([a, b]) => f < b && f + STEP_MHZ > a);
+    const skipped = f > lo && (outside || skip.some(([a, b]) => f >= a && f + STEP_MHZ <= b));
     if (skipped) continue;
     const last = out.at(-1);
     if (last && last[1] === f) last[1] = f + STEP_MHZ;

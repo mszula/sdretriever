@@ -720,28 +720,33 @@ select.btn {
   }
 }
 
-.detail .devices {
+.detail .devices,
+.summary .devices {
   list-style: none;
   margin: 10px 0 0;
   padding: 0;
 }
 
-.detail .devices li {
+.detail .devices li,
+.summary .devices li {
   padding: 8px 0;
   border-top: 1px solid var(--rule);
 }
 
-.detail .devices .what {
+.detail .devices .what,
+.summary .devices .what {
   font-weight: 600;
   font-size: 15px;
 }
 
-.detail .devices .meta {
+.detail .devices .meta,
+.summary .devices .meta {
   margin-top: 2px;
   font-variant-numeric: tabular-nums;
 }
 
-.detail .devices .facts {
+.detail .devices .facts,
+.summary .devices .facts {
   margin-top: 2px;
   font-size: 13px;
 }
@@ -1044,4 +1049,234 @@ select.btn {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+nav.screens {
+  display: flex;
+  gap: 2px;
+  margin: 18px 24px 0;
+  border-bottom: 1px solid var(--rule);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+nav.screens button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 10px 8px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  font-family: var(--condensed);
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+nav.screens button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+nav.screens button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+nav.screens .n {
+  font-family: var(--text);
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+nav.screens .focus-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--focus);
+}
+
+.screen-head {
+  margin: 0 0 14px;
+}
+
+.screen-head .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.screen-head h2 {
+  margin: 0;
+  font-family: var(--condensed);
+  font-size: 26px;
+}
+
+.screen-head .count {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.screen-head .note {
+  margin: 4px 0 8px;
+}
+
+.screen-head .focus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.summary {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border-radius: 4px;
+  background: var(--sheet);
+}
+
+.summary p {
+  margin: 0 0 8px;
+}
+
+.summary p .btn {
+  margin: 4px 6px 0 0;
+}
+
+.summary table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 0 0 6px;
+}
+
+.summary th,
+.summary td {
+  padding: 5px 8px 5px 0;
+  border-top: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.summary thead th {
+  border-top: 0;
+  font-weight: 500;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.summary tbody th {
+  font-weight: 600;
+}
+
+.summary .num {
+  white-space: nowrap;
+}
+
+.summary tr.playing th .link {
+  color: var(--focus);
+}
+
+.summary .sub {
+  display: block;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.summary li .sub {
+  display: inline;
+}
+
+.summary ul.plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.summary ul.plain li {
+  padding: 5px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.summary ul.plain li:first-child {
+  border-top: 0;
+}
+
+ul.plain.summary {
+  list-style: none;
+  padding: 8px 14px;
+}
+
+ul.plain.summary li {
+  padding: 5px 0;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.icon-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--sheet);
+  border-color: var(--ink);
+}
+
+.icon-btn:focus-visible,
+.link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.meter {
+  display: block;
+  width: 80px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--rule);
+  overflow: hidden;
+}
+
+.meter span {
+  display: block;
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.summary .devices {
+  margin: 8px 0 0;
 }

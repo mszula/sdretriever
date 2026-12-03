@@ -66,7 +66,22 @@ export function currentEntries(radios: Record<RadioKind, RadioState>, sessionSta
       });
     }
   }
-  return out;
+  // two inventory entries for one station (pieces recorded before it was recognised) land on the same channel:
+  // keep the stronger
+  const byChannel = new Map<string, Entry>();
+  const rest: Entry[] = [];
+  for (const e of out) {
+    const ch = e.identity?.channelHz;
+    if (ch === undefined) {
+      rest.push(e);
+      continue;
+    }
+    const k = `${e.radio}|${ch}`;
+    const prev = byChannel.get(k);
+    if (!prev || e.s.peak_db > prev.s.peak_db) byChannel.set(k, prev ? { ...e, s: joined(prev.s, e.s) } : e);
+    else byChannel.set(k, { ...prev, s: joined(prev.s, e.s) });
+  }
+  return [...byChannel.values(), ...rest];
 }
 
 /** Two detections of one transmitter as one: the stronger one's peak over both ranges. */

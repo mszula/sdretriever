@@ -2,11 +2,13 @@ import { Radar, ScrollText } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Journal } from "./components/Journal.tsx";
+import { ScreenHeader, ScreenSummary, screenColor } from "./components/Screens.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SignalDetail } from "./components/SignalDetail.tsx";
 import { SignalList } from "./components/SignalList.tsx";
 import { DEFAULT_VIEW, FULL_VIEW, SpectrumMap, type View } from "./components/SpectrumMap.tsx";
 import { TopBar } from "./components/TopBar.tsx";
+import { SCREENS, screenOf, type ScreenId } from "./screens.ts";
 import { currentEntries, findEntry, plural, type Entry, type Selection } from "./signals.ts";
 import { useStore } from "./store.ts";
 
@@ -16,7 +18,7 @@ export function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [showSpurs, setShowSpurs] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pane, setPane] = useState<"around" | "journal">("around");
+  const [pane, setPane] = useState<"around" | "journal" | ScreenId>("around");
 
   const entries = useMemo(
     () => currentEntries(snap.radios, snap.sessionStart, snap.bandPlan),
@@ -59,32 +61,52 @@ export function App() {
         />
         <Stats />
       </div>
+      <nav className="screens" role="tablist" aria-label="Widok">
+        <button role="tab" aria-selected={pane === "around"} onClick={() => setPane("around")}>
+          <Radar className="icon" size={18} aria-hidden="true" /> Wokół Ciebie
+          <span className="n">{entries.length}</span>
+        </button>
+        {SCREENS.map((sc) => {
+          const n = entries.filter((e) => screenOf(e) === sc.id).length;
+          const Icon = sc.icon;
+          return (
+            <button key={sc.id} role="tab" aria-selected={pane === sc.id} onClick={() => setPane(sc.id)}>
+              <Icon className="icon" size={18} style={{ color: n ? screenColor(sc.id) : undefined }} aria-hidden="true" /> {sc.label}
+              {n > 0 && <span className="n">{n}</span>}
+              {snap.focus === sc.id && <span className="focus-dot" title="Skan tylko w tym paśmie" />}
+            </button>
+          );
+        })}
+        <button role="tab" aria-selected={pane === "journal"} onClick={() => setPane("journal")}>
+          <ScrollText className="icon" size={18} aria-hidden="true" /> Dziennik
+        </button>
+      </nav>
       <main className="lower">
         <div>
-          <div className="tabs" role="tablist" aria-label="Widok">
-            <button role="tab" aria-selected={pane === "around"} onClick={() => setPane("around")}>
-              <Radar className="icon" size={18} aria-hidden="true" /> Wokół Ciebie
-            </button>
-            <button role="tab" aria-selected={pane === "journal"} onClick={() => setPane("journal")}>
-              <ScrollText className="icon" size={18} aria-hidden="true" /> Dziennik
-            </button>
-          </div>
-          {pane === "around" ? (
-            <SignalList
-              entries={entries}
-              selection={selection}
-              onSelect={select}
-              showSpurs={showSpurs}
-              onShowSpurs={setShowSpurs}
-              scanning={snap.scanning}
-              radios={Object.values(snap.radios)}
-              onFingerprint={() => {
-                setSettingsOpen(true);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-            />
-          ) : (
+          {pane === "journal" ? (
             <Journal entries={entries} onSelect={select} />
+          ) : (
+            <>
+              {pane !== "around" && (
+                <>
+                  <ScreenHeader id={pane} entries={entries.filter((e) => screenOf(e) === pane)} />
+                  <ScreenSummary id={pane} entries={entries.filter((e) => screenOf(e) === pane)} onSelect={select} />
+                </>
+              )}
+              <SignalList
+                entries={pane === "around" ? entries : entries.filter((e) => screenOf(e) === pane)}
+                selection={selection}
+                onSelect={select}
+                showSpurs={showSpurs}
+                onShowSpurs={setShowSpurs}
+                scanning={snap.scanning}
+                radios={Object.values(snap.radios)}
+                onFingerprint={() => {
+                  setSettingsOpen(true);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              />
+            </>
           )}
         </div>
         <SignalDetail entry={findEntry(entries, selection)} onShow={showOnMap} />
