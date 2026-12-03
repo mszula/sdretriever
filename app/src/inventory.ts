@@ -3,18 +3,24 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { BleReport, Classification, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 4;
+export const RECOGNITION_VERSION = 5;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
-export type Identity = Classification & { at: number; v?: number; lte?: LteCarrier; ble?: BleReport & { at: number } };
+export type Identity = Classification & {
+  at: number;
+  v?: number;
+  lte?: LteCarrier;
+  ble?: BleReport & { at: number };
+  adsb?: AdsbReport & { at: number };
+};
 
 export type Emitter = {
   id?: number;
@@ -164,6 +170,7 @@ export class Inventory {
     rds: RdsStation | null,
     lte: LteCarrier | null = null,
     ble: BleReport | null = null,
+    adsb: AdsbReport | null = null,
   ) {
     const e = this.emitters.get(id);
     if (!e) return;
@@ -172,11 +179,21 @@ export class Inventory {
     const fresh =
       !old || old.v !== RECOGNITION_VERSION || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
     const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
+    const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
     if (fresh)
-      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}) };
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}) };
     else e.identity = { ...old, at: now };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
+    if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
     if (rds) e.rds = rds;
+    await this.db.put("emitters", e);
+  }
+
+  /** The sky at the end of tracking, on the signal it was started from. */
+  async setAdsb(id: number, adsb: AdsbReport) {
+    const e = this.emitters.get(id);
+    if (!e?.identity) return;
+    e.identity = { ...e.identity, adsb: { ...adsb, at: Date.now() } };
     await this.db.put("emitters", e);
   }
 

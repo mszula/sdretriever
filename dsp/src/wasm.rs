@@ -143,6 +143,11 @@ fn ble_candidate(f: &features::Features, fs: f64) -> bool {
     fs >= 2.0e6 && f.envelope.duty < 0.9 && (0.3e6..=3.0e6).contains(&(f.width_hz as f64))
 }
 
+/// Worth a Mode S attempt: rare pulse trains (a frame is 64 or 120 µs) at least half a megahertz wide.
+fn adsb_candidate(f: &features::Features, fs: f64) -> bool {
+    fs >= 2.0e6 && f.envelope.duty < 0.5 && f.envelope.burst_ms <= 0.5 && f.width_hz >= 0.5e6
+}
+
 /// One target's result from an IQ capture.
 #[derive(Serialize)]
 struct Identified {
@@ -153,6 +158,7 @@ struct Identified {
     /// Confirmed carriers inside the target (a merged target can hold several operators' carriers).
     lte: Vec<crate::lte::Carrier>,
     ble: Option<crate::ble::Report>,
+    adsb: Option<crate::adsb::Report>,
 }
 
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
@@ -203,12 +209,16 @@ impl Identifier {
             if lte.iter().any(|c| !c.cells.is_empty()) {
                 classify::confirm_lte(&mut classification, &lte);
             }
-            // short bursts about 1 MHz wide: try Bluetooth LE advertising, the CRC decides
-            let ble = if ble_candidate(&f, fs) { crate::ble::report(&iq, fs, *off) } else { None };
+            // short pulse trains: try Mode S, then Bluetooth LE advertising; the CRC decides
+            let adsb = if adsb_candidate(&f, fs) { crate::adsb::report(&iq, fs, *off) } else { None };
+            if let Some(r) = &adsb {
+                classify::confirm_adsb(&mut classification, r);
+            }
+            let ble = if adsb.is_none() && ble_candidate(&f, fs) { crate::ble::report(&iq, fs, *off) } else { None };
             if let Some(r) = &ble {
                 classify::confirm_ble(&mut classification, r);
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -299,4 +309,60 @@ pub fn synth_fm(fs: f64, seconds: f64, offsets: &[f64], ids: &[u32], seed: u32) 
         })
         .collect();
     crate::rds_synth::synth_cs8(fs, seconds, &stations, 0.03, seed as u64)
+}
+
+/// Follows aircraft in a continuous 2 MS/s cs8 stream (Mode S / ADS-B).
+#[wasm_bindgen]
+pub struct AdsbTracker {
+    demod: crate::adsb::Demodulator,
+    tracker: crate::adsb::Tracker,
+    samples: u64,
+}
+
+impl Default for AdsbTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen]
+impl AdsbTracker {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self { demod: crate::adsb::Demodulator::new(), tracker: crate::adsb::Tracker::new(), samples: 0 }
+    }
+
+    /// New samples; returns how many frames with a good CRC they held.
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        let iq = cs8_to_complex(cs8);
+        self.samples += iq.len() as u64;
+        let (f, ap) = self.demod.push(&iq);
+        self.tracker.add(&f, &ap, crate::adsb::FS);
+        f.len() as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.samples as f64 / crate::adsb::FS
+    }
+
+    pub fn frames(&self) -> f64 {
+        self.tracker.frames as f64
+    }
+
+    /// Aircraft heard in the last `max_age_s`; ones silent for five minutes are forgotten.
+    pub fn aircraft(&mut self, max_age_s: f64) -> Result<JsValue, JsValue> {
+        let now = self.seconds();
+        self.tracker.forget_older(now, 300.0);
+        self.tracker
+            .aircraft(now, max_age_s)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's aircraft around (lat, lon) as a cs8 capture at `fs`, `offset_hz` from its centre, `t0` seconds into
+/// their flight.
+#[wasm_bindgen]
+pub fn synth_adsb(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    crate::adsb::synth_capture(&crate::adsb::demo_fleet(lat, lon), t0, seconds, fs, offset_hz, seed as u64)
 }

@@ -1,15 +1,26 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, so another language is a second table, not a change in the DSP.
 import { count } from "./words.ts";
-import type { BleReport, Classification, Evidence, LteCarrier, RdsStation } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, Evidence, LteCarrier, RdsStation } from "./radio/protocol.ts";
 
-export type Family = "broadcast" | "tv" | "cellular" | "wifi" | "data" | "voice" | "carrier" | "unknown" | "pending";
+export type Family =
+  | "broadcast"
+  | "tv"
+  | "cellular"
+  | "wifi"
+  | "aviation"
+  | "data"
+  | "voice"
+  | "carrier"
+  | "unknown"
+  | "pending";
 
 export const FAMILIES: Record<Family, { label: string; color: string }> = {
   broadcast: { label: "Radio", color: "#e39a0b" },
   tv: { label: "Telewizja i obraz (COFDM)", color: "#8a55d6" },
   cellular: { label: "Telefonia komórkowa", color: "#2f7de1" },
   wifi: { label: "Wi-Fi", color: "#de5fa8" },
+  aviation: { label: "Lotnictwo", color: "#27456e" },
   data: { label: "Transmisja danych", color: "#4e9f3d" },
   voice: { label: "Głos analogowy", color: "#0e9e96" },
   carrier: { label: "Nośne", color: "#6b7a90" },
@@ -23,6 +34,7 @@ const CLASS_LABELS: Record<string, string> = {
   ofdm_lte_nr: "LTE / 5G",
   lte: "LTE",
   ble: "Bluetooth LE",
+  adsb: "ADS-B: transpondery samolotów",
   ofdm_wifi: "Wi-Fi",
   wifi_beacons: "Wi-Fi: punkt dostępowy (beacony)",
   ofdm_dab: "Radio cyfrowe DAB",
@@ -38,7 +50,11 @@ const CLASS_LABELS: Record<string, string> = {
   unknown: "Nie wiadomo, co to",
 };
 
-export function classLabel(c: Classification & { lte?: LteCarrier; ble?: BleReport }, rds?: RdsStation | null): string {
+export function classLabel(
+  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport },
+  rds?: RdsStation | null,
+): string {
+  if (c.class === "adsb" && c.adsb) return `ADS-B: ${count(c.adsb.aircraft.length, "samolot", "samoloty", "samolotów")}`;
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
   if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
   if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
@@ -82,6 +98,10 @@ export function evidenceText(e: Evidence): string | null {
       return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
     case "wifi_beacon_ms":
       return `odzywa się co ${num(e.value, 1)} ms: tak co 100 jednostek czasu (TU) punkty dostępowe Wi-Fi rozgłaszają swoją sieć`;
+    case "adsb_frames":
+      return `${count(e.value, "ramka", "ramki", "ramek")} Mode S z poprawną sumą kontrolną${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
+    case "adsb_aircraft":
+      return `${count(e.value, "samolot", "samoloty", "samolotów")} po adresach ICAO`;
     case "ble_packets":
       return `${count(e.value, "pakiet", "pakiety", "pakietów")} Bluetooth LE z poprawną sumą kontrolną${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
     case "ble_devices":

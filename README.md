@@ -30,7 +30,7 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - `dsp/` - crate Rust: składanie przebiegów sweep (`sweep.rs`), programowy sweep RTL-SDR (`rtl_sweep.rs`),
   detektor (`detector.rs`). `cargo test` w katalogu `dsp/`; `cargo run --release --example csv -- plik.csv` puszcza
   detektor na nagraniu z `hackrf_sweep -r`.
-- Rozpoznawanie: cechy sygnału (`features.rs`) i klasa (`classify.rs`), potwierdzane dekoderami: RDS (`rds.rs`), LTE PCI (`lte.rs`), BLE (`ble.rs`). `--example identify` puszcza całą ścieżkę
+- Rozpoznawanie: cechy sygnału (`features.rs`) i klasa (`classify.rs`), potwierdzane dekoderami: RDS (`rds.rs`), LTE PCI (`lte.rs`), BLE (`ble.rs`), ADS-B (`adsb.rs`). `--example identify` puszcza całą ścieżkę
   rozpoznania z aplikacji.
 - `app/src/radio/` - sterownik HackRF przez WebUSB (`hackrf.ts`) i workery radiów oraz analizy.
 - `app/tools/hackrf-probe.ts` - ten sam sterownik uruchomiony w Node przez pakiet `usb`, do sprawdzenia

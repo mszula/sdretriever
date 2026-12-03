@@ -2,10 +2,11 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers.
+// Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers. "credentialless"
+// rather than "require-corp", so map tiles (served without CORP headers) still load, just without cookies.
 const isolation = {
   "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Embedder-Policy": "credentialless",
 };
 
 export default defineConfig({

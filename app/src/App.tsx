@@ -93,7 +93,12 @@ function Stats() {
           wstrzymany
         </span>
       )}
-      {snap.scanning && rec.enabled && !snap.listening && (rec.busy || rec.queued > 0) && (
+      {snap.tracking && (
+        <span>
+          Śledzisz samoloty na 1090 MHz ({snap.tracking.aircraft.length} w ostatniej minucie), skan wstrzymany
+        </span>
+      )}
+      {snap.scanning && rec.enabled && !snap.listening && !snap.tracking && (rec.busy || rec.queued > 0) && (
         <span>
           Rozpoznaję: nagrywam wycinek IQ{rec.queued > 0 && `, w kolejce ${rec.queued}`}
         </span>

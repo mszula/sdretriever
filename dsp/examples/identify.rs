@@ -1,6 +1,6 @@
 //! The app's recognition path (features → class → decoder confirmation) on a cs8 capture, natively:
 //!   cargo run --release --example identify -- capture.cs8 FS CENTER_HZ TARGET_HZ WIDTH_HZ [SECONDS]
-use eter_dsp::classify::{classify, confirm_ble, confirm_lte};
+use eter_dsp::classify::{classify, confirm_adsb, confirm_ble, confirm_lte};
 use eter_dsp::features::analyze;
 use eter_dsp::filter::cs8_to_complex;
 use eter_dsp::lte::carriers_in;
@@ -30,7 +30,15 @@ fn main() {
     if lte.iter().any(|l| !l.cells.is_empty()) {
         confirm_lte(&mut c, &lte);
     }
-    let ble = if fs >= 2.0e6 && f.envelope.duty < 0.9 && (0.3e6..=3.0e6).contains(&(f.width_hz as f64)) {
+    let adsb = if fs >= 2.0e6 && f.envelope.duty < 0.5 && f.envelope.burst_ms <= 0.5 && f.width_hz >= 0.5e6 {
+        eter_dsp::adsb::report(&iq, fs, target - center)
+    } else {
+        None
+    };
+    if let Some(r) = &adsb {
+        confirm_adsb(&mut c, r);
+    }
+    let ble = if adsb.is_none() && fs >= 2.0e6 && f.envelope.duty < 0.9 && (0.3e6..=3.0e6).contains(&(f.width_hz as f64)) {
         eter_dsp::ble::report(&iq, fs, target - center)
     } else {
         None
@@ -39,6 +47,12 @@ fn main() {
         confirm_ble(&mut c, r);
     }
     println!("class {} ({:.2}), features {} ms, total {} ms", c.class, c.confidence, t_features, t.elapsed().as_millis());
+    if let Some(r) = adsb {
+        println!("  Mode S: {} frames in {:.1} s", r.frames, r.seconds);
+        for a in r.aircraft {
+            println!("    {} {:?} {:?} ft {:?} {:?}", a.icao, a.callsign, a.altitude_ft, a.lat, a.lon);
+        }
+    }
     if let Some(r) = ble {
         println!("  BLE {} packets in {:.1} s, {} devices, ≈{} radios", r.packets, r.seconds, r.devices.len(), r.radios);
         for d in r.devices {

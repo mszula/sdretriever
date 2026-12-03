@@ -177,7 +177,7 @@ mod tests {
 }
 
 /// Kaiser window, β as in scipy.
-fn kaiser(n: usize, beta: f64) -> Vec<f64> {
+pub(crate) fn kaiser(n: usize, beta: f64) -> Vec<f64> {
     let i0 = |x: f64| {
         // modified Bessel function of the first kind, order 0 (power series)
         let (mut sum, mut term, mut k) = (1.0, 1.0, 1.0);

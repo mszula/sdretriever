@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
-import type { BleReport, LteCarrier, RdsStation } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, LteCarrier, RdsStation } from "../radio/protocol.ts";
 import { count } from "../words.ts";
 import { ago, kindText, type Entry } from "../signals.ts";
-import { store, useStore } from "../store.ts";
+import { store, useStore, type Tracking } from "../store.ts";
+import { AircraftMap, label } from "./AircraftMap.tsx";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
@@ -30,7 +31,11 @@ export function SignalDetail({ entry, onShow }: Props) {
   const hackrf = snap.radios.hackrf;
   const canListen = !!identity && FM_CLASSES.has(identity.class) && hackrf.status !== "absent" && entry.radio === "hackrf";
   const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - s.freq) < 150e3;
-  const canRecognize = snap.scanning && snap.recognition.enabled && !snap.listening && hackrf.status === "scanning";
+  const canRecognize =
+    snap.scanning && snap.recognition.enabled && !snap.listening && !snap.tracking && hackrf.status === "scanning";
+  const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
+  const canTrack = identity?.class === "adsb" && hackrf.status !== "absent" && entry.radio === "hackrf";
+  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
 
   return (
@@ -47,6 +52,9 @@ export function SignalDetail({ entry, onShow }: Props) {
       {rds && <RdsBlock rds={rds} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
+      {(trackingHere || canTrack) && (
+        <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
+      )}
 
       {(canListen || listeningHere) && (
         <div className="listen">
@@ -208,6 +216,107 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+const nf = (v: number) => Math.round(v).toLocaleString("pl-PL");
+
+function distanceKm(a: { lat: number; lon: number }, lat: number, lon: number): number {
+  const r = Math.PI / 180;
+  const h = Math.sin(((lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(lat * r) * Math.sin(((lon - a.lon) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; home: { lat: number; lon: number } | null; now?: number }) {
+  return (
+    <table className="aircraft">
+      <thead>
+        <tr>
+          <th scope="col">Lot</th>
+          <th scope="col">Wysokość</th>
+          <th scope="col">Prędkość</th>
+          <th scope="col">Kurs</th>
+          {home && <th scope="col">Od Ciebie</th>}
+          {now !== undefined && <th scope="col">Ostatnio</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {aircraft.map((a) => {
+          const alt = a.altitude_ft ?? a.gnss_altitude_ft;
+          return (
+            <tr key={a.icao}>
+              <th scope="row" title={`adres ICAO ${a.icao}`}>
+                {label(a)}
+                {a.callsign && <span className="icao">{a.icao}</span>}
+              </th>
+              <td title={alt !== null ? `${nf(alt)} ft` : undefined}>
+                {alt !== null ? `${nf(alt * 0.3048)} m` : "–"}
+                {a.vertical_rate_fpm !== null && Math.abs(a.vertical_rate_fpm) >= 256 && (
+                  <span className="climb">{a.vertical_rate_fpm > 0 ? " ↑" : " ↓"}</span>
+                )}
+              </td>
+              <td title={a.speed_kt !== null ? `${nf(a.speed_kt)} kt ${a.speed_kind}` : undefined}>
+                {a.speed_kt !== null ? `${nf(a.speed_kt * 1.852)} km/h` : "–"}
+              </td>
+              <td>{a.track_deg !== null ? `${nf(a.track_deg)}°` : "–"}</td>
+              {home && <td>{a.lat !== null && a.lon !== null ? `${nf(distanceKm(home, a.lat, a.lon))} km` : "–"}</td>}
+              {now !== undefined && <td>{nf(Math.max(0, now - a.last_s))} s</td>}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function AdsbBlock({
+  tracking,
+  snapshot,
+  home,
+  emitterId,
+  freq,
+}: {
+  tracking: Tracking | null;
+  snapshot: (AdsbReport & { at: number }) | null;
+  home: { lat: number; lon: number } | null;
+  emitterId?: number;
+  freq: number;
+}) {
+  const aircraft = tracking ? tracking.aircraft : (snapshot?.aircraft ?? []);
+  const placed = aircraft.filter((a) => a.lat !== null);
+  const time = snapshot && new Date(snapshot.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="rds adsb" aria-live="off">
+      <div className="ps">{tracking ? "Samoloty na żywo" : "Samoloty"}</div>
+      <div className="meta">
+        {tracking
+          ? tracking.live
+            ? `${count(aircraft.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie, ${count(tracking.frames, "ramka", "ramki", "ramek")} w ${nf(tracking.seconds)} s. Skan jest wstrzymany.`
+            : "Stroję radio na 1090 MHz…"
+          : snapshot
+            ? `O ${time}, w ${snapshot.seconds.toFixed(1).replace(".", ",")} s nagrania: ${count(snapshot.frames, "ramka", "ramki", "ramek")} od ${count(snapshot.aircraft.length, "samolotu", "samolotów", "samolotów")}.`
+            : null}
+      </div>
+      {(tracking || placed.length > 0) && <AircraftMap aircraft={aircraft} home={home} />}
+      {aircraft.length > 0 && <AircraftTable aircraft={aircraft} home={home} now={tracking?.seconds} />}
+      <div className="listen">
+        {tracking ? (
+          <button className="btn primary" onClick={() => store.endTracking()}>
+            Przestań śledzić
+          </button>
+        ) : (
+          <>
+            <button className="btn primary" onClick={() => store.track(1090e6, emitterId)}>
+              Śledź samoloty
+            </button>
+            <span className="note small">
+              HackRF przestanie skanować i zostanie na {formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3)}.
+              Pozycje przychodzą parami co kilka sekund.
+            </span>
+          </>
+        )}
+      </div>
     </div>
   );
 }

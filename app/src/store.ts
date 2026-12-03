@@ -1,4 +1,5 @@
-// Main-thread state: radio and analysis workers, recognition captures, listening, the inventory and GPS.
+// Main-thread state: radio and analysis workers, recognition captures, listening, aircraft tracking, the inventory
+// and GPS.
 // React reads it via useSyncExternalStore; the canvas reads the large arrays straight from here and redraws when
 // `version` changes.
 import { useSyncExternalStore } from "react";
@@ -8,6 +9,7 @@ import { Geo, type GeoState } from "./geo.ts";
 import { Inventory, RECOGNITION_VERSION, type Emitter } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
+  Aircraft,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -104,6 +106,16 @@ export type Listening = {
   live: boolean;
 };
 
+export type Tracking = {
+  freqHz: number;
+  emitterId?: number;
+  aircraft: Aircraft[];
+  frames: number;
+  seconds: number;
+  /** The radio confirmed it is tuned and decoding. */
+  live: boolean;
+};
+
 function emptyRadio(kind: RadioKind): RadioState {
   return {
     kind,
@@ -135,6 +147,7 @@ type Snapshot = {
   bandPlan: BandPlan;
   recognition: { enabled: boolean; queued: number; busy: boolean; done: number };
   listening: Listening | null;
+  tracking: Tracking | null;
 };
 
 const BAND_PLAN_KEY = "eter.bandPlan";
@@ -174,6 +187,7 @@ class Store {
       done: 0,
     },
     listening: null,
+    tracking: null,
   };
 
   async init() {
@@ -255,6 +269,7 @@ class Store {
     if (kind === "hackrf") {
       this.dropJobs();
       if (this.snap.listening) void this.endListening();
+      if (this.snap.tracking) this.set({ tracking: null });
     }
     if (!Object.keys(this.workers).length && this.snap.scanning) this.stop();
   }
@@ -344,6 +359,17 @@ class Store {
       case "audio":
         this.audio.push(m.samples, m.rate);
         break;
+      case "tracking":
+        if (m.freqHz === null) {
+          if (this.snap.tracking) void this.keepSky(this.snap.tracking);
+          this.set({ tracking: null });
+        } else if (this.snap.tracking) {
+          this.set({ tracking: { ...this.snap.tracking, live: true } });
+        }
+        break;
+      case "aircraft":
+        if (this.snap.tracking) this.set({ tracking: { ...this.snap.tracking, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds } });
+        break;
       case "listenRds": {
         const l = this.snap.listening;
         if (!l) break;
@@ -377,6 +403,7 @@ class Store {
       this.snap.recognition.enabled &&
       this.snap.scanning &&
       !this.snap.listening &&
+      !this.snap.tracking &&
       h.status === "scanning" &&
       !h.recording &&
       !!this.workers.hackrf
@@ -462,7 +489,7 @@ class Store {
           const f = Number(key.slice(1)) * 1e3;
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
-        if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble);
+        if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb);
       }
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
@@ -510,6 +537,31 @@ class Store {
     this.toRadio("hackrf", { type: "stopListen" });
     this.set({ listening: null });
     await this.audio.stop();
+  }
+
+  // ---------- aircraft ----------
+
+  /** Follows aircraft on Mode S at `freqHz` (1090 MHz); the sweep pauses meanwhile. */
+  track(freqHz: number, emitterId?: number) {
+    if (!this.workers.hackrf) return;
+    this.dropJobs();
+    if (this.snap.listening) void this.endListening();
+    this.set({ tracking: { freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
+    const p = this.geo.position;
+    this.toRadio("hackrf", { type: "track", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
+  }
+
+  endTracking() {
+    this.toRadio("hackrf", { type: "stopTrack" });
+    if (this.snap.tracking) void this.keepSky(this.snap.tracking);
+    this.set({ tracking: null });
+  }
+
+  /** The last picture of the sky stays on the signal's card. */
+  private async keepSky(t: Tracking) {
+    if (t.emitterId === undefined || !t.aircraft.length) return;
+    await this.inventory.setAdsb(t.emitterId, { frames: t.frames, seconds: t.seconds, aircraft: t.aircraft });
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
   // ---------- fingerprint ----------
@@ -624,6 +676,7 @@ class Store {
     this.set({ scanning: false });
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
+    if (this.snap.tracking) this.endTracking();
     for (const k of Object.keys(this.workers) as RadioKind[]) this.toRadio(k, { type: "stop" });
     if (this.sessionId !== null) void this.inventory.endSession(this.sessionId);
     this.sessionId = null;

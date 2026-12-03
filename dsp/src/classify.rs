@@ -20,7 +20,8 @@ pub struct Evidence {
 pub struct Classification {
     /// e.g. "fm_broadcast", "ofdm_lte", "fsk_packets"; see `class_of`.
     pub class: &'static str,
-    /// Broad family for grouping: "broadcast", "cellular", "tv", "wifi", "data", "voice", "carrier", "unknown".
+    /// Broad family for grouping: "broadcast", "cellular", "tv", "wifi", "aviation", "data", "voice", "carrier",
+    /// "unknown".
     pub family: &'static str,
     pub confidence: f32,
     pub evidence: Vec<Evidence>,
@@ -132,6 +133,16 @@ pub fn confirm_lte(c: &mut Classification, carriers: &[crate::lte::Carrier]) {
     c.confidence = 0.98;
     let pcis: Vec<String> = carriers.iter().flat_map(|k| k.cells.iter().map(|x| x.pci.to_string())).collect();
     c.evidence.push(ev_d("lte_cells", pcis.len() as f32, pcis.join(", ")));
+}
+
+/// Mode S frames with a good CRC from an aircraft (an extended squitter, or the same address in two all-call
+/// replies).
+pub fn confirm_adsb(c: &mut Classification, r: &crate::adsb::Report) {
+    c.class = "adsb";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("adsb_frames", r.frames as f32, format!("{:.1}", r.seconds)));
+    c.evidence.push(ev("adsb_aircraft", r.aircraft.len() as f32));
 }
 
 /// Bluetooth LE advertising packets with a good CRC: the access address, the whitening and the CRC all have to

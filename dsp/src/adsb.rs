@@ -1,0 +1,881 @@
+//! ADS-B / Mode S at 1090 MHz. Magnitude at 2 MS/s, the dump1090 preamble test
+//! (pulses at 0, 1, 3.5 and 4.5 µs = samples 0, 2, 7, 9), PPM bits from 8 µs, Mode S CRC-24 (0xFFF409). Two
+//! sampling phases (as is and half a sample later, by windowed sinc), because at 2 MS/s a 0.5 µs pulse that
+//! straddles two samples loses its shape; frames that fail the CRC get a second chance with dump1090's phase
+//! correction.
+//!
+//! DF17/18: callsign, altitude, speed and track, position from an even/odd CPR pair of the same aircraft (no
+//! receiver position needed), then locally from the aircraft's last position. DF11 with its interrogator code.
+//! DF0/4/5/16/20/21 only counted, when the address recovered from their parity is an aircraft already known.
+
+use std::collections::{BTreeMap, HashMap};
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+use crate::filter::{kaiser, lowpass, resample_poly, ComplexDecimator};
+use crate::fm::Mixer;
+
+pub const FS: f64 = 2e6;
+const OVERLAP: usize = 400; // a long frame is 16 + 224 samples
+const CHARS: &[u8; 64] = b"#ABCDEFGHIJKLMNOPQRSTUVWXYZ##### ###############0123456789######";
+/// DFs whose parity is overlaid with the address.
+const DF_AP: [u8; 6] = [0, 4, 5, 16, 20, 21];
+const CPR_PAIR_S: f64 = 10.0;
+
+// ---------------------------------------------------------------- CRC
+
+const fn crc_table() -> [u32; 256] {
+    let mut t = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = (i as u32) << 16;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 0x80_0000 != 0 { (c << 1) ^ 0xFF_F409 } else { c << 1 };
+            k += 1;
+        }
+        t[i] = c & 0xFF_FFFF;
+        i += 1;
+    }
+    t
+}
+
+const CRC_TABLE: [u32; 256] = crc_table();
+
+/// Remainder of data·x^24 divided by the Mode S generator.
+pub fn crc24(data: &[u8]) -> u32 {
+    data.iter().fold(0u32, |c, &b| ((c << 8) ^ CRC_TABLE[((c >> 16) as u8 ^ b) as usize]) & 0xFF_FFFF)
+}
+
+/// CRC of the frame's data part XOR its parity field: 0 for an intact DF17, the address for DF4/5/20/21…
+pub fn syndrome(frame: &[u8]) -> u32 {
+    let n = frame.len();
+    let parity = (frame[n - 3] as u32) << 16 | (frame[n - 2] as u32) << 8 | frame[n - 1] as u32;
+    crc24(&frame[..n - 3]) ^ parity
+}
+
+/// Bits `start..start+len` of the frame, most significant first.
+pub fn field(b: &[u8], start: usize, len: usize) -> u64 {
+    (start..start + len).fold(0u64, |v, i| v << 1 | (b[i / 8] >> (7 - i % 8) & 1) as u64)
+}
+
+/// A field of the 56-bit ME message (bits 32–87 of a long frame).
+fn me(b: &[u8], start: usize, len: usize) -> u64 {
+    field(b, 32 + start, len)
+}
+
+// ---------------------------------------------------------------- demodulation
+
+/// One frame with a good CRC (DF11/17/18).
+#[derive(Clone, Debug, Serialize)]
+pub struct Frame {
+    /// Sample index at 2 MS/s from the start of the stream.
+    pub at: u64,
+    pub bytes: Vec<u8>,
+    /// Mean of the four preamble pulses over the median magnitude, dB.
+    pub level_db: f32,
+}
+
+/// A frame whose parity carries an address (DF0/4/5/16/20/21): counted only for aircraft already known.
+#[derive(Clone, Copy, Debug)]
+pub struct AddressParity {
+    pub at: u64,
+    pub df: u8,
+    pub address: u32,
+}
+
+fn preamble(m: &[f32], j: usize) -> bool {
+    let s = |k: usize| m[j + k];
+    if !(s(0) > s(1) && s(1) < s(2) && s(2) > s(3) && s(3) < s(0) && s(4) < s(0) && s(5) < s(0) && s(6) < s(0)
+        && s(7) > s(8) && s(8) < s(9) && s(9) > s(6))
+    {
+        return false;
+    }
+    let high = (s(0) + s(2) + s(7) + s(9)) / 6.0; // 2/3 of a mean pulse
+    [4, 5, 11, 12, 13, 14].iter().all(|&k| s(k) < high)
+}
+
+/// dump1090's detectOutOfPhase: pulse energy spilled into the neighbouring sample.
+fn out_of_phase(m: &[f32], j: usize) -> bool {
+    m[j + 3] > m[j + 2] / 3.0 || m[j + 10] > m[j + 9] / 3.0 || m[j + 6] > m[j + 7] / 3.0 || m[j - 1] > m[j + 1] / 3.0
+}
+
+/// 112 bits from the 224 samples after the preamble; `corrected`: dump1090's applyPhaseCorrection (the sample
+/// after a pulse ×5/4, after a gap ×4/5).
+fn bits(m: &[f32], j: usize, corrected: bool) -> [u8; 14] {
+    let mut w: [f32; 224] = std::array::from_fn(|k| m[j + 16 + k]);
+    if corrected {
+        for k in (0..222).step_by(2) {
+            w[k + 2] *= if w[k] > w[k + 1] { 1.25 } else { 0.8 };
+        }
+    }
+    let mut out = [0u8; 14];
+    for i in 0..112 {
+        if w[2 * i] > w[2 * i + 1] {
+            out[i / 8] |= 0x80 >> (i % 8);
+        }
+    }
+    out
+}
+
+/// Windowed sinc for x(n + ½), 16 taps (d = −7…8).
+fn half_sample_kernel() -> [f32; 16] {
+    let win = kaiser(16, 6.0);
+    let sinc = |x: f64| if x == 0.0 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) };
+    let mut k: [f32; 16] = std::array::from_fn(|i| (sinc(i as f64 - 7.0 - 0.5) * win[i]) as f32);
+    let s: f32 = k.iter().sum();
+    k.iter_mut().for_each(|v| *v /= s);
+    k
+}
+
+/// Streaming demodulator for 2 MS/s IQ.
+pub struct Demodulator {
+    tail: Vec<Complex32>,
+    /// Stream index of `tail[0]`.
+    pos: u64,
+    kernel: [f32; 16],
+    pub candidates: u64,
+    /// The latest chunk's median magnitude (noise).
+    pub noise: f32,
+    recent: Vec<(u64, Vec<u8>)>,
+}
+
+impl Default for Demodulator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Demodulator {
+    pub fn new() -> Self {
+        Self { tail: Vec::new(), pos: 0, kernel: half_sample_kernel(), candidates: 0, noise: 0.0, recent: Vec::new() }
+    }
+
+    /// Frames with a good CRC and address/parity hits in the new samples (the last 400 wait for the next call).
+    pub fn push(&mut self, iq: &[Complex32]) -> (Vec<Frame>, Vec<AddressParity>) {
+        let mut x = std::mem::take(&mut self.tail);
+        x.extend_from_slice(iq);
+        if x.len() <= OVERLAP + 16 {
+            self.tail = x;
+            return (Vec::new(), Vec::new());
+        }
+        let valid = x.len() - OVERLAP;
+        let mean = x.iter().sum::<Complex32>() / x.len() as f32;
+        x.iter_mut().for_each(|v| *v -= mean);
+        let half: Vec<Complex32> = (0..x.len())
+            .map(|n| {
+                let mut acc = Complex32::default();
+                for (i, &k) in self.kernel.iter().enumerate() {
+                    let idx = n as i64 + i as i64 - 7;
+                    if idx >= 0 && (idx as usize) < x.len() {
+                        acc += x[idx as usize] * k;
+                    }
+                }
+                acc
+            })
+            .collect();
+        let mut frames = Vec::new();
+        let mut ap = Vec::new();
+        for y in [&x, &half] {
+            let m: Vec<f32> = y.iter().map(|v| v.norm()).collect();
+            let mut s: Vec<f32> = m.iter().step_by(7).copied().collect();
+            let mid = s.len() / 2;
+            let noise = *s.select_nth_unstable_by(mid, f32::total_cmp).1;
+            self.noise = noise;
+            let last = valid.min(m.len().saturating_sub(16 + 224 + 1));
+            for j in 1..last {
+                if !preamble(&m, j) {
+                    continue;
+                }
+                self.candidates += 1;
+                let level = 20.0 * ((m[j] + m[j + 2] + m[j + 7] + m[j + 9]) / 4.0 / noise.max(1e-9)).log10();
+                for corrected in [false, true] {
+                    if corrected && !out_of_phase(&m, j) {
+                        break;
+                    }
+                    let b = bits(&m, j, corrected);
+                    let df = b[0] >> 3;
+                    let n = if df >= 16 { 14 } else { 7 };
+                    let syn = syndrome(&b[..n]);
+                    let ok = ((df == 17 || df == 18) && syn == 0) || (df == 11 && syn < 0x80);
+                    let at = self.pos + j as u64;
+                    if ok {
+                        frames.push(Frame { at, bytes: b[..n].to_vec(), level_db: level });
+                        break;
+                    }
+                    if DF_AP.contains(&df) {
+                        ap.push(AddressParity { at, df, address: syn });
+                    }
+                }
+            }
+        }
+        // the same frame seen from neighbouring samples or both phases counts once
+        frames.sort_by_key(|f| f.at);
+        let mut out: Vec<Frame> = Vec::new();
+        for f in frames {
+            if self.recent.iter().chain(out.iter().map(|o| (o.at, o.bytes.clone())).collect::<Vec<_>>().iter()).any(|(at, b)| *b == f.bytes && f.at.abs_diff(*at) <= 4) {
+                continue;
+            }
+            out.push(f);
+        }
+        ap.sort_by_key(|a| a.at);
+        ap.dedup_by(|a, b| a.address == b.address && a.df == b.df && a.at.abs_diff(b.at) <= 4);
+        self.recent = out.iter().rev().take(16).map(|f| (f.at, f.bytes.clone())).collect();
+        self.tail = x[valid..].to_vec();
+        // the tail was DC-corrected with this chunk's mean; close enough for the next one
+        self.pos += valid as u64;
+        (out, ap)
+    }
+}
+
+// ---------------------------------------------------------------- fields
+
+fn altitude_ac12(ac: u64) -> Option<i32> {
+    // with the Q bit the step is 25 ft; Gillham-coded altitudes are left out
+    if ac == 0 || ac & 0x10 == 0 {
+        return None;
+    }
+    Some((((ac & 0xFE0) >> 1 | ac & 0x0F) as i32) * 25 - 1000)
+}
+
+fn nl(lat: f64) -> u32 {
+    if lat == 0.0 {
+        return 59;
+    }
+    let a = lat.abs();
+    if a == 87.0 {
+        return 2;
+    }
+    if a > 87.0 {
+        return 1;
+    }
+    let k = 1.0 - (std::f64::consts::PI / 30.0).cos();
+    (2.0 * std::f64::consts::PI / (1.0 - k / (a.to_radians().cos().powi(2))).acos()).floor() as u32
+}
+
+/// Position from an even and an odd CPR message (17-bit values); `newest` = 0 (even) or 1. None when the two
+/// fall in different longitude zones.
+pub fn cpr_global(even: (u32, u32), odd: (u32, u32), newest: u8) -> Option<(f64, f64)> {
+    let (la0, lo0) = (even.0 as f64 / 131072.0, even.1 as f64 / 131072.0);
+    let (la1, lo1) = (odd.0 as f64 / 131072.0, odd.1 as f64 / 131072.0);
+    let j = (59.0 * la0 - 60.0 * la1 + 0.5).floor();
+    let mut lat0 = 360.0 / 60.0 * (j.rem_euclid(60.0) + la0);
+    let mut lat1 = 360.0 / 59.0 * (j.rem_euclid(59.0) + la1);
+    if lat0 >= 270.0 {
+        lat0 -= 360.0;
+    }
+    if lat1 >= 270.0 {
+        lat1 -= 360.0;
+    }
+    if nl(lat0) != nl(lat1) {
+        return None;
+    }
+    let lat = if newest == 1 { lat1 } else { lat0 };
+    let n = nl(lat) as f64;
+    let ni = (n - newest as f64).max(1.0);
+    let m = (lo0 * (n - 1.0) - lo1 * n + 0.5).floor();
+    let mut lon = 360.0 / ni * (m.rem_euclid(ni) + if newest == 1 { lo1 } else { lo0 });
+    if lon >= 180.0 {
+        lon -= 360.0;
+    }
+    Some((lat, lon))
+}
+
+/// Position from one CPR message, relative to a reference within ~180 NM (the aircraft's last position).
+pub fn cpr_local(cpr: (u32, u32), f: u8, reference: (f64, f64)) -> (f64, f64) {
+    let (yz, xz) = (cpr.0 as f64 / 131072.0, cpr.1 as f64 / 131072.0);
+    let dlat = 360.0 / (60.0 - f as f64);
+    let j = (reference.0 / dlat).floor() + (0.5 + reference.0.rem_euclid(dlat) / dlat - yz).floor();
+    let lat = dlat * (j + yz);
+    let dlon = 360.0 / (nl(lat) as f64 - f as f64).max(1.0);
+    let m = (reference.1 / dlon).floor() + (0.5 + reference.1.rem_euclid(dlon) / dlon - xz).floor();
+    (lat, dlon * (m + xz))
+}
+
+/// TC 19: (speed kt, track °, kind, vertical rate ft/min).
+fn velocity(b: &[u8]) -> (Option<f32>, Option<f32>, &'static str, Option<i32>) {
+    let st = me(b, 5, 3);
+    let vr = me(b, 37, 9) as i32;
+    let vertical = (vr != 0).then(|| (vr - 1) * 64 * if me(b, 36, 1) == 1 { -1 } else { 1 });
+    match st {
+        1 | 2 => {
+            let (vew, vns) = (me(b, 14, 10) as f32, me(b, 25, 10) as f32);
+            if vew == 0.0 || vns == 0.0 {
+                return (None, None, "GS", vertical);
+            }
+            let k = if st == 2 { 4.0 } else { 1.0 };
+            let vx = (vew - 1.0) * k * if me(b, 13, 1) == 1 { -1.0 } else { 1.0 };
+            let vy = (vns - 1.0) * k * if me(b, 24, 1) == 1 { -1.0 } else { 1.0 };
+            (Some(vx.hypot(vy)), Some(vx.atan2(vy).to_degrees().rem_euclid(360.0)), "GS", vertical)
+        }
+        3 | 4 => {
+            let track = (me(b, 13, 1) == 1).then(|| me(b, 14, 10) as f32 * 360.0 / 1024.0);
+            let a = me(b, 25, 10) as f32;
+            let speed = (a != 0.0).then(|| (a - 1.0) * if st == 4 { 4.0 } else { 1.0 });
+            (speed, track, if me(b, 24, 1) == 1 { "TAS" } else { "IAS" }, vertical)
+        }
+        _ => (None, None, "", vertical),
+    }
+}
+
+fn callsign(b: &[u8]) -> String {
+    (0..8).map(|k| CHARS[me(b, 8 + 6 * k, 6) as usize] as char).collect::<String>().trim_matches([' ', '#']).to_string()
+}
+
+// ---------------------------------------------------------------- aircraft
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct Aircraft {
+    /// ICAO address as six hex digits; "~" in front for a DF18 non-ICAO address.
+    pub icao: String,
+    pub callsign: Option<String>,
+    pub altitude_ft: Option<i32>,
+    pub gnss_altitude_ft: Option<i32>,
+    pub speed_kt: Option<f32>,
+    /// "GS" ground speed, "IAS"/"TAS" air speed.
+    pub speed_kind: &'static str,
+    pub track_deg: Option<f32>,
+    pub vertical_rate_fpm: Option<i32>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    /// Seconds (stream time) of the last position.
+    pub position_s: f64,
+    pub positions: u32,
+    /// Frames by DF, as "17": 12.
+    pub frames: BTreeMap<String, u32>,
+    /// DF0/4/5/16/20/21 frames carrying this address in their parity.
+    pub address_parity: u32,
+    pub first_s: f64,
+    pub last_s: f64,
+    pub level_db: f32,
+    /// Recent positions, oldest first: [lat, lon, seconds].
+    pub trail: Vec<[f64; 3]>,
+    #[serde(skip)]
+    cpr: [Option<(f64, u32, u32)>; 2],
+}
+
+/// Aircraft built from frames as they come.
+#[derive(Default)]
+pub struct Tracker {
+    aircraft: HashMap<String, Aircraft>,
+    pub frames: u64,
+}
+
+const TRAIL: usize = 120;
+
+fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (la1, la2) = (a.0.to_radians(), b.0.to_radians());
+    let h = ((la2 - la1) / 2.0).sin().powi(2) + la1.cos() * la2.cos() * ((b.1 - a.1).to_radians() / 2.0).sin().powi(2);
+    12742.0 * h.sqrt().asin()
+}
+
+impl Tracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, frames: &[Frame], ap: &[AddressParity], fs: f64) {
+        for f in frames {
+            self.frame(f, fs);
+        }
+        for a in ap {
+            let key = format!("{:06X}", a.address);
+            if let Some(ac) = self.aircraft.get_mut(&key) {
+                ac.address_parity += 1;
+            }
+        }
+    }
+
+    fn frame(&mut self, f: &Frame, fs: f64) {
+        let b = &f.bytes;
+        let n = b.len() * 8;
+        let df = field(b, 0, 5) as u8;
+        let addr = field(b, 8, 24) as u32;
+        let cf = field(b, 5, 3);
+        if df == 18 && ![0, 1, 2, 5, 6].contains(&cf) {
+            return;
+        }
+        let key = if df == 18 && cf != 0 { format!("~{addr:06X}") } else { format!("{addr:06X}") };
+        let t = f.at as f64 / fs;
+        self.frames += 1;
+        let ac = self.aircraft.entry(key.clone()).or_insert_with(|| Aircraft { icao: key, first_s: t, level_db: f.level_db, ..Default::default() });
+        *ac.frames.entry(df.to_string()).or_default() += 1;
+        ac.last_s = t;
+        ac.level_db = 0.8 * ac.level_db + 0.2 * f.level_db;
+        if df == 11 || n < 112 {
+            return;
+        }
+        let tc = me(b, 0, 5);
+        match tc {
+            1..=4 => ac.callsign = Some(callsign(b)).filter(|s| !s.is_empty()),
+            9..=18 | 20..=22 => {
+                let alt = altitude_ac12(me(b, 8, 12));
+                if tc <= 18 {
+                    ac.altitude_ft = alt.or(ac.altitude_ft);
+                } else {
+                    ac.gnss_altitude_ft = alt.or(ac.gnss_altitude_ft);
+                }
+                let odd = me(b, 21, 1) as u8;
+                let cpr = (me(b, 22, 17) as u32, me(b, 39, 17) as u32);
+                ac.cpr[odd as usize] = Some((t, cpr.0, cpr.1));
+                let other = ac.cpr[1 - odd as usize];
+                let fresh = ac.lat.is_some() && t - ac.position_s < 30.0;
+                let pos = if fresh {
+                    // after a global fix, every single message places the aircraft relative to its last position
+                    Some(cpr_local(cpr, odd, (ac.lat.unwrap(), ac.lon.unwrap())))
+                } else if let Some((t2, la, lo)) = other.filter(|o| (t - o.0).abs() <= CPR_PAIR_S) {
+                    let _ = t2;
+                    let (even, oddv) = if odd == 1 { ((la, lo), cpr) } else { (cpr, (la, lo)) };
+                    cpr_global(even, oddv, odd)
+                } else {
+                    None
+                };
+                if let Some(p) = pos {
+                    // a jump no aircraft can make is a decoding slip, not a position
+                    let plausible = match (ac.lat, ac.lon) {
+                        (Some(la), Some(lo)) if t > ac.position_s => {
+                            distance_km((la, lo), p) / (t - ac.position_s).max(1.0) < 0.6 || t - ac.position_s > 120.0
+                        }
+                        _ => true,
+                    };
+                    if plausible {
+                        ac.lat = Some(p.0);
+                        ac.lon = Some(p.1);
+                        ac.position_s = t;
+                        ac.positions += 1;
+                        if ac.trail.last().is_none_or(|l| t - l[2] >= 1.0) {
+                            ac.trail.push([p.0, p.1, t]);
+                            if ac.trail.len() > TRAIL {
+                                ac.trail.remove(0);
+                            }
+                        }
+                    }
+                }
+            }
+            19 => {
+                let (speed, track, kind, vertical) = velocity(b);
+                if speed.is_some() || track.is_some() {
+                    ac.speed_kt = speed;
+                    ac.track_deg = track;
+                    ac.speed_kind = kind;
+                }
+                ac.vertical_rate_fpm = vertical.or(ac.vertical_rate_fpm);
+            }
+            _ => {}
+        }
+    }
+
+    /// Aircraft heard in the last `max_age_s` before `now_s`, most frames first. One heard only through DF11 and
+    /// only once is left out (a lone DF11 is the likeliest false hit).
+    pub fn aircraft(&self, now_s: f64, max_age_s: f64) -> Vec<Aircraft> {
+        let mut v: Vec<Aircraft> = self
+            .aircraft
+            .values()
+            .filter(|a| now_s - a.last_s <= max_age_s)
+            .filter(|a| a.frames.keys().any(|k| k != "11") || a.frames.get("11").copied().unwrap_or(0) >= 2)
+            .cloned()
+            .collect();
+        v.sort_by(|a, b| b.frames.values().sum::<u32>().cmp(&a.frames.values().sum::<u32>()).then(a.icao.cmp(&b.icao)));
+        v
+    }
+
+    pub fn forget_older(&mut self, now_s: f64, max_age_s: f64) {
+        self.aircraft.retain(|_, a| now_s - a.last_s <= max_age_s);
+    }
+}
+
+// ---------------------------------------------------------------- from a recognition capture
+
+/// What one capture showed.
+#[derive(Clone, Debug, Serialize)]
+pub struct Report {
+    pub frames: u64,
+    pub seconds: f32,
+    pub aircraft: Vec<Aircraft>,
+}
+
+/// Brings the signal at `offset_hz` to 2 MS/s (Mode S pulses need about 2 MHz).
+pub fn to_mode_s_rate(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex32> {
+    let mut x = iq.to_vec();
+    Mixer::new(offset_hz, fs).process(&mut x);
+    if (fs - FS).abs() < 1.0 {
+        return x;
+    }
+    let d = (fs / FS).floor() as usize;
+    let (x, fs1) = if d >= 2 {
+        let mut y = Vec::with_capacity(x.len() / d + 1);
+        ComplexDecimator::new(lowpass(8 * d + 1, 1.0e6, fs), d).process(&x, &mut y);
+        (y, fs / d as f64)
+    } else {
+        (x, fs)
+    };
+    if (fs1 - FS).abs() < 1.0 { x } else { resample_poly(&x, 2000, (fs1 / 1e3).round() as usize) }
+}
+
+/// Mode S frames near `offset_hz` in a capture; None without a single aircraft (see `Tracker::aircraft`).
+pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
+    let y = to_mode_s_rate(iq, fs, offset_hz);
+    let mut d = Demodulator::new();
+    let (mut frames, mut ap) = d.push(&y);
+    let (f2, a2) = d.push(&vec![Complex32::default(); OVERLAP + 16]);
+    frames.extend(f2);
+    ap.extend(a2);
+    let mut t = Tracker::new();
+    t.add(&frames, &ap, FS);
+    let seconds = y.len() as f64 / FS;
+    let aircraft = t.aircraft(seconds, f64::INFINITY);
+    if aircraft.is_empty() {
+        return None;
+    }
+    Some(Report { frames: t.frames, seconds: seconds as f32, aircraft })
+}
+
+// ---------------------------------------------------------------- synthetic frames (tests and the demo)
+
+/// One simulated aircraft, flying straight.
+#[derive(Clone, Debug)]
+pub struct SynthAircraft {
+    pub icao: u32,
+    pub callsign: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub altitude_ft: i32,
+    pub speed_kt: f64,
+    pub track_deg: f64,
+    pub vertical_rate_fpm: i32,
+    /// Pulse amplitude in int8 levels.
+    pub amplitude: f32,
+}
+
+impl SynthAircraft {
+    /// Where it is `t` seconds later.
+    pub fn at(&self, t: f64) -> (f64, f64, i32) {
+        let km = self.speed_kt * 1.852 * t / 3600.0;
+        let tr = self.track_deg.to_radians();
+        let lat = self.lat + km * tr.cos() / 111.32;
+        let lon = self.lon + km * tr.sin() / (111.32 * self.lat.to_radians().cos());
+        (lat, lon, self.altitude_ft + (self.vertical_rate_fpm as f64 * t / 60.0) as i32)
+    }
+}
+
+/// Bits into bytes, most significant first.
+fn pack(fields: &[(u64, usize)]) -> Vec<u8> {
+    let n: usize = fields.iter().map(|f| f.1).sum();
+    let mut out = vec![0u8; n.div_ceil(8)];
+    let mut pos = 0;
+    for &(v, len) in fields {
+        for i in 0..len {
+            if v >> (len - 1 - i) & 1 == 1 {
+                out[(pos + i) / 8] |= 0x80 >> ((pos + i) % 8);
+            }
+        }
+        pos += len;
+    }
+    out
+}
+
+/// A frame with its parity; `overlay` is XORed in (interrogator code for DF11, address for DF4…).
+fn with_parity(mut data: Vec<u8>, overlay: u32) -> Vec<u8> {
+    let p = crc24(&data) ^ overlay;
+    data.extend([(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+    data
+}
+
+pub fn cpr_encode(lat: f64, lon: f64, f: u8) -> (u32, u32) {
+    let dlat = 360.0 / (60.0 - f as f64);
+    let yz = (131072.0 * lat.rem_euclid(dlat) / dlat + 0.5).floor();
+    let rlat = dlat * (yz / 131072.0 + (lat / dlat).floor());
+    let dlon = 360.0 / (nl(rlat) as f64 - f as f64).max(1.0);
+    let xz = (131072.0 * lon.rem_euclid(dlon) / dlon + 0.5).floor();
+    (yz as u32 & 0x1FFFF, xz as u32 & 0x1FFFF)
+}
+
+fn ac12(alt: i32) -> u64 {
+    let n = ((alt + 1000) / 25) as u64;
+    (n & 0x7F0) << 1 | 0x10 | n & 0xF
+}
+
+/// The frames an aircraft sends: identification, even and odd airborne position, velocity, GNSS altitude,
+/// DF11 all-call replies (interrogator codes 0 and 3) and a DF4 with the address in its parity.
+pub fn frames_of(a: &SynthAircraft, t: f64) -> Vec<Vec<u8>> {
+    let (lat, lon, alt) = a.at(t);
+    let head = |df: u64| vec![(df, 5), (5, 3), (a.icao as u64, 24)];
+    let es = |me: Vec<(u64, usize)>| {
+        let mut f = head(17);
+        f.extend(me);
+        with_parity(pack(&f), 0)
+    };
+    let mut id = vec![(4u64, 5), (0, 3)];
+    let cs: Vec<u8> = format!("{:<8}", a.callsign).bytes().collect();
+    for c in cs.iter().take(8) {
+        id.push((CHARS.iter().position(|x| x == c).unwrap_or(32) as u64, 6));
+    }
+    let pos = |f: u8, tc: u64, alt: i32| {
+        let (y, x) = cpr_encode(lat, lon, f);
+        es(vec![(tc, 5), (0, 2), (0, 1), (ac12(alt), 12), (0, 1), (f as u64, 1), (y as u64, 17), (x as u64, 17)])
+    };
+    let tr = a.track_deg.to_radians();
+    let (vx, vy) = (a.speed_kt * tr.sin(), a.speed_kt * tr.cos());
+    let vr = a.vertical_rate_fpm;
+    let vel = es(vec![
+        (19, 5),
+        (1, 3),
+        (0, 1),
+        (0, 1),
+        (1, 3),
+        ((vx < 0.0) as u64, 1),
+        (vx.abs().round() as u64 + 1, 10),
+        ((vy < 0.0) as u64, 1),
+        (vy.abs().round() as u64 + 1, 10),
+        (1, 1),
+        ((vr < 0) as u64, 1),
+        ((vr.unsigned_abs() / 64 + 1) as u64, 9),
+        (0, 2),
+        (0, 1),
+        (0, 7),
+    ]);
+    let df11 = |ic: u32| with_parity(pack(&head(11)), ic);
+    let df4 = with_parity(pack(&[(4, 5), (0, 3), (0, 5), (0, 6), (0, 13)]), a.icao);
+    vec![es(id), pos(0, 11, alt), pos(1, 11, alt), vel, pos(0, 20, alt + 500), df11(0), df11(3), df4]
+}
+
+/// PPM at 20 MS/s (a 0.5 µs pulse = 10 samples), a carrier offset, low-passed like HackRF's front end and taken
+/// every 10th sample: 2 MS/s. `tau`: start within a 2 MS/s sample (0…1).
+pub fn modulate(frame: &[u8], amplitude: f32, tau: f64, f_hz: f64, phase: f64) -> Vec<Complex32> {
+    const OS: usize = 10;
+    let n = frame.len() * 8;
+    let mut e = vec![0f32; (16 + 2 * n + 8) * OS];
+    let st = (tau * OS as f64).round() as usize + 2 * OS;
+    for p in [0, 2, 7, 9] {
+        e[st + p * OS..st + (p + 1) * OS].iter_mut().for_each(|v| *v = 1.0);
+    }
+    for k in 0..n {
+        let bit = frame[k / 8] >> (7 - k % 8) & 1;
+        let a = st + (16 + 2 * k + if bit == 1 { 0 } else { 1 }) * OS;
+        e[a..a + OS].iter_mut().for_each(|v| *v = 1.0);
+    }
+    let fs = FS * OS as f64;
+    let x: Vec<Complex32> = e
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| Complex32::from_polar(amplitude * v, (2.0 * std::f64::consts::PI * f_hz * i as f64 / fs + phase) as f32))
+        .collect();
+    let mut y = Vec::with_capacity(x.len() / OS + 1);
+    ComplexDecimator::new(lowpass(81, 1.2e6, fs), OS).process(&x, &mut y);
+    y
+}
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn gauss(&mut self) -> f32 {
+        let (u, v) = (self.next().max(1e-12), self.next());
+        ((-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()) as f32
+    }
+}
+
+/// `seconds` of 2 MS/s cs8 from `t0` (seconds of flight): each aircraft sends its frames about six times a
+/// second at random moments, over Gaussian noise of `noise` int8 levels.
+pub fn synth_cs8(aircraft: &[SynthAircraft], t0: f64, seconds: f64, noise: f32, seed: u64) -> Vec<u8> {
+    let n = (FS * seconds) as usize;
+    let mut rng = Lcg(seed ^ 0x1090);
+    let mut x: Vec<Complex32> = (0..n).map(|_| Complex32::new(noise * rng.gauss(), noise * rng.gauss())).collect();
+    for a in aircraft {
+        let per_s = 6.0;
+        let count = (per_s * seconds + rng.next()).floor() as usize;
+        for _ in 0..count {
+            let start = (rng.next() * n.saturating_sub(300) as f64) as usize;
+            let t = t0 + start as f64 / FS;
+            let frames = frames_of(a, t);
+            // position and velocity more often than identification and the rest, as real transponders do
+            let pick = [1, 2, 3, 1, 2, 3, 0, 4, 5, 7][(rng.next() * 10.0) as usize % 10];
+            let y = modulate(&frames[pick], a.amplitude, rng.next(), (rng.next() - 0.5) * 100e3, rng.next() * 6.28);
+            for (i, v) in y.iter().enumerate() {
+                if start + i < n {
+                    x[start + i] += *v;
+                }
+            }
+        }
+    }
+    x.iter().flat_map(|v| [v.re.round().clamp(-127.0, 127.0) as i8 as u8, v.im.round().clamp(-127.0, 127.0) as i8 as u8]).collect()
+}
+
+/// Five aircraft crossing the sky around a point, for the demo.
+pub fn demo_fleet(lat: f64, lon: f64) -> Vec<SynthAircraft> {
+    let place = |dn_km: f64, de_km: f64| (lat + dn_km / 111.32, lon + de_km / (111.32 * lat.to_radians().cos()));
+    let mk = |icao: u32, cs: &str, (la, lo): (f64, f64), alt: i32, kt: f64, tr: f64, vr: i32, amp: f32| SynthAircraft {
+        icao,
+        callsign: cs.into(),
+        lat: la,
+        lon: lo,
+        altitude_ft: alt,
+        speed_kt: kt,
+        track_deg: tr,
+        vertical_rate_fpm: vr,
+        amplitude: amp,
+    };
+    vec![
+        mk(0x48AB12, "LOT3KM", place(-30.0, -60.0), 36000, 450.0, 70.0, 0, 60.0),
+        mk(0x4CA7E2, "RYR82LA", place(40.0, 25.0), 14000, 300.0, 210.0, -1280, 45.0),
+        mk(0x3C6589, "DLH1626", place(10.0, 70.0), 38000, 470.0, 275.0, 0, 30.0),
+        mk(0x471F2A, "WZZ1WR", place(-50.0, 20.0), 23000, 380.0, 340.0, 1600, 25.0),
+        mk(0x48C1B4, "SPLKA", place(8.0, -12.0), 2500, 95.0, 120.0, 0, 70.0),
+    ]
+}
+
+/// A synthetic capture at any rate: the 2 MS/s stream resampled to `fs` and moved to `offset_hz`.
+pub fn synth_capture(fleet: &[SynthAircraft], t0: f64, seconds: f64, fs: f64, offset_hz: f64, seed: u64) -> Vec<u8> {
+    let x = crate::filter::cs8_to_complex(&synth_cs8(fleet, t0, seconds, 3.0, seed));
+    let k = 1000.0;
+    let mut y = if (fs - FS).abs() < 1.0 { x } else { resample_poly(&x, (fs / k).round() as usize, (FS / k) as usize) };
+    Mixer::new(-offset_hz, fs).process(&mut y);
+    y.iter().flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::cs8_to_complex;
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn known_frames_decode() {
+        for h in ["8D4840D6202CC371C32CE0576098", "8D40621D58C382D690C8AC2863A7", "8D40621D58C386435CC412692AD6", "8D485020994409940838175B284F"] {
+            assert_eq!(syndrome(&hex(h)), 0, "{h}");
+        }
+        assert_eq!(callsign(&hex("8D4840D6202CC371C32CE0576098")), "KLM1023");
+        let (e, o) = (hex("8D40621D58C382D690C8AC2863A7"), hex("8D40621D58C386435CC412692AD6"));
+        assert_eq!(altitude_ac12(me(&e, 8, 12)), Some(38000));
+        let (s, tr, _, vr) = velocity(&hex("8D485020994409940838175B284F"));
+        assert_eq!((s.unwrap().round(), tr.unwrap().round(), vr), (159.0, 183.0, Some(-832)));
+        let cpr = |b: &[u8]| (me(b, 22, 17) as u32, me(b, 39, 17) as u32);
+        let (lat, lon) = cpr_global(cpr(&e), cpr(&o), 0).unwrap();
+        assert!((lat - 52.2572).abs() < 1e-3 && (lon - 3.91937).abs() < 1e-3, "{lat} {lon}");
+        // a single message relative to a nearby reference lands in the same place
+        let (la2, lo2) = cpr_local(cpr(&e), 0, (52.0, 4.0));
+        assert!((la2 - lat).abs() < 1e-4 && (lo2 - lon).abs() < 1e-4, "{la2} {lo2}");
+    }
+
+    fn test_aircraft(amplitude: f32) -> SynthAircraft {
+        SynthAircraft {
+            icao: 0x48AB12,
+            callsign: "TEST123".into(),
+            lat: 51.4321,
+            lon: 19.8765,
+            altitude_ft: 35000,
+            speed_kt: 452.0,
+            track_deg: 123.0,
+            vertical_rate_fpm: 1024,
+            amplitude,
+        }
+    }
+
+    #[test]
+    fn synthetic_frames_round_trip() {
+        let a = test_aircraft(1.0);
+        for f in frames_of(&a, 0.0) {
+            let df = f[0] >> 3;
+            assert!([4, 11, 17].contains(&df));
+            if df == 17 {
+                assert_eq!(syndrome(&f), 0);
+            }
+        }
+    }
+
+    /// Frames of one aircraft in noise at a given SNR (pulse amplitude over noise RMS).
+    fn run(snr_db: f32, seed: u64) -> (usize, usize, Option<Aircraft>, usize) {
+        let noise = 4.0;
+        let amp = noise * std::f32::consts::SQRT_2 * 10f32.powf(snr_db / 20.0);
+        let a = test_aircraft(amp); // frames_of(_, 0.0): always the starting position
+        let n = 2_000_000usize;
+        let mut rng = Lcg(seed);
+        let mut x: Vec<Complex32> = (0..n).map(|_| Complex32::new(noise * rng.gauss(), noise * rng.gauss())).collect();
+        let frames = frames_of(&a, 0.0);
+        let mut sent = 0;
+        let mut pos = 1000;
+        while pos + 400 < n && sent < 160 {
+            let f = &frames[sent % frames.len()];
+            let y = modulate(f, amp, rng.next(), (rng.next() - 0.5) * 300e3, rng.next() * 6.28);
+            for (i, v) in y.iter().enumerate() {
+                x[pos + i] += *v;
+            }
+            sent += 1;
+            pos += 600 + (rng.next() * 5000.0) as usize;
+        }
+        let cs8: Vec<u8> = x.iter().flat_map(|v| [v.re.round().clamp(-128.0, 127.0) as i8 as u8, v.im.round().clamp(-128.0, 127.0) as i8 as u8]).collect();
+        let iq = cs8_to_complex(&cs8);
+        let mut d = Demodulator::new();
+        let (f, ap) = d.push(&iq);
+        let mut t = Tracker::new();
+        t.add(&f, &ap, FS);
+        let list = t.aircraft(1.0, f64::INFINITY);
+        let good = f.len() + ap.iter().filter(|h| h.address == a.icao).count();
+        let foreign = list.iter().filter(|x| x.icao != "48AB12").count();
+        (good, sent, list.into_iter().find(|x| x.icao == "48AB12"), foreign)
+    }
+
+    #[test]
+    fn decodes_synthetic_frames_in_noise() {
+        let (good, sent, ac, foreign) = run(20.0, 1);
+        assert!(good as f32 >= 0.95 * sent as f32, "{good}/{sent}");
+        assert_eq!(foreign, 0);
+        let ac = ac.expect("aircraft");
+        assert_eq!(ac.callsign.as_deref(), Some("TEST123"));
+        assert_eq!((ac.altitude_ft, ac.gnss_altitude_ft), (Some(35000), Some(35500)));
+        assert!((ac.lat.unwrap() - 51.4321).abs() < 1e-4 && (ac.lon.unwrap() - 19.8765).abs() < 2e-4, "{ac:?}");
+        assert!((ac.speed_kt.unwrap() - 452.0).abs() < 1.5 && (ac.track_deg.unwrap() - 123.0).abs() < 0.5);
+        assert!(ac.address_parity > 0);
+        // still the whole picture at 11 dB, never a made-up address
+        let (_, _, ac, foreign) = run(11.0, 2);
+        assert_eq!(foreign, 0);
+        let ac = ac.expect("aircraft at 11 dB");
+        assert!(ac.callsign.is_some() && ac.lat.is_some() && ac.speed_kt.is_some(), "{ac:?}");
+    }
+
+    #[test]
+    fn synth_stream_tracks_moving_aircraft() {
+        let a = SynthAircraft { amplitude: 40.0, ..test_aircraft(0.0) };
+        let mut d = Demodulator::new();
+        let mut t = Tracker::new();
+        for k in 0..8 {
+            let cs8 = synth_cs8(std::slice::from_ref(&a), k as f64 * 0.5, 0.5, 3.0, k);
+            let (f, ap) = d.push(&cs8_to_complex(&cs8));
+            t.add(&f, &ap, FS);
+        }
+        let list = t.aircraft(4.0, f64::INFINITY);
+        assert_eq!(list.len(), 1, "{list:?}");
+        let (lat, lon, _) = a.at(4.0);
+        let ac = &list[0];
+        assert!((ac.lat.unwrap() - lat).abs() < 0.02 && (ac.lon.unwrap() - lon).abs() < 0.03, "{ac:?} vs {lat} {lon}");
+        assert!(ac.positions >= 3);
+    }
+
+    #[test]
+    fn demo_capture_is_recognised_at_the_apps_rates() {
+        let fleet = demo_fleet(52.23, 21.01);
+        for (fs, off) in [(4.56e6, 250e3), (20e6, -3e6)] {
+            let iq = cs8_to_complex(&synth_capture(&fleet, 30.0, if fs > 5e6 { 0.3 } else { 1.5 }, fs, off, 3));
+            let r = report(&iq, fs, off).expect("report");
+            assert!(r.aircraft.len() >= 3, "{fs}: {:?}", r.aircraft.iter().map(|a| &a.icao).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn report_from_a_wider_capture() {
+        // the app's narrow capture: 4.56 MS/s, the 1090 signal 250 kHz off centre
+        let a = SynthAircraft { amplitude: 40.0, ..test_aircraft(0.0) };
+        let x = cs8_to_complex(&synth_cs8(std::slice::from_ref(&a), 0.0, 1.5, 3.0, 9));
+        let mut y = resample_poly(&x, 57, 25);
+        Mixer::new(-250e3, 4.56e6).process(&mut y);
+        let r = report(&y, 4.56e6, 250e3).expect("report");
+        assert_eq!(r.aircraft.len(), 1);
+        assert_eq!(r.aircraft[0].callsign.as_deref(), Some("TEST123"));
+    }
+}

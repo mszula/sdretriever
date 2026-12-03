@@ -1,9 +1,9 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_fm } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, FmListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_fm } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { scope } from "./scope.ts";
-import type { FromRadio, RdsStation, ScanSettings, ToRadio } from "./protocol.ts";
+import type { Aircraft, FromRadio, RdsStation, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -104,8 +104,20 @@ let listenTimer: ReturnType<typeof setInterval> | null = null;
 /** Broadcast FM stations of the scene (the only ones the demo can synthesise as IQ). */
 const fmStations = () => SCENE.map((e, i) => ({ e, i })).filter(({ e }) => e.widthKhz === 180);
 
-/** A capture: synthetic FM with RDS for the scene's stations in band, noise for everything else. */
+/** Where the demo's aircraft fly when the browser gives no position: Warsaw. */
+const DEMO_SKY = { lat: 52.23, lon: 21.01 };
+let sky = DEMO_SKY;
+const flightStart = performance.now();
+/** Seconds into the demo aircraft's flight (they start over every 20 minutes). */
+const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
+
+/** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
 function capture(id: number, centerHz: number, fs: number, seconds: number) {
+  if (Math.abs(centerHz - 1090e6) < fs / 2 - 1e6) {
+    const cs8 = synth_adsb(fs, 1090e6 - centerHz, flightTime(), seconds, sky.lat, sky.lon, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   const inBand = fmStations().filter(({ e }) => Math.abs(e.mhz * 1e6 - centerHz) < fs / 2 - 150e3);
   const cs8 = synth_fm(
     fs,
@@ -119,6 +131,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
 
 function listen(freqHz: number, deemphasisUs: number) {
   stopListen(false);
+  stopTrack(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 2_280_000;
@@ -152,6 +165,40 @@ function listen(freqHz: number, deemphasisUs: number) {
       post({ type: "listenRds", station: l.rds() as RdsStation | null, powerDb: l.power_db() });
     }
   }, (chunk / 2 / fs) * 1000);
+}
+
+let trackTimer: ReturnType<typeof setInterval> | null = null;
+let tracker: AdsbTracker | null = null;
+
+/** Follows the demo's aircraft: 0.25 s of synthetic 2 MS/s Mode S at a time, at real-time pace. */
+function track(freqHz: number, around: { lat: number; lon: number } | null) {
+  stopListen(false);
+  stopTrack(false);
+  if (timer) clearInterval(timer);
+  timer = null;
+  sky = around ?? DEMO_SKY;
+  const t = new AdsbTracker();
+  tracker = t;
+  let seed = 1;
+  let last = performance.now();
+  post({ type: "tracking", freqHz });
+  trackTimer = setInterval(() => {
+    t.push(synth_adsb(2e6, 0, flightTime(), 0.25, sky.lat, sky.lon, seed++));
+    if (performance.now() - last >= 1000) {
+      last = performance.now();
+      post({ type: "aircraft", aircraft: t.aircraft(60) as Aircraft[], frames: t.frames(), seconds: t.seconds() });
+    }
+  }, 250);
+}
+
+function stopTrack(resume = true) {
+  if (!trackTimer) return;
+  clearInterval(trackTimer);
+  trackTimer = null;
+  tracker?.free();
+  tracker = null;
+  post({ type: "tracking", freqHz: null });
+  if (resume && lastScan) void scan(lastScan, true);
 }
 
 function stopListen(resume = true) {
@@ -196,8 +243,11 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds);
   else if (m.type === "listen") listen(m.freqHz, m.deemphasisUs);
   else if (m.type === "stopListen") stopListen();
+  else if (m.type === "track") track(m.freqHz, m.around);
+  else if (m.type === "stopTrack") stopTrack();
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
+    stopTrack(false);
     lastScan = null;
     if (timer) clearInterval(timer);
     timer = null;

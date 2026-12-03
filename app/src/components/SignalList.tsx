@@ -121,7 +121,9 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
         <div className="sub">
           {e.rds?.rt
             ? e.rds.rt
-            : e.identity?.ble
+            : e.identity?.adsb
+              ? e.identity.adsb.aircraft.map((a) => a.callsign || a.icao).join(", ")
+              : e.identity?.ble
               ? bleSummary(e.identity.ble)
               : e.identity?.lte?.cells.length
               ? `PCI ${e.identity.lte.cells.map((c) => c.pci).join(", ")}${e.identity.lte.earfcn !== null ? `, EARFCN ${e.identity.lte.earfcn}` : ""}`

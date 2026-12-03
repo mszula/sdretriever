@@ -1,9 +1,9 @@
-// Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures and FM listening (Rust/WASM) run here,
-// off the UI thread. The radio does one thing at a time; captures and listening pause the sweep.
-import init, { FmListener, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
+// Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
+// run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
+import init, { AdsbTracker, FmListener, HackrfSweep, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type FromRadio, type RdsStation, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, type Aircraft, type FromRadio, type RdsStation, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -12,6 +12,7 @@ let sweep = 0;
 /** The sweep to come back to after a capture or listening. */
 let lastScan: ScanSettings | null = null;
 let listener: FmListener | null = null;
+let tracker: AdsbTracker | null = null;
 /** VGA that gave a good level last time, per 10 MHz, so captures start close to the right gain. */
 const vgaMemory = new Map<number, number>();
 
@@ -94,14 +95,14 @@ function level(iq: Uint8Array, skip: number): { rms: number; clip: number } {
   return { rms: Math.sqrt(sum / n), clip: clip / n };
 }
 
-/** A few short test receptions to set VGA so the converter sees ~TARGET_RMS without clipping. */
-async function autoGain(centerHz: number, fs: number): Promise<number> {
+/** A few short test receptions to set VGA so the converter sees ~`target` RMS without clipping. */
+async function autoGain(centerHz: number, fs: number, target = TARGET_RMS): Promise<number> {
   const key = Math.round(centerHz / 10e6);
   let vga = vgaMemory.get(key) ?? 30;
   for (let i = 0; i < 3; i++) {
     const probe = await receive(centerHz, fs, vga, Math.round(fs * 0.03) * 2);
     const { rms, clip } = level(probe, Math.round(fs * 0.01) * 2); // the first 10 ms after tuning are unsettled
-    let next = vga + 20 * Math.log10(TARGET_RMS / Math.max(rms, 0.5));
+    let next = vga + 20 * Math.log10(target / Math.max(rms, 0.5));
     if (clip > 0.002) next = Math.min(next, vga - 6);
     next = Math.max(0, Math.min(62, Math.round(next / 2) * 2));
     if (Math.abs(next - vga) < 3) break;
@@ -113,7 +114,7 @@ async function autoGain(centerHz: number, fs: number): Promise<number> {
 
 async function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener) throw new Error("HackRF is busy listening");
+  if (listener || tracker) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
   try {
     const vga = await autoGain(centerHz, fs);
@@ -133,6 +134,7 @@ const LISTEN_OFFSET = 300e3; // keep the station away from HackRF's DC spike
 async function listen(freqHz: number, deemphasisUs: number) {
   if (!radio) throw new Error("HackRF is not open");
   await stopListen(false);
+  await stopTrack(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - LISTEN_OFFSET;
@@ -178,6 +180,41 @@ async function stopListen(resume = true) {
   if (resume && lastScan) await scan(lastScan, true);
 }
 
+const TRACK_FS = 2_000_000; // Mode S at 2 MS/s, as dump1090
+const TRACK_RMS = 6; // mostly noise between frames: leave the pulses 20 dB of headroom
+
+async function track(freqHz: number) {
+  if (!radio) throw new Error("HackRF is not open");
+  await stopListen(false);
+  await stopTrack(false);
+  await pauseSweep();
+  const r = radio;
+  const vga = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
+  const t = new AdsbTracker();
+  tracker = t;
+  let last = performance.now();
+  post({ type: "tracking", freqHz });
+  await r.startReceive(freqHz, TRACK_FS, { lna: LNA, vga, amp: false }, (d) => {
+    if (tracker !== t) return;
+    t.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
+    const now = performance.now();
+    if (now - last >= 1000) {
+      last = now;
+      post({ type: "aircraft", aircraft: t.aircraft(60) as Aircraft[], frames: t.frames(), seconds: t.seconds() });
+    }
+  });
+}
+
+async function stopTrack(resume = true) {
+  if (!tracker) return;
+  const t = tracker;
+  tracker = null;
+  await radio?.stop();
+  t.free();
+  post({ type: "tracking", freqHz: null });
+  if (resume && lastScan) await scan(lastScan, true);
+}
+
 // messages are handled one at a time, so a capture never overlaps a restart of the sweep
 let queue: Promise<void> = Promise.resolve();
 
@@ -190,6 +227,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       else if (m.type === "stop") {
         lastScan = null;
         await stopListen(false);
+        await stopTrack(false);
         await pauseSweep();
         post({ type: "stopped" });
       } else if (m.type === "close") {
@@ -204,6 +242,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         }
       } else if (m.type === "listen") await listen(m.freqHz, m.deemphasisUs);
       else if (m.type === "stopListen") await stopListen();
+      else if (m.type === "track") await track(m.freqHz);
+      else if (m.type === "stopTrack") await stopTrack();
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });
     }

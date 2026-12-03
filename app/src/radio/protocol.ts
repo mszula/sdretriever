@@ -25,7 +25,10 @@ export type ToRadio =
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number }
   /** Pause the sweep and play a broadcast FM station; `deemphasisUs` 50 or 75 depending on the region. */
   | { type: "listen"; freqHz: number; deemphasisUs: number }
-  | { type: "stopListen" };
+  | { type: "stopListen" }
+  /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
+  | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
+  | { type: "stopTrack" };
 
 export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
@@ -39,7 +42,10 @@ export type FromRadio =
   | { type: "captureFailed"; id: number; message: string }
   | { type: "listening"; freqHz: number | null }
   | { type: "audio"; samples: Float32Array; rate: number }
-  | { type: "listenRds"; station: RdsStation | null; powerDb: number };
+  | { type: "listenRds"; station: RdsStation | null; powerDb: number }
+  | { type: "tracking"; freqHz: number | null }
+  /** Aircraft heard in the last minute; `seconds` of stream so far. */
+  | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number };
 
 export type SignalKind = "continuous" | "intermittent" | "bursts";
 
@@ -118,6 +124,33 @@ export type BleDevice = {
   radio: number;
 };
 
+/** One aircraft from Mode S / ADS-B (`adsb::Aircraft`). */
+export type Aircraft = {
+  /** Six hex digits; "~" in front for a non-ICAO (DF18) address. */
+  icao: string;
+  callsign: string | null;
+  altitude_ft: number | null;
+  gnss_altitude_ft: number | null;
+  speed_kt: number | null;
+  speed_kind: "GS" | "IAS" | "TAS" | "";
+  track_deg: number | null;
+  vertical_rate_fpm: number | null;
+  lat: number | null;
+  lon: number | null;
+  position_s: number;
+  positions: number;
+  frames: Record<string, number>;
+  address_parity: number;
+  first_s: number;
+  last_s: number;
+  level_db: number;
+  /** [lat, lon, seconds], oldest first. */
+  trail: [number, number, number][];
+};
+
+/** What one capture showed on Mode S (`adsb::Report`). */
+export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[] };
+
 /** What one capture of a Bluetooth LE advertising channel showed (`ble::Report`). */
 export type BleReport = { packets: number; channels: number[]; seconds: number; devices: BleDevice[]; radios: number };
 
@@ -129,6 +162,7 @@ export type Identified = {
   /** Confirmed carriers inside the target; a merged target can hold several operators' carriers. */
   lte: LteCarrier[];
   ble: BleReport | null;
+  adsb: AdsbReport | null;
 };
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };
