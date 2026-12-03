@@ -6,7 +6,8 @@ import { useSyncExternalStore } from "react";
 
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
-import { Inventory, RECOGNITION_VERSION, type Emitter } from "./inventory.ts";
+import { classLabel } from "./classes.ts";
+import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
   Aircraft,
@@ -148,6 +149,8 @@ type Snapshot = {
   recognition: { enabled: boolean; queued: number; busy: boolean; done: number };
   listening: Listening | null;
   tracking: Tracking | null;
+  /** Bumped when the journal gets a line. */
+  journalVersion: number;
 };
 
 const BAND_PLAN_KEY = "eter.bandPlan";
@@ -188,10 +191,14 @@ class Store {
     },
     listening: null,
     tracking: null,
+    journalVersion: 0,
   };
+  /** The newest journal events, newest first. */
+  journal: JournalEvent[] = [];
 
   async init() {
     await this.inventory.open();
+    this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
     this.geo.subscribe((g) => this.set({ geo: g }));
     this.geo.resume();
     this.bump({ inventoryVersion: 1 });
@@ -390,8 +397,10 @@ class Store {
       return;
     }
     this.setRadio(kind, { mean: m.mean, max: m.max, floor: m.floor, signals: m.signals });
-    void this.inventory.record(kind, m.signals, this.geo.position).then((saved) => {
-      if (saved) this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    void this.inventory.record(kind, m.signals, this.geo.position).then((r) => {
+      if (!r.saved) return;
+      this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+      void this.journalRecorded(r);
     });
     if (kind === "hackrf") this.planRecognition();
   }
@@ -490,7 +499,13 @@ class Store {
           const f = Number(key.slice(1)) * 1e3;
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
-        if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect);
+        if (id === undefined) continue;
+        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect);
+        // one line per transmitter, not per piece of a merged target
+        if (notable && key === r.key.split("+")[0]) {
+          const e = this.inventory.emitters.get(id)!;
+          void this.log({ at: Date.now(), kind: "identified", emitterId: id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
+        }
       }
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
@@ -563,6 +578,64 @@ class Store {
     if (t.emitterId === undefined || !t.aircraft.length) return;
     await this.inventory.setAdsb(t.emitterId, { frames: t.frames, seconds: t.seconds, aircraft: t.aircraft });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    void this.log({
+      at: Date.now(),
+      kind: "aircraft",
+      emitterId: t.emitterId,
+      freq: t.freqHz,
+      count: t.aircraft.length,
+      detail: t.aircraft.map((a) => a.callsign || a.icao).join(", "),
+      family: "aviation",
+    });
+  }
+
+  // ---------- journal and flags ----------
+
+  private async log(ev: JournalEvent) {
+    const saved = await this.inventory.addEvent(ev);
+    this.journal = [saved, ...this.journal].slice(0, JOURNAL_KEEP);
+    this.bump({ journalVersion: this.snap.journalVersion + 1 });
+  }
+
+  /** New signals, and watched ones coming back, from one analysis; watched ones gone silent. */
+  private async journalRecorded(r: Recorded) {
+    const now = Date.now();
+    // the first look at a band confirms dozens at once, over several analyses: one line for the lot
+    const firstLook = now - this.snap.sessionStart < 120_000;
+    const last = this.journal[0];
+    if (r.confirmed.length && last?.kind === "new_many" && now - last.at < 60_000 && last.id !== undefined) {
+      const merged = { ...last, at: now, count: (last.count ?? 0) + r.confirmed.length };
+      await this.inventory.updateEvent(merged);
+      this.journal = [merged, ...this.journal.slice(1)];
+      this.bump({ journalVersion: this.snap.journalVersion + 1 });
+    } else if (r.confirmed.length > 5 || (firstLook && r.confirmed.length)) {
+      await this.log({ at: now, kind: "new_many", count: r.confirmed.length });
+    } else {
+      for (const e of r.confirmed) await this.log({ at: now, kind: "new", emitterId: e.id, freq: e.freq, name: nameOf(e) });
+    }
+    for (const e of r.reappeared) {
+      await this.log({ at: now, kind: "appeared", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
+      notify(`Pojawił się: ${nameOf(e)}`, freqText(e.freq), `eter-${e.id}`);
+    }
+    // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
+    const s = this.snap.settings;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || now - this.snap.sessionStart < ABSENT_MS) return;
+    const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
+    for (const e of gone) {
+      await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
+      notify(`Ucichł: ${nameOf(e)}`, `${freqText(e.freq)}, nie słychać od ${Math.round(ABSENT_MS / 60_000)} min`, `eter-${e.id}`);
+    }
+  }
+
+  /** Sets one of the user's flags on a signal; asking to watch one also asks for notifications. */
+  async setFlag(id: number, flag: Flag, on: boolean) {
+    if (flag === "watch" && on && typeof Notification !== "undefined" && Notification.permission === "default") {
+      void Notification.requestPermission();
+    }
+    await this.inventory.setFlag(id, flag, on);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    const e = this.inventory.emitters.get(id);
+    if (e) void this.log({ at: Date.now(), kind: "flag", emitterId: id, freq: e.freq, name: nameOf(e), flag, on, family: e.identity?.family });
   }
 
   // ---------- fingerprint ----------
@@ -656,6 +729,12 @@ class Store {
     const radios = this.readyRadios();
     if (!radios.length) return;
     this.set({ scanning: true, sessionStart: Date.now() });
+    const st = this.snap.settings;
+    void this.log({
+      at: Date.now(),
+      kind: "session_start",
+      detail: `${radios.map((k) => this.snap.radios[k].name).join(", ")}, ${st.loMhz}–${st.hiMhz} MHz`,
+    });
     for (const k of radios) {
       this.setRadio(k, { error: undefined });
       this.toRadio(k, { type: "scan", settings: this.snap.settings });
@@ -674,6 +753,9 @@ class Store {
   }
 
   stop() {
+    if (this.snap.scanning) {
+      void this.log({ at: Date.now(), kind: "session_end", count: Math.round((Date.now() - this.snap.sessionStart) / 60_000) });
+    }
     this.set({ scanning: false });
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
@@ -685,7 +767,8 @@ class Store {
 
   async forgetInventory() {
     await this.inventory.forgetAll();
-    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    this.journal = [];
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1 });
   }
 
   async exportInventory() {
@@ -749,6 +832,25 @@ function carrierFor(carriers: LteCarrier[], freq: number | undefined): LteCarrie
   const inside = carriers.filter((c) => dist(c) <= Math.max(c.occupied_hz, 1.08e6) / 2 + 0.2e6);
   const pool = inside.length ? inside : carriers.filter((c) => dist(c) <= 5e6);
   return pool.sort((a, b) => dist(a) - dist(b))[0] ?? null;
+}
+
+const JOURNAL_KEEP = 500;
+
+/** What to call a signal in the journal: the user's name, what it was recognised as, or the band-plan hint. */
+export function nameOf(e: Emitter): string {
+  if (e.label) return e.label;
+  if (e.identity && e.identity.family !== "unknown" && e.identity.confidence >= 0.6) return classLabel(e.identity, e.rds);
+  return e.band || "sygnał";
+}
+
+function freqText(hz: number): string {
+  return hz >= 1e9 ? `${(hz / 1e9).toFixed(4).replace(".", ",")} GHz` : `${(hz / 1e6).toFixed(3).replace(".", ",")} MHz`;
+}
+
+/** A system notification, when the user allowed them (asked for when they first watch a signal). */
+function notify(title: string, body: string, tag: string) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  new Notification(title, { body, tag, icon: "/icon.svg" });
 }
 
 /** Groups targets (sorted by frequency) so each group fits in one capture of the given span. */

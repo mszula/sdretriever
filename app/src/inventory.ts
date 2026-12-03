@@ -45,7 +45,45 @@ export type Emitter = {
   note?: string;
   identity?: Identity;
   rds?: RdsStation;
+  /** The user's flags: interesting, watched (tell me when it comes and goes), hidden from the list. */
+  starred?: boolean;
+  watched?: boolean;
+  hidden?: boolean;
+  /** A watched emitter's absence was reported at this time (cleared when it is heard again). */
+  absentSince?: number;
 };
+
+export type Flag = "star" | "watch" | "hide";
+
+/** One line of the journal. `name` is what the signal was called at the time (label, class or band hint). */
+export type JournalEvent = {
+  id?: number;
+  at: number;
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft";
+  emitterId?: number;
+  freq?: number;
+  name?: string;
+  family?: string;
+  count?: number;
+  flag?: Flag;
+  on?: boolean;
+  detail?: string;
+};
+
+/** What one analysis changed in the inventory, for the journal. */
+export type Recorded = {
+  saved: boolean;
+  /** Emitters that just passed CONFIRM_SEEN analyses: new for good. */
+  confirmed: Emitter[];
+  /** Watched emitters heard again after an absence. */
+  reappeared: Emitter[];
+};
+
+/** Analyses a new detection has to survive before the journal calls it a new signal. */
+const CONFIRM_SEEN = 3;
+/** A watched emitter not heard for this long counts as gone. */
+export const ABSENT_MS = 5 * 60_000;
+const MAX_EVENTS = 5000;
 
 /** Mean level per bin recorded with the antenna off: what the radio produces on its own. */
 export type Fingerprint = { key: string; radio: RadioKind; created: number; mean: Float32Array };
@@ -68,6 +106,7 @@ type Schema = {
   emitters: { key: number; value: Emitter; indexes: { freq: number } };
   sessions: { key: number; value: Session };
   fingerprints: { key: string; value: Fingerprint };
+  events: { key: number; value: JournalEvent; indexes: { at: number } };
 };
 
 export class Inventory {
@@ -77,7 +116,7 @@ export class Inventory {
   private lastSave = new Map<RadioKind, number>();
 
   async open() {
-    this.db = await openDB<Schema>("eter", 2, {
+    this.db = await openDB<Schema>("eter", 3, {
       upgrade(db, from) {
         if (from < 1) {
           const e = db.createObjectStore("emitters", { keyPath: "id", autoIncrement: true });
@@ -85,9 +124,65 @@ export class Inventory {
           db.createObjectStore("sessions", { keyPath: "id", autoIncrement: true });
         }
         if (from < 2) db.createObjectStore("fingerprints", { keyPath: "key" });
+        if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
       },
     });
     for (const e of await this.db.getAll("emitters")) this.emitters.set(e.id!, e);
+  }
+
+  /** The newest `n` journal events, newest first. */
+  async recentEvents(n: number): Promise<JournalEvent[]> {
+    const out: JournalEvent[] = [];
+    let cursor = await this.db.transaction("events").store.index("at").openCursor(null, "prev");
+    while (cursor && out.length < n) {
+      out.push(cursor.value);
+      cursor = await cursor.continue();
+    }
+    return out;
+  }
+
+  async addEvent(ev: JournalEvent): Promise<JournalEvent> {
+    const id = await this.db.add("events", ev);
+    // keep the journal bounded: drop the oldest beyond MAX_EVENTS now and then
+    if (id % 200 === 0) {
+      const count = await this.db.count("events");
+      if (count > MAX_EVENTS) {
+        let cursor = await this.db.transaction("events", "readwrite").store.index("at").openCursor();
+        for (let i = 0; cursor && i < count - MAX_EVENTS; i++) {
+          await cursor.delete();
+          cursor = await cursor.continue();
+        }
+      }
+    }
+    return { ...ev, id };
+  }
+
+  async updateEvent(ev: JournalEvent) {
+    await this.db.put("events", ev);
+  }
+
+  async setFlag(id: number, flag: Flag, on: boolean) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    if (flag === "star") e.starred = on;
+    if (flag === "watch") {
+      e.watched = on;
+      e.absentSince = undefined;
+    }
+    if (flag === "hide") e.hidden = on;
+    await this.db.put("emitters", e);
+  }
+
+  /** Watched emitters silent for ABSENT_MS and not yet reported, marked as reported. */
+  async markAbsent(now: number, covers: (freq: number) => boolean): Promise<Emitter[]> {
+    const gone = [...this.emitters.values()].filter(
+      (e) => e.watched && !e.absentSince && now - e.lastSeen > ABSENT_MS && covers(e.freq),
+    );
+    for (const e of gone) {
+      e.absentSince = now;
+      await this.db.put("emitters", e);
+    }
+    return gone;
   }
 
   async startSession(s: Session): Promise<number> {
@@ -113,10 +208,12 @@ export class Inventory {
   }
 
   /** Records an analysis. Writes to the database at most every 10 s per radio. */
-  async record(radio: RadioKind, signals: DetectedSignal[], where: Position | null): Promise<boolean> {
+  async record(radio: RadioKind, signals: DetectedSignal[], where: Position | null): Promise<Recorded> {
     const now = Date.now();
-    if (now - (this.lastSave.get(radio) ?? 0) < SAVE_EVERY_MS) return false;
+    const out: Recorded = { saved: false, confirmed: [], reappeared: [] };
+    if (now - (this.lastSave.get(radio) ?? 0) < SAVE_EVERY_MS) return out;
     this.lastSave.set(radio, now);
+    out.saved = true;
     const tx = this.db.transaction("emitters", "readwrite");
     for (const s of signals) {
       const known = this.match(s);
@@ -142,15 +239,20 @@ export class Inventory {
       e.kind = s.kind;
       e.clockSpur = s.clock_spur;
       e.peakDb = Math.max(e.peakDb, s.peak_db);
+      if (e.watched && (e.absentSince || now - e.lastSeen > ABSENT_MS)) {
+        e.absentSince = undefined;
+        out.reappeared.push(e);
+      }
       e.lastSeen = now;
       e.seen += 1;
+      if (e.seen === CONFIRM_SEEN && !e.clockSpur) out.confirmed.push(e);
       if (!e.radios.includes(radio)) e.radios.push(radio);
       if (where) addPlace(e, where, s.peak_db);
       e.id = await tx.store.put(e);
       this.emitters.set(e.id, e);
     }
     await tx.done;
-    return true;
+    return out;
   }
 
   getFingerprint(key: string): Promise<Fingerprint | undefined> {
@@ -175,10 +277,11 @@ export class Inventory {
     adsb: AdsbReport | null = null,
     tetra: TetraCell | null = null,
     dect: DectReport | null = null,
-  ) {
+  ): Promise<boolean> {
     const e = this.emitters.get(id);
-    if (!e) return;
+    if (!e) return false;
     const old = e.identity;
+    const hadName = !!e.rds?.ps_complete;
     const now = Date.now();
     const fresh =
       !old || old.v !== RECOGNITION_VERSION || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
@@ -193,6 +296,10 @@ export class Inventory {
     if (dect?.bases.length) e.identity.dect = dect;
     if (rds) e.rds = rds;
     await this.db.put("emitters", e);
+    // worth a journal line: a confident answer that differs from the last one, or a station's name coming through
+    const cur = e.identity;
+    const changed = cur.family !== "unknown" && cur.confidence >= 0.6 && (!old || old.class !== cur.class);
+    return changed || (!hadName && !!e.rds?.ps_complete);
   }
 
   /** The sky at the end of tracking, on the signal it was started from. */
@@ -210,12 +317,17 @@ export class Inventory {
 
   async forgetAll() {
     await this.db.clear("emitters");
+    await this.db.clear("events");
     this.emitters.clear();
   }
 
   async exportJson(): Promise<string> {
-    const [emitters, sessions] = await Promise.all([this.db.getAll("emitters"), this.db.getAll("sessions")]);
-    return JSON.stringify({ format: "eter-inventory/1", exported: new Date().toISOString(), emitters, sessions });
+    const [emitters, sessions, events] = await Promise.all([
+      this.db.getAll("emitters"),
+      this.db.getAll("sessions"),
+      this.db.getAll("events"),
+    ]);
+    return JSON.stringify({ format: "eter-inventory/2", exported: new Date().toISOString(), emitters, sessions, events });
   }
 }
 

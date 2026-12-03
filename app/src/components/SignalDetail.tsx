@@ -53,6 +53,8 @@ export function SignalDetail({ entry, onShow }: Props) {
         {emitter?.label || (identity ? classLabel(identity, rds) : "Jeszcze nie wiadomo, co to jest")}
       </p>
 
+      {emitter?.id !== undefined && <Flags emitterId={emitter.id} starred={!!emitter.starred} watched={!!emitter.watched} hidden={!!emitter.hidden} />}
+
       {rds && <RdsBlock rds={rds} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
@@ -222,6 +224,29 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
           );
         })}
       </ul>
+    </div>
+  );
+}
+
+function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; starred: boolean; watched: boolean; hidden: boolean }) {
+  const denied = watched && typeof Notification !== "undefined" && Notification.permission === "denied";
+  return (
+    <div className="flags" role="group" aria-label="Oznaczenia">
+      <button className="flag" aria-pressed={starred} onClick={() => void store.setFlag(emitterId, "star", !starred)}>
+        {starred ? "★ Ciekawy" : "☆ Ciekawy"}
+      </button>
+      <button
+        className="flag"
+        aria-pressed={watched}
+        title="Wpis w dzienniku i powiadomienie, gdy ucichnie albo pojawi się znowu"
+        onClick={() => void store.setFlag(emitterId, "watch", !watched)}
+      >
+        {watched ? "Obserwujesz" : "Obserwuj"}
+      </button>
+      <button className="flag" aria-pressed={hidden} onClick={() => void store.setFlag(emitterId, "hide", !hidden)}>
+        {hidden ? "Ukryty" : "Ukryj z listy"}
+      </button>
+      {denied && <span className="note small">Powiadomienia są zablokowane w przeglądarce; zostaje dziennik.</span>}
     </div>
   );
 }

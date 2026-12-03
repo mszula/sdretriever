@@ -24,12 +24,16 @@ const PER_GROUP = 8;
 export function SignalList(props: Props) {
   const { entries, selection, onSelect, showSpurs, onShowSpurs, scanning, radios, onFingerprint } = props;
   const [open, setOpen] = useState<Set<Family>>(new Set());
+  const [showHidden, setShowHidden] = useState(false);
   const spurs = entries.filter((e) => e.spur).length;
-  const shown = entries.filter((e) => showSpurs || !e.spur);
+  const hidden = entries.filter((e) => e.emitter?.hidden).length;
+  const shown = entries.filter((e) => (showSpurs || !e.spur) && (showHidden || !e.emitter?.hidden));
   const selected = findEntry(entries, selection);
+  const flagged = (e: Entry) => (e.emitter?.starred || e.emitter?.watched ? 1 : 0);
   const groups = ORDER.map((f) => ({
     family: f,
-    items: shown.filter((e) => e.family === f).sort((a, b) => b.s.peak_db - a.s.peak_db),
+    // what the user marked comes first, then the strongest
+    items: shown.filter((e) => e.family === f).sort((a, b) => flagged(b) - flagged(a) || b.s.peak_db - a.s.peak_db),
   })).filter((g) => g.items.length);
   const fresh = shown.filter((e) => e.isNew && !e.spur).length;
   const known = shown.filter((e) => e.identity).length;
@@ -45,6 +49,12 @@ export function SignalList(props: Props) {
           </span>
         )}
         <span className="spacer" />
+        {hidden > 0 && (
+          <label className="toggle">
+            <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+            Pokaż {hidden} {plural(hidden, "ukryty", "ukryte", "ukrytych")}
+          </label>
+        )}
         {spurs > 0 && (
           <label className="toggle">
             <input type="checkbox" checked={showSpurs} onChange={(e) => onShowSpurs(e.target.checked)} />
@@ -115,7 +125,9 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
       <span className="freq">{formatFreq(s.freq, s.freq >= 1e9 ? 4 : 3)}</span>
       <span className="what">
         <div className="name">
+          {e.emitter?.starred && <span className="mark" title="Oznaczony jako ciekawy">★ </span>}
           {name ?? <span className="pending">{e.hint ? `${e.hint.label}?` : "Jeszcze nie sprawdzony"}</span>}
+          {e.emitter?.watched && <span className="watch">obserwowany</span>}
           {e.isNew && !e.spur && <span className="new">nowy</span>}
         </div>
         <div className="sub">

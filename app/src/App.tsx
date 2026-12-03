@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { Journal } from "./components/Journal.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SignalDetail } from "./components/SignalDetail.tsx";
 import { SignalList } from "./components/SignalList.tsx";
@@ -14,6 +15,7 @@ export function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [showSpurs, setShowSpurs] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pane, setPane] = useState<"around" | "journal">("around");
 
   const entries = useMemo(
     () => currentEntries(snap.radios, snap.sessionStart, snap.bandPlan),
@@ -61,19 +63,33 @@ export function App() {
         <Stats />
       </div>
       <main className="lower">
-        <SignalList
-          entries={entries}
-          selection={selection}
-          onSelect={select}
-          showSpurs={showSpurs}
-          onShowSpurs={setShowSpurs}
-          scanning={snap.scanning}
-          radios={Object.values(snap.radios)}
-          onFingerprint={() => {
-            setSettingsOpen(true);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }}
-        />
+        <div>
+          <div className="tabs" role="tablist" aria-label="Widok">
+            <button role="tab" aria-selected={pane === "around"} onClick={() => setPane("around")}>
+              Wokół Ciebie
+            </button>
+            <button role="tab" aria-selected={pane === "journal"} onClick={() => setPane("journal")}>
+              Dziennik
+            </button>
+          </div>
+          {pane === "around" ? (
+            <SignalList
+              entries={entries}
+              selection={selection}
+              onSelect={select}
+              showSpurs={showSpurs}
+              onShowSpurs={setShowSpurs}
+              scanning={snap.scanning}
+              radios={Object.values(snap.radios)}
+              onFingerprint={() => {
+                setSettingsOpen(true);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            />
+          ) : (
+            <Journal entries={entries} onSelect={select} />
+          )}
+        </div>
         <SignalDetail entry={findEntry(entries, selection)} onShow={showOnMap} />
       </main>
     </div>
