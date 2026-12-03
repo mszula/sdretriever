@@ -1,6 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, so another language is a second table, not a change in the DSP.
-import type { Classification, Evidence, RdsStation } from "./radio/protocol.ts";
+import { count } from "./words.ts";
+import type { BleReport, Classification, Evidence, LteCarrier, RdsStation } from "./radio/protocol.ts";
 
 export type Family = "broadcast" | "tv" | "cellular" | "wifi" | "data" | "voice" | "carrier" | "unknown" | "pending";
 
@@ -20,7 +21,10 @@ const CLASS_LABELS: Record<string, string> = {
   fm_broadcast: "Radio FM",
   fm_broadcast_mono: "Prawdopodobnie radio FM (mono)",
   ofdm_lte_nr: "LTE / 5G",
+  lte: "LTE",
+  ble: "Bluetooth LE",
   ofdm_wifi: "Wi-Fi",
+  wifi_beacons: "Wi-Fi: punkt dostępowy (beacony)",
   ofdm_dab: "Radio cyfrowe DAB",
   ofdm_dvbt: "OFDM o parametrach DVB-T/T2",
   ofdm: "OFDM, nieznany standard",
@@ -34,8 +38,10 @@ const CLASS_LABELS: Record<string, string> = {
   unknown: "Nie wiadomo, co to",
 };
 
-export function classLabel(c: Classification, rds?: RdsStation | null): string {
+export function classLabel(c: Classification & { lte?: LteCarrier; ble?: BleReport }, rds?: RdsStation | null): string {
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `Radio FM: ${rds.ps.trim()}`;
+  if (c.class === "ble" && c.ble) return `Bluetooth LE: ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
+  if (c.class === "lte" && c.lte) return `LTE${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
   return CLASS_LABELS[c.class] ?? c.class;
 }
 
@@ -72,6 +78,14 @@ export function evidenceText(e: Evidence): string | null {
       return `dewiacja FM ok. ${num(e.value)} kHz`;
     case "rds_groups":
       return `RDS odebrane (${num(e.value)} grup)`;
+    case "lte_cells":
+      return `potwierdzone sygnałami synchronizacji LTE (PSS i SSS): ${e.detail ? `komórki ${e.detail}` : "brak pewnych komórek"}`;
+    case "wifi_beacon_ms":
+      return `odzywa się co ${num(e.value, 1)} ms: tak co 100 jednostek czasu (TU) punkty dostępowe Wi-Fi rozgłaszają swoją sieć`;
+    case "ble_packets":
+      return `${count(e.value, "pakiet", "pakiety", "pakietów")} Bluetooth LE z poprawną sumą kontrolną${e.detail ? ` w ${e.detail.replace(".", ",")} s nagrania` : ""}`;
+    case "ble_devices":
+      return `${count(e.value, "adres nadawcy", "adresy nadawców", "adresów nadawców")}${e.detail ? `, po poziomie i odchyłce zegara ok. ${count(Number(e.detail), "fizyczny nadajnik", "fizyczne nadajniki", "fizycznych nadajników")}` : ""}`;
     case "ofdm_tu_us":
       return `OFDM, symbol ${num(e.value, e.value < 100 ? 1 : 0)} µs${e.detail ? `: jak ${e.detail}` : ""}`;
     case "ofdm_tg_us":

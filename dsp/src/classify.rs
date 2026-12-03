@@ -84,6 +84,15 @@ pub fn classify(f: &Features) -> Classification {
         return Classification { class, family, confidence, evidence };
     }
 
+    // Wi-Fi access points announce themselves every 100 TU = 102.4 ms (whatever the modulation: 802.11b DSSS
+    // beacons in 2.4 GHz look like any other packet otherwise)
+    if let Some(p) = e.period_ms.filter(|_| bursty && e.burst_ms < 5.0) {
+        if let Some(k) = (1..=3).find(|&k| (p - 102.4 * k as f32).abs() < 0.8 * k as f32) {
+            evidence.push(ev("wifi_beacon_ms", 102.4 * k as f32));
+            return Classification { class: "wifi_beacons", family: "wifi", confidence: 0.75, evidence };
+        }
+    }
+
     if let Some(k) = &f.fsk {
         evidence.push(ev_d("fsk_levels", k.levels as f32, format!("{}-FSK", k.levels)));
         evidence.push(ev("fsk_deviation_hz", k.deviation_hz));
@@ -116,12 +125,32 @@ pub fn classify(f: &Features) -> Classification {
     Classification { class: "unknown", family: "unknown", confidence: 0.2, evidence }
 }
 
+/// The LTE decoder found PSS and SSS: the class is now certain, and the cells go into the evidence.
+pub fn confirm_lte(c: &mut Classification, carriers: &[crate::lte::Carrier]) {
+    c.class = "lte";
+    c.family = "cellular";
+    c.confidence = 0.98;
+    let pcis: Vec<String> = carriers.iter().flat_map(|k| k.cells.iter().map(|x| x.pci.to_string())).collect();
+    c.evidence.push(ev_d("lte_cells", pcis.len() as f32, pcis.join(", ")));
+}
+
+/// Bluetooth LE advertising packets with a good CRC: the access address, the whitening and the CRC all have to
+/// agree, so one packet is proof enough.
+pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {
+    c.class = "ble";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("ble_packets", r.packets as f32, format!("{:.1}", r.seconds)));
+    c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::features::analyze;
     use crate::filter::cs8_to_complex;
     use crate::rds_synth::{SynthStation, synth_cs8};
+    use rustfft::num_complex::Complex32;
 
     #[test]
     fn synthetic_fm_station_is_broadcast_fm_with_rds() {
@@ -131,6 +160,27 @@ mod tests {
         assert_eq!(c.class, "fm_broadcast");
         assert!(c.confidence > 0.95);
         assert!(c.evidence.iter().any(|e| e.key == "rds_groups"));
+    }
+
+    #[test]
+    fn packets_every_102_4_ms_are_wifi_beacons() {
+        // 2 ms of noise-like modulation every 100 TU, 30 dB over the floor, as a 4.56 MS/s capture sees them
+        let fs = 4.56e6;
+        let mut seed = 7u64;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) as f32 / (1u64 << 31) as f32) - 0.5
+        };
+        let n = (fs * 1.5) as usize;
+        let (period, len) = ((fs * 0.1024) as usize, (fs * 0.002) as usize);
+        let x: Vec<Complex32> = (0..n)
+            .map(|i| {
+                let a = if i % period < len { 1.0 } else { 0.03 };
+                Complex32::new(a * rnd(), a * rnd())
+            })
+            .collect();
+        let c = classify(&analyze(&x, fs, 0.0, 1.0e6));
+        assert_eq!((c.class, c.family), ("wifi_beacons", "wifi"), "{c:?}");
     }
 
     #[test]

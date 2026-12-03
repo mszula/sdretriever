@@ -175,3 +175,87 @@ mod tests {
         }
     }
 }
+
+/// Kaiser window, β as in scipy.
+fn kaiser(n: usize, beta: f64) -> Vec<f64> {
+    let i0 = |x: f64| {
+        // modified Bessel function of the first kind, order 0 (power series)
+        let (mut sum, mut term, mut k) = (1.0, 1.0, 1.0);
+        while term > 1e-12 * sum {
+            term *= (x / (2.0 * k)).powi(2);
+            sum += term;
+            k += 1.0;
+        }
+        sum
+    };
+    let m = (n - 1) as f64;
+    (0..n).map(|i| i0(beta * (1.0 - (2.0 * i as f64 / m - 1.0).powi(2)).sqrt()) / i0(beta)).collect()
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// Rational resampling by up/down with a Kaiser-windowed FIR, like scipy.signal.resample_poly (one shot).
+pub fn resample_poly(x: &[Complex32], up: usize, down: usize) -> Vec<Complex32> {
+    let g = gcd(up, down);
+    let (up, down) = (up / g, down / g);
+    if up == down {
+        return x.to_vec();
+    }
+    let max_rate = up.max(down);
+    let half = 10 * max_rate;
+    let len = 2 * half + 1;
+    let fc = 0.5 / max_rate as f64; // cycles per sample at the upsampled rate
+    let win = kaiser(len, 5.0);
+    let mut h: Vec<f64> = (0..len)
+        .map(|i| {
+            let t = i as f64 - half as f64;
+            let sinc = if t == 0.0 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * t).sin() / (std::f64::consts::PI * t) };
+            sinc * win[i]
+        })
+        .collect();
+    let s: f64 = h.iter().sum();
+    for v in &mut h {
+        *v *= up as f64 / s;
+    }
+    let h: Vec<f32> = h.into_iter().map(|v| v as f32).collect();
+    let n_out = (x.len() * up).div_ceil(down);
+    let mut y = Vec::with_capacity(n_out);
+    for m in 0..n_out {
+        // position in the upsampled, filtered stream, with the filter delay removed
+        let t = m * down + half;
+        let j_hi = (t / up).min(x.len().saturating_sub(1));
+        let j_lo = t.saturating_sub(len - 1).div_ceil(up);
+        let mut acc = Complex32::default();
+        let mut j = j_lo;
+        while j <= j_hi {
+            acc += x[j] * h[t - j * up];
+            j += 1;
+        }
+        y.push(acc);
+    }
+    y
+}
+
+#[cfg(test)]
+mod resample_tests {
+    use super::*;
+
+    #[test]
+    fn resampling_keeps_a_tone_and_its_frequency() {
+        // 50 kHz tone at 20 MS/s down to 1.92 MS/s (48/500, as for LTE)
+        let fs = 20e6;
+        let x: Vec<Complex32> = (0..200_000)
+            .map(|i| Complex32::from_polar(1.0, (2.0 * std::f64::consts::PI * 50e3 * i as f64 / fs) as f32))
+            .collect();
+        let y = resample_poly(&x, 48, 500);
+        assert_eq!(y.len(), 19_200);
+        let mid = &y[1000..18_000];
+        let amp = mid.iter().map(|v| v.norm()).sum::<f32>() / mid.len() as f32;
+        assert!((amp - 1.0).abs() < 0.01, "amplitude {amp}");
+        let rot: Complex32 = mid.windows(2).map(|w| w[1] * w[0].conj()).sum();
+        let f = rot.arg() as f64 / (2.0 * std::f64::consts::PI) * 1.92e6;
+        assert!((f - 50e3).abs() < 10.0, "frequency {f}");
+    }
+}

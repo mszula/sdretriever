@@ -62,6 +62,7 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
     const results = identifier.identify(
       new Uint8Array(m.cs8),
       m.sampleRate,
+      m.centerHz,
       Float64Array.from(m.targets, (t) => t.freqHz - m.centerHz),
       Float64Array.from(m.targets, (t) => t.widthHz),
       m.targets.map((t) => t.key),

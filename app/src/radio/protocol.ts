@@ -78,8 +78,58 @@ export type Evidence = { key: string; value: number; detail?: string };
 /** Mirrors `classify::Classification`. */
 export type Classification = { class: string; family: string; confidence: number; evidence: Evidence[] };
 
+/** Mirrors `lte::Carrier`: a carrier confirmed by its PSS/SSS, with the cells heard on it. */
+export type LteCarrier = {
+  freq_hz: number;
+  /** Width of the occupied block it was found in (0: searched blind). */
+  occupied_hz: number;
+  band: string | null;
+  earfcn: number | null;
+  cells: { pci: number; n1: number; n2: number; above_db: number; sss_votes: number; sss_total: number }[];
+};
+
+/** One Bluetooth LE advertiser (`ble::Device`); names for the numbers are in ble.ts. */
+export type BleDevice = {
+  address: string;
+  address_kind: "public" | "static" | "rpa" | "nrpa" | "random";
+  packets: number;
+  pdu_types: Record<string, number>;
+  category: string;
+  names: string[];
+  companies: number[];
+  uuids: number[];
+  service_data: number[];
+  appearance: number | null;
+  tx_power: number | null;
+  apple: number[];
+  apple_model: number | null;
+  nearby_state: number | null;
+  nearby_action: number | null;
+  airplay_ip: number[] | null;
+  find_my: "near" | "away" | null;
+  find_my_kind: number | null;
+  ms_cdp: number | null;
+  swift_pair: boolean;
+  fast_pair: number | null;
+  eddystone: number | null;
+  ibeacon: [string, number, number] | null;
+  level_db: number;
+  freq_offset_hz: number;
+  radio: number;
+};
+
+/** What one capture of a Bluetooth LE advertising channel showed (`ble::Report`). */
+export type BleReport = { packets: number; channels: number[]; seconds: number; devices: BleDevice[]; radios: number };
+
 /** One target's result from a capture (`wasm::Identified`). */
-export type Identified = { key: string; classification: Classification; rds: RdsStation | null };
+export type Identified = {
+  key: string;
+  classification: Classification;
+  rds: RdsStation | null;
+  /** Confirmed carriers inside the target; a merged target can hold several operators' carriers. */
+  lte: LteCarrier[];
+  ble: BleReport | null;
+};
 
 export type CaptureTarget = { key: string; freqHz: number; widthHz: number };
 

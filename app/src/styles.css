@@ -716,3 +716,29 @@ select.btn {
     animation: none !important;
   }
 }
+
+.detail .ble .devices {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.detail .ble .devices li {
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.detail .ble .devices .what {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.detail .ble .devices .meta {
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail .ble .devices .facts {
+  margin-top: 2px;
+  font-size: 13px;
+}

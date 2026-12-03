@@ -86,10 +86,4 @@ export function ago(t: number): string {
   return rtf.format(Math.round(s / 86400), "day");
 }
 
-/** Polish plural: 1 sygnał, 2 sygnały, 5 sygnałów. */
-export function plural(n: number, one: string, few: string, many: string): string {
-  if (n === 1) return one;
-  const d = n % 10;
-  const t = n % 100;
-  return d >= 2 && d <= 4 && (t < 12 || t > 14) ? few : many;
-}
+export { plural } from "./words.ts";

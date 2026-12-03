@@ -290,19 +290,25 @@ fn periodicity(on: &[bool]) -> Option<usize> {
     (best.1 > 0.5).then_some(best.0)
 }
 
-/// Normalised correlation of x with itself `lag` samples later, over pairs inside the same burst.
-fn corr_at(x: &[Complex32], burst: &[u32], lag: usize) -> f32 {
+/// Normalised correlation of x with itself `lag` samples later, over pairs inside the same burst, and the number
+/// of pairs it rests on.
+fn corr_pairs(x: &[Complex32], burst: &[u32], lag: usize) -> (f32, usize) {
     if lag >= x.len() {
-        return 0.0;
+        return (0.0, 0);
     }
-    let (mut acc, mut e) = (Complex32::default(), 0f32);
+    let (mut acc, mut e, mut pairs) = (Complex32::default(), 0f32, 0usize);
     for i in 0..x.len() - lag {
         if burst[i] != QUIET && burst[i] == burst[i + lag] {
             acc += x[i] * x[i + lag].conj();
             e += x[i].norm_sqr();
+            pairs += 1;
         }
     }
-    if e > 0.0 { acc.norm() / e } else { 0.0 }
+    (if e > 0.0 { acc.norm() / e } else { 0.0 }, pairs)
+}
+
+fn corr_at(x: &[Complex32], burst: &[u32], lag: usize) -> f32 {
+    corr_pairs(x, burst, lag).0
 }
 
 /// Cyclic-prefix search, twice: over every sample (a continuous carrier whose load comes and goes, like LTE)
@@ -310,26 +316,43 @@ fn corr_at(x: &[Complex32], burst: &[u32], lag: usize) -> f32 {
 fn ofdm(x: &[Complex32], fs: f64, burst: &[u32]) -> Option<Ofdm> {
     let n = x.len().min((fs * 0.06) as usize);
     let whole = vec![0u32; n];
-    let a = ofdm_with(&x[..n], fs, &whole);
-    let b = if burst[..n].iter().any(|&v| v == QUIET) { ofdm_with(&x[..n], fs, &burst[..n]) } else { None };
+    // Across the gaps, two packets that happen to start alike a fixed time apart (BLE, Wi-Fi beacons) mimic a
+    // prefix. So when the quiet stretches hold most of the time, they have to show the same symbol on their own:
+    // a carrier at low load does (LTE between data bursts still sends its reference signals), silence does not.
+    let quiet: Vec<u32> = burst[..n].iter().map(|&v| if v == QUIET { 0 } else { QUIET }).collect();
+    let quiet_share = quiet.iter().filter(|&&v| v == 0).count() as f32 / n.max(1) as f32;
+    let a = ofdm_with(&x[..n], fs, &whole, false).filter(|a| {
+        quiet_share < 0.5
+            || ofdm_with(&x[..n], fs, &quiet, false).is_some_and(|q| (q.tu_us - a.tu_us).abs() / a.tu_us < 0.01)
+    });
+    let b = if burst[..n].iter().any(|&v| v == QUIET) { ofdm_with(&x[..n], fs, &burst[..n], true) } else { None };
     match (a, b) {
         (Some(a), Some(b)) => Some(if b.score > a.score { b } else { a }),
         (a, b) => a.or(b),
     }
 }
 
-fn ofdm_with(x: &[Complex32], fs: f64, burst: &[u32]) -> Option<Ofdm> {
+/// Standards that transmit in packets or slots. Broadcast OFDM (DAB, DVB-T, ISDB-T) never stops, so a match
+/// found only inside bursts is something else that happens to repeat (a Wi-Fi DSSS beacon did).
+fn can_burst(name: &str) -> bool {
+    name.starts_with("Wi-Fi") || name.contains("LTE") || name.contains("5G")
+}
+
+fn ofdm_with(x: &[Complex32], fs: f64, burst: &[u32], in_bursts: bool) -> Option<Ofdm> {
     // 60 ms are plenty: even DVB-T2 32K repeats every ~4 ms
     let n = x.len();
+    let table: Vec<_> = ofdm_table().into_iter().filter(|(name, _, _)| !in_bursts || can_burst(name)).collect();
     let mut best: Option<(f32, f64)> = None;
-    for (_, tu, _) in ofdm_table() {
+    for (_, tu, _) in table.iter().map(|(a, b, c)| (*a, *b, c)) {
         let lag = (tu * 1e-6 * fs).round() as usize;
         if lag < 8 || lag * 4 > n {
             continue;
         }
-        let rho = corr_at(x, burst, lag);
-        // LTE's prefix is only 7% of a symbol and the channel is never clean, so ρ itself stays small
-        if rho < 0.01 {
+        let (rho, pairs) = corr_pairs(x, burst, lag);
+        // LTE's prefix is only 7% of a symbol and the channel is never clean, so ρ itself stays small. But it has
+        // to rest on many symbols (a burst barely longer than Tu, like a BLE packet, gives a handful of pairs)
+        // and stand clear of what random phases give: about 1/√pairs.
+        if rho < 0.01 || pairs < 10 * lag || rho < 4.0 / (pairs as f32).sqrt() {
             continue;
         }
         let nb: Vec<f32> = [0.90, 0.93, 0.96, 1.04, 1.07, 1.10]
@@ -346,12 +369,10 @@ fn ofdm_with(x: &[Complex32], fs: f64, burst: &[u32]) -> Option<Ofdm> {
         }
     }
     let (score, tu) = best?;
-    let matches: Vec<String> = ofdm_table()
-        .into_iter()
-        .filter(|(_, t, _)| (t - tu).abs() / tu < 0.01)
-        .map(|(name, _, _)| name.to_string())
-        .collect();
-    let guards: Vec<f64> = ofdm_table().into_iter().filter(|(_, t, _)| (t - tu).abs() / tu < 0.01).flat_map(|(_, _, g)| g).collect();
+    let matches: Vec<String> =
+        table.iter().filter(|(_, t, _)| (t - tu).abs() / tu < 0.01).map(|(name, _, _)| name.to_string()).collect();
+    let guards: Vec<f64> =
+        table.iter().filter(|(_, t, _)| (t - tu).abs() / tu < 0.01).flat_map(|(_, _, g)| g.iter().copied()).collect();
     let tg_us = guard(x, fs, tu, &guards);
     // without the symbol rhythm to back it, ask for a clearer peak
     if tg_us.is_none() && score < 5.0 {
@@ -509,6 +530,20 @@ mod tests {
         assert!((tg - 4.69).abs() < 0.3, "guard {tg}");
         assert!(f.envelope.cv > 0.4, "OFDM envelope is not constant: {}", f.envelope.cv);
         assert!(f.fsk.is_none() && f.fm.is_none());
+    }
+
+    #[test]
+    fn broadcast_ofdm_is_not_matched_inside_bursts() {
+        // 2K DVB-T symbols, but in short packets with silence between: no TV transmitter does that
+        let fs = 64e6 / 7.0;
+        let mut x = Vec::new();
+        for k in 0..12 {
+            x.extend(ofdm_signal(2048, 1705, 256, 4, 0.01, 10 + k));
+            x.extend(vec![Complex32::new(0.0, 0.0); 40_000]);
+        }
+        let f = analyze(&x, fs, 0.0, 7.6e6);
+        assert!(f.envelope.duty < 0.5, "{:?}", f.envelope);
+        assert!(f.ofdm.as_ref().is_none_or(|o| o.matches.iter().all(|m| !m.starts_with("DVB"))), "{:?}", f.ofdm);
     }
 
     #[test]

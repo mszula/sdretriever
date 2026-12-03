@@ -1,0 +1,54 @@
+//! The app's recognition path (features → class → decoder confirmation) on a cs8 capture, natively:
+//!   cargo run --release --example identify -- capture.cs8 FS CENTER_HZ TARGET_HZ WIDTH_HZ [SECONDS]
+use eter_dsp::classify::{classify, confirm_ble, confirm_lte};
+use eter_dsp::features::analyze;
+use eter_dsp::filter::cs8_to_complex;
+use eter_dsp::lte::carriers_in;
+use rustfft::num_complex::Complex32;
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let fs: f64 = a[1].parse().unwrap();
+    let center: f64 = a[2].parse().unwrap();
+    let target: f64 = a[3].parse().unwrap();
+    let width: f64 = a[4].parse().unwrap();
+    let secs: f64 = a.get(5).map_or(0.08, |v| v.parse().unwrap());
+    let raw = std::fs::read(&a[0]).unwrap();
+    let skip = (fs * 0.01) as usize * 2;
+    let take = ((fs * secs) as usize * 2).min(raw.len() - skip);
+    let mut iq = cs8_to_complex(&raw[skip..skip + take]);
+    let mean = iq.iter().sum::<Complex32>() / iq.len() as f32;
+    for v in &mut iq {
+        *v -= mean;
+    }
+    let t = std::time::Instant::now();
+    let f = analyze(&iq, fs, target - center, width);
+    let mut c = classify(&f);
+    let t_features = t.elapsed().as_millis();
+    let off = target - center;
+    let lte = if c.class == "ofdm_lte_nr" { carriers_in(&iq, fs, center, off - width / 2.0, off + width / 2.0) } else { Vec::new() };
+    if lte.iter().any(|l| !l.cells.is_empty()) {
+        confirm_lte(&mut c, &lte);
+    }
+    let ble = if fs >= 2.0e6 && f.envelope.duty < 0.9 && (0.3e6..=3.0e6).contains(&(f.width_hz as f64)) {
+        eter_dsp::ble::report(&iq, fs, target - center)
+    } else {
+        None
+    };
+    if let Some(r) = &ble {
+        confirm_ble(&mut c, r);
+    }
+    println!("class {} ({:.2}), features {} ms, total {} ms", c.class, c.confidence, t_features, t.elapsed().as_millis());
+    if let Some(r) = ble {
+        println!("  BLE {} packets in {:.1} s, {} devices, ≈{} radios", r.packets, r.seconds, r.devices.len(), r.radios);
+        for d in r.devices {
+            println!("    {} {} {} pkt {}", d.address, d.address_kind, d.packets, d.category);
+        }
+    }
+    for l in lte {
+        println!("  LTE {:.1} MHz (block {:.1} MHz) {:?} EARFCN {:?}", l.freq_hz / 1e6, l.occupied_hz / 1e6, l.band, l.earfcn);
+        for cell in l.cells {
+            println!("    PCI {} ({:.1} dB, SSS {}/{})", cell.pci, cell.above_db, cell.sss_votes, cell.sss_total);
+        }
+    }
+}

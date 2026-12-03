@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
-import { Inventory, type Emitter } from "./inventory.ts";
+import { Inventory, RECOGNITION_VERSION, type Emitter } from "./inventory.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import type {
   CaptureTarget,
@@ -14,6 +14,7 @@ import type {
   FromRadio,
   Grid,
   Identified,
+  LteCarrier,
   RadioKind,
   RdsStation,
   ScanSettings,
@@ -149,6 +150,8 @@ class Store {
   private recordings: Partial<Record<RadioKind, { sum: Float64Array; count: Uint16Array; done: number; target: number }>> = {};
   private jobs: CaptureJob[] = [];
   private jobInFlight: CaptureJob | null = null;
+  /** Every capture sent to the radio, by id, so a late reply still finds its targets. */
+  private sent = new Map<number, CaptureJob>();
   private nextJobId = 1;
   private lastPlan = 0;
   private jobTimer: ReturnType<typeof setTimeout> | null = null;
@@ -310,9 +313,10 @@ class Store {
       case "closed":
         break;
       case "capture": {
-        const job = this.jobInFlight;
-        this.jobInFlight = null;
-        if (job && job.id === m.id) {
+        const job = this.sent.get(m.id);
+        this.sent.delete(m.id);
+        if (this.jobInFlight?.id === m.id) this.jobInFlight = null;
+        if (job) {
           this.toAnalysis(
             kind,
             { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets },
@@ -324,7 +328,8 @@ class Store {
         break;
       }
       case "captureFailed":
-        this.jobInFlight = null;
+        this.sent.delete(m.id);
+        if (this.jobInFlight?.id === m.id) this.jobInFlight = null;
         this.setRecognition({ busy: false });
         this.scheduleNextJob();
         break;
@@ -386,7 +391,7 @@ class Store {
     this.lastPlan = now;
     const stale = (e?: Emitter) => {
       const id = e?.identity;
-      if (!id) return true;
+      if (!id || id.v !== RECOGNITION_VERSION) return true;
       const age = now - id.at;
       // a station whose name has not come through yet is worth another short capture soon
       if (e?.rds && !e.rds.ps_complete) return age > 60_000;
@@ -403,7 +408,10 @@ class Store {
       .slice(0, 12);
     if (!candidates.length) return;
     const narrow = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
-    const wide = candidates.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    const wide = mergeWide(
+      candidates.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ),
+      this.snap.radios.hackrf.signals,
+    );
     const jobs = [
       ...cluster(narrow, NARROW.span).map((ts) => this.job(ts, NARROW.sampleRate, NARROW.seconds, true)),
       ...cluster(wide, WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
@@ -428,6 +436,7 @@ class Store {
     this.setRecognition({ queued: this.jobs.length, busy: !!job });
     if (!job) return;
     this.jobInFlight = job;
+    this.sent.set(job.id, job);
     this.toRadio("hackrf", { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds });
   }
 
@@ -445,13 +454,16 @@ class Store {
 
   private async applyIdentified(results: Identified[]) {
     for (const r of results) {
-      let id: number | undefined;
-      if (r.key.startsWith("e")) id = Number(r.key.slice(1));
-      else {
-        const f = Number(r.key.slice(1)) * 1e3;
-        id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
+      // a merged target ("e12+e15") speaks for every piece it was made of
+      for (const key of r.key.split("+")) {
+        let id: number | undefined;
+        if (key.startsWith("e")) id = Number(key.slice(1));
+        else {
+          const f = Number(key.slice(1)) * 1e3;
+          id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
+        }
+        if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble);
       }
-      if (id !== undefined) await this.inventory.setIdentity(id, r.classification, r.rds);
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -461,7 +473,9 @@ class Store {
   recognizeNow(s: DetectedSignal) {
     if (!this.canCapture()) return;
     const narrow = s.freq_hi - s.freq_lo <= NARROW_MAX_HZ;
-    const t = targetOf(s, this.inventory.match(s));
+    const t = narrow
+      ? targetOf(s, this.inventory.match(s))
+      : mergeWide([{ s, e: this.inventory.match(s) }], this.snap.radios.hackrf.signals)[0];
     const job = narrow ? this.job([t], NARROW.sampleRate, NARROW.seconds, true) : this.job([t], WIDE.sampleRate, WIDE.seconds, false);
     this.jobs.unshift(job);
     this.setRecognition({ queued: this.jobs.length });
@@ -639,6 +653,48 @@ function targetOf(s: DetectedSignal, e?: Emitter): CaptureTarget {
     freqHz: narrow ? s.freq : (s.freq_lo + s.freq_hi) / 2,
     widthHz: narrow ? Math.max(s.freq_hi - s.freq_lo, NARROW.minWidth) : s.freq_hi - s.freq_lo,
   };
+}
+
+/** Wide detections that touch (gaps up to 0.6 MHz) are pieces of one carrier more often than not: the detector
+ *  splits a block where its spectrum dips. Each candidate grows over its wide neighbours (candidates or not) and
+ *  becomes one target over the whole span; overlapping results collapse into one. */
+function mergeWide(cands: { s: DetectedSignal; e?: Emitter }[], all: DetectedSignal[]): CaptureTarget[] {
+  const wide = all.filter((s) => s.freq_hi - s.freq_lo > NARROW_MAX_HZ).sort((a, b) => a.freq_lo - b.freq_lo);
+  const out: CaptureTarget[] = [];
+  for (const c of cands) {
+    let lo = c.s.freq_lo;
+    let hi = c.s.freq_hi;
+    const members = [c.s];
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const w of wide) {
+        if (members.includes(w)) continue;
+        if (w.freq_lo <= hi + 0.6e6 && w.freq_hi >= lo - 0.6e6 && Math.max(hi, w.freq_hi) - Math.min(lo, w.freq_lo) <= 25e6) {
+          lo = Math.min(lo, w.freq_lo);
+          hi = Math.max(hi, w.freq_hi);
+          members.push(w);
+          grew = true;
+        }
+      }
+    }
+    if (out.some((t) => Math.abs(t.freqHz - (lo + hi) / 2) < 1e3)) continue;
+    const key = members
+      .map((m) => (m === c.s ? c.e : store.inventory.match(m)))
+      .map((e, i) => (e?.id !== undefined ? `e${e.id}` : `f${Math.round(members[i].freq / 1e3)}`))
+      .join("+");
+    out.push({ key, freqHz: (lo + hi) / 2, widthHz: hi - lo });
+  }
+  return out;
+}
+
+/** Of the carriers found in a capture, the one a detected piece at `freq` belongs to: the one whose occupied
+ *  block covers it, else the nearest within 5 MHz. */
+function carrierFor(carriers: LteCarrier[], freq: number | undefined): LteCarrier | null {
+  if (!carriers.length || freq === undefined) return null;
+  const dist = (c: LteCarrier) => Math.abs(c.freq_hz - freq);
+  const inside = carriers.filter((c) => dist(c) <= Math.max(c.occupied_hz, 1.08e6) / 2 + 0.2e6);
+  const pool = inside.length ? inside : carriers.filter((c) => dist(c) <= 5e6);
+  return pool.sort((a, b) => dist(a) - dist(b))[0] ?? null;
 }
 
 /** Groups targets (sorted by frequency) so each group fits in one capture of the given span. */

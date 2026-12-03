@@ -138,6 +138,11 @@ impl Detector {
     }
 }
 
+/// Worth a Bluetooth LE attempt: packets (not on all the time) about as wide as a 1 Mb/s GFSK channel.
+fn ble_candidate(f: &features::Features, fs: f64) -> bool {
+    fs >= 2.0e6 && f.envelope.duty < 0.9 && (0.3e6..=3.0e6).contains(&(f.width_hz as f64))
+}
+
 /// One target's result from an IQ capture.
 #[derive(Serialize)]
 struct Identified {
@@ -145,6 +150,9 @@ struct Identified {
     features: features::Features,
     classification: classify::Classification,
     rds: Option<rds::Station>,
+    /// Confirmed carriers inside the target (a merged target can hold several operators' carriers).
+    lte: Vec<crate::lte::Carrier>,
+    ble: Option<crate::ble::Report>,
 }
 
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
@@ -161,11 +169,12 @@ impl Identifier {
         Self { rds: HashMap::new() }
     }
 
-    /// `cs8` captured at `fs` around some centre; targets as offsets from that centre and widths (Hz), with keys.
+    /// `cs8` captured at `fs` around `center_hz`; targets as offsets from the centre and widths (Hz), with keys.
     pub fn identify(
         &mut self,
         cs8: &[u8],
         fs: f64,
+        center_hz: f64,
         offsets: &[f64],
         widths: &[f64],
         keys: Vec<String>,
@@ -179,15 +188,30 @@ impl Identifier {
         let mut out = Vec::new();
         for ((off, w), key) in offsets.iter().zip(widths).zip(keys) {
             let f = features::analyze(&iq, fs, *off, *w);
-            let classification = classify::classify(&f);
+            let mut classification = classify::classify(&f);
             let rds = f.fm.as_ref().filter(|fm| !fm.groups.is_empty()).and_then(|fm| {
                 let acc = self.rds.entry(key.clone()).or_insert_with(rds::Accumulator::new);
                 acc.add(&fm.groups);
                 acc.station()
             });
-            out.push(Identified { key, features: f, classification, rds });
+            // OFDM with LTE's symbol: confirm with the PSS/SSS and read the cell IDs
+            let lte = if classification.class == "ofdm_lte_nr" {
+                crate::lte::carriers_in(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0)
+            } else {
+                Vec::new()
+            };
+            if lte.iter().any(|c| !c.cells.is_empty()) {
+                classify::confirm_lte(&mut classification, &lte);
+            }
+            // short bursts about 1 MHz wide: try Bluetooth LE advertising, the CRC decides
+            let ble = if ble_candidate(&f, fs) { crate::ble::report(&iq, fs, *off) } else { None };
+            if let Some(r) = &ble {
+                classify::confirm_ble(&mut classification, r);
+            }
+            out.push(Identified { key, features: f, classification, rds, lte, ble });
         }
-        serde_wasm_bindgen::to_value(&out).map_err(|e| JsValue::from_str(&e.to_string()))
+        // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
+        out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     pub fn forget(&mut self, key: &str) {

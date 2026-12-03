@@ -11,7 +11,8 @@ pub const TARGET_FS1: f64 = 456e3;
 /// Half-width kept around the station: ±75 kHz deviation plus the 60 kHz MPX.
 const CHANNEL_HZ: f64 = 125e3;
 
-/// Frequency shifter: multiplies by e^{-j2π·offset·n/fs}, keeping its phase between calls.
+/// Frequency shifter: multiplies by e^{-j2π·offset·n/fs}, keeping its phase between calls. A rotating phasor
+/// (one complex multiply per sample) re-anchored on the exact phase every 4096 samples, instead of a sin/cos each.
 pub struct Mixer {
     step: f64,
     phase: f64,
@@ -23,10 +24,15 @@ impl Mixer {
     }
 
     pub fn process(&mut self, x: &mut [Complex32]) {
-        for v in x {
+        let rot = Complex32::from_polar(1.0, self.step as f32);
+        for chunk in x.chunks_mut(4096) {
             let (s, c) = self.phase.sin_cos();
-            *v *= Complex32::new(c as f32, s as f32);
-            self.phase = (self.phase + self.step) % (2.0 * std::f64::consts::PI);
+            let mut z = Complex32::new(c as f32, s as f32);
+            for v in chunk.iter_mut() {
+                *v *= z;
+                z *= rot;
+            }
+            self.phase = (self.phase + self.step * chunk.len() as f64) % (2.0 * std::f64::consts::PI);
         }
     }
 }

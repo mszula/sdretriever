@@ -3,12 +3,18 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { Classification, DetectedSignal, RadioKind, RdsStation, ScanSettings, SignalKind } from "./radio/protocol.ts";
+import type { BleReport, Classification, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
-export type Identity = Classification & { at: number };
+/** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
+ *  from an older version count as unchecked and get a fresh capture. */
+export const RECOGNITION_VERSION = 4;
+
+/** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
+ *  does not erase it. */
+export type Identity = Classification & { at: number; v?: number; lte?: LteCarrier; ble?: BleReport & { at: number } };
 
 export type Emitter = {
   id?: number;
@@ -152,13 +158,24 @@ export class Inventory {
   }
 
   /** Stores what a capture found out. A confident older answer is not replaced by a weaker new one. */
-  async setIdentity(id: number, c: Classification, rds: RdsStation | null) {
+  async setIdentity(
+    id: number,
+    c: Classification,
+    rds: RdsStation | null,
+    lte: LteCarrier | null = null,
+    ble: BleReport | null = null,
+  ) {
     const e = this.emitters.get(id);
     if (!e) return;
     const old = e.identity;
-    const fresh = !old || c.confidence >= old.confidence - 0.15 || Date.now() - old.at > 3_600_000;
-    if (fresh) e.identity = { ...c, at: Date.now() };
-    else e.identity = { ...old, at: Date.now() };
+    const now = Date.now();
+    const fresh =
+      !old || old.v !== RECOGNITION_VERSION || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
+    const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
+    if (fresh)
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}) };
+    else e.identity = { ...old, at: now };
+    if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (rds) e.rds = rds;
     await this.db.put("emitters", e);
   }

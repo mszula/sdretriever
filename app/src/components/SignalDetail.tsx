@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
-import type { RdsStation } from "../radio/protocol.ts";
+import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
+import type { BleReport, LteCarrier, RdsStation } from "../radio/protocol.ts";
+import { count } from "../words.ts";
 import { ago, kindText, type Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 
@@ -43,6 +45,8 @@ export function SignalDetail({ entry, onShow }: Props) {
       </p>
 
       {rds && <RdsBlock rds={rds} />}
+      {identity?.lte && <LteBlock lte={identity.lte} />}
+      {identity?.ble && <BleBlock ble={identity.ble} />}
 
       {(canListen || listeningHere) && (
         <div className="listen">
@@ -153,6 +157,57 @@ function RdsBlock({ rds }: { rds: RdsStation }) {
         {rds.tp && ", komunikaty drogowe"}
         {rds.af_mhz.length > 0 && `, też na ${rds.af_mhz.map((f) => f.toFixed(1).replace(".", ",")).join("; ")} MHz`}
       </div>
+    </div>
+  );
+}
+
+function LteBlock({ lte }: { lte: LteCarrier }) {
+  return (
+    <div className="rds">
+      <div className="ps">LTE {(lte.freq_hz / 1e6).toFixed(1).replace(".", ",")} MHz</div>
+      <div className="rt">
+        {lte.band ? `pasmo ${lte.band}` : "pasmo spoza tabeli"}
+        {lte.earfcn !== null && `, EARFCN ${lte.earfcn}`}
+      </div>
+      <div className="meta">
+        {lte.cells.length
+          ? `Komórki (PCI): ${lte.cells.map((c) => `${c.pci} (+${c.above_db.toFixed(0)} dB)`).join(", ")}`
+          : "Bez pewnych numerów komórek"}
+        . PCI to numer komórki z sygnałów synchronizacji; operatora z niego nie odczytamy.
+      </div>
+    </div>
+  );
+}
+
+function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
+  const time = new Date(ble.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="rds ble">
+      <div className="ps">
+        Bluetooth LE{ble.channels.length ? `, kanał ${ble.channels.join(", ")}` : ""}
+      </div>
+      <div className="meta">
+        O {time}, w {ble.seconds.toFixed(1).replace(".", ",")} s nagrania:{" "}
+        {count(ble.packets, "pakiet", "pakiety", "pakietów")} od{" "}
+        {count(ble.devices.length, "adresu", "adresów", "adresów")}
+        {ble.radios < ble.devices.length && `, prawdopodobnie ${count(ble.radios, "fizyczny nadajnik", "fizyczne nadajniki", "fizycznych nadajników")}`}.
+        Telefony zmieniają adres co kilkanaście minut, więc ten sam sprzęt bywa widoczny pod kilkoma.
+      </div>
+      <ul className="devices">
+        {ble.devices.map((d) => {
+          const facts = bleFacts(d);
+          return (
+            <li key={d.address}>
+              <div className="what">{categoryLabel(d.category)}</div>
+              <div className="meta">
+                {d.address}, {addressKind(d.address_kind)}, {count(d.packets, "pakiet", "pakiety", "pakietów")},{" "}
+                {d.level_db.toFixed(0)} dBFS
+              </div>
+              {facts.length > 0 && <div className="facts">{facts.join("; ")}</div>}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

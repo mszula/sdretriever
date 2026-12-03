@@ -1,8 +1,10 @@
 import { useState } from "react";
 
 import { formatFreq, formatWidth } from "../bands.ts";
+import { categoryLabel } from "../ble.ts";
 import { FAMILIES, classLabel, type Family } from "../classes.ts";
 import { ago, findEntry, kindShort, plural, type Entry, type Selection } from "../signals.ts";
+import type { BleReport } from "../radio/protocol.ts";
 import type { RadioState } from "../store.ts";
 
 type Props = {
@@ -117,7 +119,13 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
           {e.isNew && !e.spur && <span className="new">nowy</span>}
         </div>
         <div className="sub">
-          {e.rds?.rt ? e.rds.rt : `${formatWidth(s.freq_hi - s.freq_lo)}, ${kindShort(s)}`}
+          {e.rds?.rt
+            ? e.rds.rt
+            : e.identity?.ble
+              ? bleSummary(e.identity.ble)
+              : e.identity?.lte?.cells.length
+              ? `PCI ${e.identity.lte.cells.map((c) => c.pci).join(", ")}${e.identity.lte.earfcn !== null ? `, EARFCN ${e.identity.lte.earfcn}` : ""}`
+              : `${formatWidth(s.freq_hi - s.freq_lo)}, ${kindShort(s)}`}
           {!e.rds?.rt && !e.isNew && e.emitter && `, znany od ${ago(e.emitter.firstSeen).replace("przed chwilą", "chwili")}`}
           {e.radio === "rtlsdr" && ", RTL-SDR"}
         </div>
@@ -130,4 +138,14 @@ function SignalRow({ e, active, onSelect }: { e: Entry; active: boolean; onSelec
       </span>
     </button>
   );
+}
+
+/** "AirPlay, iPhone/iPad/Mac ×2, Find My": the kinds of devices heard, most frequent first. */
+function bleSummary(ble: BleReport): string {
+  const n = new Map<string, number>();
+  for (const d of ble.devices) n.set(d.category, (n.get(d.category) ?? 0) + 1);
+  return [...n]
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, c]) => `${categoryLabel(k)}${c > 1 ? ` ×${c}` : ""}`)
+    .join(", ");
 }
