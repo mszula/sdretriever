@@ -1,0 +1,418 @@
+//! Signal detection over sweeps.
+//!
+//! We keep a ring of the last N sweeps (dB as u16 in 1/256 dB
+//! steps, 60k bins × 120 sweeps is 14 MB) and the analysis runs on whatever is in the ring.
+
+use serde::Serialize;
+
+const DB_MIN: f32 = -130.0;
+const MISSING: u16 = u16::MAX;
+
+fn quantize(db: f32) -> u16 {
+    if db.is_finite() { ((db - DB_MIN) * 256.0).round().clamp(0.0, (MISSING - 1) as f32) as u16 } else { MISSING }
+}
+
+fn dequantize(q: u16) -> f32 {
+    if q == MISSING { f32::NAN } else { q as f32 / 256.0 + DB_MIN }
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Continuous,
+    Intermittent,
+    Bursts,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Signal {
+    /// Peak frequency, Hz.
+    pub freq: f64,
+    pub freq_lo: f64,
+    pub freq_hi: f64,
+    /// Maximum above the local noise floor, dB.
+    pub peak_db: f32,
+    /// Mean above the floor (highest in the group), dB.
+    pub mean_db: f32,
+    /// Fraction of sweeps in which the signal was > 8 dB above the floor.
+    pub activity: f32,
+    pub kind: Kind,
+    /// Sweeps with a jump > 15 dB above the bin's median (bursts).
+    pub bursts: u32,
+    /// Sweeps in the analysis.
+    pub sweeps: u32,
+    /// Peak level in dB (uncalibrated, as in hackrf_sweep).
+    pub level_db: f32,
+    /// Narrow steady line at a multiple of 10 MHz: most likely a HackRF clock harmonic.
+    pub clock_spur: bool,
+}
+
+pub struct Analysis {
+    pub mean: Vec<f32>,
+    pub max: Vec<f32>,
+    pub floor: Vec<f32>,
+    pub signals: Vec<Signal>,
+    pub sweeps: usize,
+}
+
+pub struct Detector {
+    bins: usize,
+    start_hz: f64,
+    bin_hz: f64,
+    capacity: usize,
+    ring: Vec<u16>,
+    next: usize,
+    filled: usize,
+    baseline: Option<Vec<f32>>,
+}
+
+impl Detector {
+    /// `start_hz` is the lower edge of the first bin, `bin_hz` the bin width.
+    pub fn new(bins: usize, start_hz: f64, bin_hz: f64, capacity: usize) -> Self {
+        let capacity = capacity.max(1);
+        Self {
+            bins,
+            start_hz,
+            bin_hz,
+            capacity,
+            ring: vec![MISSING; bins * capacity],
+            next: 0,
+            filled: 0,
+            baseline: None,
+        }
+    }
+
+    /// The radio's own fingerprint: mean level per bin recorded with the antenna off, at the same gains and grid.
+    /// HackRF makes its own lines (clock harmonics, mixing products); with a fingerprint each bin's floor becomes
+    /// the higher of the environment floor and the fingerprint, so those lines stop counting as signals, while a
+    /// real transmitter sitting on one still shows once it rises above it.
+    pub fn set_baseline(&mut self, mean_db: &[f32]) {
+        let mut b = vec![f32::NAN; self.bins];
+        for (d, &v) in b.iter_mut().zip(mean_db) {
+            *d = v;
+        }
+        self.baseline = Some(b);
+    }
+
+    pub fn clear_baseline(&mut self) {
+        self.baseline = None;
+    }
+
+    pub fn has_baseline(&self) -> bool {
+        self.baseline.is_some()
+    }
+
+    pub fn sweeps(&self) -> usize {
+        self.filled
+    }
+
+    pub fn clear(&mut self) {
+        self.ring.fill(MISSING);
+        self.next = 0;
+        self.filled = 0;
+    }
+
+    pub fn push(&mut self, row: &[f32]) {
+        let slot = &mut self.ring[self.next * self.bins..(self.next + 1) * self.bins];
+        for (q, &v) in slot.iter_mut().zip(row.iter().chain(std::iter::repeat(&f32::NAN))) {
+            *q = quantize(v);
+        }
+        self.next = (self.next + 1) % self.capacity;
+        self.filled = (self.filled + 1).min(self.capacity);
+    }
+
+    fn column(&self, j: usize, out: &mut Vec<f32>) {
+        out.clear();
+        for r in 0..self.filled {
+            let x = dequantize(self.ring[r * self.bins + j]);
+            if x.is_finite() {
+                out.push(x);
+            }
+        }
+    }
+
+    pub fn analyze(&self) -> Analysis {
+        let (b, n) = (self.bins, self.filled);
+        let mut mean = vec![f32::NAN; b];
+        let mut max = vec![f32::NAN; b];
+        let mut median_db = vec![f32::NAN; b];
+        let mut col = Vec::with_capacity(n);
+        for j in 0..b {
+            self.column(j, &mut col);
+            if col.is_empty() {
+                continue;
+            }
+            let lin: f64 = col.iter().map(|&x| 10f64.powf(x as f64 / 10.0)).sum::<f64>() / col.len() as f64;
+            mean[j] = (10.0 * lin.log10()) as f32;
+            max[j] = col.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            median_db[j] = median(&mut col);
+        }
+        let mut floor = noise_floor(&mean, self.bin_hz);
+        if let Some(base) = &self.baseline {
+            for (f, &b) in floor.iter_mut().zip(base) {
+                if b > *f {
+                    *f = b;
+                }
+            }
+        }
+
+        let mut activity = vec![0f32; b];
+        let mut bursts = vec![0u32; b];
+        let mut steady = vec![false; b];
+        let mut active = vec![false; b];
+        for j in 0..b {
+            self.column(j, &mut col);
+            let above = col.iter().filter(|&&x| x - floor[j] > 8.0).count();
+            activity[j] = if n > 0 { above as f32 / n as f32 } else { 0.0 };
+            // "> 15 dB above the bin's median" alone does not make a burst. With few sweeps that median is
+            // noisy and single-FFT noise is exponential, so a few noise bins per sweep passed. The burst must also
+            // clear the local floor (from 50 MHz of bins, so stable) by the same margin.
+            bursts[j] = col.iter().filter(|&&x| x - median_db[j] > 15.0 && x - floor[j] > 15.0).count() as u32;
+            steady[j] = mean[j] - floor[j] > 6.0;
+            active[j] = steady[j] || bursts[j] >= 1;
+        }
+
+        // groups of neighbouring active bins (gaps up to 2 bins)
+        let mut groups = Vec::new();
+        let mut current: Option<(usize, usize)> = None;
+        for (i, _) in active.iter().enumerate().filter(|(_, a)| **a) {
+            current = match current {
+                Some((s, p)) if i - p <= 3 => Some((s, i)),
+                Some(g) => {
+                    groups.push(g);
+                    Some((i, i))
+                }
+                None => Some((i, i)),
+            };
+        }
+        groups.extend(current);
+
+        let freq = |i: usize| self.start_hz + (i as f64 + 0.5) * self.bin_hz;
+        let nanmax = |it: &mut dyn Iterator<Item = f32>| it.filter(|x| x.is_finite()).fold(f32::NAN, f32::max);
+        let mut signals: Vec<Signal> = groups
+            .into_iter()
+            .map(|(a, z)| {
+                // first bin holding the maximum, like np.nanargmax
+                let k = (a..=z)
+                    .filter(|&i| max[i].is_finite())
+                    .fold(None, |m: Option<usize>, i| match m {
+                        Some(j) if max[j] >= max[i] => Some(j),
+                        _ => Some(i),
+                    })
+                    .unwrap_or(a);
+                let mean_above = nanmax(&mut (a..=z).map(|i| mean[i] - floor[i]));
+                let act = nanmax(&mut (a..=z).map(|i| activity[i]));
+                let kind = if !(a..=z).any(|i| steady[i]) {
+                    Kind::Bursts
+                } else if act >= 0.9 {
+                    Kind::Continuous
+                } else {
+                    Kind::Intermittent
+                };
+                let fm = freq(k) / 1e6;
+                let clock_spur =
+                    freq(z) - freq(a) <= 0.8e6 && (fm - (fm / 10.0).round() * 10.0).abs() < 0.15 && act >= 0.9;
+                Signal {
+                    freq: freq(k),
+                    freq_lo: freq(a) - self.bin_hz / 2.0,
+                    freq_hi: freq(z) + self.bin_hz / 2.0,
+                    peak_db: max[k] - floor[k],
+                    mean_db: mean_above,
+                    activity: act,
+                    kind,
+                    bursts: (a..=z).map(|i| bursts[i]).max().unwrap_or(0),
+                    sweeps: n as u32,
+                    level_db: max[k],
+                    clock_spur,
+                }
+            })
+            .collect();
+        signals.sort_by(|x, y| y.peak_db.partial_cmp(&x.peak_db).unwrap_or(std::cmp::Ordering::Equal));
+        Analysis { mean, max, floor, signals, sweeps: n }
+    }
+}
+
+/// Median like np.nanmedian (mean of the two middle values for even counts). Reorders `v`.
+fn median(v: &mut [f32]) -> f32 {
+    let m = v.len();
+    let (_, &mut upper, _) = v.select_nth_unstable_by(m / 2, f32::total_cmp);
+    if m % 2 == 1 {
+        upper
+    } else {
+        let lower = v[..m / 2].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        (lower + upper) / 2.0
+    }
+}
+
+/// Percentile with linear interpolation like np.nanpercentile. Reorders `v`; empty → NaN.
+fn percentile(v: &mut [f32], p: f64) -> f32 {
+    let m = v.len();
+    if m == 0 {
+        return f32::NAN;
+    }
+    let pos = p / 100.0 * (m - 1) as f64;
+    let lo = pos.floor() as usize;
+    let (_, &mut a, right) = v.select_nth_unstable_by(lo, f32::total_cmp);
+    let b = if pos > lo as f64 { right.iter().copied().fold(f32::INFINITY, f32::min) } else { a };
+    a + (b - a) * (pos - lo as f64) as f32
+}
+
+/// Noise floor: 10th percentile of the mean in a 50 MHz window, every 1 MHz, linearly interpolated.
+pub fn noise_floor(mean: &[f32], bin_hz: f64) -> Vec<f32> {
+    let len = mean.len();
+    if len == 0 {
+        return Vec::new();
+    }
+    let window = ((50e6 / bin_hz) as usize).max(32);
+    let stride = ((1e6 / bin_hz) as usize).max(1);
+    let left = window / 2;
+    let mut points = Vec::new();
+    let mut buf = Vec::with_capacity(window);
+    for s in (0..len).step_by(stride) {
+        buf.clear();
+        for t in 0..window {
+            let x = mean[(s + t).saturating_sub(left).min(len - 1)];
+            if x.is_finite() {
+                buf.push(x);
+            }
+        }
+        points.push((s, percentile(&mut buf, 10.0)));
+    }
+    (0..len)
+        .map(|j| {
+            let p = points.partition_point(|&(x, _)| x <= j);
+            if p == 0 {
+                points[0].1
+            } else if p == points.len() {
+                points[p - 1].1
+            } else {
+                let ((x0, y0), (x1, y1)) = (points[p - 1], points[p]);
+                y0 + (y1 - y0) * (j - x0) as f32 / (x1 - x0) as f32
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rng(u32);
+    impl Rng {
+        fn noise(&mut self) -> f32 {
+            self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            ((self.0 >> 16) % 1000) as f32 / 500.0 - 1.0
+        }
+    }
+
+    #[test]
+    fn percentile_and_median_match_numpy() {
+        let mut v = vec![5.0, 1.0, 4.0, 2.0, 3.0];
+        assert_eq!(percentile(&mut v, 10.0), 1.4); // np.percentile([1..5], 10) == 1.4
+        let mut v = vec![4.0, 1.0, 3.0, 2.0];
+        assert_eq!(median(&mut v), 2.5);
+    }
+
+    #[test]
+    fn finds_continuous_bursts_and_clock_spur() {
+        // 100 MHz from 50 MHz in 100 kHz bins; floor -80 dB with ±1 dB noise
+        let (bins, start, bin_hz) = (1000usize, 50e6, 100e3);
+        let mut d = Detector::new(bins, start, bin_hz, 40);
+        let mut rng = Rng(3);
+        for r in 0..40 {
+            let mut x: Vec<f32> = (0..bins).map(|_| -80.0 + rng.noise()).collect();
+            for v in &mut x[300..311] {
+                *v = -50.0; // station 80.0-81.1 MHz, always on
+            }
+            if r == 17 {
+                for v in &mut x[600..603] {
+                    *v = -62.0; // one burst: the mean rises by ~4 dB, so not steady
+                }
+            }
+            x[500] = -60.0; // 100.05 MHz: narrow steady line next to a multiple of 10 MHz
+            d.push(&x);
+        }
+        let a = d.analyze();
+        assert_eq!(a.sweeps, 40);
+        let s = &a.signals;
+        assert_eq!(s.len(), 3, "{s:#?}");
+        let station = s.iter().find(|x| (x.freq - 80.5e6).abs() < 1e6).unwrap();
+        assert_eq!(station.kind, Kind::Continuous);
+        assert!((station.peak_db - 30.0).abs() < 1.5);
+        assert!((station.freq_lo - 80.0e6).abs() < 1.0 && (station.freq_hi - 81.1e6).abs() < 1.0);
+        let burst = s.iter().find(|x| (x.freq - 110.1e6).abs() < 0.3e6).unwrap();
+        assert_eq!(burst.kind, Kind::Bursts);
+        assert_eq!(burst.bursts, 1);
+        let spur = s.iter().find(|x| (x.freq - 100.05e6).abs() < 0.1e6).unwrap();
+        assert!(spur.clock_spur && !station.clock_spur && !burst.clock_spur);
+    }
+
+    /// Single-FFT power of white noise is exponentially distributed; with a median from only 20 samples per bin,
+    /// "15 dB above the bin's median" alone fires a few times per 60k bins. Real HackRF sweeps look like this.
+    #[test]
+    fn exponential_noise_gives_no_signals() {
+        let (bins, sweeps) = (60_000usize, 20);
+        let mut d = Detector::new(bins, 100e6, 98_039.2, 120);
+        let mut seed = 99u64;
+        for _ in 0..sweeps {
+            let row: Vec<f32> = (0..bins)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    let u = ((seed >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+                    (-70.0 + 10.0 * (-u.ln()).log10()) as f32
+                })
+                .collect();
+            d.push(&row);
+        }
+        let a = d.analyze();
+        assert!(a.signals.is_empty(), "{} false signals, e.g. {:?}", a.signals.len(), a.signals.first());
+    }
+
+    #[test]
+    fn baseline_hides_the_radios_own_lines_but_not_signals_on_top() {
+        let (bins, start, bin_hz) = (1000usize, 4000e6, 100e3);
+        let spur = |x: &mut Vec<f32>| {
+            x[200] = -55.0; // the radio's own line, there with or without an antenna
+            x[600] = -58.0;
+        };
+        let mut rng = Rng(5);
+        let mut base = Detector::new(bins, start, bin_hz, 20);
+        for _ in 0..20 {
+            let mut x: Vec<f32> = (0..bins).map(|_| -82.0 + rng.noise()).collect();
+            spur(&mut x);
+            base.push(&x);
+        }
+        let fingerprint = base.analyze().mean;
+
+        let mut d = Detector::new(bins, start, bin_hz, 20);
+        for _ in 0..20 {
+            let mut x: Vec<f32> = (0..bins).map(|_| -80.0 + rng.noise()).collect();
+            spur(&mut x);
+            x[600] = -40.0; // a real transmitter on the second line, 18 dB above it
+            for v in &mut x[400..404] {
+                *v = -60.0;
+            }
+            d.push(&x);
+        }
+        let without = d.analyze().signals.len();
+        d.set_baseline(&fingerprint);
+        let with = d.analyze().signals;
+        assert_eq!(without, 3);
+        assert_eq!(with.len(), 2, "{with:#?}");
+        assert!(with.iter().any(|s| (s.freq - 4060.05e6).abs() < 1e3), "the transmitter on the line stays");
+        assert!(with.iter().all(|s| (s.freq - 4020.05e6).abs() > 1e3), "the bare line is gone");
+    }
+
+    #[test]
+    fn ring_forgets_old_sweeps() {
+        let mut d = Detector::new(400, 0.0, 100e3, 5);
+        let mut x = vec![-80.0f32; 400];
+        x[100] = -40.0;
+        d.push(&x);
+        for _ in 0..5 {
+            d.push(&vec![-80.0f32; 400]);
+        }
+        assert_eq!(d.sweeps(), 5);
+        assert!(d.analyze().signals.is_empty());
+    }
+}

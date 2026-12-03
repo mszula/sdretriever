@@ -1,0 +1,36 @@
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import { VitePWA } from "vite-plugin-pwa";
+
+// Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers.
+const isolation = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
+export default defineConfig({
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: "autoUpdate",
+      manifest: {
+        name: "eter",
+        short_name: "eter",
+        description: "Co nadaje wokół Ciebie: HackRF i RTL-SDR w przeglądarce",
+        lang: "pl",
+        display: "standalone",
+        background_color: "#e9edf1",
+        theme_color: "#18222f",
+        icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+      },
+      workbox: {
+        globPatterns: ["**/*.{js,css,html,wasm,woff2,svg}"],
+        maximumFileSizeToCacheInBytes: 8_000_000,
+      },
+    }),
+  ],
+  server: { port: 5180, headers: isolation },
+  preview: { port: 5180, headers: isolation },
+  worker: { format: "es" },
+  build: { target: "es2022" },
+});

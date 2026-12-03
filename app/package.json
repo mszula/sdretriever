@@ -1,0 +1,33 @@
+{
+  "name": "eter-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dsp": "cd ../dsp && cargo build --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ../app/src/dsp/pkg target/wasm32-unknown-unknown/release/eter_dsp.wasm",
+    "dev": "npm run dsp && vite",
+    "build": "npm run dsp && npm run typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tools",
+    "serve": "vite"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.0",
+    "@fontsource/barlow-condensed": "^5.3.0",
+    "@jtarrio/webrtlsdr": "^3.0.7",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/w3c-web-usb": "^1.0.14",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "usb": "^3.3.1",
+    "vite": "^8.4.1",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

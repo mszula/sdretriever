@@ -1,0 +1,18 @@
+# Artefakty budowania
+build/
+dist/
+
+# Surowe nagrania i wyniki uruchomień — duże, nie wersjonujemy.
+skany/
+*.cs8
+*.cu8
+*.iq
+*.npz
+*.wav
+*.csv
+
+# Aplikacja webowa i crate DSP
+node_modules/
+app/src/dsp/pkg/
+app/dev-dist/
+dsp/target/

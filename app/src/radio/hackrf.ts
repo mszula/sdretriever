@@ -1,0 +1,236 @@
+// HackRF driver over WebUSB: the same vendor requests as libhackrf, bulk IN from endpoint 0x81.
+// Works in a window, a worker and Node (the `usb` package exposes a WebUSB-compatible API), hence no imports.
+
+export const HACKRF_USB_FILTERS: USBDeviceFilter[] = [
+  { vendorId: 0x1d50, productId: 0x6089 }, // HackRF One, also a PortaPack in HackRF mode
+  { vendorId: 0x1d50, productId: 0x604b }, // Jawbreaker
+  { vendorId: 0x1d50, productId: 0xcc15 }, // rad1o
+];
+
+const REQUEST = {
+  setTransceiverMode: 1,
+  setSampleRate: 6,
+  setBasebandFilter: 7,
+  boardIdRead: 14,
+  versionStringRead: 15,
+  setFreq: 16,
+  ampEnable: 17,
+  setLnaGain: 19,
+  setVgaGain: 20,
+  antennaEnable: 23,
+  initSweep: 26,
+} as const;
+
+export const MODE = { off: 0, receive: 1, receiveSweep: 5 } as const;
+
+const BOARDS: Record<number, string> = {
+  0: "Jellybean",
+  1: "Jawbreaker",
+  2: "HackRF One",
+  3: "rad1o",
+  4: "HackRF One",
+  5: "HackRF One r9",
+};
+
+/** MAX2837 baseband filters, Hz. */
+const BASEBAND_FILTERS = [
+  1_750_000, 2_500_000, 3_500_000, 5_000_000, 5_500_000, 6_000_000, 7_000_000, 8_000_000, 9_000_000, 10_000_000,
+  12_000_000, 14_000_000, 15_000_000, 20_000_000, 24_000_000, 28_000_000,
+];
+
+/** Widest filter not wider than `hz` (as hackrf_compute_baseband_filter_bw). */
+export function basebandFilter(hz: number): number {
+  let best = BASEBAND_FILTERS[0];
+  for (const f of BASEBAND_FILTERS) if (f <= hz) best = f;
+  return best;
+}
+
+export const SWEEP = {
+  sampleRate: 20_000_000,
+  stepHz: 20_000_000,
+  offsetHz: 7_500_000,
+  bytesPerStep: 16384,
+  filterHz: 15_000_000,
+  interleaved: 1,
+} as const;
+
+const TRANSFER_SIZE = 262_144; // 16 blocks of 16384 B, as libhackrf
+const IN_FLIGHT = 6; // transfers queued at once so the radio never waits for the host
+
+export type Gains = { lna: number; vga: number; amp: boolean };
+
+export class HackRF {
+  readonly usb: USBDevice;
+  private receiving = false;
+  private loops: Promise<void>[] = [];
+  /** Bytes received since the start of reception, for throughput stats. */
+  bytes = 0;
+
+  private constructor(usb: USBDevice) {
+    this.usb = usb;
+  }
+
+  static async open(usb: USBDevice): Promise<HackRF> {
+    if (!usb.opened) await usb.open();
+    if (usb.configuration?.configurationValue !== 1) await usb.selectConfiguration(1);
+    await usb.claimInterface(0);
+    const h = new HackRF(usb);
+    await h.setMode(MODE.off);
+    return h;
+  }
+
+  /** USB API version from bcdDevice, e.g. 0x0111. Sweep mode needs at least 0x0102. */
+  get api(): number {
+    const u = this.usb;
+    return (u.deviceVersionMajor << 8) | (u.deviceVersionMinor << 4) | u.deviceVersionSubminor;
+  }
+
+  get serial(): string {
+    return this.usb.serialNumber ?? "";
+  }
+
+  private async out(request: number, value = 0, index = 0, data?: Uint8Array<ArrayBuffer>): Promise<void> {
+    const r = await this.usb.controlTransferOut(
+      { requestType: "vendor", recipient: "device", request, value, index },
+      data ?? new Uint8Array(0),
+    );
+    if (r.status !== "ok") throw new Error(`HackRF: request ${request} returned ${r.status}`);
+  }
+
+  private async in(request: number, length: number, value = 0, index = 0): Promise<DataView> {
+    const r = await this.usb.controlTransferIn(
+      { requestType: "vendor", recipient: "device", request, value, index },
+      length,
+    );
+    if (r.status !== "ok" || !r.data) throw new Error(`HackRF: read ${request} returned ${r.status}`);
+    return r.data;
+  }
+
+  async board(): Promise<string> {
+    const id = (await this.in(REQUEST.boardIdRead, 1)).getUint8(0);
+    return BOARDS[id] ?? `board ${id}`;
+  }
+
+  async firmware(): Promise<string> {
+    const d = await this.in(REQUEST.versionStringRead, 255);
+    return new TextDecoder().decode(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)).replace(/\0.*$/, "");
+  }
+
+  async setMode(mode: number): Promise<void> {
+    await this.out(REQUEST.setTransceiverMode, mode);
+  }
+
+  /** Sample rate in whole Hz (divider 1). */
+  async setSampleRate(hz: number): Promise<void> {
+    const d = new DataView(new ArrayBuffer(8));
+    d.setUint32(0, Math.round(hz), true);
+    d.setUint32(4, 1, true);
+    await this.out(REQUEST.setSampleRate, 0, 0, new Uint8Array(d.buffer));
+  }
+
+  async setBasebandFilter(hz: number): Promise<void> {
+    const bw = basebandFilter(hz);
+    await this.out(REQUEST.setBasebandFilter, bw & 0xffff, bw >>> 16);
+  }
+
+  async setFrequency(hz: number): Promise<void> {
+    const mhz = Math.floor(hz / 1e6);
+    const d = new DataView(new ArrayBuffer(8));
+    d.setUint32(0, mhz, true);
+    d.setUint32(4, Math.round(hz - mhz * 1e6), true);
+    await this.out(REQUEST.setFreq, 0, 0, new Uint8Array(d.buffer));
+  }
+
+  async setGains(g: Gains): Promise<void> {
+    const lna = Math.max(0, Math.min(40, g.lna)) & ~7;
+    const vga = Math.max(0, Math.min(62, g.vga)) & ~1;
+    if ((await this.in(REQUEST.setLnaGain, 1, 0, lna)).getUint8(0) === 0) throw new Error("HackRF rejected LNA gain");
+    if ((await this.in(REQUEST.setVgaGain, 1, 0, vga)).getUint8(0) === 0) throw new Error("HackRF rejected VGA gain");
+    await this.out(REQUEST.ampEnable, g.amp ? 1 : 0);
+  }
+
+  async setAntennaPower(on: boolean): Promise<void> {
+    await this.out(REQUEST.antennaEnable, on ? 1 : 0);
+  }
+
+  /** Ranges in MHz (up to 10), each a whole number of 20 MHz steps long. */
+  private async initSweep(rangesMhz: [number, number][]): Promise<void> {
+    if (this.api < 0x0102) throw new Error(`firmware too old for sweep mode (API ${this.api.toString(16)})`);
+    const d = new DataView(new ArrayBuffer(9 + rangesMhz.length * 4));
+    d.setUint32(0, SWEEP.stepHz, true);
+    d.setUint32(4, SWEEP.offsetHz, true);
+    d.setUint8(8, SWEEP.interleaved);
+    rangesMhz.forEach(([lo, hi], i) => {
+      d.setUint16(9 + i * 4, lo, true);
+      d.setUint16(11 + i * 4, hi, true);
+    });
+    const n = SWEEP.bytesPerStep;
+    await this.out(REQUEST.initSweep, n & 0xffff, n >>> 16, new Uint8Array(d.buffer));
+  }
+
+  /** Sweeps like `hackrf_sweep`; data (16384 B blocks with a 0x7F7F header) goes to `onData`. */
+  async startSweep(rangesMhz: [number, number][], g: Gains, onData: (d: DataView) => void): Promise<void> {
+    await this.stop();
+    await this.setSampleRate(SWEEP.sampleRate);
+    await this.setBasebandFilter(SWEEP.filterHz);
+    await this.setGains(g);
+    await this.initSweep(rangesMhz);
+    await this.setMode(MODE.receiveSweep);
+    this.startLoops(onData);
+  }
+
+  /** Plain IQ reception (int8 I/Q) at a fixed frequency. */
+  async startReceive(freqHz: number, sampleRate: number, g: Gains, onData: (d: DataView) => void): Promise<void> {
+    await this.stop();
+    await this.setSampleRate(sampleRate);
+    await this.setBasebandFilter(sampleRate * 0.75);
+    await this.setFrequency(freqHz);
+    await this.setGains(g);
+    await this.setMode(MODE.receive);
+    this.startLoops(onData);
+  }
+
+  private startLoops(onData: (d: DataView) => void): void {
+    this.receiving = true;
+    this.bytes = 0;
+    const loop = async () => {
+      while (this.receiving) {
+        let r: USBInTransferResult;
+        try {
+          r = await this.usb.transferIn(1, TRANSFER_SIZE);
+        } catch (e) {
+          if (!this.receiving) return; // cancelled by stop()
+          throw e;
+        }
+        if (!this.receiving) return;
+        if (r.status !== "ok") throw new Error(`HackRF: transfer returned ${r.status}`);
+        if (r.data) {
+          this.bytes += r.data.byteLength;
+          onData(r.data);
+        }
+      }
+    };
+    this.loops = Array.from({ length: IN_FLIGHT }, loop);
+  }
+
+  /** Resolves when reception stops; rejects if a loop fails (e.g. the device was unplugged). */
+  async done(): Promise<void> {
+    await Promise.all(this.loops);
+  }
+
+  async stop(): Promise<void> {
+    if (!this.receiving) return;
+    this.receiving = false;
+    await this.setMode(MODE.off).catch(() => {});
+    // releasing the interface cancels in-flight transfers; otherwise stale data would reach the next reception
+    await this.usb.releaseInterface(0).catch(() => {});
+    await Promise.allSettled(this.loops);
+    this.loops = [];
+    await this.usb.claimInterface(0);
+  }
+
+  async close(): Promise<void> {
+    await this.stop().catch(() => {});
+    await this.usb.close().catch(() => {});
+  }
+}
