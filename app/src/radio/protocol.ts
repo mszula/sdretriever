@@ -44,7 +44,10 @@ export type ToRadio =
   | { type: "stopAprs" }
   /** Pause the sweep and decode DMR bursts on the channel at `freqHz`. */
   | { type: "dmr"; freqHz: number }
-  | { type: "stopDmr" };
+  | { type: "stopDmr" }
+  /** Pause the sweep and follow RS41 radiosondes on `freqHz`. `around`: where the demo's sonde flies. */
+  | { type: "sonde"; freqHz: number; around: { lat: number; lon: number } | null }
+  | { type: "stopSonde" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw";
@@ -76,6 +79,9 @@ export type FromRadio =
   | { type: "ismEvents"; events: IsmEvent[]; seconds: number }
   | { type: "aprsListening"; freqHz: number | null }
   | { type: "dmrListening"; freqHz: number | null }
+  | { type: "sondeListening"; freqHz: number | null }
+  /** Once a second while following radiosondes. */
+  | { type: "sondes"; sondes: Sonde[]; frames: number; seconds: number }
   /** Once a second while decoding DMR. */
   | { type: "dmr"; summary: DmrSummary; recent: DmrBurst[]; seconds: number }
   /** Once a second while decoding APRS: stations heard this session and the last packets. */
@@ -377,6 +383,7 @@ export type Identified = {
   vor: VorReport | null;
   gsm: GsmReport | null;
   dmr: DmrSummary | null;
+  sonde: Sonde | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
@@ -385,6 +392,35 @@ export type Identified = {
   features?: { width_hz: number; envelope: { duty: number } };
   /** rtl_433's messages, added by the analysis worker. */
   ism?: IsmEvent[] | null;
+};
+
+/** dsp/src/rs41.rs: Frame. */
+export type SondeFrame = {
+  serial: string;
+  frame: number;
+  lat: number | null;
+  lon: number | null;
+  alt_m: number | null;
+  speed_kmh: number | null;
+  heading: number | null;
+  climb_ms: number | null;
+  satellites: number | null;
+  gps_time_ms: number | null;
+  blocks_ok: number;
+  blocks: number;
+  extended: boolean;
+};
+
+/** dsp/src/rs41.rs: Sonde. Times in seconds of stream; trail as [lat, lon, alt]. */
+export type Sonde = {
+  serial: string;
+  last: SondeFrame;
+  frames: number;
+  first_s: number;
+  last_s: number;
+  trail: [number, number, number][];
+  max_alt_m: number;
+  landing: [number, number] | null;
 };
 
 /** dsp/src/dmr.rs: Call. Times in seconds of stream. */

@@ -3,7 +3,7 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
-import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
@@ -31,6 +31,8 @@ export type Identity = Classification & {
   dab?: DabReport & { at: number };
   /** DVB-T2 parameters from the latest P1 symbols. */
   dvbt2?: Dvbt2Report;
+  /** A radiosonde's latest state and trail, from recognition or following it. */
+  sonde?: Sonde & { at: number };
   /** DMR heard here: colour codes, sources, calls (newest last), over recognition and listening. */
   dmr?: DmrHeard;
   /** A GSM cell's identity, the latest capture that named it on top of what earlier ones read. */
@@ -82,7 +84,7 @@ export type Flag = "star" | "watch" | "hide";
 export type JournalEvent = {
   id?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -345,6 +347,7 @@ export class Inventory {
     vor: VorReport | null = null,
     gsm: GsmReport | null = null,
     dmr: DmrSummary | null = null,
+    sonde: Sonde | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -372,6 +375,7 @@ export class Inventory {
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
     if (dmr) e.identity.dmr = mergeDmr(old?.dmr, dmr, now, now);
+    if (sonde) e.identity.sonde = { ...sonde, at: now };
     if (gsm) {
       // SI2 and SI3 come round every couple of seconds: what one capture missed, an earlier one may have read
       const o = old?.gsm;
@@ -400,6 +404,17 @@ export class Inventory {
   }
 
   /** Devices heard while listening, merged into the signal's card. */
+  /** A followed sonde, on the signal it was started from. */
+  async setSonde(id: number, s: Sonde) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const now = Date.now();
+    e.identity = e.identity
+      ? { ...e.identity, sonde: { ...s, at: now } }
+      : { class: "radiosonde", family: "aviation", confidence: 0.99, evidence: [], at: now, v: RECOGNITION_VERSION, sonde: { ...s, at: now } };
+    await this.db.put("emitters", e);
+  }
+
   /** What a DMR listening session heard, on the signal it was started from (`startedAt`: the stream's start). */
   async setDmr(id: number, s: DmrSummary, startedAt: number) {
     const e = this.emitters.get(id);

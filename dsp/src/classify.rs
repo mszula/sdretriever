@@ -149,6 +149,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "gsm" => &[(869.0, 894.0), (925.0, 960.0), (1805.0, 1880.0), (1930.0, 1990.0)],
         // professional radio: VHF, UHF and the 800/900 MHz bands
         "dmr" => &[(66.0, 88.0), (136.0, 174.0), (400.0, 480.0), (806.0, 941.0)],
+        // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes)
+        "radiosonde" => &[(400.0, 406.1), (1668.0, 1700.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
@@ -167,7 +169,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -245,6 +247,17 @@ pub fn confirm_dmr(c: &mut Classification, s: &crate::dmr::Summary) {
     }
     if !s.calls.is_empty() {
         c.evidence.push(ev("dmr_calls", s.calls.len() as f32));
+    }
+}
+
+/// An RS41 radiosonde: frames with a good CRC, its serial number and (with GPS) where it is.
+pub fn confirm_sonde(c: &mut Classification, s: &crate::rs41::Sonde) {
+    c.class = "radiosonde";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("sonde_frames", s.frames as f32, s.serial.clone()));
+    if let Some(alt) = s.last.alt_m {
+        c.evidence.push(ev("sonde_alt", alt as f32));
     }
 }
 

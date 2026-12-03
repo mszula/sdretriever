@@ -43,6 +43,9 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - APRS na 144,800 MHz (`aprs.rs`): AFSK 1200 z kanału NFM, AX.25, pozycje (zwykłe, skompresowane, Mic-E),
   obiekty, statusy, wiadomości i pogoda; `cargo run --release --example aprs -- nagranie.cs8 144.5 2e6`.
   W aplikacji nasłuch na ekranie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
+- Radiosondy Vaisala RS41 na 400–406 MHz (`rs41.rs`): numer sondy, pozycja, wysokość, wznoszenie i dryf z GPS
+  sondy (bloki ramki z CRC, ECEF na WGS-84), ślad lotu na mapie i przybliżone miejsce lądowania przy opadaniu.
+  Rozpoznawanie z krótkiego nagrania i "Śledź sondę" na karcie sygnału.
 - DMR (`dmr.rs`): jawna sygnalizacja ETSI DMR bez dźwięku: kto nadaje (przemiennik, radiotelefony, tryb
   bezpośredni), kod koloru, typy burstów i z nagłówków rozmów grupa albo wywoływane radio i numer dzwoniącego
   (BPTC(196,96), RS(12,9)). Próba przy rozpoznawaniu wąskich sygnałów w pasmach profesjonalnych i długi nasłuch

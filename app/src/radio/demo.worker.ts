@@ -1,12 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41 } from "../dsp/pkg/eter_dsp.js";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import type { Aircraft, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { Aircraft, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -36,6 +36,7 @@ const SCENE: Emitter[] = [
   { mhz: 433.92, widthKhz: 150, db: 30, duty: 0.12 },
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 },
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
+  { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
   { mhz: 801, widthKhz: 9000, db: 30, duty: 1 },
@@ -133,6 +134,12 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
+  // a radiosonde on 403.0 MHz, ten minutes into its flight
+  if (Math.abs(403e6 - centerHz) < fs / 2 - 50e3) {
+    const cs8 = synth_rs41(fs, 403e6 - centerHz, 600.7, seconds, sky.lat, sky.lon, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   // DMR: the demo repeater on 456.3 MHz
   if (Math.abs(456.3e6 - centerHz) < fs / 2 - 50e3) {
     const cs8 = synth_dmr(fs, 456.3e6 - centerHz, seconds, id);
@@ -227,6 +234,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopSense(false);
   stopAprs(false);
   stopDmr(false);
+  stopSonde(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 2_280_000;
@@ -259,6 +267,7 @@ function sense(freqHz: number) {
   stopSense(false, false);
   stopAprs(false);
   stopDmr(false);
+  stopSonde(false);
   if (timer) clearInterval(timer);
   timer = null;
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
@@ -292,6 +301,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopSense(false);
   stopAprs(false);
   stopDmr(false);
+  stopSonde(false);
   if (timer) clearInterval(timer);
   timer = null;
   sky = around ?? DEMO_SKY;
@@ -329,6 +339,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopSense(false);
   stopAprs(false, false);
   stopDmr(false);
+  stopSonde(false);
   if (timer) clearInterval(timer);
   timer = null;
   const at = around ?? DEMO_SKY;
@@ -357,6 +368,7 @@ function startDmr(freqHz: number) {
   stopSense(false);
   stopAprs(false);
   stopDmr(false, false);
+  stopSonde(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 250e3;
@@ -375,6 +387,42 @@ function startDmr(freqHz: number) {
       post({ type: "dmr", summary: d.summary() as DmrSummary, recent: d.recent() as DmrBurst[], seconds: d.seconds() });
     }
   }, 500);
+}
+
+let sondeTimer: ReturnType<typeof setInterval> | null = null;
+let sondeListener: SondeListener | null = null;
+
+/** The demo sonde: a second of synthetic RS41 at 250 kS/s each second, starting 10 minutes into the flight. */
+function startSonde(freqHz: number, around: { lat: number; lon: number } | null) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false, false);
+  if (timer) clearInterval(timer);
+  timer = null;
+  const at = around ?? DEMO_SKY;
+  const fs = 250e3;
+  const s = new SondeListener(fs, 50e3);
+  sondeListener = s;
+  let t = 600.7;
+  post({ type: "sondeListening", freqHz });
+  sondeTimer = setInterval(() => {
+    s.push(synth_rs41(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)));
+    t += 1;
+    post({ type: "sondes", sondes: s.sondes() as Sonde[], frames: s.frames(), seconds: s.seconds() });
+  }, 1000);
+}
+
+function stopSonde(resume = true, announce = true) {
+  if (!sondeTimer) return;
+  clearInterval(sondeTimer);
+  sondeTimer = null;
+  sondeListener?.free();
+  sondeListener = null;
+  if (announce) post({ type: "sondeListening", freqHz: null });
+  if (resume && lastScan) void scan(lastScan, true);
 }
 
 function stopDmr(resume = true, announce = true) {
@@ -449,12 +497,15 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAprs") stopAprs();
   else if (m.type === "dmr") startDmr(m.freqHz);
   else if (m.type === "stopDmr") stopDmr();
+  else if (m.type === "sonde") startSonde(m.freqHz, m.around);
+  else if (m.type === "stopSonde") stopSonde();
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);
     stopSense(false);
     stopAprs(false);
     stopDmr(false);
+    stopSonde(false);
     lastScan = null;
     if (timer) clearInterval(timer);
     timer = null;

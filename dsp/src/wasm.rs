@@ -267,6 +267,7 @@ struct Identified {
     vor: Option<crate::vor::Report>,
     gsm: Option<crate::gsm::Report>,
     dmr: Option<crate::dmr::Summary>,
+    sonde: Option<crate::rs41::Sonde>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -387,6 +388,15 @@ impl Identifier {
             if let Some(s) = &dmr {
                 classify::confirm_dmr(&mut classification, s);
             }
+            // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture holds one)
+            let sonde = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) {
+                crate::rs41::report(&iq, fs, crate::am::carrier_offset(&iq, fs, *off))
+            } else {
+                None
+            };
+            if let Some(s) = &sonde {
+                classify::confirm_sonde(&mut classification, s);
+            }
             let gsm = gsm_report(&iq, fs, center_hz, *off, *w, &f);
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
@@ -444,7 +454,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, sonde, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -907,6 +917,45 @@ impl DmrListener {
 #[wasm_bindgen]
 pub fn synth_dmr(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::dmr::synth_capture(seconds, fs, offset_hz, 0.03, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+/// RS41 radiosondes on one channel: IQ in, sondes (position, height, climb, trail, landing guess) out.
+#[wasm_bindgen]
+pub struct SondeListener {
+    inner: crate::rs41::Listener,
+}
+
+#[wasm_bindgen]
+impl SondeListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::rs41::Listener::new(fs, offset_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn frames(&self) -> f64 {
+        self.inner.frames as f64
+    }
+
+    pub fn sondes(&self) -> Result<JsValue, JsValue> {
+        self.inner.sondes.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo sonde near (lat, lon), `t0` s after launch, as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_rs41(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    crate::rs41::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

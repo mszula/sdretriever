@@ -12,6 +12,7 @@ import {
   Square,
   Star,
   Thermometer,
+  Wind,
   type LucideIcon,
 } from "lucide-react";
 // The journal: what happened, newest first, a day at a time. A line about a signal that is on the air now opens
@@ -58,6 +59,8 @@ function text(ev: JournalEvent): string {
       return `Ucichł obserwowany: ${what}${at}`;
     case "device":
       return `Nowe urządzenie: ${what}${at}`;
+    case "sonde":
+      return `Radiosonda ${ev.name}${at}`;
     case "call":
       return `Rozmowa DMR: ${ev.name}${at}`;
     case "station":
@@ -80,6 +83,7 @@ const KIND_ICONS: Record<JournalEvent["kind"], LucideIcon> = {
   device: Thermometer,
   station: RadioTower,
   call: PhoneCall,
+  sonde: Wind,
 };
 
 function iconOf(ev: JournalEvent): LucideIcon {

@@ -11,6 +11,7 @@ import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { sourcesText } from "./Dmr.tsx";
+import { sondeFacts } from "./Sonde.tsx";
 import { toMorse } from "../morse.ts";
 import { operatorName } from "../plmn.ts";
 import { AircraftTable } from "./SignalDetail.tsx";
@@ -368,6 +369,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const adsb = entries.find((e) => e.identity?.class === "adsb");
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort((a, b) => shownFreq(a) - shownFreq(b));
   const navaids = entries.filter((e) => e.identity?.vor).sort((a, b) => shownFreq(a) - shownFreq(b));
+  const sondes = entries.filter((e) => e.identity?.sonde);
   const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
@@ -388,6 +390,27 @@ function AviationSummary({ entries, onSelect }: SProps) {
       </p>
       {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
       {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+      {(sondes.length > 0 || snap.sonde?.sondes.length) && (
+        <ul className="plain">
+          {snap.sonde?.sondes.map((s) => (
+            <li key={`live-${s.serial}`}>
+              Radiosonda {s.serial} <span className="sub">(śledzona) {sondeFacts(s, home).join(", ")}</span>
+            </li>
+          ))}
+          {sondes
+            .filter((e) => !snap.sonde?.sondes.some((s) => s.serial === e.identity!.sonde!.serial))
+            .map((e) => (
+              <li key={e.key}>
+                <button className="link" onClick={pick(e, onSelect)}>
+                  Radiosonda {e.identity!.sonde!.serial}
+                </button>{" "}
+                <span className="sub">
+                  {f(shownFreq(e))}, {sondeFacts(e.identity!.sonde!, home).join(", ")}
+                </span>
+              </li>
+            ))}
+        </ul>
+      )}
       {navaids.length > 0 && (
         <ul className="plain">
           {navaids.map((e) => {
