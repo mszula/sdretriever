@@ -40,6 +40,9 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - Słuchanie: radio FM z RDS (`fm.rs`, `rds.rs`) i odbiornik do ręcznego słuchania NFM, AM, USB, LSB i CW z
   wyborem szerokości i blokadą szumu (`receiver.rs`).
 - Nagrania IQ z karty sygnału jako archiwa SigMF (`app/src/sigmf.ts`): próbki ci8 i opis z tym, co rozpoznano.
+- Pozycja z odbiornika GPS na USB (NMEA przez Web Serial, `app/src/gps.ts`, `nmea.ts`) zamiast lokalizacji
+  z przeglądarki, a na karcie sygnału ślady: mapa miejsc, w których go słychać, z siłą odbioru i zgrubnym
+  położeniem nadajnika (`locate.ts`). Testy części w TypeScripcie: `npm test` w `app/` (Node 22).
 - `app/src/radio/` - sterownik HackRF przez WebUSB (`hackrf.ts`) i workery radiów oraz analizy.
 - `app/tools/hackrf-probe.ts` - ten sam sterownik uruchomiony w Node przez pakiet `usb`, do sprawdzenia
   sprzętu bez przeglądarki: `node --experimental-strip-types tools/hackrf-probe.ts 10`.

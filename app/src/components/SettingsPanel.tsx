@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import type { RadioKind, ScanSettings } from "../radio/protocol.ts";
+import type { GpsState } from "../gps.ts";
 import { store, useStore, type RadioState } from "../store.ts";
 
 const BIN_CHOICES = [25_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
@@ -114,6 +115,8 @@ export function SettingsPanel() {
 
       <Fingerprints radios={Object.values(snap.radios).filter((r) => r.status !== "absent")} scanning={snap.scanning} />
 
+      <GpsSettings gps={snap.gps} />
+
       <fieldset>
         <legend>Inwentarz</legend>
         <p className="note">
@@ -144,6 +147,73 @@ export function SettingsPanel() {
         {!valid && <span className="note">Zakres musi mieścić się w 1–6000 MHz i mieć co najmniej 20 MHz.</span>}
       </div>
     </form>
+  );
+}
+
+/** A USB GPS receiver: where each observation was made, to a few metres instead of the browser's Wi-Fi guess. */
+function GpsSettings({ gps }: { gps: GpsState }) {
+  const connect = (
+    <button type="button" className="btn" onClick={() => void store.gps.connect()}>
+      Podłącz odbiornik GPS
+    </button>
+  );
+  const disconnect = (
+    <button type="button" className="btn quiet" onClick={() => void store.gps.disconnect()}>
+      Odłącz
+    </button>
+  );
+  let body;
+  if (!store.gps.supported) {
+    body = <p className="note">Ta przeglądarka nie ma Web Serial, więc odbiornika GPS nie podłączysz (potrzebny Chrome lub Edge).</p>;
+  } else if (gps.status === "off") {
+    body = (
+      <>
+        <p className="note">
+          Odbiornik GPS na USB (taki, który wysyła zdania NMEA, np. z układem u-blox) daje pozycję z dokładnością do kilku
+          metrów. Bez niego pozycja pochodzi z przeglądarki i bywa przybliżona do kilkudziesięciu metrów.
+        </p>
+        <div className="actions">{connect}</div>
+      </>
+    );
+  } else if (gps.status === "opening") {
+    body = <p className="note">Otwieram port i szukam prędkości transmisji…</p>;
+  } else if (gps.status === "searching") {
+    body = (
+      <>
+        <p className="note">
+          Odbiornik odpowiada ({gps.baud} bodów), ale nie ma jeszcze pozycji. Pod dachem i przy pierwszym uruchomieniu
+          szukanie satelitów trwa nawet kilka minut. Najlepiej przy oknie.
+        </p>
+        <div className="actions">{disconnect}</div>
+      </>
+    );
+  } else if (gps.status === "fix") {
+    const f = gps.fix;
+    body = (
+      <>
+        <p className="note">
+          Pozycja ±{Math.round(f.accuracy)} m
+          {f.satellites !== undefined && `, ${f.satellites} satelitów`}
+          {f.altitude !== undefined && `, ${Math.round(f.altitude)} m n.p.m.`}
+          {f.speedKmh !== undefined && f.speedKmh >= 3 && `, ${Math.round(f.speedKmh)} km/h`}. Zastępuje lokalizację
+          z przeglądarki.
+        </p>
+        <div className="actions">{disconnect}</div>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <p className="note">{gps.message}</p>
+        <div className="actions">{connect}</div>
+      </>
+    );
+  }
+  return (
+    <fieldset>
+      <legend>Odbiornik GPS</legend>
+      {body}
+    </fieldset>
   );
 }
 

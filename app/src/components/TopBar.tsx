@@ -76,6 +76,17 @@ function RadioChip({ r }: { r: RadioState }) {
 }
 
 function GeoChip({ g }: { g: GeoState }) {
+  if (g.status === "ok" && g.source === "gps") {
+    return (
+      <span className="chip" data-status="ready" title="Pozycja z odbiornika GPS na USB (Ustawienia → GPS)">
+        <span className="dot" />
+        GPS
+        <span className="meta">
+          ±{Math.round(g.position.accuracy)} m{g.satellites !== undefined ? `, ${g.satellites} sat.` : ""}
+        </span>
+      </span>
+    );
+  }
   if (g.status === "ok") {
     return (
       <button className="chip" data-status="ready" title="Kliknij, żeby wyłączyć lokalizację" onClick={() => store.geo.stop()}>

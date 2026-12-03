@@ -1,11 +1,12 @@
-// Position for observations: the browser's Geolocation API (on a Mac: Wi-Fi based, tens of metres).
-// A USB GPS over Web Serial comes later (stage 4).
+// Position for observations: a USB GPS (gps.ts) when one is connected and has a fix, otherwise the browser's
+// Geolocation API (on a Mac: Wi-Fi based, tens of metres).
+import type { Fix } from "./nmea.ts";
 
 export type Position = { lat: number; lon: number; accuracy: number; time: number };
 export type GeoState =
   | { status: "off" }
   | { status: "waiting" }
-  | { status: "ok"; position: Position }
+  | { status: "ok"; position: Position; source: "browser" | "gps"; satellites?: number }
   | { status: "denied" }
   | { status: "error"; message: string };
 
@@ -16,6 +17,8 @@ type Listener = (s: GeoState) => void;
 export class Geo {
   state: GeoState = { status: "off" };
   private watch: number | null = null;
+  /** The GPS has a fix: browser positions wait. */
+  private gps = false;
   private listeners = new Set<Listener>();
 
   subscribe(l: Listener): () => void {
@@ -39,11 +42,14 @@ export class Geo {
     if (this.watch !== null) return;
     if (this.state.status !== "ok") this.set({ status: "waiting" });
     this.watch = navigator.geolocation.watchPosition(
-      (p) =>
+      (p) => {
+        if (this.gps) return;
         this.set({
           status: "ok",
+          source: "browser",
           position: { lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy, time: p.timestamp },
-        }),
+        });
+      },
       (e) => {
         if (e.code === e.PERMISSION_DENIED) {
           this.stop();
@@ -60,7 +66,20 @@ export class Geo {
     localStorage.setItem(PREF_KEY, "off");
     if (this.watch !== null) navigator.geolocation.clearWatch(this.watch);
     this.watch = null;
-    this.set({ status: "off" });
+    if (!this.gps) this.set({ status: "off" });
+  }
+
+  /** A fix from the USB GPS (it wins over the browser), or null when it has none or went away. */
+  fromGps(fix: Fix | null) {
+    if (fix) {
+      this.gps = true;
+      this.set({ status: "ok", source: "gps", satellites: fix.satellites, position: { lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy, time: fix.time } });
+      return;
+    }
+    if (!this.gps) return;
+    this.gps = false;
+    // back to the browser's position if that is on (its next update comes soon), else nothing
+    this.set(this.watch !== null ? { status: "waiting" } : { status: "off" });
   }
 
   get position(): Position | null {

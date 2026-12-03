@@ -1,5 +1,5 @@
 import { Bell, BellRing, CircleDot, Download, EyeOff, Headphones, Plane, Radar, ScanSearch, Square, Star, ZoomIn } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
@@ -8,7 +8,8 @@ import type { AdsbReport, Aircraft, BleReport, DabReport, Dvbt2Report, DectRepor
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
-import type { SeenNetwork } from "../inventory.ts";
+import type { SeenNetwork, Sighting } from "../inventory.ts";
+import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { dabBlock, tvChannel, wifiChannel } from "../screens.ts";
 import { dabKind } from "../dab.ts";
@@ -17,6 +18,7 @@ import { count } from "../words.ts";
 import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
+import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
 
@@ -181,6 +183,8 @@ export function SignalDetail({ entry, onShow }: Props) {
           </>
         )}
       </dl>
+
+      {emitter && emitter.places.length > 1 && <PlacesBlock places={emitter.places} home={home} />}
 
       {entry.radio === "hackrf" && hackrf.status !== "absent" && <RecordBlock entry={entry} />}
 
@@ -367,6 +371,59 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
       </ul>
     </div>
   );
+}
+
+/** Where it was heard, once there is more than one spot, and from that roughly where it transmits from. */
+function PlacesBlock({ places, home }: { places: Sighting[]; home: { lat: number; lon: number } | null }) {
+  const last = places.at(-1)!;
+  // the inventory grows the array in place: a new reading shows as a new length or a stronger last place
+  const { list, spread, estimate } = useMemo(() => {
+    const list = places.slice();
+    return { list, spread: spreadM(list), estimate: locate(list) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [places, places.length, last.time, last.peakDb]);
+  if (spread < 100) return null;
+  const dbs = list.map((p) => p.peakDb);
+  return (
+    <section className="places">
+      <h4>Gdzie go słychać</h4>
+      <PlacesMap places={list} estimate={estimate.ok ? estimate.at : null} home={home} spread={spread} />
+      <div className="places-legend">
+        <span>siła odbioru {signedDb(Math.min(...dbs))}</span>
+        <span className="ramp" style={{ background: `linear-gradient(to right, ${STRENGTH.join(", ")})` }} aria-hidden="true" />
+        <span>{signedDb(Math.max(...dbs))}</span>
+        {estimate.ok && !estimate.at.outside && (
+          <span className="tx-key">
+            <span dangerouslySetInnerHTML={{ __html: TX_MARK }} /> nadajnik (szacunek)
+          </span>
+        )}
+      </div>
+      <p className="note">{estimateText(estimate, home ?? last, home !== null)}</p>
+      <p className="note small">
+        {count(list.length, "pomiar", "pomiary", "pomiarów")} na odcinku do {formatDistance(spread)}. Siła odbioru to słaba
+        miarka (antena, ściany i odbicia zmieniają ją o kilka dB), więc położenie nadajnika jest tylko szacunkiem.
+      </p>
+    </section>
+  );
+}
+
+const signedDb = (db: number) => `${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(0)} dB`;
+
+function estimateText(e: Estimate, from: { lat: number; lon: number }, fromYou: boolean): string {
+  if (!e.ok) {
+    if (e.reason === "few" || e.reason === "close")
+      return "Do oszacowania, skąd nadaje, potrzeba co najmniej 3 miejsc oddalonych od siebie o ponad 150 m.";
+    if (e.reason === "flat")
+      return "Siła odbioru prawie się nie zmienia między tymi miejscami, więc nie widać, skąd nadaje. Nadajnik jest pewnie daleko.";
+    return "Siła odbioru nie wskazuje ani miejsca, ani kierunku nadajnika.";
+  }
+  const at = e.at;
+  if (at.outside)
+    return `Nadajnik jest raczej na ${compass(at.bearingDeg)}, dalej niż miejsca, w których go słychać. Pomiary z tamtej strony zawężą szacunek.`;
+  const o = offset(from, at);
+  const who = fromYou ? "Ciebie" : "ostatniego miejsca";
+  if (o.m < at.radiusM) return `Nadajnik jest prawdopodobnie blisko ${who}, w promieniu ok. ${formatDistance(at.radiusM)}.`;
+  return `Nadajnik jest prawdopodobnie ok. ${formatDistance(o.m)} na ${compass(o.deg)} od ${who}, ±${formatDistance(at.radiusM)}.`;
 }
 
 function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; starred: boolean; watched: boolean; hidden: boolean }) {

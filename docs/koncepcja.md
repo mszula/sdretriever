@@ -203,7 +203,7 @@ Chrome, localhost (Vite)
    ADS-B: ICAO). Dzięki kluczowi kolejna obserwacja trafia do tej samej karty zamiast tworzyć nową.
 6. **GPS.** Geolocation API (na Macu pozycja z Wi-Fi, dokładność rzędu kilkudziesięciu metrów, wymaga zgody) jako
    domyślne źródło. Na wycieczki odbiornik GPS na USB (NMEA) przez Web Serial: dokładniej i bez internetu. Każda
-   obserwacja zapisuje pozycję i jej dokładność.
+   obserwacja zapisuje pozycję i jej dokładność. Zrobione w etapie 4 (`gps.ts`, `nmea.ts`).
 7. **Offline.** PWA z service workerem, więc w terenie działa bez sieci. Dane statyczne (plan pasm, bazy UKE)
    są w paczce; podkład mapy wymaga sieci albo wcześniej zapisanego obszaru.
 8. **Eksport.** Baza do JSON i nagrania w SigMF, żeby niczego nie trzymać tylko w przeglądarce.

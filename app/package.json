@@ -10,7 +10,8 @@
     "build": "npm run dsp && npm run rtl433 && npm run typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tools",
-    "serve": "vite"
+    "serve": "vite",
+    "test": "node --experimental-strip-types --test src/*.test.ts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.0",

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
+import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import type { Entry } from "./signals.ts";
@@ -181,6 +182,7 @@ type Snapshot = {
   presetId: string;
   scanning: boolean;
   geo: GeoState;
+  gps: GpsState;
   inventoryVersion: number;
   sessionStart: number;
   usbSupported: boolean;
@@ -217,6 +219,7 @@ const VOLUME_KEY = "eter.volume";
 class Store {
   readonly inventory = new Inventory();
   readonly geo = new Geo();
+  readonly gps = new GpsSerial();
   readonly audio = new AudioPlayer();
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   /** Dev only: the last few captures, for dumpCaptures(). */
@@ -245,6 +248,7 @@ class Store {
     presetId: PRESETS[0].id,
     scanning: false,
     geo: { status: "off" },
+    gps: { status: "off" },
     inventoryVersion: 0,
     sessionStart: Date.now(),
     usbSupported: typeof navigator !== "undefined" && "usb" in navigator,
@@ -278,6 +282,11 @@ class Store {
     this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
     this.geo.subscribe((g) => this.set({ geo: g }));
     this.geo.resume();
+    this.gps.subscribe((g) => {
+      this.set({ gps: g });
+      this.geo.fromGps(g.status === "fix" ? g.fix : null);
+    });
+    void this.gps.resume();
     this.bump({ inventoryVersion: 1 });
     // the demo stands in for the HackRF: leave real radios alone (another tab or tool may be using them)
     if (new URLSearchParams(location.search).has("demo")) return this.attachDemo();

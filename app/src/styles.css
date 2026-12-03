@@ -642,6 +642,11 @@ select.btn {
   margin: 0 0 16px;
 }
 
+.detail .places {
+  margin: 0 0 16px;
+}
+
+.detail .places h4,
 .detail .why h4 {
   margin: 0 0 6px;
   font-size: 14px;
@@ -762,6 +767,45 @@ select.btn {
   border-radius: 4px;
   background: var(--sheet);
   z-index: 0;
+}
+
+.places-map {
+  height: 260px;
+  margin: 8px 0 0;
+  border-radius: 4px;
+  background: var(--sheet);
+  z-index: 0;
+}
+
+.places-map .tx-arrow {
+  overflow: visible;
+}
+
+.places-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.places-legend .tx-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.places-legend .tx-key svg {
+  display: block;
+}
+
+.places-legend .ramp {
+  flex: 0 1 120px;
+  height: 8px;
+  border-radius: 4px;
 }
 
 .aircraft-map .plane {
