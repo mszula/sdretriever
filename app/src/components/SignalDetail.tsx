@@ -32,6 +32,9 @@ type Props = { entry: Entry | undefined; onShow: (e: Entry) => void; onClose: ()
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
 const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde"]);
 
+/** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2"]);
+
 const fmt = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
@@ -42,7 +45,10 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
   const hackrf = snap.radios.hackrf;
   const listenMode = guessMode(entry);
-  const canListen = hackrf.status !== "absent" && entry.radio === "hackrf";
+  // wide digital signals (LTE, Wi-Fi, DVB-T2…) sound like noise through any demodulator: no point offering it
+  const audible =
+    !NOT_AUDIO.has(identity?.class ?? "") && (s.freq_hi - s.freq_lo < 400e3 || !!identity?.class.startsWith("fm_broadcast"));
+  const canListen = hackrf.status !== "absent" && entry.radio === "hackrf" && audible;
   const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - freq) <= Math.max((s.freq_hi - s.freq_lo) / 2, 10e3);
   const canRecognize =
     snap.scanning && snap.recognition.enabled && !snap.listening && !snap.tracking && hackrf.status === "scanning";

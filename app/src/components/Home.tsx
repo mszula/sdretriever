@@ -9,8 +9,8 @@ import { clock, tr, trn } from "../i18n.ts";
 import { ismFacts } from "../ism.ts";
 import { operatorName } from "../plmn.ts";
 import { go, href, linkTo, select } from "../router.ts";
-import { NAV_SCREENS, screenOf, tvChannel, wifiChannel, type ScreenId } from "../screens.ts";
-import { shownFreq, type Entry } from "../signals.ts";
+import { NAV_SCREENS, screenOf, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
+import { knownEntries, shownFreq, type Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { ssidLabel } from "../wifi.ts";
@@ -39,10 +39,14 @@ export function Home({ entries }: { entries: Entry[] }) {
 
   const real = entries.filter((e) => !e.spur && !e.emitter?.hidden);
   const known = real.filter((e) => e.identity).length;
-  // before the first sweeps there is nothing live to show (saved APRS stations alone would be a strange start)
-  const digests = real.length
-    ? NAV_SCREENS.map((sc) => ({ sc, d: digest(sc.id, real.filter((e) => screenOf(e) === sc.id), snap) })).filter(({ d }) => d.items.length > 0)
+  // before the first sweeps of a session: what earlier scans recognised, as a reminder (not clickable: there is no
+  // live signal behind it to open)
+  const before = real.length ? [] : knownEntries();
+  const source = real.length ? real : before;
+  const digests = source.length
+    ? NAV_SCREENS.map((sc) => ({ sc, d: digest(sc.id, source.filter((e) => screenOf(e) === sc.id), snap) })).filter(({ d }) => d.items.length > 0)
     : [];
+  const still = !real.length;
   const unknown = real.filter((e) => e.identity && screenOf(e) === "unknown").length;
   const pending = real.filter((e) => !e.identity).length;
   const hackrf = snap.radios.hackrf;
@@ -75,10 +79,16 @@ export function Home({ entries }: { entries: Entry[] }) {
 
       <div className="home">
         <div className="digests">
+          {still && digests.length > 0 && (
+            <div className="before">
+              <h2>{tr("Heard before")}</h2>
+              <p className="note">{tr("From earlier scans. Start the scan to see what's on the air now.")}</p>
+            </div>
+          )}
           {digests.map(({ sc, d }) => (
-            <DigestBlock key={sc.id} id={sc.id} digest={d} />
+            <DigestBlock key={sc.id} id={sc.id} digest={d} still={still} />
           ))}
-          {unknown + pending > 0 && (
+          {!still && unknown + pending > 0 && (
             <a className="digest-other" href={href("spectrum")} onClick={linkTo("spectrum")}>
               <span>
                 {[
@@ -100,13 +110,13 @@ export function Home({ entries }: { entries: Entry[] }) {
   );
 }
 
-function DigestBlock({ id, digest }: { id: Exclude<ScreenId, "unknown">; digest: Digest }) {
+function DigestBlock({ id, digest, still }: { id: Exclude<ScreenId, "unknown">; digest: Digest; still: boolean }) {
   const sc = NAV_SCREENS.find((s) => s.id === id)!;
   const Icon = sc.icon;
   const shown = digest.items.slice(0, 8);
   const more = digest.items.length - shown.length;
   return (
-    <section className="digest" style={{ "--swatch": screenColor(id) } as React.CSSProperties}>
+    <section className="digest" data-still={still || undefined} style={{ "--swatch": screenColor(id) } as React.CSSProperties}>
       <a className="digest-head" href={href(id)} onClick={linkTo(id)}>
         <Icon className="icon" size={20} aria-hidden="true" />
         <h2>{tr(sc.label)}</h2>
@@ -116,19 +126,31 @@ function DigestBlock({ id, digest }: { id: Exclude<ScreenId, "unknown">; digest:
       <ul className="chips">
         {shown.map((i) => (
           <li key={i.key}>
-            <button className="chip" onClick={() => (i.entry ? select({ radio: i.entry.radio, freq: i.entry.s.freq }) : go(id))}>
-              <span className="chip-name">{i.label}</span>
-              {i.sub && <span className="chip-sub">{i.sub}</span>}
-            </button>
+            {still ? (
+              <span className="chip">
+                <span className="chip-name">{i.label}</span>
+                {i.sub && <span className="chip-sub">{i.sub}</span>}
+              </span>
+            ) : (
+              <button className="chip" onClick={() => (i.entry ? select({ radio: i.entry.radio, freq: i.entry.s.freq }) : go(id))}>
+                <span className="chip-name">{i.label}</span>
+                {i.sub && <span className="chip-sub">{i.sub}</span>}
+              </button>
+            )}
           </li>
         ))}
-        {more > 0 && (
-          <li>
-            <a className="chip more" href={href(id)} onClick={linkTo(id)}>
-              {tr("+{n} more", { n: more })}
-            </a>
-          </li>
-        )}
+        {more > 0 &&
+          (still ? (
+            <li>
+              <span className="chip more">{tr("+{n} more", { n: more })}</span>
+            </li>
+          ) : (
+            <li>
+              <a className="chip more" href={href(id)} onClick={linkTo(id)}>
+                {tr("+{n} more", { n: more })}
+              </a>
+            </li>
+          ))}
       </ul>
     </section>
   );
@@ -150,7 +172,8 @@ function digest(id: ScreenId, entries: Entry[], snap: ReturnType<typeof useStore
     }
     case "tv": {
       for (const e of entries.filter((x) => x.identity).sort((a, b) => shownFreq(a) - shownFreq(b))) {
-        const ch = tvChannel((e.s.freq_lo + e.s.freq_hi) / 2);
+        const mid = (e.s.freq_lo + e.s.freq_hi) / 2;
+        const ch = tvChannel(tvChannelCentre(mid) ?? mid);
         one(e, ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex"), classLabel(e.identity!, e.rds).split(",")[0]);
       }
       return { headline: trn(items.length, "{n} multiplex", "{n} multiplexes"), items };

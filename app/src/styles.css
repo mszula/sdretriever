@@ -1500,10 +1500,104 @@ table.aircraft .climb {
 }
 
 .summary {
-  margin: 0 0 20px;
-  padding: 12px 14px;
-  border-radius: 4px;
+  margin: 0 0 14px;
+  padding: 14px 18px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
   background: var(--sheet);
+}
+
+.summary-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-family: var(--condensed);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.summary-title .link {
+  font-weight: 700;
+}
+
+.summary-title .n {
+  font-family: var(--text);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.summary-meta {
+  margin: 0 0 6px;
+}
+
+.things {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.things li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.things li:first-child {
+  border-top: 0;
+}
+
+.things li.has-lead {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.thing-main {
+  min-width: 0;
+}
+
+.thing-name {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.things li.playing .thing-name {
+  color: #9a6a00;
+}
+
+.thing-sub {
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.thing-aside {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.thing-aside .meter {
+  width: 72px;
+}
+
+.thing-name .icao {
+  margin-left: 8px;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+.summary .aircraft-map {
+  margin-top: 8px;
 }
 
 .summary p {
@@ -2305,6 +2399,30 @@ ul.plain.summary li {
 
 .chip:hover {
   border-color: var(--ink-3);
+}
+
+.digest[data-still] .chip {
+  cursor: default;
+  background: transparent;
+}
+
+.digest[data-still] .chip:hover {
+  border-color: var(--rule);
+}
+
+.before {
+  padding: 18px 0 4px;
+}
+
+.before h2 {
+  margin: 0;
+  font-family: var(--condensed);
+  font-weight: 700;
+  font-size: 23px;
+}
+
+.before .note {
+  margin-top: 2px;
 }
 
 .chip-name {

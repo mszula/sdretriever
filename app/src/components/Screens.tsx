@@ -23,11 +23,12 @@ import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { dabKind } from "../dab.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
-import { dabBlock, SCREENS, tvChannel, wifiChannel, type ScreenId } from "../screens.ts";
+import { dabBlock, SCREENS, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
-import { num, tr, trn } from "../i18n.ts";
+import { clock, num, tr, trn } from "../i18n.ts";
+import type { ReactNode } from "react";
 
 type Props = { id: ScreenId; entries: Entry[]; onSelect: (s: Selection) => void };
 
@@ -89,6 +90,74 @@ function Strength({ db }: { db: number }) {
   );
 }
 
+/** A box on a group's page: a title with how many, then what is in it. */
+function Section({ title, count, children }: { title: ReactNode; count?: number; children: ReactNode }) {
+  return (
+    <section className="summary">
+      <h3 className="summary-title">
+        {title}
+        {count !== undefined && <span className="n">{count}</span>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+type Thing = {
+  key: string;
+  name: ReactNode;
+  /** One line of facts under the name. */
+  sub?: ReactNode;
+  /** On the right: the frequency, a level, a count. */
+  aside?: ReactNode;
+  /** On the left: a button (listen). */
+  lead?: ReactNode;
+  /** Opens the signal's card. */
+  open?: () => void;
+  playing?: boolean;
+  hiddenName?: boolean;
+};
+
+/** The one way a group's page lists its things: name first, facts under it, the frequency on the right. */
+function Things({ items }: { items: Thing[] }) {
+  return (
+    <ul className="things">
+      {items.map((t) => (
+        <li key={t.key} className={`${t.lead ? "has-lead" : ""}${t.playing ? " playing" : ""}`}>
+          {t.lead}
+          <div className="thing-main">
+            {t.open ? (
+              <button className={`link thing-name${t.hiddenName ? " hidden-ssid" : ""}`} onClick={t.open}>
+                {t.name}
+              </button>
+            ) : (
+              <span className="thing-name">{t.name}</span>
+            )}
+            {t.sub && <div className="thing-sub">{t.sub}</div>}
+          </div>
+          {t.aside && <div className="thing-aside">{t.aside}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Listen with one click, for stations and voice channels. */
+function ListenButton({ e, mode, name }: { e: Entry; mode: Parameters<typeof settingsFor>[0]; name: string }) {
+  const snap = useStore();
+  const playing = !!snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < (mode === "wfm" ? 150e3 : 5e3);
+  return (
+    <button
+      className="icon-btn"
+      aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name })}
+      aria-pressed={playing}
+      onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor(mode), e.emitter?.id))}
+    >
+      <Headphones size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
 function RadioSummary({ entries, onSelect }: SProps) {
   const snap = useStore();
   const fm = entries.filter((e) => e.identity?.class.startsWith("fm_broadcast")).sort((a, b) => shownFreq(a) - shownFreq(b));
@@ -97,80 +166,63 @@ function RadioSummary({ entries, onSelect }: SProps) {
     .sort((a, b) => shownFreq(a) - shownFreq(b));
   if (!fm.length && !dab.length) return <Empty idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />;
   return (
-    <div className="summary">
+    <>
       {fm.length > 0 && (
-        <table className="stations">
-          <caption>{tr("FM stations")}</caption>
-          <tbody>
-            {fm.map((e) => {
-              const playing = snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 150e3;
-              return (
-                <tr key={e.key} className={playing ? "playing" : undefined}>
-                  <td>
-                    <button
-                      className="icon-btn"
-                      aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name: e.rds?.ps.trim() || f(shownFreq(e)) })}
-                      aria-pressed={!!playing}
-                      onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor("wfm"), e.emitter?.id))}
-                    >
-                      <Headphones size={16} aria-hidden="true" />
-                    </button>
-                  </td>
-                  <th scope="row">
-                    <button className="link" onClick={pick(e, onSelect)}>
-                      {e.emitter?.label || e.rds?.ps.trim() || tr("Unnamed station")}
-                    </button>
-                    {e.rds?.rt && <span className="sub">{e.rds.rt}</span>}
-                  </th>
-                  <td className="num">{f(shownFreq(e))}</td>
-                  <td>
+        <Section title={tr("FM stations")} count={fm.length}>
+          <Things
+            items={fm.map((e) => {
+              const name = e.emitter?.label || e.rds?.ps.trim() || tr("Unnamed station");
+              return {
+                key: e.key,
+                name,
+                sub: e.rds?.rt || undefined,
+                lead: <ListenButton e={e} mode="wfm" name={name} />,
+                playing: !!snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 150e3,
+                aside: (
+                  <>
+                    {f(shownFreq(e))}
                     <Strength db={e.s.peak_db} />
-                  </td>
-                </tr>
-              );
+                  </>
+                ),
+                open: pick(e, onSelect),
+              };
             })}
-          </tbody>
-        </table>
+          />
+        </Section>
       )}
       {dab.map((e) => {
         const d = e.identity?.dab;
         const block = dabBlock(shownFreq(e));
         const named = d?.services.filter((s) => s.label) ?? [];
-        return named.length > 0 ? (
-          <table className="stations dab" key={e.key}>
-            <caption>
+        const where = [block && tr("block {block}", { block }), f(shownFreq(e))].filter(Boolean).join(", ");
+        return (
+          <Section
+            key={e.key}
+            title={
               <button className="link" onClick={pick(e, onSelect)}>
-                {d?.ensemble ?? tr("DAB ensemble")}
-              </button>{" "}
-              <span className="sub">
-                {tr("block {block}", { block: block ?? "?" })}, {f(shownFreq(e))}, {stations(named.length)}
-              </span>
-            </caption>
-            <tbody>
-              {named.map((s) => (
-                <tr key={s.sid}>
-                  <th scope="row">{s.label}</th>
-                  <td>{dabKind(s.kind)}</td>
-                  <td className="num">{s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <ul className="plain" key={e.key}>
-            <li>
-              <button className="link" onClick={pick(e, onSelect)}>
-                {block ? tr("DAB ensemble {block}", { block }) : tr("DAB ensemble")}
-              </button>{" "}
-              <span className="sub">
-                {f(shownFreq(e))};{" "}
-                {d ? tr("too weak for names") : tr("no names yet")}
-              </span>
-            </li>
-          </ul>
+                {d?.ensemble ?? (block ? tr("DAB ensemble {block}", { block }) : tr("DAB ensemble"))}
+              </button>
+            }
+            count={named.length || undefined}
+          >
+            <p className="note small summary-meta">
+              {where}
+              {!named.length && `. ${d ? tr("too weak for names") : tr("no names yet")}`}
+            </p>
+            {named.length > 0 && (
+              <Things
+                items={named.map((s) => ({
+                  key: String(s.sid),
+                  name: s.label,
+                  sub: dabKind(s.kind),
+                  aside: s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : undefined,
+                }))}
+              />
+            )}
+          </Section>
         );
       })}
-    </div>
+    </>
   );
 }
 
@@ -178,22 +230,21 @@ function TvSummary({ entries, onSelect }: SProps) {
   const tv = entries.filter((e) => e.identity && e.family === "tv").sort((a, b) => shownFreq(a) - shownFreq(b));
   if (!tv.length) return <Empty idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
   return (
-    <ul className="plain summary">
-      {tv.map((e) => {
-        const mid = (e.s.freq_lo + e.s.freq_hi) / 2;
-        const ch = tvChannel(mid);
-        return (
-          <li key={e.key}>
-            <button className="link" onClick={pick(e, onSelect)}>
-              {ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex")}
-            </button>{" "}
-            <span className="sub">
-              {f(mid)}, {classLabel(e.identity!, e.rds)}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <Section title={tr("Multiplexes")} count={tv.length}>
+      <Things
+        items={tv.map((e) => {
+          const mid = (e.s.freq_lo + e.s.freq_hi) / 2;
+          const ch = tvChannel(tvChannelCentre(mid) ?? mid);
+          return {
+            key: e.key,
+            name: ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex"),
+            sub: classLabel(e.identity!, e.rds),
+            aside: f(mid),
+            open: pick(e, onSelect),
+          };
+        })}
+      />
+    </Section>
   );
 }
 
@@ -207,29 +258,31 @@ function CellularSummary({ entries, onSelect }: SProps) {
   if (!lte.length && !gsm.length && !other.length) return <Empty idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
   // one row per carrier: pieces of one carrier point at the same EARFCN
   const seen = new Set<number>();
+  const carriers = lte.filter((e) => {
+    const k = Math.round(e.identity!.lte!.freq_hz / 1e5);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   return (
-    <div className="summary">
-      {lte.length > 0 && (
-        <table className="cells">
-          <thead>
-            <tr>
-              <th scope="col">LTE</th>
-              <th scope="col">{tr("Network")}</th>
-              <th scope="col">{tr("Band")}</th>
-              <th scope="col">TAC</th>
-              <th scope="col">{tr("eNodeB-cell")}</th>
-              <th scope="col">PCI</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lte
-              .filter((e) => {
-                const k = Math.round(e.identity!.lte!.freq_hz / 1e5);
-                if (seen.has(k)) return false;
-                seen.add(k);
-                return true;
-              })
-              .map((e) => {
+    <>
+      {carriers.length > 0 && (
+        <Section title="LTE" count={carriers.length}>
+          <table className="cells">
+            <thead>
+              <tr>
+                <th scope="col">{tr("Network")}</th>
+                <th scope="col">{tr("Band")}</th>
+                <th scope="col">TAC</th>
+                <th scope="col">{tr("eNodeB-cell")}</th>
+                <th scope="col">PCI</th>
+                <th scope="col" className="num">
+                  {tr("Frequency")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {carriers.map((e) => {
                 const c = e.identity!.lte!;
                 const sib = c.cell?.sib1;
                 const mib = c.cell?.mib;
@@ -237,10 +290,9 @@ function CellularSummary({ entries, onSelect }: SProps) {
                   <tr key={e.key}>
                     <th scope="row">
                       <button className="link" onClick={pick(e, onSelect)}>
-                        {f(c.freq_hz)}
+                        {sib?.plmns.length ? sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ") : tr("unknown network")}
                       </button>
                     </th>
-                    <td>{sib?.plmns.length ? sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ") : "–"}</td>
                     <td>
                       {c.band ?? "–"}
                       {mib && `, ${num(lteWidthMhz(mib.n_rb), lteWidthMhz(mib.n_rb) % 1 ? 1 : 0)} MHz`}
@@ -248,47 +300,60 @@ function CellularSummary({ entries, onSelect }: SProps) {
                     <td className="num">{sib?.tac ?? "–"}</td>
                     <td className="num">{sib ? `${sib.enb_id}-${sib.local_cell}` : "–"}</td>
                     <td>{c.cells.map((x) => x.pci).join(", ") || "–"}</td>
+                    <td className="num">{f(c.freq_hz)}</td>
                   </tr>
                 );
               })}
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+          {other.length > 0 && (
+            <p className="note small summary-meta">
+              {trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}
+            </p>
+          )}
+        </Section>
       )}
       {gsm.length > 0 && (
-        <table className="cells">
-          <thead>
-            <tr>
-              <th scope="col">GSM</th>
-              <th scope="col">{tr("Network")}</th>
-              <th scope="col">LAC</th>
-              <th scope="col">{tr("Cell")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {gsm.map((e) => {
-              const g = e.identity!.gsm!;
-              return (
-                <tr key={e.key}>
-                  <th scope="row">
-                    <button className="link" onClick={pick(e, onSelect)}>
-                      {f(shownFreq(e))}
-                    </button>
-                  </th>
-                  <td>{operatorName(g.mcc!, g.mnc!)}</td>
-                  <td className="num">{g.lac ?? "–"}</td>
-                  <td className="num">{g.cell_id ?? "–"}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <Section title="GSM" count={gsm.length}>
+          <table className="cells">
+            <thead>
+              <tr>
+                <th scope="col">{tr("Network")}</th>
+                <th scope="col">LAC</th>
+                <th scope="col">{tr("Cell")}</th>
+                <th scope="col" className="num">
+                  {tr("Frequency")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {gsm.map((e) => {
+                const g = e.identity!.gsm!;
+                return (
+                  <tr key={e.key}>
+                    <th scope="row">
+                      <button className="link" onClick={pick(e, onSelect)}>
+                        {operatorName(g.mcc!, g.mnc!)}
+                      </button>
+                    </th>
+                    <td className="num">{g.lac ?? "–"}</td>
+                    <td className="num">{g.cell_id ?? "–"}</td>
+                    <td className="num">{f(shownFreq(e))}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Section>
       )}
-      {other.length > 0 && (
-        <p className="note small">
-          {trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}
-        </p>
+      {!carriers.length && other.length > 0 && (
+        <Section title="LTE / 5G" count={other.length}>
+          <p className="note small summary-meta">
+            {trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}
+          </p>
+        </Section>
       )}
-    </div>
+    </>
   );
 }
 
@@ -313,60 +378,43 @@ function WirelessSummary({ entries, onSelect }: SProps) {
   for (const d of devices) kinds.set(d.category, (kinds.get(d.category) ?? 0) + 1);
   if (!wifi.length && !ble.length) return <Empty idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />;
   return (
-    <div className="summary">
-      {named.length > 0 && (
-        <table className="stations networks">
-          <caption>{tr("Wi-Fi networks")}</caption>
-          <tbody>
-            {named.map(({ n, e }) => (
-              <tr key={n.bssid}>
-                <th scope="row">
-                  <button className={`link${n.ssid === null ? " hidden-ssid" : ""}`} onClick={pick(e, onSelect)}>
-                    {ssidLabel(n)}
-                  </button>
-                  <span className="sub">
-                    {securityLabel(n.security)}
-                    {n.local ? "; adres wirtualny" : ""}
-                  </span>
-                </th>
-                <td className="num">{n.channel !== null ? tr("channel {n}", { n: n.channel }) : ""}</td>
-                <td className="num">{n.level_db.toFixed(0)} dBFS</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {unnamed.length > 0 && (
-        <ul className="plain">
-          {unnamed.map((e) => {
-            const ch = wifiChannel((e.s.freq_lo + e.s.freq_hi) / 2);
-            return (
-              <li key={e.key}>
-                <button className="link" onClick={pick(e, onSelect)}>
-                  {ch ? tr("Wi-Fi, channel {n}", { n: ch }) : "Wi-Fi"}
-                </button>{" "}
-                <span className="sub">
-                  {classLabel(e.identity!, e.rds)}
-                  , bez nazwy sieci
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+    <>
+      {(named.length > 0 || unnamed.length > 0) && (
+        <Section title={tr("Wi-Fi networks")} count={named.length || undefined}>
+          <Things
+            items={[
+              ...named.map(({ n, e }) => ({
+                key: n.bssid,
+                name: ssidLabel(n),
+                hiddenName: n.ssid === null,
+                sub: [securityLabel(n.security), n.local && tr("virtual address")].filter(Boolean).join(", "),
+                aside: [n.channel !== null && tr("channel {n}", { n: n.channel }), `${num(n.level_db)} dBFS`].filter(Boolean).join(", "),
+                open: pick(e, onSelect),
+              })),
+              ...unnamed.map((e) => {
+                const ch = wifiChannel((e.s.freq_lo + e.s.freq_hi) / 2);
+                return {
+                  key: e.key,
+                  name: ch ? tr("Wi-Fi, channel {n}", { n: ch }) : "Wi-Fi",
+                  sub: tr("network name not heard yet"),
+                  aside: f(shownFreq(e)),
+                  open: pick(e, onSelect),
+                };
+              }),
+            ]}
+          />
+        </Section>
       )}
       {ble.length > 0 && (
-        <p>
-          {kinds.size > 0
-            ? trn(devices.length, "Bluetooth: {n} device, including {kinds}.", "Bluetooth: {n} devices, including {kinds}.", {
-                kinds: [...kinds]
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([k, n]) => `${categoryLabel(k)}${n > 1 ? ` ×${n}` : ""}`)
-                  .join(", "),
-              })
-            : trn(devices.length, "Bluetooth: {n} device.", "Bluetooth: {n} devices.")}
-        </p>
+        <Section title="Bluetooth" count={devices.length}>
+          <Things
+            items={[...kinds]
+              .sort((a, b) => b[1] - a[1])
+              .map(([k, n]) => ({ key: k, name: categoryLabel(k), aside: `×${n}`, open: pick(ble[0], onSelect) }))}
+          />
+        </Section>
       )}
-    </div>
+    </>
   );
 }
 
@@ -379,7 +427,8 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   const planes = sky.length;
-  const rest = sondes.length > 0 || !!snap.sonde?.sondes.length || navaids.length > 0 || voice.length > 0;
+  const liveSondes = snap.sonde?.sondes ?? [];
+  const savedSondes = sondes.filter((e) => !liveSondes.some((s) => s.serial === e.identity!.sonde!.serial));
   return (
     <>
       <ToolPanel
@@ -404,88 +453,72 @@ function AviationSummary({ entries, onSelect }: SProps) {
           </button>
         }
       />
-      {(snap.tracking || sky.some((a) => a.lat !== null) || sky.length > 0) && (
-        <div className="summary">
+      {(snap.tracking || sky.length > 0) && (
+        <Section title={tr("Aircraft")} count={planes}>
           {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
           {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
-        </div>
+        </Section>
       )}
       <Vdl2Section />
-      {rest && (
-    <div className="summary">
-      {(sondes.length > 0 || snap.sonde?.sondes.length) && (
-        <ul className="plain">
-          {snap.sonde?.sondes.map((s) => (
-            <li key={`live-${s.serial}`}>
-              {tr("Radiosonde {serial}", { serial: s.serial })} <span className="sub">{tr("tracking, {facts}", { facts: sondeFacts(s, home).join(", ") })}</span>
-            </li>
-          ))}
-          {sondes
-            .filter((e) => !snap.sonde?.sondes.some((s) => s.serial === e.identity!.sonde!.serial))
-            .map((e) => (
-              <li key={e.key}>
-                <button className="link" onClick={pick(e, onSelect)}>
-                  {tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial })}
-                </button>{" "}
-                <span className="sub">
-                  {f(shownFreq(e))}, {sondeFacts(e.identity!.sonde!, home).join(", ")}
-                </span>
-              </li>
-            ))}
-        </ul>
-      )}
       {navaids.length > 0 && (
-        <ul className="plain">
-          {navaids.map((e) => {
-            const v = e.identity!.vor!;
-            return (
-              <li key={e.key}>
-                <button className="link" onClick={pick(e, onSelect)}>
-                  {v.kind === "ils" ? "ILS" : "VOR"} {v.ident ?? "?"}
-                </button>{" "}
-                <span className="sub">
-                  {f(shownFreq(e))}
-                  {v.kind === "vor" && v.radial_deg !== null && `, ${tr("you are on radial {deg}°", { deg: Math.round(v.radial_deg) })}`}
-                  {v.ident && `, ${toMorse(v.ident)}`}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <Section title={tr("Navigation beacons")} count={navaids.length}>
+          <Things
+            items={navaids.map((e) => {
+              const v = e.identity!.vor!;
+              return {
+                key: e.key,
+                name: `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? "?"}`,
+                sub: [
+                  v.kind === "vor" && v.radial_deg !== null && tr("you are on radial {deg}°", { deg: Math.round(v.radial_deg) }),
+                  v.ident && toMorse(v.ident),
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+                aside: f(shownFreq(e)),
+                open: pick(e, onSelect),
+              };
+            })}
+          />
+        </Section>
+      )}
+      {(liveSondes.length > 0 || savedSondes.length > 0) && (
+        <Section title={tr("Radiosondes")} count={liveSondes.length + savedSondes.length}>
+          <Things
+            items={[
+              ...liveSondes.map((s) => ({
+                key: `live-${s.serial}`,
+                name: tr("Radiosonde {serial}", { serial: s.serial }),
+                sub: tr("tracking, {facts}", { facts: sondeFacts(s, home).join(", ") }),
+                aside: snap.sonde ? f(snap.sonde.freqHz) : undefined,
+              })),
+              ...savedSondes.map((e) => ({
+                key: e.key,
+                name: tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial }),
+                sub: sondeFacts(e.identity!.sonde!, home).join(", "),
+                aside: f(shownFreq(e)),
+                open: pick(e, onSelect),
+              })),
+            ]}
+          />
+        </Section>
       )}
       {voice.length > 0 && (
-        <table className="stations">
-          <caption>{tr("Voice channels")}</caption>
-          <tbody>
-            {voice.map((e) => {
-              const playing = snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 5e3;
-              return (
-              <tr key={e.key} className={playing ? "playing" : undefined}>
-                <td>
-                  <button
-                    className="icon-btn"
-                    aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name: f(shownFreq(e)) })}
-                    aria-pressed={!!playing}
-                    onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor(guessMode(e)), e.emitter?.id))}
-                  >
-                    <Headphones size={16} aria-hidden="true" />
-                  </button>
-                </td>
-                <th scope="row">
-                  <button className="link" onClick={pick(e, onSelect)}>
-                    {e.emitter?.label || f(shownFreq(e))}
-                  </button>
-                </th>
-                <td>
-                  <Strength db={e.s.peak_db} />
-                </td>
-              </tr>
-              );
+        <Section title={tr("Voice channels")} count={voice.length}>
+          <Things
+            items={voice.map((e) => {
+              const name = e.emitter?.label || f(shownFreq(e));
+              return {
+                key: e.key,
+                name,
+                sub: e.emitter?.label ? f(shownFreq(e)) : undefined,
+                lead: <ListenButton e={e} mode={guessMode(e)} name={name} />,
+                playing: !!snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 5e3,
+                aside: <Strength db={e.s.peak_db} />,
+                open: pick(e, onSelect),
+              };
             })}
-          </tbody>
-        </table>
-      )}
-    </div>
+          />
+        </Section>
       )}
     </>
   );
@@ -496,62 +529,61 @@ function VoiceSummary({ entries, onSelect }: SProps) {
   const dect = entries.filter((e) => e.identity?.dect);
   const dmr = entries.filter((e) => e.identity?.dmr);
   const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr);
+  const items: Thing[] = [
+    ...tetra.map((e) => {
+      const t = e.identity!.tetra!;
+      return {
+        key: e.key,
+        name: `TETRA ${t.mcc}/${t.mnc}`,
+        sub: `${country(t.mcc)}, ${tr("colour code {cc}", { cc: t.colour })}`,
+        aside: f(shownFreq(e)),
+        open: pick(e, onSelect),
+      };
+    }),
+    ...dmr.map((e) => {
+      const d = e.identity!.dmr!;
+      const last = d.calls.at(-1);
+      return {
+        key: e.key,
+        name: "DMR",
+        sub: [
+          sourcesText(d.sources),
+          d.colour_codes.length > 0 && tr("colour code {cc}", { cc: d.colour_codes.join(", ") }),
+          last &&
+            (last.group
+              ? tr("last group {target} ← {source}", { target: last.target, source: last.source })
+              : tr("last radio {target} ← {source}", { target: last.target, source: last.source })),
+        ]
+          .filter(Boolean)
+          .join(", "),
+        aside: f(shownFreq(e)),
+        open: pick(e, onSelect),
+      };
+    }),
+    ...dect.map((e) => ({
+      key: e.key,
+      name: tr("DECT base"),
+      sub: e.identity!.dect!.bases.map((b) => `${dectMaker(b.ari_class, b.emc)} ${b.rfpi}`).join(", "),
+      aside: f(shownFreq(e)),
+      open: pick(e, onSelect),
+    })),
+    ...other.map((e) => ({
+      key: e.key,
+      name: e.emitter?.label || classLabel(e.identity!, e.rds),
+      aside: f(shownFreq(e)),
+      open: pick(e, onSelect),
+    })),
+  ];
   return (
     <>
       <AprsSection />
-    <div className="summary">
-      {tetra.length + dect.length + dmr.length + other.length === 0 ? (
+      {items.length === 0 ? (
         <Empty idle={tr("TETRA, DMR and DECT show up here. Start the scan.")} busy={tr("Nothing besides APRS yet.")} />
       ) : (
-        <ul className="plain">
-          {tetra.map((e) => (
-            <li key={e.key}>
-              <button className="link" onClick={pick(e, onSelect)}>
-                TETRA {e.identity!.tetra!.mcc}/{e.identity!.tetra!.mnc}
-              </button>{" "}
-              <span className="sub">
-                {country(e.identity!.tetra!.mcc)}, {tr("colour code {cc}", { cc: e.identity!.tetra!.colour })}, {f(shownFreq(e))}
-              </span>
-            </li>
-          ))}
-          {dmr.map((e) => {
-            const d = e.identity!.dmr!;
-            const last = d.calls.at(-1);
-            return (
-              <li key={e.key}>
-                <button className="link" onClick={pick(e, onSelect)}>
-                  DMR {f(shownFreq(e))}
-                </button>{" "}
-                <span className="sub">
-                  {sourcesText(d.sources)}
-                  {d.colour_codes.length > 0 && `, ${tr("colour code {cc}", { cc: d.colour_codes.join(", ") })}`}
-                  {last &&
-                    `, ${last.group ? tr("last group {target} ← {source}", { target: last.target, source: last.source }) : tr("last radio {target} ← {source}", { target: last.target, source: last.source })}`}
-                </span>
-              </li>
-            );
-          })}
-          {dect.map((e) => (
-            <li key={e.key}>
-              <button className="link" onClick={pick(e, onSelect)}>
-                {tr("DECT base")}
-              </button>{" "}
-              <span className="sub">
-                {e.identity!.dect!.bases.map((b) => `${dectMaker(b.ari_class, b.emc)} ${b.rfpi}`).join(", ")}
-              </span>
-            </li>
-          ))}
-          {other.map((e) => (
-            <li key={e.key}>
-              <button className="link" onClick={pick(e, onSelect)}>
-                {e.emitter?.label || classLabel(e.identity!, e.rds)}
-              </button>{" "}
-              <span className="sub">{f(shownFreq(e))}</span>
-            </li>
-          ))}
-        </ul>
+        <Section title={tr("Networks and radios")} count={items.length}>
+          <Things items={items} />
+        </Section>
       )}
-    </div>
     </>
   );
 }
@@ -590,29 +622,26 @@ function DevicesSummary({ entries, onSelect }: SProps) {
           );
         })}
       />
-      <div className="summary">
       {devices.length > 0 ? (
-        <ul className="devices">
-          {devices.map(({ e, d }) => (
-            <li key={d.key}>
-              <div className="what">
-                {e ? (
-                  <button className="link" onClick={pick(e, onSelect)}>
-                    {d.model}
-                  </button>
-                ) : (
-                  d.model
-                )}
-                {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
-              </div>
-              <div className="facts">{ismFacts(d.message).join("; ") || tr("no readings")}</div>
-            </li>
-          ))}
-        </ul>
+        <Section title={tr("Devices")} count={devices.length}>
+          <Things
+            items={devices.map(({ e, d }) => ({
+              key: d.key,
+              name: (
+                <>
+                  {d.model}
+                  {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
+                </>
+              ),
+              sub: ismFacts(d.message).join(", ") || tr("no readings"),
+              aside: clock(d.last),
+              open: e ? pick(e, onSelect) : undefined,
+            }))}
+          />
+        </Section>
       ) : (
-        <p className="note small">{tr("No device yet.")}</p>
+        <Empty idle={tr("Sensors and remotes show up here. Start the scan or a monitor above.")} busy={tr("No device yet.")} />
       )}
-      </div>
     </>
   );
 }
@@ -627,4 +656,3 @@ export function screenColor(id: ScreenId): string {
   return FAMILIES[family as keyof typeof FAMILIES].color;
 }
 
-const stations = (n: number) => trn(n, "{n} station", "{n} stations");

@@ -5,6 +5,7 @@ import { FAMILIES, type Family } from "./classes.ts";
 import { tr } from "./i18n.ts";
 import type { Emitter, Identity } from "./inventory.ts";
 import type { DetectedSignal, RadioKind, RdsStation } from "./radio/protocol.ts";
+import { tvChannelCentre } from "./screens.ts";
 import { store, type BandPlan, type RadioState } from "./store.ts";
 
 export type Entry = {
@@ -83,6 +84,56 @@ export function currentEntries(radios: Record<RadioKind, RadioState>, sessionSta
     else byChannel.set(k, { ...prev, s: joined(prev.s, e.s) });
   }
   return [...byChannel.values(), ...rest];
+}
+
+/** What earlier scans recognised with some confidence, as entries (no live detection behind them): for the home
+ *  page before the first sweeps of a session. The most recently heard first. */
+export function knownEntries(maxAgeMs = 30 * 86_400_000): Entry[] {
+  const now = Date.now();
+  const out: Entry[] = [];
+  for (const em of store.inventory.emitters.values()) {
+    const identity = em.identity;
+    if (!identity || em.hidden || identity.confidence < 0.6 || now - em.lastSeen > maxAgeMs) continue;
+    const family = (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown";
+    if (family === "unknown" || family === "carrier") continue;
+    out.push({
+      key: `known:${em.id}`,
+      radio: em.radios[0] ?? "hackrf",
+      s: {
+        freq: em.freq,
+        freq_lo: em.freqLo,
+        freq_hi: em.freqHi,
+        peak_db: em.peakDb,
+        mean_db: em.peakDb,
+        activity: 0,
+        kind: em.kind,
+        bursts: 0,
+        sweeps: 0,
+        level_db: 0,
+        clock_spur: false,
+      },
+      hint: null,
+      family,
+      color: FAMILIES[family].color,
+      emitter: em,
+      identity,
+      rds: em.rds,
+      isNew: false,
+      spur: false,
+    });
+  }
+  // one transmitter may sit in the inventory a few times (pieces saved before it was recognised): one each, the
+  // most recently heard
+  out.sort((a, b) => b.emitter!.lastSeen - a.emitter!.lastSeen);
+  const seen = new Set<string>();
+  return out.filter((e) => {
+    const at = shownFreq(e);
+    const tv = e.family === "tv" ? tvChannelCentre((e.s.freq_lo + e.s.freq_hi) / 2) : null;
+    const k = `${e.identity!.class}|${tv ?? Math.round((e.identity!.lte?.freq_hz ?? at) / 2e5)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 /** Two detections of one transmitter as one: the stronger one's peak over both ranges. */
