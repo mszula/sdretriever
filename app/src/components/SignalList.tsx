@@ -7,7 +7,7 @@ import { FAMILIES, classLabel, type Family } from "../classes.ts";
 import { tr, trn } from "../i18n.ts";
 import { findEntry, kindShort, shownFreq, type Entry, type Selection } from "../signals.ts";
 import type { BleReport } from "../radio/protocol.ts";
-import { ismFacts, ismIdentity } from "../ism.ts";
+import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { country } from "../tetra.ts";
 import { FAMILY_ICONS, StateIcon, type RecognitionState } from "../icons.tsx";
 import { MIN_SWEEPS, store, useStore, type RadioState } from "../store.ts";
@@ -197,7 +197,7 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
             : e.identity?.ism?.devices.length
               ? e.identity.ism.devices.length === 1
                 ? [ismIdentity(e.identity.ism.devices[0].message), ...ismFacts(e.identity.ism.devices[0].message).slice(0, 3)].filter(Boolean).join(", ")
-                : e.identity.ism.devices.map((d) => `${d.model}${d.message.id !== undefined ? ` ${d.message.id}` : ""}`).join(", ")
+                : e.identity.ism.devices.map((d) => [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" ")).join(", ")
               : e.identity?.dect
               ? e.identity.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ")
               : e.identity?.tetra

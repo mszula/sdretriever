@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte } from "../dsp/pkg/eter_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -118,6 +118,8 @@ let listenTimer: ReturnType<typeof setInterval> | null = null;
 const fmStations = () => SCENE.map((e, i) => ({ e, i })).filter(({ e }) => e.widthKhz === 180);
 
 /** Where the demo's aircraft fly when the browser gives no position: Warsaw. */
+/** The demo gate remote (fixed-code OOK, pressed every 9 s): rtl_433 has no decoder for it, its analyser describes it. */
+const REMOTE_HZ = 433.92e6;
 const DEMO_SKY = { lat: 52.23, lon: 21.01 };
 let sky = DEMO_SKY;
 const flightStart = performance.now();
@@ -165,6 +167,12 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (Math.abs(station - centerHz) < fs / 2 - 200e3) {
     // half a second before the station's next packet, so the capture catches one
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // a gate remote rtl_433 has no decoder for, pressed just after the capture starts
+  if (Math.abs(REMOTE_HZ - centerHz) < fs / 2 - 200e3) {
+    const cs8 = synth_remote(fs, REMOTE_HZ - centerHz, 8.8, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -270,7 +278,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
 let senseTimer: ReturnType<typeof setInterval> | null = null;
 let ismClient: IsmClient | null = null;
 
-/** Listens for devices: the demo's weather station (every 16 s) in 0.25 s pieces at real-time pace. */
+/** Listens for devices: the demo's weather station (every 16 s) or gate remote (every 9 s) in 0.25 s pieces at real-time pace. */
 function sense(freqHz: number) {
   stopListen(false);
   stopTrack(false);
@@ -287,7 +295,10 @@ function sense(freqHz: number) {
   let seed = 1;
   post({ type: "sensing", freqHz });
   senseTimer = setInterval(() => {
-    const chunk = synth_ism(2e6, freqHz === 868.3e6 || Math.abs(freqHz - 868.3e6) < 200e3 ? 300e3 + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
+    const chunk =
+      Math.abs(freqHz - REMOTE_HZ) < 200e3
+        ? synth_remote(2e6, 300e3 + (REMOTE_HZ - freqHz), t, 0.25, seed++)
+        : synth_ism(2e6, freqHz === 868.3e6 || Math.abs(freqHz - 868.3e6) < 200e3 ? 300e3 + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
     ismClient!.push(chunk);
     t += 0.25;
   }, 250);

@@ -6,7 +6,7 @@ import { ChevronRight, Play, Usb } from "lucide-react";
 import { formatFreq } from "../bands.ts";
 import { classLabel, FAMILIES } from "../classes.ts";
 import { clock, tr, trn } from "../i18n.ts";
-import { ismFacts } from "../ism.ts";
+import { ismFacts, ismModel } from "../ism.ts";
 import { operatorName } from "../plmn.ts";
 import { go, href, linkTo, select } from "../router.ts";
 import { NAV_SCREENS, screenOf, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
@@ -242,8 +242,8 @@ function digest(id: ScreenId, entries: Entry[], snap: ReturnType<typeof useStore
       const by = new Map<string, Item>();
       for (const e of entries)
         for (const d of e.identity?.ism?.devices ?? [])
-          by.set(d.key, { key: d.key, label: d.model, sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined, entry: e });
-      for (const d of snap.sensing?.devices ?? []) by.set(d.key, { key: d.key, label: d.model, sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined });
+          by.set(d.key, { key: d.key, label: ismModel(d.message), sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined, entry: e });
+      for (const d of snap.sensing?.devices ?? []) by.set(d.key, { key: d.key, label: ismModel(d.message), sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined });
       items.push(...by.values());
       return { headline: trn(items.length, "{n} device", "{n} devices"), items };
     }

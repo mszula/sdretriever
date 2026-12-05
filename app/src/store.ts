@@ -8,6 +8,8 @@ import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
+import { ismIdentity, ismModel } from "./ism.ts";
+import { PULSES } from "./pulses.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
@@ -913,7 +915,10 @@ class Store {
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
-          void this.log({ at: Date.now(), kind: "identified", emitterId: id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
+          // "Identified: Unrecognised transmitter" says nothing: a transmitter no decoder knows is a new device
+          const unknown = e.identity?.ism?.devices.every((d) => d.model === PULSES) ? e.identity.ism.devices[0] : undefined;
+          if (unknown) void this.log({ at: Date.now(), kind: "device", emitterId: id, freq: e.freq, name: deviceName(unknown.message), family: "data" });
+          else void this.log({ at: Date.now(), kind: "identified", emitterId: id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
         }
       }
     }
@@ -1665,8 +1670,9 @@ export function nameOf(e: Emitter): string {
   return tr("signal");
 }
 
-/** "Fineoffset-WH65B 191" for the journal. */
+/** "Fineoffset-WH65B 191" for the journal; "Unrecognised transmitter, code 5a0c3d8". */
 export function deviceName(ev: IsmEvent): string {
+  if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }
 

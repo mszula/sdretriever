@@ -1,6 +1,7 @@
 // Words for what rtl_433 reports. Its field names are its own (temperature_C, humidity…); the common ones get a
 // translated label and a unit, the rest show as they come.
-import { num, tr } from "./i18n.ts";
+import { num, tr, trn } from "./i18n.ts";
+import { PULSES } from "./pulses.ts";
 import type { IsmEvent } from "./radio/protocol.ts";
 
 /** A reading with its unit, one phrase per field. */
@@ -38,8 +39,42 @@ const FIELDS: Record<string, Fmt> = {
 /** Fields that describe the reception or the message itself, not the device. */
 const META = new Set(["time", "model", "id", "channel", "mic", "mod", "freq", "freq1", "freq2", "rssi", "snr", "noise", "at_s", "protocol", "subtype"]);
 
-/** The device's readings, one phrase each. */
+const isPulses = (ev: IsmEvent) => ev.model === PULSES;
+
+/** What the device is: rtl_433's model name, or a transmitter none of its decoders knows. */
+export function ismModel(ev: IsmEvent): string {
+  return isPulses(ev) ? tr("Unrecognised transmitter") : ev.model;
+}
+
+/** How an unrecognised transmitter sends its bits: OOK or FSK, the coding and its timings. */
+function coding(ev: IsmEvent): string {
+  const [kind, ...rest] = String(ev.modulation).split("_");
+  const short = num(Number(ev.short_us), 0);
+  const long = num(Number(ev.long_us ?? 0), 0);
+  switch (rest.join("_")) {
+    case "PWM":
+      return tr("{kind}, pulse width {short}/{long} µs", { kind, short, long });
+    case "PPM":
+      return tr("{kind}, gap length {short}/{long} µs", { kind, short, long });
+    case "PCM":
+      return tr("{kind}, NRZ, {short} µs per bit", { kind, short });
+    case "MC_ZEROBIT":
+      return tr("{kind}, Manchester code, {short} µs", { kind, short });
+    default:
+      return kind;
+  }
+}
+
+/** The device's readings, one phrase each; for an unrecognised transmitter, how it transmits. */
 export function ismFacts(ev: IsmEvent): string[] {
+  if (isPulses(ev)) {
+    const changes = Number(ev.variants ?? 1) > 1;
+    return [
+      coding(ev),
+      trn(Number(ev.bits), "{n} bit", "{n} bits"),
+      changes ? tr("different every time") : Number(ev.repeats) > 1 ? trn(Number(ev.repeats), "{n} copy in a row", "{n} copies in a row") : null,
+    ].filter((s): s is string => !!s);
+  }
   const out: string[] = [];
   for (const [k, v] of Object.entries(ev)) {
     if (META.has(k) || v === null || v === undefined) continue;
@@ -49,8 +84,9 @@ export function ismFacts(ev: IsmEvent): string[] {
   return out;
 }
 
-/** "id 191, channel 2" */
+/** "id 191, channel 2"; an unrecognised transmitter's fixed code, which is what tells it apart. */
 export function ismIdentity(ev: IsmEvent): string {
+  if (isPulses(ev)) return Number(ev.variants ?? 1) > 1 ? "" : tr("code {value}", { value: String(ev.code) });
   return [ev.id !== undefined ? `id ${ev.id}` : null, ev.channel !== undefined ? tr("channel {channel}", { channel: String(ev.channel) }) : null]
     .filter(Boolean)
     .join(", ");

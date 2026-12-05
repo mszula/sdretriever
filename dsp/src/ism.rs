@@ -94,10 +94,99 @@ pub fn synth_station(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u64) 
     x.iter().flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]).collect()
 }
 
+/// The code of the demo's gate remote: a 20-bit address and a 4-bit button, as EV1527-style chips send it.
+pub const REMOTE_CODE: u32 = 0x5C2E91;
+
+/// One press of a fixed-code OOK remote (EV1527-style pulse width coding, 350 µs unit): per bit a long
+/// (1050 µs) or short (350 µs) pulse with the complementary gap, most significant bit first, a short pulse and a
+/// 31-unit gap after each of the 8 repetitions. Amplitude `amp` in int8 levels, `offset_hz` off the centre.
+pub fn ook_remote(code: u32, bits: u32, fs: f64, offset_hz: f64, amp: f32) -> Vec<Complex32> {
+    let unit = 350e-6;
+    let mut on_off: Vec<(bool, f64)> = Vec::new();
+    for _ in 0..8 {
+        for i in (0..bits).rev() {
+            let one = code >> i & 1 == 1;
+            on_off.push((true, if one { 3.0 } else { 1.0 }));
+            on_off.push((false, if one { 1.0 } else { 3.0 }));
+        }
+        on_off.push((true, 1.0));
+        on_off.push((false, 31.0));
+    }
+    let mut x = Vec::new();
+    let mut ph = 0f64;
+    for (on, units) in on_off {
+        for _ in 0..(units * unit * fs).round() as usize {
+            ph += 2.0 * std::f64::consts::PI * offset_hz / fs;
+            x.push(if on { Complex32::from_polar(amp / 128.0, ph as f32) } else { Complex32::default() });
+        }
+    }
+    x
+}
+
+/// `seconds` of capture at `fs` with the demo's gate remote `offset_hz` from the centre, pressed every 9 s from
+/// `t0` on, over Gaussian noise.
+pub fn synth_remote(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u64) -> Vec<u8> {
+    let n = (fs * seconds) as usize;
+    let mut st = seed ^ 0x1527;
+    let mut gauss = move || {
+        st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let u = ((st >> 11) as f64 / (1u64 << 53) as f64).max(1e-12);
+        st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let v = (st >> 11) as f64 / (1u64 << 53) as f64;
+        ((-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()) as f32
+    };
+    let mut x: Vec<Complex32> = (0..n).map(|_| Complex32::new(3.0 * gauss(), 3.0 * gauss()) / 128.0).collect();
+    let press = ook_remote(REMOTE_CODE, 24, fs, offset_hz, 50.0);
+    let every = 9.0;
+    let mut k = (t0 / every).ceil();
+    while k * every < t0 + seconds {
+        let start = ((k * every - t0) * fs) as usize;
+        for (i, v) in press.iter().enumerate() {
+            if start + i < n {
+                x[start + i] += *v;
+            }
+        }
+        k += 1.0;
+    }
+    x.iter().flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::filter::cs8_to_complex;
+
+    #[test]
+    fn remote_press_has_the_code_in_its_pulse_widths() {
+        let fs = 1e6;
+        let x = ook_remote(REMOTE_CODE, 24, fs, 0.0, 50.0);
+        // 8 × (24 bits of 4 units + sync of 32 units) at 350 µs
+        assert_eq!(x.len(), (8.0 * (24.0 * 4.0 + 32.0) * 350e-6 * fs) as usize);
+        // pulse lengths of the first repetition: long = 1, short = 0, then the short sync pulse
+        let mut pulses = Vec::new();
+        let mut run = 0;
+        for v in &x {
+            if v.norm() > 0.1 {
+                run += 1;
+            } else if run > 0 {
+                pulses.push(run);
+                run = 0;
+            }
+        }
+        let code = pulses[..24].iter().fold(0u32, |a, &p| a << 1 | (p > 700) as u32);
+        assert_eq!(code, REMOTE_CODE);
+        assert_eq!(pulses[24], 350);
+    }
+
+    #[test]
+    fn remote_is_pressed_every_9_s() {
+        let fs = 1e6;
+        let x = cs8_to_complex(&synth_remote(fs, 100e3, 8.5, 2.0, 1));
+        let p: Vec<f32> = x.chunks((fs * 0.1) as usize).map(|c| c.iter().map(|v| v.norm_sqr()).sum::<f32>()).collect();
+        let loud: Vec<usize> = (0..p.len()).filter(|&i| p[i] > 10.0 * p[0]).collect();
+        // the press at 9 s starts 0.5 s in and lasts 8 × 44.8 ms
+        assert!(!loud.is_empty() && loud.iter().all(|&i| (5..=8).contains(&i)), "{loud:?}");
+    }
 
     #[test]
     fn cu8_is_one_megasample_with_the_target_at_dc() {

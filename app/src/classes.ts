@@ -2,6 +2,7 @@
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { num, tr, trn } from "./i18n.ts";
 import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import { ismModel } from "./ism.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
 
@@ -74,7 +75,7 @@ export function classLabel(
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
-    const models = [...new Set(c.ism.devices.map((d) => d.model))];
+    const models = [...new Set(c.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(c.ism.devices.length, "{n} device (rtl_433)", "{n} devices (rtl_433)");
   }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
@@ -186,6 +187,10 @@ export function evidenceText(e: Evidence): string | null {
       return e.value < 0.95 ? tr("carrier only while talking ({pct}% of the time)", { pct: num(e.value * 100) }) : tr("carrier always on");
     case "am_no_speech":
       return tr("no speech in the capture");
+    case "pulse_code": {
+      const msgs = trn(e.value, "pulse analysis, {n} packet", "pulse analysis, {n} packets");
+      return e.detail ? `${msgs} (${e.detail.replace(/_/g, " ")})` : msgs;
+    }
     case "rtl433": {
       const msgs = trn(e.value, "rtl_433, {n} message", "rtl_433, {n} messages");
       return e.detail ? `${msgs} (${e.detail})` : msgs;

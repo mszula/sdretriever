@@ -137,6 +137,16 @@ export const misc: Dict = {
   "WPA, outdated": "WPA, przestarzałe",
   "hidden network": "ukryta sieć",
 
+  // transmitters no rtl_433 decoder knows: what its pulse analysis says
+  "Unrecognised transmitter": "Nierozpoznany nadajnik",
+  "{kind}, pulse width {short}/{long} µs": "{kind}, szerokość impulsu {short}/{long} µs",
+  "{kind}, gap length {short}/{long} µs": "{kind}, długość przerwy {short}/{long} µs",
+  "{kind}, NRZ, {short} µs per bit": "{kind}, NRZ, {short} µs na bit",
+  "{kind}, Manchester code, {short} µs": "{kind}, kod Manchester, {short} µs",
+  "{n} bit": { one: "{n} bit", few: "{n} bity", many: "{n} bitów", other: "{n} bitu" },
+  "different every time": "za każdym razem inny",
+  "{n} copy in a row": { one: "{n} kopia pod rząd", few: "{n} kopie pod rząd", many: "{n} kopii pod rząd", other: "{n} kopii pod rząd" },
+
   // rtl_433 readings
   "temperature {value} °C": "temperatura {value} °C",
   "temperature 2 {value} °C": "temperatura 2 {value} °C",

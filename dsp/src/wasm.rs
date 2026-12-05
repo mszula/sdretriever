@@ -740,6 +740,12 @@ pub fn synth_ism(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> V
     crate::ism::synth_station(fs, offset_hz, t0, seconds, seed as u64)
 }
 
+/// The demo's gate remote (fixed-code OOK, no rtl_433 decoder knows it), pressed every 9 s, as cs8.
+#[wasm_bindgen]
+pub fn synth_remote(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::ism::synth_remote(fs, offset_hz, t0, seconds, seed as u64)
+}
+
 
 /// RDS from the MPX a listener hands over, in its own worker: the last ~4 s are decoded on each call and merged
 /// into the station.

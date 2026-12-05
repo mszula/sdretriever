@@ -6,7 +6,7 @@ import { formatFreq } from "../bands.ts";
 import { categoryLabel } from "../ble.ts";
 import { classLabel, FAMILIES } from "../classes.ts";
 import { dectMaker } from "../dect.ts";
-import { ismFacts, ismIdentity } from "../ism.ts";
+import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { PageHead } from "./PageHead.tsx";
@@ -629,7 +629,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
               key: d.key,
               name: (
                 <>
-                  {d.model}
+                  {ismModel(d.message)}
                   {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
                 </>
               ),

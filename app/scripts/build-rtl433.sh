@@ -26,11 +26,12 @@ emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DENABLE_RTLSDR=OFF -DENABLE_SOAPYSD
   -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF >/dev/null
 emmake make -j8 rtl_433 2>&1 | grep -E "error|warning: unused" | head -20 || true
 
-# relink the program as an ES module that does not run main() by itself and keeps its file system
+# relink the program as an ES module that does not run main() by itself and keeps its file system; the pulse
+# analyser (-A) keeps large buffers on the stack and overflows emscripten's default 64 KB without a word
 emcc -O2 src/CMakeFiles/rtl_433.dir/rtl_433.c.o src/libr_433.a \
   -o "$out/rtl_433.mjs" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createRtl433 -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 \
-  -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=worker,node -sFORCE_FILESYSTEM=1 \
+  -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 -sENVIRONMENT=worker,node -sFORCE_FILESYSTEM=1 \
   -sEXPORTED_RUNTIME_METHODS=callMain,FS
 # types for the generated module
 cat > "$out/rtl_433.d.mts" <<'TS'
@@ -48,4 +49,5 @@ export interface Rtl433Options {
 }
 export default function createRtl433(options?: Rtl433Options): Promise<Rtl433Module>;
 TS
+echo "rtl_433 $TAG, stack 1M" > "$out/build.txt"
 echo "rtl_433 $TAG → $out"

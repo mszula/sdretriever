@@ -1,6 +1,7 @@
 // Runs the detector (Rust/WASM) for one radio. Separate from the radio worker so a slow analysis never
 // stalls USB reads.
 import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/eter_dsp.js";
+import { PULSES } from "../pulses.ts";
 import { decode433 } from "./rtl433.ts";
 import { scope } from "./scope.ts";
 import type { DetectedSignal, FromAnalysis, Identified, ToAnalysis } from "./protocol.ts";
@@ -103,12 +104,20 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
       const events = await decode433(ism_cu8(cs8, m.sampleRate, t.freqHz - m.centerHz), t.freqHz);
       if (!events.length) continue;
       r.ism = events;
-      const models = [...new Set(events.map((ev) => ev.model))];
+      const decoded = events.filter((ev) => ev.model !== PULSES);
+      const models = [...new Set(decoded.map((ev) => ev.model))];
+      // a code that repeats is a transmitter for sure, only not one rtl_433 can name
+      const pulses = events.filter((ev) => ev.model === PULSES);
       r.classification = {
         class: "ism_device",
         family: "data",
-        confidence: 0.99,
-        evidence: [...r.classification.evidence, { key: "rtl433", value: events.length, detail: models.join(", ") }],
+        confidence: decoded.length ? 0.99 : 0.7,
+        evidence: [
+          ...r.classification.evidence,
+          decoded.length
+            ? { key: "rtl433", value: decoded.length, detail: models.join(", ") }
+            : { key: "pulse_code", value: pulses.reduce((n, ev) => n + Number(ev.repeats), 0), detail: [...new Set(pulses.map((ev) => String(ev.modulation)))].join(", ") },
+        ],
       };
     }
     const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0 };

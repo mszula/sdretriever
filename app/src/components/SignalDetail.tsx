@@ -8,7 +8,8 @@ import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import type { AdsbReport, Aircraft, BleReport, GsmReport, VorReport, DabReport, Dvbt2Report, DectReport, IsmDevice, LteCarrier, RdsStation, TetraCell } from "../radio/protocol.ts";
 import { dectMaker } from "../dect.ts";
 import { country, serviceLabel } from "../tetra.ts";
-import { ismFacts, ismIdentity } from "../ism.ts";
+import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
+import { PULSES } from "../pulses.ts";
 import type { SeenNetwork, Sighting } from "../inventory.ts";
 import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
@@ -656,7 +657,9 @@ function IsmBlock({
               })} ${tr("Scan paused.")}`
             : tr("Tuning…")
           : devices.length
-            ? tr("Decoded by rtl_433.")
+            ? devices.every((d) => d.model === PULSES)
+              ? tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.")
+              : tr("Decoded by rtl_433.")
             : tr("Sensors transmit every minute or so, so only listening for a while will catch them.")}
       </div>
       {devices.length > 0 && (
@@ -664,10 +667,15 @@ function IsmBlock({
           {devices.map((d) => (
             <li key={d.key}>
               <div className="what">
-                {d.model}
+                {ismModel(d.message)}
                 {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
               </div>
               <div className="facts">{ismFacts(d.message).join("; ") || tr("no readings")}</div>
+              {d.model === PULSES && d.message.flex && (
+                <div className="flex" title={tr("A flex decoder for rtl_433 to start from")}>
+                  <code>rtl_433 -X '{String(d.message.flex)}'</code>
+                </div>
+              )}
               <div className="meta">{trn(d.count, "{n} message, last at {time}", "{n} messages, last at {time}", { time: clock(d.last) })}</div>
             </li>
           ))}

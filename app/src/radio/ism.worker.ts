@@ -29,7 +29,7 @@ function piece(c: NonNullable<typeof cfg>, data: Uint8Array, startS: number) {
     const fresh: (Rtl433Event & { at_s: number })[] = [];
     for (const ev of events) {
       const at = startS + eventSeconds(ev);
-      const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null });
+      const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });
       if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 1)) continue;
       recent.push({ key, at });
       fresh.push({ ...ev, at_s: at });

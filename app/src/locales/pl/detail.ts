@@ -115,6 +115,12 @@ export const detail: Dict = {
   "carrier only while talking ({pct}% of the time)": "nośna tylko przy mówieniu ({pct}% czasu)",
   "carrier always on": "nośna cały czas",
   "no speech in the capture": "bez mowy w nagraniu",
+  "pulse analysis, {n} packet": {
+    one: "analiza impulsów, {n} paczka",
+    few: "analiza impulsów, {n} paczki",
+    many: "analiza impulsów, {n} paczek",
+    other: "analiza impulsów, {n} paczki",
+  },
   "rtl_433, {n} message": {
     one: "rtl_433, {n} wiadomość",
     few: "rtl_433, {n} wiadomości",
@@ -385,6 +391,9 @@ export const detail: Dict = {
   "{n} message": { one: "{n} wiadomość", few: "{n} wiadomości", many: "{n} wiadomości", other: "{n} wiadomości" },
   "Scan paused.": "Skan wstrzymany.",
   "Decoded by rtl_433.": "Odczytane przez rtl_433.",
+  "No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.":
+    "Nie zna go żaden dekoder rtl_433. Analiza impulsów pokazuje, jak nadaje.",
+  "A flex decoder for rtl_433 to start from": "Dekoder flex dla rtl_433 na początek",
   "Sensors transmit every minute or so, so only listening for a while will catch them.":
     "Czujniki nadają raz na kilkadziesiąt sekund, więc złapie je dopiero nasłuch.",
   "no readings": "bez odczytów",

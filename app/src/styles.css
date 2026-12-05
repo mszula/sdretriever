@@ -1143,6 +1143,19 @@ select.btn {
   font-size: 13px;
 }
 
+/* the flex decoder rtl_433's analyser suggests for an unrecognised transmitter, ready to copy */
+.detail .devices .flex {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.detail .devices .flex code {
+  font: 11.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+  user-select: all;
+}
+
 .detail .adsb .listen {
   margin: 10px 0 0;
 }
