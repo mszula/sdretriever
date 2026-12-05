@@ -3,6 +3,7 @@
 // unknowns (where, and P0) are found by a grid search; the path loss exponent n is fixed at a suburban 3. Signal
 // strength is a poor ruler (antenna, walls, multipath: easily ±6 dB), so the answer comes with a radius, and when the
 // best fit runs off the searched area only the direction is given.
+import { num, tr } from "./i18n.ts";
 import type { Sighting } from "./inventory.ts";
 
 export type Located = {
@@ -170,17 +171,26 @@ export function spreadM(sightings: Sighting[]): number {
   return m;
 }
 
-/** "350 m", "1,2 km". */
+/** "350 m", "1.2 km". */
 export function formatDistance(m: number): string {
   if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
-  return `${(m / 1000).toFixed(m < 10_000 ? 1 : 0).replace(".", ",")} km`;
+  return `${num(m / 1000, m < 10_000 ? 1 : 0)} km`;
 }
 
-const DIRECTIONS = ["północ", "północny wschód", "wschód", "południowy wschód", "południe", "południowy zachód", "zachód", "północny zachód"];
+const DIRECTIONS = [
+  () => tr("north"),
+  () => tr("northeast"),
+  () => tr("east"),
+  () => tr("southeast"),
+  () => tr("south"),
+  () => tr("southwest"),
+  () => tr("west"),
+  () => tr("northwest"),
+];
 
-/** "północny wschód": the nearest of eight compass directions, in Polish (used after "na"). */
+/** "northeast": the nearest of eight compass directions, as a noun ("2 km northeast"; Polish puts it after "na"). */
 export function compass(deg: number): string {
-  return DIRECTIONS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+  return DIRECTIONS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]();
 }
 
 /** Distance and bearing from a to b, metres and degrees from north. */

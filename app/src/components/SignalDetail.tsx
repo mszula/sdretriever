@@ -15,10 +15,10 @@ import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { dabBlock, tvChannel, wifiChannel } from "../screens.ts";
 import { dabKind } from "../dab.ts";
 import { guessMode, modeInfo, settingsFor } from "../listen.ts";
-import { count } from "../words.ts";
+import { ago, clock, locale, num, tr, trn } from "../i18n.ts";
 import { toMorse } from "../morse.ts";
 import { arfcnHz, lteWidthMhz, operatorName } from "../plmn.ts";
-import { ago, kindText, shownFreq, type Entry } from "../signals.ts";
+import { kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
@@ -69,15 +69,15 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const named = !!(emitter?.label || emitter?.note);
 
   return (
-    <aside className="detail" aria-label="Sygnał">
+    <aside className="detail" aria-label={tr("Signal")}>
       <header className="detail-head">
         <div className="band">
           <span className="swatch" style={{ background: entry.color }} />
           {FAMILIES[entry.family].label}
         </div>
         <div className="big">{fmt(freq)}</div>
-        <p className="title">{emitter?.label || (identity ? classLabel(identity, rds) : "Jeszcze nie wiadomo")}</p>
-        <button className="detail-close" aria-label="Zamknij" title="Zamknij" onClick={onClose}>
+        <p className="title">{emitter?.label || (identity ? classLabel(identity, rds) : tr("Not identified yet"))}</p>
+        <button className="detail-close" aria-label={tr("Close")} title={tr("Close")} onClick={onClose}>
           <X size={18} aria-hidden="true" />
         </button>
       </header>
@@ -85,7 +85,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       <div className="detail-actions">
         {listeningHere ? (
           <button className="btn primary" onClick={() => void store.endListening()}>
-            <Square className="icon" size={15} aria-hidden="true" /> Przestań słuchać
+            <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop listening")}
           </button>
         ) : (
           canListen && (
@@ -94,26 +94,26 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
               title={modeInfo(listenMode).label}
               onClick={() => store.listen(freq, settingsFor(listenMode, snap.listening?.settings), emitter?.id)}
             >
-              <Headphones className="icon" size={16} aria-hidden="true" /> Słuchaj ({modeInfo(listenMode).short})
+              <Headphones className="icon" size={16} aria-hidden="true" /> {tr("Listen ({mode})", { mode: modeInfo(listenMode).short })}
             </button>
           )
         )}
         <button className="btn" onClick={() => onShow(entry)}>
-          <ZoomIn className="icon" size={16} aria-hidden="true" /> Pokaż na widmie
+          <ZoomIn className="icon" size={16} aria-hidden="true" /> {tr("Show on spectrum")}
         </button>
         {canRecognize && (
           <button className="btn" onClick={() => store.recognizeNow(s)}>
-            <ScanSearch className="icon" size={16} aria-hidden="true" /> {identity ? "Sprawdź jeszcze raz" : "Rozpoznaj teraz"}
+            <ScanSearch className="icon" size={16} aria-hidden="true" /> {identity ? tr("Check again") : tr("Identify now")}
           </button>
         )}
       </div>
       {listeningHere && (
-        <p className="note small detail-hint">{snap.listening!.live ? "Tryb i strojenie zmienisz w odbiorniku." : "Stroję…"}</p>
+        <p className="note small detail-hint">{snap.listening!.live ? tr("Change mode and tuning in the receiver.") : tr("Tuning…")}</p>
       )}
 
       {emitter?.id !== undefined && <Flags emitterId={emitter.id} starred={!!emitter.starred} watched={!!emitter.watched} hidden={!!emitter.hidden} />}
 
-      {entry.spur && <p className="warn">Pewnie zakłócenie z zegara HackRF, nie nadajnik.</p>}
+      {entry.spur && <p className="warn">{tr("Probably HackRF clock interference, not a transmitter.")}</p>}
 
       {rds && <RdsBlock rds={rds} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
@@ -142,54 +142,57 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity ? (
         <section className="why">
           <h4>
-            Po czym poznany <span className="conf">({confidenceLabel(identity.confidence)})</span>
+            {tr("How it was identified")} <span className="conf">({confidenceLabel(identity.confidence)})</span>
           </h4>
           <ul>
             {evidence.map((t) => (
               <li key={t}>{t}</li>
             ))}
           </ul>
-          <p className="note small">Sprawdzony {ago(identity.at)}.</p>
+          <p className="note small">{tr("Checked {ago}.", { ago: ago(identity.at) })}</p>
         </section>
       ) : (
-        !snap.recognition.enabled && <p className="note">Rozpoznawanie jest wyłączone w Ustawieniach.</p>
+        !snap.recognition.enabled && <p className="note">{tr("Recognition is turned off in Settings.")}</p>
       )}
 
       <dl>
         {identity?.freqHz !== undefined && (
           <>
-            <dt>Częstotliwość</dt>
-            <dd title={`zmierzona ${formatFreq(identity.freqHz, 4)}`}>
+            <dt>{tr("Frequency")}</dt>
+            <dd title={tr("measured {freq}", { freq: formatFreq(identity.freqHz, 4) })}>
               {identity.class === "wifi" && identity.channelHz !== undefined
-                ? `kanał ${wifiChannel(identity.channelHz)}, ${formatFreq(identity.channelHz, 3)}`
+                ? tr("channel {ch}, {freq}", { ch: wifiChannel(identity.channelHz) ?? "?", freq: formatFreq(identity.channelHz, 3) })
                 : identity.channelHz !== undefined
-                  ? `${formatFreq(identity.channelHz, 3)}, odchyłka ${((identity.freqHz - identity.channelHz) / 1e3).toFixed(1).replace(".", ",")} kHz`
+                  ? tr("{freq}, offset {offset} kHz", {
+                      freq: formatFreq(identity.channelHz, 3),
+                      offset: num((identity.freqHz - identity.channelHz) / 1e3, 1),
+                    })
                   : formatFreq(identity.freqHz, 4)}
             </dd>
           </>
         )}
-        <dt>Szerokość</dt>
-        <dd title={`${formatFreq(s.freq_lo)} do ${formatFreq(s.freq_hi)}`}>{formatWidth(s.freq_hi - s.freq_lo)}</dd>
-        <dt>Siła</dt>
-        <dd title={`średnio +${s.mean_db.toFixed(1)} dB`}>+{s.peak_db.toFixed(0)} dB nad tłem</dd>
-        <dt>Nadaje</dt>
+        <dt>{tr("Width")}</dt>
+        <dd title={tr("{from} to {to}", { from: formatFreq(s.freq_lo), to: formatFreq(s.freq_hi) })}>{formatWidth(s.freq_hi - s.freq_lo)}</dd>
+        <dt>{tr("Strength")}</dt>
+        <dd title={tr("average +{db} dB", { db: num(s.mean_db, 1) })}>{tr("+{db} dB above the noise floor", { db: num(s.peak_db) })}</dd>
+        <dt>{tr("Transmits")}</dt>
         <dd>{kindText(s)}</dd>
         {entry.hint && (
           <>
-            <dt>Plan pasm</dt>
-            <dd title="Plan pasm to tylko podpowiedź, rozpoznanie opiera się na samym sygnale">{entry.hint.label}</dd>
+            <dt>{tr("Band plan")}</dt>
+            <dd title={tr("The band plan is only a hint. Identification relies on the signal itself.")}>{entry.hint.label}</dd>
           </>
         )}
-        <dt>Radio</dt>
+        <dt>{tr("Radio")}</dt>
         <dd>{entry.radio === "hackrf" ? hackrf.name : snap.radios.rtlsdr.name}</dd>
         {emitter && (
           <>
-            <dt>Pierwszy raz</dt>
-            <dd>{new Date(emitter.firstSeen).toLocaleString("pl", { dateStyle: "medium", timeStyle: "short" })}</dd>
-            <dt>Ostatnio</dt>
+            <dt>{tr("First seen")}</dt>
+            <dd>{new Date(emitter.firstSeen).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" })}</dd>
+            <dt>{tr("Last seen")}</dt>
             <dd>{ago(emitter.lastSeen)}</dd>
-            <dt>Miejsca</dt>
-            <dd>{emitter.places.length ? count(emitter.places.length, "miejsce", "miejsca", "miejsc") : "brak, włącz lokalizację"}</dd>
+            <dt>{tr("Places")}</dt>
+            <dd>{emitter.places.length ? trn(emitter.places.length, "{n} place", "{n} places") : tr("none, turn on location")}</dd>
           </>
         )}
       </dl>
@@ -198,14 +201,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
 
       {entry.radio === "hackrf" && hackrf.status !== "absent" && (
         <details className="detail-more">
-          <summary>Nagraj IQ</summary>
+          <summary>{tr("Record IQ")}</summary>
           <RecordBlock entry={entry} />
         </details>
       )}
 
       {emitter && (
         <details className="detail-more" key={emitter.id} open={named}>
-          <summary>Nazwa i notatka</summary>
+          <summary>{tr("Name and note")}</summary>
           <NameForm key={emitter.id} emitterId={emitter.id!} />
         </details>
       )}
@@ -214,16 +217,21 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
 }
 
 function RdsBlock({ rds }: { rds: RdsStation }) {
-  const pty = ptyName(rds.pty, false);
+  // programme type 0 is "none": not worth showing
+  const pty = rds.pty ? ptyName(rds.pty, false) : null;
   return (
     <div className="rds">
       <div className="ps">{rds.ps.trim() || "…"}</div>
       {rds.rt && <div className="rt">{rds.rt}</div>}
       <div className="meta">
-        PI {rds.pi.toString(16).toUpperCase().padStart(4, "0")}
-        {pty && pty !== "brak" && `, ${pty}`}
-        {rds.tp && ", komunikaty drogowe"}
-        {rds.af_mhz.length > 0 && `, też na ${rds.af_mhz.map((f) => f.toFixed(1).replace(".", ",")).join(" / ")} MHz`}
+        {[
+          `PI ${rds.pi.toString(16).toUpperCase().padStart(4, "0")}`,
+          pty,
+          rds.tp && tr("traffic announcements"),
+          rds.af_mhz.length > 0 && tr("also on {freqs} MHz", { freqs: rds.af_mhz.map((f) => num(f, 1)).join(" / ") }),
+        ]
+          .filter(Boolean)
+          .join(", ")}
       </div>
     </div>
   );
@@ -233,56 +241,70 @@ function LteBlock({ lte }: { lte: LteCarrier }) {
   const cell = lte.cell ?? null;
   const mib = cell?.mib ?? null;
   const sib = cell?.sib1 ?? null;
-  const mhz = (lte.freq_hz / 1e6).toFixed(1).replace(".", ",");
+  const mhz = num(lte.freq_hz / 1e6, 1);
+  const width = mib ? lteWidthMhz(mib.n_rb) : 0;
   return (
     <div className="rds">
       <div className="ps">
         {sib?.plmns.length ? `${sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ")}, LTE ${mhz} MHz` : `LTE ${mhz} MHz`}
       </div>
       <div className="rt">
-        {lte.band ? `pasmo ${lte.band}` : "pasmo spoza tabeli"}
-        {lte.earfcn !== null && `, EARFCN ${lte.earfcn}`}
-        {mib && `, ${String(lteWidthMhz(mib.n_rb)).replace(".", ",")} MHz, ${count(mib.ports, "antena", "anteny", "anten")}`}
+        {[
+          lte.band ? tr("band {band}", { band: lte.band }) : tr("unlisted band"),
+          lte.earfcn !== null && `EARFCN ${lte.earfcn}`,
+          mib && `${num(width, Number.isInteger(width) ? 0 : 1)} MHz`,
+          mib && trn(mib.ports, "{n} antenna", "{n} antennas"),
+        ]
+          .filter(Boolean)
+          .join(", ")}
       </div>
       {sib && (
         <div className="rt">
-          TAC {sib.tac}, eNodeB {sib.enb_id}, komórka {sib.local_cell}, PCI {cell!.pci}
-          {sib.barred && ", zablokowana"}
+          {tr("TAC {tac}, eNodeB {enb}, cell {cell}, PCI {pci}", { tac: sib.tac, enb: sib.enb_id, cell: sib.local_cell, pci: cell!.pci })}
+          {sib.barred && `, ${tr("barred")}`}
         </div>
       )}
       <div className="meta">
         {sib
           ? [
               `ECI ${sib.cell_id}`,
-              sib.q_rx_lev_min_dbm !== null && `próg ${sib.q_rx_lev_min_dbm} dBm`,
-              sib.p_max_dbm !== null && `telefon do ${sib.p_max_dbm} dBm`,
+              sib.q_rx_lev_min_dbm !== null && tr("threshold {dbm} dBm", { dbm: sib.q_rx_lev_min_dbm }),
+              sib.p_max_dbm !== null && tr("phone up to {dbm} dBm", { dbm: sib.p_max_dbm }),
               sib.sibs.length > 0 && `SIB ${sib.sibs.join(", ")}`,
             ]
               .filter(Boolean)
               .join(", ")
           : mib
-            ? `Operatora jeszcze nie ma, czekam na SIB1. MIB w ${cell!.mib_ok} z ${cell!.frames} ramek.`
-            : "Operator i numer komórki przyjdą z SIB1."}
+            ? tr("No operator yet, waiting for SIB1. MIB in {ok} of {frames} frames.", { ok: cell!.mib_ok, frames: cell!.frames })
+            : tr("Operator and cell ID will come with SIB1.")}
       </div>
       {(lte.cells.length > 1 || (!sib && lte.cells.length > 0)) && (
-        <div className="facts">PCI {lte.cells.map((c) => `${c.pci} (+${c.above_db.toFixed(0)} dB)`).join(", ")}</div>
+        <div className="facts">PCI {lte.cells.map((c) => `${c.pci} (+${num(c.above_db)} dB)`).join(", ")}</div>
       )}
     </div>
   );
 }
 
 function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
-  const time = new Date(ble.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const time = clock(ble.at);
+  const packets = trn(ble.packets, "{n} packet", "{n} packets");
+  const from = trn(ble.devices.length, "from {n} address", "from {n} addresses");
   return (
     <div className="rds ble">
       <div className="ps">
-        Bluetooth LE{ble.channels.length ? `, kanał ${ble.channels.join(", ")}` : ""}
+        {ble.channels.length ? tr("Bluetooth LE, channel {ch}", { ch: ble.channels.join(", ") }) : "Bluetooth LE"}
       </div>
       <div className="meta">
-        {count(ble.packets, "pakiet", "pakiety", "pakietów")} od {count(ble.devices.length, "adresu", "adresów", "adresów")}
-        {ble.radios < ble.devices.length && `, ok. ${count(ble.radios, "nadajnik", "nadajniki", "nadajników")}`}, o {time}.
+        {ble.radios < ble.devices.length
+          ? tr("{packets} {from}, {radios}, at {time}.", {
+              packets,
+              from,
+              radios: trn(ble.radios, "about {n} transmitter", "about {n} transmitters"),
+              time,
+            })
+          : tr("{packets} {from}, at {time}.", { packets, from, time })}
       </div>
-      <p className="note small">Telefony co kilkanaście minut zmieniają adres, więc jeden może tu być kilka razy.</p>
+      <p className="note small">{tr("Phones change their address every 10–20 minutes, so one phone may appear here several times.")}</p>
       <ul className="devices">
         {ble.devices.map((d) => {
           const facts = bleFacts(d);
@@ -290,8 +312,7 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
             <li key={d.address}>
               <div className="what">{categoryLabel(d.category)}</div>
               <div className="meta">
-                {d.address}, {addressKind(d.address_kind)}, {count(d.packets, "pakiet", "pakiety", "pakietów")},{" "}
-                {d.level_db.toFixed(0)} dBFS
+                {d.address}, {addressKind(d.address_kind)}, {trn(d.packets, "{n} packet", "{n} packets")}, {num(d.level_db)} dBFS
               </div>
               {facts.length > 0 && <div className="facts">{facts.join("; ")}</div>}
             </li>
@@ -307,16 +328,16 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
   const quality = t2.p1.length ? t2.p1.reduce((s, p) => s + p.quality, 0) / t2.p1.length : 0;
   return (
     <div className="rds dvbt2">
-      <div className="ps">DVB-T2{ch ? `, kanał ${ch}` : ""}</div>
+      <div className="ps">{ch ? tr("DVB-T2, channel {ch}", { ch }) : "DVB-T2"}</div>
       <div className="meta">
-        {count(t2.p1.length, "symbol P1", "symbole P1", "symboli P1")}, zgodność {Math.round(quality * 100)}%.
+        {trn(t2.p1.length, "{n} P1 symbol, {pct}% match.", "{n} P1 symbols, {pct}% match.", { pct: Math.round(quality * 100) })}
       </div>
       <ul className="devices">
         {t2.preamble && (
           <li>
             <div className="what">{t2.preamble}</div>
             <div className="meta">
-              {t2.preamble.includes("MISO") ? "dwa nadajniki (MISO)" : "jeden nadajnik (SISO)"}
+              {t2.preamble.includes("MISO") ? tr("two transmitters (MISO)") : tr("one transmitter (SISO)")}
               {t2.preamble.includes("Lite") ? ", T2-Lite" : ""}
             </div>
           </li>
@@ -324,35 +345,41 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
         {t2.fft && (
           <li>
             <div className="what">FFT {t2.fft}</div>
-            <div className="meta">odstęp ochronny {t2.guards}</div>
+            <div className="meta">{tr("guard interval {guards}", { guards: t2.guards ?? "" })}</div>
           </li>
         )}
         <li>
-          <div className="what">Kanał {t2.bandwidth_mhz} MHz</div>
+          <div className="what">{tr("{bw} MHz channel", { bw: t2.bandwidth_mhz })}</div>
           <div className="meta">
-            {t2.frame_ms ? `ramka T2 co ${t2.frame_ms.toFixed(1).replace(".", ",")} ms` : "jedna ramka w nagraniu"}
-            {t2.mixed ? ", różne preambuły" : ""}
+            {t2.frame_ms ? tr("T2 frame every {ms} ms", { ms: num(t2.frame_ms, 1) }) : tr("one frame in the capture")}
+            {t2.mixed ? `, ${tr("mixed preambles")}` : ""}
           </div>
         </li>
       </ul>
-      <p className="note small">Nazw programów jeszcze nie odczytuję.</p>
+      <p className="note small">{tr("Programme names aren't decoded yet.")}</p>
     </div>
   );
 }
 
 function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number }) {
-  const time = new Date(dab.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
-  const block = dabBlock(freq);
+  const time = clock(dab.at);
+  const block = dabBlock(freq) ?? "?";
   const named = dab.services.filter((s) => s.label);
   return (
     <div className="rds dab">
-      <div className="ps">{dab.ensemble ?? "Multipleks DAB"}</div>
+      <div className="ps">{dab.ensemble ?? tr("DAB multiplex")}</div>
       <div className="meta">
-        Blok {block ?? "?"}
-        {dab.ensemble_id && `, EId ${dab.ensemble_id}`}, o {time}.{named.length === 0 && " Nazw stacji jeszcze nie ma."}
+        {dab.ensemble_id
+          ? tr("Block {block}, EId {eid}, at {time}.", { block, eid: dab.ensemble_id, time })
+          : tr("Block {block}, at {time}.", { block, time })}
+        {named.length === 0 && ` ${tr("No station names yet.")}`}
       </div>
       <div className="facts">
-        {count(dab.frames, "ramka", "ramki", "ramek")}, FIC {dab.fibs_ok}/{dab.fibs}, odchyłka {(dab.freq_offset_hz / 1e3).toFixed(1).replace(".", ",")} kHz
+        {trn(dab.frames, "{n} frame, FIC {ok}/{total}, offset {offset} kHz", "{n} frames, FIC {ok}/{total}, offset {offset} kHz", {
+          ok: dab.fibs_ok,
+          total: dab.fibs,
+          offset: num(dab.freq_offset_hz / 1e3, 1),
+        })}
       </div>
       {named.length > 0 && (
         <ul className="devices">
@@ -366,21 +393,21 @@ function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number
           ))}
         </ul>
       )}
-      <p className="note small">Dźwięku DAB+ jeszcze nie odtworzysz.</p>
+      <p className="note small">{tr("DAB+ audio can't be played yet.")}</p>
     </div>
   );
 }
 
 function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) {
-  const time = new Date(wifi.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+  const time = clock(wifi.at);
   const channels = [...new Set(wifi.networks.map((n) => n.channel).filter((c): c is number => c !== null))].sort((a, b) => a - b);
   return (
     <div className="rds wifi">
       <div className="ps">
-        Wi-Fi{channels.length ? `, ${channels.length > 1 ? "kanały" : "kanał"} ${channels.join(", ")}` : ""}
+        {channels.length ? trn(channels.length, "Wi-Fi, channel {ch}", "Wi-Fi, channels {ch}", { ch: channels.join(", ") }) : "Wi-Fi"}
       </div>
       <div className="meta">
-        {count(wifi.networks.length, "sieć", "sieci", "sieci")}, o {time}.
+        {trn(wifi.networks.length, "{n} network, at {time}.", "{n} networks, at {time}.", { time })}
       </div>
       <ul className="devices">
         {wifi.networks.map((n) => (
@@ -388,15 +415,13 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
             <div className={`what${n.ssid === null ? " hidden-ssid" : ""}`}>{ssidLabel(n)}</div>
             <div className="meta">
               {securityLabel(n.security)}, {standardsLabel(n.standards)}
-              {n.channel !== null && `, kanał ${n.channel}`}
+              {n.channel !== null && `, ${tr("channel {ch}", { ch: n.channel })}`}
               {n.width_mhz > 20 && `, ${n.width_mhz} MHz`}
             </div>
             <div className="facts">
               {n.bssid}
-              {n.local && (
-                <span title="Sieć gościnna, mesh albo hotspot telefonu"> (adres wirtualny)</span>
-              )}
-              , {count(n.beacons, "beacon", "beacony", "beaconów")}, {n.level_db.toFixed(0)} dBFS
+              {n.local && <span title={tr("Guest network, mesh or phone hotspot")}> {tr("(virtual address)")}</span>}
+              , {trn(n.beacons, "{n} beacon", "{n} beacons")}, {num(n.level_db)} dBFS
               {n.country && `, ${n.country}`}
             </div>
           </li>
@@ -419,41 +444,49 @@ function PlacesBlock({ places, home }: { places: Sighting[]; home: { lat: number
   const dbs = list.map((p) => p.peakDb);
   return (
     <section className="places">
-      <h4>Gdzie go słychać</h4>
+      <h4>{tr("Where it can be heard")}</h4>
       <PlacesMap places={list} estimate={estimate.ok ? estimate.at : null} home={home} spread={spread} />
       <div className="places-legend">
-        <span>siła odbioru {signedDb(Math.min(...dbs))}</span>
+        <span>{tr("signal strength {db}", { db: signedDb(Math.min(...dbs)) })}</span>
         <span className="ramp" style={{ background: `linear-gradient(to right, ${STRENGTH.join(", ")})` }} aria-hidden="true" />
         <span>{signedDb(Math.max(...dbs))}</span>
         {estimate.ok && !estimate.at.outside && (
           <span className="tx-key">
-            <span dangerouslySetInnerHTML={{ __html: TX_MARK }} /> nadajnik (szacunek)
+            <span dangerouslySetInnerHTML={{ __html: TX_MARK }} /> {tr("transmitter (estimate)")}
           </span>
         )}
       </div>
       <p className="note">{estimateText(estimate, home ?? last, home !== null)}</p>
       <p className="note small">
-        {count(list.length, "pomiar", "pomiary", "pomiarów")} na odcinku {formatDistance(spread)}. Ściany i odbicia zmieniają siłę o kilka dB,
-        więc to tylko szacunek.
+        {trn(list.length, "{n} reading over {dist}.", "{n} readings over {dist}.", { dist: formatDistance(spread) })}{" "}
+        {tr("Walls and reflections shift the strength by a few dB, so this is only an estimate.")}
       </p>
     </section>
   );
 }
 
-const signedDb = (db: number) => `${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(0)} dB`;
+const signedDb = (db: number) => `${db >= 0 ? "+" : "−"}${num(Math.abs(db))} dB`;
 
 function estimateText(e: Estimate, from: { lat: number; lon: number }, fromYou: boolean): string {
   if (!e.ok) {
-    if (e.reason === "few" || e.reason === "close") return "Zmierz z 3 miejsc oddalonych o ponad 150 m, żeby zobaczyć, skąd nadaje.";
-    if (e.reason === "flat") return "Siła prawie się nie zmienia, więc nadajnik jest pewnie daleko.";
-    return "Z tych pomiarów nie widać, skąd nadaje.";
+    if (e.reason === "few" || e.reason === "close") return tr("Measure from 3 spots more than 150 m apart to see where it transmits from.");
+    if (e.reason === "flat") return tr("The strength barely changes, so the transmitter is probably far away.");
+    return tr("These readings don't show where it transmits from.");
   }
   const at = e.at;
-  if (at.outside) return `Nadajnik jest raczej na ${compass(at.bearingDeg)}, dalej niż te miejsca.`;
+  if (at.outside) return tr("The transmitter is probably to the {dir}, beyond these spots.", { dir: compass(at.bearingDeg) });
   const o = offset(from, at);
-  const who = fromYou ? "Ciebie" : "ostatniego miejsca";
-  if (o.m < at.radiusM) return `Nadajnik jest blisko ${who}, w promieniu ok. ${formatDistance(at.radiusM)}.`;
-  return `Nadajnik jest ok. ${formatDistance(o.m)} na ${compass(o.deg)} od ${who}, ±${formatDistance(at.radiusM)}.`;
+  const r = formatDistance(at.radiusM);
+  if (o.m < at.radiusM) {
+    return fromYou
+      ? tr("The transmitter is near you, within about {r}.", { r })
+      : tr("The transmitter is near the last spot, within about {r}.", { r });
+  }
+  const d = formatDistance(o.m);
+  const dir = compass(o.deg);
+  return fromYou
+    ? tr("The transmitter is about {d} {dir} of you, ±{r}.", { d, dir, r })
+    : tr("The transmitter is about {d} {dir} of the last spot, ±{r}.", { d, dir, r });
 }
 
 function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number }) {
@@ -462,17 +495,19 @@ function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number
   return (
     <div className="rds gsm">
       <div className="ps">{gsm.mcc && gsm.mnc ? operatorName(gsm.mcc, gsm.mnc) : "GSM"}</div>
-      <div className="rt" title="LAC to obszar, w którym sieć szuka telefonu. Numer komórki wskazuje antenę na maszcie.">
+      <div className="rt" title={tr("LAC is the area where the network looks for a phone. The cell ID points to an antenna on the mast.")}>
         {[
           gsm.lac !== null && `LAC ${gsm.lac}`,
-          gsm.cell_id !== null && `komórka ${gsm.cell_id}`,
-          ch !== null && `kanał ${ch}`,
+          gsm.cell_id !== null && tr("cell {id}", { id: gsm.cell_id }),
+          ch !== null && tr("channel {ch}", { ch }),
           gsm.ncc !== null && gsm.bcc !== null && `BSIC ${gsm.ncc}${gsm.bcc}`,
         ]
           .filter(Boolean)
           .join(", ")}
       </div>
-      <div className="meta">{neighbours.length ? `Sąsiednie komórki na kanałach ${neighbours.join(", ")}.` : "Bez listy sąsiadów."}</div>
+      <div className="meta">
+        {neighbours.length ? tr("Neighbour cells on channels {list}.", { list: neighbours.join(", ") }) : tr("No neighbour list.")}
+      </div>
       <div className="facts">
         SCH {gsm.sch_ok}, BCCH {gsm.bcch_ok}/{gsm.bcch_tried}, SI {gsm.system_info.join(", ")}, {Math.round(gsm.snr_db)} dB, {ago(gsm.at)}
       </div>
@@ -497,28 +532,35 @@ function VorBlock({ vor }: { vor: VorReport & { at: number } }) {
         {vor.kind === "ils" ? "ILS" : "VOR"} {vor.ident ?? ""}
       </div>
       {vor.ident && (
-        <div className="meta morse" aria-label={`znak ${vor.ident} w alfabecie Morse'a`}>
+        <div className="meta morse" aria-label={tr("ident {ident} in Morse code", { ident: vor.ident })}>
           {toMorse(vor.ident)}
         </div>
       )}
       <div className="meta">
         {vor.kind === "vor" && vor.radial_deg !== null && (
-          <span title="Kierunek magnetyczny od radiolatarni do Ciebie">
-            Jesteś na radialu <strong>{Math.round(vor.radial_deg)}°</strong>
-            {vor.radial_spread_deg !== null && vor.radial_spread_deg >= 1 && ` (±${Math.round(vor.radial_spread_deg)}°)`}.
+          <span title={tr("Magnetic bearing from the beacon to you")}>
+            <Radial deg={vor.radial_deg} spread={vor.radial_spread_deg} />
           </span>
         )}
         {vor.kind === "ils" && vor.ddm !== null && (
-          <span title="Patrząc od podchodzącego samolotu">
-            {Math.abs(vor.ddm) < 0.005 ? "Jesteś na osi pasa." : vor.ddm > 0 ? "Jesteś na lewo od osi pasa." : "Jesteś na prawo od osi pasa."}
+          <span title={tr("As seen from an approaching aircraft")}>
+            {Math.abs(vor.ddm) < 0.005
+              ? tr("You're on the runway centreline.")
+              : vor.ddm > 0
+                ? tr("You're left of the runway centreline.")
+                : tr("You're right of the runway centreline.")}
           </span>
         )}
-        {!vor.ident && " Znaku w Morse'ie jeszcze nie ma."}
+        {!vor.ident && ` ${tr("No Morse ident yet.")}`}
       </div>
       <div className="facts">
-        nośna {Math.round(vor.cnr_db)} dB,{" "}
+        {tr("carrier {db} dB", { db: Math.round(vor.cnr_db) })},{" "}
         {vor.kind === "vor"
-          ? `30 Hz ${pct(vor.var_depth)}, 9960 Hz ${pct(vor.sub_depth)} (dewiacja ${Math.round(vor.ref_deviation_hz)} Hz)`
+          ? tr("30 Hz {var}, 9960 Hz {sub} ({dev} Hz deviation)", {
+              var: pct(vor.var_depth),
+              sub: pct(vor.sub_depth),
+              dev: Math.round(vor.ref_deviation_hz),
+            })
           : `90 Hz ${pct(vor.loc90)}, 150 Hz ${pct(vor.loc150)}`}
         , {ago(vor.at)}
       </div>
@@ -526,26 +568,40 @@ function VorBlock({ vor }: { vor: VorReport & { at: number } }) {
   );
 }
 
+/** "You're on radial 123° (±4°)." with the radial in bold, wherever the language puts it. */
+function Radial({ deg, spread }: { deg: number; spread: number | null }) {
+  // {deg} stays unfilled to mark where the bold number goes
+  const text = tr("You're on radial {deg}{spread}.", { spread: spread !== null && spread >= 1 ? ` (±${Math.round(spread)}°)` : "" });
+  const [before, after] = text.split("{deg}");
+  return (
+    <>
+      {before}
+      <strong>{Math.round(deg)}°</strong>
+      {after}
+    </>
+  );
+}
+
 function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; starred: boolean; watched: boolean; hidden: boolean }) {
   const denied = watched && typeof Notification !== "undefined" && Notification.permission === "denied";
   return (
-    <div className="flags" role="group" aria-label="Oznaczenia">
+    <div className="flags" role="group" aria-label={tr("Flags")}>
       <button className="flag" aria-pressed={starred} onClick={() => void store.setFlag(emitterId, "star", !starred)}>
-        <Star className="icon" size={14} fill={starred ? "currentColor" : "none"} aria-hidden="true" /> Ciekawy
+        <Star className="icon" size={14} fill={starred ? "currentColor" : "none"} aria-hidden="true" /> {tr("Interesting")}
       </button>
       <button
         className="flag"
         aria-pressed={watched}
-        title="Powiadomię Cię, gdy ucichnie albo wróci"
+        title={tr("Notifies you when it goes quiet or comes back")}
         onClick={() => void store.setFlag(emitterId, "watch", !watched)}
       >
         {watched ? <BellRing className="icon" size={14} aria-hidden="true" /> : <Bell className="icon" size={14} aria-hidden="true" />}{" "}
-        {watched ? "Obserwujesz" : "Obserwuj"}
+        {watched ? tr("Watching") : tr("Watch")}
       </button>
       <button className="flag" aria-pressed={hidden} onClick={() => void store.setFlag(emitterId, "hide", !hidden)}>
-        <EyeOff className="icon" size={14} aria-hidden="true" /> {hidden ? "Ukryty" : "Ukryj z listy"}
+        <EyeOff className="icon" size={14} aria-hidden="true" /> {hidden ? tr("Hidden") : tr("Hide from list")}
       </button>
-      {denied && <span className="note small">Powiadomienia zablokowane, zostaje dziennik.</span>}
+      {denied && <span className="note small">{tr("Notifications are blocked. The journal still logs it.")}</span>}
     </div>
   );
 }
@@ -564,18 +620,21 @@ function IsmBlock({
   freq: number;
 }) {
   const devices = sensing ? sensing.devices : (saved?.devices ?? []);
-  const clock = (t: number) => new Date(t).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
   return (
     <div className="rds ism" aria-live="off">
-      <div className="ps">{sensing ? "Nasłuch urządzeń" : "Urządzenia"}</div>
+      <div className="ps">{sensing ? tr("Listening for devices") : tr("Devices")}</div>
       <div className="meta">
         {sensing
           ? sensing.live
-            ? `${count(devices.length, "urządzenie", "urządzenia", "urządzeń")}, ${count(sensing.messages, "wiadomość", "wiadomości", "wiadomości")} w ${Math.round(sensing.seconds)} s. Skan wstrzymany.`
-            : "Stroję…"
+            ? `${tr("{devices}, {messages} in {s} s.", {
+                devices: trn(devices.length, "{n} device", "{n} devices"),
+                messages: trn(sensing.messages, "{n} message", "{n} messages"),
+                s: Math.round(sensing.seconds),
+              })} ${tr("Scan paused.")}`
+            : tr("Tuning…")
           : devices.length
-            ? "Odczytane przez rtl_433."
-            : "Czujniki nadają raz na kilkadziesiąt sekund, więc złapie je dopiero nasłuch."}
+            ? tr("Decoded by rtl_433.")
+            : tr("Sensors transmit every minute or so, so only listening for a while will catch them.")}
       </div>
       {devices.length > 0 && (
         <ul className="devices">
@@ -585,10 +644,8 @@ function IsmBlock({
                 {d.model}
                 {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
               </div>
-              <div className="facts">{ismFacts(d.message).join("; ") || "bez odczytów"}</div>
-              <div className="meta">
-                {count(d.count, "wiadomość", "wiadomości", "wiadomości")}, ostatnia o {clock(d.last)}
-              </div>
+              <div className="facts">{ismFacts(d.message).join("; ") || tr("no readings")}</div>
+              <div className="meta">{trn(d.count, "{n} message, last at {time}", "{n} messages, last at {time}", { time: clock(d.last) })}</div>
             </li>
           ))}
         </ul>
@@ -597,11 +654,11 @@ function IsmBlock({
         <div className="listen">
           {sensing ? (
             <button className="btn primary" onClick={() => store.endSensing()}>
-              <Square className="icon" size={15} aria-hidden="true" /> Przestań nasłuchiwać
+              <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop listening for devices")}
             </button>
           ) : (
             <button className="btn primary" onClick={() => store.sense(freq, emitterId)}>
-              <Radar className="icon" size={16} aria-hidden="true" /> Nasłuchuj urządzeń
+              <Radar className="icon" size={16} aria-hidden="true" /> {tr("Listen for devices")}
             </button>
           )}
         </div>
@@ -613,22 +670,20 @@ function IsmBlock({
 function DectBlock({ report }: { report: DectReport }) {
   return (
     <div className="rds">
-      <div className="ps">Baza DECT</div>
+      <div className="ps">{tr("DECT base")}</div>
       {report.bases.map((b) => (
         <div className="rt" key={b.rfpi}>
           {dectMaker(b.ari_class, b.emc)}, RFPI {b.rfpi}
         </div>
       ))}
-      <div className="meta">
-        Tylko identyfikator bazy, bez rozmów.
-      </div>
+      <div className="meta">{tr("Base ID only, no calls.")}</div>
     </div>
   );
 }
 
 function TetraBlock({ cell }: { cell: TetraCell }) {
   const si = cell.sysinfo;
-  const mhz = (v: number) => v.toFixed(4).replace(".", ",");
+  const mhz = (v: number) => num(v, 4);
   const encrypted = si?.services.includes("air_encryption");
   return (
     <div className="rds">
@@ -636,17 +691,20 @@ function TetraBlock({ cell }: { cell: TetraCell }) {
         TETRA {cell.mcc}/{cell.mnc}
       </div>
       <div className="rt">
-        {country(cell.mcc)}, kod koloru {cell.colour}
-        {si && `, obszar ${si.location_area}`}
+        {[country(cell.mcc), tr("colour code {cc}", { cc: cell.colour }), si && tr("area {area}", { area: si.location_area })]
+          .filter(Boolean)
+          .join(", ")}
       </div>
       <div className="meta">
         {si ? (
           <>
-            Nośna {mhz(si.downlink_mhz)} MHz
-            {si.uplink_mhz !== null && `, radiotelefony na ${mhz(si.uplink_mhz)} MHz`}.{encrypted ? " Rozmowy mogą być szyfrowane." : ""}
+            {si.uplink_mhz !== null
+              ? tr("Carrier {down} MHz, handhelds on {up} MHz.", { down: mhz(si.downlink_mhz), up: mhz(si.uplink_mhz) })
+              : tr("Carrier {down} MHz.", { down: mhz(si.downlink_mhz) })}
+            {encrypted ? ` ${tr("Calls may be encrypted.")}` : ""}
           </>
         ) : (
-          "Bez SYSINFO w tym nagraniu."
+          tr("No SYSINFO in this capture.")
         )}
       </div>
       {si && si.services.length > 0 && <div className="facts">{si.services.map(serviceLabel).join(", ")}</div>}
@@ -654,7 +712,7 @@ function TetraBlock({ cell }: { cell: TetraCell }) {
   );
 }
 
-const nf = (v: number) => Math.round(v).toLocaleString("pl-PL");
+const nf = (v: number) => num(v, 0, true);
 
 function distanceKm(a: { lat: number; lon: number }, lat: number, lon: number): number {
   const r = Math.PI / 180;
@@ -667,12 +725,12 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; h
     <table className="aircraft">
       <thead>
         <tr>
-          <th scope="col">Lot</th>
-          <th scope="col">Wysokość</th>
-          <th scope="col">Prędkość</th>
-          <th scope="col">Kurs</th>
-          {home && <th scope="col">Od Ciebie</th>}
-          {now !== undefined && <th scope="col">Ostatnio</th>}
+          <th scope="col">{tr("Flight")}</th>
+          <th scope="col">{tr("Altitude")}</th>
+          <th scope="col">{tr("Speed")}</th>
+          <th scope="col">{tr("Track")}</th>
+          {home && <th scope="col">{tr("Distance")}</th>}
+          {now !== undefined && <th scope="col">{tr("Last seen")}</th>}
         </tr>
       </thead>
       <tbody>
@@ -680,7 +738,7 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; h
           const alt = a.altitude_ft ?? a.gnss_altitude_ft;
           return (
             <tr key={a.icao}>
-              <th scope="row" title={`adres ICAO ${a.icao}`}>
+              <th scope="row" title={tr("ICAO address {icao}", { icao: a.icao })}>
                 {label(a)}
                 {a.callsign && <span className="icao">{a.icao}</span>}
               </th>
@@ -719,17 +777,16 @@ function AdsbBlock({
 }) {
   const aircraft = tracking ? tracking.aircraft : (snapshot?.aircraft ?? []);
   const placed = aircraft.filter((a) => a.lat !== null);
-  const time = snapshot && new Date(snapshot.at).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
   return (
     <div className="rds adsb" aria-live="off">
-      <div className="ps">{tracking ? "Samoloty na żywo" : "Samoloty"}</div>
+      <div className="ps">{tracking ? tr("Live aircraft") : tr("Aircraft")}</div>
       <div className="meta">
         {tracking
           ? tracking.live
-            ? `${count(aircraft.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie. Skan wstrzymany.`
-            : "Stroję na 1090 MHz…"
+            ? `${trn(aircraft.length, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")} ${tr("Scan paused.")}`
+            : tr("Tuning to 1090 MHz…")
           : snapshot
-            ? `${count(snapshot.aircraft.length, "samolot", "samoloty", "samolotów")}, o ${time}.`
+            ? trn(snapshot.aircraft.length, "{n} aircraft, at {time}.", "{n} aircraft, at {time}.", { time: clock(snapshot.at) })
             : null}
       </div>
       {(tracking || placed.length > 0) && <AircraftMap aircraft={aircraft} home={home} />}
@@ -737,15 +794,15 @@ function AdsbBlock({
       <div className="listen">
         {tracking ? (
           <button className="btn primary" onClick={() => store.endTracking()}>
-            <Square className="icon" size={15} aria-hidden="true" /> Przestań śledzić
+            <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop tracking")}
           </button>
         ) : (
           <>
             <button className="btn primary" onClick={() => store.track(1090e6, emitterId)}>
-              <Plane className="icon" size={16} aria-hidden="true" /> Śledź samoloty
+              <Plane className="icon" size={16} aria-hidden="true" /> {tr("Track aircraft")}
             </button>
             <span className="note small">
-              Skan stanie, HackRF zostanie na {formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3)}.
+              {tr("The scan stops and HackRF stays on {freq}.", { freq: formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3) })}
             </span>
           </>
         )}
@@ -766,12 +823,12 @@ function RecordBlock({ entry }: { entry: Entry }) {
   const busy = snap.recording?.state === "recording";
   const size = (s: number) => `${Math.round((2 * sampleRate * Math.min(s, maxSeconds)) / 1e6)} MB`;
   return (
-    <section className="record" aria-label="Nagranie IQ">
+    <section className="record" aria-label={tr("IQ recording")}>
       <p className="note small">
-        Plik SigMF, {(sampleRate / 1e6).toLocaleString("pl-PL")} MS/s. Na czas nagrania skan staje.
+        {tr("SigMF file, {rate} MS/s. The scan stops while recording.", { rate: (sampleRate / 1e6).toLocaleString(locale()) })}
       </p>
       <div className="record-row">
-        <select className="btn" value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} aria-label="Długość nagrania">
+        <select className="btn" value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} aria-label={tr("Recording length")}>
           {DURATIONS.map((d) => (
             <option key={d} value={d} disabled={d > maxSeconds && d !== DURATIONS[0]}>
               {d} s ({size(d)})
@@ -779,20 +836,20 @@ function RecordBlock({ entry }: { entry: Entry }) {
           ))}
         </select>
         <button className="btn" disabled={busy} onClick={() => store.recordIq(entry, seconds)}>
-          <CircleDot className="icon" size={15} aria-hidden="true" /> {busy && rec ? "Nagrywam…" : "Nagraj IQ"}
+          <CircleDot className="icon" size={15} aria-hidden="true" /> {busy && rec ? tr("Recording…") : tr("Record IQ")}
         </button>
       </div>
       {rec?.state === "ready" && rec.url && (
         <p className="record-ready">
           <a className="btn primary" href={rec.url} download={rec.file}>
-            <Download className="icon" size={15} aria-hidden="true" /> Pobierz nagranie
+            <Download className="icon" size={15} aria-hidden="true" /> {tr("Download recording")}
           </a>
           <span className="note small">
             {rec.file}, {Math.round((rec.bytes ?? 0) / 1e6)} MB, {rec.seconds} s
           </span>
         </p>
       )}
-      {rec?.state === "failed" && <p className="warn">Nie udało się nagrać: {rec.error}</p>}
+      {rec?.state === "failed" && <p className="warn">{tr("Recording failed: {error}", { error: rec.error ?? "" })}</p>}
     </section>
   );
 }
@@ -813,18 +870,18 @@ function NameForm({ emitterId }: { emitterId: number }) {
       }}
     >
       <label>
-        Twoja nazwa
-        <input type="text" value={label} placeholder="np. stacja pogodowa sąsiada" onChange={(x) => setLabel(x.target.value)} />
+        {tr("Your name for it")}
+        <input type="text" value={label} placeholder={tr("e.g. the neighbour's weather station")} onChange={(x) => setLabel(x.target.value)} />
       </label>
       <label>
-        Notatka
+        {tr("Note")}
         <textarea value={note} onChange={(x) => setNote(x.target.value)} />
       </label>
       <div className="actions">
         <button className="btn primary" type="submit" disabled={!dirty}>
-          Zapisz
+          {tr("Save")}
         </button>
-        {saved && <span className="note">Zapisane</span>}
+        {saved && <span className="note">{tr("Saved")}</span>}
       </div>
     </form>
   );

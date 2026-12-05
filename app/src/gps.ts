@@ -1,6 +1,7 @@
 // A USB GPS receiver over Web Serial (Chrome/Edge): NMEA lines in, fixes out. The baud rate is found by trying the
 // common ones until sentences with a good checksum come through. A port the user granted once is reopened on the
 // next visit without asking.
+import { tr } from "./i18n.ts";
 import { NmeaParser, type Fix } from "./nmea.ts";
 
 // minimal Web Serial types (not in TypeScript's DOM library)
@@ -54,7 +55,7 @@ export class GpsSerial {
   /** Asks the user for the port (needs a click). */
   async connect() {
     const s = serial();
-    if (!s) return this.set({ status: "error", message: "Ta przeglądarka nie obsługuje Web Serial. Otwórz eter w Chrome albo Edge." });
+    if (!s) return this.set({ status: "error", message: tr("This browser doesn't support Web Serial. Open eter in Chrome or Edge.") });
     try {
       const port = await s.requestPort();
       await this.start(port);
@@ -103,7 +104,7 @@ export class GpsSerial {
       }
       await this.close();
     }
-    this.set({ status: "error", message: "Port działa, ale nie przychodzą z niego dane NMEA." });
+    this.set({ status: "error", message: tr("The port works, but no NMEA data comes through.") });
   }
 
   /** Reads lines for `ms` (or until closed); true when NMEA came through. */
@@ -149,7 +150,7 @@ export class GpsSerial {
     if (!Number.isFinite(ms) && session === this.session) {
       // the stream ended on its own: the receiver was unplugged
       this.port = null;
-      this.set({ status: "error", message: "Odbiornik GPS odłączony." });
+      this.set({ status: "error", message: tr("GPS receiver disconnected.") });
     }
     return parser.good >= 2;
   }

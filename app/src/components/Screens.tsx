@@ -26,7 +26,7 @@ import { dabBlock, SCREENS, tvChannel, wifiChannel, type ScreenId } from "../scr
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
-import { count } from "../words.ts";
+import { num, tr, trn } from "../i18n.ts";
 
 type Props = { id: ScreenId; entries: Entry[]; onSelect: (s: Selection) => void };
 
@@ -37,16 +37,17 @@ export function ScreenHeader({ id }: { id: ScreenId; entries: Entry[] }) {
   const screen = SCREENS.find((s) => s.id === id)!;
   const focused = snap.focus === id;
   return (
-    <PageHead title={screen.label} icon={screen.icon} color={screenColor(id)} sub={screen.about}>
+    <PageHead title={tr(screen.label)} icon={screen.icon} color={screenColor(id)} sub={tr(screen.about)}>
       {screen.bands && (
         <div className="focus">
           <button className="btn" aria-pressed={focused} onClick={() => store.focusOn(focused ? null : id)}>
             {focused ? <ScanLine className="icon" size={16} aria-hidden="true" /> : <Scan className="icon" size={16} aria-hidden="true" />}
-            {focused ? "Skanuj całe pasmo" : "Skanuj tylko te pasma"}
+            {focused ? tr("Scan the whole band") : tr("Scan only these bands")}
           </button>
           <span className="note small">
-            {focused ? "Skanujesz tylko " : ""}
-            {screen.bands.map(([a, b]) => `${a}–${b}`).join(", ")} MHz
+            {focused
+              ? tr("Scanning only {bands} MHz", { bands: screen.bands.map(([a, b]) => `${a}–${b}`).join(", ") })
+              : `${screen.bands.map(([a, b]) => `${a}–${b}`).join(", ")} MHz`}
           </span>
         </div>
       )}
@@ -81,7 +82,7 @@ const pick = (e: Entry, onSelect: SProps["onSelect"]) => () => onSelect({ radio:
 
 function Strength({ db }: { db: number }) {
   return (
-    <span className="meter" title={`${db.toFixed(0)} dB nad tłem`}>
+    <span className="meter" title={tr("{db} dB above the noise", { db: num(db) })}>
       <span style={{ width: `${Math.max(4, Math.min(100, (db / 50) * 100))}%` }} />
     </span>
   );
@@ -93,12 +94,12 @@ function RadioSummary({ entries, onSelect }: SProps) {
   const dab = entries
     .filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab")
     .sort((a, b) => shownFreq(a) - shownFreq(b));
-  if (!fm.length && !dab.length) return <Empty idle="Tu pojawią się stacje FM i DAB+. Włącz skan." busy="Jeszcze żadnej stacji. Sprawdzam sygnały po kolei." />;
+  if (!fm.length && !dab.length) return <Empty idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />;
   return (
     <div className="summary">
       {fm.length > 0 && (
         <table className="stations">
-          <caption>Stacje FM</caption>
+          <caption>{tr("FM stations")}</caption>
           <tbody>
             {fm.map((e) => {
               const playing = snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 150e3;
@@ -107,7 +108,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
                   <td>
                     <button
                       className="icon-btn"
-                      aria-label={playing ? "Przestań słuchać" : `Słuchaj ${e.rds?.ps.trim() || f(shownFreq(e))}`}
+                      aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name: e.rds?.ps.trim() || f(shownFreq(e)) })}
                       aria-pressed={!!playing}
                       onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor("wfm"), e.emitter?.id))}
                     >
@@ -116,7 +117,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
                   </td>
                   <th scope="row">
                     <button className="link" onClick={pick(e, onSelect)}>
-                      {e.emitter?.label || e.rds?.ps.trim() || "Stacja bez nazwy"}
+                      {e.emitter?.label || e.rds?.ps.trim() || tr("Unnamed station")}
                     </button>
                     {e.rds?.rt && <span className="sub">{e.rds.rt}</span>}
                   </th>
@@ -138,10 +139,10 @@ function RadioSummary({ entries, onSelect }: SProps) {
           <table className="stations dab" key={e.key}>
             <caption>
               <button className="link" onClick={pick(e, onSelect)}>
-                {d?.ensemble ?? "Multipleks DAB"}
+                {d?.ensemble ?? tr("DAB ensemble")}
               </button>{" "}
               <span className="sub">
-                blok {block ?? "?"}, {f(shownFreq(e))}, {count(named.length, "stacja", "stacje", "stacji")}
+                {tr("block {block}", { block: block ?? "?" })}, {f(shownFreq(e))}, {stations(named.length)}
               </span>
             </caption>
             <tbody>
@@ -158,11 +159,11 @@ function RadioSummary({ entries, onSelect }: SProps) {
           <ul className="plain" key={e.key}>
             <li>
               <button className="link" onClick={pick(e, onSelect)}>
-                Multipleks DAB{block ? ` ${block}` : ""}
+                {block ? tr("DAB ensemble {block}", { block }) : tr("DAB ensemble")}
               </button>{" "}
               <span className="sub">
                 {f(shownFreq(e))};{" "}
-                {d ? "za słaby sygnał, nazw nie widać" : "nazwy jeszcze nie przyszły"}
+                {d ? tr("too weak for names") : tr("no names yet")}
               </span>
             </li>
           </ul>
@@ -174,7 +175,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
 
 function TvSummary({ entries, onSelect }: SProps) {
   const tv = entries.filter((e) => e.identity && e.family === "tv").sort((a, b) => shownFreq(a) - shownFreq(b));
-  if (!tv.length) return <Empty idle="Tu pojawią się multipleksy telewizji. Włącz skan." busy="Jeszcze żadnego multipleksu." />;
+  if (!tv.length) return <Empty idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
   return (
     <ul className="plain summary">
       {tv.map((e) => {
@@ -183,7 +184,7 @@ function TvSummary({ entries, onSelect }: SProps) {
         return (
           <li key={e.key}>
             <button className="link" onClick={pick(e, onSelect)}>
-              {ch ? `Kanał ${ch}` : "Multipleks"}
+              {ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex")}
             </button>{" "}
             <span className="sub">
               {f(mid)}, {classLabel(e.identity!, e.rds)}
@@ -202,7 +203,7 @@ function CellularSummary({ entries, onSelect }: SProps) {
     .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort((a, b) => shownFreq(a) - shownFreq(b));
   const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.gsm);
-  if (!lte.length && !gsm.length && !other.length) return <Empty idle="Tu pojawią się stacje bazowe. Włącz skan." busy="Jeszcze żadnej stacji bazowej." />;
+  if (!lte.length && !gsm.length && !other.length) return <Empty idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
   // one row per carrier: pieces of one carrier point at the same EARFCN
   const seen = new Set<number>();
   return (
@@ -212,10 +213,10 @@ function CellularSummary({ entries, onSelect }: SProps) {
           <thead>
             <tr>
               <th scope="col">LTE</th>
-              <th scope="col">Sieć</th>
-              <th scope="col">Pasmo</th>
+              <th scope="col">{tr("Network")}</th>
+              <th scope="col">{tr("Band")}</th>
               <th scope="col">TAC</th>
-              <th scope="col">eNodeB-komórka</th>
+              <th scope="col">{tr("eNodeB-cell")}</th>
               <th scope="col">PCI</th>
             </tr>
           </thead>
@@ -241,7 +242,7 @@ function CellularSummary({ entries, onSelect }: SProps) {
                     <td>{sib?.plmns.length ? sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ") : "–"}</td>
                     <td>
                       {c.band ?? "–"}
-                      {mib && `, ${String(lteWidthMhz(mib.n_rb)).replace(".", ",")} MHz`}
+                      {mib && `, ${num(lteWidthMhz(mib.n_rb), lteWidthMhz(mib.n_rb) % 1 ? 1 : 0)} MHz`}
                     </td>
                     <td className="num">{sib?.tac ?? "–"}</td>
                     <td className="num">{sib ? `${sib.enb_id}-${sib.local_cell}` : "–"}</td>
@@ -257,9 +258,9 @@ function CellularSummary({ entries, onSelect }: SProps) {
           <thead>
             <tr>
               <th scope="col">GSM</th>
-              <th scope="col">Sieć</th>
+              <th scope="col">{tr("Network")}</th>
               <th scope="col">LAC</th>
-              <th scope="col">Komórka</th>
+              <th scope="col">{tr("Cell")}</th>
             </tr>
           </thead>
           <tbody>
@@ -283,7 +284,7 @@ function CellularSummary({ entries, onSelect }: SProps) {
       )}
       {other.length > 0 && (
         <p className="note small">
-          Do tego {count(other.length, "nośna", "nośne", "nośnych")} LTE/5G bez odczytanej komórki.
+          {trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}
         </p>
       )}
     </div>
@@ -309,12 +310,12 @@ function WirelessSummary({ entries, onSelect }: SProps) {
   const devices = ble.flatMap((e) => e.identity!.ble!.devices);
   const kinds = new Map<string, number>();
   for (const d of devices) kinds.set(d.category, (kinds.get(d.category) ?? 0) + 1);
-  if (!wifi.length && !ble.length) return <Empty idle="Tu pojawią się sieci Wi-Fi i Bluetooth. Włącz skan." busy="Jeszcze nic w 2,4 i 5 GHz." />;
+  if (!wifi.length && !ble.length) return <Empty idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />;
   return (
     <div className="summary">
       {named.length > 0 && (
         <table className="stations networks">
-          <caption>Sieci Wi-Fi</caption>
+          <caption>{tr("Wi-Fi networks")}</caption>
           <tbody>
             {named.map(({ n, e }) => (
               <tr key={n.bssid}>
@@ -327,7 +328,7 @@ function WirelessSummary({ entries, onSelect }: SProps) {
                     {n.local ? "; adres wirtualny" : ""}
                   </span>
                 </th>
-                <td className="num">{n.channel !== null ? `kanał ${n.channel}` : ""}</td>
+                <td className="num">{n.channel !== null ? tr("channel {n}", { n: n.channel }) : ""}</td>
                 <td className="num">{n.level_db.toFixed(0)} dBFS</td>
               </tr>
             ))}
@@ -341,7 +342,7 @@ function WirelessSummary({ entries, onSelect }: SProps) {
             return (
               <li key={e.key}>
                 <button className="link" onClick={pick(e, onSelect)}>
-                  Wi-Fi{ch ? `, kanał ${ch}` : ""}
+                  {ch ? tr("Wi-Fi, channel {n}", { n: ch }) : "Wi-Fi"}
                 </button>{" "}
                 <span className="sub">
                   {classLabel(e.identity!, e.rds)}
@@ -354,13 +355,14 @@ function WirelessSummary({ entries, onSelect }: SProps) {
       )}
       {ble.length > 0 && (
         <p>
-          Bluetooth: {count(devices.length, "urządzenie", "urządzenia", "urządzeń")}
-          {kinds.size > 0 &&
-            `, w tym ${[...kinds]
-              .sort((a, b) => b[1] - a[1])
-              .map(([k, n]) => `${categoryLabel(k)}${n > 1 ? ` ×${n}` : ""}`)
-              .join(", ")}`}
-          .
+          {kinds.size > 0
+            ? trn(devices.length, "Bluetooth: {n} device, including {kinds}.", "Bluetooth: {n} devices, including {kinds}.", {
+                kinds: [...kinds]
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([k, n]) => `${categoryLabel(k)}${n > 1 ? ` ×${n}` : ""}`)
+                  .join(", "),
+              })
+            : trn(devices.length, "Bluetooth: {n} device.", "Bluetooth: {n} devices.")}
         </p>
       )}
     </div>
@@ -375,20 +377,23 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const sondes = entries.filter((e) => e.identity?.sonde);
   const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const planes = sky.length;
   return (
     <div className="summary">
       <p>
         {snap.tracking
-          ? `${count(sky.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie.`
+          ? trn(planes, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")
           : adsb
-            ? sky.length ? `Ostatnio ${count(sky.length, "samolot", "samoloty", "samolotów")}.` : "Słychać transpondery samolotów."
-            : "Samoloty nadają na 1090 MHz. Z anteną w domu słychać zwykle tylko kilka."}{" "}
+            ? planes
+              ? trn(planes, "Lately {n} aircraft.", "Lately {n} aircraft.")
+              : tr("Aircraft transponders are on the air.")
+            : tr("Aircraft transmit on 1090 MHz. With an indoor antenna you usually hear only a few.")}{" "}
         <button
           className="btn"
           onClick={() => (snap.tracking ? store.endTracking() : store.track(1090e6, adsb?.emitter?.id))}
           disabled={snap.radios.hackrf.status === "absent"}
         >
-          <Plane className="icon" size={16} aria-hidden="true" /> {snap.tracking ? "Przestań śledzić" : "Śledź samoloty"}
+          <Plane className="icon" size={16} aria-hidden="true" /> {snap.tracking ? tr("Stop tracking") : tr("Track aircraft")}
         </button>
       </p>
       {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
@@ -398,7 +403,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
         <ul className="plain">
           {snap.sonde?.sondes.map((s) => (
             <li key={`live-${s.serial}`}>
-              Radiosonda {s.serial} <span className="sub">śledzisz, {sondeFacts(s, home).join(", ")}</span>
+              {tr("Radiosonde {serial}", { serial: s.serial })} <span className="sub">{tr("tracking, {facts}", { facts: sondeFacts(s, home).join(", ") })}</span>
             </li>
           ))}
           {sondes
@@ -406,7 +411,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
             .map((e) => (
               <li key={e.key}>
                 <button className="link" onClick={pick(e, onSelect)}>
-                  Radiosonda {e.identity!.sonde!.serial}
+                  {tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial })}
                 </button>{" "}
                 <span className="sub">
                   {f(shownFreq(e))}, {sondeFacts(e.identity!.sonde!, home).join(", ")}
@@ -426,7 +431,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
                 </button>{" "}
                 <span className="sub">
                   {f(shownFreq(e))}
-                  {v.kind === "vor" && v.radial_deg !== null && `, jesteś na radialu ${Math.round(v.radial_deg)}°`}
+                  {v.kind === "vor" && v.radial_deg !== null && `, ${tr("you are on radial {deg}°", { deg: Math.round(v.radial_deg) })}`}
                   {v.ident && `, ${toMorse(v.ident)}`}
                 </span>
               </li>
@@ -436,7 +441,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
       )}
       {voice.length > 0 && (
         <table className="stations">
-          <caption>Kanały głosowe</caption>
+          <caption>{tr("Voice channels")}</caption>
           <tbody>
             {voice.map((e) => {
               const playing = snap.listening && Math.abs(snap.listening.freqHz - shownFreq(e)) < 5e3;
@@ -445,7 +450,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
                 <td>
                   <button
                     className="icon-btn"
-                    aria-label={playing ? "Przestań słuchać" : `Słuchaj ${f(shownFreq(e))}`}
+                    aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name: f(shownFreq(e)) })}
                     aria-pressed={!!playing}
                     onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor(guessMode(e)), e.emitter?.id))}
                   >
@@ -479,7 +484,7 @@ function VoiceSummary({ entries, onSelect }: SProps) {
     <div className="summary">
       <AprsSection />
       {tetra.length + dect.length + dmr.length + other.length === 0 ? (
-        <Empty idle="Tu pojawi się TETRA, DMR i DECT. Włącz skan." busy="Jeszcze nic poza APRS." />
+        <Empty idle={tr("TETRA, DMR and DECT show up here. Start the scan.")} busy={tr("Nothing besides APRS yet.")} />
       ) : (
         <ul className="plain">
           {tetra.map((e) => (
@@ -488,7 +493,7 @@ function VoiceSummary({ entries, onSelect }: SProps) {
                 TETRA {e.identity!.tetra!.mcc}/{e.identity!.tetra!.mnc}
               </button>{" "}
               <span className="sub">
-                {country(e.identity!.tetra!.mcc)}, kod koloru {e.identity!.tetra!.colour}, {f(shownFreq(e))}
+                {country(e.identity!.tetra!.mcc)}, {tr("colour code {cc}", { cc: e.identity!.tetra!.colour })}, {f(shownFreq(e))}
               </span>
             </li>
           ))}
@@ -502,8 +507,9 @@ function VoiceSummary({ entries, onSelect }: SProps) {
                 </button>{" "}
                 <span className="sub">
                   {sourcesText(d.sources)}
-                  {d.colour_codes.length > 0 && `, kod koloru ${d.colour_codes.join(", ")}`}
-                  {last && `, ostatnio ${last.group ? "grupa" : "radio"} ${last.target} ← ${last.source}`}
+                  {d.colour_codes.length > 0 && `, ${tr("colour code {cc}", { cc: d.colour_codes.join(", ") })}`}
+                  {last &&
+                    `, ${last.group ? tr("last group {target} ← {source}", { target: last.target, source: last.source }) : tr("last radio {target} ← {source}", { target: last.target, source: last.source })}`}
                 </span>
               </li>
             );
@@ -511,7 +517,7 @@ function VoiceSummary({ entries, onSelect }: SProps) {
           {dect.map((e) => (
             <li key={e.key}>
               <button className="link" onClick={pick(e, onSelect)}>
-                Baza DECT
+                {tr("DECT base")}
               </button>{" "}
               <span className="sub">
                 {e.identity!.dect!.bases.map((b) => `${dectMaker(b.ari_class, b.emc)} ${b.rfpi}`).join(", ")}
@@ -547,7 +553,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
   return (
     <div className="summary">
       <p>
-        Czujniki nadają rzadko, więc najlepiej posłuchać dłużej na jednej częstotliwości.{" "}
+        {tr("Sensors transmit rarely, so it's best to listen longer on one frequency.")}{" "}
         {bands.map((hz) => {
           const here = snap.sensing && Math.abs(snap.sensing.freqHz - hz) < 150e3;
           return (
@@ -557,7 +563,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
               disabled={!canSense}
               onClick={() => (here ? store.endSensing() : store.sense(hz))}
             >
-              <Radar className="icon" size={16} aria-hidden="true" /> {here ? "Zakończ nasłuch" : `${(hz / 1e6).toLocaleString("pl-PL")} MHz`}
+              <Radar className="icon" size={16} aria-hidden="true" /> {here ? tr("End monitoring") : `${num(hz / 1e6, hz % 1e6 === 0 ? 0 : hz % 1e5 === 0 ? 1 : 2)} MHz`}
             </button>
           );
         })}
@@ -576,12 +582,12 @@ function DevicesSummary({ entries, onSelect }: SProps) {
                 )}
                 {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
               </div>
-              <div className="facts">{ismFacts(d.message).join("; ") || "bez odczytów"}</div>
+              <div className="facts">{ismFacts(d.message).join("; ") || tr("no readings")}</div>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="note small">Jeszcze żadnego urządzenia.</p>
+        <p className="note small">{tr("No device yet.")}</p>
       )}
     </div>
   );
@@ -596,3 +602,5 @@ export function screenColor(id: ScreenId): string {
   const family = { radio: "broadcast", tv: "tv", cellular: "cellular", wireless: "wifi", aviation: "aviation", voice: "voice", devices: "data", unknown: "unknown" }[id];
   return FAMILIES[family as keyof typeof FAMILIES].color;
 }
+
+const stations = (n: number) => trn(n, "{n} station", "{n} stations");

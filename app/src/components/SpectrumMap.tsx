@@ -1,9 +1,10 @@
 import { Maximize2 } from "lucide-react";
-// "Mapa eteru": the band plan drawn like an allocation chart, the live sweep over it, detected signals marked,
+// The ether map: the band plan drawn like an allocation chart, the live sweep over it, detected signals marked,
 // and an activity strip coloured by service. Log frequency axis; wheel zooms, drag pans, double-click resets.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { CATEGORIES, bandAt, bands as planBands, formatFreq } from "../bands.ts";
+import { tr } from "../i18n.ts";
 import type { Grid } from "../radio/protocol.ts";
 import { findEntry, kindShort, shownFreq, type Entry, type Selection } from "../signals.ts";
 import { store, type RadioState } from "../store.ts";
@@ -140,7 +141,10 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
         style={{ height: HEIGHT }}
         tabIndex={0}
         role="img"
-        aria-label={`Widmo od ${formatFreq(view.lo)} do ${formatFreq(view.hi)}. Strzałki przesuwają, plus i minus przybliżają, zero wraca do całości.`}
+        aria-label={tr("Spectrum from {lo} to {hi}. Arrow keys pan, plus and minus zoom, zero resets.", {
+          lo: formatFreq(view.lo),
+          hi: formatFreq(view.hi),
+        })}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -151,8 +155,8 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
       />
       {empty && <MapEmpty />}
       {(view.lo !== DEFAULT_VIEW.lo || view.hi !== DEFAULT_VIEW.hi) && (
-        <button className="btn reset-view" onClick={() => onView(DEFAULT_VIEW)} title="Albo dwuklik na mapie">
-          <Maximize2 className="icon" size={14} aria-hidden="true" /> Cały zakres
+        <button className="btn reset-view" onClick={() => onView(DEFAULT_VIEW)} title={tr("Or double-click the map")}>
+          <Maximize2 className="icon" size={14} aria-hidden="true" /> {tr("Full range")}
         </button>
       )}
       {hover && (
@@ -169,7 +173,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
                 +{hover.entry.s.peak_db.toFixed(0)} dB, {kindShort(hover.entry.s)}
               </div>
             ) : (
-              hover.level !== undefined && <div>poziom {hover.level.toFixed(0)} dB</div>
+              hover.level !== undefined && <div>{tr("level {level} dB", { level: hover.level.toFixed(0) })}</div>
             )}
           </div>
         </>
@@ -181,19 +185,19 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
 function MapEmpty() {
   const { radios, scanning, usbSupported } = store.snap;
   const connected = Object.values(radios).some((r) => r.status !== "absent");
-  let text = "Podłącz HackRF albo RTL-SDR.";
-  if (connected && !scanning) text = "Radio gotowe. Kliknij Skanuj.";
-  if (scanning) text = "Pierwszy przebieg. HackRF potrzebuje sekundy, RTL-SDR do pół minuty.";
+  let text = tr("Connect a HackRF or an RTL-SDR.");
+  if (connected && !scanning) text = tr("Radio ready. Click Scan.");
+  if (scanning) text = tr("First sweep. HackRF needs a second, RTL-SDR up to half a minute.");
   return (
     <div className="empty">
       <p>{text}</p>
       {!connected && usbSupported && (
         <div className="row">
           <button className="btn" onClick={() => void store.connect("hackrf").catch(() => {})}>
-            Podłącz HackRF
+            {tr("Connect HackRF")}
           </button>
           <button className="btn" onClick={() => void store.connect("rtlsdr").catch(() => {})}>
-            Podłącz RTL-SDR
+            {tr("Connect RTL-SDR")}
           </button>
         </div>
       )}

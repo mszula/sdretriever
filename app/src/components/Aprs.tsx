@@ -5,14 +5,13 @@ import "leaflet/dist/leaflet.css";
 import { RadioTower, Square } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { kindLabel, packetText, pathText, stationWhat, weatherText } from "../aprs.ts";
+import { kindLabel, packetText, pathText, stationWhat, symbolName, weatherText } from "../aprs.ts";
 import { formatFreq } from "../bands.ts";
+import { ago, clock, getLang, tr, trn } from "../i18n.ts";
 import { APRS_CHANNELS, aprsHz, regionAprsHz } from "../region.ts";
 import type { AprsSaved } from "../inventory.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
-import { ago } from "../signals.ts";
 import { store, useStore, type AprsSession } from "../store.ts";
-import { count } from "../words.ts";
 import { ATTRIBUTION, TILES } from "./AircraftMap.tsx";
 
 const MARK = "#0e9e96";
@@ -33,10 +32,11 @@ function shape(s: AprsSaved): string {
   if (moving(s)) {
     return `<svg viewBox="-10 -10 20 20" width="20" height="20" style="transform: rotate(${s.course}deg)" aria-hidden="true"><path d="M0 -9 L6 7 L0 3 L-6 7 Z" fill="${MARK}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
   }
-  const label = s.symbol_label ?? "";
-  const body = label === "digipeater" || label.startsWith("bramka")
+  // the symbol code, not its label (which is in a language): # digipeater, & gateway, _ weather station
+  const code = s.symbol?.length === 2 ? s.symbol[1] : "";
+  const body = code === "#" || code === "&"
     ? `<path d="M0 -7 L7 0 L0 7 L-7 0 Z" fill="${MARK}"/>`
-    : label === "stacja pogodowa"
+    : code === "_"
       ? `<rect x="-5.5" y="-5.5" width="11" height="11" rx="1.5" fill="${MARK}"/>`
       : s.kind === "object" || s.kind === "item"
         ? `<circle r="5" fill="#fff" stroke="${MARK}" stroke-width="2.5"/>`
@@ -49,6 +49,7 @@ export function AprsMap({ stations, home }: { stations: AprsSaved[]; home: { lat
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
   const fitted = useRef(0);
+  const lang = getLang();
 
   useEffect(() => {
     const m = L.map(el.current!, { zoomControl: true, scrollWheelZoom: false }).setView([52, 19.4], 6);
@@ -78,7 +79,7 @@ export function AprsMap({ stations, home }: { stations: AprsSaved[]; home: { lat
       bounds.extend([s.lat!, s.lon!]);
     }
     if (home) {
-      L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 }).bindTooltip("Ty").addTo(g);
+      L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 }).bindTooltip(tr("You")).addTo(g);
       bounds.extend([home.lat, home.lon]);
     }
     // frame again only when a new station shows up, so the user's panning and zooming stay
@@ -86,32 +87,34 @@ export function AprsMap({ stations, home }: { stations: AprsSaved[]; home: { lat
       m.fitBounds(bounds.pad(0.2), { maxZoom: 13 });
       fitted.current = placed.length;
     }
-  }, [stations, home]);
+  }, [stations, home, lang]);
 
-  return <div ref={el} className="aircraft-map" role="img" aria-label="Mapa stacji APRS" />;
+  return <div ref={el} className="aircraft-map" role="img" aria-label={tr("APRS station map")} />;
 }
 
 function where(s: AprsSaved, home: { lat: number; lon: number } | null): string {
-  if (s.lat === null || s.lon === null) return "bez pozycji";
+  if (s.lat === null || s.lon === null) return tr("no position");
   if (!home) return s.ambiguity_m ? `±${formatDistance(s.ambiguity_m)}` : "";
   const o = offset(home, { lat: s.lat, lon: s.lon });
-  return `${formatDistance(o.m)} na ${compass(o.deg)}${s.ambiguity_m ? ` (±${formatDistance(s.ambiguity_m)})` : ""}`;
+  const distance = formatDistance(o.m);
+  const direction = compass(o.deg);
+  return s.ambiguity_m
+    ? tr("{distance} {direction} (±{accuracy})", { distance, direction, accuracy: formatDistance(s.ambiguity_m) })
+    : tr("{distance} {direction}", { distance, direction });
 }
 
 function facts(s: AprsSaved): string {
   const parts: string[] = [];
   if (s.weather) parts.push(weatherText(s.weather));
-  if (s.speed_kmh !== null && s.speed_kmh >= 3) parts.push(`${Math.round(s.speed_kmh)} km/h na ${compass(s.course ?? 0)}`);
-  if (s.altitude_m !== null) parts.push(`${Math.round(s.altitude_m)} m n.p.m.`);
+  if (s.speed_kmh !== null && s.speed_kmh >= 3) parts.push(tr("heading {direction} at {speed} km/h", { direction: compass(s.course ?? 0), speed: Math.round(s.speed_kmh) }));
+  if (s.altitude_m !== null) parts.push(tr("{alt} m above sea level", { alt: Math.round(s.altitude_m) }));
   if (s.device) parts.push(s.device);
   if (s.status) parts.push(s.status);
   if (s.comment) parts.push(s.comment);
   return parts.join(", ");
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
-/** The APRS part of the Łączność screen. */
+/** The APRS part of the Radio comms screen. */
 export function AprsSection() {
   const snap = useStore();
   const a = snap.aprs;
@@ -121,14 +124,19 @@ export function AprsSection() {
   const minutes = a ? Math.floor(a.seconds / 60) : 0;
   let text: string;
   if (a) {
+    const heard = a.stations.length;
+    const packets = trn(a.packets, "{n} packet", "{n} packets");
+    const from = trn(heard, "from {n} station", "from {n} stations");
     text = !live
-      ? `Stroję na ${formatFreq(a.freqHz)}…`
-      : `${count(a.packets, "pakiet", "pakiety", "pakietów")} od ${count(a.stations.length, "stacji", "stacji", "stacji")}, słucham ${minutes ? `${minutes} min` : "od chwili"}.`;
-    if (live && !a.packets && a.seconds > 60) text += " Stacje nadają co kilka minut, więc chwilę to potrwa.";
+      ? tr("Tuning to {freq}…", { freq: formatFreq(a.freqHz) })
+      : minutes
+        ? tr("{packets} {stations}, listening for {minutes} min.", { packets, stations: from, minutes })
+        : tr("{packets} {stations}, just started listening.", { packets, stations: from });
+    if (live && !a.packets && a.seconds > 60) text += " " + tr("Stations transmit every few minutes, so this takes a while.");
   } else if (stations.length) {
-    text = `${count(stations.length, "stacja", "stacje", "stacji")} APRS, ostatnia ${ago(stations[0].last)}.`;
+    text = trn(stations.length, "{n} APRS station, last heard {ago}.", "{n} APRS stations, last heard {ago}.", { ago: ago(stations[0].last) });
   } else {
-    text = "Pozycje i pogoda od krótkofalowców. Stacje nadają co kilka minut.";
+    text = tr("Positions and weather from radio amateurs. Stations transmit every few minutes.");
   }
   return (
     <section className="aprs">
@@ -136,7 +144,7 @@ export function AprsSection() {
         {text}{" "}
         <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
-          {a ? "Zakończ nasłuch" : "Nasłuchuj APRS"}
+          {a ? tr("End monitoring") : tr("Monitor APRS")}
         </button>{" "}
         {!a && <AprsChannel />}
       </p>
@@ -147,17 +155,17 @@ export function AprsSection() {
             <li key={s.call}>
               <div className="what">
                 {s.call}
-                {s.by && <span className="sub"> obiekt od {s.by}</span>}
-                {s.killed && <span className="sub"> (usunięty)</span>}
+                {s.by && <span className="sub"> {tr("object reported by {by}", { by: s.by })}</span>}
+                {s.killed && <span className="sub"> {tr("(deleted)")}</span>}
               </div>
               <div className="meta">
                 {[
                   // an object's line already says it is one
-                  s.by ? s.symbol_label : stationWhat(s),
+                  s.by ? symbolName(s.symbol) : stationWhat(s),
                   where(s, home),
-                  s.direct ? "bezpośrednio" : pathText(s.path),
+                  s.direct ? tr("direct") : pathText(s.path),
                   ago(s.last),
-                  count(s.packets, "pakiet", "pakiety", "pakietów"),
+                  trn(s.packets, "{n} packet", "{n} packets"),
                 ]
                   .filter(Boolean)
                   .join(", ")}
@@ -169,11 +177,11 @@ export function AprsSection() {
       )}
       {a && a.log.length > 0 && (
         <table className="aircraft aprs-log">
-          <caption>Ostatnie pakiety</caption>
+          <caption>{tr("Recent packets")}</caption>
           <tbody>
             {[...a.log].reverse().slice(0, 10).map((h, i) => (
               <tr key={`${h.t}-${i}`}>
-                <td>{clock(a.startedAt + h.t * 1000)}</td>
+                <td>{clock(a.startedAt + h.t * 1000, true)}</td>
                 <th scope="row">{h.packet.source}</th>
                 <td>{kindLabel(h.packet.kind)}</td>
                 <td>{packetText(h.packet)}</td>
@@ -191,11 +199,10 @@ function AprsChannel() {
   useStore();
   const here = regionAprsHz();
   return (
-    <select className="btn" aria-label="Kanał APRS" value={aprsHz()} onChange={(e) => store.setAprsChannel(Number(e.target.value))}>
+    <select className="btn" aria-label={tr("APRS channel")} value={aprsHz()} onChange={(e) => store.setAprsChannel(Number(e.target.value))}>
       {APRS_CHANNELS.map((hz) => (
         <option key={hz} value={hz}>
-          {formatFreq(hz)}
-          {hz === here ? " (tutaj)" : ""}
+          {hz === here ? tr("{freq} (here)", { freq: formatFreq(hz) }) : formatFreq(hz)}
         </option>
       ))}
     </select>
@@ -211,14 +218,14 @@ export function AprsCardBlock() {
     <div className="rds aprs-card">
       <div className="ps">APRS, {formatFreq(a?.freqHz ?? aprsHz())}</div>
       <div className="meta">
-        Pozycje i pogoda od krótkofalowców.{" "}
-        {a?.live ? `${count(a.packets, "pakiet", "pakiety", "pakietów")} w tym nasłuchu. ` : ""}
-        {n ? `${count(n, "stacja", "stacje", "stacji")} na stronie Łączność.` : "Stacje zobaczysz na stronie Łączność."}
+        {tr("Positions and weather from radio amateurs.")}{" "}
+        {a?.live ? `${trn(a.packets, "{n} packet in this session.", "{n} packets in this session.")} ` : ""}
+        {n ? trn(n, "{n} station on the Radio comms page.", "{n} stations on the Radio comms page.") : tr("Stations show up on the Radio comms page.")}
       </div>
       <div className="listen">
         <button className="btn primary" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
-          {a ? "Zakończ nasłuch" : "Nasłuchuj APRS"}
+          {a ? tr("End monitoring") : tr("Monitor APRS")}
         </button>
       </div>
     </div>

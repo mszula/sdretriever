@@ -13,6 +13,8 @@ import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { stationWhat } from "./aprs.ts";
+import { bandAt } from "./bands.ts";
+import { getLang, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import { lteWidthMhz } from "./plmn.ts";
@@ -111,22 +113,23 @@ export type RadioState = {
   recording?: { done: number; target: number };
 };
 
+/** A scan preset; `label` is English, tr() where shown. */
 export type Preset = { id: string; label: string; settings: ScanSettings };
 
 export const PRESETS: Preset[] = [
   {
     id: "all",
-    label: "Całe pasmo, 1–6000 MHz",
+    label: msg("Whole band, 1–6000 MHz"),
     settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false }, rtlGain: 30 },
   },
   {
     id: "low",
-    label: "Do 1100 MHz, czulej",
+    label: msg("Up to 1100 MHz, more sensitive"),
     settings: { loMhz: 1, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: 40 },
   },
   {
     id: "ism",
-    label: "400–900 MHz, dokładniej",
+    label: msg("400–900 MHz, finer"),
     settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: 40 },
   },
 ];
@@ -253,6 +256,8 @@ type Snapshot = {
   usbSupported: boolean;
   bandPlan: BandPlan;
   region: RegionState;
+  /** The interface language. */
+  lang: Lang;
   recognition: {
     enabled: boolean;
     queued: number;
@@ -331,6 +336,7 @@ class Store {
     // "pl" was the only plan before regions; it now means hints on
     bandPlan: typeof localStorage !== "undefined" && localStorage.getItem(BAND_PLAN_KEY) === "off" ? "off" : "on",
     region: { choice: "auto", id: "europe", country: null, source: "default" },
+    lang: getLang(),
     recognition: {
       enabled: typeof localStorage === "undefined" || localStorage.getItem(RECOGNITION_KEY) !== "off",
       queued: 0,
@@ -987,6 +993,12 @@ class Store {
     this.set({ bandPlan: p });
   }
 
+  /** The interface language; everything re-renders in it. */
+  setLang(l: Lang) {
+    applyLang(l);
+    this.set({ lang: l });
+  }
+
   /** Another APRS channel than the region's (null: the region's). */
   setAprsChannel(hz: number | null) {
     setAprsHz(hz);
@@ -1351,7 +1363,7 @@ class Store {
     }
     for (const e of r.reappeared) {
       await this.log({ at: now, kind: "appeared", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
-      notify(`Pojawił się: ${nameOf(e)}`, freqText(e.freq), `eter-${e.id}`);
+      notify(tr("Back on air: {name}", { name: nameOf(e) }), freqText(e.freq), `eter-${e.id}`);
     }
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
@@ -1360,7 +1372,7 @@ class Store {
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
     for (const e of gone) {
       await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
-      notify(`Ucichł: ${nameOf(e)}`, `${freqText(e.freq)}, nie słychać od ${Math.round(ABSENT_MS / 60_000)} min`, `eter-${e.id}`);
+      notify(tr("Gone quiet: {name}", { name: nameOf(e) }), tr("{freq}, silent for {minutes} min", { freq: freqText(e.freq), minutes: Math.round(ABSENT_MS / 60_000) }), `eter-${e.id}`);
     }
   }
 
@@ -1645,16 +1657,21 @@ const JOURNAL_KEEP = 500;
 export function nameOf(e: Emitter): string {
   if (e.label) return e.label;
   if (e.identity && e.identity.family !== "unknown" && e.identity.confidence >= 0.6) return classLabel(e.identity, e.rds);
-  return e.band || "sygnał";
+  // the band's name in today's language (the one saved with the signal is in the language of that day)
+  if (e.band) {
+    const b = bandAt(e.freq);
+    return b.category !== "other" ? b.label : e.band;
+  }
+  return tr("signal");
 }
 
 /** "Fineoffset-WH65B 191" for the journal. */
 export function deviceName(ev: IsmEvent): string {
-  return [ev.model, ev.id, ev.channel !== undefined ? `kanał ${ev.channel}` : null].filter((v) => v !== undefined && v !== null).join(" ");
+  return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }
 
 function freqText(hz: number): string {
-  return hz >= 1e9 ? `${(hz / 1e9).toFixed(4).replace(".", ",")} GHz` : `${(hz / 1e6).toFixed(3).replace(".", ",")} MHz`;
+  return hz >= 1e9 ? `${num(hz / 1e9, 4)} GHz` : `${num(hz / 1e6, 3)} MHz`;
 }
 
 /** A system notification, when the user allowed them (asked for when they first watch a signal). */

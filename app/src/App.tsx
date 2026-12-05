@@ -12,17 +12,17 @@ import { SignalList } from "./components/SignalList.tsx";
 import { DEFAULT_VIEW, FULL_VIEW, SpectrumMap, type View } from "./components/SpectrumMap.tsx";
 import { Waterfall } from "./components/Waterfall.tsx";
 import { go, href, linkTo, select, useRoute, type Page } from "./router.ts";
-import { SCREENS, screenOf, type ScreenId } from "./screens.ts";
+import { SCREENS, screenOf } from "./screens.ts";
 import { currentEntries, findEntry, type Entry } from "./signals.ts";
 import { store, useStore } from "./store.ts";
-import { count } from "./words.ts";
+import { tr, trn } from "./i18n.ts";
 
-const TITLES: Record<Page, string> = {
-  overview: "Przegląd",
-  journal: "Dziennik",
-  settings: "Ustawienia",
-  ...(Object.fromEntries(SCREENS.map((s) => [s.id, s.label])) as Record<ScreenId, string>),
-};
+function title(page: Page): string {
+  if (page === "overview") return tr("Overview");
+  if (page === "journal") return tr("Journal");
+  if (page === "settings") return tr("Settings");
+  return tr(SCREENS.find((s) => s.id === page)!.label);
+}
 
 export function App() {
   const snap = useStore();
@@ -40,8 +40,8 @@ export function App() {
 
   useEffect(() => {
     setMenu(false);
-    document.title = page === "overview" ? "eter" : `${TITLES[page]} - eter`;
-  }, [page]);
+    document.title = page === "overview" ? "eter" : `${title(page)} - eter`;
+  }, [page, snap.lang]);
 
   // Esc closes the card (the map and the receiver's dial handle their own keys first)
   useEffect(() => {
@@ -58,8 +58,8 @@ export function App() {
   if (!snap.usbSupported) {
     return (
       <div className="unsupported">
-        <h1>eter potrzebuje WebUSB</h1>
-        <p className="note">Ta przeglądarka nie widzi urządzeń USB. Otwórz eter w Chrome albo Edge na komputerze.</p>
+        <h1>{tr("eter needs WebUSB")}</h1>
+        <p className="note">{tr("This browser can't see USB devices. Open eter in Chrome or Edge on a computer.")}</p>
       </div>
     );
   }
@@ -94,14 +94,14 @@ export function App() {
   } else if (page === "journal") {
     content = (
       <>
-        <PageHead title="Dziennik" sub="Co się działo w eterze, od najnowszych." />
+        <PageHead title={tr("Journal")} sub={tr("What happened on the air, newest first.")} />
         <Journal entries={entries} onSelect={select} />
       </>
     );
   } else if (page === "settings") {
     content = (
       <>
-        <PageHead title="Ustawienia" sub="Zakres skanu, wzmocnienie, rozpoznawanie i zapisane sygnały." />
+        <PageHead title={tr("Settings")} sub={tr("Language, region, scan range, gain and saved signals.")} />
         <SettingsPanel key={`${snap.presetId}:${snap.settings.loMhz}:${snap.settings.hiMhz}:${snap.settings.binHz}`} />
       </>
     );
@@ -111,8 +111,8 @@ export function App() {
       <>
         <ScreenHeader id={page} entries={mine} />
         <ScreenSummary id={page} entries={mine} onSelect={select} />
-        {page !== "unknown" && mine.length > 0 && <h2 className="section-title">Wszystkie sygnały ({mine.length})</h2>}
-        {list(mine, page === "unknown" ? (snap.scanning ? "Nic tu nie ma. Wszystko, co słychać, jest rozpoznane." : undefined) : null)}
+        {page !== "unknown" && mine.length > 0 && <h2 className="section-title">{tr("All signals ({n})", { n: mine.length })}</h2>}
+        {list(mine, page === "unknown" ? (snap.scanning ? tr("Nothing here. Everything on the air is recognised.") : undefined) : null)}
       </>
     );
   }
@@ -120,13 +120,13 @@ export function App() {
   return (
     <div className="shell" data-card={selected ? "open" : undefined} data-listening={snap.listening ? "on" : undefined}>
       <header className="mobilebar">
-        <button className="icon-btn" onClick={() => setMenu(true)} aria-label="Menu" aria-expanded={menu}>
+        <button className="icon-btn" onClick={() => setMenu(true)} aria-label={tr("Menu")} aria-expanded={menu}>
           <Menu size={20} aria-hidden="true" />
         </button>
         <a className="brand" href={href("overview")} onClick={linkTo("overview")}>
           eter
         </a>
-        <span className="mobile-page">{page === "overview" ? "" : TITLES[page]}</span>
+        <span className="mobile-page">{page === "overview" ? "" : title(page)}</span>
         <ScanButton />
       </header>
       <Sidebar page={page} entries={entries} open={menu} onClose={() => setMenu(false)} />
@@ -153,11 +153,11 @@ function ScanButton() {
   if (!ready && !snap.scanning) return null;
   return snap.scanning ? (
     <button className="btn scan on" onClick={() => store.stop()}>
-      <Square className="icon" size={14} aria-hidden="true" /> Stop
+      <Square className="icon" size={14} aria-hidden="true" /> {tr("Stop")}
     </button>
   ) : (
     <button className="btn scan" onClick={() => void store.start()}>
-      <Play className="icon" size={14} aria-hidden="true" /> Skanuj
+      <Play className="icon" size={14} aria-hidden="true" /> {tr("Scan")}
     </button>
   );
 }
@@ -183,20 +183,21 @@ function Overview({
   };
   const real = entries.filter((e) => !e.spur);
   const known = real.filter((e) => e.identity).length;
+  const total = real.length;
   return (
     <>
       <PageHead
-        title="Przegląd"
-        sub={real.length ? `${count(real.length, "sygnał", "sygnały", "sygnałów")}, rozpoznane ${known}` : "Wszystko, co słychać, na jednej mapie."}
+        title={tr("Overview")}
+        sub={real.length ? trn(total, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known }) : tr("Everything on the air on one map.")}
       />
       <div className="map-card">
         <SpectrumMap view={view} onView={onView} entries={entries} selection={selection} onSelect={select} showSpurs={showSpurs} />
         {waterfall && <Waterfall view={view} />}
         <div className="map-tools">
           <button className="link" aria-pressed={waterfall} onClick={toggle}>
-            <AudioWaveform className="icon" size={14} aria-hidden="true" /> {waterfall ? "Ukryj wodospad" : "Pokaż wodospad"}
+            <AudioWaveform className="icon" size={14} aria-hidden="true" /> {waterfall ? tr("Hide waterfall") : tr("Show waterfall")}
           </button>
-          <span className="note small">Kółko przybliża, przeciąganie przesuwa, dwuklik wraca do całości.</span>
+          <span className="note small">{tr("Scroll to zoom, drag to pan, double-click to see it all.")}</span>
         </div>
       </div>
       {list}

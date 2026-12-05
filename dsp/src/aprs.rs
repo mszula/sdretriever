@@ -697,7 +697,7 @@ fn third_party(b: &[u8]) -> Option<Frame> {
     Some(Frame { dest, source: source.to_string(), path, info: b[colon + 1..].to_vec() })
 }
 
-/// A short Polish name for common APRS symbols.
+/// A short English name for common APRS symbols (the app names them itself, in its language, from the code).
 pub fn symbol_label(symbol: &str) -> Option<&'static str> {
     let b = symbol.as_bytes();
     if b.len() != 2 {
@@ -706,30 +706,30 @@ pub fn symbol_label(symbol: &str) -> Option<&'static str> {
     let primary = b[0] == b'/';
     Some(match (primary, b[1]) {
         (_, b'#') => "digipeater",
-        (false, b'&') => "bramka do internetu (I-gate)",
-        (true, b'&') => "bramka KF",
-        (_, b'_') => "stacja pogodowa",
-        (_, b'-') => "dom",
-        (_, b'>') => "samochód",
-        (true, b'[') => "pieszy",
-        (true, b'b') => "rower",
-        (true, b'<') => "motocykl",
-        (true, b'k') | (true, b'u') => "ciężarówka",
-        (true, b'v') => "furgonetka",
-        (true, b'j') => "terenówka",
-        (true, b'R') => "kamper",
-        (true, b'U') => "autobus",
-        (true, b'a') => "karetka",
-        (true, b'f') => "straż pożarna",
-        (true, b'O') => "balon",
-        (true, b'\'') => "mały samolot",
-        (true, b'^') => "samolot",
-        (true, b'X') => "śmigłowiec",
-        (true, b's') => "łódź",
-        (true, b'Y') => "jacht",
-        (true, b'y') => "antena kierunkowa",
+        (false, b'&') => "internet gateway (I-gate)",
+        (true, b'&') => "HF gateway",
+        (_, b'_') => "weather station",
+        (_, b'-') => "home",
+        (_, b'>') => "car",
+        (true, b'[') => "pedestrian",
+        (true, b'b') => "bicycle",
+        (true, b'<') => "motorcycle",
+        (true, b'k') | (true, b'u') => "truck",
+        (true, b'v') => "van",
+        (true, b'j') => "off-road vehicle",
+        (true, b'R') => "camper",
+        (true, b'U') => "bus",
+        (true, b'a') => "ambulance",
+        (true, b'f') => "fire engine",
+        (true, b'O') => "balloon",
+        (true, b'\'') => "light aircraft",
+        (true, b'^') => "aircraft",
+        (true, b'X') => "helicopter",
+        (true, b's') => "boat",
+        (true, b'Y') => "yacht",
+        (true, b'y') => "directional antenna",
         (true, b'l') => "laptop",
-        (true, b'$') => "telefon",
+        (true, b'$') => "phone",
         _ => return None,
     })
 }
@@ -1240,7 +1240,7 @@ mod tests {
         assert_eq!(calls, ["DEMODG-10", "DEMO-1", "DEMOWX", "DEMO-9", "DEMOMEET"]);
         let car = st.list.iter().find(|s| s.call == "DEMO-9").unwrap();
         assert!((car.lat.unwrap() - (50.1 - 0.025)).abs() < 1e-3 && (car.lon.unwrap() - (18.5 - 0.06)).abs() < 1e-3);
-        assert_eq!(car.symbol_label, Some("samochód"));
+        assert_eq!(car.symbol_label, Some("car"));
         assert_eq!((car.comment.as_str(), car.device), ("Mobil demo", Some("Kenwood TM-D710")));
         assert!(!car.direct);
         let home = st.list.iter().find(|s| s.call == "DEMO-1").unwrap();

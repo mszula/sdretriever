@@ -86,17 +86,17 @@ fn ofdm_table() -> Vec<(&'static str, f64, Vec<f64>)> {
         ("LTE / 5G NR 15 kHz", 66.667, vec![0.0703, 0.25]),
         ("5G NR 30 kHz", 33.333, vec![0.0703]),
         ("5G NR 60 kHz", 16.667, vec![0.0703]),
-        ("DAB tryb I", 1000.0, vec![0.246]),
-        ("DAB tryb II", 250.0, vec![0.246]),
-        ("DAB tryb IV", 500.0, vec![0.246]),
-        ("ISDB-T tryb 1", 252.0, vec![0.25, 0.125, 1.0 / 16.0, 1.0 / 32.0]),
-        ("ISDB-T tryb 2", 504.0, vec![0.25, 0.125, 1.0 / 16.0, 1.0 / 32.0]),
-        ("ISDB-T tryb 3", 1008.0, vec![0.25, 0.125, 1.0 / 16.0, 1.0 / 32.0]),
+        ("DAB mode I", 1000.0, vec![0.246]),
+        ("DAB mode II", 250.0, vec![0.246]),
+        ("DAB mode IV", 500.0, vec![0.246]),
+        ("ISDB-T mode 1", 252.0, vec![0.25, 0.125, 1.0 / 16.0, 1.0 / 32.0]),
+        ("ISDB-T mode 2", 504.0, vec![0.25, 0.125, 1.0 / 16.0, 1.0 / 32.0]),
+        ("ISDB-T mode 3", 1008.0, vec![0.25, 0.125, 1.0 / 16.0, 1.0 / 32.0]),
     ];
     // DVB-T/T2: Tu = FFT size × 7/64 µs in an 8 MHz channel, × 8/7 in 7 MHz, × 8/6 in 6 MHz
     for (bw, k) in [("8 MHz", 1.0), ("7 MHz", 8.0 / 7.0), ("6 MHz", 8.0 / 6.0)] {
         for (name, n) in [("1K", 1024.0), ("2K", 2048.0), ("4K", 4096.0), ("8K", 8192.0), ("16K", 16384.0), ("32K", 32768.0)] {
-            let label: &'static str = Box::leak(format!("DVB-T/T2 {name}, kanał {bw}").into_boxed_str());
+            let label: &'static str = Box::leak(format!("DVB-T/T2 {name}, {bw}").into_boxed_str());
             t.push((label, n * 7.0 / 64.0 * k, dvb.clone()));
         }
     }

@@ -1,40 +1,40 @@
 // Countries by mobile country code (MCC, ITU-T E.212), as GSM, LTE and TETRA cells announce them, and the region
 // each one belongs to for eter's purposes (which APRS channel, TV raster and band plan apply).
+import { locale, tr } from "./i18n.ts";
 import type { RegionId } from "./region.ts";
 
-const COUNTRIES: Record<number, string> = {
-  202: "Grecja", 204: "Holandia", 206: "Belgia", 208: "Francja", 212: "Monako", 213: "Andora", 214: "Hiszpania",
-  216: "Węgry", 218: "Bośnia i Hercegowina", 219: "Chorwacja", 220: "Serbia", 221: "Kosowo", 222: "Włochy",
-  225: "Watykan", 226: "Rumunia", 228: "Szwajcaria", 230: "Czechy", 231: "Słowacja", 232: "Austria",
-  234: "Wielka Brytania", 235: "Wielka Brytania", 238: "Dania", 240: "Szwecja", 242: "Norwegia", 244: "Finlandia",
-  246: "Litwa", 247: "Łotwa", 248: "Estonia", 250: "Rosja", 255: "Ukraina", 257: "Białoruś", 259: "Mołdawia",
-  260: "Polska", 262: "Niemcy", 266: "Gibraltar", 268: "Portugalia", 270: "Luksemburg", 272: "Irlandia",
-  274: "Islandia", 276: "Albania", 278: "Malta", 280: "Cypr", 282: "Gruzja", 283: "Armenia", 284: "Bułgaria",
-  286: "Turcja", 288: "Wyspy Owcze", 290: "Grenlandia", 292: "San Marino", 293: "Słowenia",
-  294: "Macedonia Północna", 295: "Liechtenstein", 297: "Czarnogóra",
-  302: "Kanada", 308: "Saint-Pierre i Miquelon", 310: "USA", 311: "USA", 312: "USA", 313: "USA", 314: "USA",
-  315: "USA", 316: "USA", 330: "Portoryko", 334: "Meksyk", 338: "Jamajka", 340: "Antyle Francuskie",
-  342: "Barbados", 350: "Bermudy", 368: "Kuba", 370: "Dominikana", 372: "Haiti", 374: "Trynidad i Tobago",
-  400: "Azerbejdżan", 401: "Kazachstan", 402: "Bhutan", 404: "Indie", 405: "Indie", 406: "Indie",
-  410: "Pakistan", 412: "Afganistan", 413: "Sri Lanka", 414: "Mjanma", 415: "Liban", 416: "Jordania",
-  417: "Syria", 418: "Irak", 419: "Kuwejt", 420: "Arabia Saudyjska", 421: "Jemen", 422: "Oman",
-  424: "Zjednoczone Emiraty Arabskie", 425: "Izrael", 426: "Bahrajn", 427: "Katar", 428: "Mongolia",
-  429: "Nepal", 432: "Iran", 434: "Uzbekistan", 436: "Tadżykistan", 437: "Kirgistan", 438: "Turkmenistan",
-  440: "Japonia", 441: "Japonia", 450: "Korea Południowa", 452: "Wietnam", 454: "Hongkong", 455: "Makau",
-  456: "Kambodża", 457: "Laos", 460: "Chiny", 466: "Tajwan", 470: "Bangladesz", 472: "Malediwy",
-  502: "Malezja", 505: "Australia", 510: "Indonezja", 514: "Timor Wschodni", 515: "Filipiny", 520: "Tajlandia",
-  525: "Singapur", 528: "Brunei", 530: "Nowa Zelandia", 537: "Papua-Nowa Gwinea", 542: "Fidżi",
-  602: "Egipt", 603: "Algieria", 604: "Maroko", 605: "Tunezja", 606: "Libia", 608: "Senegal",
-  612: "Wybrzeże Kości Słoniowej", 620: "Ghana", 621: "Nigeria", 624: "Kamerun", 630: "DR Konga", 636: "Etiopia",
-  639: "Kenia", 640: "Tanzania", 641: "Uganda", 643: "Mozambik", 645: "Zambia", 648: "Zimbabwe", 649: "Namibia",
-  652: "Botswana", 655: "RPA",
-  702: "Belize", 704: "Gwatemala", 706: "Salwador", 708: "Honduras", 710: "Nikaragua", 712: "Kostaryka",
-  714: "Panama", 716: "Peru", 722: "Argentyna", 724: "Brazylia", 730: "Chile", 732: "Kolumbia", 734: "Wenezuela",
-  736: "Boliwia", 738: "Gujana", 740: "Ekwador", 744: "Paragwaj", 746: "Surinam", 748: "Urugwaj",
+/** ISO 3166-1 alpha-2 code of each country's MCC; its name comes from Intl in the interface language. */
+const ISO: Record<number, string> = {
+  202: "GR", 204: "NL", 206: "BE", 208: "FR", 212: "MC", 213: "AD", 214: "ES", 216: "HU", 218: "BA", 219: "HR",
+  220: "RS", 221: "XK", 222: "IT", 225: "VA", 226: "RO", 228: "CH", 230: "CZ", 231: "SK", 232: "AT", 234: "GB",
+  235: "GB", 238: "DK", 240: "SE", 242: "NO", 244: "FI", 246: "LT", 247: "LV", 248: "EE", 250: "RU", 255: "UA",
+  257: "BY", 259: "MD", 260: "PL", 262: "DE", 266: "GI", 268: "PT", 270: "LU", 272: "IE", 274: "IS", 276: "AL",
+  278: "MT", 280: "CY", 282: "GE", 283: "AM", 284: "BG", 286: "TR", 288: "FO", 290: "GL", 292: "SM", 293: "SI",
+  294: "MK", 295: "LI", 297: "ME",
+  302: "CA", 308: "PM", 310: "US", 311: "US", 312: "US", 313: "US", 314: "US", 315: "US", 316: "US", 330: "PR",
+  334: "MX", 338: "JM", 340: "GP", 342: "BB", 350: "BM", 368: "CU", 370: "DO", 372: "HT", 374: "TT",
+  400: "AZ", 401: "KZ", 402: "BT", 404: "IN", 405: "IN", 406: "IN", 410: "PK", 412: "AF", 413: "LK", 414: "MM",
+  415: "LB", 416: "JO", 417: "SY", 418: "IQ", 419: "KW", 420: "SA", 421: "YE", 422: "OM", 424: "AE", 425: "IL",
+  426: "BH", 427: "QA", 428: "MN", 429: "NP", 432: "IR", 434: "UZ", 436: "TJ", 437: "KG", 438: "TM", 440: "JP",
+  441: "JP", 450: "KR", 452: "VN", 454: "HK", 455: "MO", 456: "KH", 457: "LA", 460: "CN", 466: "TW", 470: "BD",
+  472: "MV",
+  502: "MY", 505: "AU", 510: "ID", 514: "TL", 515: "PH", 520: "TH", 525: "SG", 528: "BN", 530: "NZ", 537: "PG",
+  542: "FJ",
+  602: "EG", 603: "DZ", 604: "MA", 605: "TN", 606: "LY", 608: "SN", 612: "CI", 620: "GH", 621: "NG", 624: "CM",
+  630: "CD", 636: "ET", 639: "KE", 640: "TZ", 641: "UG", 643: "MZ", 645: "ZM", 648: "ZW", 649: "NA", 652: "BW",
+  655: "ZA",
+  702: "BZ", 704: "GT", 706: "SV", 708: "HN", 710: "NI", 712: "CR", 714: "PA", 716: "PE", 722: "AR", 724: "BR",
+  730: "CL", 732: "CO", 734: "VE", 736: "BO", 738: "GY", 740: "EC", 744: "PY", 746: "SR", 748: "UY",
 };
 
+let names: { locale: string; of: Intl.DisplayNames } | null = null;
+
+/** The country's name in the interface language, or "country 901" for a code not in the table. */
 export function country(mcc: number): string {
-  return COUNTRIES[mcc] ?? `kraj ${mcc}`;
+  const code = ISO[mcc];
+  if (!code) return tr("country {mcc}", { mcc });
+  if (names?.locale !== locale()) names = { locale: locale(), of: new Intl.DisplayNames([locale()], { type: "region" }) };
+  return names.of.of(code) ?? code;
 }
 
 /** The region of a network's country. ITU Region 1 (Europe, Africa, the Middle East, Russia and Central Asia)

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Sighting } from "./inventory.ts";
+import { setLang } from "./i18n.ts";
 import { compass, locate, offset } from "./locate.ts";
+
+setLang("pl");
 
 const LAT0 = 52.2;
 const LON0 = 21.0;

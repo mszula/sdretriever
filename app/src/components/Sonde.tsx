@@ -4,11 +4,10 @@ import "leaflet/dist/leaflet.css";
 import { Square, Wind } from "lucide-react";
 import { useEffect, useRef } from "react";
 
+import { ago, getLang, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import type { Sonde } from "../radio/protocol.ts";
-import { ago } from "../signals.ts";
 import { store, useStore } from "../store.ts";
-import { count } from "../words.ts";
 import { ATTRIBUTION, TILES } from "./AircraftMap.tsx";
 import { TX_MARK } from "./PlacesMap.tsx";
 
@@ -23,6 +22,7 @@ export function SondeMap({ sonde, home }: { sonde: Sonde; home: { lat: number; l
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
   const fitted = useRef(0);
+  const lang = getLang();
 
   useEffect(() => {
     const m = L.map(el.current!, { zoomControl: true, scrollWheelZoom: false }).setView([52, 19.4], 6);
@@ -52,12 +52,12 @@ export function SondeMap({ sonde, home }: { sonde: Sonde; home: { lat: number; l
     }
     if (sonde.landing) {
       const icon = L.divIcon({ className: "tx-mark", iconSize: [24, 24], iconAnchor: [12, 12], html: TX_MARK });
-      L.marker(sonde.landing, { icon, keyboard: false }).bindTooltip("Przybliżone miejsce lądowania").addTo(g);
+      L.marker(sonde.landing, { icon, keyboard: false }).bindTooltip(tr("Approximate landing spot")).addTo(g);
       L.polyline([pts.at(-1) ?? sonde.landing, sonde.landing], { color: INK, weight: 1.5, dashArray: "6 5", interactive: false }).addTo(g);
       pts.push(sonde.landing);
     }
     if (home) {
-      L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 }).bindTooltip("Ty").addTo(g);
+      L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 }).bindTooltip(tr("You")).addTo(g);
       pts.push([home.lat, home.lon]);
     }
     // frame the scene when it first has a path, then again only if it has grown a lot
@@ -65,24 +65,31 @@ export function SondeMap({ sonde, home }: { sonde: Sonde; home: { lat: number; l
       m.fitBounds(L.latLngBounds(pts).pad(0.25), { maxZoom: 12 });
       fitted.current = pts.length;
     }
-  }, [sonde, home]);
+  }, [sonde, home, lang]);
 
-  return <div ref={el} className="aircraft-map" role="img" aria-label="Mapa lotu radiosondy" />;
+  return <div ref={el} className="aircraft-map" role="img" aria-label={tr("Radiosonde flight map")} />;
 }
-
-const nf = (v: number, d = 0) => v.toFixed(d).replace(".", ",");
 
 export function sondeFacts(s: Sonde, home: { lat: number; lon: number } | null): string[] {
   const f = s.last;
   const out: string[] = [];
-  if (f.alt_m !== null) out.push(`${nf(f.alt_m / 1000, 1)} km, najwyżej ${nf(s.max_alt_m / 1000, 1)} km`);
-  if (f.climb_ms !== null) out.push(f.climb_ms >= 0 ? `wznosi się ${nf(f.climb_ms, 1)} m/s` : `opada ${nf(-f.climb_ms, 1)} m/s${s.max_alt_m - (f.alt_m ?? 0) > 500 ? ", balon pękł" : ""}`);
-  if (f.speed_kmh !== null && f.heading !== null) out.push(`dryfuje ${nf(f.speed_kmh)} km/h na ${compass(f.heading)}`);
+  if (f.alt_m !== null) out.push(tr("{alt} km, peak {max} km", { alt: num(f.alt_m / 1000, 1), max: num(s.max_alt_m / 1000, 1) }));
+  if (f.climb_ms !== null) {
+    const rate = num(Math.abs(f.climb_ms), 1);
+    out.push(
+      f.climb_ms >= 0
+        ? tr("climbing {rate} m/s", { rate })
+        : s.max_alt_m - (f.alt_m ?? 0) > 500
+          ? tr("descending {rate} m/s, balloon burst", { rate })
+          : tr("descending {rate} m/s", { rate }),
+    );
+  }
+  if (f.speed_kmh !== null && f.heading !== null) out.push(tr("drifting {direction} at {speed} km/h", { direction: compass(f.heading), speed: num(f.speed_kmh) }));
   if (home && f.lat !== null && f.lon !== null) {
     const o = offset(home, { lat: f.lat, lon: f.lon });
-    out.push(`${formatDistance(o.m)} od Ciebie na ${compass(o.deg)}`);
+    out.push(tr("{distance} {direction} of you", { distance: formatDistance(o.m), direction: compass(o.deg) }));
   }
-  if (f.satellites !== null) out.push(`${f.satellites} satelitów GPS`);
+  if (f.satellites !== null) out.push(trn(f.satellites, "{n} GPS satellite", "{n} GPS satellites"));
   return out;
 }
 
@@ -94,24 +101,24 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
     <div className="rds sonde" aria-live="off">
-      <div className="ps">{s ? `Radiosonda ${s.serial}` : so ? "Śledzenie sondy" : "Może radiosonda"}</div>
+      <div className="ps">{s ? tr("Radiosonde {serial}", { serial: s.serial }) : so ? tr("Sonde tracking") : tr("Maybe a radiosonde")}</div>
       <div className="meta">
         {so
           ? so.live
             ? s
-              ? `${count(so.frames, "ramka", "ramki", "ramek")} w ${Math.round(so.seconds)} s. Skan wstrzymany.`
-              : `Czekam na ramkę od ${Math.round(so.seconds)} s.`
-            : "Stroję…"
+              ? trn(so.frames, "{n} frame in {seconds} s. Scan paused.", "{n} frames in {seconds} s. Scan paused.", { seconds: Math.round(so.seconds) })
+              : tr("Waiting {seconds} s for a frame.", { seconds: Math.round(so.seconds) })
+            : tr("Tuning…")
           : s
-            ? `Ostatnio ${ago(saved?.at ?? Date.now())}.`
-            : "Balony meteo startują ok. 11 i 23 UTC. Śledzenie pokaże pozycję i wysokość."}
+            ? tr("Last heard {ago}.", { ago: ago(saved?.at ?? Date.now()) })
+            : tr("Weather balloons launch around 11 and 23 UTC. Tracking shows position and altitude.")}
       </div>
       {s && <div className="facts">{sondeFacts(s, home).join(", ")}</div>}
       {s?.landing && (
         <div className="facts">
           {home
-            ? `Wyląduje ok. ${formatDistance(offset(home, { lat: s.landing[0], lon: s.landing[1] }).m)} od Ciebie (szacunek).`
-            : "Wyląduje mniej więcej w zaznaczonym miejscu."}
+            ? tr("Will land about {distance} from you (estimate).", { distance: formatDistance(offset(home, { lat: s.landing[0], lon: s.landing[1] }).m) })
+            : tr("Will land roughly at the marked spot.")}
         </div>
       )}
       {s && (s.last.lat !== null || s.trail.length > 0) && <SondeMap sonde={s} home={home} />}
@@ -119,11 +126,11 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
         <div className="listen">
           {so ? (
             <button className="btn primary" onClick={() => store.endSonde()}>
-              <Square className="icon" size={15} aria-hidden="true" /> Przestań śledzić
+              <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop tracking")}
             </button>
           ) : (
             <button className="btn" onClick={() => store.followSonde(freq, emitterId)}>
-              <Wind className="icon" size={16} aria-hidden="true" /> Śledź sondę
+              <Wind className="icon" size={16} aria-hidden="true" /> {tr("Track the sonde")}
             </button>
           )}
         </div>

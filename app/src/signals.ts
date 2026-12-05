@@ -2,6 +2,7 @@
 // with the band plan of the chosen region.
 import { bandAt, type Band } from "./bands.ts";
 import { FAMILIES, type Family } from "./classes.ts";
+import { tr } from "./i18n.ts";
 import type { Emitter, Identity } from "./inventory.ts";
 import type { DetectedSignal, RadioKind, RdsStation } from "./radio/protocol.ts";
 import { store, type BandPlan, type RadioState } from "./store.ts";
@@ -110,25 +111,16 @@ export function findEntry(entries: Entry[], sel: Selection): Entry | undefined {
 
 export function kindText(s: DetectedSignal): string {
   const pct = Math.round(s.activity * 100);
-  if (s.kind === "continuous") return "cały czas";
-  if (s.kind === "intermittent") return `z przerwami, ${pct}% czasu`;
-  return `krótkimi paczkami, ${s.bursts} na ${s.sweeps} przebiegów`;
+  if (s.kind === "continuous") return tr("continuously");
+  if (s.kind === "intermittent") return tr("on and off, {pct}% of the time", { pct });
+  return tr("in short bursts, {bursts} of {sweeps} sweeps", { bursts: s.bursts, sweeps: s.sweeps });
 }
 
 export function kindShort(s: DetectedSignal): string {
-  if (s.kind === "continuous") return "ciągły";
-  if (s.kind === "intermittent") return "przerywany";
-  return `paczki ${s.bursts}/${s.sweeps}`;
+  if (s.kind === "continuous") return tr("continuous");
+  if (s.kind === "intermittent") return tr("intermittent");
+  return tr("bursts {bursts}/{sweeps}", { bursts: s.bursts, sweeps: s.sweeps });
 }
 
-const rtf = new Intl.RelativeTimeFormat("pl", { numeric: "auto" });
-
-export function ago(t: number): string {
-  const s = (t - Date.now()) / 1000;
-  if (s > -60) return "przed chwilą";
-  if (s > -3600) return rtf.format(Math.round(s / 60), "minute");
-  if (s > -86400) return rtf.format(Math.round(s / 3600), "hour");
-  return rtf.format(Math.round(s / 86400), "day");
-}
-
-export { plural } from "./words.ts";
+/** "just now", "3 minutes ago": kept here for the components that import it from this module. */
+export { ago } from "./i18n.ts";

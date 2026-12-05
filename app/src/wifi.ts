@@ -1,11 +1,12 @@
 // Wi-Fi networks in words: security, standards, the BSSID's kind.
+import { tr } from "./i18n.ts";
 import type { WifiNetwork } from "./radio/protocol.ts";
 
 const SECURITY: Record<string, string> = {
-  open: "bez hasła",
-  owe: "bez hasła, szyfrowana (OWE)",
-  wep: "WEP, przestarzałe",
-  wpa: "WPA, przestarzałe",
+  get open() { return tr("open"); },
+  get owe() { return tr("open, encrypted (OWE)"); },
+  get wep() { return tr("WEP, outdated"); },
+  get wpa() { return tr("WPA, outdated"); },
   wpa2: "WPA2",
   wpa3: "WPA3",
   "wpa2/wpa3": "WPA2/WPA3",
@@ -24,7 +25,7 @@ export function standardsLabel(st: string[]): string {
   return `802.11${st.join("/")}${gen ? ` (${gen})` : ""}`;
 }
 
-export const ssidLabel = (n: Pick<WifiNetwork, "ssid">): string => n.ssid ?? "ukryta sieć";
+export const ssidLabel = (n: Pick<WifiNetwork, "ssid">): string => n.ssid ?? tr("hidden network");
 
 /** The network to name a signal by: the strongest one that shows its name. */
 export function mainNetwork<T extends WifiNetwork>(networks: T[]): T | undefined {

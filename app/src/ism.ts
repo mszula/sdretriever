@@ -1,36 +1,38 @@
 // Words for what rtl_433 reports. Its field names are its own (temperature_C, humidity…); the common ones get a
-// Polish label and a unit, the rest show as they come.
+// translated label and a unit, the rest show as they come.
+import { num, tr } from "./i18n.ts";
 import type { IsmEvent } from "./radio/protocol.ts";
 
-const num = (v: number, d = 1) => v.toFixed(d).replace(".", ",");
+/** A reading with its unit, one phrase per field. */
+type Fmt = (v: number | string | boolean) => string;
 
-type Field = { label: string; fmt: (v: number | string | boolean) => string };
+const n = (v: number | string | boolean, digits = 1) => num(Number(v), digits);
 
-const FIELDS: Record<string, Field> = {
-  temperature_C: { label: "temperatura", fmt: (v) => `${num(Number(v))} °C` },
-  temperature_F: { label: "temperatura", fmt: (v) => `${num(((Number(v) - 32) * 5) / 9)} °C` },
-  temperature_2_C: { label: "temperatura 2", fmt: (v) => `${num(Number(v))} °C` },
-  humidity: { label: "wilgotność", fmt: (v) => `${num(Number(v), 0)}%` },
-  pressure_hPa: { label: "ciśnienie", fmt: (v) => `${num(Number(v), 0)} hPa` },
-  pressure_kPa: { label: "ciśnienie", fmt: (v) => `${num(Number(v), 0)} kPa` },
-  wind_avg_m_s: { label: "wiatr", fmt: (v) => `${num(Number(v))} m/s` },
-  wind_avg_km_h: { label: "wiatr", fmt: (v) => `${num(Number(v))} km/h` },
-  wind_max_m_s: { label: "porywy", fmt: (v) => `${num(Number(v))} m/s` },
-  wind_max_km_h: { label: "porywy", fmt: (v) => `${num(Number(v))} km/h` },
-  wind_dir_deg: { label: "kierunek wiatru", fmt: (v) => `${num(Number(v), 0)}°` },
-  rain_mm: { label: "suma opadu", fmt: (v) => `${num(Number(v))} mm` },
-  rain_rate_mm_h: { label: "opad", fmt: (v) => `${num(Number(v))} mm/h` },
-  uvi: { label: "indeks UV", fmt: (v) => num(Number(v)) },
-  light_lux: { label: "światło", fmt: (v) => `${num(Number(v), 0)} lx` },
-  battery_ok: { label: "bateria", fmt: (v) => (Number(v) >= 1 ? "w porządku" : "słaba") },
-  battery_V: { label: "bateria", fmt: (v) => `${num(Number(v), 2)} V` },
-  button: { label: "przycisk", fmt: (v) => String(v) },
-  cmd: { label: "polecenie", fmt: (v) => String(v) },
-  state: { label: "stan", fmt: (v) => String(v) },
-  code: { label: "kod", fmt: (v) => String(v) },
-  power_W: { label: "moc", fmt: (v) => `${num(Number(v), 0)} W` },
-  energy_kWh: { label: "energia", fmt: (v) => `${num(Number(v), 2)} kWh` },
-  moisture: { label: "wilgotność gleby", fmt: (v) => `${num(Number(v), 0)}%` },
+const FIELDS: Record<string, Fmt> = {
+  temperature_C: (v) => tr("temperature {value} °C", { value: n(v) }),
+  temperature_F: (v) => tr("temperature {value} °C", { value: num(((Number(v) - 32) * 5) / 9, 1) }),
+  temperature_2_C: (v) => tr("temperature 2 {value} °C", { value: n(v) }),
+  humidity: (v) => tr("humidity {value}%", { value: n(v, 0) }),
+  pressure_hPa: (v) => tr("pressure {value} hPa", { value: n(v, 0) }),
+  pressure_kPa: (v) => tr("pressure {value} kPa", { value: n(v, 0) }),
+  wind_avg_m_s: (v) => tr("wind {value} m/s", { value: n(v) }),
+  wind_avg_km_h: (v) => tr("wind {value} km/h", { value: n(v) }),
+  wind_max_m_s: (v) => tr("gusts {value} m/s", { value: n(v) }),
+  wind_max_km_h: (v) => tr("gusts {value} km/h", { value: n(v) }),
+  wind_dir_deg: (v) => tr("wind direction {value}°", { value: n(v, 0) }),
+  rain_mm: (v) => tr("rain total {value} mm", { value: n(v) }),
+  rain_rate_mm_h: (v) => tr("rain {value} mm/h", { value: n(v) }),
+  uvi: (v) => tr("UV index {value}", { value: n(v) }),
+  light_lux: (v) => tr("light {value} lx", { value: n(v, 0) }),
+  battery_ok: (v) => (Number(v) >= 1 ? tr("battery OK") : tr("battery low")),
+  battery_V: (v) => tr("battery {value} V", { value: n(v, 2) }),
+  button: (v) => tr("button {value}", { value: String(v) }),
+  cmd: (v) => tr("command {value}", { value: String(v) }),
+  state: (v) => tr("state {value}", { value: String(v) }),
+  code: (v) => tr("code {value}", { value: String(v) }),
+  power_W: (v) => tr("power {value} W", { value: n(v, 0) }),
+  energy_kWh: (v) => tr("energy {value} kWh", { value: n(v, 2) }),
+  moisture: (v) => tr("soil moisture {value}%", { value: n(v, 0) }),
 };
 
 /** Fields that describe the reception or the message itself, not the device. */
@@ -42,12 +44,14 @@ export function ismFacts(ev: IsmEvent): string[] {
   for (const [k, v] of Object.entries(ev)) {
     if (META.has(k) || v === null || v === undefined) continue;
     const f = FIELDS[k];
-    out.push(f ? `${f.label} ${f.fmt(v)}` : `${k.replace(/_/g, " ")} ${String(v)}`);
+    out.push(f ? f(v) : `${k.replace(/_/g, " ")} ${String(v)}`);
   }
   return out;
 }
 
-/** "id 191, kanał 2" */
+/** "id 191, channel 2" */
 export function ismIdentity(ev: IsmEvent): string {
-  return [ev.id !== undefined ? `id ${ev.id}` : null, ev.channel !== undefined ? `kanał ${ev.channel}` : null].filter(Boolean).join(", ");
+  return [ev.id !== undefined ? `id ${ev.id}` : null, ev.channel !== undefined ? tr("channel {channel}", { channel: String(ev.channel) }) : null]
+    .filter(Boolean)
+    .join(", ");
 }

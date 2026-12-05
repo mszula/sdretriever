@@ -2,28 +2,28 @@
 // heard, and the ACARS messages (registration, flight, label, text).
 import { RadioReceiver, Square } from "lucide-react";
 
+import { clock, num, tr, trn } from "../i18n.ts";
 import { region } from "../region.ts";
 import { store, useStore } from "../store.ts";
-import { count } from "../words.ts";
 
-/** What common ACARS labels mean (ARINC 618/620), in Polish. */
-const LABELS: Record<string, string> = {
-  H1: "wiadomość systemów pokładowych",
-  B9: "prośba o ATIS",
-  B6: "prośba o zgodę oceaniczną",
-  "5Z": "wiadomość do linii lotniczej",
-  Q0: "test łącza",
-  "_d": "potwierdzenie",
-  "10": "raport z lotu",
-  "15": "raport pozycji",
-  "16": "raport pozycji",
-  "80": "raport OOOI (odlot, start, lądowanie, przylot)",
-  SA: "status łącza",
-  "4N": "pozycja i dane lotu",
-  "2Z": "dane lotu",
-  QQ: "raport startu",
-  QR: "raport lądowania",
-};
+/** What common ACARS labels mean (ARINC 618/620). */
+const LABELS = new Map<string, () => string>([
+  ["H1", () => tr("onboard systems message")],
+  ["B9", () => tr("ATIS request")],
+  ["B6", () => tr("oceanic clearance request")],
+  ["5Z", () => tr("airline message")],
+  ["Q0", () => tr("link test")],
+  ["_d", () => tr("acknowledgement")],
+  ["10", () => tr("flight report")],
+  ["15", () => tr("position report")],
+  ["16", () => tr("position report")],
+  ["80", () => tr("OOOI report (out, off, on, in)")],
+  ["SA", () => tr("link status")],
+  ["4N", () => tr("position and flight data")],
+  ["2Z", () => tr("flight data")],
+  ["QQ", () => tr("takeoff report")],
+  ["QR", () => tr("landing report")],
+]);
 
 const hex = (a: number) => a.toString(16).toUpperCase().padStart(6, "0");
 
@@ -33,22 +33,27 @@ export function Vdl2Section() {
   const s = v?.summary;
   const aircraft = s?.stations.filter((x) => x.kind === "aircraft") ?? [];
   const ground = s?.stations.filter((x) => x.kind === "ground") ?? [];
-  const clock = (t: number) => new Date((v?.startedAt ?? 0) + t * 1000).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const at = (t: number) => clock((v?.startedAt ?? 0) + t * 1000, true);
   const name = (addr: number) => {
     const a = aircraft.find((x) => x.addr === addr);
     return a ? [a.reg, a.flight].filter(Boolean).join(" ") || hex(addr) : hex(addr);
   };
   const ch = region().vdl2;
-  const span = `${(Math.min(...ch) / 1e6).toFixed(3).replace(".", ",")}–${(Math.max(...ch) / 1e6).toFixed(3).replace(".", ",")} MHz`;
+  const span = `${num(Math.min(...ch) / 1e6, 3)}–${num(Math.max(...ch) / 1e6, 3)} MHz`;
+  const planes = trn(aircraft.length, "{n} aircraft", "{n} aircraft");
   let text: string;
   if (snap.vdl2) {
     text = !snap.vdl2.live
-      ? `Stroję na ${span}…`
-      : `${count(aircraft.length, "samolot", "samoloty", "samolotów")}, ${count(ground.length, "stacja naziemna", "stacje naziemne", "stacji naziemnych")}, słucham ${Math.round(snap.vdl2.seconds)} s.`;
+      ? tr("Tuning to {freq}…", { freq: span })
+      : tr("{aircraft}, {ground}, listening for {seconds} s.", {
+          aircraft: planes,
+          ground: trn(ground.length, "{n} ground station", "{n} ground stations"),
+          seconds: Math.round(snap.vdl2.seconds),
+        });
   } else if (s) {
-    text = `Ostatnio ${count(aircraft.length, "samolot", "samoloty", "samolotów")} i ${count(s.messages.length, "wiadomość", "wiadomości", "wiadomości")} ACARS.`;
+    text = tr("Last heard {aircraft} and {messages}.", { aircraft: planes, messages: trn(s.messages.length, "{n} ACARS message", "{n} ACARS messages") });
   } else {
-    text = `Wiadomości ACARS od samolotów na ${span}. Zasięg to setki kilometrów.`;
+    text = tr("ACARS messages from aircraft on {freq}. Range is hundreds of kilometres.", { freq: span });
   }
   return (
     <section className="vdl2">
@@ -56,28 +61,29 @@ export function Vdl2Section() {
         {text}{" "}
         <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (snap.vdl2 ? store.endVdl2() : store.listenVdl2())}>
           {snap.vdl2 ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioReceiver className="icon" size={16} aria-hidden="true" />}{" "}
-          {snap.vdl2 ? "Zakończ nasłuch" : "Nasłuchuj VDL2"}
+          {snap.vdl2 ? tr("End monitoring") : tr("Monitor VDL2")}
         </button>
       </p>
       {aircraft.length > 0 && (
         <ul className="plain">
           {aircraft.map((a) => (
             <li key={a.addr}>
-              {a.reg ?? "bez rejestracji"} <span className="sub">{[a.flight && `lot ${a.flight}`, `ICAO ${hex(a.addr)}`, count(a.frames, "ramka", "ramki", "ramek")].filter(Boolean).join(", ")}</span>
+              {a.reg ?? tr("no registration")}{" "}
+              <span className="sub">{[a.flight && tr("flight {flight}", { flight: a.flight }), `ICAO ${hex(a.addr)}`, trn(a.frames, "{n} frame", "{n} frames")].filter(Boolean).join(", ")}</span>
             </li>
           ))}
         </ul>
       )}
       {s && s.messages.length > 0 && (
         <table className="aircraft aprs-log">
-          <caption>Wiadomości ACARS</caption>
+          <caption>{tr("ACARS messages")}</caption>
           <tbody>
             {[...s.messages].reverse().slice(0, 12).map((m, i) => (
               <tr key={`${m.t}-${i}`}>
-                <td>{clock(m.t)}</td>
+                <td>{at(m.t)}</td>
                 <th scope="row">{name(m.from)}</th>
-                <td title={`etykieta ${m.acars.label}`}>{LABELS[m.acars.label] ?? m.acars.label}</td>
-                <td>{m.acars.text || "bez treści"}</td>
+                <td title={tr("label {label}", { label: m.acars.label })}>{LABELS.get(m.acars.label)?.() ?? m.acars.label}</td>
+                <td>{m.acars.text || tr("no text")}</td>
               </tr>
             ))}
           </tbody>

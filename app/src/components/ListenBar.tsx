@@ -3,6 +3,7 @@
 import { Headphones, Pencil, Square, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { locale, num, tr } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { SquelchKind } from "../radio/protocol.ts";
 import { store, useStore } from "../store.ts";
@@ -41,12 +42,12 @@ export function ListenBar() {
   const title = l.station?.ps.trim();
 
   return (
-    <section className="receiver" aria-label="Odbiornik">
+    <section className="receiver" aria-label={tr("Receiver")}>
       <div className="rx-head">
         <span className={`lamp${l.live && l.open ? " on" : ""}`} aria-hidden="true" />
         <Headphones className="icon" size={16} aria-hidden="true" />
         <span className="rx-state">
-          {!l.live ? "Stroję…" : s.mode === "wfm" ? (title ? title : "Radio FM") : l.open ? "Słychać sygnał" : "Cisza"}
+          {!l.live ? tr("Tuning…") : s.mode === "wfm" ? (title ? title : tr("FM station")) : l.open ? tr("Hearing a signal") : tr("Silence")}
         </span>
         {l.station?.rt && s.mode === "wfm" && <span className="rx-rt">{l.station.rt.trim()}</span>}
       </div>
@@ -63,14 +64,14 @@ export function ListenBar() {
         ) : (
           <Dial hz={l.freqHz} place={place} onPlace={setPlace} onStep={step} />
         )}
-        <button className="rx-edit" onClick={() => setEditing(!editing)} aria-label="Wpisz częstotliwość" title="Wpisz częstotliwość">
+        <button className="rx-edit" onClick={() => setEditing(!editing)} aria-label={tr("Enter a frequency")} title={tr("Enter a frequency")}>
           <Pencil size={14} aria-hidden="true" />
         </button>
-        <span className="rx-step">krok {formatStep(place)}</span>
+        <span className="rx-step">{tr("step {step}", { step: formatStep(place) })}</span>
       </div>
 
       <div className="rx-controls">
-        <div className="rx-group" role="radiogroup" aria-label="Rodzaj modulacji">
+        <div className="rx-group" role="radiogroup" aria-label={tr("Modulation")}>
           {MODES.map((m) => (
             <button
               key={m.mode}
@@ -85,7 +86,7 @@ export function ListenBar() {
         </div>
 
         {info.widths.length > 1 && (
-          <div className="rx-group" role="radiogroup" aria-label="Szerokość kanału">
+          <div className="rx-group" role="radiogroup" aria-label={tr("Channel width")}>
             {[...info.widths].sort((a, b) => a - b).map((w) => (
               <button key={w} role="radio" aria-checked={s.bandwidthHz === w} onClick={() => store.tune({ settings: { ...s, bandwidthHz: w } })}>
                 {formatStep(w)}
@@ -96,12 +97,12 @@ export function ListenBar() {
 
         {s.mode !== "wfm" && (
           <div className="rx-squelch">
-            <div className="rx-group" role="radiogroup" aria-label="Blokada szumu">
+            <div className="rx-group" role="radiogroup" aria-label={tr("Squelch")}>
               {(
                 [
-                  ["off", "Bez blokady"],
-                  ["auto", "Auto"],
-                  ["level", "Próg"],
+                  ["off", tr("No squelch")],
+                  ["auto", tr("Auto")],
+                  ["level", tr("Threshold")],
                 ] as const
               ).map(([k, label]) => (
                 <button key={k} role="radio" aria-checked={s.squelch === k} onClick={() => setSquelch(k)}>
@@ -120,7 +121,7 @@ export function ListenBar() {
                 max={METER_HI}
                 step={1}
                 value={s.squelchDb}
-                aria-label="Próg blokady szumu"
+                aria-label={tr("Squelch threshold")}
                 aria-valuetext={`${s.squelchDb} dB`}
                 onChange={(e) => store.tune({ settings: { ...s, squelchDb: Number(e.target.value) } })}
               />
@@ -131,12 +132,12 @@ export function ListenBar() {
 
         <label className="rx-volume">
           <Volume2 size={16} aria-hidden="true" />
-          <span className="sr-only">Głośność</span>
+          <span className="sr-only">{tr("Volume")}</span>
           <input type="range" min={0} max={1} step={0.05} value={snap.volume} onChange={(e) => store.setVolume(Number(e.target.value))} />
         </label>
 
         <button className="btn rx-stop" onClick={() => void store.endListening()}>
-          <Square className="icon" size={14} aria-hidden="true" /> Przestań słuchać
+          <Square className="icon" size={14} aria-hidden="true" /> {tr("Stop listening")}
         </button>
       </div>
     </section>
@@ -170,18 +171,20 @@ function Dial({ hz, place, onPlace, onStep }: { hz: number; place: number; onPla
 
   const digits = String(Math.round(hz)).padStart(10, "0");
   const lead = digits.search(/[1-9]/);
-  const mhz = (hz / 1e6).toLocaleString("pl-PL", { minimumFractionDigits: 6, maximumFractionDigits: 6 });
+  const mhz = num(hz / 1e6, 6);
+  // the decimal separator between the MHz and kHz digits, as the language writes it
+  const sep = num(1.5, 1).replace(/\d/g, "");
   return (
     <div
       ref={ref}
       className="dial"
       role="spinbutton"
       tabIndex={0}
-      aria-label="Częstotliwość"
+      aria-label={tr("Frequency")}
       aria-valuenow={hz}
       aria-valuemin={MIN_HZ}
       aria-valuemax={MAX_HZ}
-      aria-valuetext={`${mhz} MHz, krok ${formatStep(place)}`}
+      aria-valuetext={tr("{freq} MHz, step {step}", { freq: mhz, step: formatStep(place) })}
       onKeyDown={(e) => {
         const i = PLACES.indexOf(place);
         if (e.key === "ArrowUp") onStep(1);
@@ -203,7 +206,7 @@ function Dial({ hz, place, onPlace, onStep }: { hz: number; place: number; onPla
           >
             {digits[i]}
           </span>
-          {p === 1e6 && <span className="sep">,</span>}
+          {p === 1e6 && <span className="sep">{sep}</span>}
           {(p === 1e9 || p === 1e3) && <span className="gap" />}
         </span>
       ))}
@@ -213,7 +216,7 @@ function Dial({ hz, place, onPlace, onStep }: { hz: number; place: number; onPla
 }
 
 function FreqInput({ hz, onDone }: { hz: number; onDone: (hz: number | null) => void }) {
-  const [text, setText] = useState((hz / 1e6).toLocaleString("pl-PL", { maximumFractionDigits: 6, useGrouping: false }));
+  const [text, setText] = useState((hz / 1e6).toLocaleString(locale(), { maximumFractionDigits: 6, useGrouping: false }));
   const done = useRef(false);
   const finish = (v: number | null) => {
     if (done.current) return;
@@ -236,7 +239,7 @@ function FreqInput({ hz, onDone }: { hz: number; onDone: (hz: number | null) => 
         autoFocus
         onFocus={(e) => e.target.select()}
         inputMode="decimal"
-        aria-label="Częstotliwość w MHz"
+        aria-label={tr("Frequency in MHz")}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === "Escape" && finish(null)}

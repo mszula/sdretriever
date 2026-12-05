@@ -5,6 +5,7 @@
 // The region is the user's choice in the settings or, by default, a guess: the country the mobile networks on
 // the air announce (MCC from GSM, LTE or TETRA cells), else the browser's time zone.
 import { regionOfMcc } from "./countries.ts";
+import { msg } from "./i18n.ts";
 
 export type RegionId =
   | "europe"
@@ -24,6 +25,7 @@ export type PlanId = "cept" | "fcc" | "world";
 
 export type Region = {
   id: RegionId;
+  /** English; tr() where shown. */
   label: string;
   /** The national APRS channel (1200 bd AFSK), Hz. */
   aprsHz: number;
@@ -43,17 +45,17 @@ const VDL2_NORTH_AMERICA = [136.65e6, 136.7e6, 136.8e6, 136.975e6];
 const VDL2_ANY = [...new Set([...VDL2_NORTH_AMERICA, ...VDL2_EUROPE])].sort((a, b) => a - b);
 
 export const REGIONS: Region[] = [
-  { id: "europe", label: "Europa, Afryka, Bliski Wschód", aprsHz: 144.8e6, vdl2: VDL2_EUROPE, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6], plan: "cept" },
-  { id: "north_america", label: "USA, Kanada, Meksyk", aprsHz: 144.39e6, vdl2: VDL2_NORTH_AMERICA, tv: "atsc", tvTopHz: 608e6, ism: [315e6, 915e6, 433.92e6], plan: "fcc" },
-  { id: "latin_america", label: "Ameryka Łacińska", aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6, 315e6], plan: "world" },
-  { id: "brazil", label: "Brazylia", aprsHz: 145.57e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], plan: "world" },
-  { id: "japan", label: "Japonia", aprsHz: 144.66e6, vdl2: VDL2_ANY, tv: "japan", tvTopHz: 710e6, ism: [315e6, 920.6e6, 426e6], plan: "world" },
-  { id: "china", label: "Chiny", aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "china", tvTopHz: 698e6, ism: [433.92e6, 315e6], plan: "world" },
-  { id: "taiwan", label: "Tajwan", aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], plan: "world" },
-  { id: "korea", label: "Korea Południowa", aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 920e6], plan: "world" },
-  { id: "australia", label: "Australia", aprsHz: 145.175e6, vdl2: VDL2_ANY, tv: "australia", tvTopHz: 694e6, ism: [433.92e6, 915e6], plan: "world" },
-  { id: "new_zealand", label: "Nowa Zelandia", aprsHz: 144.575e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 921e6], plan: "world" },
-  { id: "asia", label: "Pozostała Azja i Oceania", aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6, 915e6], plan: "world" },
+  { id: "europe", label: msg("Europe, Africa, Middle East"), aprsHz: 144.8e6, vdl2: VDL2_EUROPE, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6], plan: "cept" },
+  { id: "north_america", label: msg("USA, Canada, Mexico"), aprsHz: 144.39e6, vdl2: VDL2_NORTH_AMERICA, tv: "atsc", tvTopHz: 608e6, ism: [315e6, 915e6, 433.92e6], plan: "fcc" },
+  { id: "latin_america", label: msg("Latin America"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6, 315e6], plan: "world" },
+  { id: "brazil", label: msg("Brazil"), aprsHz: 145.57e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], plan: "world" },
+  { id: "japan", label: msg("Japan"), aprsHz: 144.66e6, vdl2: VDL2_ANY, tv: "japan", tvTopHz: 710e6, ism: [315e6, 920.6e6, 426e6], plan: "world" },
+  { id: "china", label: msg("China"), aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "china", tvTopHz: 698e6, ism: [433.92e6, 315e6], plan: "world" },
+  { id: "taiwan", label: msg("Taiwan"), aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], plan: "world" },
+  { id: "korea", label: msg("South Korea"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 920e6], plan: "world" },
+  { id: "australia", label: msg("Australia"), aprsHz: 145.175e6, vdl2: VDL2_ANY, tv: "australia", tvTopHz: 694e6, ism: [433.92e6, 915e6], plan: "world" },
+  { id: "new_zealand", label: msg("New Zealand"), aprsHz: 144.575e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 921e6], plan: "world" },
+  { id: "asia", label: msg("Rest of Asia and Oceania"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6, 915e6], plan: "world" },
 ];
 
 /** APRS channels in use somewhere, for the user to pick another one (a border, a trip, a local custom). */

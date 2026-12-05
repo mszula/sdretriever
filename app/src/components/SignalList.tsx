@@ -4,7 +4,8 @@ import { useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { categoryLabel } from "../ble.ts";
 import { FAMILIES, classLabel, type Family } from "../classes.ts";
-import { findEntry, kindShort, plural, shownFreq, type Entry, type Selection } from "../signals.ts";
+import { tr, trn } from "../i18n.ts";
+import { findEntry, kindShort, shownFreq, type Entry, type Selection } from "../signals.ts";
 import type { BleReport } from "../radio/protocol.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import { country } from "../tetra.ts";
@@ -60,20 +61,20 @@ export function SignalList(props: Props) {
     <section aria-labelledby="around-title">
       <div className="pane-title">
         <h2 id="around-title" className="sr-only">
-          Sygnały
+          {tr("Signals")}
         </h2>
-        {fresh > 0 && <span className="count">{fresh} {plural(fresh, "nowy", "nowe", "nowych")} w tym skanie</span>}
+        {fresh > 0 && <span className="count">{trn(fresh, "{n} new in this scan", "{n} new in this scan")}</span>}
         <span className="spacer" />
         {hidden > 0 && (
           <label className="toggle">
             <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
-            Pokaż ukryte ({hidden})
+            {tr("Show hidden ({n})", { n: hidden })}
           </label>
         )}
         {spurs > 0 && (
           <label className="toggle">
             <input type="checkbox" checked={showSpurs} onChange={(e) => onShowSpurs(e.target.checked)} />
-            Pokaż zakłócenia HackRF ({spurs})
+            {tr("Show HackRF interference ({n})", { n: spurs })}
           </label>
         )}
       </div>
@@ -82,7 +83,7 @@ export function SignalList(props: Props) {
         <Progress
           value={hackrf.sweeps}
           max={MIN_SWEEPS.hackrf}
-          label={`Pierwszy przegląd pasma, przebieg ${hackrf.sweeps} z ${MIN_SWEEPS.hackrf}.`}
+          label={tr("First look at the band, sweep {done} of {target}.", { done: hackrf.sweeps, target: MIN_SWEEPS.hackrf })}
         />
       )}
       {!warming && shown.length > 0 && rec.enabled && known < shown.length && (
@@ -91,11 +92,11 @@ export function SignalList(props: Props) {
           max={shown.length}
           label={
             store.snap.listening || store.snap.tracking || store.snap.sensing
-              ? `Rozpoznane ${known} z ${shown.length}. Reszta czeka, aż zwolnisz radio.`
+              ? tr("Recognised {known} of {total}. The rest waits until you free the radio.", { known, total: shown.length })
               : [
-                  `Rozpoznane ${known} z ${shown.length}.`,
-                  now && `Teraz ${formatFreq(shownFreq(now), shownFreq(now) >= 1e9 ? 4 : 3)}.`,
-                  rec.waiting.length > 0 && `W kolejce ${rec.waiting.length}.`,
+                  tr("Recognised {known} of {total}.", { known, total: shown.length }),
+                  now && tr("Now {freq}.", { freq: formatFreq(shownFreq(now), shownFreq(now) >= 1e9 ? 4 : 3) }),
+                  rec.waiting.length > 0 && tr("{n} in the queue.", { n: rec.waiting.length }),
                 ]
                   .filter(Boolean)
                   .join(" ")
@@ -105,9 +106,9 @@ export function SignalList(props: Props) {
 
       {shown.length > 40 && radios.some((r) => r.kind === "hackrf" && r.grid && !r.fingerprint && !r.recording) && (
         <p className="hint">
-          Część z nich to zakłócenia z samego HackRF. Nagraj jego odcisk (15 sekund bez anteny), a znikną.{" "}
+          {tr("Some of these are interference from the HackRF itself. Record its fingerprint (15 seconds without the antenna) and they go away.")}{" "}
           <button className="btn" onClick={onFingerprint}>
-            Nagraj odcisk
+            {tr("Record fingerprint")}
           </button>
         </p>
       )}
@@ -116,10 +117,10 @@ export function SignalList(props: Props) {
         <p className="note empty">
           {empty ??
             (scanning
-              ? "Pierwsze sygnały pojawią się po kilkunastu sekundach."
+              ? tr("The first signals show up after a dozen seconds or so.")
               : radios.some((r) => r.status !== "absent")
-                ? "Włącz skan, a tu pojawi się wszystko, co nadaje w okolicy."
-                : "Podłącz HackRF albo RTL-SDR, żeby zacząć.")}
+                ? tr("Start the scan and everything on the air nearby shows up here.")
+                : tr("Connect a HackRF or an RTL-SDR to start."))}
         </p>
       )}
 
@@ -147,7 +148,7 @@ export function SignalList(props: Props) {
             ))}
             {g.items.length > PER_GROUP && (
               <button className="more" aria-expanded={expanded} onClick={toggle}>
-                {expanded ? "Pokaż tylko najsilniejsze" : `Pokaż wszystkie (${g.items.length})`}
+                {expanded ? tr("Show only the strongest") : tr("Show all ({n})", { n: g.items.length })}
               </button>
             )}
           </div>
@@ -179,17 +180,17 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
       onClick={() => onSelect({ radio: e.radio, freq: s.freq })}
     >
       <span className="bar" style={{ background: e.color }} />
-      <span className="state" title={state === "now" ? "Rozpoznaję" : state === "waiting" ? "Czeka na rozpoznanie" : undefined}>
+      <span className="state" title={state === "now" ? tr("Recognising") : state === "waiting" ? tr("Waiting to be recognised") : undefined}>
         <StateIcon state={state} family={e.family} color={e.color} />
       </span>
       <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>
       <span className="what">
         <div className="name">
-          {e.emitter?.starred && <Star className="icon mark" size={14} aria-label="oznaczony jako ciekawy" />}
-          {e.emitter?.hidden && <EyeOff className="icon muted" size={14} aria-label="ukryty" />}
-          {name ?? <span className="pending">{e.hint ? `${e.hint.label}?` : "Niesprawdzony"}</span>}
-          {e.emitter?.watched && <span className="watch">obserwowany</span>}
-          {e.isNew && !e.spur && <span className="new">nowy</span>}
+          {e.emitter?.starred && <Star className="icon mark" size={14} aria-label={tr("marked as interesting")} />}
+          {e.emitter?.hidden && <EyeOff className="icon muted" size={14} aria-label={tr("hidden")} />}
+          {name ?? <span className="pending">{e.hint ? `${e.hint.label}?` : tr("Not checked")}</span>}
+          {e.emitter?.watched && <span className="watch">{tr("watched")}</span>}
+          {e.isNew && !e.spur && <span className="new">{tr("new")}</span>}
         </div>
         <div className="sub">
           {e.rds?.rt
@@ -201,7 +202,13 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
               : e.identity?.dect
               ? e.identity.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ")
               : e.identity?.tetra
-              ? `${country(e.identity.tetra.mcc)}, kolor ${e.identity.tetra.colour}${e.identity.tetra.sysinfo ? `, obszar ${e.identity.tetra.sysinfo.location_area}` : ""}`
+              ? [
+                  country(e.identity.tetra.mcc),
+                  tr("colour {n}", { n: e.identity.tetra.colour }),
+                  e.identity.tetra.sysinfo && tr("area {n}", { n: e.identity.tetra.sysinfo.location_area }),
+                ]
+                  .filter(Boolean)
+                  .join(", ")
               : e.identity?.adsb
               ? e.identity.adsb.aircraft.map((a) => a.callsign || a.icao).join(", ")
               : e.identity?.ble
@@ -214,7 +221,7 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
           {e.radio === "rtlsdr" && ", RTL-SDR"}
         </div>
       </span>
-      <span className="strength" title="Siła ponad szumem">
+      <span className="strength" title={tr("Strength above the noise")}>
         <span className="track">
           <span className="fill" style={{ display: "block", width: `${strength}%`, background: e.color }} />
         </span>

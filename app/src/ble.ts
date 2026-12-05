@@ -1,6 +1,7 @@
 // Words for what the Bluetooth LE decoder (dsp/src/ble.rs) returns as numbers and keys.
 // Apple's Continuity codes come from reverse engineering. Nearby Info's activity codes
 // are left out: on current iPhones the old tables read nonsense ("driving" for a phone on a desk).
+import { tr } from "./i18n.ts";
 import type { BleDevice } from "./radio/protocol.ts";
 
 const COMPANIES: Record<number, string> = {
@@ -25,9 +26,14 @@ const UUID16: Record<number, string> = {
 };
 
 const APPLE: Record<number, string> = {
-  0x02: "iBeacon", 0x03: "AirPrint", 0x05: "AirDrop", 0x06: "HomeKit", 0x07: "parowanie słuchawek",
-  0x08: "Hey Siri", 0x09: "odbiornik AirPlay", 0x0a: "źródło AirPlay", 0x0b: "Magic Switch", 0x0c: "Handoff",
-  0x0d: "cel udostępniania internetu", 0x0e: "hotspot", 0x0f: "Nearby Action", 0x10: "Nearby Info", 0x12: "Find My",
+  0x02: "iBeacon", 0x03: "AirPrint", 0x05: "AirDrop", 0x06: "HomeKit",
+  get 0x07() { return tr("headphone pairing"); },
+  0x08: "Hey Siri",
+  get 0x09() { return tr("AirPlay target"); },
+  get 0x0a() { return tr("AirPlay source"); },
+  0x0b: "Magic Switch", 0x0c: "Handoff",
+  get 0x0d() { return tr("tethering target"); },
+  0x0e: "hotspot", 0x0f: "Nearby Action", 0x10: "Nearby Info", 0x12: "Find My",
 };
 
 const AIRPODS: Record<number, string> = {
@@ -38,57 +44,77 @@ const AIRPODS: Record<number, string> = {
 };
 
 const NEARBY_ACTION: Record<number, string> = {
-  0x01: "konfiguracja Apple TV", 0x05: "konfiguracja zegarka", 0x06: "parowanie Apple TV", 0x08: "udostępnianie hasła Wi-Fi",
-  0x09: "konfiguracja iPhone'a", 0x0b: "konfiguracja głośnika",
+  get 0x01() { return tr("Apple TV setup"); },
+  get 0x05() { return tr("watch setup"); },
+  get 0x06() { return tr("Apple TV pairing"); },
+  get 0x08() { return tr("Wi-Fi password sharing"); },
+  get 0x09() { return tr("iPhone setup"); },
+  get 0x0b() { return tr("speaker setup"); },
 };
 
 const MS_CDP: Record<number, string> = {
-  1: "Xbox One", 6: "iPhone", 7: "iPad", 8: "Android", 9: "Windows (stacjonarny)", 11: "Windows Phone", 12: "Linux",
-  13: "Windows IoT", 14: "Surface Hub", 15: "Windows (laptop)", 16: "Windows (tablet)",
+  1: "Xbox One", 6: "iPhone", 7: "iPad", 8: "Android",
+  get 9() { return tr("Windows (desktop)"); },
+  11: "Windows Phone", 12: "Linux", 13: "Windows IoT", 14: "Surface Hub", 15: "Windows (laptop)", 16: "Windows (tablet)",
 };
 
 const APPEARANCE: Record<number, string> = {
-  1: "telefon", 2: "komputer", 3: "zegarek", 4: "zegar", 5: "wyświetlacz", 6: "pilot", 7: "okulary", 8: "znacznik",
-  9: "brelok", 10: "odtwarzacz", 12: "termometr", 13: "pulsometr", 15: "klawiatura, mysz lub pad", 17: "krokomierz",
-  18: "czujnik rowerowy", 37: "słuchawki lub głośnik",
+  get 1() { return tr("phone"); },
+  get 2() { return tr("computer"); },
+  get 3() { return tr("watch"); },
+  get 4() { return tr("clock"); },
+  get 5() { return tr("display"); },
+  get 6() { return tr("remote control"); },
+  get 7() { return tr("glasses"); },
+  get 8() { return tr("tag"); },
+  get 9() { return tr("keyring"); },
+  get 10() { return tr("media player"); },
+  get 12() { return tr("thermometer"); },
+  get 13() { return tr("heart rate monitor"); },
+  get 15() { return tr("keyboard, mouse or gamepad"); },
+  get 17() { return tr("pedometer"); },
+  get 18() { return tr("cycling sensor"); },
+  get 37() { return tr("headphones or speaker"); },
 };
 
-const FIND_MY_KIND = ["urządzenie Apple", "AirTag", "akcesorium Find My", "AirPods"];
+const findMyKind = (k: number): string | undefined =>
+  [tr("Apple device"), "AirTag", tr("Find My accessory"), "AirPods"][k];
 
 const EDDYSTONE: Record<number, string> = {
-  0x00: "UID", 0x10: "URL", 0x20: "TLM", 0x30: "EID", 0x40: "Google Find Hub", 0x41: "Google Find Hub, alarm śledzenia",
+  0x00: "UID", 0x10: "URL", 0x20: "TLM", 0x30: "EID", 0x40: "Google Find Hub",
+  get 0x41() { return tr("Google Find Hub, tracking alert"); },
 };
 
 export const BLE_CATEGORIES: Record<string, string> = {
-  scanner: "Skaner urządzeń",
-  apple_headphones: "Słuchawki Apple lub Beats",
-  airplay_receiver: "Odbiornik AirPlay",
+  get scanner() { return tr("Device scanner"); },
+  get apple_headphones() { return tr("Apple or Beats headphones"); },
+  get airplay_receiver() { return tr("AirPlay receiver"); },
   apple_watch: "Apple Watch",
-  apple_device: "iPhone, iPad lub Mac",
+  get apple_device() { return tr("iPhone, iPad or Mac"); },
   find_my: "Find My",
-  apple_other: "Sprzęt Apple",
-  ms_cdp: "Windows lub Xbox",
-  swift_pair: "Akcesorium Windows",
-  tv: "Telewizor",
-  watch: "Zegarek lub opaska",
-  headphones: "Słuchawki lub głośnik",
+  get apple_other() { return tr("Apple hardware"); },
+  get ms_cdp() { return tr("Windows or Xbox"); },
+  get swift_pair() { return tr("Windows accessory"); },
+  get tv() { return tr("TV set"); },
+  get watch() { return tr("Watch or fitness band"); },
+  get headphones() { return tr("Headphones or speaker"); },
   google_find_hub: "Google Find Hub",
-  tag: "Znacznik lub brelok",
-  fast_pair: "Akcesorium Fast Pair",
-  google_android: "Telefon z Androidem",
+  get tag() { return tr("Tag or keyring"); },
+  get fast_pair() { return tr("Fast Pair accessory"); },
+  get google_android() { return tr("Android phone"); },
   samsung: "Samsung",
-  exposure_notification: "Powiadomienia o kontaktach",
+  get exposure_notification() { return tr("Exposure notifications"); },
   xiaomi: "Xiaomi",
-  tile: "Znacznik Tile",
-  other: "Inne",
+  get tile() { return tr("Tile tag"); },
+  get other() { return tr("Other"); },
 };
 
 const ADDRESS_KINDS: Record<string, string> = {
-  public: "adres stały",
-  static: "adres losowy stały",
-  rpa: "adres prywatny zmienny",
-  nrpa: "adres jednorazowy",
-  random: "adres losowy",
+  get public() { return tr("public address"); },
+  get static() { return tr("static random address"); },
+  get rpa() { return tr("rotating private address"); },
+  get nrpa() { return tr("one-time address"); },
+  get random() { return tr("random address"); },
 };
 
 const hex = (v: number, n: number) => `0x${v.toString(16).toUpperCase().padStart(n, "0")}`;
@@ -104,27 +130,34 @@ export function addressKind(kind: string): string {
 /** What one advertiser's packets say, one short phrase each. */
 export function bleFacts(d: BleDevice): string[] {
   const out: string[] = [];
-  for (const n of d.names) out.push(`nazwa „${n}”`);
-  for (const c of d.companies) if (c !== 0x004c || !d.apple.length) out.push(COMPANIES[c] ?? `producent ${hex(c, 4)}`);
+  for (const n of d.names) out.push(tr("name “{name}”", { name: n }));
+  for (const c of d.companies) if (c !== 0x004c || !d.apple.length) out.push(COMPANIES[c] ?? tr("manufacturer {id}", { id: hex(c, 4) }));
   for (const t of d.apple) {
-    if (t === 0x07 && d.apple_model !== null) out.push(AIRPODS[d.apple_model] ?? `słuchawki, model ${hex(d.apple_model, 4)}`);
+    if (t === 0x07 && d.apple_model !== null) out.push(AIRPODS[d.apple_model] ?? tr("headphones, model {model}", { model: hex(d.apple_model, 4) }));
     else if (t === 0x0f && d.nearby_action !== null) out.push(NEARBY_ACTION[d.nearby_action] ?? `Nearby Action ${hex(d.nearby_action, 2)}`);
-    else if (t === 0x09 && d.airplay_ip) out.push(`AirPlay pod ${d.airplay_ip.join(".")}`);
-    else if (t === 0x12)
+    else if (t === 0x09 && d.airplay_ip) out.push(tr("AirPlay at {ip}", { ip: d.airplay_ip.join(".") }));
+    else if (t === 0x12) {
+      const kind = d.find_my_kind !== null ? findMyKind(d.find_my_kind) : undefined;
       out.push(
-        d.find_my === "away"
-          ? `Find My, z dala od właściciela${d.find_my_kind !== null ? ` (${FIND_MY_KIND[d.find_my_kind]}?)` : ""}`
-          : "Find My, przy właścicielu",
+        d.find_my !== "away"
+          ? tr("Find My, near owner")
+          : kind !== undefined
+            ? tr("Find My, away from owner ({kind}?)", { kind })
+            : tr("Find My, away from owner"),
       );
+    }
     else if (t === 0x02 && d.ibeacon) out.push(`iBeacon ${d.ibeacon[0]}…, major ${d.ibeacon[1]}, minor ${d.ibeacon[2]}`);
-    else out.push(APPLE[t] ?? `Apple, typ ${hex(t, 2)}`);
+    else out.push(APPLE[t] ?? tr("Apple, type {type}", { type: hex(t, 2) }));
   }
   if (d.ms_cdp !== null) out.push(MS_CDP[d.ms_cdp] ?? `Microsoft CDP ${d.ms_cdp}`);
   if (d.swift_pair) out.push("Swift Pair");
-  if (d.fast_pair !== null) out.push(d.fast_pair ? `Fast Pair, model ${hex(d.fast_pair, 6)}` : "Fast Pair, sparowane");
-  if (d.eddystone !== null) out.push(`Eddystone ${EDDYSTONE[d.eddystone] ?? `ramka ${hex(d.eddystone, 2)}`}`);
-  if (d.appearance !== null) out.push(APPEARANCE[d.appearance >> 6] ?? `wygląd ${hex(d.appearance, 4)}`);
-  for (const u of new Set([...d.uuids, ...d.service_data])) if (u !== 0xfe2c && u !== 0xfeaa) out.push(UUID16[u] ?? `usługa ${hex(u, 4)}`);
-  if (d.tx_power !== null) out.push(`moc nadawania ${d.tx_power} dBm`);
+  if (d.fast_pair !== null) out.push(d.fast_pair ? `Fast Pair, model ${hex(d.fast_pair, 6)}` : tr("Fast Pair, paired"));
+  if (d.eddystone !== null) {
+    const frame = EDDYSTONE[d.eddystone];
+    out.push(frame !== undefined ? `Eddystone ${frame}` : tr("Eddystone frame {id}", { id: hex(d.eddystone, 2) }));
+  }
+  if (d.appearance !== null) out.push(APPEARANCE[d.appearance >> 6] ?? tr("appearance {id}", { id: hex(d.appearance, 4) }));
+  for (const u of new Set([...d.uuids, ...d.service_data])) if (u !== 0xfe2c && u !== 0xfeaa) out.push(UUID16[u] ?? tr("service {id}", { id: hex(u, 4) }));
+  if (d.tx_power !== null) out.push(tr("transmit power {power} dBm", { power: d.tx_power }));
   return out;
 }

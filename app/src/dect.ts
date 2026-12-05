@@ -1,4 +1,5 @@
 // Words for what the DECT decoder (dsp/src/dect.rs) returns.
+import { tr } from "./i18n.ts";
 
 /** EMC manufacturer codes of class A identities, a selection; the full list is in the
  *  DECT registry. */
@@ -15,6 +16,6 @@ const EMC: Record<number, string> = {
 };
 
 export function dectMaker(ariClass: number, emc: number): string {
-  if (ariClass !== 0) return `identyfikator klasy ${String.fromCharCode(65 + ariClass)}`;
-  return EMC[emc] ?? `producent EMC 0x${emc.toString(16).toUpperCase().padStart(4, "0")}`;
+  if (ariClass !== 0) return tr("class {class} identity", { class: String.fromCharCode(65 + ariClass) });
+  return EMC[emc] ?? tr("EMC manufacturer {code}", { code: `0x${emc.toString(16).toUpperCase().padStart(4, "0")}` });
 }

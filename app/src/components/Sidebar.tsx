@@ -3,6 +3,7 @@
 import { MapPin, Play, Radar, ScrollText, Settings, Square, Usb, X } from "lucide-react";
 
 import type { GeoState } from "../geo.ts";
+import { num, tr } from "../i18n.ts";
 import type { RadioKind } from "../radio/protocol.ts";
 import { href, linkTo, type Page } from "../router.ts";
 import { SCREENS, screenOf } from "../screens.ts";
@@ -16,22 +17,22 @@ export function Sidebar({ page, entries, open, onClose }: Props) {
   const snap = useStore();
   const counted = entries.filter((e) => !e.spur && !e.emitter?.hidden);
   return (
-    <aside className="sidebar" data-open={open} aria-label="Menu">
+    <aside className="sidebar" data-open={open} aria-label={tr("Menu")}>
       <div className="side-top">
         <a className="brand" href={href("overview")} onClick={linkTo("overview")}>
           eter
-          <small>co nadaje wokół Ciebie</small>
+          <small>{tr("what's on the air around you")}</small>
         </a>
-        <button className="icon-btn side-close" onClick={onClose} aria-label="Zamknij menu">
+        <button className="icon-btn side-close" onClick={onClose} aria-label={tr("Close menu")}>
           <X size={18} aria-hidden="true" />
         </button>
       </div>
 
       <RadioPanel />
 
-      <nav className="nav" aria-label="Strony">
+      <nav className="nav" aria-label={tr("Pages")}>
         <NavLink page="overview" current={page} n={counted.length}>
-          <Radar className="icon" size={17} aria-hidden="true" /> Przegląd
+          <Radar className="icon" size={17} aria-hidden="true" /> {tr("Overview")}
         </NavLink>
         <div className="nav-services">
           {SCREENS.map((sc) => {
@@ -39,16 +40,16 @@ export function Sidebar({ page, entries, open, onClose }: Props) {
             const Icon = sc.icon;
             return (
               <NavLink key={sc.id} page={sc.id} current={page} n={n} color={screenColor(sc.id)} focus={snap.focus === sc.id}>
-                <Icon className="icon" size={17} aria-hidden="true" /> {sc.label}
+                <Icon className="icon" size={17} aria-hidden="true" /> {tr(sc.label)}
               </NavLink>
             );
           })}
         </div>
         <NavLink page="journal" current={page}>
-          <ScrollText className="icon" size={17} aria-hidden="true" /> Dziennik
+          <ScrollText className="icon" size={17} aria-hidden="true" /> {tr("Journal")}
         </NavLink>
         <NavLink page="settings" current={page}>
-          <Settings className="icon" size={17} aria-hidden="true" /> Ustawienia
+          <Settings className="icon" size={17} aria-hidden="true" /> {tr("Settings")}
         </NavLink>
       </nav>
     </aside>
@@ -80,7 +81,11 @@ function NavLink({
       data-empty={n === 0 || undefined}
     >
       {children}
-      {focus && <span className="focus-tag" title="Skan obejmuje tylko pasma tej strony">tylko to</span>}
+      {focus && (
+        <span className="focus-tag" title={tr("The scan covers only this page's bands")}>
+          {tr("only this")}
+        </span>
+      )}
       {n !== undefined && n > 0 && <span className="n">{n}</span>}
     </a>
   );
@@ -94,7 +99,7 @@ function RadioPanel() {
   const anyReady = radios.some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error");
   const connected = radios.filter((r) => r.status !== "absent");
   return (
-    <section className="radio-panel" aria-label="Radio">
+    <section className="radio-panel" aria-label={tr("Radio")}>
       <ul className="devices-list">
         {radios
           .filter((r) => r.status !== "absent")
@@ -108,7 +113,7 @@ function RadioPanel() {
           .filter((r) => r.status === "absent")
           .map((r) => (
             <button key={r.kind} className="link" onClick={() => void store.connect(r.kind).catch(() => {})}>
-              <Usb className="icon" size={14} aria-hidden="true" /> Podłącz {NAMES[r.kind]}
+              <Usb className="icon" size={14} aria-hidden="true" /> {tr("Connect {radio}", { radio: NAMES[r.kind] })}
             </button>
           ))}
       </div>
@@ -116,23 +121,23 @@ function RadioPanel() {
       {connected.length > 0 && (
         <>
           <label className="range">
-            <span>Zakres</span>
+            <span>{tr("Range")}</span>
             <select value={snap.presetId} onChange={(e) => store.choosePreset(e.target.value)}>
               {PRESETS.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.label}
+                  {tr(p.label)}
                 </option>
               ))}
-              {snap.presetId === "custom" && <option value="custom">Własny (Ustawienia)</option>}
+              {snap.presetId === "custom" && <option value="custom">{tr("Custom (Settings)")}</option>}
             </select>
           </label>
           {snap.scanning ? (
             <button className="btn scan on" onClick={() => store.stop()}>
-              <Square className="icon" size={15} aria-hidden="true" /> Zatrzymaj skan
+              <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop scan")}
             </button>
           ) : (
             <button className="btn scan" disabled={!anyReady} onClick={() => void store.start()}>
-              <Play className="icon" size={15} aria-hidden="true" /> Skanuj
+              <Play className="icon" size={15} aria-hidden="true" /> {tr("Scan")}
             </button>
           )}
         </>
@@ -145,16 +150,16 @@ function RadioPanel() {
 function Device({ r }: { r: RadioState }) {
   const meta =
     r.status === "connecting"
-      ? "łączę…"
+      ? tr("connecting…")
       : r.status === "error"
         ? radioError(r.error)
         : r.status === "scanning"
           ? r.sweeps > 0
-            ? `skanuje, przebieg co ${(r.sweepMs / 1000).toFixed(1).replace(".", ",")} s`
-            : "zaczynam skan…"
-          : "gotowy";
+            ? tr("scanning, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) })
+            : tr("starting the scan…")
+          : tr("ready");
   return (
-    <li className="device" data-status={r.status} title={r.status === "error" ? r.error : r.detail}>
+    <li className="device" data-status={r.status} title={r.status === "error" ? r.error : r.detail && tr(r.detail)}>
       <span className="dot" aria-hidden="true" />
       <span className="name">{r.name}</span>
       <span className="meta">{meta}</span>
@@ -164,10 +169,10 @@ function Device({ r }: { r: RadioState }) {
 
 /** Chrome's USB errors in words that say what to do. */
 function radioError(e: string | undefined): string {
-  if (!e) return "błąd";
-  if (/claimInterface|Unable to claim/i.test(e)) return "zajęte przez inną kartę albo program";
-  if (/disconnected|NotFoundError|No device selected/i.test(e)) return "odłączone";
-  if (/Access denied|SecurityError/i.test(e)) return "brak dostępu do USB";
+  if (!e) return tr("error");
+  if (/claimInterface|Unable to claim/i.test(e)) return tr("in use by another tab or program");
+  if (/disconnected|NotFoundError|No device selected/i.test(e)) return tr("disconnected");
+  if (/Access denied|SecurityError/i.test(e)) return tr("no USB access");
   return e;
 }
 
@@ -176,14 +181,14 @@ function Geo({ g }: { g: GeoState }) {
     return (
       <li className="device" data-status="ready">
         <span className="dot" aria-hidden="true" />
-        <span className="name">{g.source === "gps" ? "GPS" : "Lokalizacja"}</span>
+        <span className="name">{g.source === "gps" ? "GPS" : tr("Location")}</span>
         <span className="meta">
           ±{Math.round(g.position.accuracy)} m
-          {g.source === "gps" && g.satellites !== undefined ? `, ${g.satellites} sat.` : ""}
+          {g.source === "gps" && g.satellites !== undefined ? `, ${tr("{n} sat.", { n: g.satellites })}` : ""}
         </span>
         {g.source !== "gps" && (
           <button className="link quiet" onClick={() => store.geo.stop()}>
-            Wyłącz
+            {tr("Turn off")}
           </button>
         )}
       </li>
@@ -191,12 +196,12 @@ function Geo({ g }: { g: GeoState }) {
   }
   const text =
     g.status === "waiting"
-      ? "Szukam pozycji…"
+      ? tr("Finding your position…")
       : g.status === "denied"
-        ? "Lokalizacja zablokowana w Chrome"
+        ? tr("Location blocked in Chrome")
         : g.status === "error"
-          ? "Nie ma pozycji, spróbuj jeszcze raz"
-          : "Włącz lokalizację";
+          ? tr("No position, try again")
+          : tr("Turn on location");
   return (
     <li className="device off">
       <button className="link" onClick={() => store.geo.start()} disabled={g.status === "waiting"}>
@@ -209,13 +214,14 @@ function Geo({ g }: { g: GeoState }) {
 /** What holds the radio instead of the scan, with a way out. */
 function Busy() {
   const snap = useStore();
-  const mhz = (hz: number, d = 3) => `${(hz / 1e6).toFixed(d).replace(".", ",")} MHz`;
+  const mhz = (hz: number, d = 3) => `${num(hz / 1e6, d)} MHz`;
   const what: [string, () => void][] = [];
-  if (snap.listening) what.push([`Słuchasz ${snap.listening.station?.ps.trim() || mhz(snap.listening.freqHz, 2)}`, () => void store.endListening()]);
-  if (snap.tracking) what.push([`Śledzisz samoloty (${snap.tracking.aircraft.length})`, () => store.endTracking()]);
-  if (snap.sensing) what.push([`Nasłuch ${mhz(snap.sensing.freqHz)}`, () => store.endSensing()]);
+  if (snap.listening)
+    what.push([tr("Listening to {name}", { name: snap.listening.station?.ps.trim() || mhz(snap.listening.freqHz, 2) }), () => void store.endListening()]);
+  if (snap.tracking) what.push([tr("Tracking aircraft ({n})", { n: snap.tracking.aircraft.length }), () => store.endTracking()]);
+  if (snap.sensing) what.push([tr("Listening on {freq}", { freq: mhz(snap.sensing.freqHz) }), () => store.endSensing()]);
   if (snap.dmr) what.push([`DMR ${mhz(snap.dmr.freqHz, 4)}`, () => store.endDmr()]);
-  if (snap.sonde) what.push([`Radiosonda ${mhz(snap.sonde.freqHz)}`, () => store.endSonde()]);
+  if (snap.sonde) what.push([tr("Radiosonde {freq}", { freq: mhz(snap.sonde.freqHz) }), () => store.endSonde()]);
   if (snap.aprs) what.push([`APRS ${mhz(snap.aprs.freqHz)}`, () => store.endAprs()]);
   if (snap.vdl2) what.push(["VDL2 136 MHz", () => store.endVdl2()]);
   if (!what.length) return null;
@@ -226,11 +232,11 @@ function Busy() {
           <span className="lamp on" aria-hidden="true" />
           <span>{text}</span>
           <button className="link" onClick={end}>
-            Zakończ
+            {tr("End")}
           </button>
         </div>
       ))}
-      {snap.scanning && <p className="note small">Skan czeka, aż skończysz.</p>}
+      {snap.scanning && <p className="note small">{tr("The scan waits until you finish.")}</p>}
     </div>
   );
 }

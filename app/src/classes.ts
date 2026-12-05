@@ -1,6 +1,6 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
-// here, so another language is a second table, not a change in the DSP.
-import { count, plural } from "./words.ts";
+// here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
+import { num, tr, trn } from "./i18n.ts";
 import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
@@ -17,54 +17,56 @@ export type Family =
   | "unknown"
   | "pending";
 
+// labels are getters, so whoever reads FAMILIES[f].label gets the current language
 export const FAMILIES: Record<Family, { label: string; color: string }> = {
-  broadcast: { label: "Radio", color: "#e39a0b" },
-  tv: { label: "Telewizja", color: "#8a55d6" },
-  cellular: { label: "Sieci komórkowe", color: "#2f7de1" },
-  wifi: { label: "Wi-Fi i Bluetooth", color: "#de5fa8" },
-  aviation: { label: "Lotnictwo", color: "#27456e" },
-  data: { label: "Dane i czujniki", color: "#4e9f3d" },
-  voice: { label: "Łączność głosowa", color: "#0e9e96" },
-  carrier: { label: "Nośne", color: "#6b7a90" },
-  unknown: { label: "Nierozpoznane", color: "#8a94a6" },
-  pending: { label: "Jeszcze niesprawdzone", color: "#b3bcc8" },
+  broadcast: { get label() { return tr("Radio"); }, color: "#e39a0b" },
+  tv: { get label() { return tr("TV"); }, color: "#8a55d6" },
+  cellular: { get label() { return tr("Cellular networks"); }, color: "#2f7de1" },
+  wifi: { get label() { return tr("Wi-Fi and Bluetooth"); }, color: "#de5fa8" },
+  aviation: { get label() { return tr("Aviation"); }, color: "#27456e" },
+  data: { get label() { return tr("Data and sensors"); }, color: "#4e9f3d" },
+  voice: { get label() { return tr("Two-way radio"); }, color: "#0e9e96" },
+  carrier: { get label() { return tr("Carriers"); }, color: "#6b7a90" },
+  unknown: { get label() { return tr("Unrecognised"); }, color: "#8a94a6" },
+  pending: { get label() { return tr("Not checked yet"); }, color: "#b3bcc8" },
 };
 
+// getters for the same reason; names that are the same in every language are plain strings
 const CLASS_LABELS: Record<string, string> = {
-  fm_broadcast: "Radio FM",
-  fm_broadcast_mono: "Radio FM (mono)",
-  fm_wide: "Szerokie FM (nie radio)",
-  ofdm_lte_nr: "LTE lub 5G",
+  get fm_broadcast() { return tr("FM broadcast"); },
+  get fm_broadcast_mono() { return tr("FM broadcast (mono)"); },
+  get fm_wide() { return tr("Wideband FM (not broadcast)"); },
+  get ofdm_lte_nr() { return tr("LTE or 5G"); },
   lte: "LTE",
   ble: "Bluetooth LE",
-  adsb: "Samoloty (ADS-B)",
-  tetra: "Sieć TETRA",
-  dect: "Baza telefonu DECT",
-  ism_device: "Czujnik lub pilot",
+  get adsb() { return tr("Aircraft (ADS-B)"); },
+  get tetra() { return tr("TETRA network"); },
+  get dect() { return tr("DECT phone base"); },
+  get ism_device() { return tr("Sensor or remote"); },
   gsm: "GSM",
   dmr: "DMR",
-  radiosonde: "Radiosonda RS41",
+  get radiosonde() { return tr("RS41 radiosonde"); },
   vdl2: "VDL2 (ACARS)",
-  vor: "Radiolatarnia VOR",
+  get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
   ofdm_wifi: "Wi-Fi",
-  wifi_beacons: "Punkt dostępowy Wi-Fi",
+  get wifi_beacons() { return tr("Wi-Fi access point"); },
   wifi: "Wi-Fi",
   wifi_dsss: "Wi-Fi 802.11b",
-  ofdm_dab: "Radio cyfrowe DAB+",
-  dab: "Multipleks DAB+",
+  get ofdm_dab() { return tr("Digital DAB+ radio"); },
+  get dab() { return tr("DAB+ multiplex"); },
   dvbt2: "DVB-T2",
-  ofdm_dvbt: "OFDM jak w DVB-T",
-  ofdm: "Nieznane OFDM",
-  fsk_packets: "Paczki FSK",
-  fsk_continuous: "Ciągłe FSK",
+  get ofdm_dvbt() { return tr("OFDM like DVB-T"); },
+  get ofdm() { return tr("Unknown OFDM"); },
+  get fsk_packets() { return tr("FSK bursts"); },
+  get fsk_continuous() { return tr("Continuous FSK"); },
   am: "AM",
-  am_voice: "Głos w AM",
-  carrier: "Nośna bez modulacji",
-  narrow_constant: "Wąskie FM (głos lub dane)",
-  narrow_constant_bursts: "Wąskie paczki (FM lub FSK)",
-  tdma_bursts: "Paczki TDMA",
-  unknown: "Nie wiadomo",
+  get am_voice() { return tr("AM voice"); },
+  get carrier() { return tr("Unmodulated carrier"); },
+  get narrow_constant() { return tr("Narrow FM (voice or data)"); },
+  get narrow_constant_bursts() { return tr("Narrow bursts (FM or FSK)"); },
+  get tdma_bursts() { return tr("TDMA bursts"); },
+  get unknown() { return tr("Unidentified"); },
 };
 
 export function classLabel(
@@ -73,40 +75,40 @@ export function classLabel(
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
     const models = [...new Set(c.ism.devices.map((d) => d.model))];
-    return models.length === 1 ? models[0] : `${count(c.ism.devices.length, "urządzenie", "urządzenia", "urządzeń")} (rtl_433)`;
+    return models.length === 1 ? models[0] : trn(c.ism.devices.length, "{n} device (rtl_433)", "{n} devices (rtl_433)");
   }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
-  if (c.class === "adsb" && c.adsb?.aircraft.length) return `${count(c.adsb.aircraft.length, "samolot", "samoloty", "samolotów")} (ADS-B)`;
+  if (c.class === "adsb" && c.adsb?.aircraft.length) return trn(c.adsb.aircraft.length, "{n} aircraft (ADS-B)", "{n} aircraft (ADS-B)");
   if (c.evidence.some((e) => e.key === "image_suspect")) {
-    return `${classLabel({ ...c, evidence: c.evidence.filter((e) => e.key !== "image_suspect") }, rds)} (obraz lustrzany)`;
+    return tr("{label} (mirror image)", { label: classLabel({ ...c, evidence: c.evidence.filter((e) => e.key !== "image_suspect") }, rds) });
   }
   if (c.class === "fm_broadcast" && rds?.ps.trim()) return `${rds.ps.trim()} (FM)`;
-  if (c.class === "ble" && c.ble) return `Bluetooth LE, ${count(c.ble.devices.length, "urządzenie", "urządzenia", "urządzeń")}`;
+  if (c.class === "ble" && c.ble) return trn(c.ble.devices.length, "Bluetooth LE, {n} device", "Bluetooth LE, {n} devices");
   if (c.class === "lte" && c.lte) {
     const plmn = c.lte.cell?.sib1?.plmns[0];
-    return `LTE${plmn ? ` ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : ""}${c.lte.band ? `, pasmo ${c.lte.band}` : ""}`;
+    const name = plmn ? `LTE ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "LTE";
+    return c.lte.band ? tr("{name}, band {band}", { name, band: c.lte.band }) : name;
   }
   if (c.class === "dvbt2" && c.dvbt2) return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}`;
   if (c.class === "dab" && c.dab) {
     const n = c.dab.services.filter((s) => s.label).length;
-    return `${c.dab.ensemble ? `${c.dab.ensemble} (DAB+)` : "Multipleks DAB+"}${n ? `, ${count(n, "stacja", "stacje", "stacji")}` : ""}`;
+    const name = c.dab.ensemble ? `${c.dab.ensemble} (DAB+)` : tr("DAB+ multiplex");
+    return n ? trn(n, "{name}, {n} station", "{name}, {n} stations", { name }) : name;
   }
   if (c.class === "wifi" && c.wifi?.networks.length) {
-    const n = c.wifi.networks.length;
+    const others = c.wifi.networks.length - 1;
     const main = mainNetwork(c.wifi.networks)!;
-    const name = main.ssid !== null ? `Wi-Fi ${ssidLabel(main)}` : "Ukryta sieć Wi-Fi";
-    return `${name}${n > 1 ? ` i ${n - 1} ${plural(n - 1, "inna", "inne", "innych")}` : ""}`;
+    const name = main.ssid !== null ? `Wi-Fi ${ssidLabel(main)}` : tr("Hidden Wi-Fi network");
+    return others > 0 ? trn(others, "{name} and {n} other", "{name} and {n} others", { name }) : name;
   }
   return CLASS_LABELS[c.class] ?? c.class;
 }
 
 export function confidenceLabel(v: number): string {
-  if (v >= 0.9) return "pewne";
-  if (v >= 0.6) return "prawdopodobne";
-  return "przypuszczenie";
+  if (v >= 0.9) return tr("certain");
+  if (v >= 0.6) return tr("likely");
+  return tr("guess");
 }
-
-const num = (v: number, d = 0) => v.toFixed(d).replace(".", ",");
 
 function width(hz: number): string {
   if (hz >= 1e6) return `${num(hz / 1e6, 1)} MHz`;
@@ -114,134 +116,170 @@ function width(hz: number): string {
   return `${num(hz / 1e3, 1)} kHz`;
 }
 
-/** " w 0,2 s" from a capture length the decoder put in the detail. */
-const inSeconds = (detail?: string) => (detail ? ` w ${detail.replace(".", ",")} s` : "");
+/** "… in 0.2 s" with a capture length the decoder put in the detail ("0.2", decimals kept). */
+function inSeconds(text: string, detail?: string): string {
+  if (!detail) return text;
+  return tr("{text} in {s} s", { text, s: num(Number(detail), detail.split(".")[1]?.length ?? 0) });
+}
 
 const ms = (v: number) => num(v, v < 10 ? 1 : 0);
+
+/** A label inside a sentence: a capitalised first word goes lower case ("Radio FM" to "radio FM"), acronyms and
+ *  names like "Wi-Fi" stay. */
+const midSentence = (s: string) => (/^\p{Lu}\p{Ll}*(\s|$)/u.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
 /** One short fact per piece of evidence; null for ones not worth showing. */
 export function evidenceText(e: Evidence): string | null {
   switch (e.key) {
     case "width_hz":
-      return `szerokość ${width(e.value)}`;
+      return tr("{width} wide", { width: width(e.value) });
     case "snr_db":
-      return e.value > 3 ? `${num(e.value)} dB nad szumem` : null;
+      return e.value > 3 ? tr("{db} dB above noise", { db: num(e.value) }) : null;
     case "duty":
-      return `nadaje ${num(e.value * 100)}% czasu`;
+      return tr("on air {pct}% of the time", { pct: num(e.value * 100) });
     case "burst_ms":
-      return e.value > 0 ? `paczki po ${ms(e.value)} ms` : null;
+      return e.value > 0 ? tr("{ms} ms bursts", { ms: ms(e.value) }) : null;
     case "period_ms":
-      return `co ${ms(e.value)} ms`;
+      return tr("every {ms} ms", { ms: ms(e.value) });
     case "pilot_snr_db":
-      return e.value > 10 ? "pilot stereo 19 kHz" : "bez pilota stereo";
+      return e.value > 10 ? tr("19 kHz stereo pilot") : tr("no stereo pilot");
     case "deviation_khz":
-      return `dewiacja ${num(e.value)} kHz`;
+      return tr("{dev} kHz deviation", { dev: num(e.value) });
     case "rds_groups":
-      return `RDS, ${count(e.value, "grupa", "grupy", "grup")}`;
+      return trn(e.value, "RDS, {n} group", "RDS, {n} groups");
     case "lte_cells":
-      return e.detail ? `synchronizacja LTE, PCI ${e.detail}` : "synchronizacja LTE bez pewnej komórki";
+      return e.detail ? tr("LTE sync, PCI {pci}", { pci: e.detail }) : tr("LTE sync, cell unclear");
     case "lte_sib1":
-      return `SIB1 odczytany, ${e.detail ?? ""}`;
-    case "dvbt2_p1":
-      return `${count(e.value, "symbol P1", "symbole P1", "symboli P1")} DVB-T2${e.detail ? `, ${e.detail}` : ""}`;
+      return tr("SIB1 decoded, {detail}", { detail: e.detail ?? "" });
+    case "dvbt2_p1": {
+      const p1 = trn(e.value, "{n} DVB-T2 P1 symbol", "{n} DVB-T2 P1 symbols");
+      return e.detail ? `${p1}, ${e.detail}` : p1;
+    }
     case "dvbt2_frame_ms":
-      return `ramka T2 co ${num(e.value, 1)} ms`;
+      return tr("T2 frame every {ms} ms", { ms: num(e.value, 1) });
     case "dab_frames":
-      return `${count(e.value, "ramka", "ramki", "ramek")} DAB co 96 ms`;
+      return trn(e.value, "{n} DAB frame every 96 ms", "{n} DAB frames every 96 ms");
     case "dab_fibs":
-      return e.detail ? `${num(e.value)} z ${e.detail} bloków FIC bez błędów` : `${count(e.value, "blok FIC", "bloki FIC", "bloków FIC")} bez błędów`;
+      return e.detail
+        ? tr("{ok} of {total} FIC blocks error-free", { ok: num(e.value), total: e.detail })
+        : trn(e.value, "{n} FIC block error-free", "{n} FIC blocks error-free");
     case "dab_no_null":
-      return "rytm 1 ms bez symbolu zerowego, raczej zakłócenie niż DAB";
+      return tr("1 ms rhythm with no null symbol, more likely interference than DAB");
     case "wifi_dsss":
-      return `${count(e.value, "paczka", "paczki", "paczek")} 802.11b${inSeconds(e.detail)}`;
+      return inSeconds(trn(e.value, "{n} 802.11b packet", "{n} 802.11b packets"), e.detail);
     case "wifi_ofdm":
-      return `${count(e.value, "paczka", "paczki", "paczek")} 802.11 OFDM${inSeconds(e.detail)}`;
+      return inSeconds(trn(e.value, "{n} 802.11 OFDM packet", "{n} 802.11 OFDM packets"), e.detail);
     case "wifi_networks":
-      return `beacony od ${count(e.value, "punktu dostępowego", "punktów dostępowych", "punktów dostępowych")}`;
+      return trn(e.value, "beacons from {n} access point", "beacons from {n} access points");
     case "wifi_beacon_ms":
-      return `beacon co ${num(e.value, 1)} ms`;
+      return tr("beacon every {ms} ms", { ms: num(e.value, 1) });
     case "image_suspect":
-      return `na ${num(e.value, 1)} MHz ta usługa nie nadaje, pewnie obraz lustrzany`;
+      return tr("this service doesn't transmit on {mhz} MHz, probably a mirror image", { mhz: num(e.value, 1) });
     case "out_of_service_range":
-      return `wygląda jak ${(CLASS_LABELS[e.detail ?? ""] ?? "znana usługa").toLowerCase()}, ale ta nie nadaje na ${num(e.value, 1)} MHz`;
+      return tr("looks like {service}, which doesn't transmit on {mhz} MHz", {
+        service: midSentence(CLASS_LABELS[e.detail ?? ""] ?? tr("a known service")),
+        mhz: num(e.value, 1),
+      });
     case "am_speech":
-      return `mowa, modulacja ${num(e.value * 100)}%`;
+      return tr("speech, {pct}% modulation", { pct: num(e.value * 100) });
     case "am_carrier_share":
-      return e.value < 0.95 ? `nośna tylko przy mówieniu (${num(e.value * 100)}% czasu)` : "nośna cały czas";
+      return e.value < 0.95 ? tr("carrier only while talking ({pct}% of the time)", { pct: num(e.value * 100) }) : tr("carrier always on");
     case "am_no_speech":
-      return "bez mowy w nagraniu";
-    case "rtl433":
-      return `rtl_433, ${count(e.value, "wiadomość", "wiadomości", "wiadomości")}${e.detail ? ` (${e.detail})` : ""}`;
+      return tr("no speech in the capture");
+    case "rtl433": {
+      const msgs = trn(e.value, "rtl_433, {n} message", "rtl_433, {n} messages");
+      return e.detail ? `${msgs} (${e.detail})` : msgs;
+    }
     case "dect_sync":
-      return `${count(e.value, "pole", "pola", "pól")} synchronizacji DECT${e.detail && Number(e.detail) > 0 ? `, ${e.detail} bez błędów` : ""}`;
-    case "vdl2_frames":
-      return `${count(e.value, "ramka", "ramki", "ramek")} VDL2${e.detail && e.detail !== "0" ? `, ${count(Number(e.detail), "samolot", "samoloty", "samolotów")}` : ""}`;
+      return e.detail && Number(e.detail) > 0
+        ? trn(e.value, "{n} DECT sync field, {ok} error-free", "{n} DECT sync fields, {ok} error-free", { ok: e.detail })
+        : trn(e.value, "{n} DECT sync field", "{n} DECT sync fields");
+    case "vdl2_frames": {
+      const frames = trn(e.value, "{n} VDL2 frame", "{n} VDL2 frames");
+      const planes = Number(e.detail);
+      return e.detail && e.detail !== "0" ? `${frames}, ${trn(planes, "{n} aircraft", "{n} aircraft")}` : frames;
+    }
     case "sonde_frames":
-      return `${count(e.value, "ramka", "ramki", "ramek")} RS41, sonda ${e.detail}`;
+      return trn(e.value, "{n} RS41 frame, sonde {serial}", "{n} RS41 frames, sonde {serial}", { serial: e.detail ?? "" });
     case "sonde_alt":
-      return `wysokość ${Math.round(e.value)} m`;
-    case "dmr_sync":
-      return `${count(e.value, "burst", "bursty", "burstów")} DMR (${(e.detail ?? "").split(",").map((x) => ({ bs: "przemiennik", ms: "radiotelefony", direct: "tryb bezpośredni" })[x] ?? x).join(", ")})`;
+      return tr("altitude {alt} m", { alt: num(e.value) });
+    case "dmr_sync": {
+      const roles: Record<string, string> = { bs: tr("repeater"), ms: tr("handhelds"), direct: tr("direct mode") };
+      const modes = (e.detail ?? "").split(",").map((x) => roles[x] ?? x).join(", ");
+      return trn(e.value, "{n} DMR burst ({modes})", "{n} DMR bursts ({modes})", { modes });
+    }
     case "dmr_cc":
-      return `kod koloru ${e.value}`;
+      return tr("colour code {cc}", { cc: e.value });
     case "dmr_calls":
-      return `${count(e.value, "rozmowa", "rozmowy", "rozmów")} z nagłówkiem`;
+      return trn(e.value, "{n} call with a header", "{n} calls with a header");
     case "gsm_sch":
-      return `${count(e.value, "burst", "bursty", "burstów")} synchronizacji GSM, BSIC ${e.detail}`;
+      return trn(e.value, "{n} GSM sync burst, BSIC {bsic}", "{n} GSM sync bursts, BSIC {bsic}", { bsic: e.detail ?? "" });
     case "gsm_cell":
-      return `informacje systemowe, sieć ${e.detail}`;
+      return tr("system information, network {network}", { network: e.detail ?? "" });
     case "vor_radial":
-      return `radial ${num(e.value)}°`;
-    case "ils_ddm":
-      return `DDM ${num(e.value * 100, 1)}%, ${Math.abs(e.value) < 0.005 ? "na osi pasa" : e.value > 0 ? "na lewo od osi" : "na prawo od osi"}`;
+      return tr("radial {deg}°", { deg: num(e.value) });
+    case "ils_ddm": {
+      const ddm = num(e.value * 100, 1);
+      if (Math.abs(e.value) < 0.005) return tr("DDM {ddm}%, on the runway centreline", { ddm });
+      return e.value > 0 ? tr("DDM {ddm}%, left of the centreline", { ddm }) : tr("DDM {ddm}%, right of the centreline", { ddm });
+    }
     case "navaid_ident":
-      return `znak ${e.detail} w Morse'ie, ${count(e.value, "odczyt", "odczyty", "odczytów")}`;
+      return trn(e.value, "Morse ident {ident}, heard once", "Morse ident {ident}, heard {n} times", { ident: e.detail ?? "" });
     case "tetra_bsch":
-      return `${count(e.value, "blok", "bloki", "bloków")} synchronizacji TETRA${inSeconds(e.detail)}`;
+      return inSeconds(trn(e.value, "{n} TETRA sync block", "{n} TETRA sync blocks"), e.detail);
     case "adsb_frames":
-      return `${count(e.value, "ramka", "ramki", "ramek")} Mode S${inSeconds(e.detail)}`;
+      return inSeconds(trn(e.value, "{n} Mode S frame", "{n} Mode S frames"), e.detail);
     case "adsb_aircraft":
-      return count(e.value, "samolot", "samoloty", "samolotów");
+      return trn(e.value, "{n} aircraft", "{n} aircraft");
     case "ble_packets":
-      return `${count(e.value, "pakiet", "pakiety", "pakietów")} BLE${inSeconds(e.detail)}`;
-    case "ble_devices":
-      return `${count(e.value, "adres", "adresy", "adresów")}${e.detail ? `, ok. ${count(Number(e.detail), "nadajnik", "nadajniki", "nadajników")}` : ""}`;
-    case "ofdm_tu_us":
-      return `OFDM, symbol ${num(e.value, e.value < 100 ? 1 : 0)} µs${e.detail ? `, jak ${e.detail}` : ""}`;
+      return inSeconds(trn(e.value, "{n} BLE packet", "{n} BLE packets"), e.detail);
+    case "ble_devices": {
+      const addresses = trn(e.value, "{n} address", "{n} addresses");
+      const radios = Number(e.detail);
+      return e.detail ? `${addresses}, ${trn(radios, "about {n} transmitter", "about {n} transmitters")}` : addresses;
+    }
+    case "ofdm_tu_us": {
+      const us = num(e.value, e.value < 100 ? 1 : 0);
+      // the decoder names standards in English ("DAB mode I", "ISDB-T mode 3"); only "mode" needs words
+      const standard = e.detail?.replace(/\bmode\b/, tr("mode"));
+      return standard ? tr("OFDM, {us} µs symbol, like {standard}", { us, standard }) : tr("OFDM, {us} µs symbol", { us });
+    }
     case "ofdm_tg_us":
-      return `odstęp ochronny ${num(e.value, 1)} µs`;
+      return tr("{us} µs guard interval", { us: num(e.value, 1) });
     case "ofdm_score":
       return null;
     case "fsk_levels":
       return e.detail ?? `${e.value}-FSK`;
     case "fsk_deviation_hz":
-      return `dewiacja ±${width(e.value)}`;
+      return tr("±{width} deviation", { width: width(e.value) });
     case "symbol_rate":
-      return e.value >= 1000 ? `${num(e.value / 1000, 1)} tys. symboli/s` : `${num(e.value)} symboli/s`;
+      return e.value >= 1000 ? tr("{k}k symbols/s", { k: num(e.value / 1000, 1) }) : tr("{rate} symbols/s", { rate: num(e.value) });
     case "carrier_db":
-      return `nośna w środku, ${num(e.value)} dB`;
+      return tr("carrier at the centre, {db} dB", { db: num(e.value) });
     case "envelope_cv":
-      return e.value < 0.2 ? "stała obwiednia" : e.value > 0.45 ? "zmienna obwiednia" : null;
+      return e.value < 0.2 ? tr("constant envelope") : e.value > 0.45 ? tr("varying envelope") : null;
     default:
       return null;
   }
 }
 
-/** Programme types. RDS (Europe and most of the world) and RBDS (North America) use different tables. */
-const PTY_RDS = [
-  "brak", "wiadomości", "publicystyka", "informacje", "sport", "edukacja", "słuchowisko", "kultura", "nauka",
-  "rozmaitości", "pop", "rock", "muzyka lekka", "klasyka lekka", "klasyka poważna", "inna muzyka", "pogoda",
-  "finanse", "dla dzieci", "sprawy społeczne", "religia", "telefon do studia", "podróże", "wypoczynek", "jazz",
-  "country", "muzyka narodowa", "oldies", "folk", "dokument", "test alarmu", "alarm",
+/** Programme types. RDS (Europe and most of the world) and RBDS (North America) use different tables; genre
+ *  names kept in English everywhere are plain strings. */
+const ptyRds = () => [
+  tr("none"), tr("news"), tr("current affairs"), tr("information"), tr("sport"), tr("education"), tr("drama"),
+  tr("culture"), tr("science"), tr("varied"), "pop", "rock", tr("easy listening"), tr("light classical"),
+  tr("serious classical"), tr("other music"), tr("weather"), tr("finance"), tr("children's"), tr("social affairs"),
+  tr("religion"), tr("phone-in"), tr("travel"), tr("leisure"), "jazz", "country", tr("national music"), "oldies",
+  "folk", tr("documentary"), tr("alarm test"), tr("alarm"),
 ];
-const PTY_RBDS = [
-  "brak", "wiadomości", "informacje", "sport", "talk", "rock", "classic rock", "adult hits", "soft rock",
-  "top 40", "country", "oldies", "soft", "nostalgia", "jazz", "klasyka", "R&B", "soft R&B", "język obcy",
-  "muzyka religijna", "audycje religijne", "osobowość", "public", "college", "—", "—", "—", "—", "—", "pogoda",
-  "test alarmu", "alarm",
+const ptyRbds = () => [
+  tr("none"), tr("news"), tr("information"), tr("sport"), "talk", "rock", "classic rock", "adult hits", "soft rock",
+  "top 40", "country", "oldies", "soft", "nostalgia", "jazz", tr("classical"), "R&B", "soft R&B", tr("foreign language"),
+  tr("religious music"), tr("religious talk"), tr("personality"), "public", "college", "—", "—", "—", "—", "—",
+  tr("weather"), tr("alarm test"), tr("alarm"),
 ];
 
 export function ptyName(code: number | null, rbds: boolean): string | null {
   if (code === null) return null;
-  return (rbds ? PTY_RBDS : PTY_RDS)[code] ?? null;
+  return (rbds ? ptyRbds() : ptyRds())[code] ?? null;
 }

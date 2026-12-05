@@ -1,25 +1,44 @@
 // DMR: listening on a channel, what was heard there (colour code, who transmits, calls), and the channels on the
-// Łączność screen. Only the open signalling: talkgroups and radio IDs from the call headers, no voice.
+// Radio comms screen. Only the open signalling: talkgroups and radio IDs from the call headers, no voice.
 import { Radio, Square } from "lucide-react";
 
+import { ago, tr, trn } from "../i18n.ts";
 import type { DmrHeard } from "../inventory.ts";
 import type { DmrCall } from "../radio/protocol.ts";
-import { ago } from "../signals.ts";
 import { store, useStore } from "../store.ts";
-import { count } from "../words.ts";
 
-const SOURCES: Record<string, string> = { bs: "przemiennik", ms: "radiotelefony", direct: "tryb bezpośredni", rc: "sterowanie zwrotne" };
+/** Who the bursts came from, by the code the decoder gives. */
+function sourceName(x: string): string {
+  switch (x) {
+    case "bs":
+      return tr("repeater");
+    case "ms":
+      return tr("handhelds");
+    case "direct":
+      return tr("direct mode");
+    case "rc":
+      return tr("reverse channel");
+    default:
+      return x;
+  }
+}
 
 export function sourcesText(s: string[]): string {
-  return s.map((x) => SOURCES[x] ?? x).join(", ");
+  return s.map(sourceName).join(", ");
 }
 
 type CallRow = Omit<DmrCall, "first_s" | "last_s"> & { first: number; last: number };
 
 function callText(c: CallRow): string {
-  const who = c.group ? `grupa ${c.target}` : `do radia ${c.target}`;
-  const flags = [c.emergency && "ALARM", c.privacy && "szyfrowana"].filter(Boolean).join(", ");
-  return `${who} ← radio ${c.source}${c.slot ? `, szczelina ${c.slot}` : ""}${flags ? `, ${flags}` : ""}`;
+  const who = c.group ? tr("group {id}", { id: c.target }) : tr("to radio {id}", { id: c.target });
+  return [
+    tr("{target} ← radio {source}", { target: who, source: c.source }),
+    c.slot && tr("slot {slot}", { slot: c.slot }),
+    c.emergency && tr("EMERGENCY"),
+    c.privacy && tr("encrypted"),
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** DMR is used on professional VHF/UHF (and 800/900 MHz) channels a few kHz wide. */
@@ -39,21 +58,24 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
   const s = d?.summary;
   return (
     <div className="rds dmr" aria-live="off">
-      <div className="ps">{d ? "Nasłuch DMR" : "DMR"}</div>
+      <div className="ps">{d ? tr("DMR monitoring") : "DMR"}</div>
       <div className="meta">
         {d
           ? d.live
             ? s?.bursts
-              ? `${count(s.bursts, "burst", "bursty", "burstów")} w ${Math.round(d.seconds)} s, ${s.voice} z głosem. Skan wstrzymany.`
-              : `Cisza od ${Math.round(d.seconds)} s. Przemiennik nadaje tylko, gdy ktoś mówi.`
-            : "Stroję…"
+              ? trn(s.bursts, "{n} burst in {seconds} s, {voice} with voice. Scan paused.", "{n} bursts in {seconds} s, {voice} with voice. Scan paused.", {
+                  seconds: Math.round(d.seconds),
+                  voice: s.voice,
+                })
+              : tr("Quiet for {seconds} s. A repeater only transmits while someone talks.", { seconds: Math.round(d.seconds) })
+            : tr("Tuning…")
           : sources.length
-            ? "Widać, kto nadaje i do jakiej grupy. Bez dźwięku."
-            : "Może to radio firmy albo służby. Nasłuch sprawdzi, czy to DMR."}
+            ? tr("Shows who transmits and to which group. No audio.")
+            : tr("Could be a business or public service radio. Monitoring will tell if it's DMR.")}
       </div>
       {(sources.length > 0 || ccs.length > 0) && (
         <div className="facts">
-          {[sources.length > 0 && sourcesText(sources), ccs.length > 0 && `kod koloru ${ccs.join(", ")}`].filter(Boolean).join(", ")}
+          {[sources.length > 0 && sourcesText(sources), ccs.length > 0 && tr("colour code {cc}", { cc: ccs.join(", ") })].filter(Boolean).join(", ")}
         </div>
       )}
       {calls.length > 0 && (
@@ -62,7 +84,7 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
             <li key={`${c.first}-${i}`}>
               <div className="what">{callText(c)}</div>
               <div className="meta">
-                {ago(c.first)}, {Math.max(1, Math.round((c.last - c.first) / 1000))} s{c.ended ? "" : ", bez końca"}
+                {[ago(c.first), `${Math.max(1, Math.round((c.last - c.first) / 1000))} s`, !c.ended && tr("end not heard")].filter(Boolean).join(", ")}
               </div>
             </li>
           ))}
@@ -72,11 +94,11 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
         <div className="listen">
           {d ? (
             <button className="btn primary" onClick={() => store.endDmr()}>
-              <Square className="icon" size={15} aria-hidden="true" /> Przestań nasłuchiwać
+              <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop monitoring")}
             </button>
           ) : (
             <button className="btn" onClick={() => store.listenDmr(freq, emitterId)}>
-              <Radio className="icon" size={16} aria-hidden="true" /> Nasłuchuj DMR
+              <Radio className="icon" size={16} aria-hidden="true" /> {tr("Monitor DMR")}
             </button>
           )}
         </div>

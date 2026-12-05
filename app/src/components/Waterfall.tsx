@@ -1,6 +1,7 @@
 // The classic view: recent sweeps as rows of colour, newest on top, on the same log axis as the map above.
 import { useEffect, useRef, useState } from "react";
 
+import { tr } from "../i18n.ts";
 import { store, useStore } from "../store.ts";
 import { columnBins, type View } from "./SpectrumMap.tsx";
 
@@ -60,7 +61,7 @@ export function Waterfall({ view }: { view: View }) {
 
   useEffect(() => () => void (pending.current !== null && clearTimeout(pending.current)), []);
 
-  return <canvas ref={canvas} className="waterfall" height={MAX_ROWS * ROW_H} role="img" aria-label="Wodospad: ostatnie przebiegi, najnowszy na górze" />;
+  return <canvas ref={canvas} className="waterfall" height={MAX_ROWS * ROW_H} role="img" aria-label={tr("Waterfall: recent sweeps, newest on top")} />;
 }
 
 function draw(el: HTMLCanvasElement, width: number, view: View) {

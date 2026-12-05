@@ -10,8 +10,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App.tsx";
+import { getLang } from "./i18n.ts";
 import { store } from "./store.ts";
 
+document.documentElement.lang = getLang();
 void store.init();
 
 createRoot(document.getElementById("root")!).render(

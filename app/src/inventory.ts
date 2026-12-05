@@ -3,6 +3,7 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
+import { locale } from "./i18n.ts";
 import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -494,7 +495,7 @@ function mergeDab(old: DabReport | undefined, now: DabReport): DabReport {
     const o = by.get(s.sid);
     by.set(s.sid, o ? { ...o, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== null)) } : s);
   }
-  const services = [...by.values()].sort((a, b) => (a.label ?? "￿").localeCompare(b.label ?? "￿", "pl"));
+  const services = [...by.values()].sort((a, b) => (a.label ?? "￿").localeCompare(b.label ?? "￿", locale()));
   return { ...now, ensemble: now.ensemble ?? old.ensemble, ensemble_short: now.ensemble_short ?? old.ensemble_short, ensemble_id: now.ensemble_id ?? old.ensemble_id, services };
 }
 

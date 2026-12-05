@@ -4,6 +4,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 
+import { getLang, tr } from "../i18n.ts";
 import type { Aircraft } from "../radio/protocol.ts";
 
 // One constant, so a self-hosted or commercial tile server is a one-line change (OSM's own servers are fine for
@@ -23,6 +24,7 @@ export function AircraftMap({ aircraft, home }: { aircraft: Aircraft[]; home: { 
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
   const fitted = useRef(false);
+  const lang = getLang();
 
   useEffect(() => {
     const m = L.map(el.current!, { zoomControl: true, scrollWheelZoom: false }).setView([52, 19.4], 6);
@@ -44,7 +46,7 @@ export function AircraftMap({ aircraft, home }: { aircraft: Aircraft[]; home: { 
     const points: L.LatLngTuple[] = [];
     if (home) {
       L.circleMarker([home.lat, home.lon], { radius: 6, color: "#18222f", weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 })
-        .bindTooltip("Ty")
+        .bindTooltip(tr("You"))
         .addTo(g);
       points.push([home.lat, home.lon]);
     }
@@ -74,7 +76,7 @@ export function AircraftMap({ aircraft, home }: { aircraft: Aircraft[]; home: { 
       m.fitBounds(L.latLngBounds(points).pad(0.25), { maxZoom: 9 });
       fitted.current = true;
     }
-  }, [aircraft, home]);
+  }, [aircraft, home, lang]);
 
-  return <div ref={el} className="aircraft-map" role="img" aria-label="Mapa samolotów" />;
+  return <div ref={el} className="aircraft-map" role="img" aria-label={tr("Aircraft map")} />;
 }

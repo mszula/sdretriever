@@ -3,6 +3,7 @@
 // span what the services use in every region.
 import { Binary, CircleHelp, Mic, Plane, Radio, RadioTower, Tv, Wifi, type LucideIcon } from "lucide-react";
 
+import { msg } from "./i18n.ts";
 import { tvChannelAt } from "./region.ts";
 import { shownFreq, type Entry } from "./signals.ts";
 
@@ -10,9 +11,10 @@ export type ScreenId = "radio" | "tv" | "cellular" | "wireless" | "aviation" | "
 
 export type Screen = {
   id: ScreenId;
+  /** English; tr() where shown. */
   label: string;
   icon: LucideIcon;
-  /** One sentence on what is there. */
+  /** One sentence on what is there (English; tr() where shown). */
   about: string;
   /** Bands to sweep for this screen, MHz; null: the whole range. */
   bands: [number, number][] | null;
@@ -21,9 +23,9 @@ export type Screen = {
 export const SCREENS: Screen[] = [
   {
     id: "radio",
-    label: "Radio",
+    label: msg("Radio"),
     icon: Radio,
-    about: "Stacje FM i multipleksy DAB+ w zasięgu.",
+    about: msg("FM stations and DAB+ ensembles in range."),
     bands: [
       [64, 110],
       [174, 240],
@@ -31,9 +33,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "tv",
-    label: "Telewizja",
+    label: msg("TV"),
     icon: Tv,
-    about: "Multipleksy telewizji naziemnej z numerem kanału.",
+    about: msg("Terrestrial TV multiplexes with their channel numbers."),
     bands: [
       [174, 230],
       [470, 862],
@@ -41,9 +43,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "cellular",
-    label: "Komórki",
+    label: msg("Cellular"),
     icon: RadioTower,
-    about: "Stacje bazowe GSM i LTE z operatorem i numerem komórki.",
+    about: msg("GSM and LTE base stations with operator and cell number."),
     bands: [
       [700, 960],
       [1427, 1518],
@@ -54,9 +56,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "wireless",
-    label: "Wi-Fi i Bluetooth",
+    label: msg("Wi-Fi and Bluetooth"),
     icon: Wifi,
-    about: "Sieci Wi-Fi i urządzenia Bluetooth w pobliżu.",
+    about: msg("Wi-Fi networks and Bluetooth devices nearby."),
     bands: [
       [2400, 2500],
       [5150, 5900],
@@ -65,9 +67,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "aviation",
-    label: "Lotnictwo",
+    label: msg("Aviation"),
     icon: Plane,
-    about: "Samoloty, łączność lotnicza i radiolatarnie.",
+    about: msg("Aircraft, air traffic radio and navigation beacons."),
     bands: [
       [108, 137],
       [1080, 1100],
@@ -75,9 +77,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "voice",
-    label: "Łączność",
+    label: msg("Radio comms"),
     icon: Mic,
-    about: "Krótkofalowcy, służby, firmy i telefony bezprzewodowe.",
+    about: msg("Radio amateurs, emergency services, businesses and cordless phones."),
     bands: [
       [26, 28],
       [136, 175],
@@ -87,9 +89,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "devices",
-    label: "Urządzenia",
+    label: msg("Devices"),
     icon: Binary,
-    about: "Czujniki pogody, piloty i liczniki z pasm 315, 433, 868 i 915 MHz.",
+    about: msg("Weather sensors, remotes and meters on 315, 433, 868 and 915 MHz."),
     bands: [
       [169, 170],
       [314, 316],
@@ -100,9 +102,9 @@ export const SCREENS: Screen[] = [
   },
   {
     id: "unknown",
-    label: "Nierozpoznane",
+    label: msg("Unknown"),
     icon: CircleHelp,
-    about: "Sygnały niesprawdzone i takie, które nie pasują do niczego znanego.",
+    about: msg("Signals not checked yet, and ones that match nothing known."),
     bands: null,
   },
 ];

@@ -4,9 +4,9 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";
 
+import { ago, getLang, tr } from "../i18n.ts";
 import type { Sighting } from "../inventory.ts";
 import type { Located } from "../locate.ts";
-import { ago } from "../signals.ts";
 import { ATTRIBUTION, TILES } from "./AircraftMap.tsx";
 
 /** One blue, light to dark (sequential): steps 250-700, light enough to read as weak, dark enough to see on tiles. */
@@ -46,6 +46,7 @@ export function PlacesMap({
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
   const fitted = useRef(false);
+  const lang = getLang();
 
   useEffect(() => {
     const m = L.map(el.current!, { zoomControl: true, scrollWheelZoom: false }).setView([52, 19.4], 6);
@@ -94,7 +95,7 @@ export function PlacesMap({
           `<svg viewBox="-11 -11 22 22" width="22" height="22" style="transform: rotate(${estimate.bearingDeg}deg)" aria-hidden="true">` +
           `<path d="M0 -10 L7 6 L0 2 L-7 6 Z" fill="${INK}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
       });
-      L.marker(end, { icon, keyboard: false }).bindTooltip("Nadajnik gdzieś w tę stronę").addTo(g);
+      L.marker(end, { icon, keyboard: false }).bindTooltip(tr("Transmitter somewhere this way")).addTo(g);
       bounds.extend(end);
     }
 
@@ -115,12 +116,12 @@ export function PlacesMap({
     if (estimate && !estimate.outside) {
       const icon = L.divIcon({ className: "tx-mark", iconSize: [24, 24], iconAnchor: [12, 12], html: TX_MARK });
       L.marker([estimate.lat, estimate.lon], { icon, keyboard: false, zIndexOffset: 1000 })
-        .bindTooltip(`Nadajnik gdzieś tutaj, ±${Math.round(estimate.radiusM)} m`)
+        .bindTooltip(tr("Transmitter somewhere here, ±{radius} m", { radius: Math.round(estimate.radiusM) }))
         .addTo(g);
     }
     if (home) {
       L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 })
-        .bindTooltip("Ty")
+        .bindTooltip(tr("You"))
         .addTo(g);
     }
     // frame the places once, then leave panning and zooming to the user
@@ -128,7 +129,7 @@ export function PlacesMap({
       m.fitBounds(bounds.pad(0.15), { maxZoom: 17 });
       fitted.current = true;
     }
-  }, [places, estimate, home, spread]);
+  }, [places, estimate, home, spread, lang]);
 
-  return <div ref={el} className="places-map" role="img" aria-label="Mapa miejsc, w których słychać ten sygnał" />;
+  return <div ref={el} className="places-map" role="img" aria-label={tr("Map of places where this signal is heard")} />;
 }

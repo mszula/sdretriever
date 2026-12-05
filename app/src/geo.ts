@@ -1,5 +1,6 @@
 // Position for observations: a USB GPS (gps.ts) when one is connected and has a fix, otherwise the browser's
 // Geolocation API (on a Mac: Wi-Fi based, tens of metres).
+import { tr } from "./i18n.ts";
 import type { Fix } from "./nmea.ts";
 
 export type Position = { lat: number; lon: number; accuracy: number; time: number };
@@ -37,7 +38,7 @@ export class Geo {
   }
 
   start() {
-    if (!("geolocation" in navigator)) return this.set({ status: "error", message: "brak Geolocation API" });
+    if (!("geolocation" in navigator)) return this.set({ status: "error", message: tr("no Geolocation API") });
     localStorage.setItem(PREF_KEY, "on");
     if (this.watch !== null) return;
     if (this.state.status !== "ok") this.set({ status: "waiting" });

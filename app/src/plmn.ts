@@ -1,6 +1,7 @@
 // Mobile networks by country and network code (MCC-MNC), as GSM's System Information and LTE's SIB1 name them.
 // The big networks of some countries; any other shows as its codes and country.
 import { country } from "./countries.ts";
+import { tr } from "./i18n.ts";
 
 const OPERATORS: Record<string, string> = {
   "262-01": "Telekom", "262-02": "Vodafone", "262-03": "O2",
@@ -28,13 +29,13 @@ const OPERATORS: Record<string, string> = {
   "260-15": "Aero2",
   "260-16": "Aero2",
   "260-17": "Aero2",
-  "260-34": "NetWorkS! (wspólna sieć T-Mobile i Orange)",
+  get "260-34"() { return tr("NetWorkS! (shared T-Mobile and Orange network)"); },
 };
 
 /** "Orange (260-03)", or the country and codes for a network not in the table. */
 export function operatorName(mcc: string, mnc: string): string {
   const name = OPERATORS[`${mcc}-${mnc}`];
-  return name ? `${name} (${mcc}-${mnc})` : `sieć ${mcc}-${mnc}, ${country(Number(mcc))}`;
+  return name ? `${name} (${mcc}-${mnc})` : tr("network {mcc}-{mnc}, {country}", { mcc, mnc, country: country(Number(mcc)) });
 }
 
 /** Downlink frequency of a GSM channel (ARFCN) in the 900 and 1800 MHz bands. */

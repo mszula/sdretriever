@@ -1,10 +1,12 @@
 // Listening by hand: the modes, their channel widths and tuning steps, and a first guess for a signal.
+import { num, tr } from "./i18n.ts";
 import type { ListenMode, ListenSettings } from "./radio/protocol.ts";
 import { shownFreq, type Entry } from "./signals.ts";
 
 export type ModeInfo = {
   mode: ListenMode;
   short: string;
+  /** In the interface language. */
   label: string;
   /** Channel widths to pick from, Hz; the first one is the default. */
   widths: number[];
@@ -13,12 +15,12 @@ export type ModeInfo = {
 };
 
 export const MODES: ModeInfo[] = [
-  { mode: "wfm", short: "WFM", label: "Szerokie FM, radio", widths: [200e3], step: 100e3 },
-  { mode: "nfm", short: "NFM", label: "Wąskie FM, krótkofalówki i przemienniki", widths: [12.5e3, 6.25e3, 25e3], step: 12.5e3 },
-  { mode: "am", short: "AM", label: "AM, lotnictwo i fale średnie", widths: [8e3, 5e3, 10e3], step: 5e3 },
-  { mode: "usb", short: "USB", label: "Górna wstęga, krótkofalowcy powyżej 10 MHz", widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
-  { mode: "lsb", short: "LSB", label: "Dolna wstęga, krótkofalowcy poniżej 10 MHz", widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
-  { mode: "cw", short: "CW", label: "Telegrafia, ton 700 Hz", widths: [500, 250, 1000], step: 50 },
+  { mode: "wfm", short: "WFM", get label() { return tr("Wide FM, broadcast radio"); }, widths: [200e3], step: 100e3 },
+  { mode: "nfm", short: "NFM", get label() { return tr("Narrow FM, walkie-talkies and repeaters"); }, widths: [12.5e3, 6.25e3, 25e3], step: 12.5e3 },
+  { mode: "am", short: "AM", get label() { return tr("AM, aviation and medium wave"); }, widths: [8e3, 5e3, 10e3], step: 5e3 },
+  { mode: "usb", short: "USB", get label() { return tr("Upper sideband, radio amateurs above 10 MHz"); }, widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
+  { mode: "lsb", short: "LSB", get label() { return tr("Lower sideband, radio amateurs below 10 MHz"); }, widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
+  { mode: "cw", short: "CW", get label() { return tr("Morse code, 700 Hz tone"); }, widths: [500, 250, 1000], step: 50 },
 ];
 
 export const modeInfo = (m: ListenMode): ModeInfo => MODES.find((x) => x.mode === m)!;
@@ -54,5 +56,9 @@ export function guessMode(e: Entry): ListenMode {
 }
 
 export function formatStep(hz: number): string {
-  return hz >= 1e3 ? `${(hz / 1e3).toLocaleString("pl-PL")} kHz` : `${hz} Hz`;
+  if (hz < 1e3) return `${hz} Hz`;
+  const khz = hz / 1e3;
+  // as few decimals as the value needs: 12.5, 6.25, 100
+  const digits = [0, 1, 2].find((d) => Math.abs(Math.round(khz * 10 ** d) - khz * 10 ** d) < 1e-6) ?? 3;
+  return `${num(khz, digits, true)} kHz`;
 }
