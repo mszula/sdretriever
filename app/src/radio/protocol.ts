@@ -63,8 +63,9 @@ export type ListenSettings = { mode: ListenMode; bandwidthHz: number; squelch: S
 export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
   | { type: "grid"; grid: Grid }
-  /** `partial`: a software sweep still in progress (preview only, not fed to the detector). */
-  | { type: "row"; row: Float32Array; partial: boolean; sweep: number; sweepMs: number; mbps: number }
+  /** `partial`: a software sweep still in progress (preview only, not fed to the detector), `progress` of it
+   *  done so far (0–1). */
+  | { type: "row"; row: Float32Array; partial: boolean; progress?: number; sweep: number; sweepMs: number; mbps: number }
   | { type: "stopped" }
   | { type: "closed" }
   | { type: "error"; message: string }

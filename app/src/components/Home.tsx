@@ -11,7 +11,7 @@ import { operatorName } from "../plmn.ts";
 import { go, href, linkTo, select } from "../router.ts";
 import { NAV_SCREENS, screenOf, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
-import { store, useStore } from "../store.ts";
+import { MIN_SWEEPS, store, useStore } from "../store.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { ssidLabel } from "../wifi.ts";
 import { ActivityStrip } from "./ActivityStrip.tsx";
@@ -51,6 +51,9 @@ export function Home({ entries }: { entries: Entry[] }) {
   const pending = real.filter((e) => !e.identity).length;
   const hackrf = snap.radios.hackrf;
   const warming = snap.scanning && hackrf.status === "scanning" && hackrf.sweeps < 20;
+  // RTL-SDR alone: it retunes step by step, so its first sweeps take minutes, not seconds
+  const rtl = snap.radios.rtlsdr;
+  const rtlWarming = snap.scanning && hackrf.status === "absent" && rtl.status === "scanning" && rtl.sweeps < MIN_SWEEPS.rtlsdr;
 
   return (
     <>
@@ -62,7 +65,13 @@ export function Home({ entries }: { entries: Entry[] }) {
             : snap.scanning
               ? warming
                 ? tr("First look at the band, sweep {done} of {target}.", { done: hackrf.sweeps, target: 20 })
-                : tr("The first signals show up after a dozen seconds or so.")
+                : rtlWarming
+                  ? tr("First look at the band, sweep {done} of {target} ({p}%). RTL-SDR retunes step by step, so this takes a few minutes.", {
+                      done: rtl.sweeps + 1,
+                      target: MIN_SWEEPS.rtlsdr,
+                      p: Math.floor(rtl.progress * 100),
+                    })
+                  : tr("The first signals show up after a dozen seconds or so.")
               : tr("The radio is ready. Start the scan to see what's on the air.")
         }
       />
@@ -73,7 +82,11 @@ export function Home({ entries }: { entries: Entry[] }) {
           <button className="btn scan big" onClick={() => void store.start()}>
             <Play className="icon" size={18} aria-hidden="true" /> {tr("Scan")}
           </button>
-          <p className="note">{tr("A full sweep of 1–6000 MHz takes under a second. Recognition then checks the signals one by one.")}</p>
+          <p className="note">
+            {snap.radios.hackrf.status === "absent" && snap.radios.rtlsdr.status !== "absent"
+              ? tr("RTL-SDR retunes step by step: a sweep of its whole range takes over a minute. Recognition then checks the signals one by one.")
+              : tr("A full sweep of 1–6000 MHz takes under a second. Recognition then checks the signals one by one.")}
+          </p>
         </div>
       )}
 

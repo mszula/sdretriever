@@ -167,7 +167,9 @@ function Device({ r }: { r: RadioState }) {
         : r.status === "scanning"
           ? r.sweeps > 0
             ? tr("scanning, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) })
-            : tr("starting the scan…")
+            : r.progress > 0
+              ? tr("first sweep, {p}% done", { p: Math.floor(r.progress * 100) })
+              : tr("starting the scan…")
           : tr("ready");
   return (
     <li className="device" data-status={r.status} title={r.status === "error" ? r.error : r.detail && tr(r.detail)}>
@@ -181,7 +183,8 @@ function Device({ r }: { r: RadioState }) {
 /** Chrome's USB errors in words that say what to do. */
 function radioError(e: string | undefined): string {
   if (!e) return tr("error");
-  if (/claimInterface|Unable to claim/i.test(e)) return tr("in use by another tab or program");
+  if (/claimInterface|Unable to claim|Could not connect to the RTL-SDR/i.test(e)) return tr("in use by another tab or program");
+  if (/stopped responding/i.test(e)) return tr("stopped responding, plug it in again");
   if (/disconnected|NotFoundError|No device selected/i.test(e)) return tr("disconnected");
   if (/Access denied|SecurityError/i.test(e)) return tr("no USB access");
   return e;

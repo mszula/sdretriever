@@ -108,6 +108,8 @@ export type RadioState = {
   signals: DetectedSignal[];
   sweeps: number;
   sweepMs: number;
+  /** Share of the software sweep in progress done so far (RTL), 0–1. */
+  progress: number;
   mbps: number;
   /** A fingerprint exists for the current grid and gains. */
   fingerprint?: { created: number };
@@ -239,6 +241,7 @@ function emptyRadio(kind: RadioKind): RadioState {
     signals: [],
     sweeps: 0,
     sweepMs: 0,
+    progress: 0,
     mbps: 0,
   };
 }
@@ -500,6 +503,7 @@ class Store {
           floor: undefined,
           signals: [],
           sweeps: 0,
+          progress: 0,
           recording: undefined,
           fingerprint: undefined,
         });
@@ -507,8 +511,12 @@ class Store {
         void this.loadFingerprint(kind);
         break;
       case "row": {
-        const patch: Partial<RadioState> = { row: m.row, sweepMs: m.sweepMs, status: "scanning" };
-        if (!m.partial) {
+        const patch: Partial<RadioState> = { row: m.row, status: "scanning", error: undefined };
+        if (m.partial) patch.progress = m.progress ?? 0;
+        else {
+          // a partial row's time is how long the sweep has run so far, not how long a sweep takes
+          patch.sweepMs = m.sweepMs;
+          patch.progress = 0;
           patch.history = [m.row, ...r.history].slice(0, HISTORY);
           patch.sweeps = m.sweep;
           patch.mbps = m.mbps;
