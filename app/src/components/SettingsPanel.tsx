@@ -2,6 +2,9 @@ import { useState } from "react";
 
 import type { RadioKind, ScanSettings } from "../radio/protocol.ts";
 import type { GpsState } from "../gps.ts";
+import { formatFreq, PLAN_LABELS } from "../bands.ts";
+import { country } from "../countries.ts";
+import { aprsHz, regionById, REGIONS, type RegionId } from "../region.ts";
 import { plural } from "../signals.ts";
 import { store, useStore, type RadioState } from "../store.ts";
 
@@ -64,6 +67,8 @@ export function SettingsPanel() {
         </div>
       </form>
 
+      <RegionSettings />
+
       <section className="set">
         <h2>HackRF</h2>
         <p className="note small">Wzmocnienie działa od razu, także w trakcie skanu.</p>
@@ -118,14 +123,6 @@ export function SettingsPanel() {
           </span>
         </label>
         {snap.skipKnown && <SkippedBands />}
-        <label>
-          Plan pasm
-          <select value={snap.bandPlan} onChange={(e) => store.setBandPlan(e.target.value as "pl" | "off")}>
-            <option value="pl">Polska</option>
-            <option value="off">Wyłączony</option>
-          </select>
-        </label>
-        <p className="note small">Podpowiada, co zwykle nadaje na danej częstotliwości. Rozpoznawanie z niego nie korzysta.</p>
       </section>
 
       <Fingerprints radios={Object.values(snap.radios).filter((r) => r.status !== "absent")} scanning={snap.scanning} />
@@ -155,6 +152,49 @@ export function SettingsPanel() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Where the user is: the APRS channel, VDL2 channels, TV numbering and band plan follow. */
+function RegionSettings() {
+  const snap = useStore();
+  const r = snap.region;
+  const guessed = regionById(r.id);
+  const why =
+    r.source === "user"
+      ? "Ustawione ręcznie."
+      : r.source === "network"
+        ? `Rozpoznane po sieci komórkowej${r.country !== null ? `: ${country(r.country)}` : ""}.`
+        : r.source === "timezone"
+          ? "Zgadnięte ze strefy czasowej. Pierwsza odczytana komórka GSM albo LTE to potwierdzi."
+          : "Nie wiadomo, gdzie jesteś. Wybierz region albo poczekaj na pierwszą odczytaną komórkę.";
+  return (
+    <section className="set">
+      <h2>Region</h2>
+      <label>
+        Gdzie jesteś
+        <select className="wide" value={r.choice} onChange={(e) => store.setRegion(e.target.value as RegionId | "auto")}>
+          <option value="auto">Automatycznie{r.choice === "auto" ? ` (${guessed.label})` : ""}</option>
+          {REGIONS.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="note small">{why}</p>
+      <p className="note small">
+        Od regionu zależy kanał APRS ({formatFreq(aprsHz())}), kanały VDL2, numeracja kanałów TV i plan pasm:{" "}
+        {PLAN_LABELS[guessed.plan]}.
+      </p>
+      <label className="check">
+        <input type="checkbox" checked={snap.bandPlan === "on"} onChange={(e) => store.setBandPlan(e.target.checked ? "on" : "off")} />
+        <span>
+          Podpowiedzi z planu pasm
+          <small>Na mapie i przy niesprawdzonych sygnałach. Rozpoznawanie z nich nie korzysta.</small>
+        </span>
+      </label>
+    </section>
   );
 }
 

@@ -47,7 +47,8 @@ export function guessMode(e: Entry): ListenMode {
   const width = e.s.freq_hi - e.s.freq_lo;
   if (width >= 150e3 && width <= 300e3 && e.s.kind === "continuous") return "wfm";
   // remotes and sensors mostly switch the carrier on and off: AM makes their packets audible
-  const ism = (mhz >= 433.05 && mhz <= 434.79) || (mhz >= 863 && mhz <= 870);
+  // the short-range bands of every region: 315 and 902–928 MHz in the Americas, 433 and 863–870 MHz elsewhere
+  const ism = (mhz >= 314 && mhz <= 316) || (mhz >= 433.05 && mhz <= 434.79) || (mhz >= 863 && mhz <= 870) || (mhz >= 902 && mhz <= 928);
   if (c === "ism_device" || (ism && e.s.kind !== "continuous")) return "am";
   return "nfm";
 }

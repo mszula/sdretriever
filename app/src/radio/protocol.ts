@@ -48,8 +48,8 @@ export type ToRadio =
   /** Pause the sweep and follow RS41 radiosondes on `freqHz`. `around`: where the demo's sonde flies. */
   | { type: "sonde"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopSonde" }
-  /** Pause the sweep and decode VDL2 on Europe's four channels (136.725–136.975 MHz). */
-  | { type: "vdl2" }
+  /** Pause the sweep and decode VDL2 on these channels (Hz, within 1 MHz of each other: the region's). */
+  | { type: "vdl2"; channels: number[] }
   | { type: "stopVdl2" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */

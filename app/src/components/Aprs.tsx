@@ -5,7 +5,9 @@ import "leaflet/dist/leaflet.css";
 import { RadioTower, Square } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { APRS_HZ, kindLabel, packetText, pathText, stationWhat, weatherText } from "../aprs.ts";
+import { kindLabel, packetText, pathText, stationWhat, weatherText } from "../aprs.ts";
+import { formatFreq } from "../bands.ts";
+import { APRS_CHANNELS, aprsHz, regionAprsHz } from "../region.ts";
 import type { AprsSaved } from "../inventory.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import { ago } from "../signals.ts";
@@ -120,22 +122,23 @@ export function AprsSection() {
   let text: string;
   if (a) {
     text = !live
-      ? "Stroję na 144,800 MHz…"
+      ? `Stroję na ${formatFreq(a.freqHz)}…`
       : `${count(a.packets, "pakiet", "pakiety", "pakietów")} od ${count(a.stations.length, "stacji", "stacji", "stacji")}, słucham ${minutes ? `${minutes} min` : "od chwili"}.`;
     if (live && !a.packets && a.seconds > 60) text += " Stacje nadają co kilka minut, więc chwilę to potrwa.";
   } else if (stations.length) {
     text = `${count(stations.length, "stacja", "stacje", "stacji")} APRS, ostatnia ${ago(stations[0].last)}.`;
   } else {
-    text = "Pozycje i pogoda od krótkofalowców na 144,800 MHz. Stacje nadają co kilka minut.";
+    text = "Pozycje i pogoda od krótkofalowców. Stacje nadają co kilka minut.";
   }
   return (
     <section className="aprs">
       <p>
         {text}{" "}
-        <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs(APRS_HZ))}>
+        <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
           {a ? "Zakończ nasłuch" : "Nasłuchuj APRS"}
-        </button>
+        </button>{" "}
+        {!a && <AprsChannel />}
       </p>
       {stations.some((s) => s.lat !== null) && <AprsMap stations={stations} home={home} />}
       {stations.length > 0 && (
@@ -183,21 +186,37 @@ export function AprsSection() {
   );
 }
 
-/** On the card of a signal on 144.800 MHz: start or stop decoding, and where the stations are listed. */
+/** The channel to listen on: the region's by default, another one for a border or a trip. */
+function AprsChannel() {
+  useStore();
+  const here = regionAprsHz();
+  return (
+    <select className="btn" aria-label="Kanał APRS" value={aprsHz()} onChange={(e) => store.setAprsChannel(Number(e.target.value))}>
+      {APRS_CHANNELS.map((hz) => (
+        <option key={hz} value={hz}>
+          {formatFreq(hz)}
+          {hz === here ? " (tutaj)" : ""}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** On the card of a signal on the APRS channel: start or stop decoding, and where the stations are listed. */
 export function AprsCardBlock() {
   const snap = useStore();
   const a = snap.aprs;
   const n = aprsStations(a).length;
   return (
     <div className="rds aprs-card">
-      <div className="ps">APRS, 144,800 MHz</div>
+      <div className="ps">APRS, {formatFreq(a?.freqHz ?? aprsHz())}</div>
       <div className="meta">
         Pozycje i pogoda od krótkofalowców.{" "}
         {a?.live ? `${count(a.packets, "pakiet", "pakiety", "pakietów")} w tym nasłuchu. ` : ""}
         {n ? `${count(n, "stacja", "stacje", "stacji")} na stronie Łączność.` : "Stacje zobaczysz na stronie Łączność."}
       </div>
       <div className="listen">
-        <button className="btn primary" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs(APRS_HZ))}>
+        <button className="btn primary" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
           {a ? "Zakończ nasłuch" : "Nasłuchuj APRS"}
         </button>

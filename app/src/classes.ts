@@ -40,7 +40,7 @@ const CLASS_LABELS: Record<string, string> = {
   adsb: "Samoloty (ADS-B)",
   tetra: "Sieć TETRA",
   dect: "Baza telefonu DECT",
-  ism_device: "Czujnik 433/868 MHz",
+  ism_device: "Czujnik lub pilot",
   gsm: "GSM",
   dmr: "DMR",
   radiosonde: "Radiosonda RS41",
@@ -73,7 +73,7 @@ export function classLabel(
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
     const models = [...new Set(c.ism.devices.map((d) => d.model))];
-    return models.length === 1 ? models[0] : `${count(c.ism.devices.length, "urządzenie", "urządzenia", "urządzeń")} 433/868 MHz`;
+    return models.length === 1 ? models[0] : `${count(c.ism.devices.length, "urządzenie", "urządzenia", "urządzeń")} (rtl_433)`;
   }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb?.aircraft.length) return `${count(c.adsb.aircraft.length, "samolot", "samoloty", "samolotów")} (ADS-B)`;

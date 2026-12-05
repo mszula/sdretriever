@@ -3,6 +3,7 @@
 // span what the services use in every region.
 import { Binary, CircleHelp, Mic, Plane, Radio, RadioTower, Tv, Wifi, type LucideIcon } from "lucide-react";
 
+import { tvChannelAt } from "./region.ts";
 import { shownFreq, type Entry } from "./signals.ts";
 
 export type ScreenId = "radio" | "tv" | "cellular" | "wireless" | "aviation" | "voice" | "devices" | "unknown";
@@ -32,7 +33,7 @@ export const SCREENS: Screen[] = [
     id: "tv",
     label: "Telewizja",
     icon: Tv,
-    about: "Multipleksy telewizji naziemnej DVB-T i DVB-T2.",
+    about: "Multipleksy telewizji naziemnej z numerem kanału.",
     bands: [
       [174, 230],
       [470, 862],
@@ -88,7 +89,7 @@ export const SCREENS: Screen[] = [
     id: "devices",
     label: "Urządzenia",
     icon: Binary,
-    about: "Czujniki pogody, piloty i liczniki na 433 i 868 MHz.",
+    about: "Czujniki pogody, piloty i liczniki z pasm 315, 433, 868 i 915 MHz.",
     bands: [
       [169, 170],
       [314, 316],
@@ -132,26 +133,16 @@ export function screenOf(e: Entry): ScreenId {
   }
 }
 
-/** European UHF/VHF TV channel of a multiplex centre, when it sits on the raster. */
-export function tvChannel(hz: number): number | null {
-  const mhz = hz / 1e6;
-  if (mhz >= 470 && mhz <= 862) {
-    const ch = Math.round((mhz - 306) / 8);
-    return Math.abs(306 + ch * 8 - mhz) < 1.5 ? ch : null;
-  }
-  if (mhz >= 174 && mhz <= 230) {
-    const ch = Math.round((mhz - 177.5) / 7) + 5;
-    return Math.abs(177.5 + (ch - 5) * 7 - mhz) < 1.5 ? ch : null;
-  }
-  return null;
+/** The TV channel of a multiplex centre in the region's numbering ("33", "9A"), when it sits near a channel's
+ *  centre. */
+export function tvChannel(hz: number): string | null {
+  const c = tvChannelAt(hz);
+  return c && Math.abs(c.centreHz - hz) < 1.5e6 ? c.name : null;
 }
 
-/** Centre of the TV channel holding `hz` (UHF 21–69, 8 MHz; VHF 5–12, 7 MHz), Hz. */
+/** Centre of the TV channel holding `hz` in the region's raster, Hz. */
 export function tvChannelCentre(hz: number): number | null {
-  const mhz = hz / 1e6;
-  if (mhz >= 470 && mhz <= 862) return (306 + 8 * Math.round((mhz - 306) / 8)) * 1e6;
-  if (mhz >= 174 && mhz <= 230) return (177.5 + 7 * (Math.round((mhz - 177.5) / 7))) * 1e6;
-  return null;
+  return tvChannelAt(hz)?.centreHz ?? null;
 }
 
 /** DAB block (5A…13F) of an ensemble centre in Band III. */

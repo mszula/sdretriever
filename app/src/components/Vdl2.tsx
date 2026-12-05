@@ -2,6 +2,7 @@
 // heard, and the ACARS messages (registration, flight, label, text).
 import { RadioReceiver, Square } from "lucide-react";
 
+import { region } from "../region.ts";
 import { store, useStore } from "../store.ts";
 import { count } from "../words.ts";
 
@@ -37,15 +38,17 @@ export function Vdl2Section() {
     const a = aircraft.find((x) => x.addr === addr);
     return a ? [a.reg, a.flight].filter(Boolean).join(" ") || hex(addr) : hex(addr);
   };
+  const ch = region().vdl2;
+  const span = `${(Math.min(...ch) / 1e6).toFixed(3).replace(".", ",")}–${(Math.max(...ch) / 1e6).toFixed(3).replace(".", ",")} MHz`;
   let text: string;
   if (snap.vdl2) {
     text = !snap.vdl2.live
-      ? "Stroję na 136,725–136,975 MHz…"
+      ? `Stroję na ${span}…`
       : `${count(aircraft.length, "samolot", "samoloty", "samolotów")}, ${count(ground.length, "stacja naziemna", "stacje naziemne", "stacji naziemnych")}, słucham ${Math.round(snap.vdl2.seconds)} s.`;
   } else if (s) {
     text = `Ostatnio ${count(aircraft.length, "samolot", "samoloty", "samolotów")} i ${count(s.messages.length, "wiadomość", "wiadomości", "wiadomości")} ACARS.`;
   } else {
-    text = "Wiadomości ACARS od samolotów na 136,725–136,975 MHz. Zasięg to setki kilometrów.";
+    text = `Wiadomości ACARS od samolotów na ${span}. Zasięg to setki kilometrów.`;
   }
   return (
     <section className="vdl2">

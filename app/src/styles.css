@@ -594,6 +594,11 @@ select.btn {
   background: #fff;
 }
 
+.set select.wide {
+  width: 320px;
+  max-width: 100%;
+}
+
 .set label.check {
   grid-template-columns: auto 1fr;
   align-items: start;

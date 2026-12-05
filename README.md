@@ -7,10 +7,11 @@ i Edge), DSP w Ruście kompilowanym do WASM, interfejs w React.
 Stan (etap 1): mapa eteru na żywo z HackRF (sprzętowy tryb sweep) i RTL-SDR (przemiatanie programowe), detektor
 sygnałów, lista "Wokół Ciebie" z opisem pasm, inwentarz w IndexedDB z pozycją GPS,
 nazwy i notatki do sygnałów, odcisk radia (jego własne kreski nagrane bez anteny). Każda grupa usług ma własną
-podstronę (`/radio`, `/komorki`…), karta sygnału otwiera się w panelu z prawej. Hosting musi kierować nieznane
-ścieżki na `index.html`. HackRF sprawdzony w Chrome
-2026-12-03: przebieg 1–6000 MHz co 0,75 s, 13,3 MB/s z USB, dane zgodne z `hackrf_sweep` (mediana różnicy
-poziomu -0,06 dB). RTL-SDR jeszcze niesprawdzony na sprzęcie.
+podstronę (`/radio`, `/cellular`…, adresy po angielsku, niezależne od języka interfejsu), karta sygnału otwiera
+się w panelu z prawej. Kanał APRS, kanały VDL2, numeracja kanałów TV i plan pasm zależą od regionu (z ustawień
+albo zgadnięty z sieci komórkowej i strefy czasowej). Hosting musi kierować nieznane ścieżki na `index.html`.
+HackRF sprawdzony w Chrome 2026-12-03: przebieg 1–6000 MHz co 0,75 s, 13,3 MB/s z USB, dane zgodne z
+`hackrf_sweep` (mediana różnicy poziomu -0,06 dB). RTL-SDR jeszcze niesprawdzony na sprzęcie.
 
 Dwie rzeczy w detektorze wyszły dopiero na prawdziwym sygnale:
 

@@ -1,11 +1,9 @@
 // APRS on the app side: the channel, and how stations and their packets read in Polish.
 import type { AprsPacket, AprsStation, AprsWeather } from "./radio/protocol.ts";
+import { aprsHz } from "./region.ts";
 
-/** 144.800 MHz: APRS across Europe. */
-export const APRS_HZ = 144.8e6;
-
-/** A signal on the APRS channel (within a channel's width). */
-export const isAprs = (hz: number) => Math.abs(hz - APRS_HZ) <= 12.5e3;
+/** A signal on the APRS channel in use (the region's or the user's, within a channel's width). */
+export const isAprs = (hz: number) => Math.abs(hz - aprsHz()) <= 12.5e3;
 
 const KINDS: Record<AprsPacket["kind"], string> = {
   position: "pozycja",

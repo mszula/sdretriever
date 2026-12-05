@@ -1,5 +1,6 @@
-// Pages as real addresses: /radio, /komorki, /ustawienia… and the open signal card as ?s=hackrf:104500, so the
-// back button closes it. The demo flag (?demo) travels with every link.
+// Pages as real addresses: /radio, /cellular, /settings… and the open signal card as ?s=hackrf:104500, so the
+// back button closes it. The demo flag (?demo) travels with every link. The paths are English on purpose: they
+// stay the same whatever language the interface is in.
 import { useSyncExternalStore, type MouseEvent } from "react";
 
 import type { ScreenId } from "./screens.ts";
@@ -10,15 +11,15 @@ export type Page = "overview" | ScreenId | "journal" | "settings";
 const PATHS: Record<Page, string> = {
   overview: "",
   radio: "radio",
-  tv: "telewizja",
-  cellular: "komorki",
-  wireless: "wifi",
-  aviation: "lotnictwo",
-  voice: "lacznosc",
-  devices: "urzadzenia",
-  unknown: "nierozpoznane",
-  journal: "dziennik",
-  settings: "ustawienia",
+  tv: "tv",
+  cellular: "cellular",
+  wireless: "wireless",
+  aviation: "aviation",
+  voice: "voice",
+  devices: "devices",
+  unknown: "unknown",
+  journal: "journal",
+  settings: "settings",
 };
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");

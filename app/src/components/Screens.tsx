@@ -10,6 +10,7 @@ import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { PageHead } from "./PageHead.tsx";
+import { region } from "../region.ts";
 import { AprsSection } from "./Aprs.tsx";
 import { sourcesText } from "./Dmr.tsx";
 import { sondeFacts } from "./Sonde.tsx";
@@ -541,11 +542,13 @@ function DevicesSummary({ entries, onSelect }: SProps) {
   for (const x of all) if (!by.has(x.d.key) || by.get(x.d.key)!.d.last < x.d.last) by.set(x.d.key, x);
   const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
   const canSense = snap.radios.hackrf.status !== "absent";
+  // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…
+  const bands = region().ism;
   return (
     <div className="summary">
       <p>
         Czujniki nadają rzadko, więc najlepiej posłuchać dłużej na jednej częstotliwości.{" "}
-        {[433.92e6, 868.3e6].map((hz) => {
+        {bands.map((hz) => {
           const here = snap.sensing && Math.abs(snap.sensing.freqHz - hz) < 150e3;
           return (
             <button
@@ -554,7 +557,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
               disabled={!canSense}
               onClick={() => (here ? store.endSensing() : store.sense(hz))}
             >
-              <Radar className="icon" size={16} aria-hidden="true" /> {here ? "Zakończ nasłuch" : `Nasłuch ${f(hz)}`}
+              <Radar className="icon" size={16} aria-hidden="true" /> {here ? "Zakończ nasłuch" : `${(hz / 1e6).toLocaleString("pl-PL")} MHz`}
             </button>
           );
         })}

@@ -480,13 +480,13 @@ async function startSonde(freqHz: number) {
   });
 }
 
-// Europe's VDL2 channels, all inside one 2 MS/s stream tuned below them (off HackRF's DC spike)
+// The region's VDL2 channels (136.65–136.975 MHz), all inside one 2 MS/s stream tuned 200 kHz below the lowest
+// (off HackRF's DC spike)
 const VDL2_FS = 2_000_000;
-const VDL2_CENTER = 136.55e6;
-const VDL2_CHANNELS = [136.725e6, 136.775e6, 136.875e6, 136.975e6];
 let vdl2: Vdl2Listener | null = null;
 
-async function startVdl2() {
+async function startVdl2(channels: number[]) {
+  const center = Math.min(...channels) - 200e3;
   if (!radio) throw new Error("HackRF is not open");
   await stopListen(false);
   await stopTrack(false);
@@ -498,12 +498,12 @@ async function startVdl2() {
   await pauseSweep();
   const r = radio;
   // the full capture level: aircraft hundreds of kilometres away arrive a little over the noise
-  const vga = await autoGain(VDL2_CENTER, VDL2_FS);
-  const v = new Vdl2Listener(VDL2_FS, Float64Array.from(VDL2_CHANNELS, (c) => c - VDL2_CENTER));
+  const vga = await autoGain(center, VDL2_FS);
+  const v = new Vdl2Listener(VDL2_FS, Float64Array.from(channels, (c) => c - center));
   vdl2 = v;
   let last = performance.now();
   post({ type: "vdl2Listening", on: true });
-  await r.startReceive(VDL2_CENTER, VDL2_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await r.startReceive(center, VDL2_FS, { lna: LNA, vga, amp: false }, (b) => {
     if (vdl2 !== v) return;
     v.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -602,7 +602,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       else if (m.type === "stopDmr") await stopDmr();
       else if (m.type === "sonde") await startSonde(m.freqHz);
       else if (m.type === "stopSonde") await stopSonde();
-      else if (m.type === "vdl2") await startVdl2();
+      else if (m.type === "vdl2") await startVdl2(m.channels);
       else if (m.type === "stopVdl2") await stopVdl2();
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });

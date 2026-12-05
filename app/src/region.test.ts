@@ -1,0 +1,69 @@
+// node --experimental-strip-types --test src/region.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { regionOfMcc } from "./countries.ts";
+import { aprsHz, guessFromNetworks, guessFromTimeZone, setActiveRegion, tvChannelAt } from "./region.ts";
+
+test("time zones", () => {
+  const id = (z: string) => guessFromTimeZone(z).id;
+  assert.equal(id("Europe/Warsaw"), "europe");
+  assert.equal(id("Africa/Johannesburg"), "europe");
+  assert.equal(id("Asia/Dubai"), "europe");
+  assert.equal(id("Asia/Novosibirsk"), "europe");
+  assert.equal(id("America/New_York"), "north_america");
+  assert.equal(id("America/Mexico_City"), "north_america");
+  assert.equal(id("America/Sao_Paulo"), "brazil");
+  assert.equal(id("America/Argentina/Buenos_Aires"), "latin_america");
+  assert.equal(id("America/Bogota"), "latin_america");
+  assert.equal(id("Asia/Tokyo"), "japan");
+  assert.equal(id("Asia/Shanghai"), "china");
+  assert.equal(id("Asia/Taipei"), "taiwan");
+  assert.equal(id("Asia/Seoul"), "korea");
+  assert.equal(id("Australia/Sydney"), "australia");
+  assert.equal(id("Pacific/Auckland"), "new_zealand");
+  assert.equal(id("Asia/Bangkok"), "asia");
+  assert.equal(guessFromTimeZone(undefined).source, "default");
+});
+
+test("networks outvote the time zone, by majority", () => {
+  assert.equal(guessFromNetworks([]), null);
+  assert.deepEqual(guessFromNetworks([260, 260, 262]), { id: "europe", country: 260, source: "network" });
+  assert.equal(guessFromNetworks([310, 311, 310])?.id, "north_america");
+  assert.equal(guessFromNetworks([901])?.id, undefined); // satellite networks name no country
+  assert.equal(regionOfMcc(724), "brazil");
+  assert.equal(regionOfMcc(425), "europe"); // Israel is in ITU Region 1
+  assert.equal(regionOfMcc(502), "asia");
+});
+
+test("APRS channel by region and country", () => {
+  setActiveRegion("europe", 260);
+  assert.equal(aprsHz(), 144.8e6);
+  setActiveRegion("north_america", 310);
+  assert.equal(aprsHz(), 144.39e6);
+  setActiveRegion("latin_america", 748); // Uruguay differs from its neighbours
+  assert.equal(aprsHz(), 144.93e6);
+  setActiveRegion("japan", 440);
+  assert.equal(aprsHz(), 144.66e6);
+});
+
+test("TV channels in each raster", () => {
+  const at = (region: Parameters<typeof setActiveRegion>[0], mhz: number) => {
+    setActiveRegion(region, null);
+    return tvChannelAt(mhz * 1e6)?.name ?? null;
+  };
+  assert.equal(at("europe", 554), "31");
+  assert.equal(at("europe", 570), "33");
+  assert.equal(at("europe", 226.5), "12");
+  assert.equal(at("north_america", 473), "14");
+  assert.equal(at("north_america", 545), "26");
+  assert.equal(at("north_america", 195), "10");
+  assert.equal(at("japan", 557.143), "27");
+  assert.equal(at("australia", 205.5), "9A");
+  assert.equal(at("australia", 212.5), "10");
+  assert.equal(at("australia", 529.5), "28");
+  assert.equal(at("china", 474), "13");
+  assert.equal(at("china", 610), "25");
+  assert.equal(at("china", 586), null); // the gap between DS-24 and DS-25
+  setActiveRegion("europe", null);
+});

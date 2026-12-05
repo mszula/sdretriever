@@ -12,7 +12,8 @@ import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
-import { APRS_HZ, stationWhat } from "./aprs.ts";
+import { stationWhat } from "./aprs.ts";
+import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import { lteWidthMhz } from "./plmn.ts";
 import type {
@@ -66,7 +67,8 @@ const WIFI = { sampleRate: 20_000_000, seconds: 0.25 };
 const DAB = { sampleRate: 2_048_000, seconds: 1.0 };
 /** DVB-T2: the channel's elementary rate (64/7 MS/s for 8 MHz, 8 MS/s for 7 MHz) and long enough for two P1
  *  symbols (a T2-frame lasts up to 250 ms). */
-const TV = { rate8: 64e6 / 7, rate7: 8e6, seconds: 0.5 };
+/** DVB-T's elementary rate is 8/7 of the channel width (64/7 MS/s in 8 MHz, 8 MS/s in 7, 48/7 in 6). */
+const TV = { ratePerHz: 8 / 7, seconds: 0.5 };
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
@@ -129,8 +131,12 @@ export const PRESETS: Preset[] = [
   },
 ];
 
-/** Where the band-plan hints come from. Recognition itself never depends on it. */
-export type BandPlan = "pl" | "off";
+/** Band-plan hints on the list and the map (the plan itself follows the region). Recognition never depends on
+ *  it. */
+export type BandPlan = "on" | "off";
+
+/** The region in use: the user's choice, or the guess when they left it on automatic. */
+export type RegionState = { choice: RegionId | "auto"; id: RegionId; country: number | null; source: "user" | RegionGuess["source"] };
 
 /** An IQ recording of one signal, as a SigMF archive to download. */
 export type Recording = {
@@ -246,6 +252,7 @@ type Snapshot = {
   sessionStart: number;
   usbSupported: boolean;
   bandPlan: BandPlan;
+  region: RegionState;
   recognition: {
     enabled: boolean;
     queued: number;
@@ -277,6 +284,7 @@ type Snapshot = {
 };
 
 const BAND_PLAN_KEY = "eter.bandPlan";
+const REGION_KEY = "eter.region";
 const RECOGNITION_KEY = "eter.recognition";
 const SKIP_KNOWN_KEY = "eter.skipKnown";
 const VOLUME_KEY = "eter.volume";
@@ -320,7 +328,9 @@ class Store {
     inventoryVersion: 0,
     sessionStart: Date.now(),
     usbSupported: typeof navigator !== "undefined" && "usb" in navigator,
-    bandPlan: (typeof localStorage !== "undefined" && (localStorage.getItem(BAND_PLAN_KEY) as BandPlan)) || "pl",
+    // "pl" was the only plan before regions; it now means hints on
+    bandPlan: typeof localStorage !== "undefined" && localStorage.getItem(BAND_PLAN_KEY) === "off" ? "off" : "on",
+    region: { choice: "auto", id: "europe", country: null, source: "default" },
     recognition: {
       enabled: typeof localStorage === "undefined" || localStorage.getItem(RECOGNITION_KEY) !== "off",
       queued: 0,
@@ -353,6 +363,7 @@ class Store {
     this.audio.setVolume(this.snap.volume);
     await this.inventory.open();
     this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
+    this.updateRegion();
     this.geo.subscribe((g) => this.set({ geo: g }));
     this.geo.resume();
     this.gps.subscribe((g) => {
@@ -814,7 +825,7 @@ class Store {
     return [...by].map(([centerHz, ts]) => ({
       id: this.nextJobId++,
       centerHz,
-      sampleRate: centerHz < 300e6 ? TV.rate7 : TV.rate8,
+      sampleRate: (tvChannelAt(centerHz)?.widthHz ?? 8e6) * TV.ratePerHz,
       seconds: TV.seconds,
       targets: ts,
     }));
@@ -902,6 +913,8 @@ class Store {
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    // a cell that names its country settles the region
+    this.updateRegion();
     // an LTE carrier whose SIB1 did not come through (cut off at the capture's edge, most often): once more,
     // centred on it
     let queued = false;
@@ -972,6 +985,42 @@ class Store {
   setBandPlan(p: BandPlan) {
     localStorage.setItem(BAND_PLAN_KEY, p);
     this.set({ bandPlan: p });
+  }
+
+  /** Another APRS channel than the region's (null: the region's). */
+  setAprsChannel(hz: number | null) {
+    setAprsHz(hz);
+    this.bump();
+  }
+
+  /** The user's region, or "auto" to guess it again. */
+  setRegion(choice: RegionId | "auto") {
+    localStorage.setItem(REGION_KEY, choice);
+    this.updateRegion();
+  }
+
+  /** Picks the region: the user's choice, else the country of the cells heard (MCC), else the time zone. */
+  private updateRegion() {
+    const choice = (localStorage.getItem(REGION_KEY) as RegionId | "auto" | null) ?? "auto";
+    let next: RegionState;
+    if (choice !== "auto") {
+      next = { choice, id: choice, country: null, source: "user" };
+    } else {
+      const mccs: number[] = [];
+      for (const e of this.inventory.emitters.values()) {
+        const i = e.identity;
+        if (!i) continue;
+        if (i.gsm?.mcc) mccs.push(Number(i.gsm.mcc));
+        for (const p of i.lte?.cell?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
+        if (i.tetra) mccs.push(i.tetra.mcc);
+      }
+      const g = guessFromNetworks(mccs) ?? guessFromTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      next = { choice, ...g };
+    }
+    const cur = this.snap.region;
+    if (cur.choice === next.choice && cur.id === next.id && cur.country === next.country && cur.source === next.source) return;
+    setActiveRegion(next.id, next.country);
+    this.set({ region: next });
   }
 
   // ---------- listening ----------
@@ -1140,7 +1189,7 @@ class Store {
     if (this.snap.dmr) this.endDmr();
     if (this.snap.sonde) this.endSonde();
     this.set({ vdl2: { summary: null, seconds: 0, live: false, startedAt: Date.now() } });
-    this.toRadio("hackrf", { type: "vdl2" });
+    this.toRadio("hackrf", { type: "vdl2", channels: region().vdl2 });
   }
 
   endVdl2() {
@@ -1216,8 +1265,8 @@ class Store {
   private aprsLogged = new Set<string>();
   private aprsSavedAt = 0;
 
-  /** Decodes APRS packets on 144.800 MHz; the sweep pauses meanwhile. */
-  listenAprs(freqHz = APRS_HZ) {
+  /** Decodes APRS packets on the region's channel (or another one); the sweep pauses meanwhile. */
+  listenAprs(freqHz = aprsHz()) {
     if (!this.workers.hackrf) return;
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
@@ -1637,11 +1686,11 @@ export function recordingPlan(e: Entry): { sampleRate: number; centerHz: number;
   return { sampleRate, centerHz, signalHz: at, maxSeconds: Math.floor(100e6 / (2 * sampleRate)) };
 }
 
-/** A TV multiplex or a piece of one: anything in 470–694 MHz (UHF TV in Europe since the 700 MHz band went to
- *  mobile), or a signal already recognised as DVB-T/T2, on a TV channel. */
+/** A TV multiplex or a piece of one: anything in UHF TV up to where the region gave the band to mobile networks
+ *  (694 MHz in Europe, 608 in the USA), or a signal already recognised as DVB-T/T2, on a TV channel. */
 const isTv = (s: DetectedSignal, e?: Emitter) =>
   tvChannelCentre(s.freq) !== null &&
-  ((s.freq >= 470e6 && s.freq <= 694e6) || e?.identity?.class === "ofdm_dvbt" || e?.identity?.class === "dvbt2");
+  ((s.freq >= 470e6 && s.freq <= region().tvTopHz) || e?.identity?.class === "ofdm_dvbt" || e?.identity?.class === "dvbt2");
 
 /** Wide targets in 2.4 GHz get a Wi-Fi capture (beacons decoded); 5 GHz Wi-Fi is OFDM and goes the usual way. */
 const isWifi = (t: CaptureTarget) => (t.freqHz >= 2400e6 && t.freqHz <= 2500e6) || isWifi5(t.freqHz);

@@ -3,7 +3,7 @@ import { Maximize2 } from "lucide-react";
 // and an activity strip coloured by service. Log frequency axis; wheel zooms, drag pans, double-click resets.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
-import { BANDS, CATEGORIES, bandAt, formatFreq } from "../bands.ts";
+import { CATEGORIES, bandAt, bands as planBands, formatFreq } from "../bands.ts";
 import type { Grid } from "../radio/protocol.ts";
 import { findEntry, kindShort, shownFreq, type Entry, type Selection } from "../signals.ts";
 import { store, type RadioState } from "../store.ts";
@@ -288,7 +288,7 @@ function draw(
   ctx.fillRect(0, 0, width, HEIGHT);
 
   // band tint behind the spectrum and the allocation strip below it (narrow bands drawn last, on top)
-  const bands = [...BANDS].sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
+  const bands = [...planBands()].sort((a, b) => b.hi - b.lo - (a.hi - a.lo));
   for (const b of bands) {
     const x0 = X(b.lo * 1e6);
     const x1 = X(b.hi * 1e6);

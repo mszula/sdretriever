@@ -50,7 +50,7 @@ export function currentEntries(radios: Record<RadioKind, RadioState>, sessionSta
       const emitter = store.inventory.match(s);
       const identity = emitter?.identity;
       const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
-      const band = plan === "pl" ? bandAt(s.freq) : null;
+      const band = plan === "on" ? bandAt(s.freq) : null;
       out.push({
         key: `${r.kind}:${Math.round(s.freq / 1e3)}`,
         radio: r.kind,
