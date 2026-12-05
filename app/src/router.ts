@@ -6,10 +6,13 @@ import { useSyncExternalStore, type MouseEvent } from "react";
 import type { ScreenId } from "./screens.ts";
 import type { Selection } from "./signals.ts";
 
-export type Page = "overview" | ScreenId | "journal" | "settings";
+/** The home page ("Around you"), the spectrum (the expert's view with every signal), a group's page, the journal,
+ *  the settings. Unknown signals live on the spectrum page; /unknown leads there. */
+export type Page = "overview" | "spectrum" | Exclude<ScreenId, "unknown"> | "journal" | "settings";
 
 const PATHS: Record<Page, string> = {
   overview: "",
+  spectrum: "spectrum",
   radio: "radio",
   tv: "tv",
   cellular: "cellular",
@@ -17,7 +20,6 @@ const PATHS: Record<Page, string> = {
   aviation: "aviation",
   voice: "voice",
   devices: "devices",
-  unknown: "unknown",
   journal: "journal",
   settings: "settings",
 };
@@ -40,7 +42,7 @@ export type Route = { page: Page; selection: Selection };
 
 export function parse(pathname: string, search: string): Route {
   const slug = pathname.slice(BASE.length).replace(/^\/+|\/+$/g, "");
-  const page = (Object.keys(PATHS) as Page[]).find((p) => PATHS[p] === slug) ?? "overview";
+  const page = slug === "unknown" ? "spectrum" : ((Object.keys(PATHS) as Page[]).find((p) => PATHS[p] === slug) ?? "overview");
   const m = /^(hackrf|rtlsdr):(\d+)$/.exec(new URLSearchParams(search).get("s") ?? "");
   return { page, selection: m ? { radio: m[1] as "hackrf" | "rtlsdr", freq: Number(m[2]) * 1e3 } : null };
 }

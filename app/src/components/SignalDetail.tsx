@@ -75,11 +75,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
           <span className="swatch" style={{ background: entry.color }} />
           {FAMILIES[entry.family].label}
         </div>
-        <div className="big">{fmt(freq)}</div>
-        <p className="title">{emitter?.label || (identity ? classLabel(identity, rds) : tr("Not identified yet"))}</p>
-        <button className="detail-close" aria-label={tr("Close")} title={tr("Close")} onClick={onClose}>
-          <X size={18} aria-hidden="true" />
-        </button>
+        <h2 className="title">{emitter?.label || (identity ? classLabel(identity, rds) : tr("Not identified yet"))}</h2>
+        <div className="freq">{fmt(freq)}</div>
+        <div className="head-tools">
+          {emitter?.id !== undefined && <Flags emitterId={emitter.id} starred={!!emitter.starred} watched={!!emitter.watched} hidden={!!emitter.hidden} />}
+          <button className="detail-close" aria-label={tr("Close")} title={tr("Close")} onClick={onClose}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <div className="detail-actions">
@@ -111,11 +114,13 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
         <p className="note small detail-hint">{snap.listening!.live ? tr("Change mode and tuning in the receiver.") : tr("Tuning…")}</p>
       )}
 
-      {emitter?.id !== undefined && <Flags emitterId={emitter.id} starred={!!emitter.starred} watched={!!emitter.watched} hidden={!!emitter.hidden} />}
+      {emitter?.watched && typeof Notification !== "undefined" && Notification.permission === "denied" && (
+        <p className="note small">{tr("Notifications are blocked. The journal still logs it.")}</p>
+      )}
 
       {entry.spur && <p className="warn">{tr("Probably HackRF clock interference, not a transmitter.")}</p>}
 
-      {rds && <RdsBlock rds={rds} />}
+      {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
@@ -139,22 +144,9 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
         <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
       )}
 
-      {identity ? (
-        <section className="why">
-          <h4>
-            {tr("How it was identified")} <span className="conf">({confidenceLabel(identity.confidence)})</span>
-          </h4>
-          <ul>
-            {evidence.map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ul>
-          <p className="note small">{tr("Checked {ago}.", { ago: ago(identity.at) })}</p>
-        </section>
-      ) : (
-        !snap.recognition.enabled && <p className="note">{tr("Recognition is turned off in Settings.")}</p>
-      )}
+      {!identity && !snap.recognition.enabled && <p className="note">{tr("Recognition is turned off in Settings.")}</p>}
 
+      <h3 className="detail-section">{tr("Details")}</h3>
       <dl>
         {identity?.freqHz !== undefined && (
           <>
@@ -199,6 +191,20 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
 
       {emitter && emitter.places.length > 1 && <PlacesBlock places={emitter.places} home={home} />}
 
+      {identity && (
+        <details className="detail-more why">
+          <summary>
+            {tr("How it was identified")} <span className="conf">({confidenceLabel(identity.confidence)})</span>
+          </summary>
+          <ul>
+            {evidence.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+          <p className="note small">{tr("Checked {ago}.", { ago: ago(identity.at) })}</p>
+        </details>
+      )}
+
       {entry.radio === "hackrf" && hackrf.status !== "absent" && (
         <details className="detail-more">
           <summary>{tr("Record IQ")}</summary>
@@ -216,12 +222,13 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   );
 }
 
-function RdsBlock({ rds }: { rds: RdsStation }) {
+/** RDS: the station's own name (only when the card's title is the user's name for it), radiotext, the rest. */
+function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   // programme type 0 is "none": not worth showing
   const pty = rds.pty ? ptyName(rds.pty, false) : null;
   return (
     <div className="rds">
-      <div className="ps">{rds.ps.trim() || "…"}</div>
+      {named && <div className="ps">{rds.ps.trim() || "…"}</div>}
       {rds.rt && <div className="rt">{rds.rt}</div>}
       <div className="meta">
         {[
@@ -583,25 +590,35 @@ function Radial({ deg, spread }: { deg: number; spread: number | null }) {
 }
 
 function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; starred: boolean; watched: boolean; hidden: boolean }) {
-  const denied = watched && typeof Notification !== "undefined" && Notification.permission === "denied";
   return (
     <div className="flags" role="group" aria-label={tr("Flags")}>
-      <button className="flag" aria-pressed={starred} onClick={() => void store.setFlag(emitterId, "star", !starred)}>
-        <Star className="icon" size={14} fill={starred ? "currentColor" : "none"} aria-hidden="true" /> {tr("Interesting")}
+      <button
+        className="flag"
+        aria-pressed={starred}
+        aria-label={tr("Interesting")}
+        title={tr("Interesting")}
+        onClick={() => void store.setFlag(emitterId, "star", !starred)}
+      >
+        <Star size={17} fill={starred ? "currentColor" : "none"} aria-hidden="true" />
       </button>
       <button
         className="flag"
         aria-pressed={watched}
+        aria-label={watched ? tr("Watching") : tr("Watch")}
         title={tr("Notifies you when it goes quiet or comes back")}
         onClick={() => void store.setFlag(emitterId, "watch", !watched)}
       >
-        {watched ? <BellRing className="icon" size={14} aria-hidden="true" /> : <Bell className="icon" size={14} aria-hidden="true" />}{" "}
-        {watched ? tr("Watching") : tr("Watch")}
+        {watched ? <BellRing size={17} aria-hidden="true" /> : <Bell size={17} aria-hidden="true" />}
       </button>
-      <button className="flag" aria-pressed={hidden} onClick={() => void store.setFlag(emitterId, "hide", !hidden)}>
-        <EyeOff className="icon" size={14} aria-hidden="true" /> {hidden ? tr("Hidden") : tr("Hide from list")}
+      <button
+        className="flag"
+        aria-pressed={hidden}
+        aria-label={hidden ? tr("Hidden") : tr("Hide from list")}
+        title={hidden ? tr("Hidden") : tr("Hide from list")}
+        onClick={() => void store.setFlag(emitterId, "hide", !hidden)}
+      >
+        <EyeOff size={17} aria-hidden="true" />
       </button>
-      {denied && <span className="note small">{tr("Notifications are blocked. The journal still logs it.")}</span>}
     </div>
   );
 }

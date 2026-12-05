@@ -1,6 +1,7 @@
 import { AudioWaveform, Menu, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
 import { ListenBar } from "./components/ListenBar.tsx";
 import { PageHead } from "./components/PageHead.tsx";
@@ -18,7 +19,8 @@ import { store, useStore } from "./store.ts";
 import { tr, trn } from "./i18n.ts";
 
 function title(page: Page): string {
-  if (page === "overview") return tr("Overview");
+  if (page === "overview") return tr("Around you");
+  if (page === "spectrum") return tr("Spectrum");
   if (page === "journal") return tr("Journal");
   if (page === "settings") return tr("Settings");
   return tr(SCREENS.find((s) => s.id === page)!.label);
@@ -55,19 +57,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selected]);
 
-  if (!snap.usbSupported) {
-    return (
-      <div className="unsupported">
-        <h1>{tr("eter needs WebUSB")}</h1>
-        <p className="note">{tr("This browser can't see USB devices. Open eter in Chrome or Edge on a computer.")}</p>
-      </div>
-    );
-  }
-
   const showOnMap = (e: Entry) => {
     const w = Math.max(e.s.freq_hi - e.s.freq_lo, 200e3);
     setView({ lo: Math.max(FULL_VIEW.lo, e.s.freq_lo - w * 4), hi: Math.min(FULL_VIEW.hi, e.s.freq_hi + w * 4) });
-    go("overview", { radio: e.radio, freq: e.s.freq });
+    go("spectrum", { radio: e.radio, freq: e.s.freq });
   };
 
   const list = (shown: Entry[], empty?: string | null) => (
@@ -89,8 +82,10 @@ export function App() {
 
   let content;
   if (page === "overview") {
+    content = <Home entries={entries} />;
+  } else if (page === "spectrum") {
     // before the scan the map already says what to do
-    content = <Overview entries={entries} view={view} onView={setView} showSpurs={showSpurs} list={list(entries, snap.scanning ? undefined : null)} />;
+    content = <Spectrum entries={entries} view={view} onView={setView} showSpurs={showSpurs} list={list(entries, snap.scanning ? undefined : null)} />;
   } else if (page === "journal") {
     content = (
       <>
@@ -111,8 +106,12 @@ export function App() {
       <>
         <ScreenHeader id={page} entries={mine} />
         <ScreenSummary id={page} entries={mine} onSelect={select} />
-        {page !== "unknown" && mine.length > 0 && <h2 className="section-title">{tr("All signals ({n})", { n: mine.length })}</h2>}
-        {list(mine, page === "unknown" ? (snap.scanning ? tr("Nothing here. Everything on the air is recognised.") : undefined) : null)}
+        {mine.length > 0 && (
+          <details className="all-signals">
+            <summary>{tr("All signals ({n})", { n: mine.length })}</summary>
+            {list(mine, null)}
+          </details>
+        )}
       </>
     );
   }
@@ -162,7 +161,7 @@ function ScanButton() {
   );
 }
 
-function Overview({
+function Spectrum({
   entries,
   view,
   onView,
@@ -187,8 +186,12 @@ function Overview({
   return (
     <>
       <PageHead
-        title={tr("Overview")}
-        sub={real.length ? trn(total, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known }) : tr("Everything on the air on one map.")}
+        title={tr("Spectrum")}
+        sub={
+          real.length
+            ? trn(total, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
+            : tr("Every signal on one map, with what the band plan says lives there.")
+        }
       />
       <div className="map-card">
         <SpectrumMap view={view} onView={onView} entries={entries} selection={selection} onSelect={select} showSpurs={showSpurs} />

@@ -1,12 +1,12 @@
 // The left column: the radios and the scan button on top, the pages below. On a phone it slides in from the
 // left. Each page of a service group carries its colour from the map, so the menu doubles as the map's legend.
-import { MapPin, Play, Radar, ScrollText, Settings, Square, Usb, X } from "lucide-react";
+import { AudioWaveform, LogOut, MapPin, Play, Radar, ScrollText, Settings, Square, Usb, X } from "lucide-react";
 
 import type { GeoState } from "../geo.ts";
 import { num, tr } from "../i18n.ts";
 import type { RadioKind } from "../radio/protocol.ts";
 import { href, linkTo, type Page } from "../router.ts";
-import { SCREENS, screenOf } from "../screens.ts";
+import { NAV_SCREENS, screenOf } from "../screens.ts";
 import type { Entry } from "../signals.ts";
 import { PRESETS, store, useStore, type RadioState } from "../store.ts";
 import { screenColor } from "./Screens.tsx";
@@ -31,11 +31,11 @@ export function Sidebar({ page, entries, open, onClose }: Props) {
       <RadioPanel />
 
       <nav className="nav" aria-label={tr("Pages")}>
-        <NavLink page="overview" current={page} n={counted.length}>
-          <Radar className="icon" size={17} aria-hidden="true" /> {tr("Overview")}
+        <NavLink page="overview" current={page}>
+          <Radar className="icon" size={17} aria-hidden="true" /> {tr("Around you")}
         </NavLink>
         <div className="nav-services">
-          {SCREENS.map((sc) => {
+          {NAV_SCREENS.map((sc) => {
             const n = counted.filter((e) => screenOf(e) === sc.id).length;
             const Icon = sc.icon;
             return (
@@ -45,6 +45,9 @@ export function Sidebar({ page, entries, open, onClose }: Props) {
             );
           })}
         </div>
+        <NavLink page="spectrum" current={page} n={counted.length}>
+          <AudioWaveform className="icon" size={17} aria-hidden="true" /> {tr("Spectrum")}
+        </NavLink>
         <NavLink page="journal" current={page}>
           <ScrollText className="icon" size={17} aria-hidden="true" /> {tr("Journal")}
         </NavLink>
@@ -98,6 +101,7 @@ function RadioPanel() {
   const radios = Object.values(snap.radios);
   const anyReady = radios.some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error");
   const connected = radios.filter((r) => r.status !== "absent");
+  const demo = new URLSearchParams(location.search).has("demo");
   return (
     <section className="radio-panel" aria-label={tr("Radio")}>
       <ul className="devices-list">
@@ -109,13 +113,20 @@ function RadioPanel() {
         <Geo g={snap.geo} />
       </ul>
       <div className="connect">
-        {radios
-          .filter((r) => r.status === "absent")
-          .map((r) => (
-            <button key={r.kind} className="link" onClick={() => void store.connect(r.kind).catch(() => {})}>
-              <Usb className="icon" size={14} aria-hidden="true" /> {tr("Connect {radio}", { radio: NAMES[r.kind] })}
-            </button>
-          ))}
+        {demo ? (
+          <a className="link" href={import.meta.env.BASE_URL}>
+            <LogOut className="icon" size={14} aria-hidden="true" /> {tr("Leave the demo")}
+          </a>
+        ) : (
+          snap.usbSupported &&
+          radios
+            .filter((r) => r.status === "absent")
+            .map((r) => (
+              <button key={r.kind} className="link" onClick={() => void store.connect(r.kind).catch(() => {})}>
+                <Usb className="icon" size={14} aria-hidden="true" /> {tr("Connect {radio}", { radio: NAMES[r.kind] })}
+              </button>
+            ))
+        )}
       </div>
 
       {connected.length > 0 && (

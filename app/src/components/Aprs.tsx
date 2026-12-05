@@ -13,6 +13,7 @@ import type { AprsSaved } from "../inventory.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import { store, useStore, type AprsSession } from "../store.ts";
 import { ATTRIBUTION, TILES } from "./AircraftMap.tsx";
+import { ToolPanel } from "./ToolPanel.tsx";
 
 const MARK = "#0e9e96";
 const INK = "#18222f";
@@ -140,14 +141,23 @@ export function AprsSection() {
   }
   return (
     <section className="aprs">
-      <p>
-        {text}{" "}
-        <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
-          {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
-          {a ? tr("End monitoring") : tr("Monitor APRS")}
-        </button>{" "}
-        {!a && <AprsChannel />}
-      </p>
+      <ToolPanel
+        icon={RadioTower}
+        title={tr("Radio amateurs (APRS)")}
+        about={text}
+        active={!!a}
+        actions={
+          <>
+            {!a && <AprsChannel />}
+            <button className={`btn${a ? "" : " primary"}`} disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
+              {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
+              {a ? tr("End monitoring") : tr("Monitor APRS")}
+            </button>
+          </>
+        }
+      />
+      {(stations.length > 0 || (a && a.log.length > 0)) && (
+      <div className="summary">
       {stations.some((s) => s.lat !== null) && <AprsMap stations={stations} home={home} />}
       {stations.length > 0 && (
         <ul className="devices">
@@ -189,6 +199,8 @@ export function AprsSection() {
             ))}
           </tbody>
         </table>
+      )}
+      </div>
       )}
     </section>
   );

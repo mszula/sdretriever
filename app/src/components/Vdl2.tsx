@@ -5,6 +5,7 @@ import { RadioReceiver, Square } from "lucide-react";
 import { clock, num, tr, trn } from "../i18n.ts";
 import { region } from "../region.ts";
 import { store, useStore } from "../store.ts";
+import { ToolPanel } from "./ToolPanel.tsx";
 
 /** What common ACARS labels mean (ARINC 618/620). */
 const LABELS = new Map<string, () => string>([
@@ -57,13 +58,20 @@ export function Vdl2Section() {
   }
   return (
     <section className="vdl2">
-      <p>
-        {text}{" "}
-        <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (snap.vdl2 ? store.endVdl2() : store.listenVdl2())}>
-          {snap.vdl2 ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioReceiver className="icon" size={16} aria-hidden="true" />}{" "}
-          {snap.vdl2 ? tr("End monitoring") : tr("Monitor VDL2")}
-        </button>
-      </p>
+      <ToolPanel
+        icon={RadioReceiver}
+        title={tr("Aircraft messages (VDL2)")}
+        about={text}
+        active={!!snap.vdl2}
+        actions={
+          <button className={`btn${snap.vdl2 ? "" : " primary"}`} disabled={snap.radios.hackrf.status === "absent"} onClick={() => (snap.vdl2 ? store.endVdl2() : store.listenVdl2())}>
+            {snap.vdl2 ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioReceiver className="icon" size={16} aria-hidden="true" />}{" "}
+            {snap.vdl2 ? tr("End monitoring") : tr("Monitor VDL2")}
+          </button>
+        }
+      />
+      {(aircraft.length > 0 || (s && s.messages.length > 0)) && (
+      <div className="summary">
       {aircraft.length > 0 && (
         <ul className="plain">
           {aircraft.map((a) => (
@@ -88,6 +96,8 @@ export function Vdl2Section() {
             ))}
           </tbody>
         </table>
+      )}
+      </div>
       )}
     </section>
   );

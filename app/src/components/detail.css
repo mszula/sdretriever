@@ -3,17 +3,24 @@
 
 .detail-head {
   position: relative;
-  padding-right: 40px;
+  margin-bottom: 16px;
 }
 
-.detail-head .title {
-  margin-bottom: 12px;
+.detail .detail-head .band {
+  min-height: 20px;
+  padding-right: 130px;
+}
+
+.head-tools {
+  position: absolute;
+  top: -9px;
+  right: -10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .detail-close {
-  position: absolute;
-  top: -6px;
-  right: -8px;
   display: grid;
   place-items: center;
   width: 34px;
@@ -94,4 +101,13 @@
   .detail-more > summary::before {
     transition: none;
   }
+}
+
+.detail .why ul {
+  margin-top: 8px;
+}
+
+.detail .detail-more.why > summary .conf {
+  font-weight: 400;
+  color: var(--ink-2);
 }

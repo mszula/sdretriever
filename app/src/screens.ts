@@ -109,6 +109,9 @@ export const SCREENS: Screen[] = [
   },
 ];
 
+/** The groups that have a page of their own (unknown signals live on the spectrum page). */
+export const NAV_SCREENS = SCREENS.filter((s) => s.id !== "unknown") as (Screen & { id: Exclude<ScreenId, "unknown"> })[];
+
 /** The screen a signal belongs to. Airband AM voice goes with aviation (108–137 MHz is aeronautical everywhere). */
 export function screenOf(e: Entry): ScreenId {
   const c = e.identity?.class;

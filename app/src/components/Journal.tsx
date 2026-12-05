@@ -37,7 +37,8 @@ const FLAG_OFF: Record<Flag, (name: string) => string> = {
   hide: (name) => tr("Back on the list: {name}", { name }),
 };
 
-function text(ev: JournalEvent): string {
+/** One line of the journal in words. */
+export function journalText(ev: JournalEvent): string {
   const at = ev.freq !== undefined ? ` (${formatFreq(ev.freq, ev.freq >= 1e9 ? 4 : 3)})` : "";
   const name = `${ev.name ?? tr("signal")}${at}`;
   switch (ev.kind) {
@@ -97,7 +98,7 @@ const KIND_ICONS: Record<JournalEvent["kind"], LucideIcon> = {
   sonde: Wind,
 };
 
-function iconOf(ev: JournalEvent): LucideIcon {
+export function iconOf(ev: JournalEvent): LucideIcon {
   if (ev.kind === "flag") return ev.flag === "watch" ? Bell : ev.flag === "hide" ? EyeOff : Star;
   return KIND_ICONS[ev.kind];
 }
@@ -143,7 +144,7 @@ export function Journal({ entries, onSelect }: Props) {
                     const Icon = iconOf(ev);
                     return <Icon className="icon" size={15} style={{ color: family ? FAMILIES[family].color : "var(--ink-3)" }} aria-hidden="true" />;
                   })()}
-                  <span className="what">{text(ev)}</span>
+                  <span className="what">{journalText(ev)}</span>
                 </>
               );
               return (

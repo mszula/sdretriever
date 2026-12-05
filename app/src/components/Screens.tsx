@@ -1,6 +1,6 @@
 // A screen per group: what is there in a form that suits it (stations to play, cells, aircraft, devices), above
 // the plain list of the group's signals.
-import { Headphones, Plane, Radar, Scan, ScanLine } from "lucide-react";
+import { Headphones, Plane, Radar, Scan, ScanLine, Square } from "lucide-react";
 
 import { formatFreq } from "../bands.ts";
 import { categoryLabel } from "../ble.ts";
@@ -10,6 +10,7 @@ import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { PageHead } from "./PageHead.tsx";
+import { ToolPanel } from "./ToolPanel.tsx";
 import { region } from "../region.ts";
 import { AprsSection } from "./Aprs.tsx";
 import { sourcesText } from "./Dmr.tsx";
@@ -378,27 +379,40 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   const planes = sky.length;
+  const rest = sondes.length > 0 || !!snap.sonde?.sondes.length || navaids.length > 0 || voice.length > 0;
   return (
-    <div className="summary">
-      <p>
-        {snap.tracking
-          ? trn(planes, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")
-          : adsb
+    <>
+      <ToolPanel
+        icon={Plane}
+        title={tr("Aircraft (ADS-B)")}
+        about={
+          adsb
             ? planes
               ? trn(planes, "Lately {n} aircraft.", "Lately {n} aircraft.")
               : tr("Aircraft transponders are on the air.")
-            : tr("Aircraft transmit on 1090 MHz. With an indoor antenna you usually hear only a few.")}{" "}
-        <button
-          className="btn"
-          onClick={() => (snap.tracking ? store.endTracking() : store.track(1090e6, adsb?.emitter?.id))}
-          disabled={snap.radios.hackrf.status === "absent"}
-        >
-          <Plane className="icon" size={16} aria-hidden="true" /> {snap.tracking ? tr("Stop tracking") : tr("Track aircraft")}
-        </button>
-      </p>
-      {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
-      {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+            : tr("Aircraft transmit on 1090 MHz. With an indoor antenna you usually hear only a few.")
+        }
+        status={trn(planes, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")}
+        active={!!snap.tracking}
+        actions={
+          <button
+            className={`btn${snap.tracking ? "" : " primary"}`}
+            onClick={() => (snap.tracking ? store.endTracking() : store.track(1090e6, adsb?.emitter?.id))}
+            disabled={snap.radios.hackrf.status === "absent"}
+          >
+            <Plane className="icon" size={16} aria-hidden="true" /> {snap.tracking ? tr("Stop tracking") : tr("Track aircraft")}
+          </button>
+        }
+      />
+      {(snap.tracking || sky.some((a) => a.lat !== null) || sky.length > 0) && (
+        <div className="summary">
+          {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
+          {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+        </div>
+      )}
       <Vdl2Section />
+      {rest && (
+    <div className="summary">
       {(sondes.length > 0 || snap.sonde?.sondes.length) && (
         <ul className="plain">
           {snap.sonde?.sondes.map((s) => (
@@ -472,6 +486,8 @@ function AviationSummary({ entries, onSelect }: SProps) {
         </table>
       )}
     </div>
+      )}
+    </>
   );
 }
 
@@ -481,8 +497,9 @@ function VoiceSummary({ entries, onSelect }: SProps) {
   const dmr = entries.filter((e) => e.identity?.dmr);
   const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr);
   return (
-    <div className="summary">
+    <>
       <AprsSection />
+    <div className="summary">
       {tetra.length + dect.length + dmr.length + other.length === 0 ? (
         <Empty idle={tr("TETRA, DMR and DECT show up here. Start the scan.")} busy={tr("Nothing besides APRS yet.")} />
       ) : (
@@ -535,6 +552,7 @@ function VoiceSummary({ entries, onSelect }: SProps) {
         </ul>
       )}
     </div>
+    </>
   );
 }
 
@@ -550,24 +568,29 @@ function DevicesSummary({ entries, onSelect }: SProps) {
   const canSense = snap.radios.hackrf.status !== "absent";
   // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…
   const bands = region().ism;
+  const sensing = snap.sensing;
   return (
-    <div className="summary">
-      <p>
-        {tr("Sensors transmit rarely, so it's best to listen longer on one frequency.")}{" "}
-        {bands.map((hz) => {
-          const here = snap.sensing && Math.abs(snap.sensing.freqHz - hz) < 150e3;
+    <>
+      <ToolPanel
+        icon={Radar}
+        title={tr("Sensor monitoring")}
+        about={tr("Sensors transmit rarely, so it's best to listen longer on one frequency.")}
+        status={
+          sensing &&
+          trn(sensing.devices.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: f(sensing.freqHz) })
+        }
+        active={!!sensing}
+        actions={bands.map((hz) => {
+          const here = sensing && Math.abs(sensing.freqHz - hz) < 150e3;
           return (
-            <button
-              key={hz}
-              className="btn"
-              disabled={!canSense}
-              onClick={() => (here ? store.endSensing() : store.sense(hz))}
-            >
-              <Radar className="icon" size={16} aria-hidden="true" /> {here ? tr("End monitoring") : `${num(hz / 1e6, hz % 1e6 === 0 ? 0 : hz % 1e5 === 0 ? 1 : 2)} MHz`}
+            <button key={hz} className={`btn${here ? " primary" : ""}`} disabled={!canSense} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
+              {here ? <Square className="icon" size={15} aria-hidden="true" /> : <Radar className="icon" size={16} aria-hidden="true" />}{" "}
+              {here ? tr("End monitoring") : `${num(hz / 1e6, hz % 1e6 === 0 ? 0 : hz % 1e5 === 0 ? 1 : 2)} MHz`}
             </button>
           );
         })}
-      </p>
+      />
+      <div className="summary">
       {devices.length > 0 ? (
         <ul className="devices">
           {devices.map(({ e, d }) => (
@@ -589,7 +612,8 @@ function DevicesSummary({ entries, onSelect }: SProps) {
       ) : (
         <p className="note small">{tr("No device yet.")}</p>
       )}
-    </div>
+      </div>
+    </>
   );
 }
 

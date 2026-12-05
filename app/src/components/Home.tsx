@@ -1,0 +1,292 @@
+// "Around you": the first page. Without a radio it says what eter does and offers the demo; with one, what is on
+// the air, by group, in names (stations, networks, aircraft, sensors) rather than frequencies, and what changed
+// lately. The spectrum with every raw signal is a page of its own.
+import { ChevronRight, Play, Usb } from "lucide-react";
+
+import { formatFreq } from "../bands.ts";
+import { classLabel, FAMILIES } from "../classes.ts";
+import { clock, tr, trn } from "../i18n.ts";
+import { ismFacts } from "../ism.ts";
+import { operatorName } from "../plmn.ts";
+import { go, href, linkTo, select } from "../router.ts";
+import { NAV_SCREENS, screenOf, tvChannel, wifiChannel, type ScreenId } from "../screens.ts";
+import { shownFreq, type Entry } from "../signals.ts";
+import { store, useStore } from "../store.ts";
+import type { SeenNetwork } from "../inventory.ts";
+import { ssidLabel } from "../wifi.ts";
+import { ActivityStrip } from "./ActivityStrip.tsx";
+import { label as aircraftLabel } from "./AircraftMap.tsx";
+import { iconOf, journalText } from "./Journal.tsx";
+import { PageHead } from "./PageHead.tsx";
+import { screenColor } from "./Screens.tsx";
+
+type Item = { key: string; label: string; sub?: string; entry?: Entry };
+type Digest = { headline: string; items: Item[] };
+
+const f = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
+const byStrength = (a: Entry, b: Entry) => b.s.peak_db - a.s.peak_db;
+/** "Orange" from "Orange (260-03)". */
+const brand = (mcc: string, mnc: string) => operatorName(mcc, mnc).replace(/ \(.*\)$/, "");
+
+export function isDemo(): boolean {
+  return new URLSearchParams(location.search).has("demo");
+}
+
+export function Home({ entries }: { entries: Entry[] }) {
+  const snap = useStore();
+  const radios = Object.values(snap.radios);
+  if (!radios.some((r) => r.status !== "absent")) return <Welcome />;
+
+  const real = entries.filter((e) => !e.spur && !e.emitter?.hidden);
+  const known = real.filter((e) => e.identity).length;
+  // before the first sweeps there is nothing live to show (saved APRS stations alone would be a strange start)
+  const digests = real.length
+    ? NAV_SCREENS.map((sc) => ({ sc, d: digest(sc.id, real.filter((e) => screenOf(e) === sc.id), snap) })).filter(({ d }) => d.items.length > 0)
+    : [];
+  const unknown = real.filter((e) => e.identity && screenOf(e) === "unknown").length;
+  const pending = real.filter((e) => !e.identity).length;
+  const hackrf = snap.radios.hackrf;
+  const warming = snap.scanning && hackrf.status === "scanning" && hackrf.sweeps < 20;
+
+  return (
+    <>
+      <PageHead
+        title={tr("Around you")}
+        sub={
+          real.length
+            ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
+            : snap.scanning
+              ? warming
+                ? tr("First look at the band, sweep {done} of {target}.", { done: hackrf.sweeps, target: 20 })
+                : tr("The first signals show up after a dozen seconds or so.")
+              : tr("The radio is ready. Start the scan to see what's on the air.")
+        }
+      />
+      <ActivityStrip entries={entries} onOpen={() => go("spectrum")} version={snap.version} />
+
+      {!snap.scanning && real.length === 0 && (
+        <div className="ready">
+          <button className="btn scan big" onClick={() => void store.start()}>
+            <Play className="icon" size={18} aria-hidden="true" /> {tr("Scan")}
+          </button>
+          <p className="note">{tr("A full sweep of 1–6000 MHz takes under a second. Recognition then checks the signals one by one.")}</p>
+        </div>
+      )}
+
+      <div className="home">
+        <div className="digests">
+          {digests.map(({ sc, d }) => (
+            <DigestBlock key={sc.id} id={sc.id} digest={d} />
+          ))}
+          {unknown + pending > 0 && (
+            <a className="digest-other" href={href("spectrum")} onClick={linkTo("spectrum")}>
+              <span>
+                {[
+                  unknown > 0 && trn(unknown, "{n} unidentified signal", "{n} unidentified signals"),
+                  pending > 0 && trn(pending, "{n} not checked yet", "{n} not checked yet"),
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              </span>
+              <span className="go">
+                {tr("Spectrum")} <ChevronRight size={16} aria-hidden="true" />
+              </span>
+            </a>
+          )}
+        </div>
+        <Recent />
+      </div>
+    </>
+  );
+}
+
+function DigestBlock({ id, digest }: { id: Exclude<ScreenId, "unknown">; digest: Digest }) {
+  const sc = NAV_SCREENS.find((s) => s.id === id)!;
+  const Icon = sc.icon;
+  const shown = digest.items.slice(0, 8);
+  const more = digest.items.length - shown.length;
+  return (
+    <section className="digest" style={{ "--swatch": screenColor(id) } as React.CSSProperties}>
+      <a className="digest-head" href={href(id)} onClick={linkTo(id)}>
+        <Icon className="icon" size={20} aria-hidden="true" />
+        <h2>{tr(sc.label)}</h2>
+        <span className="digest-count">{digest.headline}</span>
+        <ChevronRight className="chev" size={18} aria-hidden="true" />
+      </a>
+      <ul className="chips">
+        {shown.map((i) => (
+          <li key={i.key}>
+            <button className="chip" onClick={() => (i.entry ? select({ radio: i.entry.radio, freq: i.entry.s.freq }) : go(id))}>
+              <span className="chip-name">{i.label}</span>
+              {i.sub && <span className="chip-sub">{i.sub}</span>}
+            </button>
+          </li>
+        ))}
+        {more > 0 && (
+          <li>
+            <a className="chip more" href={href(id)} onClick={linkTo(id)}>
+              {tr("+{n} more", { n: more })}
+            </a>
+          </li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/** The group's things in a line each: a name first, the frequency or a fact second. */
+function digest(id: ScreenId, entries: Entry[], snap: ReturnType<typeof useStore>): Digest {
+  const items: Item[] = [];
+  const one = (e: Entry, label: string, sub?: string) => items.push({ key: e.key, label, sub, entry: e });
+  switch (id) {
+    case "radio": {
+      for (const e of entries.filter((x) => x.identity?.class.startsWith("fm_broadcast")).sort(byStrength))
+        one(e, e.emitter?.label || e.rds?.ps.trim() || f(shownFreq(e)), f(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.dab)) {
+        const n = e.identity!.dab!.services.filter((s) => s.label).length;
+        one(e, e.identity!.dab!.ensemble ?? tr("DAB ensemble"), n ? trn(n, "{n} station", "{n} stations") : "DAB+");
+      }
+      return { headline: trn(items.length, "{n} station", "{n} stations"), items };
+    }
+    case "tv": {
+      for (const e of entries.filter((x) => x.identity).sort((a, b) => shownFreq(a) - shownFreq(b))) {
+        const ch = tvChannel((e.s.freq_lo + e.s.freq_hi) / 2);
+        one(e, ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex"), classLabel(e.identity!, e.rds).split(",")[0]);
+      }
+      return { headline: trn(items.length, "{n} multiplex", "{n} multiplexes"), items };
+    }
+    case "cellular": {
+      const seen = new Set<number>();
+      for (const e of entries.filter((x) => x.identity?.lte).sort(byStrength)) {
+        const c = e.identity!.lte!;
+        const k = Math.round(c.freq_hz / 1e5);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const p = c.cell?.sib1?.plmns[0];
+        one(e, p ? `${brand(p.mcc, p.mnc)} LTE` : "LTE", [c.band, f(c.freq_hz)].filter(Boolean).join(", "));
+      }
+      for (const e of entries.filter((x) => x.identity?.gsm?.mcc)) {
+        const g = e.identity!.gsm!;
+        one(e, `${brand(g.mcc!, g.mnc!)} GSM`, f(shownFreq(e)));
+      }
+      return { headline: trn(items.length, "{n} carrier", "{n} carriers"), items };
+    }
+    case "wireless": {
+      const networks = new Map<string, { n: SeenNetwork; e: Entry }>();
+      for (const e of entries)
+        for (const n of e.identity?.wifi?.networks ?? []) {
+          const had = networks.get(n.bssid);
+          if (!had || n.last > had.n.last) networks.set(n.bssid, { n, e });
+        }
+      const list = [...networks.values()].sort((a, b) => b.n.level_db - a.n.level_db);
+      for (const { n, e } of list)
+        items.push({ key: n.bssid, label: ssidLabel(n), sub: n.channel !== null ? tr("channel {n}", { n: n.channel }) : undefined, entry: e });
+      for (const e of entries.filter((x) => x.identity?.wifi && !x.identity.wifi.networks.length)) {
+        const ch = wifiChannel((e.s.freq_lo + e.s.freq_hi) / 2);
+        one(e, "Wi-Fi", ch ? tr("channel {n}", { n: ch }) : undefined);
+      }
+      const ble = entries.filter((x) => x.identity?.ble);
+      const devices = ble.reduce((n, x) => n + x.identity!.ble!.devices.length, 0);
+      if (ble.length) one(ble[0], "Bluetooth", trn(devices, "{n} device", "{n} devices"));
+      return { headline: trn(list.length, "{n} Wi-Fi network", "{n} Wi-Fi networks"), items };
+    }
+    case "aviation": {
+      const adsb = entries.find((x) => x.identity?.class === "adsb");
+      const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
+      for (const a of sky) items.push({ key: `a${a.icao}`, label: aircraftLabel(a), sub: "ADS-B", entry: adsb });
+      for (const e of entries.filter((x) => x.identity?.vor)) {
+        const v = e.identity!.vor!;
+        one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), f(shownFreq(e)));
+      }
+      for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial }), f(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, f(shownFreq(e)), tr("voice"));
+      return {
+        headline: sky.length ? trn(sky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),
+        items,
+      };
+    }
+    case "voice": {
+      for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, f(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.dmr)) one(e, "DMR", f(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), f(shownFreq(e)));
+      const aprs = store.inventory.aprs.size;
+      if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });
+      for (const e of entries.filter((x) => x.identity && !x.identity.tetra && !x.identity.dmr && !x.identity.dect).sort(byStrength))
+        one(e, e.emitter?.label || classLabel(e.identity!, e.rds), f(shownFreq(e)));
+      return { headline: trn(items.length, "{n} signal", "{n} signals"), items };
+    }
+    case "devices": {
+      const by = new Map<string, Item>();
+      for (const e of entries)
+        for (const d of e.identity?.ism?.devices ?? [])
+          by.set(d.key, { key: d.key, label: d.model, sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined, entry: e });
+      for (const d of snap.sensing?.devices ?? []) by.set(d.key, { key: d.key, label: d.model, sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined });
+      items.push(...by.values());
+      return { headline: trn(items.length, "{n} device", "{n} devices"), items };
+    }
+    default:
+      return { headline: "", items };
+  }
+}
+
+/** What happened lately, from the journal. */
+function Recent() {
+  useStore();
+  const events = store.journal.slice(0, 7);
+  if (!events.length) return null;
+  return (
+    <aside className="recent" aria-labelledby="recent-title">
+      <h2 id="recent-title">{tr("Lately")}</h2>
+      <ol>
+        {events.map((ev) => {
+          const Icon = iconOf(ev);
+          const family = ev.family && ev.family in FAMILIES ? FAMILIES[ev.family as keyof typeof FAMILIES] : null;
+          return (
+            <li key={ev.id ?? ev.at}>
+              <time dateTime={new Date(ev.at).toISOString()}>{clock(ev.at)}</time>
+              <Icon className="icon" size={15} style={{ color: family?.color ?? "var(--ink-3)" }} aria-hidden="true" />
+              <span>{journalText(ev)}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <a className="link" href={href("journal")} onClick={linkTo("journal")}>
+        {tr("Whole journal")}
+      </a>
+    </aside>
+  );
+}
+
+/** Before any radio: what eter is, how to start, and the demo for anyone without one (or without WebUSB). */
+function Welcome() {
+  const snap = useStore();
+  return (
+    <div className="welcome">
+      <h1>{tr("What's on the air around you")}</h1>
+      <p className="lede">
+        {tr("Plug in a HackRF or an RTL-SDR. eter sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
+      </p>
+      {snap.usbSupported ? (
+        <div className="welcome-actions">
+          <button className="btn scan big" onClick={() => void store.connect("hackrf").catch(() => {})}>
+            <Usb className="icon" size={18} aria-hidden="true" /> {tr("Connect {radio}", { radio: "HackRF" })}
+          </button>
+          <button className="btn big" onClick={() => void store.connect("rtlsdr").catch(() => {})}>
+            <Usb className="icon" size={18} aria-hidden="true" /> {tr("Connect {radio}", { radio: "RTL-SDR" })}
+          </button>
+        </div>
+      ) : (
+        <p className="warn">{tr("This browser can't talk to USB radios. Open eter in Chrome or Edge on a computer.")}</p>
+      )}
+      <p className="welcome-demo">
+        {tr("No radio at hand?")}{" "}
+        <a className="btn" href={`${import.meta.env.BASE_URL}?demo`}>
+          {tr("Try the demo")}
+        </a>{" "}
+        <span className="note">{tr("Synthetic signals, no hardware needed.")}</span>
+      </p>
+      <ActivityStrip entries={[]} onOpen={() => go("spectrum")} version={snap.version} />
+      <p className="note small welcome-foot">{tr("eter has no server. Signals, names and places stay in this browser.")}</p>
+    </div>
+  );
+}

@@ -183,7 +183,6 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
       <span className="state" title={state === "now" ? tr("Recognising") : state === "waiting" ? tr("Waiting to be recognised") : undefined}>
         <StateIcon state={state} family={e.family} color={e.color} />
       </span>
-      <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>
       <span className="what">
         <div className="name">
           {e.emitter?.starred && <Star className="icon mark" size={14} aria-label={tr("marked as interesting")} />}
@@ -221,6 +220,7 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
           {e.radio === "rtlsdr" && ", RTL-SDR"}
         </div>
       </span>
+      <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>
       <span className="strength" title={tr("Strength above the noise")}>
         <span className="track">
           <span className="fill" style={{ display: "block", width: `${strength}%`, background: e.color }} />
