@@ -13,12 +13,12 @@ export type ModeInfo = {
 };
 
 export const MODES: ModeInfo[] = [
-  { mode: "wfm", short: "WFM", label: "FM szerokie: radio FM z RDS", widths: [200e3], step: 100e3 },
-  { mode: "nfm", short: "NFM", label: "FM wąskie: krótkofalówki, przemienniki, PMR", widths: [12.5e3, 6.25e3, 25e3], step: 12.5e3 },
-  { mode: "am", short: "AM", label: "AM: lotnictwo, radio na falach średnich", widths: [8e3, 5e3, 10e3], step: 5e3 },
-  { mode: "usb", short: "USB", label: "Górna wstęga: krótkofalowcy powyżej 10 MHz", widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
-  { mode: "lsb", short: "LSB", label: "Dolna wstęga: krótkofalowcy poniżej 10 MHz", widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
-  { mode: "cw", short: "CW", label: "Telegrafia: ton 700 Hz", widths: [500, 250, 1000], step: 50 },
+  { mode: "wfm", short: "WFM", label: "Szerokie FM, radio", widths: [200e3], step: 100e3 },
+  { mode: "nfm", short: "NFM", label: "Wąskie FM, krótkofalówki i przemienniki", widths: [12.5e3, 6.25e3, 25e3], step: 12.5e3 },
+  { mode: "am", short: "AM", label: "AM, lotnictwo i fale średnie", widths: [8e3, 5e3, 10e3], step: 5e3 },
+  { mode: "usb", short: "USB", label: "Górna wstęga, krótkofalowcy powyżej 10 MHz", widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
+  { mode: "lsb", short: "LSB", label: "Dolna wstęga, krótkofalowcy poniżej 10 MHz", widths: [2.7e3, 1.8e3, 2.4e3, 3e3], step: 100 },
+  { mode: "cw", short: "CW", label: "Telegrafia, ton 700 Hz", widths: [500, 250, 1000], step: 50 },
 ];
 
 export const modeInfo = (m: ListenMode): ModeInfo => MODES.find((x) => x.mode === m)!;

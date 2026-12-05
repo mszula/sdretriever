@@ -110,9 +110,9 @@ export function findEntry(entries: Entry[], sel: Selection): Entry | undefined {
 
 export function kindText(s: DetectedSignal): string {
   const pct = Math.round(s.activity * 100);
-  if (s.kind === "continuous") return `nadaje cały czas (${pct}% przebiegów)`;
-  if (s.kind === "intermittent") return `pojawia się i znika (${pct}% przebiegów)`;
-  return `krótkie paczki: ${s.bursts} z ${s.sweeps} przebiegów`;
+  if (s.kind === "continuous") return "cały czas";
+  if (s.kind === "intermittent") return `z przerwami, ${pct}% czasu`;
+  return `krótkimi paczkami, ${s.bursts} na ${s.sweeps} przebiegów`;
 }
 
 export function kindShort(s: DetectedSignal): string {

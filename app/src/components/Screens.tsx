@@ -9,6 +9,7 @@ import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity } from "../ism.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
+import { PageHead } from "./PageHead.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { sourcesText } from "./Dmr.tsx";
 import { sondeFacts } from "./Sonde.tsx";
@@ -30,38 +31,26 @@ type Props = { id: ScreenId; entries: Entry[]; onSelect: (s: Selection) => void 
 
 const f = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
 
-export function ScreenHeader({ id, entries }: { id: ScreenId; entries: Entry[] }) {
+export function ScreenHeader({ id }: { id: ScreenId; entries: Entry[] }) {
   const snap = useStore();
   const screen = SCREENS.find((s) => s.id === id)!;
   const focused = snap.focus === id;
-  const Icon = screen.icon;
   return (
-    <div className="screen-head">
-      <div className="title">
-        <Icon className="icon" size={22} aria-hidden="true" />
-        <h2>{screen.label}</h2>
-        <span className="count">{count(entries.length, "sygnał", "sygnały", "sygnałów")}</span>
-      </div>
-      <p className="note">{screen.about}</p>
+    <PageHead title={screen.label} icon={screen.icon} color={screenColor(id)} sub={screen.about}>
       {screen.bands && (
         <div className="focus">
-          {focused ? (
-            <button className="btn" onClick={() => store.focusOn(null)}>
-              <ScanLine className="icon" size={16} aria-hidden="true" /> Skanuj całe pasmo
-            </button>
-          ) : (
-            <button className="btn" onClick={() => store.focusOn(id)}>
-              <Scan className="icon" size={16} aria-hidden="true" /> Skanuj tylko to pasmo
-            </button>
-          )}
+          <button className="btn" aria-pressed={focused} onClick={() => store.focusOn(focused ? null : id)}>
+            {focused ? <ScanLine className="icon" size={16} aria-hidden="true" /> : <Scan className="icon" size={16} aria-hidden="true" />}
+            {focused ? "Skanuj całe pasmo" : "Skanuj tylko te pasma"}
+          </button>
           <span className="note small">
-            {screen.bands.map(([a, b]) => `${a}–${b} MHz`).join(", ")}
-            {focused && ". Reszta pasma czeka, aż wrócisz do całości."}
+            {focused ? "Skanujesz tylko " : ""}
+            {screen.bands.map(([a, b]) => `${a}–${b}`).join(", ")} MHz
           </span>
         </div>
       )}
-    </div>
-  );
+    </PageHead>
+  )
 }
 
 export function ScreenSummary({ id, entries, onSelect }: Props) {
@@ -103,7 +92,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
   const dab = entries
     .filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab")
     .sort((a, b) => shownFreq(a) - shownFreq(b));
-  if (!fm.length && !dab.length) return <Empty text="Jeszcze żadnej rozpoznanej stacji. Rozpoznawanie sprawdza sygnały po kolei." />;
+  if (!fm.length && !dab.length) return <Empty idle="Tu pojawią się stacje FM i DAB+. Włącz skan." busy="Jeszcze żadnej stacji. Sprawdzam sygnały po kolei." />;
   return (
     <div className="summary">
       {fm.length > 0 && (
@@ -172,7 +161,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
               </button>{" "}
               <span className="sub">
                 {f(shownFreq(e))};{" "}
-                {d ? "ramki DAB widać, ale żaden blok FIC nie przeszedł sumy kontrolnej: sygnał za słaby na nazwy" : "nazwy przyjdą z nagrania całych ramek"}
+                {d ? "za słaby sygnał, nazw nie widać" : "nazwy jeszcze nie przyszły"}
               </span>
             </li>
           </ul>
@@ -184,7 +173,7 @@ function RadioSummary({ entries, onSelect }: SProps) {
 
 function TvSummary({ entries, onSelect }: SProps) {
   const tv = entries.filter((e) => e.identity && e.family === "tv").sort((a, b) => shownFreq(a) - shownFreq(b));
-  if (!tv.length) return <Empty text="Jeszcze żadnego rozpoznanego multipleksu." />;
+  if (!tv.length) return <Empty idle="Tu pojawią się multipleksy telewizji. Włącz skan." busy="Jeszcze żadnego multipleksu." />;
   return (
     <ul className="plain summary">
       {tv.map((e) => {
@@ -212,7 +201,7 @@ function CellularSummary({ entries, onSelect }: SProps) {
     .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort((a, b) => shownFreq(a) - shownFreq(b));
   const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.gsm);
-  if (!lte.length && !gsm.length && !other.length) return <Empty text="Jeszcze żadnej rozpoznanej nośnej." />;
+  if (!lte.length && !gsm.length && !other.length) return <Empty idle="Tu pojawią się stacje bazowe. Włącz skan." busy="Jeszcze żadnej stacji bazowej." />;
   // one row per carrier: pieces of one carrier point at the same EARFCN
   const seen = new Set<number>();
   return (
@@ -293,7 +282,7 @@ function CellularSummary({ entries, onSelect }: SProps) {
       )}
       {other.length > 0 && (
         <p className="note small">
-          {count(other.length, "nośna", "nośne", "nośnych")} z symbolem LTE/5G bez potwierdzenia sygnałami synchronizacji.
+          Do tego {count(other.length, "nośna", "nośne", "nośnych")} LTE/5G bez odczytanej komórki.
         </p>
       )}
     </div>
@@ -319,7 +308,7 @@ function WirelessSummary({ entries, onSelect }: SProps) {
   const devices = ble.flatMap((e) => e.identity!.ble!.devices);
   const kinds = new Map<string, number>();
   for (const d of devices) kinds.set(d.category, (kinds.get(d.category) ?? 0) + 1);
-  if (!wifi.length && !ble.length) return <Empty text="Jeszcze nic rozpoznanego w 2,4 i 5 GHz." />;
+  if (!wifi.length && !ble.length) return <Empty idle="Tu pojawią się sieci Wi-Fi i Bluetooth. Włącz skan." busy="Jeszcze nic w 2,4 i 5 GHz." />;
   return (
     <div className="summary">
       {named.length > 0 && (
@@ -355,7 +344,7 @@ function WirelessSummary({ entries, onSelect }: SProps) {
                 </button>{" "}
                 <span className="sub">
                   {classLabel(e.identity!, e.rds)}
-                  ; nazwy sieci przyjdą, gdy złapię beacon
+                  , bez nazwy sieci
                 </span>
               </li>
             );
@@ -364,11 +353,11 @@ function WirelessSummary({ entries, onSelect }: SProps) {
       )}
       {ble.length > 0 && (
         <p>
-          Bluetooth LE: {count(devices.length, "adres", "adresy", "adresów")} na {count(ble.length, "kanale", "kanałach", "kanałach")} reklamowych
+          Bluetooth: {count(devices.length, "urządzenie", "urządzenia", "urządzeń")}
           {kinds.size > 0 &&
-            `: ${[...kinds]
+            `, w tym ${[...kinds]
               .sort((a, b) => b[1] - a[1])
-              .map(([k, n]) => `${categoryLabel(k).toLowerCase()}${n > 1 ? ` ×${n}` : ""}`)
+              .map(([k, n]) => `${categoryLabel(k)}${n > 1 ? ` ×${n}` : ""}`)
               .join(", ")}`}
           .
         </p>
@@ -389,10 +378,10 @@ function AviationSummary({ entries, onSelect }: SProps) {
     <div className="summary">
       <p>
         {snap.tracking
-          ? `Śledzisz samoloty: ${count(sky.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie.`
+          ? `${count(sky.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie.`
           : adsb
-            ? `ADS-B słychać na 1090 MHz${sky.length ? `, ostatnio ${count(sky.length, "samolot", "samoloty", "samolotów")}` : ""}.`
-            : "Transpondery samolotów nadają na 1090 MHz; antena w budynku zwykle ich nie łapie."}{" "}
+            ? sky.length ? `Ostatnio ${count(sky.length, "samolot", "samoloty", "samolotów")}.` : "Słychać transpondery samolotów."
+            : "Samoloty nadają na 1090 MHz. Z anteną w domu słychać zwykle tylko kilka."}{" "}
         <button
           className="btn"
           onClick={() => (snap.tracking ? store.endTracking() : store.track(1090e6, adsb?.emitter?.id))}
@@ -408,7 +397,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
         <ul className="plain">
           {snap.sonde?.sondes.map((s) => (
             <li key={`live-${s.serial}`}>
-              Radiosonda {s.serial} <span className="sub">(śledzona) {sondeFacts(s, home).join(", ")}</span>
+              Radiosonda {s.serial} <span className="sub">śledzisz, {sondeFacts(s, home).join(", ")}</span>
             </li>
           ))}
           {sondes
@@ -489,7 +478,7 @@ function VoiceSummary({ entries, onSelect }: SProps) {
     <div className="summary">
       <AprsSection />
       {tetra.length + dect.length + dmr.length + other.length === 0 ? (
-        <Empty text="Poza APRS jeszcze nic rozpoznanego." />
+        <Empty idle="Tu pojawi się TETRA, DMR i DECT. Włącz skan." busy="Jeszcze nic poza APRS." />
       ) : (
         <ul className="plain">
           {tetra.map((e) => (
@@ -555,7 +544,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
   return (
     <div className="summary">
       <p>
-        Czujniki nadają co kilkanaście sekund do minuty, więc najpewniej złapie je nasłuch:{" "}
+        Czujniki nadają rzadko, więc najlepiej posłuchać dłużej na jednej częstotliwości.{" "}
         {[433.92e6, 868.3e6].map((hz) => {
           const here = snap.sensing && Math.abs(snap.sensing.freqHz - hz) < 150e3;
           return (
@@ -565,7 +554,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
               disabled={!canSense}
               onClick={() => (here ? store.endSensing() : store.sense(hz))}
             >
-              <Radar className="icon" size={16} aria-hidden="true" /> {here ? "Przestań" : f(hz)}
+              <Radar className="icon" size={16} aria-hidden="true" /> {here ? "Zakończ nasłuch" : `Nasłuch ${f(hz)}`}
             </button>
           );
         })}
@@ -595,8 +584,9 @@ function DevicesSummary({ entries, onSelect }: SProps) {
   );
 }
 
-function Empty({ text }: { text: string }) {
-  return <p className="note summary">{text}</p>;
+function Empty({ idle, busy }: { idle: string; busy: string }) {
+  const { scanning } = useStore();
+  return <p className="note summary empty">{scanning ? busy : idle}</p>;
 }
 
 export function screenColor(id: ScreenId): string {

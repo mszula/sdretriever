@@ -46,7 +46,7 @@ export function ListenBar() {
         <span className={`lamp${l.live && l.open ? " on" : ""}`} aria-hidden="true" />
         <Headphones className="icon" size={16} aria-hidden="true" />
         <span className="rx-state">
-          {!l.live ? "Stroję…" : s.mode === "wfm" ? (title ? title : "Radio FM") : l.open ? "Słychać sygnał" : "Cisza (blokada szumu)"}
+          {!l.live ? "Stroję…" : s.mode === "wfm" ? (title ? title : "Radio FM") : l.open ? "Słychać sygnał" : "Cisza"}
         </span>
         {l.station?.rt && s.mode === "wfm" && <span className="rx-rt">{l.station.rt.trim()}</span>}
       </div>
@@ -100,8 +100,8 @@ export function ListenBar() {
               {(
                 [
                   ["off", "Bez blokady"],
-                  ["auto", "Blokada auto"],
-                  ["level", "Od poziomu"],
+                  ["auto", "Auto"],
+                  ["level", "Próg"],
                 ] as const
               ).map(([k, label]) => (
                 <button key={k} role="radio" aria-checked={s.squelch === k} onClick={() => setSquelch(k)}>

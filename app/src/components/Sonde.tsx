@@ -8,6 +8,7 @@ import { compass, formatDistance, offset } from "../locate.ts";
 import type { Sonde } from "../radio/protocol.ts";
 import { ago } from "../signals.ts";
 import { store, useStore } from "../store.ts";
+import { count } from "../words.ts";
 import { ATTRIBUTION, TILES } from "./AircraftMap.tsx";
 import { TX_MARK } from "./PlacesMap.tsx";
 
@@ -74,8 +75,8 @@ const nf = (v: number, d = 0) => v.toFixed(d).replace(".", ",");
 export function sondeFacts(s: Sonde, home: { lat: number; lon: number } | null): string[] {
   const f = s.last;
   const out: string[] = [];
-  if (f.alt_m !== null) out.push(`${nf(f.alt_m / 1000, 1)} km wysokości (najwyżej ${nf(s.max_alt_m / 1000, 1)} km)`);
-  if (f.climb_ms !== null) out.push(f.climb_ms >= 0 ? `wznosi się ${nf(f.climb_ms, 1)} m/s` : `opada ${nf(-f.climb_ms, 1)} m/s${s.max_alt_m - (f.alt_m ?? 0) > 500 ? " (balon pękł)" : ""}`);
+  if (f.alt_m !== null) out.push(`${nf(f.alt_m / 1000, 1)} km, najwyżej ${nf(s.max_alt_m / 1000, 1)} km`);
+  if (f.climb_ms !== null) out.push(f.climb_ms >= 0 ? `wznosi się ${nf(f.climb_ms, 1)} m/s` : `opada ${nf(-f.climb_ms, 1)} m/s${s.max_alt_m - (f.alt_m ?? 0) > 500 ? ", balon pękł" : ""}`);
   if (f.speed_kmh !== null && f.heading !== null) out.push(`dryfuje ${nf(f.speed_kmh)} km/h na ${compass(f.heading)}`);
   if (home && f.lat !== null && f.lon !== null) {
     const o = offset(home, { lat: f.lat, lon: f.lon });
@@ -93,23 +94,24 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
     <div className="rds sonde" aria-live="off">
-      <div className="ps">{s ? `Radiosonda ${s.serial}` : so ? "Śledzenie sondy" : "Radiosonda?"}</div>
+      <div className="ps">{s ? `Radiosonda ${s.serial}` : so ? "Śledzenie sondy" : "Może radiosonda"}</div>
       <div className="meta">
         {so
           ? so.live
             ? s
-              ? `${so.frames} ramek w ${Math.round(so.seconds)} s. Skan jest wstrzymany.`
-              : `Czekam na ramkę (sonda nadaje co sekundę) od ${Math.round(so.seconds)} s.`
-            : "Stroję radio…"
+              ? `${count(so.frames, "ramka", "ramki", "ramek")} w ${Math.round(so.seconds)} s. Skan wstrzymany.`
+              : `Czekam na ramkę od ${Math.round(so.seconds)} s.`
+            : "Stroję…"
           : s
-            ? `Balon meteorologiczny z czujnikami i GPS. Ostatnio ${ago(saved?.at ?? Date.now())}.`
-            : "Na 400–406 MHz nadają radiosondy: balony meteorologiczne startujące dwa razy na dobę (ok. 11 i 23 UTC). Śledzenie odczyta ich pozycję i wysokość."}
+            ? `Ostatnio ${ago(saved?.at ?? Date.now())}.`
+            : "Balony meteo startują ok. 11 i 23 UTC. Śledzenie pokaże pozycję i wysokość."}
       </div>
       {s && <div className="facts">{sondeFacts(s, home).join(", ")}</div>}
       {s?.landing && (
         <div className="facts">
-          Wyląduje mniej więcej {home ? `${formatDistance(offset(home, { lat: s.landing[0], lon: s.landing[1] }).m)} od Ciebie` : "w zaznaczonym miejscu"}{" "}
-          (szacunek z obecnej prędkości opadania i wiatru, który na niższych wysokościach będzie inny).
+          {home
+            ? `Wyląduje ok. ${formatDistance(offset(home, { lat: s.landing[0], lon: s.landing[1] }).m)} od Ciebie (szacunek).`
+            : "Wyląduje mniej więcej w zaznaczonym miejscu."}
         </div>
       )}
       {s && (s.last.lat !== null || s.trail.length > 0) && <SondeMap sonde={s} home={home} />}

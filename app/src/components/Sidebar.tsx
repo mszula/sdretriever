@@ -1,0 +1,236 @@
+// The left column: the radios and the scan button on top, the pages below. On a phone it slides in from the
+// left. Each page of a service group carries its colour from the map, so the menu doubles as the map's legend.
+import { MapPin, Play, Radar, ScrollText, Settings, Square, Usb, X } from "lucide-react";
+
+import type { GeoState } from "../geo.ts";
+import type { RadioKind } from "../radio/protocol.ts";
+import { href, linkTo, type Page } from "../router.ts";
+import { SCREENS, screenOf } from "../screens.ts";
+import type { Entry } from "../signals.ts";
+import { PRESETS, store, useStore, type RadioState } from "../store.ts";
+import { screenColor } from "./Screens.tsx";
+
+type Props = { page: Page; entries: Entry[]; open: boolean; onClose: () => void };
+
+export function Sidebar({ page, entries, open, onClose }: Props) {
+  const snap = useStore();
+  const counted = entries.filter((e) => !e.spur && !e.emitter?.hidden);
+  return (
+    <aside className="sidebar" data-open={open} aria-label="Menu">
+      <div className="side-top">
+        <a className="brand" href={href("overview")} onClick={linkTo("overview")}>
+          eter
+          <small>co nadaje wokół Ciebie</small>
+        </a>
+        <button className="icon-btn side-close" onClick={onClose} aria-label="Zamknij menu">
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+
+      <RadioPanel />
+
+      <nav className="nav" aria-label="Strony">
+        <NavLink page="overview" current={page} n={counted.length}>
+          <Radar className="icon" size={17} aria-hidden="true" /> Przegląd
+        </NavLink>
+        <div className="nav-services">
+          {SCREENS.map((sc) => {
+            const n = counted.filter((e) => screenOf(e) === sc.id).length;
+            const Icon = sc.icon;
+            return (
+              <NavLink key={sc.id} page={sc.id} current={page} n={n} color={screenColor(sc.id)} focus={snap.focus === sc.id}>
+                <Icon className="icon" size={17} aria-hidden="true" /> {sc.label}
+              </NavLink>
+            );
+          })}
+        </div>
+        <NavLink page="journal" current={page}>
+          <ScrollText className="icon" size={17} aria-hidden="true" /> Dziennik
+        </NavLink>
+        <NavLink page="settings" current={page}>
+          <Settings className="icon" size={17} aria-hidden="true" /> Ustawienia
+        </NavLink>
+      </nav>
+    </aside>
+  );
+}
+
+function NavLink({
+  page,
+  current,
+  n,
+  color,
+  focus,
+  children,
+}: {
+  page: Page;
+  current: Page;
+  n?: number;
+  color?: string;
+  focus?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <a
+      className="nav-link"
+      href={href(page)}
+      onClick={linkTo(page)}
+      aria-current={page === current ? "page" : undefined}
+      style={color ? ({ "--swatch": color } as React.CSSProperties) : undefined}
+      data-empty={n === 0 || undefined}
+    >
+      {children}
+      {focus && <span className="focus-tag" title="Skan obejmuje tylko pasma tej strony">tylko to</span>}
+      {n !== undefined && n > 0 && <span className="n">{n}</span>}
+    </a>
+  );
+}
+
+const NAMES: Record<RadioKind, string> = { hackrf: "HackRF", rtlsdr: "RTL-SDR" };
+
+function RadioPanel() {
+  const snap = useStore();
+  const radios = Object.values(snap.radios);
+  const anyReady = radios.some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error");
+  const connected = radios.filter((r) => r.status !== "absent");
+  return (
+    <section className="radio-panel" aria-label="Radio">
+      <ul className="devices-list">
+        {radios
+          .filter((r) => r.status !== "absent")
+          .map((r) => (
+            <Device key={r.kind} r={r} />
+          ))}
+        <Geo g={snap.geo} />
+      </ul>
+      <div className="connect">
+        {radios
+          .filter((r) => r.status === "absent")
+          .map((r) => (
+            <button key={r.kind} className="link" onClick={() => void store.connect(r.kind).catch(() => {})}>
+              <Usb className="icon" size={14} aria-hidden="true" /> Podłącz {NAMES[r.kind]}
+            </button>
+          ))}
+      </div>
+
+      {connected.length > 0 && (
+        <>
+          <label className="range">
+            <span>Zakres</span>
+            <select value={snap.presetId} onChange={(e) => store.choosePreset(e.target.value)}>
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+              {snap.presetId === "custom" && <option value="custom">Własny (Ustawienia)</option>}
+            </select>
+          </label>
+          {snap.scanning ? (
+            <button className="btn scan on" onClick={() => store.stop()}>
+              <Square className="icon" size={15} aria-hidden="true" /> Zatrzymaj skan
+            </button>
+          ) : (
+            <button className="btn scan" disabled={!anyReady} onClick={() => void store.start()}>
+              <Play className="icon" size={15} aria-hidden="true" /> Skanuj
+            </button>
+          )}
+        </>
+      )}
+      <Busy />
+    </section>
+  );
+}
+
+function Device({ r }: { r: RadioState }) {
+  const meta =
+    r.status === "connecting"
+      ? "łączę…"
+      : r.status === "error"
+        ? radioError(r.error)
+        : r.status === "scanning"
+          ? r.sweeps > 0
+            ? `skanuje, przebieg co ${(r.sweepMs / 1000).toFixed(1).replace(".", ",")} s`
+            : "zaczynam skan…"
+          : "gotowy";
+  return (
+    <li className="device" data-status={r.status} title={r.status === "error" ? r.error : r.detail}>
+      <span className="dot" aria-hidden="true" />
+      <span className="name">{r.name}</span>
+      <span className="meta">{meta}</span>
+    </li>
+  );
+}
+
+/** Chrome's USB errors in words that say what to do. */
+function radioError(e: string | undefined): string {
+  if (!e) return "błąd";
+  if (/claimInterface|Unable to claim/i.test(e)) return "zajęte przez inną kartę albo program";
+  if (/disconnected|NotFoundError|No device selected/i.test(e)) return "odłączone";
+  if (/Access denied|SecurityError/i.test(e)) return "brak dostępu do USB";
+  return e;
+}
+
+function Geo({ g }: { g: GeoState }) {
+  if (g.status === "ok") {
+    return (
+      <li className="device" data-status="ready">
+        <span className="dot" aria-hidden="true" />
+        <span className="name">{g.source === "gps" ? "GPS" : "Lokalizacja"}</span>
+        <span className="meta">
+          ±{Math.round(g.position.accuracy)} m
+          {g.source === "gps" && g.satellites !== undefined ? `, ${g.satellites} sat.` : ""}
+        </span>
+        {g.source !== "gps" && (
+          <button className="link quiet" onClick={() => store.geo.stop()}>
+            Wyłącz
+          </button>
+        )}
+      </li>
+    );
+  }
+  const text =
+    g.status === "waiting"
+      ? "Szukam pozycji…"
+      : g.status === "denied"
+        ? "Lokalizacja zablokowana w Chrome"
+        : g.status === "error"
+          ? "Nie ma pozycji, spróbuj jeszcze raz"
+          : "Włącz lokalizację";
+  return (
+    <li className="device off">
+      <button className="link" onClick={() => store.geo.start()} disabled={g.status === "waiting"}>
+        <MapPin className="icon" size={14} aria-hidden="true" /> {text}
+      </button>
+    </li>
+  );
+}
+
+/** What holds the radio instead of the scan, with a way out. */
+function Busy() {
+  const snap = useStore();
+  const mhz = (hz: number, d = 3) => `${(hz / 1e6).toFixed(d).replace(".", ",")} MHz`;
+  const what: [string, () => void][] = [];
+  if (snap.listening) what.push([`Słuchasz ${snap.listening.station?.ps.trim() || mhz(snap.listening.freqHz, 2)}`, () => void store.endListening()]);
+  if (snap.tracking) what.push([`Śledzisz samoloty (${snap.tracking.aircraft.length})`, () => store.endTracking()]);
+  if (snap.sensing) what.push([`Nasłuch ${mhz(snap.sensing.freqHz)}`, () => store.endSensing()]);
+  if (snap.dmr) what.push([`DMR ${mhz(snap.dmr.freqHz, 4)}`, () => store.endDmr()]);
+  if (snap.sonde) what.push([`Radiosonda ${mhz(snap.sonde.freqHz)}`, () => store.endSonde()]);
+  if (snap.aprs) what.push([`APRS ${mhz(snap.aprs.freqHz)}`, () => store.endAprs()]);
+  if (snap.vdl2) what.push(["VDL2 136 MHz", () => store.endVdl2()]);
+  if (!what.length) return null;
+  return (
+    <div className="busy">
+      {what.map(([text, end]) => (
+        <div key={text} className="busy-row">
+          <span className="lamp on" aria-hidden="true" />
+          <span>{text}</span>
+          <button className="link" onClick={end}>
+            Zakończ
+          </button>
+        </div>
+      ))}
+      {snap.scanning && <p className="note small">Skan czeka, aż skończysz.</p>}
+    </div>
+  );
+}

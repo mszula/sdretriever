@@ -40,12 +40,12 @@ export function Vdl2Section() {
   let text: string;
   if (snap.vdl2) {
     text = !snap.vdl2.live
-      ? "Stroję radio na 136,725–136,975 MHz…"
-      : `Nasłuch VDL2 od ${Math.round(snap.vdl2.seconds)} s: ${count(s?.bursts ?? 0, "burst", "bursty", "burstów")}, ${count(aircraft.length, "samolot", "samoloty", "samolotów")}, ${count(ground.length, "stacja naziemna", "stacje naziemne", "stacji naziemnych")}.`;
+      ? "Stroję na 136,725–136,975 MHz…"
+      : `${count(aircraft.length, "samolot", "samoloty", "samolotów")}, ${count(ground.length, "stacja naziemna", "stacje naziemne", "stacji naziemnych")}, słucham ${Math.round(snap.vdl2.seconds)} s.`;
   } else if (s) {
-    text = `Ostatni nasłuch VDL2: ${count(aircraft.length, "samolot", "samoloty", "samolotów")}, ${count(s.messages.length, "wiadomość", "wiadomości", "wiadomości")} ACARS.`;
+    text = `Ostatnio ${count(aircraft.length, "samolot", "samoloty", "samolotów")} i ${count(s.messages.length, "wiadomość", "wiadomości", "wiadomości")} ACARS.`;
   } else {
-    text = "Samoloty i stacje naziemne wymieniają dane na 136,725–136,975 MHz (VDL2): wiadomości ACARS z numerem rejestracyjnym, lotem i treścią. Słychać samoloty w promieniu setek kilometrów.";
+    text = "Wiadomości ACARS od samolotów na 136,725–136,975 MHz. Zasięg to setki kilometrów.";
   }
   return (
     <section className="vdl2">
@@ -53,7 +53,7 @@ export function Vdl2Section() {
         {text}{" "}
         <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (snap.vdl2 ? store.endVdl2() : store.listenVdl2())}>
           {snap.vdl2 ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioReceiver className="icon" size={16} aria-hidden="true" />}{" "}
-          {snap.vdl2 ? "Zakończ nasłuch VDL2" : "Nasłuchuj VDL2"}
+          {snap.vdl2 ? "Zakończ nasłuch" : "Nasłuchuj VDL2"}
         </button>
       </p>
       {aircraft.length > 0 && (
@@ -73,10 +73,7 @@ export function Vdl2Section() {
               <tr key={`${m.t}-${i}`}>
                 <td>{clock(m.t)}</td>
                 <th scope="row">{name(m.from)}</th>
-                <td title={LABELS[m.acars.label] ?? undefined}>
-                  {m.acars.label}
-                  {LABELS[m.acars.label] ? ` (${LABELS[m.acars.label]})` : ""}
-                </td>
+                <td title={`etykieta ${m.acars.label}`}>{LABELS[m.acars.label] ?? m.acars.label}</td>
                 <td>{m.acars.text || "bez treści"}</td>
               </tr>
             ))}

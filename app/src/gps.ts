@@ -54,7 +54,7 @@ export class GpsSerial {
   /** Asks the user for the port (needs a click). */
   async connect() {
     const s = serial();
-    if (!s) return this.set({ status: "error", message: "Ta przeglądarka nie ma Web Serial (potrzebny Chrome lub Edge)." });
+    if (!s) return this.set({ status: "error", message: "Ta przeglądarka nie obsługuje Web Serial. Otwórz eter w Chrome albo Edge." });
     try {
       const port = await s.requestPort();
       await this.start(port);
@@ -103,7 +103,7 @@ export class GpsSerial {
       }
       await this.close();
     }
-    this.set({ status: "error", message: "Port otwarty, ale nie płyną z niego zdania NMEA przy 4800–115200 bodów." });
+    this.set({ status: "error", message: "Port działa, ale nie przychodzą z niego dane NMEA." });
   }
 
   /** Reads lines for `ms` (or until closed); true when NMEA came through. */

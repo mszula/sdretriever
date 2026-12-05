@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { RadioKind, ScanSettings } from "../radio/protocol.ts";
 import type { GpsState } from "../gps.ts";
+import { plural } from "../signals.ts";
 import { store, useStore, type RadioState } from "../store.ts";
 
 const BIN_CHOICES = [25_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
@@ -21,59 +22,76 @@ export function SettingsPanel() {
     store.setGains(s.hackrf, rtlGain);
   };
   const valid = s.loMhz >= 1 && s.hiMhz <= 6000 && s.hiMhz - s.loMhz >= 20;
+  const cur = snap.settings;
+  const changed = s.loMhz !== cur.loMhz || s.hiMhz !== cur.hiMhz || s.binHz !== cur.binHz;
 
   return (
-    <form
-      className="settings"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (valid) store.applySettings(s);
-      }}
-    >
-      <fieldset>
-        <legend>Zakres</legend>
-        <label>
-          Od, MHz
-          <input type="number" min={1} max={5980} value={s.loMhz} onChange={(e) => set({ loMhz: +e.target.value })} />
-        </label>
-        <label>
-          Do, MHz
-          <input type="number" min={21} max={6000} value={s.hiMhz} onChange={(e) => set({ hiMhz: +e.target.value })} />
-        </label>
-        <label>
-          Rozdzielczość
-          <select value={s.binHz} onChange={(e) => set({ binHz: +e.target.value })}>
-            {BIN_CHOICES.map((b) => (
-              <option key={b} value={b}>
-                {b >= 1e6 ? `${b / 1e6} MHz` : `${b / 1e3} kHz`}
-              </option>
-            ))}
-          </select>
-        </label>
-      </fieldset>
+    <div className="settings">
+      <form
+        className="set"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) store.applySettings(s);
+        }}
+      >
+        <h2>Zakres skanu</h2>
+        <div className="row">
+          <label>
+            Od, MHz
+            <input type="number" min={1} max={5980} value={s.loMhz} onChange={(e) => set({ loMhz: +e.target.value })} />
+          </label>
+          <label>
+            Do, MHz
+            <input type="number" min={21} max={6000} value={s.hiMhz} onChange={(e) => set({ hiMhz: +e.target.value })} />
+          </label>
+          <label>
+            Rozdzielczość
+            <select value={s.binHz} onChange={(e) => set({ binHz: +e.target.value })}>
+              {BIN_CHOICES.map((b) => (
+                <option key={b} value={b}>
+                  {b >= 1e6 ? `${b / 1e6} MHz` : `${b / 1e3} kHz`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="actions">
+          <button className="btn primary" type="submit" disabled={!valid || !changed}>
+            Zastosuj
+          </button>
+          {!valid && <span className="note small">Zakres musi mieścić się w 1–6000 MHz i mieć co najmniej 20 MHz.</span>}
+          {valid && <span className="note small">Drobniejsza rozdzielczość to wolniejszy przebieg.</span>}
+        </div>
+      </form>
 
-      <fieldset>
-        <legend>HackRF</legend>
-        <p className="note">Wzmocnienie zmienia się od razu, w trakcie skanu.</p>
+      <section className="set">
+        <h2>HackRF</h2>
+        <p className="note small">Wzmocnienie działa od razu, także w trakcie skanu.</p>
         <label>
-          Wzmocnienie LNA <output>{s.hackrf.lna} dB</output>
+          LNA <output>{s.hackrf.lna} dB</output>
           <input type="range" min={0} max={40} step={8} value={s.hackrf.lna} onChange={(e) => setHackrf({ lna: +e.target.value })} />
         </label>
         <label>
-          Wzmocnienie VGA <output>{s.hackrf.vga} dB</output>
+          VGA <output>{s.hackrf.vga} dB</output>
           <input type="range" min={0} max={62} step={2} value={s.hackrf.vga} onChange={(e) => setHackrf({ vga: +e.target.value })} />
         </label>
         <label className="check">
           <input type="checkbox" checked={s.hackrf.amp} onChange={(e) => setHackrf({ amp: e.target.checked })} />
-          Wzmacniacz wejściowy (+11 dB, przy mocnych sygnałach przesteruje)
+          <span>
+            Wzmacniacz wejściowy, +11 dB
+            <small>Przy silnych sygnałach przesteruje odbiornik.</small>
+          </span>
         </label>
-      </fieldset>
+      </section>
 
-      <fieldset>
-        <legend>RTL-SDR</legend>
+      <section className="set">
+        <h2>RTL-SDR</h2>
         <label className="check">
           <input type="checkbox" checked={s.rtlGain === null} onChange={(e) => setRtlGain(e.target.checked ? null : 30)} />
-          Automatyczne wzmocnienie (poziomy między krokami będą skakać)
+          <span>
+            Automatyczne wzmocnienie
+            <small>Poziomy na mapie będą skakać między krokami.</small>
+          </span>
         </label>
         {s.rtlGain !== null && (
           <label>
@@ -81,72 +99,62 @@ export function SettingsPanel() {
             <input type="range" min={0} max={50} step={1} value={s.rtlGain} onChange={(e) => setRtlGain(+e.target.value)} />
           </label>
         )}
-      </fieldset>
+      </section>
 
-      <fieldset>
-        <legend>Rozpoznawanie</legend>
+      <section className="set">
+        <h2>Rozpoznawanie</h2>
         <label className="check">
-          <input
-            type="checkbox"
-            checked={snap.recognition.enabled}
-            onChange={(e) => store.setRecognitionEnabled(e.target.checked)}
-          />
-          Rozpoznawaj sygnały automatycznie: w przerwach skanu HackRF nagrywa krótkie wycinki IQ i sprawdza, jak
-          sygnał wygląda. Pewnie rozpoznane wraca do sprawdzenia tylko, gdy się zmieni.
+          <input type="checkbox" checked={snap.recognition.enabled} onChange={(e) => store.setRecognitionEnabled(e.target.checked)} />
+          <span>
+            Rozpoznawaj sygnały same
+            <small>HackRF co chwilę przerywa skan, żeby sprawdzić nowy sygnał.</small>
+          </span>
         </label>
         <label className="check">
           <input type="checkbox" checked={snap.skipKnown} onChange={(e) => store.setSkipKnown(e.target.checked)} />
-          Pomijaj w przemiatanu pasma znanych stałych nadajników (komórki, Wi-Fi, telewizja). Przebieg jest
-          szybszy, ale zmian w tych pasmach eter nie zauważy.
+          <span>
+            Pomijaj znane stałe nadajniki
+            <small>Komórki, Wi-Fi i telewizja. Skan jest szybszy, ale zmian w tych pasmach nie zauważysz.</small>
+          </span>
         </label>
         {snap.skipKnown && <SkippedBands />}
         <label>
-          Podpowiedzi z planu pasm
+          Plan pasm
           <select value={snap.bandPlan} onChange={(e) => store.setBandPlan(e.target.value as "pl" | "off")}>
             <option value="pl">Polska</option>
-            <option value="off">Wyłączone</option>
+            <option value="off">Wyłączony</option>
           </select>
         </label>
-        <p className="note">
-          Plan pasm różni się między krajami, więc służy tylko za podpowiedź. Rozpoznanie opiera się na cechach
-          sygnału.
-        </p>
-      </fieldset>
+        <p className="note small">Podpowiada, co zwykle nadaje na danej częstotliwości. Rozpoznawanie z niego nie korzysta.</p>
+      </section>
 
       <Fingerprints radios={Object.values(snap.radios).filter((r) => r.status !== "absent")} scanning={snap.scanning} />
 
       <GpsSettings gps={snap.gps} />
 
-      <fieldset>
-        <legend>Inwentarz</legend>
-        <p className="note">
-          {store.inventory.emitters.size} zapamiętanych sygnałów, tylko w tej przeglądarce. Eksport zapisuje je do pliku
-          JSON.
+      <section className="set">
+        <h2>Zapisane sygnały</h2>
+        <p className="note small">
+          {store.inventory.emitters.size} {plural(store.inventory.emitters.size, "sygnał", "sygnały", "sygnałów")} w tej przeglądarce, razem z
+          Twoimi nazwami i notatkami.
         </p>
         <div className="actions">
           <button type="button" className="btn" onClick={() => void store.exportInventory()}>
-            Eksportuj
+            Pobierz jako JSON
           </button>
           <button
             type="button"
-            className="btn quiet"
+            className="btn quiet danger"
             onClick={() => {
-              if (confirm("Usunąć wszystkie zapamiętane sygnały razem z nazwami i notatkami? Tego nie da się cofnąć."))
+              if (confirm("Usunąć wszystkie zapisane sygnały razem z nazwami i notatkami? Tego nie da się cofnąć."))
                 void store.forgetInventory();
             }}
           >
-            Wyczyść inwentarz
+            Usuń wszystkie
           </button>
         </div>
-      </fieldset>
-
-      <div className="actions">
-        <button className="btn primary" type="submit" disabled={!valid}>
-          Zastosuj
-        </button>
-        {!valid && <span className="note">Zakres musi mieścić się w 1–6000 MHz i mieć co najmniej 20 MHz.</span>}
-      </div>
-    </form>
+      </section>
+    </div>
   );
 }
 
@@ -164,25 +172,23 @@ function GpsSettings({ gps }: { gps: GpsState }) {
   );
   let body;
   if (!store.gps.supported) {
-    body = <p className="note">Ta przeglądarka nie ma Web Serial, więc odbiornika GPS nie podłączysz (potrzebny Chrome lub Edge).</p>;
+    body = <p className="note small">Odbiornik GPS działa tylko w Chrome i Edge.</p>;
   } else if (gps.status === "off") {
     body = (
       <>
-        <p className="note">
-          Odbiornik GPS na USB (taki, który wysyła zdania NMEA, np. z układem u-blox) daje pozycję z dokładnością do kilku
-          metrów. Bez niego pozycja pochodzi z przeglądarki i bywa przybliżona do kilkudziesięciu metrów.
+        <p className="note small">
+          Odbiornik na USB (NMEA, np. u-blox) podaje pozycję co do kilku metrów. Przeglądarka myli się o kilkadziesiąt.
         </p>
         <div className="actions">{connect}</div>
       </>
     );
   } else if (gps.status === "opening") {
-    body = <p className="note">Otwieram port i szukam prędkości transmisji…</p>;
+    body = <p className="note small">Łączę się z odbiornikiem…</p>;
   } else if (gps.status === "searching") {
     body = (
       <>
-        <p className="note">
-          Odbiornik odpowiada ({gps.baud} bodów), ale nie ma jeszcze pozycji. Pod dachem i przy pierwszym uruchomieniu
-          szukanie satelitów trwa nawet kilka minut. Najlepiej przy oknie.
+        <p className="note small" title={`${gps.baud} bodów`}>
+          Odbiornik działa i szuka satelitów. Pod dachem może to potrwać kilka minut, najlepiej przy oknie.
         </p>
         <div className="actions">{disconnect}</div>
       </>
@@ -191,12 +197,11 @@ function GpsSettings({ gps }: { gps: GpsState }) {
     const f = gps.fix;
     body = (
       <>
-        <p className="note">
+        <p className="note small">
           Pozycja ±{Math.round(f.accuracy)} m
           {f.satellites !== undefined && `, ${f.satellites} satelitów`}
           {f.altitude !== undefined && `, ${Math.round(f.altitude)} m n.p.m.`}
-          {f.speedKmh !== undefined && f.speedKmh >= 3 && `, ${Math.round(f.speedKmh)} km/h`}. Zastępuje lokalizację
-          z przeglądarki.
+          {f.speedKmh !== undefined && f.speedKmh >= 3 && `, ${Math.round(f.speedKmh)} km/h`}.
         </p>
         <div className="actions">{disconnect}</div>
       </>
@@ -204,16 +209,16 @@ function GpsSettings({ gps }: { gps: GpsState }) {
   } else {
     body = (
       <>
-        <p className="note">{gps.message}</p>
+        <p className="note small">{gps.message}</p>
         <div className="actions">{connect}</div>
       </>
     );
   }
   return (
-    <fieldset>
-      <legend>Odbiornik GPS</legend>
+    <section className="set">
+      <h2>Odbiornik GPS</h2>
       {body}
-    </fieldset>
+    </section>
   );
 }
 
@@ -221,20 +226,20 @@ function GpsSettings({ gps }: { gps: GpsState }) {
 function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: boolean }) {
   const [armed, setArmed] = useState<RadioKind | null>(null);
   return (
-    <fieldset>
-      <legend>Odcisk radia</legend>
-      <p className="note">
-        HackRF sam z siebie robi kreski: harmoniczne zegara i produkty mieszania. Odcisk zapamiętuje je dla
-        bieżącego zakresu i wzmocnień, żeby nie udawały nadajników.
+    <section className="set" id="odcisk">
+      <h2>Odcisk radia</h2>
+      <p className="note small">
+        HackRF sam wytwarza trochę zakłóceń. Odcisk je zapamiętuje, żeby nie udawały nadajników. Działa dla obecnego
+        zakresu i wzmocnienia.
       </p>
-      {radios.length === 0 && <p className="note">Podłącz radio, żeby nagrać jego odcisk.</p>}
+      {radios.length === 0 && <p className="note small">Podłącz radio, żeby nagrać jego odcisk.</p>}
       {radios.map((r) => (
         <div key={r.kind} className="fingerprint">
           <strong>{r.name}</strong>
           {r.recording ? (
             <>
               <span className="note">
-                Nagrywam bez anteny: {r.recording.done} z {r.recording.target} przebiegów.
+                Nagrywam, przebieg {r.recording.done} z {r.recording.target}.
               </span>
               <button type="button" className="btn quiet" onClick={() => store.cancelFingerprint(r.kind)}>
                 Przerwij
@@ -244,8 +249,8 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
             <>
               <span className="note">
                 {scanning
-                  ? "Odkręć antenę, zostaw radio podłączone i kliknij Nagrywaj. Potrwa ok. 15 sekund."
-                  : "Najpierw włącz skanowanie, odcisk nagrywa się w trakcie."}
+                  ? "Odkręć antenę i kliknij Nagrywaj. To potrwa ok. 15 sekund."
+                  : "Najpierw włącz skan."}
               </span>
               <span className="actions">
                 <button
@@ -271,7 +276,7 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
                   ? Date.now() - r.fingerprint.created < 120_000
                     ? "Odcisk nagrany. Przykręć antenę z powrotem."
                     : `Odcisk z ${new Date(r.fingerprint.created).toLocaleString("pl")}.`
-                  : "Brak odcisku dla tych ustawień."}
+                  : "Nie ma odcisku dla tych ustawień."}
               </span>
               <span className="actions">
                 <button type="button" className="btn" onClick={() => setArmed(r.kind)}>
@@ -287,17 +292,17 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
           )}
         </div>
       ))}
-    </fieldset>
+    </section>
   );
 }
 
 function SkippedBands() {
   const bands = store.knownSteadyBands().filter(([a, b]) => b - a >= 20);
   return (
-    <p className="note">
+    <p className="note small">
       {bands.length
-        ? `Pomijane: ${bands.map(([a, b]) => `${Math.round(a)}–${Math.round(b)} MHz`).join(", ")} (tylko całe kroki po 20 MHz).`
-        : "Nie ma jeszcze pewnie rozpoznanych szerokich pasm do pominięcia."}
+        ? `Pomijam ${bands.map(([a, b]) => `${Math.round(a)}–${Math.round(b)}`).join(", ")} MHz.`
+        : "Na razie nie ma czego pomijać."}
     </p>
   );
 }

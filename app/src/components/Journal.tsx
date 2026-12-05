@@ -27,14 +27,14 @@ import { count } from "../words.ts";
 type Props = { entries: Entry[]; onSelect: (s: Selection) => void };
 
 const FLAG_ON: Record<string, string> = {
-  star: "Oznaczony jako ciekawy",
+  star: "Ciekawy",
   watch: "Obserwujesz",
-  hide: "Ukryty z listy",
+  hide: "Ukryty",
 };
 const FLAG_OFF: Record<string, string> = {
-  star: "Bez oznaczenia",
-  watch: "Już nie obserwujesz",
-  hide: "Z powrotem na liście",
+  star: "Już nie ciekawy",
+  watch: "Nie obserwujesz",
+  hide: "Znowu na liście",
 };
 
 function text(ev: JournalEvent): string {
@@ -42,21 +42,21 @@ function text(ev: JournalEvent): string {
   const at = ev.freq !== undefined ? ` (${formatFreq(ev.freq, ev.freq >= 1e9 ? 4 : 3)})` : "";
   switch (ev.kind) {
     case "session_start":
-      return `Start skanu: ${ev.detail ?? ""}`;
+      return ev.detail ? `Start skanu (${ev.detail})` : "Start skanu";
     case "session_end":
       return `Koniec skanu${ev.count ? ` po ${count(ev.count, "minucie", "minutach", "minutach")}` : ""}`;
     case "new":
       return `Nowy sygnał: ${what}${at}`;
     case "new_many":
-      return `${count(ev.count ?? 0, "nowy sygnał", "nowe sygnały", "nowych sygnałów")} naraz (pierwszy przegląd pasma)`;
+      return `${count(ev.count ?? 0, "nowy sygnał", "nowe sygnały", "nowych sygnałów")} w pierwszym przeglądzie pasma`;
     case "identified":
       return `Rozpoznany: ${what}${at}`;
     case "flag":
       return `${(ev.on ? FLAG_ON : FLAG_OFF)[ev.flag ?? "star"]}: ${what}${at}`;
     case "appeared":
-      return `Pojawił się obserwowany: ${what}${at}`;
+      return `Wrócił: ${what}${at}`;
     case "gone":
-      return `Ucichł obserwowany: ${what}${at}`;
+      return `Ucichł: ${what}${at}`;
     case "device":
       return `Nowe urządzenie: ${what}${at}`;
     case "sonde":
@@ -67,7 +67,7 @@ function text(ev: JournalEvent): string {
       return `Nowa stacja APRS: ${ev.name}${ev.detail ? ` (${ev.detail})` : ""}`;
     case "aircraft":
       if (ev.detail?.startsWith("VDL2: ")) return `Samolot w VDL2: ${ev.detail.slice(6)}`;
-      return `Śledzenie samolotów: ${count(ev.count ?? 0, "samolot", "samoloty", "samolotów")}${ev.detail ? ` (${ev.detail})` : ""}`;
+      return `Śledzenie samolotów, ${count(ev.count ?? 0, "samolot", "samoloty", "samolotów")}${ev.detail ? ` (${ev.detail})` : ""}`;
   }
 }
 
@@ -106,10 +106,7 @@ export function Journal({ entries, onSelect }: Props) {
   const events = store.journal;
   if (!events.length) {
     return (
-      <p className="note">
-        Dziennik zapisze, co się dzieje w eterze: nowe sygnały, rozpoznania, Twoje oznaczenia i powroty obserwowanych
-        nadajników. Zacznij skan, a pierwsze wpisy pojawią się po kilkunastu sekundach.
-      </p>
+      <p className="note">Pusto. Włącz skan, a nowe sygnały i rozpoznania będą się tu zapisywać.</p>
     );
   }
   const days: { label: string; items: JournalEvent[] }[] = [];

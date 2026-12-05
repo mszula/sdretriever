@@ -1,0 +1,97 @@
+/* The signal card's own pieces: header with the close button, the actions row, folded extras. Position and size of
+   aside.detail belong to the page layout (styles.css). */
+
+.detail-head {
+  position: relative;
+  padding-right: 40px;
+}
+
+.detail-head .title {
+  margin-bottom: 12px;
+}
+
+.detail-close {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.detail-close:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.detail-hint {
+  margin: -6px 0 14px;
+}
+
+.detail .rds .facts {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.detail-more {
+  border-top: 1px solid var(--rule);
+  padding: 10px 0 0;
+  margin-top: 10px;
+}
+
+.detail-more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.detail-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.detail-more > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  margin: 0 4px 0 2px;
+}
+
+.detail-more[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.detail-more[open] > summary {
+  margin-bottom: 8px;
+}
+
+.detail-more .record {
+  margin-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-more > summary::before {
+    transition: none;
+  }
+}

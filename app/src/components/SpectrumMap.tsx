@@ -140,7 +140,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
         style={{ height: HEIGHT }}
         tabIndex={0}
         role="img"
-        aria-label={`Mapa eteru od ${formatFreq(view.lo)} do ${formatFreq(view.hi)}. Strzałki przesuwają, plus i minus przybliżają, zero albo Esc wraca do całego zakresu.`}
+        aria-label={`Widmo od ${formatFreq(view.lo)} do ${formatFreq(view.hi)}. Strzałki przesuwają, plus i minus przybliżają, zero wraca do całości.`}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -151,7 +151,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
       />
       {empty && <MapEmpty />}
       {(view.lo !== DEFAULT_VIEW.lo || view.hi !== DEFAULT_VIEW.hi) && (
-        <button className="btn reset-view" onClick={() => onView(DEFAULT_VIEW)} title="Też: podwójne kliknięcie albo Esc">
+        <button className="btn reset-view" onClick={() => onView(DEFAULT_VIEW)} title="Albo dwuklik na mapie">
           <Maximize2 className="icon" size={14} aria-hidden="true" /> Cały zakres
         </button>
       )}
@@ -166,7 +166,7 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
             </div>
             {hover.entry ? (
               <div>
-                sygnał +{hover.entry.s.peak_db.toFixed(0)} dB nad tłem, {kindShort(hover.entry.s)}
+                +{hover.entry.s.peak_db.toFixed(0)} dB, {kindShort(hover.entry.s)}
               </div>
             ) : (
               hover.level !== undefined && <div>poziom {hover.level.toFixed(0)} dB</div>
@@ -181,9 +181,9 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
 function MapEmpty() {
   const { radios, scanning, usbSupported } = store.snap;
   const connected = Object.values(radios).some((r) => r.status !== "absent");
-  let text = "Podłącz HackRF albo RTL-SDR i zacznij skanowanie. Na tle planu pasm pojawi się to, co nadaje wokół Ciebie.";
-  if (connected && !scanning) text = "Radio gotowe. Kliknij Skanuj, żeby przemieść pasmo.";
-  if (scanning) text = "Trwa pierwszy przebieg: z HackRF ok. sekundy, z RTL-SDR do pół minuty.";
+  let text = "Podłącz HackRF albo RTL-SDR.";
+  if (connected && !scanning) text = "Radio gotowe. Kliknij Skanuj.";
+  if (scanning) text = "Pierwszy przebieg. HackRF potrzebuje sekundy, RTL-SDR do pół minuty.";
   return (
     <div className="empty">
       <p>{text}</p>

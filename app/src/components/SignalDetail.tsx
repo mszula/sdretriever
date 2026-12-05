@@ -1,6 +1,7 @@
-import { Bell, BellRing, CircleDot, Download, EyeOff, Headphones, Plane, Radar, ScanSearch, Square, Star, ZoomIn } from "lucide-react";
+import { Bell, BellRing, CircleDot, Download, EyeOff, Headphones, Plane, Radar, ScanSearch, Square, Star, X, ZoomIn } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import "./detail.css";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { FAMILIES, classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
@@ -26,37 +27,29 @@ import { DmrBlock, dmrRange } from "./Dmr.tsx";
 import { SondeBlock, sondeRange } from "./Sonde.tsx";
 import { isAprs } from "../aprs.ts";
 
-type Props = { entry: Entry | undefined; onShow: (e: Entry) => void };
+type Props = { entry: Entry | undefined; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
 const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde"]);
 
-export function SignalDetail({ entry, onShow }: Props) {
+const fmt = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
+
+export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
-  if (!entry) {
-    return (
-      <aside className="detail">
-        <p className="note">
-          Wybierz sygnał z listy albo kliknij go na mapie. Zobaczysz, co to jest i po czym to poznać, jak nadaje i od
-          kiedy go słychać, i możesz go nazwać po swojemu.
-        </p>
-      </aside>
-    );
-  }
+  if (!entry) return null;
   const { s, emitter, identity } = entry;
+  const freq = shownFreq(entry);
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
-  const last = emitter?.places.at(-1);
   const hackrf = snap.radios.hackrf;
   const listenMode = guessMode(entry);
   const canListen = hackrf.status !== "absent" && entry.radio === "hackrf";
-  const listeningHere =
-    snap.listening && Math.abs(snap.listening.freqHz - shownFreq(entry)) <= Math.max((s.freq_hi - s.freq_lo) / 2, 10e3);
+  const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - freq) <= Math.max((s.freq_hi - s.freq_lo) / 2, 10e3);
   const canRecognize =
     snap.scanning && snap.recognition.enabled && !snap.listening && !snap.tracking && hackrf.status === "scanning";
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
   const canTrack = identity?.class === "adsb" && hackrf.status !== "absent" && entry.radio === "hackrf";
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
-  const sensingHere = snap.sensing && Math.abs(snap.sensing.freqHz - shownFreq(entry)) < 150e3 ? snap.sensing : null;
+  const sensingHere = snap.sensing && Math.abs(snap.sensing.freqHz - freq) < 150e3 ? snap.sensing : null;
   // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
   const canSense =
     hackrf.status !== "absent" &&
@@ -67,156 +60,46 @@ export function SignalDetail({ entry, onShow }: Props) {
     hackrf.status !== "absent" &&
     entry.radio === "hackrf" &&
     s.freq_hi - s.freq_lo < 300e3 &&
-    dmrRange(shownFreq(entry)) &&
-    !sondeRange(shownFreq(entry)) &&
+    dmrRange(freq) &&
+    !sondeRange(freq) &&
     !["tetra", "ism_device", "gsm"].includes(identity?.class ?? "") &&
-    !isAprs(shownFreq(entry));
-  const canSonde = hackrf.status !== "absent" && entry.radio === "hackrf" && s.freq_hi - s.freq_lo < 300e3 && sondeRange(shownFreq(entry));
+    !isAprs(freq);
+  const canSonde = hackrf.status !== "absent" && entry.radio === "hackrf" && s.freq_hi - s.freq_lo < 300e3 && sondeRange(freq);
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
+  const named = !!(emitter?.label || emitter?.note);
 
   return (
-    <aside className="detail" aria-live="polite">
-      <div className="band">
-        <span className="swatch" style={{ background: entry.color }} />
-        {FAMILIES[entry.family].label}
-      </div>
-      <div className="big">{formatFreq(shownFreq(entry), shownFreq(entry) >= 1e9 ? 4 : 3)}</div>
-      <p className="title">
-        {emitter?.label || (identity ? classLabel(identity, rds) : "Jeszcze nie wiadomo, co to jest")}
-      </p>
+    <aside className="detail" aria-label="Sygnał">
+      <header className="detail-head">
+        <div className="band">
+          <span className="swatch" style={{ background: entry.color }} />
+          {FAMILIES[entry.family].label}
+        </div>
+        <div className="big">{fmt(freq)}</div>
+        <p className="title">{emitter?.label || (identity ? classLabel(identity, rds) : "Jeszcze nie wiadomo")}</p>
+        <button className="detail-close" aria-label="Zamknij" title="Zamknij" onClick={onClose}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </header>
 
-      {emitter?.id !== undefined && <Flags emitterId={emitter.id} starred={!!emitter.starred} watched={!!emitter.watched} hidden={!!emitter.hidden} />}
-
-      {rds && <RdsBlock rds={rds} />}
-      {identity?.lte && <LteBlock lte={identity.lte} />}
-      {identity?.ble && <BleBlock ble={identity.ble} />}
-      {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
-      {identity?.dab && <DabBlock dab={identity.dab} freq={shownFreq(entry)} />}
-      {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={shownFreq(entry)} />}
-      {identity?.vor && <VorBlock vor={identity.vor} />}
-      {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={shownFreq(entry)} />}
-      {(identity?.sonde || canSonde || (snap.sonde && Math.abs(snap.sonde.freqHz - shownFreq(entry)) < 10e3)) && (
-        <SondeBlock freq={shownFreq(entry)} emitterId={emitter?.id} saved={identity?.sonde ?? null} canFollow={canSonde} />
-      )}
-      {(identity?.dmr || canDmr || (snap.dmr && Math.abs(snap.dmr.freqHz - shownFreq(entry)) < 6.25e3)) && (
-        <DmrBlock freq={shownFreq(entry)} emitterId={emitter?.id} saved={identity?.dmr ?? null} canListen={canDmr} />
-      )}
-      {identity?.tetra && <TetraBlock cell={identity.tetra} />}
-      {identity?.dect && <DectBlock report={identity.dect} />}
-      {(sensingHere || canSense || identity?.ism) && (
-        <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={shownFreq(entry)} />
-      )}
-      {isAprs(shownFreq(entry)) && entry.radio === "hackrf" && <AprsCardBlock />}
-      {(trackingHere || canTrack) && (
-        <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
-      )}
-
-      {(canListen || listeningHere) && (
-        <div className="listen">
-          {listeningHere ? (
-            <>
-              <span className="note">
-                {snap.listening!.live ? "Słuchasz, skan czeka. Tryb i strojenie zmienisz w odbiorniku pod mapą." : "Stroję radio…"}
-              </span>
-              <button className="btn primary" onClick={() => void store.endListening()}>
-                <Square className="icon" size={15} aria-hidden="true" /> Przestań słuchać
-              </button>
-            </>
-          ) : (
+      <div className="detail-actions">
+        {listeningHere ? (
+          <button className="btn primary" onClick={() => void store.endListening()}>
+            <Square className="icon" size={15} aria-hidden="true" /> Przestań słuchać
+          </button>
+        ) : (
+          canListen && (
             <button
               className={`btn${DATA_ONLY.has(identity?.class ?? "") ? "" : " primary"}`}
               title={modeInfo(listenMode).label}
-              onClick={() => store.listen(shownFreq(entry), settingsFor(listenMode, snap.listening?.settings), emitter?.id)}
+              onClick={() => store.listen(freq, settingsFor(listenMode, snap.listening?.settings), emitter?.id)}
             >
               <Headphones className="icon" size={16} aria-hidden="true" /> Słuchaj ({modeInfo(listenMode).short})
             </button>
-          )}
-        </div>
-      )}
-
-      {identity ? (
-        <section className="why">
-          <h4>
-            Po czym to poznać <span className="conf">({confidenceLabel(identity.confidence)})</span>
-          </h4>
-          <ul>
-            {evidence.map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ul>
-          <p className="note small">Sprawdzone {ago(identity.at)} na nagraniu IQ.</p>
-        </section>
-      ) : (
-        <p className="note">
-          {snap.recognition.enabled
-            ? "eter nagra krótki wycinek IQ i sprawdzi, jak ten sygnał wygląda: szerokość, obwiednię, OFDM, pilot FM."
-            : "Automatyczne rozpoznawanie jest wyłączone w Ustawieniach."}
-        </p>
-      )}
-
-      {entry.spur && (
-        <p className="warn">
-          Wąska, stała kreska przy wielokrotności 10 MHz: najpewniej harmoniczna zegara samego HackRF, a nie
-          nadajnik. Bywa jednak prawdziwą stacją, np. radiem FM na 90,0 MHz.
-        </p>
-      )}
-
-      <dl>
-        {identity?.freqHz !== undefined && (
-          <>
-            <dt>Częstotliwość</dt>
-            <dd>
-              {identity.class === "wifi" && identity.channelHz !== undefined
-                ? `kanał ${wifiChannel(identity.channelHz)} (${formatFreq(identity.channelHz, 3)}), jak ogłasza beacon`
-                : identity.channelHz !== undefined
-                ? `kanał ${formatFreq(identity.channelHz, 3)}, zmierzone ${formatFreq(identity.freqHz, 4)} (odchyłka ${((identity.freqHz - identity.channelHz) / 1e3).toFixed(1).replace(".", ",")} kHz)`
-                : `zmierzone ${formatFreq(identity.freqHz, 4)}`}
-              ; przemiatanie widzi tylko binem {formatFreq(s.freq)}
-            </dd>
-          </>
+          )
         )}
-        <dt>Szerokość</dt>
-        <dd>
-          {formatWidth(s.freq_hi - s.freq_lo)} ({formatFreq(s.freq_lo)} do {formatFreq(s.freq_hi)})
-        </dd>
-        <dt>Nad tłem</dt>
-        <dd>
-          szczyt +{s.peak_db.toFixed(1)} dB, średnio +{s.mean_db.toFixed(1)} dB
-        </dd>
-        <dt>Charakter</dt>
-        <dd>{kindText(s)}</dd>
-        {entry.hint && (
-          <>
-            <dt>Plan pasm (Polska)</dt>
-            <dd>{entry.hint.label}, tylko podpowiedź</dd>
-          </>
-        )}
-        <dt>Radio</dt>
-        <dd>{entry.radio === "hackrf" ? hackrf.name : snap.radios.rtlsdr.name}</dd>
-        {emitter && (
-          <>
-            <dt>Pierwszy raz</dt>
-            <dd>{new Date(emitter.firstSeen).toLocaleString("pl")}</dd>
-            <dt>Ostatnio</dt>
-            <dd>{ago(emitter.lastSeen)}</dd>
-            <dt>Miejsca</dt>
-            <dd>
-              {last
-                ? `${emitter.places.length}, ostatnio ${last.lat.toFixed(5)}, ${last.lon.toFixed(5)} (±${Math.round(last.accuracy)} m)`
-                : "brak, włącz lokalizację"}
-            </dd>
-          </>
-        )}
-      </dl>
-
-      {emitter && emitter.places.length > 1 && <PlacesBlock places={emitter.places} home={home} />}
-
-      {entry.radio === "hackrf" && hackrf.status !== "absent" && <RecordBlock entry={entry} />}
-
-      {emitter && <NameForm key={emitter.id} emitterId={emitter.id!} />}
-      <div className="actions">
         <button className="btn" onClick={() => onShow(entry)}>
-          <ZoomIn className="icon" size={16} aria-hidden="true" /> Przybliż na mapie
+          <ZoomIn className="icon" size={16} aria-hidden="true" /> Pokaż na widmie
         </button>
         {canRecognize && (
           <button className="btn" onClick={() => store.recognizeNow(s)}>
@@ -224,6 +107,108 @@ export function SignalDetail({ entry, onShow }: Props) {
           </button>
         )}
       </div>
+      {listeningHere && (
+        <p className="note small detail-hint">{snap.listening!.live ? "Tryb i strojenie zmienisz w odbiorniku." : "Stroję…"}</p>
+      )}
+
+      {emitter?.id !== undefined && <Flags emitterId={emitter.id} starred={!!emitter.starred} watched={!!emitter.watched} hidden={!!emitter.hidden} />}
+
+      {entry.spur && <p className="warn">Pewnie zakłócenie z zegara HackRF, nie nadajnik.</p>}
+
+      {rds && <RdsBlock rds={rds} />}
+      {identity?.lte && <LteBlock lte={identity.lte} />}
+      {identity?.ble && <BleBlock ble={identity.ble} />}
+      {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
+      {identity?.dab && <DabBlock dab={identity.dab} freq={freq} />}
+      {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} />}
+      {identity?.vor && <VorBlock vor={identity.vor} />}
+      {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={freq} />}
+      {(identity?.sonde || canSonde || (snap.sonde && Math.abs(snap.sonde.freqHz - freq) < 10e3)) && (
+        <SondeBlock freq={freq} emitterId={emitter?.id} saved={identity?.sonde ?? null} canFollow={canSonde} />
+      )}
+      {(identity?.dmr || canDmr || (snap.dmr && Math.abs(snap.dmr.freqHz - freq) < 6.25e3)) && (
+        <DmrBlock freq={freq} emitterId={emitter?.id} saved={identity?.dmr ?? null} canListen={canDmr} />
+      )}
+      {identity?.tetra && <TetraBlock cell={identity.tetra} />}
+      {identity?.dect && <DectBlock report={identity.dect} />}
+      {(sensingHere || canSense || identity?.ism) && (
+        <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
+      )}
+      {isAprs(freq) && entry.radio === "hackrf" && <AprsCardBlock />}
+      {(trackingHere || canTrack) && (
+        <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
+      )}
+
+      {identity ? (
+        <section className="why">
+          <h4>
+            Po czym poznany <span className="conf">({confidenceLabel(identity.confidence)})</span>
+          </h4>
+          <ul>
+            {evidence.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+          <p className="note small">Sprawdzony {ago(identity.at)}.</p>
+        </section>
+      ) : (
+        !snap.recognition.enabled && <p className="note">Rozpoznawanie jest wyłączone w Ustawieniach.</p>
+      )}
+
+      <dl>
+        {identity?.freqHz !== undefined && (
+          <>
+            <dt>Częstotliwość</dt>
+            <dd title={`zmierzona ${formatFreq(identity.freqHz, 4)}`}>
+              {identity.class === "wifi" && identity.channelHz !== undefined
+                ? `kanał ${wifiChannel(identity.channelHz)}, ${formatFreq(identity.channelHz, 3)}`
+                : identity.channelHz !== undefined
+                  ? `${formatFreq(identity.channelHz, 3)}, odchyłka ${((identity.freqHz - identity.channelHz) / 1e3).toFixed(1).replace(".", ",")} kHz`
+                  : formatFreq(identity.freqHz, 4)}
+            </dd>
+          </>
+        )}
+        <dt>Szerokość</dt>
+        <dd title={`${formatFreq(s.freq_lo)} do ${formatFreq(s.freq_hi)}`}>{formatWidth(s.freq_hi - s.freq_lo)}</dd>
+        <dt>Siła</dt>
+        <dd title={`średnio +${s.mean_db.toFixed(1)} dB`}>+{s.peak_db.toFixed(0)} dB nad tłem</dd>
+        <dt>Nadaje</dt>
+        <dd>{kindText(s)}</dd>
+        {entry.hint && (
+          <>
+            <dt>Plan pasm</dt>
+            <dd title="Plan pasm to tylko podpowiedź, rozpoznanie opiera się na samym sygnale">{entry.hint.label}</dd>
+          </>
+        )}
+        <dt>Radio</dt>
+        <dd>{entry.radio === "hackrf" ? hackrf.name : snap.radios.rtlsdr.name}</dd>
+        {emitter && (
+          <>
+            <dt>Pierwszy raz</dt>
+            <dd>{new Date(emitter.firstSeen).toLocaleString("pl", { dateStyle: "medium", timeStyle: "short" })}</dd>
+            <dt>Ostatnio</dt>
+            <dd>{ago(emitter.lastSeen)}</dd>
+            <dt>Miejsca</dt>
+            <dd>{emitter.places.length ? count(emitter.places.length, "miejsce", "miejsca", "miejsc") : "brak, włącz lokalizację"}</dd>
+          </>
+        )}
+      </dl>
+
+      {emitter && emitter.places.length > 1 && <PlacesBlock places={emitter.places} home={home} />}
+
+      {entry.radio === "hackrf" && hackrf.status !== "absent" && (
+        <details className="detail-more">
+          <summary>Nagraj IQ</summary>
+          <RecordBlock entry={entry} />
+        </details>
+      )}
+
+      {emitter && (
+        <details className="detail-more" key={emitter.id} open={named}>
+          <summary>Nazwa i notatka</summary>
+          <NameForm key={emitter.id} emitterId={emitter.id!} />
+        </details>
+      )}
     </aside>
   );
 }
@@ -238,7 +223,7 @@ function RdsBlock({ rds }: { rds: RdsStation }) {
         PI {rds.pi.toString(16).toUpperCase().padStart(4, "0")}
         {pty && pty !== "brak" && `, ${pty}`}
         {rds.tp && ", komunikaty drogowe"}
-        {rds.af_mhz.length > 0 && `, też na ${rds.af_mhz.map((f) => f.toFixed(1).replace(".", ",")).join("; ")} MHz`}
+        {rds.af_mhz.length > 0 && `, też na ${rds.af_mhz.map((f) => f.toFixed(1).replace(".", ",")).join(" / ")} MHz`}
       </div>
     </div>
   );
@@ -261,26 +246,27 @@ function LteBlock({ lte }: { lte: LteCarrier }) {
       </div>
       {sib && (
         <div className="rt">
-          TAC {sib.tac}, eNodeB {sib.enb_id}, komórka {sib.local_cell} (ECI {sib.cell_id}), PCI {cell!.pci}
-          {sib.barred && ", zablokowana dla telefonów"}
+          TAC {sib.tac}, eNodeB {sib.enb_id}, komórka {sib.local_cell}, PCI {cell!.pci}
+          {sib.barred && ", zablokowana"}
         </div>
       )}
       <div className="meta">
-        {lte.cells.length
-          ? `Komórki (PCI): ${lte.cells.map((c) => `${c.pci} (+${c.above_db.toFixed(0)} dB)`).join(", ")}. `
-          : "Bez pewnych numerów komórek. "}
         {sib
-          ? `Z SIB1 komórki ${cell!.pci}: ${[
-              sib.q_rx_lev_min_dbm !== null && `telefon może z niej korzystać od ${sib.q_rx_lev_min_dbm} dBm`,
-              sib.p_max_dbm !== null && `nadaje do niej najwyżej z ${sib.p_max_dbm} dBm`,
-              sib.sibs.length > 0 && `rozgłasza też SIB ${sib.sibs.join(", ")}`,
+          ? [
+              `ECI ${sib.cell_id}`,
+              sib.q_rx_lev_min_dbm !== null && `próg ${sib.q_rx_lev_min_dbm} dBm`,
+              sib.p_max_dbm !== null && `telefon do ${sib.p_max_dbm} dBm`,
+              sib.sibs.length > 0 && `SIB ${sib.sibs.join(", ")}`,
             ]
               .filter(Boolean)
-              .join(", ")}.`
+              .join(", ")
           : mib
-            ? `MIB odczytany w ${cell!.mib_ok} z ${cell!.frames} ramek; SIB1 (operator, numer komórki) jeszcze nie, aplikacja spróbuje przechwytu wycentrowanego na nośnej.`
-            : "PCI to numer komórki z sygnałów synchronizacji. Operatora i numer komórki poda SIB1, gdy przechwyt obejmie całą nośną."}
+            ? `Operatora jeszcze nie ma, czekam na SIB1. MIB w ${cell!.mib_ok} z ${cell!.frames} ramek.`
+            : "Operator i numer komórki przyjdą z SIB1."}
       </div>
+      {(lte.cells.length > 1 || (!sib && lte.cells.length > 0)) && (
+        <div className="facts">PCI {lte.cells.map((c) => `${c.pci} (+${c.above_db.toFixed(0)} dB)`).join(", ")}</div>
+      )}
     </div>
   );
 }
@@ -293,12 +279,10 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
         Bluetooth LE{ble.channels.length ? `, kanał ${ble.channels.join(", ")}` : ""}
       </div>
       <div className="meta">
-        O {time}, w {ble.seconds.toFixed(1).replace(".", ",")} s nagrania:{" "}
-        {count(ble.packets, "pakiet", "pakiety", "pakietów")} od{" "}
-        {count(ble.devices.length, "adresu", "adresów", "adresów")}
-        {ble.radios < ble.devices.length && `, prawdopodobnie ${count(ble.radios, "fizyczny nadajnik", "fizyczne nadajniki", "fizycznych nadajników")}`}.
-        Telefony zmieniają adres co kilkanaście minut, więc ten sam sprzęt bywa widoczny pod kilkoma.
+        {count(ble.packets, "pakiet", "pakiety", "pakietów")} od {count(ble.devices.length, "adresu", "adresów", "adresów")}
+        {ble.radios < ble.devices.length && `, ok. ${count(ble.radios, "nadajnik", "nadajniki", "nadajników")}`}, o {time}.
       </div>
+      <p className="note small">Telefony co kilkanaście minut zmieniają adres, więc jeden może tu być kilka razy.</p>
       <ul className="devices">
         {ble.devices.map((d) => {
           const facts = bleFacts(d);
@@ -325,34 +309,33 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
     <div className="rds dvbt2">
       <div className="ps">DVB-T2{ch ? `, kanał ${ch}` : ""}</div>
       <div className="meta">
-        Z {count(t2.p1.length, "symbolu P1", "symboli P1", "symboli P1")} w {t2.seconds.toFixed(1).replace(".", ",")} s
-        nagrania, zgodność wzorców {Math.round(quality * 100)}%.
+        {count(t2.p1.length, "symbol P1", "symbole P1", "symboli P1")}, zgodność {Math.round(quality * 100)}%.
       </div>
       <ul className="devices">
         {t2.preamble && (
           <li>
             <div className="what">{t2.preamble}</div>
             <div className="meta">
-              {t2.preamble.includes("MISO") ? "dwa nadajniki nadają ten sam sygnał inaczej zakodowany (MISO)" : "jedna antena nadawcza na sygnał (SISO)"}
-              {t2.preamble.includes("Lite") ? "; profil T2-Lite dla odbiorników przenośnych" : ""}
+              {t2.preamble.includes("MISO") ? "dwa nadajniki (MISO)" : "jeden nadajnik (SISO)"}
+              {t2.preamble.includes("Lite") ? ", T2-Lite" : ""}
             </div>
           </li>
         )}
         {t2.fft && (
           <li>
             <div className="what">FFT {t2.fft}</div>
-            <div className="meta">odstęp ochronny: {t2.guards}</div>
+            <div className="meta">odstęp ochronny {t2.guards}</div>
           </li>
         )}
         <li>
           <div className="what">Kanał {t2.bandwidth_mhz} MHz</div>
           <div className="meta">
             {t2.frame_ms ? `ramka T2 co ${t2.frame_ms.toFixed(1).replace(".", ",")} ms` : "jedna ramka w nagraniu"}
-            {t2.mixed ? "; w superramce są też inne rodzaje preambuły" : ""}
+            {t2.mixed ? ", różne preambuły" : ""}
           </div>
         </li>
       </ul>
-      <p className="note small">Nazw programów eter jeszcze nie odczytuje (są w strumieniu MPEG-TS za dekoderem LDPC).</p>
+      <p className="note small">Nazw programów jeszcze nie odczytuję.</p>
     </div>
   );
 }
@@ -366,10 +349,10 @@ function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number
       <div className="ps">{dab.ensemble ?? "Multipleks DAB"}</div>
       <div className="meta">
         Blok {block ?? "?"}
-        {dab.ensemble_id && `, EId ${dab.ensemble_id}`}. Ostatnio o {time}:{" "}
-        {count(dab.frames, "ramka", "ramki", "ramek")}, {dab.fibs_ok} z {dab.fibs} bloków FIC z poprawną sumą kontrolną,
-        odchyłka strojenia {(dab.freq_offset_hz / 1e3).toFixed(1).replace(".", ",")} kHz.
-        {named.length === 0 && " Nazwy stacji jeszcze nie przyszły."}
+        {dab.ensemble_id && `, EId ${dab.ensemble_id}`}, o {time}.{named.length === 0 && " Nazw stacji jeszcze nie ma."}
+      </div>
+      <div className="facts">
+        {count(dab.frames, "ramka", "ramki", "ramek")}, FIC {dab.fibs_ok}/{dab.fibs}, odchyłka {(dab.freq_offset_hz / 1e3).toFixed(1).replace(".", ",")} kHz
       </div>
       {named.length > 0 && (
         <ul className="devices">
@@ -383,7 +366,7 @@ function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number
           ))}
         </ul>
       )}
-      <p className="note small">Dźwięku DAB+ eter jeszcze nie odtwarza (AAC w podkanałach MSC); na razie nazwy i lista stacji.</p>
+      <p className="note small">Dźwięku DAB+ jeszcze nie odtworzysz.</p>
     </div>
   );
 }
@@ -397,7 +380,7 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
         Wi-Fi{channels.length ? `, ${channels.length > 1 ? "kanały" : "kanał"} ${channels.join(", ")}` : ""}
       </div>
       <div className="meta">
-        {count(wifi.networks.length, "sieć", "sieci", "sieci")} z beaconów, ostatnio o {time}.
+        {count(wifi.networks.length, "sieć", "sieci", "sieci")}, o {time}.
       </div>
       <ul className="devices">
         {wifi.networks.map((n) => (
@@ -410,9 +393,11 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
             </div>
             <div className="facts">
               {n.bssid}
-              {n.local && " (adres wirtualny: sieć gościnna, mesh albo hotspot telefonu)"},{" "}
-              {count(n.beacons, "beacon", "beacony", "beaconów")}, {n.level_db.toFixed(0)} dBFS
-              {n.country && `, kraj ${n.country}`}
+              {n.local && (
+                <span title="Sieć gościnna, mesh albo hotspot telefonu"> (adres wirtualny)</span>
+              )}
+              , {count(n.beacons, "beacon", "beacony", "beaconów")}, {n.level_db.toFixed(0)} dBFS
+              {n.country && `, ${n.country}`}
             </div>
           </li>
         ))}
@@ -448,8 +433,8 @@ function PlacesBlock({ places, home }: { places: Sighting[]; home: { lat: number
       </div>
       <p className="note">{estimateText(estimate, home ?? last, home !== null)}</p>
       <p className="note small">
-        {count(list.length, "pomiar", "pomiary", "pomiarów")} na odcinku do {formatDistance(spread)}. Siła odbioru to słaba
-        miarka (antena, ściany i odbicia zmieniają ją o kilka dB), więc położenie nadajnika jest tylko szacunkiem.
+        {count(list.length, "pomiar", "pomiary", "pomiarów")} na odcinku {formatDistance(spread)}. Ściany i odbicia zmieniają siłę o kilka dB,
+        więc to tylko szacunek.
       </p>
     </section>
   );
@@ -459,19 +444,16 @@ const signedDb = (db: number) => `${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed
 
 function estimateText(e: Estimate, from: { lat: number; lon: number }, fromYou: boolean): string {
   if (!e.ok) {
-    if (e.reason === "few" || e.reason === "close")
-      return "Do oszacowania, skąd nadaje, potrzeba co najmniej 3 miejsc oddalonych od siebie o ponad 150 m.";
-    if (e.reason === "flat")
-      return "Siła odbioru prawie się nie zmienia między tymi miejscami, więc nie widać, skąd nadaje. Nadajnik jest pewnie daleko.";
-    return "Siła odbioru nie wskazuje ani miejsca, ani kierunku nadajnika.";
+    if (e.reason === "few" || e.reason === "close") return "Zmierz z 3 miejsc oddalonych o ponad 150 m, żeby zobaczyć, skąd nadaje.";
+    if (e.reason === "flat") return "Siła prawie się nie zmienia, więc nadajnik jest pewnie daleko.";
+    return "Z tych pomiarów nie widać, skąd nadaje.";
   }
   const at = e.at;
-  if (at.outside)
-    return `Nadajnik jest raczej na ${compass(at.bearingDeg)}, dalej niż miejsca, w których go słychać. Pomiary z tamtej strony zawężą szacunek.`;
+  if (at.outside) return `Nadajnik jest raczej na ${compass(at.bearingDeg)}, dalej niż te miejsca.`;
   const o = offset(from, at);
   const who = fromYou ? "Ciebie" : "ostatniego miejsca";
-  if (o.m < at.radiusM) return `Nadajnik jest prawdopodobnie blisko ${who}, w promieniu ok. ${formatDistance(at.radiusM)}.`;
-  return `Nadajnik jest prawdopodobnie ok. ${formatDistance(o.m)} na ${compass(o.deg)} od ${who}, ±${formatDistance(at.radiusM)}.`;
+  if (o.m < at.radiusM) return `Nadajnik jest blisko ${who}, w promieniu ok. ${formatDistance(at.radiusM)}.`;
+  return `Nadajnik jest ok. ${formatDistance(o.m)} na ${compass(o.deg)} od ${who}, ±${formatDistance(at.radiusM)}.`;
 }
 
 function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number }) {
@@ -480,21 +462,19 @@ function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number
   return (
     <div className="rds gsm">
       <div className="ps">{gsm.mcc && gsm.mnc ? operatorName(gsm.mcc, gsm.mnc) : "GSM"}</div>
-      <div className="rt">
-        {gsm.lac !== null && `LAC ${gsm.lac}`}
-        {gsm.cell_id !== null && `, komórka ${gsm.cell_id}`}
-        {ch !== null && `, kanał ${ch}`}
-        {gsm.ncc !== null && gsm.bcc !== null && `, BSIC ${gsm.ncc}${gsm.bcc}`}
+      <div className="rt" title="LAC to obszar, w którym sieć szuka telefonu. Numer komórki wskazuje antenę na maszcie.">
+        {[
+          gsm.lac !== null && `LAC ${gsm.lac}`,
+          gsm.cell_id !== null && `komórka ${gsm.cell_id}`,
+          ch !== null && `kanał ${ch}`,
+          gsm.ncc !== null && gsm.bcc !== null && `BSIC ${gsm.ncc}${gsm.bcc}`,
+        ]
+          .filter(Boolean)
+          .join(", ")}
       </div>
-      <div className="meta">
-        {neighbours.length
-          ? `Sąsiednie komórki nadają na kanałach ${neighbours.join(", ")}.`
-          : "Listy sąsiadów nie odczytano (w paśmie 1800 MHz bywa zapisana zakresami)."}{" "}
-        LAC to obszar, w którym sieć szuka telefonu, numer komórki wskazuje antenę na maszcie.
-      </div>
+      <div className="meta">{neighbours.length ? `Sąsiednie komórki na kanałach ${neighbours.join(", ")}.` : "Bez listy sąsiadów."}</div>
       <div className="facts">
-        {gsm.sch_ok} burstów synchronizacji, {gsm.bcch_ok} z {gsm.bcch_tried} bloków BCCH, informacje systemowe{" "}
-        {gsm.system_info.join(", ")}, {Math.round(gsm.snr_db)} dB, {ago(gsm.at)}
+        SCH {gsm.sch_ok}, BCCH {gsm.bcch_ok}/{gsm.bcch_tried}, SI {gsm.system_info.join(", ")}, {Math.round(gsm.snr_db)} dB, {ago(gsm.at)}
       </div>
     </div>
   );
@@ -523,23 +503,24 @@ function VorBlock({ vor }: { vor: VorReport & { at: number } }) {
       )}
       <div className="meta">
         {vor.kind === "vor" && vor.radial_deg !== null && (
-          <>
-            Jesteś na radialu <strong>{Math.round(vor.radial_deg)}°</strong>: to kierunek magnetyczny od radiolatarni do
-            Ciebie
-            {vor.radial_spread_deg === null ? "" : vor.radial_spread_deg < 1 ? ", stały przez całe nagranie" : `, wahał się o ±${Math.round(vor.radial_spread_deg)}°`}.
-          </>
+          <span title="Kierunek magnetyczny od radiolatarni do Ciebie">
+            Jesteś na radialu <strong>{Math.round(vor.radial_deg)}°</strong>
+            {vor.radial_spread_deg !== null && vor.radial_spread_deg >= 1 && ` (±${Math.round(vor.radial_spread_deg)}°)`}.
+          </span>
         )}
-        {vor.kind === "ils" &&
-          vor.ddm !== null &&
-          `Localizer wyznacza oś podejścia do pasa. Tony 90 i 150 Hz różnią się o ${(Math.abs(vor.ddm) * 100).toFixed(1).replace(".", ",")}% głębokości: ${Math.abs(vor.ddm) < 0.005 ? "jesteś na przedłużeniu osi" : vor.ddm > 0 ? "jesteś na lewo od osi (patrząc od podchodzącego samolotu)" : "jesteś na prawo od osi (patrząc od podchodzącego samolotu)"}.`}
-        {!vor.ident && " Znak w Morse'ie nie doszedł w całości, spróbuje następnym razem."}
+        {vor.kind === "ils" && vor.ddm !== null && (
+          <span title="Patrząc od podchodzącego samolotu">
+            {Math.abs(vor.ddm) < 0.005 ? "Jesteś na osi pasa." : vor.ddm > 0 ? "Jesteś na lewo od osi pasa." : "Jesteś na prawo od osi pasa."}
+          </span>
+        )}
+        {!vor.ident && " Znaku w Morse'ie jeszcze nie ma."}
       </div>
       <div className="facts">
-        nośna {Math.round(vor.cnr_db)} dB nad szumem,{" "}
+        nośna {Math.round(vor.cnr_db)} dB,{" "}
         {vor.kind === "vor"
-          ? `modulacja 30 Hz ${pct(vor.var_depth)}, podnośna 9960 Hz ${pct(vor.sub_depth)} z dewiacją ${Math.round(vor.ref_deviation_hz)} Hz`
+          ? `30 Hz ${pct(vor.var_depth)}, 9960 Hz ${pct(vor.sub_depth)} (dewiacja ${Math.round(vor.ref_deviation_hz)} Hz)`
           : `90 Hz ${pct(vor.loc90)}, 150 Hz ${pct(vor.loc150)}`}
-        , {Math.round(vor.seconds)} s nagrania, {ago(vor.at)}
+        , {ago(vor.at)}
       </div>
     </div>
   );
@@ -555,7 +536,7 @@ function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; sta
       <button
         className="flag"
         aria-pressed={watched}
-        title="Wpis w dzienniku i powiadomienie, gdy ucichnie albo pojawi się znowu"
+        title="Powiadomię Cię, gdy ucichnie albo wróci"
         onClick={() => void store.setFlag(emitterId, "watch", !watched)}
       >
         {watched ? <BellRing className="icon" size={14} aria-hidden="true" /> : <Bell className="icon" size={14} aria-hidden="true" />}{" "}
@@ -564,7 +545,7 @@ function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; sta
       <button className="flag" aria-pressed={hidden} onClick={() => void store.setFlag(emitterId, "hide", !hidden)}>
         <EyeOff className="icon" size={14} aria-hidden="true" /> {hidden ? "Ukryty" : "Ukryj z listy"}
       </button>
-      {denied && <span className="note small">Powiadomienia są zablokowane w przeglądarce; zostaje dziennik.</span>}
+      {denied && <span className="note small">Powiadomienia zablokowane, zostaje dziennik.</span>}
     </div>
   );
 }
@@ -590,11 +571,11 @@ function IsmBlock({
       <div className="meta">
         {sensing
           ? sensing.live
-            ? `${count(devices.length, "urządzenie", "urządzenia", "urządzeń")}, ${count(sensing.messages, "wiadomość", "wiadomości", "wiadomości")} w ${Math.round(sensing.seconds)} s. Czujniki nadają co kilkanaście sekund do minuty. Skan jest wstrzymany.`
-            : "Stroję radio…"
+            ? `${count(devices.length, "urządzenie", "urządzenia", "urządzeń")}, ${count(sensing.messages, "wiadomość", "wiadomości", "wiadomości")} w ${Math.round(sensing.seconds)} s. Skan wstrzymany.`
+            : "Stroję…"
           : devices.length
-            ? "Dekodowane przez rtl_433 (ponad 200 protokołów czujników, pilotów i liczników)."
-            : "Czujniki pogody, piloty i liczniki nadają krótko i rzadko, więc krótkie nagranie z rozpoznawania łatwo je minie. Nasłuch zostaje na tej częstotliwości i przepuszcza wszystko przez rtl_433."}
+            ? "Odczytane przez rtl_433."
+            : "Czujniki nadają raz na kilkadziesiąt sekund, więc złapie je dopiero nasłuch."}
       </div>
       {devices.length > 0 && (
         <ul className="devices">
@@ -635,11 +616,11 @@ function DectBlock({ report }: { report: DectReport }) {
       <div className="ps">Baza DECT</div>
       {report.bases.map((b) => (
         <div className="rt" key={b.rfpi}>
-          {dectMaker(b.ari_class, b.emc)}, numer bazy RFPI {b.rfpi}
+          {dectMaker(b.ari_class, b.emc)}, RFPI {b.rfpi}
         </div>
       ))}
       <div className="meta">
-        Stacja telefonu bezprzewodowego przedstawia się co 10 ms. Odczytujemy tylko jej identyfikator, nie rozmowy.
+        Tylko identyfikator bazy, bez rozmów.
       </div>
     </div>
   );
@@ -651,24 +632,24 @@ function TetraBlock({ cell }: { cell: TetraCell }) {
   const encrypted = si?.services.includes("air_encryption");
   return (
     <div className="rds">
-      <div className="ps">TETRA, sieć {cell.mcc}/{cell.mnc}</div>
+      <div className="ps">
+        TETRA {cell.mcc}/{cell.mnc}
+      </div>
       <div className="rt">
-        {country(cell.mcc)}, kod sieci {cell.mnc}, kod koloru komórki {cell.colour}
+        {country(cell.mcc)}, kod koloru {cell.colour}
         {si && `, obszar ${si.location_area}`}
       </div>
       <div className="meta">
         {si ? (
           <>
-            Nośna główna {mhz(si.downlink_mhz)} MHz
-            {si.uplink_mhz !== null && `, radiotelefony nadają na ${mhz(si.uplink_mhz)} MHz`}. Usługi:{" "}
-            {si.services.map(serviceLabel).join(", ") || "brak"}.{" "}
-            {encrypted ? "Komórka ogłasza szyfrowanie, więc rozmowy mogą być szyfrowane. " : ""}
+            Nośna {mhz(si.downlink_mhz)} MHz
+            {si.uplink_mhz !== null && `, radiotelefony na ${mhz(si.uplink_mhz)} MHz`}.{encrypted ? " Rozmowy mogą być szyfrowane." : ""}
           </>
         ) : (
-          "Bez SYSINFO w tym nagraniu. "
+          "Bez SYSINFO w tym nagraniu."
         )}
-        Odczytujemy tylko to, jak stacja przedstawia się radiotelefonom, nie rozmowy.
       </div>
+      {si && si.services.length > 0 && <div className="facts">{si.services.map(serviceLabel).join(", ")}</div>}
     </div>
   );
 }
@@ -745,10 +726,10 @@ function AdsbBlock({
       <div className="meta">
         {tracking
           ? tracking.live
-            ? `${count(aircraft.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie, ${count(tracking.frames, "ramka", "ramki", "ramek")} w ${nf(tracking.seconds)} s. Skan jest wstrzymany.`
-            : "Stroję radio na 1090 MHz…"
+            ? `${count(aircraft.length, "samolot", "samoloty", "samolotów")} w ostatniej minucie. Skan wstrzymany.`
+            : "Stroję na 1090 MHz…"
           : snapshot
-            ? `O ${time}, w ${snapshot.seconds.toFixed(1).replace(".", ",")} s nagrania: ${count(snapshot.frames, "ramka", "ramki", "ramek")} od ${count(snapshot.aircraft.length, "samolotu", "samolotów", "samolotów")}.`
+            ? `${count(snapshot.aircraft.length, "samolot", "samoloty", "samolotów")}, o ${time}.`
             : null}
       </div>
       {(tracking || placed.length > 0) && <AircraftMap aircraft={aircraft} home={home} />}
@@ -764,8 +745,7 @@ function AdsbBlock({
               <Plane className="icon" size={16} aria-hidden="true" /> Śledź samoloty
             </button>
             <span className="note small">
-              HackRF przestanie skanować i zostanie na {formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3)}.
-              Pozycje przychodzą parami co kilka sekund.
+              Skan stanie, HackRF zostanie na {formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3)}.
             </span>
           </>
         )}
@@ -787,10 +767,8 @@ function RecordBlock({ entry }: { entry: Entry }) {
   const size = (s: number) => `${Math.round((2 * sampleRate * Math.min(s, maxSeconds)) / 1e6)} MB`;
   return (
     <section className="record" aria-label="Nagranie IQ">
-      <h4>Nagranie IQ</h4>
       <p className="note small">
-        Surowe próbki wokół sygnału ({(sampleRate / 1e6).toLocaleString("pl-PL")} MS/s) w formacie SigMF: otworzysz je w
-        inspectrum, SDRangel, GNU Radio albo Pythonie. Skan na ten czas staje.
+        Plik SigMF, {(sampleRate / 1e6).toLocaleString("pl-PL")} MS/s. Na czas nagrania skan staje.
       </p>
       <div className="record-row">
         <select className="btn" value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} aria-label="Długość nagrania">

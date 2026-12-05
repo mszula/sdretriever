@@ -44,17 +44,16 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
         {d
           ? d.live
             ? s?.bursts
-              ? `${count(s.bursts, "burst", "bursty", "burstów")} w ${Math.round(d.seconds)} s (${s.voice} z głosem, ${s.idle} bezczynnych). Skan jest wstrzymany.`
-              : `Cisza od ${Math.round(d.seconds)} s. Rozmowy na kanałach firm i służb są krótkie i rzadkie, a przemiennik nadaje tylko wtedy, gdy ktoś mówi.`
-            : "Stroję radio…"
+              ? `${count(s.bursts, "burst", "bursty", "burstów")} w ${Math.round(d.seconds)} s, ${s.voice} z głosem. Skan wstrzymany.`
+              : `Cisza od ${Math.round(d.seconds)} s. Przemiennik nadaje tylko, gdy ktoś mówi.`
+            : "Stroję…"
           : sources.length
-            ? "Cyfrowa łączność radiowa (ETSI DMR). Odczytujemy tylko jawną sygnalizację: kto nadaje, do jakiej grupy, bez dźwięku."
-            : "To może być łączność radiowa firmy albo służby. Nasłuch sprawdzi, czy to DMR, i zapisze grupy i numery radiotelefonów z nagłówków rozmów."}
+            ? "Widać, kto nadaje i do jakiej grupy. Bez dźwięku."
+            : "Może to radio firmy albo służby. Nasłuch sprawdzi, czy to DMR."}
       </div>
       {(sources.length > 0 || ccs.length > 0) && (
         <div className="facts">
-          {sources.length > 0 && `Nadaje: ${sourcesText(sources)}. `}
-          {ccs.length > 0 && `Kod koloru ${ccs.join(", ")}.`}
+          {[sources.length > 0 && sourcesText(sources), ccs.length > 0 && `kod koloru ${ccs.join(", ")}`].filter(Boolean).join(", ")}
         </div>
       )}
       {calls.length > 0 && (
@@ -63,7 +62,7 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
             <li key={`${c.first}-${i}`}>
               <div className="what">{callText(c)}</div>
               <div className="meta">
-                {ago(c.first)}, {Math.max(1, Math.round((c.last - c.first) / 1000))} s{c.ended ? "" : ", bez końca w zapisie"}
+                {ago(c.first)}, {Math.max(1, Math.round((c.last - c.first) / 1000))} s{c.ended ? "" : ", bez końca"}
               </div>
             </li>
           ))}

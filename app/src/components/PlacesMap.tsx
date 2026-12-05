@@ -94,7 +94,7 @@ export function PlacesMap({
           `<svg viewBox="-11 -11 22 22" width="22" height="22" style="transform: rotate(${estimate.bearingDeg}deg)" aria-hidden="true">` +
           `<path d="M0 -10 L7 6 L0 2 L-7 6 Z" fill="${INK}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
       });
-      L.marker(end, { icon, keyboard: false }).bindTooltip("Nadajnik raczej w tę stronę, dalej niż te miejsca").addTo(g);
+      L.marker(end, { icon, keyboard: false }).bindTooltip("Nadajnik gdzieś w tę stronę").addTo(g);
       bounds.extend(end);
     }
 

@@ -2,15 +2,15 @@
 import type { WifiNetwork } from "./radio/protocol.ts";
 
 const SECURITY: Record<string, string> = {
-  open: "otwarta, bez hasła",
-  owe: "otwarta, ale szyfrowana (OWE)",
-  wep: "WEP: przestarzałe, łatwe do złamania",
-  wpa: "WPA: przestarzałe",
-  wpa2: "WPA2 z hasłem",
-  wpa3: "WPA3 z hasłem",
-  "wpa2/wpa3": "WPA2/WPA3 z hasłem",
-  "wpa2-enterprise": "WPA2 Enterprise: logowanie kontem",
-  "wpa3-enterprise": "WPA3 Enterprise: logowanie kontem",
+  open: "bez hasła",
+  owe: "bez hasła, szyfrowana (OWE)",
+  wep: "WEP, przestarzałe",
+  wpa: "WPA, przestarzałe",
+  wpa2: "WPA2",
+  wpa3: "WPA3",
+  "wpa2/wpa3": "WPA2/WPA3",
+  "wpa2-enterprise": "WPA2 Enterprise",
+  "wpa3-enterprise": "WPA3 Enterprise",
 };
 
 export const securityLabel = (s: string): string => SECURITY[s] ?? s;

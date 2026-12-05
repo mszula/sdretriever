@@ -22,7 +22,7 @@ export const SCREENS: Screen[] = [
     id: "radio",
     label: "Radio",
     icon: Radio,
-    about: "Stacje FM z nazwą i tekstem z RDS, multipleksy DAB+. Kliknij stację, żeby słuchać.",
+    about: "Stacje FM i multipleksy DAB+ w zasięgu.",
     bands: [
       [64, 110],
       [174, 240],
@@ -32,7 +32,7 @@ export const SCREENS: Screen[] = [
     id: "tv",
     label: "Telewizja",
     icon: Tv,
-    about: "Multipleksy telewizji naziemnej (DVB-T i DVB-T2) z numerem kanału.",
+    about: "Multipleksy telewizji naziemnej DVB-T i DVB-T2.",
     bands: [
       [174, 230],
       [470, 862],
@@ -42,7 +42,7 @@ export const SCREENS: Screen[] = [
     id: "cellular",
     label: "Komórki",
     icon: RadioTower,
-    about: "Stacje bazowe GSM i LTE z siecią, obszarem (LAC, TAC) i numerem komórki (dla LTE także eNodeB, szerokość i liczba anten) oraz nośne 5G z pasmem i EARFCN.",
+    about: "Stacje bazowe GSM i LTE z operatorem i numerem komórki.",
     bands: [
       [700, 960],
       [1427, 1518],
@@ -55,7 +55,7 @@ export const SCREENS: Screen[] = [
     id: "wireless",
     label: "Wi-Fi i Bluetooth",
     icon: Wifi,
-    about: "Kanały Wi-Fi i ogłoszenia Bluetooth LE z urządzeniami w pobliżu.",
+    about: "Sieci Wi-Fi i urządzenia Bluetooth w pobliżu.",
     bands: [
       [2400, 2500],
       [5150, 5900],
@@ -66,7 +66,7 @@ export const SCREENS: Screen[] = [
     id: "aviation",
     label: "Lotnictwo",
     icon: Plane,
-    about: "Samoloty z ADS-B na mapie i kanały głosowe pasma lotniczego (AM).",
+    about: "Samoloty, łączność lotnicza i radiolatarnie.",
     bands: [
       [108, 137],
       [1080, 1100],
@@ -76,7 +76,7 @@ export const SCREENS: Screen[] = [
     id: "voice",
     label: "Łączność",
     icon: Mic,
-    about: "Sieci TETRA, bazy telefonów DECT i łączność głosowa (AM, FM).",
+    about: "Krótkofalowcy, służby, firmy i telefony bezprzewodowe.",
     bands: [
       [26, 28],
       [136, 175],
@@ -88,7 +88,7 @@ export const SCREENS: Screen[] = [
     id: "devices",
     label: "Urządzenia",
     icon: Binary,
-    about: "Czujniki pogody, piloty i liczniki z 433/868 MHz (rtl_433) oraz inne paczki danych.",
+    about: "Czujniki pogody, piloty i liczniki na 433 i 868 MHz.",
     bands: [
       [169, 170],
       [314, 316],
@@ -101,7 +101,7 @@ export const SCREENS: Screen[] = [
     id: "unknown",
     label: "Nierozpoznane",
     icon: CircleHelp,
-    about: "Sygnały jeszcze niesprawdzone albo takie, których cechy nie pasują do niczego znanego.",
+    about: "Sygnały niesprawdzone i takie, które nie pasują do niczego znanego.",
     bands: null,
   },
 ];

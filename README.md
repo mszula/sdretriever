@@ -6,7 +6,9 @@ i Edge), DSP w Ruście kompilowanym do WASM, interfejs w React.
 
 Stan (etap 1): mapa eteru na żywo z HackRF (sprzętowy tryb sweep) i RTL-SDR (przemiatanie programowe), detektor
 sygnałów, lista "Wokół Ciebie" z opisem pasm, inwentarz w IndexedDB z pozycją GPS,
-nazwy i notatki do sygnałów, odcisk radia (jego własne kreski nagrane bez anteny). HackRF sprawdzony w Chrome
+nazwy i notatki do sygnałów, odcisk radia (jego własne kreski nagrane bez anteny). Każda grupa usług ma własną
+podstronę (`/radio`, `/komorki`…), karta sygnału otwiera się w panelu z prawej. Hosting musi kierować nieznane
+ścieżki na `index.html`. HackRF sprawdzony w Chrome
 2026-12-03: przebieg 1–6000 MHz co 0,75 s, 13,3 MB/s z USB, dane zgodne z `hackrf_sweep` (mediana różnicy
 poziomu -0,06 dB). RTL-SDR jeszcze niesprawdzony na sprzęcie.
 
@@ -42,11 +44,11 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - Nagrania IQ z karty sygnału jako archiwa SigMF (`app/src/sigmf.ts`): próbki ci8 i opis z tym, co rozpoznano.
 - APRS na 144,800 MHz (`aprs.rs`): AFSK 1200 z kanału NFM, AX.25, pozycje (zwykłe, skompresowane, Mic-E),
   obiekty, statusy, wiadomości i pogoda; `cargo run --release --example aprs -- nagranie.cs8 144.5 2e6`.
-  W aplikacji nasłuch na ekranie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
+  W aplikacji nasłuch na stronie Łączność: stacje na mapie i liście, zapamiętywane między sesjami.
 - VDL Mode 2 (`vdl2.rs`): łącze danych samolotów na 136,725–136,975 MHz, wszystkie cztery europejskie kanały
   naraz: adresy ICAO samolotów i stacji naziemnych, wiadomości ACARS (rejestracja, lot, etykieta, treść).
   Koherentna demodulacja D8PSK, Reed–Solomon z wymazaniami, ramki AVLC i CRC ACARS.
-  `cargo run --release --example vdl2 -- nagranie.cs8 134 8e6`. W aplikacji "Nasłuchuj VDL2" na ekranie Lotnictwo.
+  `cargo run --release --example vdl2 -- nagranie.cs8 134 8e6`. W aplikacji "Nasłuchuj VDL2" na stronie Lotnictwo.
 - Radiosondy Vaisala RS41 na 400–406 MHz (`rs41.rs`): numer sondy, pozycja, wysokość, wznoszenie i dryf z GPS
   sondy (bloki ramki z CRC, ECEF na WGS-84), ślad lotu na mapie i przybliżone miejsce lądowania przy opadaniu.
   Rozpoznawanie z krótkiego nagrania i "Śledź sondę" na karcie sygnału.

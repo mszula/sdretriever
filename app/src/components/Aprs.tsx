@@ -91,7 +91,7 @@ export function AprsMap({ stations, home }: { stations: AprsSaved[]; home: { lat
 
 function where(s: AprsSaved, home: { lat: number; lon: number } | null): string {
   if (s.lat === null || s.lon === null) return "bez pozycji";
-  if (!home) return s.ambiguity_m ? `pozycja przybliżona (±${formatDistance(s.ambiguity_m)})` : "";
+  if (!home) return s.ambiguity_m ? `±${formatDistance(s.ambiguity_m)}` : "";
   const o = offset(home, { lat: s.lat, lon: s.lon });
   return `${formatDistance(o.m)} na ${compass(o.deg)}${s.ambiguity_m ? ` (±${formatDistance(s.ambiguity_m)})` : ""}`;
 }
@@ -120,14 +120,13 @@ export function AprsSection() {
   let text: string;
   if (a) {
     text = !live
-      ? "Stroję radio na 144,800 MHz…"
-      : `Nasłuch APRS od ${minutes ? count(minutes, "minuty", "minut", "minut") : "chwili"}: ${count(a.packets, "pakiet", "pakiety", "pakietów")} od ${count(a.stations.length, "stacji", "stacji", "stacji")}.`;
-    if (live && !a.packets && a.seconds > 60) text += " Stacje nadają co kilka minut, digipeatery co 10–30 minut, więc pierwsze minuty bywają ciche.";
+      ? "Stroję na 144,800 MHz…"
+      : `${count(a.packets, "pakiet", "pakiety", "pakietów")} od ${count(a.stations.length, "stacji", "stacji", "stacji")}, słucham ${minutes ? `${minutes} min` : "od chwili"}.`;
+    if (live && !a.packets && a.seconds > 60) text += " Stacje nadają co kilka minut, więc chwilę to potrwa.";
   } else if (stations.length) {
-    text = `Zapamiętane stacje APRS: ${stations.length}, ostatnio słyszana ${ago(stations[0].last)}.`;
+    text = `${count(stations.length, "stacja", "stacje", "stacji")} APRS, ostatnia ${ago(stations[0].last)}.`;
   } else {
-    text =
-      "APRS to pakiety krótkofalowców na 144,800 MHz: pozycje samochodów i stacji domowych, stacje pogodowe, digipeatery. Nadają co kilka minut, więc łapie je dopiero dłuższy nasłuch.";
+    text = "Pozycje i pogoda od krótkofalowców na 144,800 MHz. Stacje nadają co kilka minut.";
   }
   return (
     <section className="aprs">
@@ -135,7 +134,7 @@ export function AprsSection() {
         {text}{" "}
         <button className="btn" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs(APRS_HZ))}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
-          {a ? "Zakończ nasłuch APRS" : "Nasłuchuj APRS"}
+          {a ? "Zakończ nasłuch" : "Nasłuchuj APRS"}
         </button>
       </p>
       {stations.some((s) => s.lat !== null) && <AprsMap stations={stations} home={home} />}
@@ -153,7 +152,7 @@ export function AprsSection() {
                   // an object's line already says it is one
                   s.by ? s.symbol_label : stationWhat(s),
                   where(s, home),
-                  s.direct ? "słychać bezpośrednio" : pathText(s.path),
+                  s.direct ? "bezpośrednio" : pathText(s.path),
                   ago(s.last),
                   count(s.packets, "pakiet", "pakiety", "pakietów"),
                 ]
@@ -193,14 +192,14 @@ export function AprsCardBlock() {
     <div className="rds aprs-card">
       <div className="ps">APRS, 144,800 MHz</div>
       <div className="meta">
-        Pakiety krótkofalowców: pozycje, stacje pogodowe, digipeatery.{" "}
+        Pozycje i pogoda od krótkofalowców.{" "}
         {a?.live ? `${count(a.packets, "pakiet", "pakiety", "pakietów")} w tym nasłuchu. ` : ""}
-        {n ? `${count(n, "stacja", "stacje", "stacji")} na ekranie Łączność.` : "Stacje pojawią się na ekranie Łączność."}
+        {n ? `${count(n, "stacja", "stacje", "stacji")} na stronie Łączność.` : "Stacje zobaczysz na stronie Łączność."}
       </div>
       <div className="listen">
         <button className="btn primary" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs(APRS_HZ))}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
-          {a ? "Zakończ nasłuch APRS" : "Nasłuchuj APRS"}
+          {a ? "Zakończ nasłuch" : "Nasłuchuj APRS"}
         </button>
       </div>
     </div>

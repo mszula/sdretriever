@@ -56,37 +56,37 @@ const APPEARANCE: Record<number, string> = {
 const FIND_MY_KIND = ["urządzenie Apple", "AirTag", "akcesorium Find My", "AirPods"];
 
 const EDDYSTONE: Record<number, string> = {
-  0x00: "UID", 0x10: "URL", 0x20: "TLM", 0x30: "EID", 0x40: "Google Find Hub", 0x41: "Google Find Hub (alarm niechcianego śledzenia)",
+  0x00: "UID", 0x10: "URL", 0x20: "TLM", 0x30: "EID", 0x40: "Google Find Hub", 0x41: "Google Find Hub, alarm śledzenia",
 };
 
 export const BLE_CATEGORIES: Record<string, string> = {
-  scanner: "Skaner (szuka urządzeń w pobliżu)",
+  scanner: "Skaner urządzeń",
   apple_headphones: "Słuchawki Apple lub Beats",
-  airplay_receiver: "Odbiornik AirPlay (Apple TV, HomePod lub Mac)",
+  airplay_receiver: "Odbiornik AirPlay",
   apple_watch: "Apple Watch",
   apple_device: "iPhone, iPad lub Mac",
-  find_my: "Sieć Find My (AirTag, AirPods lub sprzęt Apple)",
+  find_my: "Find My",
   apple_other: "Sprzęt Apple",
   ms_cdp: "Windows lub Xbox",
-  swift_pair: "Akcesorium do parowania z Windows",
+  swift_pair: "Akcesorium Windows",
   tv: "Telewizor",
   watch: "Zegarek lub opaska",
   headphones: "Słuchawki lub głośnik",
-  google_find_hub: "Google Find Hub (Android lub znacznik)",
+  google_find_hub: "Google Find Hub",
   tag: "Znacznik lub brelok",
-  fast_pair: "Akcesorium Google Fast Pair",
+  fast_pair: "Akcesorium Fast Pair",
   google_android: "Telefon z Androidem",
   samsung: "Samsung",
-  exposure_notification: "Aplikacja powiadomień o kontaktach",
+  exposure_notification: "Powiadomienia o kontaktach",
   xiaomi: "Xiaomi",
   tile: "Znacznik Tile",
-  other: "Inne lub nieznane",
+  other: "Inne",
 };
 
 const ADDRESS_KINDS: Record<string, string> = {
   public: "adres stały",
-  static: "adres losowy, stały do restartu",
-  rpa: "adres prywatny, zmienia się co kilkanaście minut",
+  static: "adres losowy stały",
+  rpa: "adres prywatny zmienny",
   nrpa: "adres jednorazowy",
   random: "adres losowy",
 };
@@ -109,21 +109,21 @@ export function bleFacts(d: BleDevice): string[] {
   for (const t of d.apple) {
     if (t === 0x07 && d.apple_model !== null) out.push(AIRPODS[d.apple_model] ?? `słuchawki, model ${hex(d.apple_model, 4)}`);
     else if (t === 0x0f && d.nearby_action !== null) out.push(NEARBY_ACTION[d.nearby_action] ?? `Nearby Action ${hex(d.nearby_action, 2)}`);
-    else if (t === 0x09 && d.airplay_ip) out.push(`odbiornik AirPlay pod ${d.airplay_ip.join(".")} w sieci lokalnej`);
+    else if (t === 0x09 && d.airplay_ip) out.push(`AirPlay pod ${d.airplay_ip.join(".")}`);
     else if (t === 0x12)
       out.push(
         d.find_my === "away"
-          ? `Find My: z dala od właściciela${d.find_my_kind !== null ? ` (${FIND_MY_KIND[d.find_my_kind]}?)` : ""}`
-          : "Find My: przy właścicielu",
+          ? `Find My, z dala od właściciela${d.find_my_kind !== null ? ` (${FIND_MY_KIND[d.find_my_kind]}?)` : ""}`
+          : "Find My, przy właścicielu",
       );
     else if (t === 0x02 && d.ibeacon) out.push(`iBeacon ${d.ibeacon[0]}…, major ${d.ibeacon[1]}, minor ${d.ibeacon[2]}`);
     else out.push(APPLE[t] ?? `Apple, typ ${hex(t, 2)}`);
   }
-  if (d.ms_cdp !== null) out.push(`Microsoft CDP: ${MS_CDP[d.ms_cdp] ?? `urządzenie ${d.ms_cdp}`}`);
+  if (d.ms_cdp !== null) out.push(MS_CDP[d.ms_cdp] ?? `Microsoft CDP ${d.ms_cdp}`);
   if (d.swift_pair) out.push("Swift Pair");
-  if (d.fast_pair !== null) out.push(d.fast_pair ? `Fast Pair, model ${hex(d.fast_pair, 6)}` : "Fast Pair (już sparowane)");
+  if (d.fast_pair !== null) out.push(d.fast_pair ? `Fast Pair, model ${hex(d.fast_pair, 6)}` : "Fast Pair, sparowane");
   if (d.eddystone !== null) out.push(`Eddystone ${EDDYSTONE[d.eddystone] ?? `ramka ${hex(d.eddystone, 2)}`}`);
-  if (d.appearance !== null) out.push(`wygląd: ${APPEARANCE[d.appearance >> 6] ?? hex(d.appearance, 4)}`);
+  if (d.appearance !== null) out.push(APPEARANCE[d.appearance >> 6] ?? `wygląd ${hex(d.appearance, 4)}`);
   for (const u of new Set([...d.uuids, ...d.service_data])) if (u !== 0xfe2c && u !== 0xfeaa) out.push(UUID16[u] ?? `usługa ${hex(u, 4)}`);
   if (d.tx_power !== null) out.push(`moc nadawania ${d.tx_power} dBm`);
   return out;

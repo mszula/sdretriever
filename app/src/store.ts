@@ -114,7 +114,7 @@ export type Preset = { id: string; label: string; settings: ScanSettings };
 export const PRESETS: Preset[] = [
   {
     id: "all",
-    label: "Całe pasmo 1–6000 MHz",
+    label: "Całe pasmo, 1–6000 MHz",
     settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false }, rtlGain: 30 },
   },
   {
@@ -124,7 +124,7 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "ism",
-    label: "Wąsko 400–900 MHz",
+    label: "400–900 MHz, dokładniej",
     settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: 40 },
   },
 ];
