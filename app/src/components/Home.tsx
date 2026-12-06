@@ -3,6 +3,7 @@
 // lately. The spectrum with every raw signal is a page of its own.
 import { ChevronRight, Play, Usb } from "lucide-react";
 
+import { activityOf } from "../activity.ts";
 import { formatFreq } from "../bands.ts";
 import { classLabel, FAMILIES } from "../classes.ts";
 import { clock, tr, trn } from "../i18n.ts";
@@ -11,7 +12,7 @@ import { operatorName } from "../plmn.ts";
 import { go, href, linkTo, select } from "../router.ts";
 import { NAV_SCREENS, screenOf, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
-import { MIN_SWEEPS, store, useStore } from "../store.ts";
+import { store, useStore } from "../store.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { ssidLabel } from "../wifi.ts";
 import { ActivityStrip } from "./ActivityStrip.tsx";
@@ -35,7 +36,7 @@ export function isDemo(): boolean {
 export function Home({ entries }: { entries: Entry[] }) {
   const snap = useStore();
   const radios = Object.values(snap.radios);
-  if (!radios.some((r) => r.status !== "absent")) return <Welcome />;
+  if (!radios.length) return <Welcome />;
 
   const real = entries.filter((e) => !e.spur && !e.emitter?.hidden);
   const known = real.filter((e) => e.identity).length;
@@ -49,11 +50,7 @@ export function Home({ entries }: { entries: Entry[] }) {
   const still = !real.length;
   const unknown = real.filter((e) => e.identity && screenOf(e) === "unknown").length;
   const pending = real.filter((e) => !e.identity).length;
-  const hackrf = snap.radios.hackrf;
-  const warming = snap.scanning && hackrf.status === "scanning" && hackrf.sweeps < 20;
-  // RTL-SDR alone: it retunes step by step, so its first sweeps take minutes, not seconds
-  const rtl = snap.radios.rtlsdr;
-  const rtlWarming = snap.scanning && hackrf.status === "absent" && rtl.status === "scanning" && rtl.sweeps < MIN_SWEEPS.rtlsdr;
+  const onlySticks = radios.every((r) => r.kind === "rtlsdr");
 
   return (
     <>
@@ -63,18 +60,11 @@ export function Home({ entries }: { entries: Entry[] }) {
           real.length
             ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
             : snap.scanning
-              ? warming
-                ? tr("First look at the band, sweep {done} of {target}.", { done: hackrf.sweeps, target: 20 })
-                : rtlWarming
-                  ? tr("First look at the band, sweep {done} of {target} ({p}%). RTL-SDR retunes step by step, so this takes a few minutes.", {
-                      done: rtl.sweeps + 1,
-                      target: MIN_SWEEPS.rtlsdr,
-                      p: Math.floor(rtl.progress * 100),
-                    })
-                  : tr("The first signals show up after a dozen seconds or so.")
+              ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
               : tr("The radio is ready. Start the scan to see what's on the air.")
         }
       />
+      {snap.scanning && <RadiosNow />}
       <ActivityStrip entries={entries} onOpen={() => go("spectrum")} version={snap.version} />
 
       {!snap.scanning && real.length === 0 && (
@@ -83,8 +73,8 @@ export function Home({ entries }: { entries: Entry[] }) {
             <Play className="icon" size={18} aria-hidden="true" /> {tr("Scan")}
           </button>
           <p className="note">
-            {snap.radios.hackrf.status === "absent" && snap.radios.rtlsdr.status !== "absent"
-              ? tr("RTL-SDR retunes step by step: a sweep of its whole range takes over a minute. Recognition then checks the signals one by one.")
+            {onlySticks
+              ? tr("RTL-SDR retunes step by step: a sweep of its whole range takes over a minute. Then it stops sweeping and recognises the signals it found, one by one.")
               : tr("A full sweep of 1–6000 MHz takes under a second. Recognition then checks the signals one by one.")}
           </p>
         </div>
@@ -120,6 +110,33 @@ export function Home({ entries }: { entries: Entry[] }) {
         <Recent />
       </div>
     </>
+  );
+}
+
+/** What every radio is doing this moment, with how far along it is. */
+function RadiosNow() {
+  const snap = useStore();
+  const radios = Object.values(snap.radios);
+  return (
+    <ul className="radios-now" aria-label={tr("What the radios are doing")}>
+      {radios.map((r) => {
+        const a = activityOf(snap, r);
+        return (
+          <li key={r.id} data-phase={a.phase}>
+            <span className="lamp on" aria-hidden="true" />
+            <span className="who">{r.name}</span>
+            <span className="what" aria-live="polite">
+              {a.text}
+            </span>
+            {a.progress !== undefined && (
+              <span className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(a.progress * 100)} aria-label={a.text}>
+                <span style={{ width: `${Math.min(100, a.progress * 100)}%` }} />
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -309,6 +326,9 @@ function Welcome() {
           </button>
           <button className="btn big" onClick={() => void store.connect("rtlsdr").catch(() => {})}>
             <Usb className="icon" size={18} aria-hidden="true" /> {tr("Connect {radio}", { radio: "RTL-SDR" })}
+          </button>
+          <button className="btn big" onClick={() => void store.connect().catch(() => {})}>
+            <Usb className="icon" size={18} aria-hidden="true" /> {tr("Another radio")}
           </button>
         </div>
       ) : (

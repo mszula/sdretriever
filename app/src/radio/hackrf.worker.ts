@@ -29,9 +29,9 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
   scope.postMessage(msg, transfer);
 }
 
-async function open(vendorId: number, productId: number, serial: string) {
+async function open(vendorId: number, productId: number, serial: string, nth?: number) {
   await ready;
-  radio = await HackRF.open(await findDevice(vendorId, productId, serial));
+  radio = await HackRF.open(await findDevice(vendorId, productId, serial, nth));
   const [board, firmware] = await Promise.all([radio.board(), radio.firmware()]);
   post({ type: "opened", name: board, detail: firmware, minHz: 1e6, maxHz: 6000e6 });
 }
@@ -346,7 +346,7 @@ async function stopTrack(resume = true, announce = true) {
   if (resume && lastScan) await scan(lastScan, true);
 }
 
-const SENSE_FS = 2_000_000;
+const SENSE_FS = 4_000_000; // 868.3 MHz monitor: 866–870 MHz, LoRaWAN's channels and Meshtastic's 869.525 too
 const SENSE_OFFSET = 300e3; // keep the devices away from HackRF's DC spike
 let ismClient: IsmClient | null = null;
 let senseToken: object | null = null;
@@ -561,7 +561,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
   const m = e.data;
   queue = queue.then(async () => {
     try {
-      if (m.type === "open") await open(m.vendorId, m.productId, m.serial);
+      if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
       else if (m.type === "scan") await scan(m.settings);
       else if (m.type === "gains") {
         // on the fly while sweeping; captures and listening set their own and come back to these

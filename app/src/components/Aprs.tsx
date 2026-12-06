@@ -149,7 +149,7 @@ export function AprsSection() {
         actions={
           <>
             {!a && <AprsChannel />}
-            <button className={`btn${a ? "" : " primary"}`} disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
+            <button className={`btn${a ? "" : " primary"}`} disabled={!a && !store.canDo("aprs", aprsHz())} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
               {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
               {a ? tr("End monitoring") : tr("Monitor APRS")}
             </button>
@@ -235,7 +235,7 @@ export function AprsCardBlock() {
         {n ? trn(n, "{n} station on the Radio comms page.", "{n} stations on the Radio comms page.") : tr("Stations show up on the Radio comms page.")}
       </div>
       <div className="listen">
-        <button className="btn primary" disabled={snap.radios.hackrf.status === "absent"} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
+        <button className="btn primary" disabled={!a && !store.canDo("aprs", aprsHz())} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
           {a ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioTower className="icon" size={16} aria-hidden="true" />}{" "}
           {a ? tr("End monitoring") : tr("Monitor APRS")}
         </button>

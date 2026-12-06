@@ -10,7 +10,7 @@ import type { BleReport } from "../radio/protocol.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { country } from "../tetra.ts";
 import { FAMILY_ICONS, StateIcon, type RecognitionState } from "../icons.tsx";
-import { MIN_SWEEPS, store, useStore, type RadioState } from "../store.ts";
+import { MIN_SWEEPS, radioLabel, store, useStore, type RadioState } from "../store.ts";
 
 type Props = {
   entries: Entry[];
@@ -91,7 +91,7 @@ export function SignalList(props: Props) {
           value={known}
           max={shown.length}
           label={
-            store.snap.listening || store.snap.tracking || store.snap.sensing
+            radios.length > 0 && radios.every((r) => store.busyWith(r.id) !== null)
               ? tr("Recognised {known} of {total}. The rest waits until you free the radio.", { known, total: shown.length })
               : [
                   tr("Recognised {known} of {total}.", { known, total: shown.length }),
@@ -118,7 +118,7 @@ export function SignalList(props: Props) {
           {empty ??
             (scanning
               ? tr("The first signals show up after a dozen seconds or so.")
-              : radios.some((r) => r.status !== "absent")
+              : radios.length > 0
                 ? tr("Start the scan and everything on the air nearby shows up here.")
                 : tr("Connect a HackRF or an RTL-SDR to start."))}
         </p>
@@ -217,7 +217,7 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
               : e.identity?.lte?.cells.length
               ? `PCI ${e.identity.lte.cells.map((c) => c.pci).join(", ")}${e.identity.lte.earfcn !== null ? `, EARFCN ${e.identity.lte.earfcn}` : ""}`
               : `${formatWidth(s.freq_hi - s.freq_lo)}, ${kindShort(s)}`}
-          {e.radio === "rtlsdr" && ", RTL-SDR"}
+          {e.radio !== "hackrf" && `, ${radioLabel(e.radio)}`}
         </div>
       </span>
       <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>

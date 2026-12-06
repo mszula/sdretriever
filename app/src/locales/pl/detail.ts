@@ -121,6 +121,8 @@ export const detail: Dict = {
     many: "analiza impulsów, {n} paczek",
     other: "analiza impulsów, {n} paczki",
   },
+  "LoRa, {n} device": { one: "LoRa, {n} urządzenie", few: "LoRa, {n} urządzenia", many: "LoRa, {n} urządzeń", other: "LoRa, {n} urządzenia" },
+  "{n} LoRa packet": { one: "{n} pakiet LoRa", few: "{n} pakiety LoRa", many: "{n} pakietów LoRa", other: "{n} pakietu LoRa" },
   "rtl_433, {n} message": {
     one: "rtl_433, {n} wiadomość",
     few: "rtl_433, {n} wiadomości",
@@ -390,6 +392,8 @@ export const detail: Dict = {
   "{n} device": { one: "{n} urządzenie", few: "{n} urządzenia", many: "{n} urządzeń", other: "{n} urządzenia" },
   "{n} message": { one: "{n} wiadomość", few: "{n} wiadomości", many: "{n} wiadomości", other: "{n} wiadomości" },
   "Scan paused.": "Skan wstrzymany.",
+  "Read from LoRa packets.": "Odczytane z pakietów LoRa.",
+  "Decoded by rtl_433 and from LoRa packets.": "Odczytane przez rtl_433 i z pakietów LoRa.",
   "Decoded by rtl_433.": "Odczytane przez rtl_433.",
   "No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.":
     "Nie zna go żaden dekoder rtl_433. Analiza impulsów pokazuje, jak nadaje.",

@@ -18,6 +18,8 @@ pub mod gsm;
 pub mod ism;
 pub mod lte;
 pub mod lte_cell;
+pub mod lora;
+pub mod lora_mac;
 pub mod rds;
 pub mod rds_synth;
 pub mod receiver;

@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora } from "../dsp/pkg/eter_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -43,8 +43,9 @@ const SCENE: Emitter[] = [
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
   { mhz: 801, widthKhz: 9000, db: 30, duty: 1 },
   { mhz: 811, widthKhz: 9000, db: 26, duty: 1 },
+  { mhz: 868.1, widthKhz: 125, db: 20, duty: 0.03 }, // LoRaWAN sensor, SF7
   { mhz: 868.3, widthKhz: 200, db: 24, duty: 0.06 },
-  { mhz: 869.525, widthKhz: 250, db: 22, duty: 0.04 },
+  { mhz: 869.525, widthKhz: 250, db: 22, duty: 0.04 }, // Meshtastic nodes, LongFast
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
   { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
   { mhz: 1090, widthKhz: 1200, db: 18, duty: 0.3 },
@@ -163,10 +164,19 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
+  // LoRa: a Meshtastic node on 869.525 MHz (a capture starting just before it names itself) and a LoRaWAN sensor on
+  // 868.1 MHz (just before its next uplink)
+  const loraT0 = Math.abs(centerHz - 869.525e6) < Math.abs(centerHz - 868.1e6) ? 23.9 : 21.9;
   const station = 868.3e6;
   if (Math.abs(station - centerHz) < fs / 2 - 200e3) {
     // half a second before the station's next packet, so the capture catches one
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
+    add_lora(cs8, fs, centerHz, loraT0);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  if (Math.abs(869.525e6 - centerHz) < fs / 2 - 150e3 || Math.abs(868.1e6 - centerHz) < fs / 2 - 150e3) {
+    const cs8 = synth_lora(fs, centerHz, loraT0, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -278,7 +288,12 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
 let senseTimer: ReturnType<typeof setInterval> | null = null;
 let ismClient: IsmClient | null = null;
 
-/** Listens for devices: the demo's weather station (every 16 s) or gate remote (every 9 s) in 0.25 s pieces at real-time pace. */
+/** The device monitor's rate and how far below the frequency it is centred, as on the HackRF. */
+const SENSE_FS = 4e6;
+const SENSE_OFFSET = 300e3;
+
+/** Listens for devices: the demo's weather station (every 16 s), gate remote (every 9 s) and LoRa transmitters in
+ *  0.25 s pieces at real-time pace. */
 function sense(freqHz: number) {
   stopListen(false);
   stopTrack(false);
@@ -290,15 +305,16 @@ function sense(freqHz: number) {
   if (timer) clearInterval(timer);
   timer = null;
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
-  ismClient.start(2e6, 300e3, freqHz);
+  ismClient.start(SENSE_FS, SENSE_OFFSET, freqHz);
   let t = 10; // a packet comes 6 s in
   let seed = 1;
   post({ type: "sensing", freqHz });
   senseTimer = setInterval(() => {
     const chunk =
       Math.abs(freqHz - REMOTE_HZ) < 200e3
-        ? synth_remote(2e6, 300e3 + (REMOTE_HZ - freqHz), t, 0.25, seed++)
-        : synth_ism(2e6, freqHz === 868.3e6 || Math.abs(freqHz - 868.3e6) < 200e3 ? 300e3 + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
+        ? synth_remote(SENSE_FS, SENSE_OFFSET + (REMOTE_HZ - freqHz), t, 0.25, seed++)
+        : synth_ism(SENSE_FS, Math.abs(freqHz - 868.3e6) < 1.5e6 ? SENSE_OFFSET + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
+    add_lora(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     ismClient!.push(chunk);
     t += 0.25;
   }, 250);

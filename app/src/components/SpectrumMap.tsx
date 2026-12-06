@@ -26,7 +26,7 @@ const INK = "#18222f";
 const SHEET = "#f7f9fb";
 /** The receiver's dial lamp (the same amber as the listening bar). */
 const TUNED = "#e8a317";
-const RADIO_INK: Record<string, string> = { hackrf: INK, rtlsdr: "#5d6f86" };
+const RADIO_INK: Record<string, string> = { hackrf: INK, rtlsdr: "#5d6f86", airspy: "#3f6f8f", airspyhf: "#6b5a7e" };
 
 type Props = {
   view: View;
@@ -184,10 +184,10 @@ export function SpectrumMap({ view, onView, entries, selection, onSelect, showSp
 
 function MapEmpty() {
   const { radios, scanning, usbSupported } = store.snap;
-  const connected = Object.values(radios).some((r) => r.status !== "absent");
+  const connected = Object.keys(radios).length > 0;
   let text = tr("Connect a HackRF or an RTL-SDR.");
   if (connected && !scanning) text = tr("Radio ready. Click Scan.");
-  if (scanning) text = tr("First sweep. HackRF needs a second, RTL-SDR up to half a minute.");
+  if (scanning) text = tr("First sweep. HackRF needs a second, RTL-SDR a minute or more for its whole range.");
   return (
     <div className="empty">
       <p>{text}</p>
@@ -198,6 +198,9 @@ function MapEmpty() {
           </button>
           <button className="btn" onClick={() => void store.connect("rtlsdr").catch(() => {})}>
             {tr("Connect RTL-SDR")}
+          </button>
+          <button className="btn" onClick={() => void store.connect().catch(() => {})}>
+            {tr("Another radio")}
           </button>
         </div>
       )}

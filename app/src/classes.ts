@@ -2,7 +2,7 @@
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { num, tr, trn } from "./i18n.ts";
 import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
-import { ismModel } from "./ism.ts";
+import { ismIdentity, ismModel } from "./ism.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
 
@@ -44,6 +44,7 @@ const CLASS_LABELS: Record<string, string> = {
   get tetra() { return tr("TETRA network"); },
   get dect() { return tr("DECT phone base"); },
   get ism_device() { return tr("Sensor or remote"); },
+  lora: "LoRa",
   gsm: "GSM",
   dmr: "DMR",
   get radiosonde() { return tr("RS41 radiosonde"); },
@@ -77,6 +78,10 @@ export function classLabel(
   if (c.class === "ism_device" && c.ism?.devices.length) {
     const models = [...new Set(c.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(c.ism.devices.length, "{n} device (rtl_433)", "{n} devices (rtl_433)");
+  }
+  if (c.class === "lora" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].filter(Boolean).join(" ") : trn(ds.length, "LoRa, {n} device", "LoRa, {n} devices");
   }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb?.aircraft.length) return trn(c.adsb.aircraft.length, "{n} aircraft (ADS-B)", "{n} aircraft (ADS-B)");
@@ -195,6 +200,12 @@ export function evidenceText(e: Evidence): string | null {
       const msgs = trn(e.value, "rtl_433, {n} message", "rtl_433, {n} messages");
       return e.detail ? `${msgs} (${e.detail})` : msgs;
     }
+    case "lora_packets": {
+      const n = trn(e.value, "{n} LoRa packet", "{n} LoRa packets");
+      return e.detail ? `${n} (${e.detail})` : n;
+    }
+    case "lora_sync":
+      return tr("sync word {word}", { word: e.detail ?? "" });
     case "dect_sync":
       return e.detail && Number(e.detail) > 0
         ? trn(e.value, "{n} DECT sync field, {ok} error-free", "{n} DECT sync fields, {ok} error-free", { ok: e.detail })

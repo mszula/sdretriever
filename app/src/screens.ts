@@ -91,7 +91,7 @@ export const SCREENS: Screen[] = [
     id: "devices",
     label: msg("Devices"),
     icon: Binary,
-    about: msg("Weather sensors, remotes and meters on 315, 433, 868 and 915 MHz."),
+    about: msg("Weather sensors, remotes, meters and LoRa (Meshtastic, LoRaWAN) on 315, 433, 868 and 915 MHz."),
     bands: [
       [169, 170],
       [314, 316],

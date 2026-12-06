@@ -2,11 +2,11 @@
 // left. Each page of a service group carries its colour from the map, so the menu doubles as the map's legend.
 import { AudioWaveform, LogOut, MapPin, Play, Radar, ScrollText, Settings, Square, Usb, X } from "lucide-react";
 
+import { activityOf } from "../activity.ts";
 import type { GeoState } from "../geo.ts";
 import { num, tr } from "../i18n.ts";
-import type { RadioKind } from "../radio/protocol.ts";
 import { href, linkTo, type Page } from "../router.ts";
-import { NAV_SCREENS, screenOf } from "../screens.ts";
+import { NAV_SCREENS, SCREENS, screenOf } from "../screens.ts";
 import type { Entry } from "../signals.ts";
 import { PRESETS, store, useStore, type RadioState } from "../store.ts";
 import { screenColor } from "./Screens.tsx";
@@ -94,22 +94,22 @@ function NavLink({
   );
 }
 
-const NAMES: Record<RadioKind, string> = { hackrf: "HackRF", rtlsdr: "RTL-SDR" };
-
 function RadioPanel() {
   const snap = useStore();
   const radios = Object.values(snap.radios);
   const anyReady = radios.some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error");
-  const connected = radios.filter((r) => r.status !== "absent");
   const demo = new URLSearchParams(location.search).has("demo");
+  const focus = snap.focus ? SCREENS.find((sc) => sc.id === snap.focus) : undefined;
+  // the whole band is what the connected radios receive together
+  const lo = Math.round(Math.max(1, Math.min(...radios.map((r) => r.minHz || Infinity)) / 1e6));
+  const hi = Math.round(Math.min(6000, Math.max(...radios.map((r) => r.maxHz || 0)) / 1e6));
+  const label = (id: string, text: string) => (id === "all" && radios.some((r) => r.maxHz) ? tr("Whole band, {lo}–{hi} MHz", { lo, hi }) : tr(text));
   return (
     <section className="radio-panel" aria-label={tr("Radio")}>
       <ul className="devices-list">
-        {radios
-          .filter((r) => r.status !== "absent")
-          .map((r) => (
-            <Device key={r.kind} r={r} />
-          ))}
+        {radios.map((r) => (
+          <Device key={r.id} r={r} />
+        ))}
         <Geo g={snap.geo} />
       </ul>
       <div className="connect">
@@ -118,28 +118,30 @@ function RadioPanel() {
             <LogOut className="icon" size={14} aria-hidden="true" /> {tr("Leave the demo")}
           </a>
         ) : (
-          snap.usbSupported &&
-          radios
-            .filter((r) => r.status === "absent")
-            .map((r) => (
-              <button key={r.kind} className="link" onClick={() => void store.connect(r.kind).catch(() => {})}>
-                <Usb className="icon" size={14} aria-hidden="true" /> {tr("Connect {radio}", { radio: NAMES[r.kind] })}
-              </button>
-            ))
+          snap.usbSupported && (
+            // any number of radios, of any kind: each one sweeps, recognises and plays on its own
+            <button className="link" onClick={() => void store.connect().catch(() => {})}>
+              <Usb className="icon" size={14} aria-hidden="true" /> {radios.length ? tr("Connect another radio") : tr("Connect a radio")}
+            </button>
+          )
         )}
       </div>
 
-      {connected.length > 0 && (
+      {radios.length > 0 && (
         <>
           <label className="range">
-            <span>{tr("Range")}</span>
-            <select value={snap.presetId} onChange={(e) => store.choosePreset(e.target.value)}>
+            <span>{tr("What to scan")}</span>
+            <select
+              value={focus ? "focus" : snap.presetId}
+              onChange={(e) => (e.target.value === "focus" ? undefined : store.choosePreset(e.target.value))}
+            >
               {PRESETS.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {tr(p.label)}
+                  {label(p.id, p.label)}
                 </option>
               ))}
-              {snap.presetId === "custom" && <option value="custom">{tr("Custom (Settings)")}</option>}
+              {snap.presetId === "custom" && !focus && <option value="custom">{tr("Custom (Settings)")}</option>}
+              {focus && <option value="focus">{tr("Only {page}: {bands} MHz", { page: tr(focus.label), bands: focus.bands!.map(([a, b]) => `${a}–${b}`).join(", ") })}</option>}
             </select>
           </label>
           {snap.scanning ? (
@@ -159,35 +161,22 @@ function RadioPanel() {
 }
 
 function Device({ r }: { r: RadioState }) {
-  const meta =
-    r.status === "connecting"
-      ? tr("connecting…")
-      : r.status === "error"
-        ? radioError(r.error)
-        : r.status === "scanning"
-          ? r.sweeps > 0
-            ? tr("scanning, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) })
-            : r.progress > 0
-              ? tr("first sweep, {p}% done", { p: Math.floor(r.progress * 100) })
-              : tr("starting the scan…")
-          : tr("ready");
+  const snap = useStore();
+  const a = activityOf(snap, r);
   return (
-    <li className="device" data-status={r.status} title={r.status === "error" ? r.error : r.detail && tr(r.detail)}>
+    <li className="device" data-status={r.status} data-phase={a.phase} title={r.status === "error" ? r.error : r.detail && tr(r.detail)}>
       <span className="dot" aria-hidden="true" />
       <span className="name">{r.name}</span>
-      <span className="meta">{meta}</span>
+      <span className="meta" aria-live="polite">
+        {a.text}
+      </span>
+      {a.progress !== undefined && (
+        <span className="device-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(a.progress * 100)} aria-label={a.text}>
+          <span style={{ width: `${Math.min(100, a.progress * 100)}%` }} />
+        </span>
+      )}
     </li>
   );
-}
-
-/** Chrome's USB errors in words that say what to do. */
-function radioError(e: string | undefined): string {
-  if (!e) return tr("error");
-  if (/claimInterface|Unable to claim|Could not connect to the RTL-SDR/i.test(e)) return tr("in use by another tab or program");
-  if (/stopped responding/i.test(e)) return tr("stopped responding, plug it in again");
-  if (/disconnected|NotFoundError|No device selected/i.test(e)) return tr("disconnected");
-  if (/Access denied|SecurityError/i.test(e)) return tr("no USB access");
-  return e;
 }
 
 function Geo({ g }: { g: GeoState }) {
@@ -250,7 +239,13 @@ function Busy() {
           </button>
         </div>
       ))}
-      {snap.scanning && <p className="note small">{tr("The scan waits until you finish.")}</p>}
+      {snap.scanning && (
+        <p className="note small">
+          {Object.keys(snap.radios).some((id) => store.busyWith(id) === null)
+            ? tr("The other radios keep scanning.")
+            : tr("The scan waits until you finish.")}
+        </p>
+      )}
     </div>
   );
 }

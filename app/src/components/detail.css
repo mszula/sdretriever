@@ -48,6 +48,27 @@
   margin: -6px 0 14px;
 }
 
+/* Listen, and next to it the other modes */
+.listen-split {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.listen-split > .btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.listen-split .mode-pick {
+  /* the options are long: the closed list shows only its first line */
+  width: 9.5em;
+  padding-right: 6px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
 .detail .rds .facts {
   margin-top: 4px;
   font-size: 12px;

@@ -4,13 +4,13 @@ import { bandAt, type Band } from "./bands.ts";
 import { FAMILIES, type Family } from "./classes.ts";
 import { tr } from "./i18n.ts";
 import type { Emitter, Identity } from "./inventory.ts";
-import type { DetectedSignal, RadioKind, RdsStation } from "./radio/protocol.ts";
+import type { DetectedSignal, RadioId, RdsStation } from "./radio/protocol.ts";
 import { tvChannelCentre } from "./screens.ts";
 import { store, type BandPlan, type RadioState } from "./store.ts";
 
 export type Entry = {
   key: string;
-  radio: RadioKind;
+  radio: RadioId;
   s: DetectedSignal;
   /** What the band plan of the chosen region says lives there; null when hints are off or nothing matches. */
   hint: Band | null;
@@ -25,7 +25,7 @@ export type Entry = {
   spur: boolean;
 };
 
-export type Selection = { radio: RadioKind; freq: number } | null;
+export type Selection = { radio: RadioId; freq: number } | null;
 
 /** Where a signal is: the frequency measured in its recognition capture (on the channel raster when the service
  *  has one) or, before that, the peak bin of the sweep. */
@@ -33,7 +33,7 @@ export function shownFreq(e: Entry): number {
   return e.identity?.channelHz ?? e.identity?.freqHz ?? e.s.freq;
 }
 
-export function currentEntries(radios: Record<RadioKind, RadioState>, sessionStart: number, plan: BandPlan): Entry[] {
+export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart: number, plan: BandPlan): Entry[] {
   const out: Entry[] = [];
   for (const r of Object.values(radios)) {
     // a wide station split by the detector into a few pieces is still one transmitter: one row for it

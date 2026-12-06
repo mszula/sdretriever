@@ -15,7 +15,7 @@ import { compass, formatDistance, locate, offset, spreadM, type Estimate } from 
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { dabBlock, tvChannel, wifiChannel } from "../screens.ts";
 import { dabKind } from "../dab.ts";
-import { guessMode, modeInfo, settingsFor } from "../listen.ts";
+import { guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
 import { ago, clock, locale, num, tr, trn } from "../i18n.ts";
 import { toMorse } from "../morse.ts";
 import { arfcnHz, lteWidthMhz, operatorName } from "../plmn.ts";
@@ -26,15 +26,16 @@ import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
 import { DmrBlock, dmrRange } from "./Dmr.tsx";
 import { SondeBlock, sondeRange } from "./Sonde.tsx";
+import { isLora } from "../lora.ts";
 import { isAprs } from "../aprs.ts";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "lora"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora"]);
 
 const fmt = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
 
@@ -44,34 +45,34 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const { s, emitter, identity } = entry;
   const freq = shownFreq(entry);
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
-  const hackrf = snap.radios.hackrf;
   const listenMode = guessMode(entry);
-  // wide digital signals (LTE, Wi-Fi, DVB-T2…) sound like noise through any demodulator: no point offering it
+  // wide digital signals (LTE, Wi-Fi, DVB-T2…) sound like noise through any demodulator: no point offering it;
+  // a signal nobody has named yet can always be listened to, it may say what it is
+  const unknown = !identity || identity.family === "unknown";
   const audible =
-    !NOT_AUDIO.has(identity?.class ?? "") && (s.freq_hi - s.freq_lo < 400e3 || !!identity?.class.startsWith("fm_broadcast"));
-  const canListen = hackrf.status !== "absent" && entry.radio === "hackrf" && audible;
+    !NOT_AUDIO.has(identity?.class ?? "") && (s.freq_hi - s.freq_lo < 400e3 || !!identity?.class.startsWith("fm_broadcast") || unknown);
+  // any connected radio that reaches the frequency: listening no longer waits for a particular one
+  const canListen = audible && store.canListen(freq);
   const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - freq) <= Math.max((s.freq_hi - s.freq_lo) / 2, 10e3);
-  const canRecognize =
-    snap.scanning && snap.recognition.enabled && !snap.listening && !snap.tracking && hackrf.status === "scanning";
+  const listen = (mode: typeof listenMode) => store.listen(freq, settingsFor(mode, snap.listening?.settings), emitter?.id);
+  const canRecognize = store.canRecognize(s);
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
-  const canTrack = identity?.class === "adsb" && hackrf.status !== "absent" && entry.radio === "hackrf";
+  const canTrack = identity?.class === "adsb" && store.canDo("track", s.freq);
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   const sensingHere = snap.sensing && Math.abs(snap.sensing.freqHz - freq) < 150e3 ? snap.sensing : null;
   // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
   const canSense =
-    hackrf.status !== "absent" &&
-    entry.radio === "hackrf" &&
-    (identity?.class === "ism_device" || (s.freq_hi - s.freq_lo < 1e6 && s.kind !== "continuous" && !trackingHere && identity?.class !== "adsb"));
+    store.canDo("sense", freq) &&
+    (identity?.class === "ism_device" || identity?.class === "lora" || (s.freq_hi - s.freq_lo < 1e6 && s.kind !== "continuous" && !trackingHere && identity?.class !== "adsb"));
   // narrow professional-radio channels: DMR is worth listening for (decoded services have their own blocks)
   const canDmr =
-    hackrf.status !== "absent" &&
-    entry.radio === "hackrf" &&
+    store.canDo("dmr", freq) &&
     s.freq_hi - s.freq_lo < 300e3 &&
     dmrRange(freq) &&
     !sondeRange(freq) &&
     !["tetra", "ism_device", "gsm"].includes(identity?.class ?? "") &&
     !isAprs(freq);
-  const canSonde = hackrf.status !== "absent" && entry.radio === "hackrf" && s.freq_hi - s.freq_lo < 300e3 && sondeRange(freq);
+  const canSonde = store.canDo("sonde", freq) && s.freq_hi - s.freq_lo < 300e3 && sondeRange(freq);
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
   const named = !!(emitter?.label || emitter?.note);
 
@@ -99,13 +100,30 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
           </button>
         ) : (
           canListen && (
-            <button
-              className={`btn${DATA_ONLY.has(identity?.class ?? "") ? "" : " primary"}`}
-              title={modeInfo(listenMode).label}
-              onClick={() => store.listen(freq, settingsFor(listenMode, snap.listening?.settings), emitter?.id)}
-            >
-              <Headphones className="icon" size={16} aria-hidden="true" /> {tr("Listen ({mode})", { mode: modeInfo(listenMode).short })}
-            </button>
+            <span className="listen-split">
+              <button
+                className={`btn${DATA_ONLY.has(identity?.class ?? "") ? "" : " primary"}`}
+                title={modeInfo(listenMode).label}
+                onClick={() => listen(listenMode)}
+              >
+                <Headphones className="icon" size={16} aria-hidden="true" /> {tr("Listen ({mode})", { mode: modeInfo(listenMode).short })}
+              </button>
+              {/* the guess can be wrong, and an unknown signal is worth trying every way */}
+              <select
+                className="btn mode-pick"
+                aria-label={tr("Listen in another mode")}
+                title={tr("Listen in another mode")}
+                value=""
+                onChange={(e) => e.target.value && listen(e.target.value as typeof listenMode)}
+              >
+                <option value="">{tr("Other mode")}</option>
+                {MODES.filter((m) => m.mode !== listenMode).map((m) => (
+                  <option key={m.mode} value={m.mode}>
+                    {m.short}: {m.label}
+                  </option>
+                ))}
+              </select>
+            </span>
           )
         )}
         <button className="btn" onClick={() => onShow(entry)}>
@@ -146,7 +164,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {(sensingHere || canSense || identity?.ism) && (
         <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
       )}
-      {isAprs(freq) && entry.radio === "hackrf" && <AprsCardBlock />}
+      {isAprs(freq) && store.canDo("aprs", freq) && <AprsCardBlock />}
       {(trackingHere || canTrack) && (
         <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />
       )}
@@ -183,7 +201,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
           </>
         )}
         <dt>{tr("Radio")}</dt>
-        <dd>{entry.radio === "hackrf" ? hackrf.name : snap.radios.rtlsdr.name}</dd>
+        <dd>{snap.radios[entry.radio]?.name ?? entry.radio}</dd>
         {emitter && (
           <>
             <dt>{tr("First seen")}</dt>
@@ -212,7 +230,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
         </details>
       )}
 
-      {entry.radio === "hackrf" && hackrf.status !== "absent" && (
+      {store.canDo("record", freq) && (
         <details className="detail-more">
           <summary>{tr("Record IQ")}</summary>
           <RecordBlock entry={entry} />
@@ -657,9 +675,13 @@ function IsmBlock({
               })} ${tr("Scan paused.")}`
             : tr("Tuning…")
           : devices.length
-            ? devices.every((d) => d.model === PULSES)
-              ? tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.")
-              : tr("Decoded by rtl_433.")
+            ? devices.every((d) => isLora(d.message))
+              ? tr("Read from LoRa packets.")
+              : devices.every((d) => d.model === PULSES)
+                ? tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.")
+                : devices.some((d) => isLora(d.message))
+                  ? tr("Decoded by rtl_433 and from LoRa packets.")
+                  : tr("Decoded by rtl_433.")
             : tr("Sensors transmit every minute or so, so only listening for a while will catch them.")}
       </div>
       {devices.length > 0 && (

@@ -4,7 +4,12 @@
     {
       "name": "eter-app",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "app", "run", "serve"],
+      "runtimeArgs": [
+        "--prefix",
+        "app",
+        "run",
+        "serve"
+      ],
       "port": 5180
     }
   ]

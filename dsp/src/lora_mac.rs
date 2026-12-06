@@ -1,0 +1,555 @@
+//! What rides on LoRa: LoRaWAN frames and Meshtastic packets, read only as far as they are public.
+//!
+//! LoRaWAN: the MAC header, device address, frame counter and port go in the clear (the payload is encrypted with
+//! the device's keys); a join request names the device (DevEUI) and its join server. Downlinks from gateways have
+//! inverted IQ and no CRC.
+//!
+//! Meshtastic: a 16-byte header in the clear (destination, sender, packet id, hop limit, channel hash, relay), then
+//! the payload in AES-CTR. Nodes start on a public channel whose key is published in the firmware (`defaultpsk`):
+//! anyone with the app reads it, and public maps show it. Only that channel is opened, and of it only what a node
+//! says about itself: its names and hardware (NODEINFO), that it reports a position, its battery and sensor
+//! readings. Text messages stay unread; packets on other channels give their header only.
+
+use serde::Serialize;
+
+// ---------- AES-128 (encryption only: CTR mode needs nothing else) ----------
+
+/// The S-box, computed rather than typed: affine transform of the inverse in GF(2⁸).
+fn sbox() -> [u8; 256] {
+    let mut s = [0u8; 256];
+    let (mut p, mut q) = (1u8, 1u8);
+    loop {
+        // p ← p·3, q ← q/3, so p·q stays 1
+        p = p ^ (p << 1) ^ if p & 0x80 != 0 { 0x1b } else { 0 };
+        q ^= q << 1;
+        q ^= q << 2;
+        q ^= q << 4;
+        if q & 0x80 != 0 {
+            q ^= 0x09;
+        }
+        s[p as usize] = q ^ q.rotate_left(1) ^ q.rotate_left(2) ^ q.rotate_left(3) ^ q.rotate_left(4) ^ 0x63;
+        if p == 1 {
+            break;
+        }
+    }
+    s[0] = 0x63;
+    s
+}
+
+fn xtime(x: u8) -> u8 {
+    x << 1 ^ if x & 0x80 != 0 { 0x1b } else { 0 }
+}
+
+pub struct Aes128 {
+    sbox: [u8; 256],
+    keys: [[u8; 16]; 11],
+}
+
+impl Aes128 {
+    pub fn new(key: &[u8; 16]) -> Self {
+        let sbox = sbox();
+        let mut w = [[0u8; 4]; 44];
+        for (i, word) in w.iter_mut().take(4).enumerate() {
+            word.copy_from_slice(&key[4 * i..4 * i + 4]);
+        }
+        let mut rcon = 1u8;
+        for i in 4..44 {
+            let mut t = w[i - 1];
+            if i % 4 == 0 {
+                t = [sbox[t[1] as usize] ^ rcon, sbox[t[2] as usize], sbox[t[3] as usize], sbox[t[0] as usize]];
+                rcon = xtime(rcon);
+            }
+            for k in 0..4 {
+                w[i][k] = w[i - 4][k] ^ t[k];
+            }
+        }
+        let mut keys = [[0u8; 16]; 11];
+        for (r, k) in keys.iter_mut().enumerate() {
+            for c in 0..4 {
+                k[4 * c..4 * c + 4].copy_from_slice(&w[4 * r + c]);
+            }
+        }
+        Self { sbox, keys }
+    }
+
+    /// One block in place. Byte i of the block is row i % 4, column i / 4 of the state.
+    pub fn encrypt(&self, b: &mut [u8; 16]) {
+        let add = |b: &mut [u8; 16], k: &[u8; 16]| b.iter_mut().zip(k).for_each(|(x, y)| *x ^= y);
+        add(b, &self.keys[0]);
+        for r in 1..11 {
+            for x in b.iter_mut() {
+                *x = self.sbox[*x as usize];
+            }
+            // row r moves r columns to the left
+            let s = *b;
+            for c in 0..4 {
+                for row in 1..4 {
+                    b[4 * c + row] = s[4 * ((c + row) % 4) + row];
+                }
+            }
+            if r < 10 {
+                for c in 0..4 {
+                    let a = [b[4 * c], b[4 * c + 1], b[4 * c + 2], b[4 * c + 3]];
+                    let t = a[0] ^ a[1] ^ a[2] ^ a[3];
+                    for row in 0..4 {
+                        b[4 * c + row] = a[row] ^ t ^ xtime(a[row] ^ a[(row + 1) % 4]);
+                    }
+                }
+            }
+            add(b, &self.keys[r]);
+        }
+    }
+}
+
+/// AES-128-CTR in place; the counter is the nonce's last four bytes, big-endian (as Meshtastic's crypto library
+/// counts with a 4-byte counter, and mbedTLS does over the whole block for packets this short).
+pub fn aes_ctr(key: &[u8; 16], nonce: &[u8; 16], data: &mut [u8]) {
+    let aes = Aes128::new(key);
+    let mut ctr = *nonce;
+    for chunk in data.chunks_mut(16) {
+        let mut ks = ctr;
+        aes.encrypt(&mut ks);
+        chunk.iter_mut().zip(ks).for_each(|(d, k)| *d ^= k);
+        let c = u32::from_be_bytes([ctr[12], ctr[13], ctr[14], ctr[15]]).wrapping_add(1);
+        ctr[12..].copy_from_slice(&c.to_be_bytes());
+    }
+}
+
+// ---------- protobuf, as far as reading a few known messages goes ----------
+
+#[derive(Clone, Copy, Debug)]
+enum Val<'a> {
+    Varint(u64),
+    Fixed64,
+    Bytes(&'a [u8]),
+    Fixed32(u32),
+}
+
+fn varint(b: &[u8], i: &mut usize) -> Option<u64> {
+    let mut v = 0u64;
+    for k in 0..10 {
+        let x = *b.get(*i)?;
+        *i += 1;
+        v |= ((x & 0x7f) as u64) << (7 * k);
+        if x & 0x80 == 0 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// All fields of a message, or None when the bytes are not one (a wrong key gives that almost always).
+fn fields(b: &[u8]) -> Option<Vec<(u32, Val<'_>)>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let tag = varint(b, &mut i)?;
+        let (field, wire) = ((tag >> 3) as u32, tag & 7);
+        if field == 0 {
+            return None;
+        }
+        let v = match wire {
+            0 => Val::Varint(varint(b, &mut i)?),
+            1 => {
+                b.get(i..i + 8)?;
+                i += 8;
+                Val::Fixed64
+            }
+            2 => {
+                let n = varint(b, &mut i)? as usize;
+                let s = b.get(i..i.checked_add(n)?)?;
+                i += n;
+                Val::Bytes(s)
+            }
+            5 => {
+                let s = b.get(i..i + 4)?;
+                i += 4;
+                Val::Fixed32(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+            }
+            _ => return None,
+        };
+        out.push((field, v));
+    }
+    Some(out)
+}
+
+fn get<'a>(f: &[(u32, Val<'a>)], n: u32) -> Option<Val<'a>> {
+    f.iter().rev().find(|(k, _)| *k == n).map(|(_, v)| *v)
+}
+
+fn get_varint(f: &[(u32, Val<'_>)], n: u32) -> Option<u64> {
+    match get(f, n)? {
+        Val::Varint(v) => Some(v),
+        _ => None,
+    }
+}
+
+fn get_bytes<'a>(f: &[(u32, Val<'a>)], n: u32) -> Option<&'a [u8]> {
+    match get(f, n)? {
+        Val::Bytes(b) => Some(b),
+        _ => None,
+    }
+}
+
+fn get_float(f: &[(u32, Val<'_>)], n: u32) -> Option<f32> {
+    match get(f, n)? {
+        Val::Fixed32(v) => Some(f32::from_bits(v)).filter(|x| x.is_finite()),
+        _ => None,
+    }
+}
+
+fn get_string(f: &[(u32, Val<'_>)], n: u32) -> Option<String> {
+    get_bytes(f, n).map(|b| String::from_utf8_lossy(b).trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn put_varint(out: &mut Vec<u8>, mut x: u64) {
+    while x >= 0x80 {
+        out.push((x & 0x7f) as u8 | 0x80);
+        x >>= 7;
+    }
+    out.push(x as u8);
+}
+
+pub fn pb_varint(out: &mut Vec<u8>, field: u32, v: u64) {
+    put_varint(out, (field as u64) << 3);
+    put_varint(out, v);
+}
+
+pub fn pb_bytes(out: &mut Vec<u8>, field: u32, b: &[u8]) {
+    put_varint(out, (field as u64) << 3 | 2);
+    put_varint(out, b.len() as u64);
+    out.extend_from_slice(b);
+}
+
+pub fn pb_fixed32(out: &mut Vec<u8>, field: u32, v: u32) {
+    put_varint(out, (field as u64) << 3 | 5);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+// ---------- LoRaWAN ----------
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LoRaWan {
+    /// "join_request", "join_accept", "data_up", "confirmed_up", "data_down", "confirmed_down", "rejoin_request".
+    pub mtype: &'static str,
+    /// Device address, as written (most significant byte first).
+    pub dev_addr: Option<String>,
+    pub dev_eui: Option<String>,
+    pub join_eui: Option<String>,
+    pub fcnt: Option<u16>,
+    pub port: Option<u8>,
+    /// From the address's network ID: "ttn" (The Things Network, NetID 0x000013), "private" (NetID 0 and 1, for
+    /// private and experimental networks); otherwise unknown.
+    pub network: Option<&'static str>,
+    pub adr: bool,
+}
+
+fn hex_rev(b: &[u8]) -> String {
+    b.iter().rev().map(|x| format!("{x:02X}")).collect()
+}
+
+/// A LoRaWAN 1.x frame, checked against its type's length and direction (uplinks never have inverted IQ).
+pub fn lorawan(p: &[u8], downlink: bool) -> Option<LoRaWan> {
+    let mhdr = *p.first()?;
+    if mhdr & 0x1f != 0 {
+        // RFU bits and the major version (0 = LoRaWAN R1)
+        return None;
+    }
+    let blank = |mtype| LoRaWan { mtype, dev_addr: None, dev_eui: None, join_eui: None, fcnt: None, port: None, network: None, adr: false };
+    match (mhdr >> 5, downlink) {
+        (0, false) if p.len() == 23 => Some(LoRaWan { join_eui: Some(hex_rev(&p[1..9])), dev_eui: Some(hex_rev(&p[9..17])), ..blank("join_request") }),
+        (1, true) if p.len() == 17 || p.len() == 33 => Some(blank("join_accept")),
+        (6, false) if p.len() == 19 || p.len() == 24 => Some(blank("rejoin_request")),
+        (m @ (2 | 4), false) | (m @ (3 | 5), true) => {
+            // MHDR, DevAddr, FCtrl, FCnt, FOpts, [FPort, payload], MIC
+            if p.len() < 12 {
+                return None;
+            }
+            let fopts = (p[5] & 0x0f) as usize;
+            if 8 + fopts + 4 > p.len() {
+                return None;
+            }
+            let addr = u32::from_le_bytes([p[1], p[2], p[3], p[4]]);
+            let network = match addr >> 25 {
+                0x13 => Some("ttn"),
+                0 | 1 => Some("private"),
+                _ => None,
+            };
+            let mtype = match m {
+                2 => "data_up",
+                4 => "confirmed_up",
+                3 => "data_down",
+                _ => "confirmed_down",
+            };
+            Some(LoRaWan {
+                dev_addr: Some(format!("{addr:08X}")),
+                fcnt: Some(u16::from_le_bytes([p[6], p[7]])),
+                port: (p.len() > 8 + fopts + 4).then(|| p[8 + fopts]),
+                network,
+                adr: p[5] & 0x80 != 0,
+                ..blank(mtype)
+            })
+        }
+        _ => None,
+    }
+}
+
+// ---------- Meshtastic ----------
+
+/// The public default channel's key (`defaultpsk` in the firmware's Channels.h).
+pub const DEFAULT_KEY: [u8; 16] = [0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59, 0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01];
+
+/// An unnamed primary channel takes its modem preset's name, so these are the public channel's possible names.
+const PRESETS: [&str; 9] = ["LongFast", "LongSlow", "LongMod", "MediumSlow", "MediumFast", "ShortSlow", "ShortFast", "ShortTurbo", "VLongSlow"];
+
+const BROADCAST: u32 = 0xffff_ffff;
+
+fn channel_hash(name: &str, key: &[u8]) -> u8 {
+    name.bytes().fold(0, |a, b| a ^ b) ^ key.iter().fold(0, |a, b| a ^ b)
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MeshUser {
+    pub id: Option<String>,
+    pub long_name: Option<String>,
+    pub short_name: Option<String>,
+    /// HardwareModel enum (mesh.proto).
+    pub hw_model: Option<u32>,
+    /// Config.DeviceConfig.Role.
+    pub role: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Mesh {
+    /// Node numbers as the apps write them ("!a1b2c3d4").
+    pub from: String,
+    pub to: String,
+    pub broadcast: bool,
+    pub id: u32,
+    pub hop_limit: u8,
+    pub hop_start: u8,
+    pub want_ack: bool,
+    pub via_mqtt: bool,
+    pub channel: u8,
+    /// Last byte of the node that sent this copy (firmware 2.5 on; 0 when not set).
+    pub relay: u8,
+    /// The public channel's name when the hash says the packet is on it.
+    pub preset: Option<&'static str>,
+    /// Opened with the public key (its contents parsed as a Data message).
+    pub decrypted: bool,
+    /// PortNum: 1 text, 3 position, 4 node info, 67 telemetry…
+    pub port: Option<u32>,
+    pub user: Option<MeshUser>,
+    pub battery: Option<u32>,
+    pub voltage: Option<f32>,
+    pub temperature: Option<f32>,
+    pub humidity: Option<f32>,
+    pub pressure: Option<f32>,
+}
+
+fn node(n: u32) -> String {
+    format!("!{n:08x}")
+}
+
+fn nonce(id: u32, from: u32) -> [u8; 16] {
+    // packet id as a 64-bit little-endian number, then the sender, then a zero extra nonce
+    let mut n = [0u8; 16];
+    n[..4].copy_from_slice(&id.to_le_bytes());
+    n[8..12].copy_from_slice(&from.to_le_bytes());
+    n
+}
+
+/// A Meshtastic packet: the header always; with `strict`, only when the public key opens it (for LoRa packets
+/// whose sync word is not Meshtastic's, where a header alone proves nothing).
+pub fn meshtastic(p: &[u8], strict: bool) -> Option<Mesh> {
+    if p.len() < 16 {
+        return None;
+    }
+    let u = |i: usize| u32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]);
+    let (to, from, id, flags) = (u(0), u(4), u(8), p[12]);
+    let (hop_limit, hop_start) = (flags & 7, flags >> 5);
+    if from == 0 || from == BROADCAST || (hop_start != 0 && hop_limit > hop_start) {
+        return None;
+    }
+    let mut m = Mesh {
+        from: node(from),
+        to: node(to),
+        broadcast: to == BROADCAST,
+        id,
+        hop_limit,
+        hop_start,
+        want_ack: flags & 0x08 != 0,
+        via_mqtt: flags & 0x10 != 0,
+        channel: p[13],
+        relay: p[15],
+        preset: PRESETS.iter().copied().find(|n| channel_hash(n, &DEFAULT_KEY) == p[13]),
+        decrypted: false,
+        port: None,
+        user: None,
+        battery: None,
+        voltage: None,
+        temperature: None,
+        humidity: None,
+        pressure: None,
+    };
+    if m.preset.is_some() && p.len() > 16 {
+        let mut body = p[16..].to_vec();
+        aes_ctr(&DEFAULT_KEY, &nonce(id, from), &mut body);
+        if let Some(f) = fields(&body) {
+            // a Data message: its port, its payload, and nothing outside its ten fields
+            let port = get_varint(&f, 1).filter(|&v| v > 0 && v < 512);
+            if let Some(port) = port.filter(|_| f.iter().all(|(k, _)| *k <= 10)) {
+                m.decrypted = true;
+                m.port = Some(port as u32);
+                let payload = get_bytes(&f, 2).unwrap_or(&[]);
+                read_port(&mut m, port as u32, payload);
+            }
+        }
+    }
+    (m.decrypted || !strict).then_some(m)
+}
+
+fn read_port(m: &mut Mesh, port: u32, payload: &[u8]) {
+    let Some(f) = fields(payload) else { return };
+    match port {
+        // NODEINFO: User
+        4 => {
+            m.user = Some(MeshUser {
+                id: get_string(&f, 1),
+                long_name: get_string(&f, 2),
+                short_name: get_string(&f, 3),
+                hw_model: get_varint(&f, 5).map(|v| v as u32),
+                role: get_varint(&f, 7).map(|v| v as u32),
+            })
+        }
+        // TELEMETRY: device metrics (battery) or environment metrics (temperature, humidity, pressure)
+        67 => {
+            if let Some(d) = get_bytes(&f, 2).and_then(fields) {
+                m.battery = get_varint(&d, 1).map(|v| v as u32);
+                m.voltage = get_float(&d, 2);
+            }
+            if let Some(e) = get_bytes(&f, 3).and_then(fields) {
+                m.temperature = get_float(&e, 1);
+                m.humidity = get_float(&e, 2);
+                m.pressure = get_float(&e, 3);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A packet on the public channel as a node sends it (for tests and the demo): header, then a Data message with
+/// `port` and `payload`, encrypted with the default key.
+pub fn mesh_packet(from: u32, id: u32, hops: u8, preset: &str, port: u32, payload: &[u8]) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend_from_slice(&BROADCAST.to_le_bytes());
+    p.extend_from_slice(&from.to_le_bytes());
+    p.extend_from_slice(&id.to_le_bytes());
+    p.push(hops << 5 | hops);
+    p.push(channel_hash(preset, &DEFAULT_KEY));
+    p.push(0);
+    p.push((from & 0xff) as u8);
+    let mut data = Vec::new();
+    pb_varint(&mut data, 1, port as u64);
+    pb_bytes(&mut data, 2, payload);
+    pb_varint(&mut data, 9, 1);
+    aes_ctr(&DEFAULT_KEY, &nonce(id, from), &mut data);
+    p.extend_from_slice(&data);
+    p
+}
+
+/// NODEINFO payload: a User message.
+pub fn user_payload(from: u32, long_name: &str, short_name: &str, hw_model: u32) -> Vec<u8> {
+    let mut u = Vec::new();
+    pb_bytes(&mut u, 1, node(from).as_bytes());
+    pb_bytes(&mut u, 2, long_name.as_bytes());
+    pb_bytes(&mut u, 3, short_name.as_bytes());
+    pb_varint(&mut u, 5, hw_model as u64);
+    u
+}
+
+/// TELEMETRY payload with device metrics: battery level and voltage.
+pub fn battery_payload(level: u32, volts: f32) -> Vec<u8> {
+    let mut d = Vec::new();
+    pb_varint(&mut d, 1, level as u64);
+    pb_fixed32(&mut d, 2, volts.to_bits());
+    let mut t = Vec::new();
+    pb_bytes(&mut t, 2, &d);
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn aes_matches_fips_197() {
+        // FIPS-197 appendix C.1
+        let key: [u8; 16] = unhex("000102030405060708090a0b0c0d0e0f").try_into().unwrap();
+        let mut b: [u8; 16] = unhex("00112233445566778899aabbccddeeff").try_into().unwrap();
+        Aes128::new(&key).encrypt(&mut b);
+        assert_eq!(b.to_vec(), unhex("69c4e0d86a7b0430d8cdb78070b4c55a"));
+    }
+
+    #[test]
+    fn aes_ctr_matches_sp800_38a() {
+        // NIST SP 800-38A F.5.1, first two blocks (a full 128-bit counter, but no carry out of the last byte here)
+        let key: [u8; 16] = unhex("2b7e151628aed2a6abf7158809cf4f3c").try_into().unwrap();
+        let iv: [u8; 16] = unhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff").try_into().unwrap();
+        let mut d = unhex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+        // the counter's last four bytes start at 0xfcfdfeff: one step is 0xfcfdff00, as with a full counter
+        aes_ctr(&key, &iv, &mut d);
+        assert_eq!(d, unhex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"));
+    }
+
+    #[test]
+    fn long_fast_hash_is_8() {
+        assert_eq!(channel_hash("LongFast", &DEFAULT_KEY), 8);
+    }
+
+    #[test]
+    fn node_info_round_trips() {
+        let p = mesh_packet(0xa1b2c3d4, 0x1234_5678, 3, "LongFast", 4, &user_payload(0xa1b2c3d4, "Balcony node", "BALC", 43));
+        let m = meshtastic(&p, true).unwrap();
+        assert_eq!((m.from.as_str(), m.broadcast, m.hop_start, m.preset), ("!a1b2c3d4", true, 3, Some("LongFast")));
+        let u = m.user.unwrap();
+        assert_eq!((u.long_name.as_deref(), u.short_name.as_deref(), u.hw_model), (Some("Balcony node"), Some("BALC"), Some(43)));
+    }
+
+    #[test]
+    fn battery_round_trips() {
+        let p = mesh_packet(0x0badcafe, 7, 3, "LongFast", 67, &battery_payload(87, 4.05));
+        let m = meshtastic(&p, true).unwrap();
+        assert_eq!((m.port, m.battery), (Some(67), Some(87)));
+        assert!((m.voltage.unwrap() - 4.05).abs() < 1e-6);
+    }
+
+    #[test]
+    fn private_channel_gives_its_header_only() {
+        let mut p = mesh_packet(0x0badcafe, 7, 3, "LongFast", 1, b"hello");
+        p[13] ^= 0x55; // another channel's hash
+        assert!(meshtastic(&p, true).is_none());
+        let m = meshtastic(&p, false).unwrap();
+        assert!(!m.decrypted && m.port.is_none());
+    }
+
+    #[test]
+    fn lorawan_frames() {
+        // unconfirmed uplink from 260B1234 (a TTN address), FCnt 513, FPort 2, 3 payload bytes, MIC
+        let up = [0x40, 0x34, 0x12, 0x0b, 0x26, 0x80, 0x01, 0x02, 0x02, 0xaa, 0xbb, 0xcc, 1, 2, 3, 4];
+        let f = lorawan(&up, false).unwrap();
+        assert_eq!((f.mtype, f.dev_addr.as_deref(), f.fcnt, f.port, f.network, f.adr), ("data_up", Some("260B1234"), Some(513), Some(2), Some("ttn"), true));
+        // the same bytes cannot be a downlink
+        assert!(lorawan(&up, true).is_none());
+        let mut join = vec![0x00];
+        join.extend((1..=8).rev());
+        join.extend((0x11..=0x18).rev());
+        join.extend([0x34, 0x12, 1, 2, 3, 4]);
+        let j = lorawan(&join, false).unwrap();
+        assert_eq!((j.mtype, j.join_eui.as_deref(), j.dev_eui.as_deref()), ("join_request", Some("0102030405060708"), Some("1112131415161718")));
+    }
+}

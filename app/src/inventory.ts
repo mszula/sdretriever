@@ -4,14 +4,15 @@ import { openDB, type IDBPDatabase } from "idb";
 import { bandAt, type Category } from "./bands.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
-import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioKind, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import { mergeMessage } from "./lora.ts";
+import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 16;
+export const RECOGNITION_VERSION = 17;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -62,7 +63,7 @@ export type Emitter = {
   lastSeen: number;
   /** How many analyses saw it. */
   seen: number;
-  radios: RadioKind[];
+  radios: RadioId[];
   places: Sighting[];
   label?: string;
   note?: string;
@@ -113,13 +114,13 @@ export const ABSENT_MS = 5 * 60_000;
 const MAX_EVENTS = 5000;
 
 /** Mean level per bin recorded with the antenna off: what the radio produces on its own. */
-export type Fingerprint = { key: string; radio: RadioKind; created: number; mean: Float32Array };
+export type Fingerprint = { key: string; radio: RadioId; created: number; mean: Float32Array };
 
 export type Session = {
   id?: number;
   start: number;
   end?: number;
-  radios: RadioKind[];
+  radios: RadioId[];
   settings: ScanSettings;
   place?: Position;
 };
@@ -170,7 +171,7 @@ export class Inventory {
   emitters = new Map<number, Emitter>();
   /** APRS stations ever heard, by callsign (or object name). */
   aprs = new Map<string, AprsSaved>();
-  private lastSave = new Map<RadioKind, number>();
+  private lastSave = new Map<RadioId, number>();
 
   async open() {
     this.db = await openDB<Schema>("eter", 4, {
@@ -267,7 +268,7 @@ export class Inventory {
   }
 
   /** Records an analysis. Writes to the database at most every 10 s per radio. */
-  async record(radio: RadioKind, signals: DetectedSignal[], where: Position | null): Promise<Recorded> {
+  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null): Promise<Recorded> {
     const now = Date.now();
     const out: Recorded = { saved: false, confirmed: [], reappeared: [] };
     if (now - (this.lastSave.get(radio) ?? 0) < SAVE_EVERY_MS) return out;
@@ -518,7 +519,7 @@ function mergeDevices(old: IsmDevice[], messages: IsmEvent[], now: number, count
     if (d) {
       d.count += c?.count ?? 1;
       d.last = c?.last ?? now;
-      d.message = m;
+      d.message = mergeMessage(d.message, m);
     } else {
       by.set(key, { key, model: m.model, count: c?.count ?? 1, first: c?.first ?? now, last: c?.last ?? now, message: m });
     }

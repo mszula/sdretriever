@@ -7,6 +7,7 @@ import { categoryLabel } from "../ble.ts";
 import { classLabel, FAMILIES } from "../classes.ts";
 import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
+import { isLora, mergeMessage } from "../lora.ts";
 import { guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { PageHead } from "./PageHead.tsx";
@@ -149,6 +150,7 @@ function ListenButton({ e, mode, name }: { e: Entry; mode: Parameters<typeof set
   return (
     <button
       className="icon-btn"
+      disabled={!playing && !store.canListen(shownFreq(e))}
       aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name })}
       aria-pressed={playing}
       onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor(mode), e.emitter?.id))}
@@ -447,7 +449,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
           <button
             className={`btn${snap.tracking ? "" : " primary"}`}
             onClick={() => (snap.tracking ? store.endTracking() : store.track(1090e6, adsb?.emitter?.id))}
-            disabled={snap.radios.hackrf.status === "absent"}
+            disabled={!snap.tracking && !store.canDo("track", 1090e6)}
           >
             <Plane className="icon" size={16} aria-hidden="true" /> {snap.tracking ? tr("Stop tracking") : tr("Track aircraft")}
           </button>
@@ -595,53 +597,68 @@ function DevicesSummary({ entries, onSelect }: SProps) {
     ...(snap.sensing?.devices ?? []).map((d) => ({ d })),
   ];
   const by = new Map<string, { e?: Entry; d: IsmDevice }>();
-  for (const x of all) if (!by.has(x.d.key) || by.get(x.d.key)!.d.last < x.d.last) by.set(x.d.key, x);
+  for (const x of all) {
+    const o = by.get(x.d.key);
+    // a node's name may be in an older message than its latest reading
+    if (!o) by.set(x.d.key, x);
+    else if (o.d.last < x.d.last) by.set(x.d.key, { ...x, d: { ...x.d, message: mergeMessage(o.d.message, x.d.message) } });
+    else by.set(x.d.key, { ...o, d: { ...o.d, message: mergeMessage(x.d.message, o.d.message) } });
+  }
   const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
-  const canSense = snap.radios.hackrf.status !== "absent";
-  // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…
-  const bands = region().ism;
+  const lora = devices.filter((x) => isLora(x.d.message));
+  const sensors = devices.filter((x) => !isLora(x.d.message));
+  const canSense = Object.keys(snap.radios).length > 0 && region().ism.some((hz) => store.canDo("sense", hz));
+  // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…; and where its LoRa
+  // channels are, when no sensor band's monitor already covers them
+  const r = region();
+  const bands = [...r.ism.map((hz) => ({ hz, lora: false })), ...(r.ism.some((hz) => Math.abs(hz - r.lora) < 150e3) ? [] : [{ hz: r.lora, lora: true }])];
   const sensing = snap.sensing;
+  const mhz = (hz: number) => `${num(hz / 1e6, hz % 1e6 === 0 ? 0 : hz % 1e5 === 0 ? 1 : 2)} MHz`;
+  const things = (list: { e?: Entry; d: IsmDevice }[]) =>
+    list.map(({ e, d }) => ({
+      key: d.key,
+      name: (
+        <>
+          {ismModel(d.message)}
+          {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
+        </>
+      ),
+      sub: ismFacts(d.message).join(", ") || tr("no readings"),
+      aside: clock(d.last),
+      open: e ? pick(e, onSelect) : undefined,
+    }));
   return (
     <>
       <ToolPanel
         icon={Radar}
-        title={tr("Sensor monitoring")}
-        about={tr("Sensors transmit rarely, so it's best to listen longer on one frequency.")}
+        title={tr("Device monitoring")}
+        about={tr("Sensors and LoRa nodes transmit rarely, so it's best to listen longer on one frequency.")}
         status={
           sensing &&
           trn(sensing.devices.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: f(sensing.freqHz) })
         }
         active={!!sensing}
-        actions={bands.map((hz) => {
+        actions={bands.map(({ hz, lora: forLora }) => {
           const here = sensing && Math.abs(sensing.freqHz - hz) < 150e3;
           return (
             <button key={hz} className={`btn${here ? " primary" : ""}`} disabled={!canSense} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
               {here ? <Square className="icon" size={15} aria-hidden="true" /> : <Radar className="icon" size={16} aria-hidden="true" />}{" "}
-              {here ? tr("End monitoring") : `${num(hz / 1e6, hz % 1e6 === 0 ? 0 : hz % 1e5 === 0 ? 1 : 2)} MHz`}
+              {here ? tr("End monitoring") : forLora ? `LoRa ${mhz(hz)}` : mhz(hz)}
             </button>
           );
         })}
       />
-      {devices.length > 0 ? (
-        <Section title={tr("Devices")} count={devices.length}>
-          <Things
-            items={devices.map(({ e, d }) => ({
-              key: d.key,
-              name: (
-                <>
-                  {ismModel(d.message)}
-                  {ismIdentity(d.message) && <span className="icao">{ismIdentity(d.message)}</span>}
-                </>
-              ),
-              sub: ismFacts(d.message).join(", ") || tr("no readings"),
-              aside: clock(d.last),
-              open: e ? pick(e, onSelect) : undefined,
-            }))}
-          />
+      {lora.length > 0 && (
+        <Section title={tr("LoRa: Meshtastic and LoRaWAN")} count={lora.length}>
+          <Things items={things(lora)} />
         </Section>
-      ) : (
-        <Empty idle={tr("Sensors and remotes show up here. Start the scan or a monitor above.")} busy={tr("No device yet.")} />
       )}
+      {sensors.length > 0 && (
+        <Section title={tr("Sensors and remotes")} count={sensors.length}>
+          <Things items={things(sensors)} />
+        </Section>
+      )}
+      {devices.length === 0 && <Empty idle={tr("Sensors, remotes and LoRa nodes show up here. Start the scan or a monitor above.")} busy={tr("No device yet.")} />}
     </>
   );
 }

@@ -62,6 +62,10 @@ impl RtlSweep {
     pub fn push(&mut self, iq: &[u8], center_hz: f64, fs: f64) {
         self.0.push(iq, center_hz, fs)
     }
+    /// Interleaved float IQ (Airspy, Airspy HF+).
+    pub fn push_f32(&mut self, iq: &[f32], center_hz: f64, fs: f64) {
+        self.0.push_f32(iq, center_hz, fs)
+    }
     pub fn take_row(&mut self) -> Vec<f32> {
         self.0.take_row()
     }
@@ -269,6 +273,7 @@ struct Identified {
     dmr: Option<crate::dmr::Summary>,
     sonde: Option<crate::rs41::Sonde>,
     vdl2: Option<crate::vdl2::Summary>,
+    lora: Option<crate::lora::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -424,6 +429,16 @@ impl Identifier {
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
             }
+            // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read
+            let lora = if *w < 700e3 && crate::lora::in_bands(hz) {
+                let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
+                crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
+            } else {
+                None
+            };
+            if let Some(r) = &lora {
+                classify::confirm_lora(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -471,13 +486,20 @@ impl Identifier {
                     let f0 = vor.as_ref().map(|r| center_hz + r.carrier_offset_hz);
                     (f0, f0.and_then(|v| snap(v, 0.0, 50e3, 3e3)))
                 }
+                "lora" => {
+                    // channels sit on a 100 kHz raster (LoRaWAN) or 25 kHz (Meshtastic's slots), give or take the
+                    // crystals' error
+                    let best = lora.as_ref().and_then(|r| r.packets.iter().max_by_key(|p| (p.crc_ok == Some(true), p.header)));
+                    let f0 = best.map(|p| center_hz + p.offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 100e3, 15e3).or_else(|| snap(v, 0.0, 25e3, 6e3))))
+                }
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, sonde, vdl2, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, sonde, vdl2, lora, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -730,7 +752,39 @@ pub fn synth_wifi5(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32
 /// A capture's target as 1 MS/s cu8 for rtl_433 (433/868 MHz devices).
 #[wasm_bindgen]
 pub fn ism_cu8(cs8: &[u8], fs: f64, offset_hz: f64) -> Vec<u8> {
-    crate::ism::to_cu8(&cs8_to_complex(cs8), fs, offset_hz)
+    crate::ism::cs8_to_cu8(cs8, fs, offset_hz)
+}
+
+/// LoRa packets between `lo_hz` and `hi_hz` from the centre of a cs8 stretch (the device monitor), read from the
+/// bytes as needed.
+#[wasm_bindgen]
+pub fn lora_scan(cs8: &[u8], fs: f64, lo_hz: f64, hi_hz: f64) -> Result<JsValue, JsValue> {
+    let read = |at: usize, out: &mut [Complex32]| {
+        for (i, o) in out.iter_mut().enumerate() {
+            let k = 2 * (at + i);
+            *o = Complex32::new(cs8[k] as i8 as f32 / 128.0, cs8[k + 1] as i8 as f32 / 128.0);
+        }
+    };
+    let packets = crate::lora::scan_by(cs8.len() / 2, fs, lo_hz, hi_hz, read);
+    packets.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// The demo's LoRa transmitters (two Meshtastic nodes on 869.525 MHz, a LoRaWAN sensor on 868.1 MHz) in a cs8
+/// capture centred on `center_hz`, `t0` seconds into the demo.
+#[wasm_bindgen]
+pub fn synth_lora(fs: f64, center_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::lora::synth_demo(fs, center_hz, t0, seconds, seed as u64)
+}
+
+/// The same transmitters added onto a cs8 buffer that already holds the scene's other signals.
+#[wasm_bindgen]
+pub fn add_lora(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::lora::add_demo(&mut x, fs, center_hz, t0);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
 }
 
 /// The demo's weather station (868 MHz FSK, every 16 s) as a cs8 capture at `fs`, `offset_hz` from the centre,

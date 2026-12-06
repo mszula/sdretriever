@@ -1,6 +1,7 @@
 // Runs the detector (Rust/WASM) for one radio. Separate from the radio worker so a slow analysis never
 // stalls USB reads.
 import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/eter_dsp.js";
+import { loraEvents } from "../lora.ts";
 import { PULSES } from "../pulses.ts";
 import { decode433 } from "./rtl433.ts";
 import { scope } from "./scope.ts";
@@ -17,7 +18,7 @@ let lastRun = 0;
 let minSweeps = 1;
 
 /** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
-const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2"]);
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora"]);
 
 /** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
 /** Where rtl_433's devices are allowed anywhere in the world: 27 and 40 MHz remotes, 169 MHz wM-Bus, 300–470 MHz
@@ -96,6 +97,8 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
       Float64Array.from(m.targets, (t) => t.widthHz),
       m.targets.map((t) => t.key),
     ) as Identified[];
+    // LoRa transmitters join the device list the way rtl_433's devices do
+    for (const r of results) if (r.lora?.packets.length) r.ism = loraEvents(r.lora.packets, m.centerHz);
     // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
     for (let i = 0; i < results.length; i++) {
       const r = results[i];

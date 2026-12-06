@@ -64,7 +64,7 @@ export function Vdl2Section() {
         about={text}
         active={!!snap.vdl2}
         actions={
-          <button className={`btn${snap.vdl2 ? "" : " primary"}`} disabled={snap.radios.hackrf.status === "absent"} onClick={() => (snap.vdl2 ? store.endVdl2() : store.listenVdl2())}>
+          <button className={`btn${snap.vdl2 ? "" : " primary"}`} disabled={!snap.vdl2 && !store.canDo("vdl2", region().vdl2[0])} onClick={() => (snap.vdl2 ? store.endVdl2() : store.listenVdl2())}>
             {snap.vdl2 ? <Square className="icon" size={15} aria-hidden="true" /> : <RadioReceiver className="icon" size={16} aria-hidden="true" />}{" "}
             {snap.vdl2 ? tr("End monitoring") : tr("Monitor VDL2")}
           </button>

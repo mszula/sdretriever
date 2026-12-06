@@ -1,6 +1,7 @@
 // Listening by hand: the modes, their channel widths and tuning steps, and a first guess for a signal.
 import { num, tr } from "./i18n.ts";
 import type { ListenMode, ListenSettings } from "./radio/protocol.ts";
+import { region } from "./region.ts";
 import { shownFreq, type Entry } from "./signals.ts";
 
 export type ModeInfo = {
@@ -44,6 +45,9 @@ export function guessMode(e: Entry): ListenMode {
   if (c && FM_CLASSES.has(c)) return "wfm";
   if (c && AM_CLASSES.has(c)) return "am";
   const mhz = shownFreq(e) / 1e6;
+  // the FM broadcast band (76–95 MHz in Japan): a crowded stretch of it can show up as one wide signal, still FM
+  const [fmLo, fmHi] = region().id === "japan" ? [76, 95] : [87.5, 108];
+  if (mhz >= fmLo && mhz < fmHi) return "wfm";
   if (mhz >= 108 && mhz <= 137) return "am"; // the airband is AM everywhere
   if (mhz < 30) return mhz < 10 ? "lsb" : "usb";
   const width = e.s.freq_hi - e.s.freq_lo;

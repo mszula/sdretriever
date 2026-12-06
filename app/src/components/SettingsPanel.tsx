@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { RadioKind, ScanSettings } from "../radio/protocol.ts";
+import type { RadioId, ScanSettings } from "../radio/protocol.ts";
 import type { GpsState } from "../gps.ts";
 import { formatFreq, planLabel } from "../bands.ts";
 import { dateTime, LANGS, num, tr, trn, type Lang } from "../i18n.ts";
@@ -105,7 +105,7 @@ export function SettingsPanel() {
       </section>
 
       <section className="set">
-        <h2>RTL-SDR</h2>
+        <h2>RTL-SDR, Airspy</h2>
         <label className="check">
           <input type="checkbox" checked={s.rtlGain === null} onChange={(e) => setRtlGain(e.target.checked ? null : 30)} />
           <span>
@@ -140,7 +140,7 @@ export function SettingsPanel() {
         {snap.skipKnown && <SkippedBands />}
       </section>
 
-      <Fingerprints radios={Object.values(snap.radios).filter((r) => r.status !== "absent")} scanning={snap.scanning} />
+      <Fingerprints radios={Object.values(snap.radios)} scanning={snap.scanning} />
 
       <GpsSettings gps={snap.gps} />
 
@@ -285,7 +285,7 @@ function GpsSettings({ gps }: { gps: GpsState }) {
 
 /** The radio's own lines, recorded with the antenna off, so they stop showing up as transmitters. */
 function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: boolean }) {
-  const [armed, setArmed] = useState<RadioKind | null>(null);
+  const [armed, setArmed] = useState<RadioId | null>(null);
   return (
     <section className="set" id="odcisk">
       <h2>{tr("Radio fingerprint")}</h2>
@@ -294,18 +294,18 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
       </p>
       {radios.length === 0 && <p className="note small">{tr("Connect a radio to record its fingerprint.")}</p>}
       {radios.map((r) => (
-        <div key={r.kind} className="fingerprint">
+        <div key={r.id} className="fingerprint">
           <strong>{r.name}</strong>
           {r.recording ? (
             <>
               <span className="note">
                 {tr("Recording, sweep {done} of {target}.", { done: r.recording.done, target: r.recording.target })}
               </span>
-              <button type="button" className="btn quiet" onClick={() => store.cancelFingerprint(r.kind)}>
+              <button type="button" className="btn quiet" onClick={() => store.cancelFingerprint(r.id)}>
                 {tr("Cancel")}
               </button>
             </>
-          ) : armed === r.kind ? (
+          ) : armed === r.id ? (
             <>
               <span className="note">
                 {scanning
@@ -318,7 +318,7 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
                   className="btn primary"
                   disabled={!scanning || !r.grid}
                   onClick={() => {
-                    store.recordFingerprint(r.kind);
+                    store.recordFingerprint(r.id);
                     setArmed(null);
                   }}
                 >
@@ -339,11 +339,11 @@ function Fingerprints({ radios, scanning }: { radios: RadioState[]; scanning: bo
                   : tr("No fingerprint for these settings.")}
               </span>
               <span className="actions">
-                <button type="button" className="btn" onClick={() => setArmed(r.kind)}>
+                <button type="button" className="btn" onClick={() => setArmed(r.id)}>
                   {r.fingerprint ? tr("Record again") : tr("Record fingerprint")}
                 </button>
                 {r.fingerprint && (
-                  <button type="button" className="btn quiet" onClick={() => void store.deleteFingerprint(r.kind)}>
+                  <button type="button" className="btn quiet" onClick={() => void store.deleteFingerprint(r.id)}>
                     {tr("Delete")}
                   </button>
                 )}

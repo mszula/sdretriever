@@ -1,0 +1,88 @@
+// What each radio is doing right now, in words, and how far along it is: the user should never have to wonder
+// whether anything is happening. Shown under every radio in the menu and on the first page.
+import { formatFreq } from "./bands.ts";
+import { num, tr } from "./i18n.ts";
+import { MIN_SWEEPS, softwareSweep, type RadioState, type Snapshot } from "./store.ts";
+
+export type Activity = {
+  /** What it does: the dot's colour and the line's look follow it. */
+  phase: "connecting" | "error" | "idle" | "sweep" | "recognize" | "listen" | "decode";
+  text: string;
+  /** 0–1 when it can be told. */
+  progress?: number;
+};
+
+/** A channel to the kHz (127.825 MHz). */
+const f = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
+/** Where a sweep is: a tenth of a megahertz is plenty, and steadier to read as it runs. */
+const at = (hz: number) => formatFreq(hz, 1);
+
+export function activityOf(snap: Snapshot, r: RadioState): Activity {
+  if (r.status === "connecting") return { phase: "connecting", text: tr("connecting…") };
+  if (r.status === "error") return { phase: "error", text: radioError(r.error) };
+  const l = snap.listening;
+  if (l?.radio === r.id) return { phase: "listen", text: l.live ? tr("playing {freq}", { freq: f(l.freqHz) }) : tr("tuning to {freq}…", { freq: f(l.freqHz) }) };
+  if (snap.tracking?.radio === r.id) return { phase: "decode", text: tr("following aircraft on {freq}", { freq: f(snap.tracking.freqHz) }) };
+  if (snap.sensing?.radio === r.id) return { phase: "decode", text: tr("listening for devices on {freq}", { freq: f(snap.sensing.freqHz) }) };
+  if (snap.aprs?.radio === r.id) return { phase: "decode", text: tr("decoding APRS on {freq}", { freq: f(snap.aprs.freqHz) }) };
+  if (snap.dmr?.radio === r.id) return { phase: "decode", text: tr("decoding DMR on {freq}", { freq: f(snap.dmr.freqHz) }) };
+  if (snap.sonde?.radio === r.id) return { phase: "decode", text: tr("following radiosondes on {freq}", { freq: f(snap.sonde.freqHz) }) };
+  if (snap.vdl2?.radio === r.id) return { phase: "decode", text: tr("decoding VDL2 messages from aircraft") };
+  if (r.recording) {
+    return {
+      phase: "sweep",
+      text: tr("recording its fingerprint, sweep {done} of {target}", r.recording),
+      progress: r.recording.done / r.recording.target,
+    };
+  }
+  if (!snap.scanning) return { phase: "idle", text: tr("ready") };
+  if (r.status !== "scanning") return { phase: "sweep", text: tr("starting the scan…") };
+
+  const rec = snap.recognition;
+  const round = rec.round;
+  const roundProgress = round.total ? round.done / round.total : undefined;
+  const capturing = rec.now[r.id];
+  if (capturing !== undefined) {
+    return {
+      phase: "recognize",
+      text: tr("recognising {freq} ({done} of {total})", { freq: f(capturing), done: Math.min(round.total, round.done + 1), total: round.total }),
+      progress: roundProgress,
+    };
+  }
+  if ((rec.waitingBy[r.id] ?? 0) > 0) return { phase: "recognize", text: tr("recognising the signals one by one…"), progress: roundProgress };
+
+  // sweeping
+  if (softwareSweep(r.kind)) {
+    // slow enough to show where it is
+    const p = Math.floor(r.progress * 100);
+    const where = r.atHz !== undefined ? at(r.atHz) : null;
+    const text =
+      r.sweeps === 0
+        ? where
+          ? tr("first sweep, {p}%, at {freq}", { p, freq: where })
+          : tr("first sweep, starting…")
+        : where
+          ? tr("sweeping, {p}%, at {freq}", { p, freq: where })
+          : tr("sweeping, a pass takes {s} s", { s: Math.round(r.sweepMs / 1000) });
+    return { phase: "sweep", text, progress: r.progress };
+  }
+  if (r.sweeps < MIN_SWEEPS[r.kind]) {
+    return {
+      phase: "sweep",
+      text: tr("first look at the band, sweep {done} of {target}", { done: r.sweeps, target: MIN_SWEEPS[r.kind] }),
+      progress: r.sweeps / MIN_SWEEPS[r.kind],
+    };
+  }
+  return { phase: "sweep", text: tr("sweeping, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) }) };
+}
+
+/** Chrome's USB errors in words that say what to do. */
+export function radioError(e: string | undefined): string {
+  if (!e) return tr("error");
+  if (/claimInterface|Unable to claim|Could not connect to the RTL-SDR/i.test(e)) return tr("in use by another tab or program");
+  if (/stopped responding/i.test(e)) return tr("stopped responding, plug it in again");
+  if (/unsupported tuner/i.test(e)) return tr("its tuner chip is not supported (E4000, FC0012, FC0013, FC2580)");
+  if (/disconnected|NotFoundError|No device selected/i.test(e)) return tr("disconnected");
+  if (/Access denied|SecurityError/i.test(e)) return tr("no USB access");
+  return e;
+}

@@ -61,17 +61,25 @@ impl RtlSweep {
 
     /// Adds an IQ chunk (u8, centred on 127.5) recorded with the LO at `center_hz`, sampled at `fs`.
     pub fn push(&mut self, iq: &[u8], center_hz: f64, fs: f64) {
+        let at = |k: usize| ((iq[2 * k] as f32 - 127.5) / 127.5, (iq[2 * k + 1] as f32 - 127.5) / 127.5);
+        self.push_by(iq.len() / 2, center_hz, fs, at);
+    }
+
+    /// The same for interleaved float IQ in ±1 (radios with more than 8 bits: Airspy, Airspy HF+).
+    pub fn push_f32(&mut self, iq: &[f32], center_hz: f64, fs: f64) {
+        self.push_by(iq.len() / 2, center_hz, fs, |k| (iq[2 * k], iq[2 * k + 1]));
+    }
+
+    fn push_by(&mut self, samples: usize, center_hz: f64, fs: f64, at: impl Fn(usize) -> (f32, f32)) {
         let n = self.n;
-        let segments = iq.len() / (2 * n);
+        let segments = samples / n;
         if segments == 0 {
             return;
         }
         self.power.fill(0.0);
         for s in 0..segments {
-            let d = &iq[s * 2 * n..(s + 1) * 2 * n];
             for i in 0..n {
-                let re = (d[2 * i] as f32 - 127.5) / 127.5;
-                let im = (d[2 * i + 1] as f32 - 127.5) / 127.5;
+                let (re, im) = at(s * n + i);
                 self.buf[i] = Complex32::new(re * self.window[i], im * self.window[i]);
             }
             self.fft.process_with_scratch(&mut self.buf, &mut self.scratch);
@@ -154,5 +162,24 @@ mod tests {
         let f_k = 430e6 + (k as f64 + 0.5) * 100e3;
         assert!((f_k - tone).abs() <= 100e3, "peak at {f_k}");
         assert!(s.take_row().iter().all(|x| x.is_nan()), "the next row starts empty");
+    }
+
+    #[test]
+    fn float_and_byte_chunks_give_the_same_row() {
+        let fs = 2.4e6;
+        let (mut a, mut b) = (RtlSweep::new(99e6, 101e6, 100e3, 256), RtlSweep::new(99e6, 101e6, 100e3, 256));
+        let bytes: Vec<u8> = (0..8192)
+            .flat_map(|k| {
+                let (sn, c) = (2.0 * std::f64::consts::PI * 0.1 * k as f64).sin_cos();
+                [(127.5 + 60.0 * c).round() as u8, (127.5 + 60.0 * sn).round() as u8]
+            })
+            .collect();
+        let floats: Vec<f32> = bytes.iter().map(|&v| (v as f32 - 127.5) / 127.5).collect();
+        a.push(&bytes, 100e6, fs);
+        b.push_f32(&floats, 100e6, fs);
+        let (ra, rb) = (a.take_row(), b.take_row());
+        assert!(ra.iter().zip(&rb).all(|(x, y)| x.to_bits() == y.to_bits() || (x - y).abs() < 1e-4));
+        let k = rb.iter().enumerate().max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0;
+        assert_eq!(k, 12, "a tone 240 kHz above 100 MHz");
     }
 }

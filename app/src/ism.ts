@@ -1,6 +1,7 @@
 // Words for what rtl_433 reports. Its field names are its own (temperature_C, humidity…); the common ones get a
 // translated label and a unit, the rest show as they come.
 import { num, tr, trn } from "./i18n.ts";
+import { isLora, loraFacts, loraIdentity, loraModel } from "./lora.ts";
 import { PULSES } from "./pulses.ts";
 import type { IsmEvent } from "./radio/protocol.ts";
 
@@ -43,6 +44,7 @@ const isPulses = (ev: IsmEvent) => ev.model === PULSES;
 
 /** What the device is: rtl_433's model name, or a transmitter none of its decoders knows. */
 export function ismModel(ev: IsmEvent): string {
+  if (isLora(ev)) return loraModel(ev);
   return isPulses(ev) ? tr("Unrecognised transmitter") : ev.model;
 }
 
@@ -67,6 +69,7 @@ function coding(ev: IsmEvent): string {
 
 /** The device's readings, one phrase each; for an unrecognised transmitter, how it transmits. */
 export function ismFacts(ev: IsmEvent): string[] {
+  if (isLora(ev)) return loraFacts(ev);
   if (isPulses(ev)) {
     const changes = Number(ev.variants ?? 1) > 1;
     return [
@@ -86,6 +89,7 @@ export function ismFacts(ev: IsmEvent): string[] {
 
 /** "id 191, channel 2"; an unrecognised transmitter's fixed code, which is what tells it apart. */
 export function ismIdentity(ev: IsmEvent): string {
+  if (isLora(ev)) return loraIdentity(ev);
   if (isPulses(ev)) return Number(ev.variants ?? 1) > 1 ? "" : tr("code {value}", { value: String(ev.code) });
   return [ev.id !== undefined ? `id ${ev.id}` : null, ev.channel !== undefined ? tr("channel {channel}", { channel: String(ev.channel) }) : null]
     .filter(Boolean)

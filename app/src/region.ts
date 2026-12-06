@@ -36,6 +36,9 @@ export type Region = {
   tvTopHz: number;
   /** Where rtl_433 is worth a long listen, most likely first, Hz. */
   ism: number[];
+  /** A monitor frequency whose 4 MHz cover the region's main LoRa channels: LoRaWAN's default ones and
+   *  Meshtastic's public channel, Hz. */
+  lora: number;
   plan: PlanId;
 };
 
@@ -45,17 +48,17 @@ const VDL2_NORTH_AMERICA = [136.65e6, 136.7e6, 136.8e6, 136.975e6];
 const VDL2_ANY = [...new Set([...VDL2_NORTH_AMERICA, ...VDL2_EUROPE])].sort((a, b) => a - b);
 
 export const REGIONS: Region[] = [
-  { id: "europe", label: msg("Europe, Africa, Middle East"), aprsHz: 144.8e6, vdl2: VDL2_EUROPE, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6], plan: "cept" },
-  { id: "north_america", label: msg("USA, Canada, Mexico"), aprsHz: 144.39e6, vdl2: VDL2_NORTH_AMERICA, tv: "atsc", tvTopHz: 608e6, ism: [315e6, 915e6, 433.92e6], plan: "fcc" },
-  { id: "latin_america", label: msg("Latin America"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6, 315e6], plan: "world" },
-  { id: "brazil", label: msg("Brazil"), aprsHz: 145.57e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], plan: "world" },
-  { id: "japan", label: msg("Japan"), aprsHz: 144.66e6, vdl2: VDL2_ANY, tv: "japan", tvTopHz: 710e6, ism: [315e6, 920.6e6, 426e6], plan: "world" },
-  { id: "china", label: msg("China"), aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "china", tvTopHz: 698e6, ism: [433.92e6, 315e6], plan: "world" },
-  { id: "taiwan", label: msg("Taiwan"), aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], plan: "world" },
-  { id: "korea", label: msg("South Korea"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 920e6], plan: "world" },
-  { id: "australia", label: msg("Australia"), aprsHz: 145.175e6, vdl2: VDL2_ANY, tv: "australia", tvTopHz: 694e6, ism: [433.92e6, 915e6], plan: "world" },
-  { id: "new_zealand", label: msg("New Zealand"), aprsHz: 144.575e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 921e6], plan: "world" },
-  { id: "asia", label: msg("Rest of Asia and Oceania"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6, 915e6], plan: "world" },
+  { id: "europe", label: msg("Europe, Africa, Middle East"), aprsHz: 144.8e6, vdl2: VDL2_EUROPE, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6], lora: 868.3e6, plan: "cept" },
+  { id: "north_america", label: msg("USA, Canada, Mexico"), aprsHz: 144.39e6, vdl2: VDL2_NORTH_AMERICA, tv: "atsc", tvTopHz: 608e6, ism: [315e6, 915e6, 433.92e6], lora: 905.5e6, plan: "fcc" },
+  { id: "latin_america", label: msg("Latin America"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6, 315e6], lora: 905.5e6, plan: "world" },
+  { id: "brazil", label: msg("Brazil"), aprsHz: 145.57e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], lora: 917.5e6, plan: "world" },
+  { id: "japan", label: msg("Japan"), aprsHz: 144.66e6, vdl2: VDL2_ANY, tv: "japan", tvTopHz: 710e6, ism: [315e6, 920.6e6, 426e6], lora: 922.4e6, plan: "world" },
+  { id: "china", label: msg("China"), aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "china", tvTopHz: 698e6, ism: [433.92e6, 315e6], lora: 471.5e6, plan: "world" },
+  { id: "taiwan", label: msg("Taiwan"), aprsHz: 144.64e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], lora: 923.0e6, plan: "world" },
+  { id: "korea", label: msg("South Korea"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 920e6], lora: 922.4e6, plan: "world" },
+  { id: "australia", label: msg("Australia"), aprsHz: 145.175e6, vdl2: VDL2_ANY, tv: "australia", tvTopHz: 694e6, ism: [433.92e6, 915e6], lora: 917.5e6, plan: "world" },
+  { id: "new_zealand", label: msg("New Zealand"), aprsHz: 144.575e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 921e6], lora: 917.5e6, plan: "world" },
+  { id: "asia", label: msg("Rest of Asia and Oceania"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6, 915e6], lora: 923.0e6, plan: "world" },
 ];
 
 /** APRS channels in use somewhere, for the user to pick another one (a border, a trip, a local custom). */

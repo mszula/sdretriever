@@ -39,7 +39,8 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - Rozpoznawanie: cechy sygnału (`features.rs`) i klasa (`classify.rs`), potwierdzane dekoderami: RDS (`rds.rs`), LTE PCI (`lte.rs`), BLE (`ble.rs`), ADS-B (`adsb.rs`), TETRA (`tetra.rs`), DECT (`dect.rs`), AM (`am.rs`), a także beacony Wi-Fi 802.11b i 802.11a/g OFDM (`wifi.rs`, `wifi_ofdm.rs`, `cargo run --release --example wifi -- nagranie.cs8
   2437`, nagranie 20 MS/s) i FIC DAB z nazwami stacji (`dab.rs`, `cargo run --release --example dab --
   nagranie.cs8`, nagranie 2,048 MS/s na środku bloku), i symbol P1 DVB-T2 (`dvbt2.rs`, `--example dvbt2`,
-  nagranie 64/7 MS/s na środku kanału). `--example identify` puszcza całą ścieżkę
+  nagranie 64/7 MS/s na środku kanału), i LoRa z nagłówkami LoRaWAN i Meshtastic (`lora.rs`, `lora_mac.rs`; czułość:
+  `cargo test --release lora::tests::sensitivity -- --ignored --nocapture`). `--example identify` puszcza całą ścieżkę
   rozpoznania z aplikacji.
 - Słuchanie: radio FM z RDS (`fm.rs`, `rds.rs`) i odbiornik do ręcznego słuchania NFM, AM, USB, LSB i CW z
   wyborem szerokości i blokadą szumu (`receiver.rs`).
@@ -76,8 +77,13 @@ cały tor po USB jest prawdziwy, tylko dane są wygenerowane.
 - Pozycja z odbiornika GPS na USB (NMEA przez Web Serial, `app/src/gps.ts`, `nmea.ts`) zamiast lokalizacji
   z przeglądarki, a na karcie sygnału ślady: mapa miejsc, w których go słychać, z siłą odbioru i zgrubnym
   położeniem nadajnika (`locate.ts`). Testy części w TypeScripcie: `npm test` w `app/` (Node 22).
-- `app/src/radio/` - sterownik HackRF przez WebUSB (`hackrf.ts`) i workery radiów oraz analizy.
+- `app/src/radio/` - sterowniki przez WebUSB: HackRF (`hackrf.ts`), Airspy R2 i Mini (`airspy.ts`), Airspy HF+
+  (`airspyhf.ts`), lista klonów RTL2832U z librtlsdr (`rtlsdr-ids.ts`; samo RTL-SDR prowadzi @jtarrio/webrtlsdr),
+  workery radiów oraz analizy. Oba Airspy na razie tylko przemiatają pasmo, programowo jak RTL-SDR; na sprzęcie
+  jeszcze niesprawdzone.
 - `app/tools/hackrf-probe.ts` - ten sam sterownik uruchomiony w Node przez pakiet `usb`, do sprawdzenia
-  sprzętu bez przeglądarki: `node --experimental-strip-types tools/hackrf-probe.ts 10`.
+  sprzętu bez przeglądarki: `node --experimental-strip-types tools/hackrf-probe.ts 10`. Dla Airspy to samo robi
+  `tools/airspy-probe.ts [od MHz] [do MHz] [przebiegi] [wzmocnienie dB | agc]`: przemiata (domyślnie FM albo
+  3-30 MHz na HF+) i wypisuje znalezione sygnały.
 
 Kod aplikacji i crate'a jest po angielsku.

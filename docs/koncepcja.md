@@ -44,13 +44,13 @@ historię i pozwala oznaczać. Tu jest miejsce dla eteru.
 
 ## Ograniczenia sprzętu
 
-| | HackRF One | RTL-SDR (R820T/R828D) |
-|---|---|---|
-| Zakres | 1-6000 MHz (realnie od ok. 30 MHz) | 24-1766 MHz (V4: KF przez wbudowany konwerter) |
-| Szerokość naraz | do 20 MHz | do ok. 2,4 MHz |
-| Przetwornik | 8 bit, ok. 48 dB dynamiki | 8 bit |
-| Przemiatanie | sprzętowy tryb sweep, ok. 8 GHz/s, sama moc | brak, tylko programowo przestrajając co ok. 2 MHz |
-| Rola w eterze | zwiadowca i szerokie przechwyty | stały słuchacz |
+| | HackRF One | RTL-SDR (R820T/R828D) | Airspy R2 / Mini | Airspy HF+ |
+|---|---|---|---|---|
+| Zakres | 1-6000 MHz (realnie od ok. 30 MHz) | 24-1766 MHz (V4: KF przez wbudowany konwerter) | 24-1800 MHz | 0,01-31 i 60-260 MHz |
+| Szerokość naraz | do 20 MHz | do ok. 2,4 MHz | 10 MHz (Mini: 6 MHz) | do ok. 0,9 MHz |
+| Przetwornik | 8 bit, ok. 48 dB dynamiki | 8 bit | 12 bit | 16 bit na wyjściu |
+| Przemiatanie | sprzętowy tryb sweep, ok. 8 GHz/s, sama moc | brak, tylko programowo przestrajając co ok. 2 MHz | brak, programowo co ok. 7,6 MHz | brak, programowo co 0,3-0,6 MHz |
+| Rola w eterze | zwiadowca i szerokie przechwyty | stały słuchacz | drugi zwiadowca (na razie samo przemiatanie) | fale krótkie (na razie samo przemiatanie) |
 
 Co z tego wynika:
 
@@ -177,6 +177,7 @@ Chrome, localhost (Vite)
  ├─ wątek UI: React + TS, WebGL (widmo, mapa eteru), MapLibre (mapa), Web Audio (dźwięk)
  ├─ worker radia HackRF: WebUSB, tryb sweep i odbiór IQ
  ├─ worker radia RTL-SDR: WebUSB (@jtarrio/webrtlsdr), odbiór IQ
+ ├─ worker radia Airspy (R2, Mini, HF+): WebUSB, własne sterowniki według libairspy i libairspyhf
  ├─ koordynator: harmonogram, kolejka kandydatów, przydział zadań do radiów
  ├─ workery DSP: detektor sygnałów, identyfikatory, dekodery (Rust → WASM, instancja na worker)
  └─ pamięć: IndexedDB (emitery, obserwacje, zdarzenia, etykiety), OPFS (wycinki IQ w SigMF)
@@ -233,6 +234,9 @@ radiosondy, satelity pogodowe) dekodujemy w całości. Systemy niepubliczne (LTE
 LoRaWAN, wM-Bus) tylko do poziomu jawnych metadanych rozgłoszeniowych, bez treści, bo obowiązuje tajemnica
 komunikacji z Prawa komunikacji elektronicznej. To nie jest porada prawna, tylko bezpieczne ustawienie domyślne.
 Szara strefa do świadomej decyzji: treść z publicznego kanału Meshtastic (domyślny klucz jest jawny z założenia).
+Decyzja z 2026-12-06: z publicznego kanału czytamy, co węzeł mówi o sobie (nazwę, płytkę, rolę, baterię,
+odczyty czujników i to, że udostępnia pozycję), ale bez treści wiadomości tekstowych i bez współrzędnych.
+Kanały prywatne zostają przy jawnym nagłówku.
 
 ## Źródła
 

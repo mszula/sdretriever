@@ -1,6 +1,10 @@
 // Messages between the main thread and the radio / analysis workers.
 
-export type RadioKind = "hackrf" | "rtlsdr";
+export type RadioKind = "hackrf" | "rtlsdr" | "airspy" | "airspyhf";
+
+/** One connected radio: its kind for the first of each ("hackrf", "rtlsdr"), then "rtlsdr-2", "rtlsdr-3"…, so
+ *  fingerprints and sessions saved before several radios of a kind were possible still match. */
+export type RadioId = string;
 
 export type HackrfGains = { lna: number; vga: number; amp: boolean };
 
@@ -21,12 +25,16 @@ export type ScanSettings = {
 export type Grid = { startHz: number; binHz: number; bins: number };
 
 export type ToRadio =
-  | { type: "open"; vendorId: number; productId: number; serial: string }
+  /** `nth`: which of the devices with these ids and serial (cheap RTL sticks all say "00000001"). */
+  | { type: "open"; vendorId: number; productId: number; serial: string; nth?: number }
   | { type: "scan"; settings: ScanSettings }
   /** New gains for the running sweep, applied on the fly. */
   | { type: "gains"; hackrf: HackrfGains; rtlGain: number | null }
   | { type: "stop" }
   | { type: "close" }
+  /** RTL-SDR: stop the sweep where it is while recognition captures one signal after another, then carry on
+   *  from there (a software sweep would otherwise take a step between every two captures). */
+  | { type: "hold"; on: boolean }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
@@ -64,8 +72,8 @@ export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
   | { type: "grid"; grid: Grid }
   /** `partial`: a software sweep still in progress (preview only, not fed to the detector), `progress` of it
-   *  done so far (0–1). */
-  | { type: "row"; row: Float32Array; partial: boolean; progress?: number; sweep: number; sweepMs: number; mbps: number }
+   *  done so far (0–1), the step it is at `atHz`. */
+  | { type: "row"; row: Float32Array; partial: boolean; progress?: number; atHz?: number; sweep: number; sweepMs: number; mbps: number }
   | { type: "stopped" }
   | { type: "closed" }
   | { type: "error"; message: string }
@@ -405,6 +413,66 @@ export type Dvbt2Report = {
   seconds: number;
 };
 
+/** dsp/src/lora_mac.rs: LoRaWan. */
+export type LoRaWan = {
+  mtype: string;
+  dev_addr: string | null;
+  dev_eui: string | null;
+  join_eui: string | null;
+  fcnt: number | null;
+  port: number | null;
+  /** "ttn", "private" or null. */
+  network: string | null;
+  adr: boolean;
+};
+
+/** dsp/src/lora_mac.rs: MeshUser (a node's NODEINFO). */
+export type MeshUser = { id: string | null; long_name: string | null; short_name: string | null; hw_model: number | null; role: number | null };
+
+/** dsp/src/lora_mac.rs: Mesh (a Meshtastic packet's header, and what the public channel's key opened). */
+export type Mesh = {
+  from: string;
+  to: string;
+  broadcast: boolean;
+  id: number;
+  hop_limit: number;
+  hop_start: number;
+  want_ack: boolean;
+  via_mqtt: boolean;
+  channel: number;
+  relay: number;
+  preset: string | null;
+  decrypted: boolean;
+  port: number | null;
+  user: MeshUser | null;
+  battery: number | null;
+  voltage: number | null;
+  temperature: number | null;
+  humidity: number | null;
+  pressure: number | null;
+};
+
+/** dsp/src/lora.rs: Packet. */
+export type LoraPacket = {
+  at_s: number;
+  offset_hz: number;
+  sf: number;
+  bw_hz: number;
+  sync_word: number | null;
+  inverted: boolean;
+  header: boolean;
+  length: number;
+  cr: number;
+  has_crc: boolean;
+  crc_ok: boolean | null;
+  ldro: boolean;
+  snr_db: number;
+  lorawan: LoRaWan | null;
+  mesh: Mesh | null;
+};
+
+export type LoraReport = { packets: LoraPacket[]; seconds: number };
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -425,13 +493,14 @@ export type Identified = {
   dmr: DmrSummary | null;
   sonde: Sonde | null;
   vdl2: Vdl2Summary | null;
+  lora: LoraReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages, added by the analysis worker. */
+  /** rtl_433's messages (and LoRa's, as the same kind of device message), added by the analysis worker. */
   ism?: IsmEvent[] | null;
 };
 
@@ -593,11 +662,10 @@ export type FromAnalysis =
   | { type: "identified"; id: number; results: Identified[]; ms: number };
 
 /** Finds a device this origin already has permission for (workers cannot show the chooser). */
-export async function findDevice(vendorId: number, productId: number, serial: string): Promise<USBDevice> {
+export async function findDevice(vendorId: number, productId: number, serial: string, nth = 0): Promise<USBDevice> {
   const all = await navigator.usb.getDevices();
-  const dev = all.find(
-    (d) => d.vendorId === vendorId && d.productId === productId && (d.serialNumber ?? "") === serial,
-  );
+  const same = all.filter((d) => d.vendorId === vendorId && d.productId === productId && (d.serialNumber ?? "") === serial);
+  const dev = same[nth] ?? same[0];
   if (!dev) throw new Error("device not found or no permission");
   return dev;
 }

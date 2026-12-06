@@ -172,13 +172,14 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "wifi" => &[(2398.0, 2500.0), (4900.0, 7125.0)],
         "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
         "dect" => &[(1875.0, 1935.0)],
+        "lora" => &crate::lora::BANDS,
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -266,6 +267,19 @@ pub fn confirm_vdl2(c: &mut Classification, s: &crate::vdl2::Summary) {
     c.confidence = 0.99;
     let aircraft = s.stations.iter().filter(|x| x.kind == "aircraft").count();
     c.evidence.push(ev_d("vdl2_frames", s.frames as f32, aircraft.to_string()));
+}
+
+/// LoRa: a run of upchirps, the sync word and downchirps (nothing else chirps like that); a header whose checksum
+/// held, or a whole packet with a good CRC, makes it certain.
+pub fn confirm_lora(c: &mut Classification, r: &crate::lora::Report) {
+    let Some(best) = r.packets.iter().max_by_key(|p| (p.crc_ok == Some(true), p.header)) else { return };
+    c.class = "lora";
+    c.family = "data";
+    c.confidence = if best.header { 0.99 } else { 0.9 };
+    c.evidence.push(ev_d("lora_packets", r.packets.len() as f32, format!("SF{} {} kHz", best.sf, best.bw_hz / 1e3)));
+    if let Some(sw) = best.sync_word {
+        c.evidence.push(ev_d("lora_sync", sw as f32, format!("0x{sw:02X}")));
+    }
 }
 
 /// An RS41 radiosonde: frames with a good CRC, its serial number and (with GPS) where it is.

@@ -14,33 +14,59 @@ fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
-/// The signal at `offset_hz`, resampled to 1 MS/s, as cu8 (I and Q offset by 128).
-pub fn to_cu8(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<u8> {
-    let mut x = iq.to_vec();
-    Mixer::new(offset_hz, fs).process(&mut x);
+/// An integer step from `fs` to a few MS/s first, then a small rational one to 1 MS/s (see tetra::to_tetra_rate).
+fn first_step(fs: f64) -> usize {
     let fsi = fs.round() as u64;
-    // an integer step to a few MS/s first, then a small rational one (see tetra::to_tetra_rate)
-    let d = (1..=(fs / 2e6).floor().max(1.0) as u64)
+    (1..=(fs / 2e6).floor().max(1.0) as u64)
         .filter(|d| fsi % d == 0)
         .min_by_key(|&d| {
             let f1 = fsi / d;
             let g = gcd(FS as u64, f1);
             ((FS as u64 / g) * (f1 / g), u64::MAX - d)
         })
-        .unwrap_or(1) as usize;
-    let (x, fs1) = if d >= 2 {
-        let mut y = Vec::with_capacity(x.len() / d + 1);
-        ComplexDecimator::new(lowpass(8 * d + 1, 450e3, fs), d).process(&x, &mut y);
-        (y, fs / d as f64)
-    } else {
-        (x, fs)
-    };
+        .unwrap_or(1) as usize
+}
+
+fn finish(x: Vec<Complex32>, fs1: f64) -> Vec<u8> {
     let f1 = fs1.round() as u64;
     let g = gcd(FS as u64, f1);
     let y = if f1 == FS as u64 { x } else { resample_poly(&x, (FS as u64 / g) as usize, (f1 / g) as usize) };
     y.iter()
         .flat_map(|v| [(v.re * 128.0 + 128.0).round().clamp(0.0, 255.0) as u8, (v.im * 128.0 + 128.0).round().clamp(0.0, 255.0) as u8])
         .collect()
+}
+
+/// The signal at `offset_hz`, resampled to 1 MS/s, as cu8 (I and Q offset by 128).
+pub fn to_cu8(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<u8> {
+    let mut x = iq.to_vec();
+    Mixer::new(offset_hz, fs).process(&mut x);
+    let d = first_step(fs);
+    let x = if d >= 2 {
+        let mut y = Vec::with_capacity(x.len() / d + 1);
+        ComplexDecimator::new(lowpass(8 * d + 1, 450e3, fs), d).process(&x, &mut y);
+        y
+    } else {
+        x
+    };
+    finish(x, fs / d as f64)
+}
+
+/// The same straight from cs8, a piece at a time: a monitor's 4 s at 4 MS/s are 16 million samples, too many to
+/// hold as floats twice over.
+pub fn cs8_to_cu8(cs8: &[u8], fs: f64, offset_hz: f64) -> Vec<u8> {
+    let d = first_step(fs);
+    let mut mixer = Mixer::new(offset_hz, fs);
+    let mut dec = (d >= 2).then(|| ComplexDecimator::new(lowpass(8 * d + 1, 450e3, fs), d));
+    let mut y = Vec::with_capacity(cs8.len() / 2 / d + 1);
+    for chunk in cs8.chunks(1 << 21) {
+        let mut x = crate::filter::cs8_to_complex(chunk);
+        mixer.process(&mut x);
+        match &mut dec {
+            Some(dc) => dc.process(&x, &mut y),
+            None => y.extend_from_slice(&x),
+        }
+    }
+    finish(y, fs / d as f64)
 }
 
 /// A 2-FSK (NRZ) packet: preamble 0xAA×6, sync word, payload; most significant bit
@@ -201,6 +227,16 @@ mod tests {
         let rot: Complex32 = y[2000..len - 2000].windows(2).map(|w| w[1] * w[0].conj()).sum();
         let f = rot.arg() as f64 * FS / (2.0 * std::f64::consts::PI);
         assert!(f.abs() < 1000.0, "{f}");
+    }
+
+    #[test]
+    fn cu8_from_cs8_in_pieces_matches() {
+        let fs = 4e6;
+        let cs8 = synth_station(fs, 300e3, 15.9, 0.6, 2);
+        let a = to_cu8(&cs8_to_complex(&cs8), fs, 300e3);
+        let b = cs8_to_cu8(&cs8, fs, 300e3);
+        assert_eq!(a.len(), b.len());
+        assert!(a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= 1));
     }
 
     #[test]

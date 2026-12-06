@@ -1,28 +1,84 @@
-// Owns the RTL-SDR. It has no hardware sweep, so we retune step by step and build rows in Rust/WASM.
+// Owns one RTL-SDR stick. It has no hardware sweep, so the sweep retunes step by step and builds rows in
+// Rust/WASM. The stick does one thing at a time: a loop takes the next piece of work each round (a capture for
+// recognition, listening, or one step of the sweep), so the sweep stops where it is for captures or listening and
+// carries on from the same step afterwards.
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
-import init, { RtlSweep } from "../dsp/pkg/eter_dsp.js";
+import init, { NarrowCapture, RtlSweep } from "../dsp/pkg/eter_dsp.js";
+import { ListenChain } from "./listen-chain.ts";
+import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type FromRadio, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
 
-const SAMPLE_RATE = 2_400_000;
+const SWEEP_FS = 2_400_000;
 const FFT = 256;
-const SETTLE_SAMPLES = 16_384; // read and dropped after each retune: still the old frequency
+/** Row bins at most this wide. A weak FM station on a crowded band stands only a few dB over its neighbours'
+ *  hump in a 25 kHz bin and drowns in a 100 kHz one (recorded 2026-12-06). The stick's FFT bins are ~9 kHz anyway,
+ *  so finer rows cost nothing on the radio, only a larger detector. */
+const MAX_BIN_HZ = 25_000;
+const SETTLE_SAMPLES = 16_384; // dropped after each retune: still the old frequency
 const STEP_SAMPLES = 32_768;
-const PREVIEW_MS = 700;
-// A step (retune and two reads) takes tens of milliseconds. WebUSB transfers have no timeout of their own, so a
-// stick that stops streaming (pulled out, or taken over by another program) would keep the sweep waiting forever.
+const PREVIEW_MS = 500;
+// A step (retune and a read) takes tens of milliseconds. WebUSB transfers have no timeout of their own, so a
+// stick that stops streaming (pulled out, or taken over by another program) would keep everything waiting forever.
 const STEP_TIMEOUT_MS = 3000;
 const OPEN_TIMEOUT_MS = 6000; // init and tuner calibration, a few hundred transfers
+/** Captures and listening read the stick without gaps: several transfers queued, so its small FIFO never
+ *  overflows between two of them. */
+const TRANSFER_BYTES = 131_072;
+const IN_FLIGHT = 4;
+/** A narrow target sits this far off the middle of the band, away from the DC spike. */
+const OFFSET_HZ = 300e3;
+const LISTEN_FS = 2_280_000; // 5 × 456 kHz: integer decimation all the way down to audio, as on HackRF
+const NARROW_FS = 2_000_000; // long narrow captures (VOR), decimated in WASM as they come
+/** The highest rate the RTL2832U delivers without dropping samples. */
+const MAX_FS = 2_560_000;
+
+type Capture = Extract<ToRadio, { type: "capture" }>;
+type Listen = { freqHz: number; settings: ListenSettings; deemphasisUs: number };
+type Sweep = {
+  /** The grid (range and bin width): a new one starts a new detector history. */
+  key: string;
+  /** Which steps are taken (a focus, skipped bands). */
+  plan: string;
+  asm: RtlSweep;
+  centers: number[];
+  /** Some steps are left out: their bins keep what was seen there before. */
+  gaps: boolean;
+  i: number;
+  /** Time spent on the steps of this sweep, without the pauses for captures and listening. */
+  busyMs: number;
+  bytes: number;
+  lastPreview: number;
+  done: number;
+  lastRow: Float32Array | null;
+};
 
 const ready = init();
 let rtl: RtlDevice | null = null;
 let usb: USBDevice | null = null;
 let range = { minHz: 24e6, maxHz: 1766e6 };
-let run = 0; // bumping it stops the running sweep loop
-// Sweeps take turns: a new one starts once the old one has let go of the device, so their USB transfers never
-// interleave (two sweeps retuning at once leave the tuner in a mess).
-let queue: Promise<void> = Promise.resolve();
+
+// What is wanted, set by messages; the loop does it.
+let scan: ScanSettings | null = null;
+let hold = false;
+const captures: Capture[] = [];
+let listen: Listen | null = null;
+let gain: number | null = 30;
+
+let sw: Sweep | null = null;
+let gridPosted = false;
+/** The sweep state goes once the loop is between two pieces of work (a step may be half way). */
+let discard = false;
+/** The stick is set up for the sweep (sample rate, gain); captures and listening change both. */
+let sweepReady = false;
+let sweepFs = SWEEP_FS;
+let chain: ListenChain | null = null;
+let rdsClient: RdsClient | null = null;
+const rds = () => (rdsClient ??= new RdsClient());
+
+let wake: (() => void) | null = null;
+let loop: Promise<void> = Promise.resolve();
 
 class Stalled extends Error {
   constructor() {
@@ -34,6 +90,12 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
   scope.postMessage(msg, transfer);
 }
 
+function poke() {
+  const w = wake;
+  wake = null;
+  w?.();
+}
+
 /** `p`, or a Stalled error once it has taken longer than `ms`. */
 function deadline<T>(p: Promise<T>, ms = STEP_TIMEOUT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -43,17 +105,21 @@ function deadline<T>(p: Promise<T>, ms = STEP_TIMEOUT_MS): Promise<T> {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
-async function open(vendorId: number, productId: number, serial: string) {
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function open(vendorId: number, productId: number, serial: string, nth?: number) {
   await ready;
-  usb = await findDevice(vendorId, productId, serial);
+  usb = await findDevice(vendorId, productId, serial, nth);
   await deadline(usb.open());
   // a stick wedged by a transfer cut short (a page closed mid-sweep) stops answering even its first register write
   rtl = await deadline(RTL2832U.open(usb), OPEN_TIMEOUT_MS);
+  skipUnchangedWrites(rtl);
   // the Blog V4 has a built-in upconverter for HF; plain R820T/R828D sticks start around 24 MHz
   const v4 = usb.manufacturerName === "RTLSDRBlog" && usb.productName === "Blog V4";
   range = { minHz: v4 ? 0.5e6 : 24e6, maxHz: 1766e6 };
   const name = v4 ? "RTL-SDR Blog V4" : "RTL-SDR";
   post({ type: "opened", name, detail: usb.productName ?? "", ...range });
+  loop = work();
 }
 
 /** Closes and opens the stick again: closing ends the transfers it hung on. Fails if another program has it. */
@@ -61,116 +127,363 @@ async function reopen(): Promise<RtlDevice> {
   if (!usb) throw new Error("RTL-SDR is not open");
   const d = usb;
   rtl = null;
+  sweepReady = false;
   await deadline(d.close()).catch(() => {});
   await deadline(d.open());
   rtl = await deadline(RTL2832U.open(d), OPEN_TIMEOUT_MS);
+  skipUnchangedWrites(rtl);
   return rtl;
 }
 
-async function setup(dev: RtlDevice, gain: number | null): Promise<number> {
-  const fs = await dev.setSampleRate(SAMPLE_RATE);
-  await dev.setGain(gain);
-  await dev.resetBuffer();
-  return fs;
+const device = async () => rtl ?? (await reopen());
+
+/** The R820T/R828D driver writes all its mux registers on every retune, changed or not, each write a round trip
+ *  through Chrome's USB service. A write that leaves a register as it is gets skipped. Safe because every write
+ *  goes through the driver's own copy of the registers, which this compares against. */
+function skipUnchangedWrites(dev: RtlDevice) {
+  type Tuner = { shadowRegs?: Uint8Array; _writeRegMask?: (addr: number, value: number, mask: number) => Promise<void> };
+  const tuner = (dev as unknown as { tuner?: Tuner }).tuner;
+  const write = tuner?._writeRegMask;
+  if (!tuner?.shadowRegs || typeof write !== "function") return;
+  tuner._writeRegMask = (addr, value, mask) => {
+    // the copy is replaced when the tuner starts again: read it now
+    const cur = tuner.shadowRegs?.[addr - 5];
+    if (cur !== undefined && ((cur & ~mask) | (value & mask)) === cur) return Promise.resolve();
+    return write.call(tuner, addr, value, mask);
+  };
 }
 
-async function step(dev: RtlDevice, f: number) {
-  await dev.setCenterFrequency(f);
-  await dev.readSamples(SETTLE_SAMPLES);
-  return dev.readSamples(STEP_SAMPLES);
+/** The loop: one piece of work a round, captures first. */
+async function work() {
+  let stalls = 0;
+  while (usb) {
+    if (discard) {
+      sw?.asm.free();
+      sw = null;
+      gridPosted = false;
+      discard = false;
+    }
+    const capture = captures.shift();
+    const job = capture ? "capture" : listen ? "listen" : scan && !hold ? "sweep" : null;
+    if (!job) {
+      await new Promise<void>((r) => (wake = r));
+      continue;
+    }
+    try {
+      if (capture) await runCapture(capture);
+      else if (listen) await runListen(listen);
+      else if (scan) await sweepStep(scan);
+      stalls = 0;
+    } catch (err) {
+      // a stall reopens the stick and tries the same work again; a second one in a row is reported
+      if (err instanceof Stalled && stalls++ === 0 && usb) {
+        if (capture) captures.unshift(capture);
+        await reopen().catch(() => {});
+        continue;
+      }
+      stalls = 0;
+      const message = err instanceof Error ? err.message : String(err);
+      if (capture) post({ type: "captureFailed", id: capture.id, message });
+      else {
+        if (job === "listen") {
+          listen = null;
+          post({ type: "listening", freqHz: null });
+        } else {
+          scan = null;
+          discard = true;
+        }
+        post({ type: "error", message: `RTL-SDR: ${message}` });
+      }
+    }
+  }
 }
 
-let pendingGain: number | null | undefined;
-let gridKey = "";
-let scanning = false;
+// ---------- sweep ----------
 
-async function scan(s: ScanSettings, id: number) {
-  if (run !== id) return; // stopped or replaced while it waited its turn
-  let dev = rtl ?? (await reopen()); // after a stall the stick may have been left closed
+async function sweepStep(s: ScanSettings) {
   const lo = Math.max(range.minHz, Math.floor(s.loMhz) * 1e6);
   const hi = Math.min(range.maxHz, Math.ceil(s.hiMhz) * 1e6);
   if (hi <= lo) throw new Error("the range is outside what RTL-SDR can receive");
-  let gain = s.rtlGain;
-  let fs = 0;
-  // A stall reopens the stick and carries on; a second one in a row ends the sweep with an error.
-  let stalled = false;
-  const guarded = async <T>(op: (d: RtlDevice) => Promise<T>): Promise<T> => {
-    for (;;) {
-      try {
-        const out = await deadline(op(dev));
-        stalled = false;
-        return out;
-      } catch (err) {
-        if (!(err instanceof Stalled) || stalled) throw err;
-        stalled = true;
-        dev = await reopen();
-        fs = await deadline(setup(dev, gain));
+  const dev = await device();
+  if (!sweepReady) {
+    sweepFs = await deadline(dev.setSampleRate(SWEEP_FS));
+    await deadline(dev.setGain(gain));
+    await deadline(dev.resetBuffer());
+    sweepReady = true;
+  }
+  const binHz = Math.min(s.binHz, MAX_BIN_HZ);
+  const key = `${lo}|${hi}|${binHz}`;
+  if (!sw || sw.key !== key) {
+    sw?.asm.free();
+    const asm = new RtlSweep(lo, hi, binHz, FFT);
+    sw = { key, plan: "", asm, centers: [], gaps: false, i: 0, busyMs: 0, bytes: 0, lastPreview: 0, done: 0, lastRow: null };
+    gridPosted = false;
+  }
+  const w = sw;
+  const plan = JSON.stringify([s.focusMhz ?? [], s.skipMhz ?? []]);
+  if (w.plan !== plan) {
+    // other steps: this sweep starts over
+    const steps = stepPlan(lo, hi, w.asm.usable() * sweepFs * 0.95, s.focusMhz ?? [], s.skipMhz ?? []);
+    Object.assign(w, { plan, centers: steps.centers, gaps: steps.gaps, i: 0, busyMs: 0, bytes: 0 });
+    w.asm.take_row();
+  }
+  if (!gridPosted) {
+    post({ type: "grid", grid: { startHz: w.asm.start_hz(), binHz: w.asm.bin_hz(), bins: w.asm.bins() } });
+    gridPosted = true;
+  }
+  const t0 = performance.now();
+  const f = w.centers[w.i];
+  await deadline(dev.setCenterFrequency(f));
+  // one read: the first part is still the old frequency
+  const block = await deadline(dev.readSamples(SETTLE_SAMPLES + STEP_SAMPLES));
+  if (w !== sw || discard) return;
+  const data = new Uint8Array(block.data);
+  if (data.length <= SETTLE_SAMPLES * 2) return; // a short read: the same step again
+  w.asm.push(data.subarray(SETTLE_SAMPLES * 2), f, sweepFs);
+  w.bytes += data.length - SETTLE_SAMPLES * 2;
+  w.i++;
+  const now = performance.now();
+  w.busyMs += now - t0;
+  if (w.i >= w.centers.length) {
+    const row = w.asm.take_row();
+    if (w.gaps) w.lastRow = fillGaps(row, w.lastRow);
+    post({ type: "row", row, partial: false, sweep: ++w.done, sweepMs: w.busyMs, mbps: w.bytes / w.busyMs / 1000 }, [row.buffer]);
+    w.i = 0;
+    w.busyMs = 0;
+    w.bytes = 0;
+    w.lastPreview = now;
+  } else if (now - w.lastPreview > PREVIEW_MS) {
+    const row = w.asm.snapshot();
+    post({ type: "row", row, partial: true, progress: w.i / w.centers.length, atHz: f, sweep: w.done, sweepMs: w.busyMs, mbps: 0 }, [row.buffer]);
+    w.lastPreview = now;
+  }
+}
+
+/** Step centres over lo..hi, leaving out steps that touch none of the focus bands or lie wholly in a skipped one. */
+function stepPlan(lo: number, hi: number, stepHz: number, focus: [number, number][], skip: [number, number][]) {
+  const all: number[] = [];
+  for (let f = lo + stepHz / 2; f - stepHz / 2 < hi; f += stepHz) all.push(f);
+  const touches = (f: number, [a, b]: [number, number]) => f - stepHz / 2 < b * 1e6 && f + stepHz / 2 > a * 1e6;
+  const inside = (f: number, [a, b]: [number, number]) => f - stepHz / 2 >= a * 1e6 && f + stepHz / 2 <= b * 1e6;
+  const kept = all.filter((f) => (!focus.length || focus.some((r) => touches(f, r))) && !skip.some((r) => inside(f, r)));
+  return kept.length ? { centers: kept, gaps: kept.length < all.length } : { centers: all, gaps: false };
+}
+
+/** Bins of left-out steps keep the last spectrum seen there (or the row's median before any): the detector needs
+ *  whole rows. Returns a copy for next time. */
+function fillGaps(row: Float32Array, last: Float32Array | null): Float32Array {
+  const finite = row.filter((v) => !Number.isNaN(v)).sort();
+  const median = finite.length ? finite[finite.length >> 1] : 0;
+  for (let i = 0; i < row.length; i++) {
+    if (Number.isNaN(row[i])) row[i] = last && last.length === row.length && !Number.isNaN(last[i]) ? last[i] : median;
+  }
+  return row.slice();
+}
+
+// ---------- streaming: captures and listening ----------
+
+/** Reads the stick without gaps until `onData` returns false. */
+async function stream(onData: (b: Uint8Array) => boolean): Promise<void> {
+  const u = usb;
+  if (!u || !rtl) throw new Error("RTL-SDR is not open");
+  await deadline(rtl.resetBuffer());
+  let on = true;
+  let last = performance.now();
+  const one = async () => {
+    while (on) {
+      const r = await u.transferIn(1, TRANSFER_BYTES);
+      if (!on) return;
+      if (r.status === "stall") {
+        await u.clearHalt("in", 1);
+        continue;
       }
+      if (r.status !== "ok" || !r.data) throw new Error(`USB read failed (${r.status})`);
+      last = performance.now();
+      if (!onData(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength))) on = false;
     }
   };
-  fs = await guarded((d) => setup(d, gain));
-  const sw = new RtlSweep(lo, hi, s.binHz, FFT);
-  const stepHz = sw.usable() * fs * 0.95; // slight overlap between steps
-  const centers: number[] = [];
-  for (let f = lo + stepHz / 2; f - stepHz / 2 < hi; f += stepHz) centers.push(f);
-  const key = `${lo}|${hi}|${s.binHz}`;
-  if (key !== gridKey || !scanning) post({ type: "grid", grid: { startHz: sw.start_hz(), binHz: sw.bin_hz(), bins: sw.bins() } });
-  gridKey = key;
-  scanning = true;
-  let sweep = 0;
+  const loops = Array.from({ length: IN_FLIGHT }, one);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const watch = new Promise<never>((_, reject) => {
+    timer = setInterval(() => {
+      if (performance.now() - last > STEP_TIMEOUT_MS) reject(new Stalled());
+    }, 500);
+  });
   try {
-    while (run === id) {
-      const t0 = performance.now();
-      let bytes = 0;
-      let lastPreview = t0;
-      for (let i = 0; i < centers.length && run === id; i++) {
-        if (pendingGain !== undefined) {
-          gain = pendingGain;
-          pendingGain = undefined;
-          await guarded((d) => d.setGain(gain));
-        }
-        const f = centers[i];
-        const block = await guarded((d) => step(d, f));
-        bytes += block.data.byteLength;
-        sw.push(new Uint8Array(block.data), f, fs);
-        const now = performance.now();
-        if (now - lastPreview > PREVIEW_MS) {
-          const row = sw.snapshot();
-          post({ type: "row", row, partial: true, progress: (i + 1) / centers.length, sweep, sweepMs: now - t0, mbps: 0 }, [row.buffer]);
-          lastPreview = now;
-        }
-      }
-      if (run !== id) break;
-      const row = sw.take_row();
-      const ms = performance.now() - t0;
-      post({ type: "row", row, partial: false, sweep: ++sweep, sweepMs: ms, mbps: bytes / ms / 1000 }, [row.buffer]);
-    }
+    await Promise.race([Promise.all(loops), watch]);
   } finally {
-    sw.free();
+    on = false;
+    clearInterval(timer);
+    // the transfers still queued come back within a few tens of milliseconds: the stick keeps streaming
+    await Promise.race([Promise.allSettled(loops), sleep(1000)]);
+  }
+}
+
+/** Exactly `bytes` of IQ from where the stick is tuned. */
+async function receive(bytes: number): Promise<Uint8Array> {
+  const out = new Uint8Array(bytes);
+  let filled = 0;
+  await stream((b) => {
+    const n = Math.min(b.length, bytes - filled);
+    out.set(b.subarray(0, n), filled);
+    filled += n;
+    return filled < bytes;
+  });
+  return out;
+}
+
+/** u8 centred on 127.5 (the RTL2832U's format) to int8 (HackRF's, which the decoders take), in place. */
+function toCs8(b: Uint8Array) {
+  const words = b.byteOffset % 4 === 0 ? b.length >> 2 : 0;
+  if (words) {
+    const w = new Uint32Array(b.buffer, b.byteOffset, words);
+    for (let i = 0; i < words; i++) w[i] ^= 0x80808080;
+  }
+  for (let i = words * 4; i < b.length; i++) b[i] ^= 0x80;
+}
+
+function level(iq: Uint8Array): { rms: number; clip: number } {
+  let sum = 0;
+  let clip = 0;
+  for (let i = 0; i < iq.length; i++) {
+    const v = iq[i] - 127.5;
+    sum += v * v;
+    if (iq[i] === 0 || iq[i] === 255) clip++;
+  }
+  const n = Math.max(1, iq.length);
+  return { rms: Math.sqrt(sum / n), clip: clip / n };
+}
+
+async function runCapture(c: Capture) {
+  const dev = await device();
+  sweepReady = false;
+  if (c.narrow) return narrowCapture(dev, c);
+  if (c.sampleRate > MAX_FS) throw new Error(`${c.sampleRate / 1e6} MS/s is more than RTL-SDR delivers`);
+  await deadline(dev.setSampleRate(c.sampleRate));
+  await deadline(dev.setCenterFrequency(c.centerHz));
+  const settle = Math.round(c.sampleRate * 0.01) * 2; // the first 10 ms after tuning are unsettled
+  const bytes = Math.round(c.sampleRate * c.seconds) * 2;
+  let g = gain;
+  for (let tries = 0; ; tries++) {
+    await deadline(dev.setGain(g));
+    const body = (await receive(settle + bytes)).slice(settle);
+    const { rms, clip } = level(body);
+    // clipped: once more with less gain, by how much it clipped (AGC sets its own)
+    if (clip > 0.005 && tries < 2 && g !== null && g > 0) {
+      g = Math.max(0, g - (clip > 0.05 ? 20 : 10));
+      continue;
+    }
+    toCs8(body);
+    post({ type: "capture", id: c.id, cs8: body.buffer, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g ?? -1, rms }, [body.buffer]);
+    return;
+  }
+}
+
+/** A long capture of a narrow band, moved to zero and decimated in WASM as it comes. */
+async function narrowCapture(dev: RtlDevice, c: Capture) {
+  await deadline(dev.setSampleRate(NARROW_FS));
+  await deadline(dev.setGain(gain));
+  await deadline(dev.setCenterFrequency(c.centerHz - OFFSET_HZ));
+  const nc = new NarrowCapture(NARROW_FS, OFFSET_HZ, Math.round(NARROW_FS / c.sampleRate));
+  try {
+    const want = Math.round(c.sampleRate * c.seconds);
+    let skip = Math.round(NARROW_FS * 0.01) * 2;
+    await stream((b) => {
+      if (skip > 0) {
+        const k = Math.min(skip, b.length);
+        b = b.subarray(k);
+        skip -= k;
+      }
+      toCs8(b);
+      nc.push(b);
+      return nc.samples() < want;
+    });
+    const cs8 = nc.finish();
+    const buf = cs8.buffer as ArrayBuffer;
+    post({ type: "capture", id: c.id, cs8: buf, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: gain ?? -1, rms: 0 }, [buf]);
+  } finally {
+    nc.free();
+  }
+}
+
+async function runListen(req: Listen) {
+  const dev = await device();
+  sweepReady = false;
+  const center = req.freqHz - OFFSET_HZ;
+  await deadline(dev.setSampleRate(LISTEN_FS));
+  await deadline(dev.setGain(gain));
+  await deadline(dev.setCenterFrequency(center));
+  const c = new ListenChain(LISTEN_FS, center, req.freqHz, req.settings, req.deemphasisUs, rds, post);
+  chain = c;
+  post({ type: "listening", freqHz: req.freqHz });
+  try {
+    await stream((b) => {
+      if (listen !== req || !usb) return false;
+      toCs8(b);
+      c.push(b);
+      return true;
+    });
+  } finally {
+    chain = null;
+    c.free();
+    // stopped, not replaced by another channel
+    if (!listen) post({ type: "listening", freqHz: null });
   }
 }
 
 onmessage = async (e: MessageEvent<ToRadio>) => {
   const m = e.data;
   try {
-    if (m.type === "open") await open(m.vendorId, m.productId, m.serial);
+    if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
     else if (m.type === "scan") {
-      const id = ++run; // a scan already running ends at its next step, this one starts after it
-      queue = queue.then(() => scan(m.settings, id)).catch((err) => post({ type: "error", message: `RTL-SDR: ${err?.message ?? err}` }));
+      scan = m.settings;
+      gain = m.settings.rtlGain;
+      sweepReady = false;
+      poke();
     } else if (m.type === "gains") {
-      pendingGain = m.rtlGain; // taken at the next step of the sweep
+      gain = m.rtlGain;
+      sweepReady = false; // taken at the next step of the sweep
+    } else if (m.type === "hold") {
+      hold = m.on;
+      poke();
+    } else if (m.type === "capture") {
+      captures.push(m);
+      poke();
+    } else if (m.type === "listen") {
+      // within the band already streaming: only the demodulator changes
+      if (listen && chain?.retune(m.freqHz, m.settings)) {
+        listen.freqHz = m.freqHz;
+        listen.settings = m.settings;
+        post({ type: "listening", freqHz: m.freqHz });
+      } else {
+        listen = { freqHz: m.freqHz, settings: m.settings, deemphasisUs: m.deemphasisUs };
+        poke();
+      }
+    } else if (m.type === "stopListen") {
+      listen = null;
+      poke();
     } else if (m.type === "stop") {
-      run++;
-      scanning = false;
+      scan = null;
+      hold = false;
+      listen = null;
+      captures.length = 0;
+      discard = true;
+      poke();
       post({ type: "stopped" });
     } else if (m.type === "close") {
-      run++;
-      await deadline(queue).catch(() => {});
-      await rtl?.close().catch(() => {});
-      rtl = null;
+      scan = null;
+      listen = null;
+      captures.length = 0;
+      const u = usb;
       usb = null;
+      poke();
+      await Promise.race([loop, sleep(2000)]);
+      await rtl?.close().catch(() => {});
+      if (!rtl) await u?.close().catch(() => {});
+      rtl = null;
       post({ type: "closed" });
     }
+    // aircraft, devices, APRS, DMR, sondes and VDL2 are HackRF's for now: the store does not send them here
   } catch (err) {
     post({ type: "error", message: err instanceof Error ? err.message : String(err) });
   }

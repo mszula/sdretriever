@@ -43,8 +43,8 @@ export type Route = { page: Page; selection: Selection };
 export function parse(pathname: string, search: string): Route {
   const slug = pathname.slice(BASE.length).replace(/^\/+|\/+$/g, "");
   const page = slug === "unknown" ? "spectrum" : ((Object.keys(PATHS) as Page[]).find((p) => PATHS[p] === slug) ?? "overview");
-  const m = /^(hackrf|rtlsdr):(\d+)$/.exec(new URLSearchParams(search).get("s") ?? "");
-  return { page, selection: m ? { radio: m[1] as "hackrf" | "rtlsdr", freq: Number(m[2]) * 1e3 } : null };
+  const m = /^((?:hackrf|rtlsdr|airspyhf|airspy)(?:-\d+)?):(\d+)$/.exec(new URLSearchParams(search).get("s") ?? "");
+  return { page, selection: m ? { radio: m[1], freq: Number(m[2]) * 1e3 } : null };
 }
 
 export function useRoute(): Route {
