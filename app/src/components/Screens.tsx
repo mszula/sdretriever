@@ -26,9 +26,9 @@ import { dabKind } from "../dab.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
 import { dabBlock, SCREENS, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
-import { store, useStore } from "../store.ts";
+import { skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
-import { clock, num, tr, trn } from "../i18n.ts";
+import { ago, clock, num, tr, trn } from "../i18n.ts";
 import type { ReactNode } from "react";
 
 type Props = { id: ScreenId; entries: Entry[]; onSelect: (s: Selection) => void };
@@ -427,7 +427,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort((a, b) => shownFreq(a) - shownFreq(b));
   const navaids = entries.filter((e) => e.identity?.vor).sort((a, b) => shownFreq(a) - shownFreq(b));
   const sondes = entries.filter((e) => e.identity?.sonde);
-  const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
+  const sky = skyOf(snap, adsb?.identity?.adsb);
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   const planes = sky.length;
   const liveSondes = snap.sonde?.sondes ?? [];
@@ -438,11 +438,11 @@ function AviationSummary({ entries, onSelect }: SProps) {
         icon={Plane}
         title={tr("Aircraft (ADS-B)")}
         about={
-          adsb
-            ? planes
-              ? trn(planes, "Lately {n} aircraft.", "Lately {n} aircraft.")
-              : tr("Aircraft transponders are on the air.")
-            : tr("Aircraft transmit on 1090 MHz. With an indoor antenna you usually hear only a few.")
+          planes
+            ? trn(planes, "Lately {n} aircraft.", "Lately {n} aircraft.")
+            : adsb
+              ? tr("Aircraft transponders are on the air.")
+              : tr("Aircraft transmit on 1090 MHz. With an indoor antenna you usually hear only a few.")
         }
         status={trn(planes, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")}
         active={!!snap.tracking}
@@ -594,17 +594,19 @@ function VoiceSummary({ entries, onSelect }: SProps) {
 
 function DevicesSummary({ entries, onSelect }: SProps) {
   const snap = useStore();
+  // on signals' cards, saved from earlier monitoring (also the ones started here, with no card), heard right now
   const all: { e?: Entry; d: IsmDevice }[] = [
     ...entries.flatMap((e) => (e.identity?.ism?.devices ?? []).map((d) => ({ e, d }))),
+    ...[...store.inventory.devices.values()].map((d) => ({ d })),
     ...(snap.sensing?.devices ?? []).map((d) => ({ d })),
   ];
   const by = new Map<string, { e?: Entry; d: IsmDevice }>();
   for (const x of all) {
     const o = by.get(x.d.key);
-    // a node's name may be in an older message than its latest reading
+    // a node's name may be in an older message than its latest reading; a card to open comes from either
     if (!o) by.set(x.d.key, x);
-    else if (o.d.last < x.d.last) by.set(x.d.key, { ...x, d: { ...x.d, message: mergeMessage(o.d.message, x.d.message) } });
-    else by.set(x.d.key, { ...o, d: { ...o.d, message: mergeMessage(x.d.message, o.d.message) } });
+    else if (o.d.last < x.d.last) by.set(x.d.key, { e: x.e ?? o.e, d: { ...x.d, message: mergeMessage(o.d.message, x.d.message) } });
+    else by.set(x.d.key, { e: o.e ?? x.e, d: { ...o.d, message: mergeMessage(x.d.message, o.d.message) } });
   }
   const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
   const lora = devices.filter((x) => isLora(x.d.message));
@@ -626,7 +628,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
         </>
       ),
       sub: ismFacts(d.message).join(", ") || tr("no readings"),
-      aside: clock(d.last),
+      aside: new Date(d.last).toDateString() === new Date().toDateString() ? clock(d.last) : ago(d.last),
       open: e ? pick(e, onSelect) : undefined,
     }));
   return (

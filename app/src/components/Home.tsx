@@ -12,7 +12,7 @@ import { operatorName } from "../plmn.ts";
 import { go, href, linkTo, select } from "../router.ts";
 import { NAV_SCREENS, screenOf, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
-import { store, useStore } from "../store.ts";
+import { skyOf, store, useStore } from "../store.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { ssidLabel } from "../wifi.ts";
 import { ActivityStrip } from "./ActivityStrip.tsx";
@@ -245,7 +245,7 @@ function digest(id: ScreenId, entries: Entry[], snap: ReturnType<typeof useStore
     }
     case "aviation": {
       const adsb = entries.find((x) => x.identity?.class === "adsb");
-      const sky = snap.tracking?.aircraft ?? adsb?.identity?.adsb?.aircraft ?? [];
+      const sky = skyOf(snap, adsb?.identity?.adsb);
       for (const a of sky) items.push({ key: `a${a.icao}`, label: aircraftLabel(a), sub: "ADS-B", entry: adsb });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;
@@ -273,7 +273,9 @@ function digest(id: ScreenId, entries: Entry[], snap: ReturnType<typeof useStore
       for (const e of entries)
         for (const d of e.identity?.ism?.devices ?? [])
           by.set(d.key, { key: d.key, label: ismModel(d.message), sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined, entry: e });
-      for (const d of snap.sensing?.devices ?? []) by.set(d.key, { key: d.key, label: ismModel(d.message), sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined });
+      // saved from monitoring with no card (the Devices page), and heard right now; a card to open stays
+      for (const d of [...store.inventory.devices.values(), ...(snap.sensing?.devices ?? [])])
+        by.set(d.key, { key: d.key, label: ismModel(d.message), sub: ismFacts(d.message).slice(0, 2).join(", ") || undefined, entry: by.get(d.key)?.entry });
       items.push(...by.values());
       return { headline: trn(items.length, "{n} device", "{n} devices"), items };
     }

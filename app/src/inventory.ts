@@ -136,6 +136,7 @@ type Schema = {
   fingerprints: { key: string; value: Fingerprint };
   events: { key: number; value: JournalEvent; indexes: { at: number } };
   aprs: { key: string; value: AprsSaved };
+  devices: { key: string; value: SavedDevice };
 };
 
 /** An APRS station over all listening sessions: the newest of each field, times in ms since the epoch. */
@@ -165,16 +166,22 @@ export function mergeDmr(old: DmrHeard | undefined, s: DmrSummary, startedAt: nu
 
 export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: number; last: number };
 
+/** A 433/868 MHz device or LoRa node over all monitoring sessions, with the frequency it was last heard on. Kept
+ *  apart from the signals' cards: a monitor started from the Devices page has no signal to put it on. */
+export type SavedDevice = IsmDevice & { freqHz: number };
+
 export class Inventory {
   private db!: IDBPDatabase<Schema>;
   /** All known emitters, kept in memory (a few thousand at most). */
   emitters = new Map<number, Emitter>();
   /** APRS stations ever heard, by callsign (or object name). */
   aprs = new Map<string, AprsSaved>();
+  /** Devices ever heard while monitoring, by IsmDevice.key. */
+  devices = new Map<string, SavedDevice>();
   private lastSave = new Map<RadioId, number>();
 
   async open() {
-    this.db = await openDB<Schema>("eter", 4, {
+    this.db = await openDB<Schema>("eter", 5, {
       upgrade(db, from) {
         if (from < 1) {
           const e = db.createObjectStore("emitters", { keyPath: "id", autoIncrement: true });
@@ -184,10 +191,12 @@ export class Inventory {
         if (from < 2) db.createObjectStore("fingerprints", { keyPath: "key" });
         if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
         if (from < 4) db.createObjectStore("aprs", { keyPath: "call" });
+        if (from < 5) db.createObjectStore("devices", { keyPath: "key" });
       },
     });
     for (const e of await this.db.getAll("emitters")) this.emitters.set(e.id!, e);
     for (const a of await this.db.getAll("aprs")) this.aprs.set(a.call, a);
+    for (const d of await this.db.getAll("devices")) this.devices.set(d.key, d);
   }
 
   /** The newest `n` journal events, newest first. */
@@ -462,8 +471,10 @@ export class Inventory {
     await this.db.clear("emitters");
     await this.db.clear("events");
     await this.db.clear("aprs");
+    await this.db.clear("devices");
     this.emitters.clear();
     this.aprs.clear();
+    this.devices.clear();
   }
 
   async saveAprs(stations: AprsSaved[]) {
@@ -475,14 +486,25 @@ export class Inventory {
     await tx.done;
   }
 
+  /** Devices as they stand now (counts over all sessions); the map is up to date before this awaits. */
+  async saveDevices(devices: SavedDevice[]) {
+    const tx = this.db.transaction("devices", "readwrite");
+    for (const d of devices) {
+      this.devices.set(d.key, d);
+      void tx.store.put(d);
+    }
+    await tx.done;
+  }
+
   async exportJson(): Promise<string> {
-    const [emitters, sessions, events, aprs] = await Promise.all([
+    const [emitters, sessions, events, aprs, devices] = await Promise.all([
       this.db.getAll("emitters"),
       this.db.getAll("sessions"),
       this.db.getAll("events"),
       this.db.getAll("aprs"),
+      this.db.getAll("devices"),
     ]);
-    return JSON.stringify({ format: "eter-inventory/3", exported: new Date().toISOString(), emitters, sessions, events, aprs });
+    return JSON.stringify({ format: "eter-inventory/4", exported: new Date().toISOString(), emitters, sessions, events, aprs, devices });
   }
 }
 

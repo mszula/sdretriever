@@ -14,7 +14,7 @@ import { PULSES } from "./pulses.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
-import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
+import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice } from "./inventory.ts";
 import { stationWhat } from "./aprs.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
@@ -393,6 +393,9 @@ export type Snapshot = {
   vdl2: Vdl2Session | null;
   /** What the last VDL2 session heard (it stays after stopping, until the page reloads). */
   vdl2Heard: Vdl2Session | null;
+  /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
+   *  signal's card took it. */
+  skyHeard: { aircraft: Aircraft[]; at: number } | null;
   /** Bumped when the journal gets a line. */
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
@@ -480,6 +483,7 @@ class Store {
     sonde: null,
     vdl2: null,
     vdl2Heard: null,
+    skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
     focus: null,
@@ -625,18 +629,33 @@ class Store {
     this.dropJobs(id);
     const { [id]: _gone, ...rest } = this.snap.radios;
     this.set({ radios: rest });
-    // what it was doing ends with it
+    // what it was doing ends with it; what it heard stays, as when the session is stopped
     const s = this.snap;
     if (s.listening?.radio === id) {
       this.set({ listening: null });
       void this.audio.stop();
     }
-    if (s.tracking?.radio === id) this.set({ tracking: null });
-    if (s.sensing?.radio === id) this.set({ sensing: null });
-    if (s.aprs?.radio === id) this.set({ aprs: null });
-    if (s.dmr?.radio === id) this.set({ dmr: null });
-    if (s.sonde?.radio === id) this.set({ sonde: null });
-    if (s.vdl2?.radio === id) this.set({ vdl2: null });
+    if (s.tracking?.radio === id) {
+      void this.keepSky(s.tracking);
+      this.set({ tracking: null });
+    }
+    if (s.sensing?.radio === id) {
+      void this.keepDevices(s.sensing);
+      this.set({ sensing: null });
+    }
+    if (s.aprs?.radio === id) {
+      void this.keepAprs(s.aprs);
+      this.set({ aprs: null });
+    }
+    if (s.dmr?.radio === id) {
+      void this.keepDmr(s.dmr);
+      this.set({ dmr: null });
+    }
+    if (s.sonde?.radio === id) {
+      void this.keepSonde(s.sonde);
+      this.set({ sonde: null });
+    }
+    if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (!this.workers.size && this.snap.scanning) this.stop();
   }
 
@@ -945,12 +964,21 @@ class Store {
           if (i >= 0) devices[i] = { ...devices[i], count: devices[i].count + 1, last: at, message: mergeMessage(devices[i].message, ev) };
           else {
             devices.push({ key, model: ev.model, count: 1, first: at, last: at, message: ev });
-            const known = sn.emitterId !== undefined && this.inventory.emitters.get(sn.emitterId)?.identity?.ism?.devices.some((d) => d.key === key);
+            // heard in an earlier session (on this card or the Devices page): not news
+            const known =
+              this.devicesBase.has(key) ||
+              (sn.emitterId !== undefined && this.inventory.emitters.get(sn.emitterId)?.identity?.ism?.devices.some((d) => d.key === key));
             if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq: sn.freqHz, name: deviceName(ev), family: "data" });
           }
         }
         devices.sort((a, b) => b.last - a.last);
-        this.set({ sensing: { ...sn, devices, messages: sn.messages + m.events.length, seconds: m.seconds } });
+        const next = { ...sn, devices, messages: sn.messages + m.events.length, seconds: m.seconds };
+        this.set({ sensing: next });
+        // saved as it goes, so a reload or a radio that hangs does not lose what was heard
+        if (Date.now() - this.devicesSavedAt > 15_000) {
+          this.devicesSavedAt = Date.now();
+          void this.saveDevices(next);
+        }
         break;
       }
       case "aircraft":
@@ -1474,9 +1502,11 @@ class Store {
     this.freed(t.radio);
   }
 
-  /** The last picture of the sky stays on the signal's card. */
+  /** The last picture of the sky stays on the page and on the signal's card. */
   private async keepSky(t: Tracking) {
-    if (t.emitterId === undefined || !t.aircraft.length) return;
+    if (!t.aircraft.length) return;
+    this.set({ skyHeard: { aircraft: t.aircraft, at: Date.now() } });
+    if (t.emitterId === undefined) return;
     await this.inventory.setAdsb(t.emitterId, { frames: t.frames, seconds: t.seconds, aircraft: t.aircraft });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
     void this.log({
@@ -1498,10 +1528,13 @@ class Store {
     const id = this.takeRadio("sense", freqHz, cur?.radio);
     if (!id) return;
     if (cur) {
-      // switching to another frequency: what was heard so far stays on its card
+      // switching to another frequency: what was heard so far stays
       void this.keepDevices(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSense" });
     }
+    // keepDevices updates the saved devices before its first await, so the base includes them
+    this.devicesBase = new Map(this.inventory.devices);
+    this.devicesSavedAt = Date.now();
     this.set({ sensing: { radio: id, freqHz, emitterId, devices: [], messages: 0, seconds: 0, live: false } });
     this.toRadio(id, { type: "sense", freqHz });
   }
@@ -1515,10 +1548,34 @@ class Store {
     this.freed(sn.radio);
   }
 
-  private async keepDevices(sn: Sensing) {
-    if (sn.emitterId === undefined || !sn.devices.length) return;
-    await this.inventory.setIsm(sn.emitterId, sn.devices);
+  /** Devices as saved before this monitoring session, to add its counts to. */
+  private devicesBase = new Map<string, SavedDevice>();
+  private devicesSavedAt = 0;
+
+  /** This session's devices on top of what earlier sessions heard of them. */
+  private mergedDevices(sn: Sensing): SavedDevice[] {
+    return sn.devices.map((d) => {
+      const b = this.devicesBase.get(d.key);
+      return b
+        ? { ...d, count: b.count + d.count, first: Math.min(b.first, d.first), message: mergeMessage(b.message, d.message), freqHz: sn.freqHz }
+        : { ...d, freqHz: sn.freqHz };
+    });
+  }
+
+  /** The Devices page's list, saved as it stands (saving again only overwrites). */
+  private async saveDevices(sn: Sensing) {
+    if (!sn.devices.length) return;
+    await this.inventory.saveDevices(this.mergedDevices(sn));
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** At the end of a session: devices stay on the Devices page, and on the signal's card when it was started from
+   *  one. */
+  private async keepDevices(sn: Sensing) {
+    if (!sn.devices.length) return;
+    const saved = this.saveDevices(sn);
+    if (sn.emitterId !== undefined) await this.inventory.setIsm(sn.emitterId, sn.devices);
+    await saved;
   }
 
   // ---------- VDL2 ----------
@@ -1569,9 +1626,20 @@ class Store {
 
   private async keepSonde(s: SondeSession) {
     const last = s.sondes.at(-1);
-    if (s.emitterId === undefined || !last) return;
-    await this.inventory.setSonde(s.emitterId, last);
+    const card = this.cardFor(s.emitterId, s.freqHz);
+    if (card === undefined || !last) return;
+    await this.inventory.setSonde(card, last);
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** The card a session's findings go on: the one it was started from, else the signal known by now at its
+   *  frequency (a session can start on a signal before the sweep has made a card of it). */
+  private cardFor(emitterId: number | undefined, freqHz: number): number | undefined {
+    if (emitterId !== undefined) return emitterId;
+    let best: Emitter | undefined;
+    for (const e of this.inventory.emitters.values())
+      if (freqHz >= e.freqLo && freqHz <= e.freqHi && (!best || Math.abs(e.freq - freqHz) < Math.abs(best.freq - freqHz))) best = e;
+    return best?.id;
   }
 
   // ---------- DMR ----------
@@ -1600,8 +1668,9 @@ class Store {
 
   /** What was heard stays on the signal's card. */
   private async keepDmr(d: DmrSession) {
-    if (d.emitterId === undefined || !d.summary?.bursts) return;
-    await this.inventory.setDmr(d.emitterId, d.summary, d.startedAt);
+    const card = this.cardFor(d.emitterId, d.freqHz);
+    if (card === undefined || !d.summary?.bursts) return;
+    await this.inventory.setDmr(card, d.summary, d.startedAt);
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
@@ -1934,7 +2003,9 @@ class Store {
   async forgetInventory() {
     await this.inventory.forgetAll();
     this.journal = [];
-    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1 });
+    this.devicesBase.clear();
+    this.aprsBase.clear();
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1, skyHeard: null, vdl2Heard: null });
   }
 
   async exportInventory() {
@@ -2017,6 +2088,15 @@ export function nameOf(e: Emitter): string {
 }
 
 /** "Fineoffset-WH65B 191" for the journal; "Unrecognised transmitter, code 5a0c3d8". */
+/** The aircraft to show: live while tracking, otherwise the newer of the sky when tracking last ended and the one
+ *  saved on the ADS-B signal's card. */
+export function skyOf(snap: Snapshot, saved: { aircraft: Aircraft[]; at: number } | undefined): Aircraft[] {
+  if (snap.tracking) return snap.tracking.aircraft;
+  const heard = snap.skyHeard;
+  if (heard && (!saved || heard.at >= saved.at)) return heard.aircraft;
+  return saved?.aircraft ?? [];
+}
+
 export function deviceName(ev: IsmEvent): string {
   if (isLora(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");

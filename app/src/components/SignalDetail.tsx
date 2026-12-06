@@ -26,7 +26,7 @@ import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
 import { DmrBlock, dmrRange } from "./Dmr.tsx";
 import { SondeBlock, sondeRange } from "./Sonde.tsx";
-import { isLora } from "../lora.ts";
+import { isLora, mergeMessage } from "../lora.ts";
 import { isAprs } from "../aprs.ts";
 
 type Props = { entry: Entry | undefined; onShow: (e: Entry) => void; onClose: () => void };
@@ -648,6 +648,16 @@ function Flags({ emitterId, starred, watched, hidden }: { emitterId: number; sta
   );
 }
 
+/** Saved devices with a listening session's on top: counts add up, the newest message fills in. */
+function withSaved(saved: IsmDevice[], live: IsmDevice[]): IsmDevice[] {
+  const by = new Map(saved.map((d) => [d.key, d]));
+  for (const d of live) {
+    const o = by.get(d.key);
+    by.set(d.key, o ? { ...d, count: o.count + d.count, first: Math.min(o.first, d.first), message: mergeMessage(o.message, d.message) } : d);
+  }
+  return [...by.values()].sort((a, b) => b.last - a.last);
+}
+
 function IsmBlock({
   sensing,
   saved,
@@ -661,7 +671,8 @@ function IsmBlock({
   emitterId?: number;
   freq: number;
 }) {
-  const devices = sensing ? sensing.devices : (saved?.devices ?? []);
+  // listening again does not blank what the card already had: this session's devices go on top of it
+  const devices = sensing ? withSaved(saved?.devices ?? [], sensing.devices) : (saved?.devices ?? []);
   return (
     <div className="rds ism" aria-live="off">
       <div className="ps">{sensing ? tr("Listening for devices") : tr("Devices")}</div>
@@ -669,7 +680,7 @@ function IsmBlock({
         {sensing
           ? sensing.live
             ? `${tr("{devices}, {messages} in {s} s.", {
-                devices: trn(devices.length, "{n} device", "{n} devices"),
+                devices: trn(sensing.devices.length, "{n} device", "{n} devices"),
                 messages: trn(sensing.messages, "{n} message", "{n} messages"),
                 s: Math.round(sensing.seconds),
               })} ${tr("Scan paused.")}`
