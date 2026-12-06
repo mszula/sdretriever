@@ -2,6 +2,7 @@
 import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
+import { keepNamedDab } from "./dab-identity.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
@@ -366,6 +367,10 @@ export class Inventory {
     const hadName = !!e.rds?.ps_complete;
     e.recheck = false;
     const now = Date.now();
+    // one capture without a DAB null symbol (an overloaded tuner, a weak moment) does not undo an ensemble whose FIC
+    // named it lately: it stays DAB, an ensemble already turned into plain OFDM that way comes back
+    const kept = old?.v === RECOGNITION_VERSION ? keepNamedDab(old, c, now) : null;
+    if (kept) c = kept;
     // a decoder's "no" (no DAB null symbol where the looks said DAB) outweighs any confidence from looks
     const refuted = c.evidence.some((e) => e.key === "dab_no_null");
     const fresh =
