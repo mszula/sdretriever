@@ -53,6 +53,25 @@ const MAX_FS = 2_560_000;
 const DECODER_FS = 2_000_000;
 /** The device monitor's rate: ±1.08 MHz usable around where the stick tunes (see senseCenter). */
 const SENSE_FS = 2_400_000;
+/** The R820T/R828D gain in the 3.5 dB steps webrtlsdr sets (LNA and mixer together), 0–52.5 dB. */
+const GAIN_STEP = 3.5;
+const MAX_GAIN = 15 * GAIN_STEP;
+/** Streaming level aimed at, RMS of the u8 samples around 127.5: about -16 dBFS, as HackRF's captures. */
+const TARGET_RMS = 20;
+/** For pulses between long quiet stretches (aircraft, sensors, APRS, DMR, sondes): noise this low leaves them 20 dB
+ *  of headroom. */
+const PULSE_RMS = 6;
+/** Clipped samples a level probe tolerates. */
+const CLIP = 0.002;
+/** Automatic sweep: a step goes up a notch when it stayed under this RMS (a notch is 1.5× the RMS, so it lands well
+ *  short of clipping and the gain settles instead of see-sawing). */
+const RAISE_BELOW_RMS = 15;
+/** Automatic sweep rows are brought to the levels a 30 dB gain gives (the old default), so the map's scale and the
+ *  detector's history stay put whatever gain a step ran at. */
+const REF_GAIN = 30;
+/** The automatic sweep's gain goes no higher: past it the R820T's noise rises with the signal and strong
+ *  transmitters a few MHz away start to overload it. */
+const MAX_SWEEP_GAIN = 42;
 
 type Capture = Extract<ToRadio, { type: "capture" }>;
 type Listen = { freqHz: number; settings: ListenSettings; deemphasisUs: number };
@@ -102,7 +121,28 @@ let hold = false;
 const captures: Capture[] = [];
 let listen: Listen | null = null;
 let session: Session | null = null;
-let gain: number | null = 30;
+/** The scan's gain setting: dB, or null for automatic. */
+let gainSetting: number | null = null;
+/** The automatic sweep's gain wherever nothing is too loud; raised after a pass whose loudest step had plenty of
+ *  room. */
+let autoSweepGain = REF_GAIN;
+/** Steps of the automatic sweep with a gain of their own, lower: a strong transmitter clipped them (DVB-T, LTE next
+ *  door). Keyed by the step's centre in 100 kHz. One loud band no longer deafens the whole sweep. */
+const stepGains = new Map<number, number>();
+/** The loudest RMS of a step at autoSweepGain in this pass. */
+let passRms = 0;
+/** The gain the stick is at while it sweeps; null when something else set it. */
+let sweepAt: number | null = null;
+/** Streaming gain that worked, and the highest one that did not clip, per 10 MHz. */
+const gainMemory = new Map<number, number>();
+const gainCeiling = new Map<number, number>();
+const quantGain = (g: number) => Math.max(0, Math.min(MAX_GAIN, Math.round(g / GAIN_STEP) * GAIN_STEP));
+/** The sweep's gain around `hz`: a streaming probe starts from it. */
+function sweepGainAt(hz: number): number {
+  if (gainSetting !== null) return gainSetting;
+  for (const [k, g] of stepGains) if (Math.abs(k * 1e5 - hz) < 1e6) return g;
+  return autoSweepGain;
+}
 
 let sw: Sweep | null = null;
 let gridPosted = false;
@@ -272,8 +312,8 @@ async function sweepStep(s: ScanSettings) {
   const dev = await device();
   if (!sweepReady) {
     sweepFs = await deadline(dev.setSampleRate(SWEEP_FS));
-    await deadline(dev.setGain(gain));
     await deadline(dev.resetBuffer());
+    sweepAt = null;
     sweepReady = true;
   }
   const binHz = Math.min(s.binHz, MAX_BIN_HZ);
@@ -298,13 +338,26 @@ async function sweepStep(s: ScanSettings) {
   }
   const t0 = performance.now();
   const f = w.centers[w.i];
+  const stepKey = Math.round(f / 1e5);
+  const g = gainSetting ?? stepGains.get(stepKey) ?? autoSweepGain;
+  if (g !== sweepAt) {
+    await deadline(dev.setGain(g));
+    sweepAt = g;
+  }
   await deadline(dev.setCenterFrequency(f));
-  // one read: the first part is still the old frequency
-  const block = await deadline(dev.readSamples(SETTLE_SAMPLES + STEP_SAMPLES));
+  // one read: the first part is still the old frequency and gain
+  const data = await readIq(dev, SETTLE_SAMPLES + STEP_SAMPLES);
   if (w !== sw || discard) return;
-  const data = new Uint8Array(block.data);
   if (data.length <= SETTLE_SAMPLES * 2) return; // a short read: the same step again
-  w.asm.push(data.subarray(SETTLE_SAMPLES * 2), f, sweepFs);
+  const body = data.subarray(SETTLE_SAMPLES * 2);
+  if (gainSetting === null) {
+    const { rms, clip } = level(body);
+    if (g === autoSweepGain) passRms = Math.max(passRms, rms);
+    stepLevel(stepKey, g, rms, clip);
+  }
+  // on the scale of REF_GAIN whatever this step ran at; a set gain is shown as it is
+  w.asm.set_offset_db(gainSetting === null ? g - REF_GAIN : 0);
+  w.asm.push(body, f, sweepFs);
   w.bytes += data.length - SETTLE_SAMPLES * 2;
   w.i++;
   const now = performance.now();
@@ -312,6 +365,7 @@ async function sweepStep(s: ScanSettings) {
   if (w.i >= w.centers.length) {
     const row = w.asm.take_row();
     if (w.gaps) w.lastRow = fillGaps(row, w.lastRow);
+    nextSweepGain(w.asm.usable() * sweepFs * 0.95);
     post({ type: "row", row, partial: false, sweep: ++w.done, sweepMs: w.busyMs, mbps: w.bytes / w.busyMs / 1000 }, [row.buffer]);
     w.i = 0;
     w.busyMs = 0;
@@ -321,6 +375,38 @@ async function sweepStep(s: ScanSettings) {
     const row = w.asm.snapshot();
     post({ type: "row", row, partial: true, progress: w.i / w.centers.length, atHz: f, sweep: w.done, sweepMs: w.busyMs, mbps: 0 }, [row.buffer]);
     w.lastPreview = now;
+  }
+}
+
+/** A step of the automatic sweep measured at `g`, for its next pass: down where it clipped (to about the streaming
+ *  level, at least two notches: clipping hides how loud it really is), back up a notch at a time once there is room,
+ *  never above the sweep's gain. */
+function stepLevel(key: number, g: number, rms: number, clip: number) {
+  let next = g;
+  if (clip > CLIP) next = quantGain(Math.min(g - 2 * GAIN_STEP, g + 20 * Math.log10(TARGET_RMS / rms)));
+  else if (g < autoSweepGain && rms < RAISE_BELOW_RMS) next = g + GAIN_STEP;
+  if (next >= autoSweepGain) stepGains.delete(key);
+  else stepGains.set(key, next);
+}
+
+/** After a pass of the automatic sweep: its gain up a notch if even the loudest step at it had plenty of room (a weak
+ *  antenna, a quiet place); loud steps have their own. Lowered steps side by side (one DVB-T multiplex, a band of
+ *  LTE carriers) share the lowest gain among them: the R820T's notches are not quite 3.5 dB, so steps of one wide
+ *  transmitter at different gains make a staircase the detector cuts into pieces. */
+function nextSweepGain(stepHz: number) {
+  if (gainSetting === null && passRms > 0 && passRms < RAISE_BELOW_RMS && autoSweepGain < MAX_SWEEP_GAIN) {
+    autoSweepGain = quantGain(autoSweepGain + GAIN_STEP);
+  }
+  passRms = 0;
+  const keys = [...stepGains.keys()].sort((a, b) => a - b);
+  const next = stepHz / 1e5 + 1;
+  for (let i = 0; i < keys.length; ) {
+    let j = i + 1;
+    while (j < keys.length && keys[j] - keys[j - 1] <= next) j++;
+    const run = keys.slice(i, j);
+    const low = Math.min(...run.map((k) => stepGains.get(k)!));
+    for (const k of run) stepGains.set(k, low);
+    i = j;
   }
 }
 
@@ -397,6 +483,16 @@ async function receive(bytes: number): Promise<Uint8Array> {
   return out;
 }
 
+/** At least `samples` of IQ in one read, rounded up to whole 512-byte USB packets (a read that ends inside one
+ *  fails). Right after a buffer reset the endpoint may still be stalled and webrtlsdr hands back zeros: read again. */
+async function readIq(dev: RtlDevice, samples: number): Promise<Uint8Array> {
+  const n = Math.ceil(samples / 256) * 256;
+  for (let i = 0; ; i++) {
+    const b = new Uint8Array((await deadline(dev.readSamples(n))).data);
+    if (i === 2 || !b.subarray(0, 64).every((v) => v === 0)) return b;
+  }
+}
+
 /** u8 centred on 127.5 (the RTL2832U's format) to int8 (HackRF's, which the decoders take), in place. */
 function toCs8(b: Uint8Array) {
   const words = b.byteOffset % 4 === 0 ? b.length >> 2 : 0;
@@ -419,6 +515,42 @@ function level(iq: Uint8Array): { rms: number; clip: number } {
   return { rms: Math.sqrt(sum / n), clip: clip / n };
 }
 
+/** The gain that brings what is at `centerHz` to about `target` RMS without clipping, from a few short probes; the
+ *  stick must be tuned and at its rate. Starts from what worked here before and stays under the highest gain that
+ *  did not clip here (a capture that clipped lowered it). */
+async function autoGain(dev: RtlDevice, centerHz: number, fs: number, target = TARGET_RMS): Promise<number> {
+  const key = Math.round(centerHz / 10e6);
+  const ceiling = gainCeiling.get(key) ?? MAX_GAIN;
+  let g = Math.min(ceiling, quantGain(gainMemory.get(key) ?? sweepGainAt(centerHz)));
+  // one read per probe, 30 ms after 10 ms that are still unsettled; a stream would take three times as long
+  const settle = Math.round(fs * 0.01);
+  const probe = settle + Math.round(fs * 0.03);
+  await deadline(dev.resetBuffer());
+  for (let i = 0; i < 4; i++) {
+    await deadline(dev.setGain(g));
+    const { rms, clip } = level((await readIq(dev, probe)).subarray(settle * 2));
+    const off = 20 * Math.log10(target / Math.max(rms, 0.5));
+    // within a notch of the target is close enough: the notches are uneven, closer see-saws between two of them
+    if (clip <= CLIP && Math.abs(off) <= GAIN_STEP) break;
+    let next = g + off;
+    if (clip > CLIP) next = Math.min(next, g - 2 * GAIN_STEP);
+    next = Math.min(ceiling, quantGain(next));
+    if (next === g) break;
+    g = next;
+    if (i === 3) await deadline(dev.setGain(g));
+  }
+  gainMemory.set(key, g);
+  return g;
+}
+
+/** A capture clipped at `g` here: the highest gain to use here from now on, and the next try's. */
+function clipped(centerHz: number, g: number, clip: number): number {
+  const next = quantGain(g - (clip > 0.2 ? 6 : clip > 0.02 ? 4 : 2) * GAIN_STEP);
+  gainCeiling.set(Math.round(centerHz / 10e6), next);
+  gainMemory.set(Math.round(centerHz / 10e6), next);
+  return next;
+}
+
 async function runCapture(c: Capture) {
   const dev = await device();
   sweepReady = false;
@@ -428,18 +560,18 @@ async function runCapture(c: Capture) {
   await deadline(dev.setCenterFrequency(c.centerHz));
   const settle = Math.round(c.sampleRate * 0.01) * 2; // the first 10 ms after tuning are unsettled
   const bytes = Math.round(c.sampleRate * c.seconds) * 2;
-  let g = gain;
+  let g = await autoGain(dev, c.centerHz, c.sampleRate);
   for (let tries = 0; ; tries++) {
-    await deadline(dev.setGain(g));
     const body = (await receive(settle + bytes)).slice(settle);
     const { rms, clip } = level(body);
-    // clipped: once more with less gain, by how much it clipped (AGC sets its own)
-    if (clip > 0.005 && tries < 2 && g !== null && g > 0) {
-      g = Math.max(0, g - (clip > 0.05 ? 20 : 10));
+    // clipped (bursts the short probes missed): once more with less gain, by how much it clipped
+    if (clip > 0.005 && tries < 2 && g > 0) {
+      g = clipped(c.centerHz, g, clip);
+      await deadline(dev.setGain(g));
       continue;
     }
     toCs8(body);
-    post({ type: "capture", id: c.id, cs8: body.buffer, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g ?? -1, rms }, [body.buffer]);
+    post({ type: "capture", id: c.id, cs8: body.buffer, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g, rms }, [body.buffer]);
     return;
   }
 }
@@ -447,8 +579,8 @@ async function runCapture(c: Capture) {
 /** A long capture of a narrow band, moved to zero and decimated in WASM as it comes. */
 async function narrowCapture(dev: RtlDevice, c: Capture) {
   await deadline(dev.setSampleRate(NARROW_FS));
-  await deadline(dev.setGain(gain));
   await deadline(dev.setCenterFrequency(c.centerHz - OFFSET_HZ));
+  const g = await autoGain(dev, c.centerHz - OFFSET_HZ, NARROW_FS);
   const nc = new NarrowCapture(NARROW_FS, OFFSET_HZ, Math.round(NARROW_FS / c.sampleRate));
   try {
     const want = Math.round(c.sampleRate * c.seconds);
@@ -465,7 +597,7 @@ async function narrowCapture(dev: RtlDevice, c: Capture) {
     });
     const cs8 = nc.finish();
     const buf = cs8.buffer as ArrayBuffer;
-    post({ type: "capture", id: c.id, cs8: buf, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: gain ?? -1, rms: 0 }, [buf]);
+    post({ type: "capture", id: c.id, cs8: buf, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g, rms: 0 }, [buf]);
   } finally {
     nc.free();
   }
@@ -476,8 +608,8 @@ async function runListen(req: Listen) {
   sweepReady = false;
   const center = req.freqHz - OFFSET_HZ;
   await deadline(dev.setSampleRate(LISTEN_FS));
-  await deadline(dev.setGain(gain));
   await deadline(dev.setCenterFrequency(center));
+  await autoGain(dev, center, LISTEN_FS);
   const c = new ListenChain(LISTEN_FS, center, req.freqHz, req.settings, req.deemphasisUs, rds, post);
   chain = c;
   post({ type: "listening", freqHz: req.freqHz });
@@ -496,20 +628,6 @@ async function runListen(req: Listen) {
   }
 }
 
-/** The scan's gain, lowered when it clips here (a strong transmitter nearby): the decoders need the headroom more
- *  than the last few dB. */
-async function decoderGain(dev: RtlDevice, fs: number) {
-  let g = gain;
-  for (let tries = 0; ; tries++) {
-    await deadline(dev.setGain(g));
-    if (g === null || g <= 0 || tries === 2) return;
-    const settle = Math.round(fs * 0.01) * 2;
-    const { clip } = level((await receive(settle + Math.round(fs * 0.05) * 2)).subarray(settle));
-    if (clip <= 0.005) return;
-    g = Math.max(0, g - (clip > 0.05 ? 20 : 10));
-  }
-}
-
 /** The stick tuned for `s`, its samples to the decoder until a stop or another session replaces it. */
 async function runSession(s: Session) {
   try {
@@ -517,7 +635,8 @@ async function runSession(s: Session) {
     sweepReady = false;
     await deadline(dev.setSampleRate(s.fs));
     await deadline(dev.setCenterFrequency(s.centerHz));
-    await decoderGain(dev, s.fs);
+    // VDL2's aircraft arrive a little over the noise and need the full level; the rest are pulses with quiet between
+    await autoGain(dev, s.centerHz, s.fs, s.kind === "vdl2" ? TARGET_RMS : PULSE_RMS);
     if (session !== s) return;
     s.begin();
     let last = performance.now();
@@ -727,11 +846,11 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
     else if (m.type === "scan") {
       scan = m.settings;
-      gain = m.settings.rtlGain;
+      gainSetting = m.settings.rtlGain;
       sweepReady = false;
       poke();
     } else if (m.type === "gains") {
-      gain = m.rtlGain;
+      gainSetting = m.rtlGain;
       sweepReady = false; // taken at the next step of the sweep
     } else if (m.type === "hold") {
       hold = m.on;

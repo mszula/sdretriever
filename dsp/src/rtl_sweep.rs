@@ -24,6 +24,9 @@ pub struct RtlSweep {
     pub usable: f64,
     /// Half-width of the notch around DC, Hz.
     pub dc_notch_hz: f64,
+    /// Taken off what the next steps write, dB: a step at a lower or higher gain than the others lands on the same
+    /// scale.
+    pub offset_db: f32,
 }
 
 impl RtlSweep {
@@ -44,6 +47,7 @@ impl RtlSweep {
             row: vec![f32::NAN; bins],
             usable: 0.8,
             dc_notch_hz: 20e3,
+            offset_db: 0.0,
         }
     }
 
@@ -113,9 +117,18 @@ impl RtlSweep {
         }
         // mean of the fine bins × how many fit in a row bin = power within the row bin's width
         let per_bin = self.bin_hz / df;
-        for (j, (s, c)) in sum.iter().zip(&count).enumerate() {
-            if *c > 0 {
-                self.row[j_lo + j] = (10.0 * (s / *c as f64 * per_bin + 1e-20).log10()) as f32;
+        let p: Vec<Option<f64>> = sum.iter().zip(&count).map(|(s, c)| (*c > 0).then(|| s / *c as f64 * per_bin)).collect();
+        for j in 0..p.len() {
+            // the DC notch can leave a row bin or two empty in the middle of the step: they take their neighbours'
+            // level, or every wide transmitter (DVB-T, LTE, DAB) gets a hole at each step's centre and the detector
+            // cuts it into pieces one step wide
+            let v = p[j].or_else(|| {
+                let left = p[..j].iter().rev().find_map(|x| *x)?;
+                let right = p[j + 1..].iter().find_map(|x| *x)?;
+                Some((left + right) / 2.0)
+            });
+            if let Some(v) = v {
+                self.row[j_lo + j] = (10.0 * (v + 1e-20).log10()) as f32 - self.offset_db;
             }
         }
     }
@@ -181,5 +194,46 @@ mod tests {
         assert!(ra.iter().zip(&rb).all(|(x, y)| x.to_bits() == y.to_bits() || (x - y).abs() < 1e-4));
         let k = rb.iter().enumerate().max_by(|p, q| p.1.total_cmp(q.1)).unwrap().0;
         assert_eq!(k, 12, "a tone 240 kHz above 100 MHz");
+    }
+
+    #[test]
+    fn no_hole_at_the_step_centre_with_fine_bins() {
+        // noise as wide as the step, centre on a 25 kHz bin edge: the DC notch empties the two bins around it
+        let fs = 2.4e6;
+        let mut seed = 7u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (127.5 + ((seed >> 16) % 61) as f64 - 30.0) as u8
+        };
+        let bytes: Vec<u8> = (0..2 * 32768).map(|_| noise()).collect();
+        let mut s = RtlSweep::new(469e6, 471e6, 25e3, 256);
+        s.push(&bytes, 470e6, fs);
+        let row = s.take_row();
+        let mid: Vec<f32> = row[20..60].to_vec(); // 469.5–470.5 MHz
+        assert!(mid.iter().all(|x| x.is_finite()), "{mid:?}");
+        let mut sorted = mid.clone();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        assert!(mid.iter().all(|x| (x - median).abs() < 3.0), "{mid:?}");
+    }
+
+    #[test]
+    fn a_step_at_another_gain_lands_on_the_same_scale() {
+        let fs = 2.4e6;
+        let bytes: Vec<u8> = (0..8192)
+            .flat_map(|k| {
+                let (sn, c) = (2.0 * std::f64::consts::PI * 0.1 * k as f64).sin_cos();
+                [(127.5 + 60.0 * c).round() as u8, (127.5 + 60.0 * sn).round() as u8]
+            })
+            .collect();
+        let mut s = RtlSweep::new(99e6, 101e6, 100e3, 256);
+        s.push(&bytes, 100e6, fs);
+        let plain = s.take_row();
+        s.offset_db = 7.0;
+        s.push(&bytes, 100e6, fs);
+        let lowered = s.take_row();
+        for (p, l) in plain.iter().zip(&lowered).filter(|(p, _)| p.is_finite()) {
+            assert!((p - l - 7.0).abs() < 1e-4, "{p} vs {l}");
+        }
     }
 }

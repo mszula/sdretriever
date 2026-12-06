@@ -207,17 +207,17 @@ export const PRESETS: Preset[] = [
   {
     id: "all",
     label: msg("Whole band, 1–6000 MHz"),
-    settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false }, rtlGain: 30 },
+    settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false }, rtlGain: null },
   },
   {
     id: "low",
     label: msg("Up to 1100 MHz, more sensitive"),
-    settings: { loMhz: 1, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: 40 },
+    settings: { loMhz: 1, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: null },
   },
   {
     id: "ism",
     label: msg("400–900 MHz, finer"),
-    settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: 40 },
+    settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: null },
   },
 ];
 
@@ -975,9 +975,12 @@ class Store {
       void this.applyIdentified(m.results);
       return;
     }
-    this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals: m.signals });
     const r = this.snap.radios[id];
-    void this.inventory.record(id, m.signals, this.geo.position).then((rec) => {
+    // the detector's clock-line guess (a narrow steady line on a multiple of 10 MHz) is about HackRF's own clock:
+    // on another radio such a line is a transmitter (a station on 90.0 MHz), not to be hidden or put last
+    const signals = r?.kind === "hackrf" ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
+    this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals });
+    void this.inventory.record(id, signals, this.geo.position).then((rec) => {
       if (rec.saved) {
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         void this.journalRecorded(rec);
@@ -1840,10 +1843,14 @@ class Store {
     if (!radios.length) return;
     this.set({ scanning: true, sessionStart: Date.now() });
     const st = this.snap.settings;
+    // what the radios reach of the range: an RTL-SDR alone scans 24–1766 MHz of "the whole band"
+    const rs = radios.map((k) => this.snap.radios[k]);
+    const lo = Math.max(st.loMhz, Math.min(...rs.map((r) => r.minHz / 1e6)));
+    const hi = Math.min(st.hiMhz, Math.max(...rs.map((r) => (r.maxHz || st.hiMhz * 1e6) / 1e6)));
     void this.log({
       at: Date.now(),
       kind: "session_start",
-      detail: `${radios.map((k) => this.snap.radios[k].name).join(", ")}, ${st.loMhz}–${st.hiMhz} MHz`,
+      detail: `${rs.map((r) => r.name).join(", ")}, ${Math.round(lo)}–${Math.round(hi)} MHz`,
     });
     for (const k of radios) {
       this.setRadio(k, { error: undefined });

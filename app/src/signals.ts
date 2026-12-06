@@ -54,8 +54,8 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
       const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
       const band = plan === "on" ? bandAt(s.freq) : null;
       out.push({
-        key: `${r.kind}:${Math.round(s.freq / 1e3)}`,
-        radio: r.kind,
+        key: `${r.id}:${Math.round(s.freq / 1e3)}`,
+        radio: r.id,
         s,
         hint: band && band.category !== "other" ? band : null,
         family,

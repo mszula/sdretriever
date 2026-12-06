@@ -110,7 +110,7 @@ export function SettingsPanel() {
           <input type="checkbox" checked={s.rtlGain === null} onChange={(e) => setRtlGain(e.target.checked ? null : 30)} />
           <span>
             {tr("Automatic gain")}
-            <small>{tr("Levels on the map will jump between steps.")}</small>
+            <small>{tr("RTL-SDR sets it for each step of the sweep: lower where a strong transmitter would clip, higher in a quiet place. Airspy uses its own AGC, so its levels jump between steps.")}</small>
           </span>
         </label>
         {s.rtlGain !== null && (
@@ -119,6 +119,7 @@ export function SettingsPanel() {
             <input type="range" min={0} max={50} step={1} value={s.rtlGain} onChange={(e) => setRtlGain(+e.target.value)} />
           </label>
         )}
+        <p className="note small">{tr("Captures, listening and decoding set the gain on their own for each frequency.")}</p>
       </section>
 
       <section className="set">

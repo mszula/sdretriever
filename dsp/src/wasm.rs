@@ -85,6 +85,10 @@ impl RtlSweep {
     pub fn usable(&self) -> f64 {
         self.0.usable
     }
+    /// dB taken off the steps pushed from now on (their gain above the reference).
+    pub fn set_offset_db(&mut self, db: f32) {
+        self.0.offset_db = db;
+    }
 }
 
 /// Analysis result: arrays to draw and the list of signals.
