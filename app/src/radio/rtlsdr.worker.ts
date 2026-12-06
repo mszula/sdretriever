@@ -74,6 +74,11 @@ const REF_GAIN = 30;
 /** The automatic sweep's gain goes no higher: past it the R820T's noise rises with the signal and strong
  *  transmitters a few MHz away start to overload it. */
 const MAX_SWEEP_GAIN = 42;
+/** Captures, listening and decoders go no higher. The probes see only what is inside the band, not the strong
+ *  transmitters beside it that overload the R820T past this: on a roof antenna with a mast amplifier a DAB block was
+ *  best at 38.6 dB, its null symbol fading at 42 dB and gone in clipping at 49.6 dB, where the probes had taken a
+ *  quiet block. */
+const MAX_STREAM_GAIN = 11 * GAIN_STEP;
 
 type Capture = Extract<ToRadio, { type: "capture" }>;
 type Listen = { freqHz: number; settings: ListenSettings; deemphasisUs: number };
@@ -522,7 +527,7 @@ function level(iq: Uint8Array): { rms: number; clip: number } {
  *  did not clip here (a capture that clipped lowered it). */
 async function autoGain(dev: RtlDevice, centerHz: number, fs: number, target = TARGET_RMS): Promise<number> {
   const key = Math.round(centerHz / 10e6);
-  const ceiling = gainCeiling.get(key) ?? MAX_GAIN;
+  const ceiling = Math.min(gainCeiling.get(key) ?? MAX_GAIN, MAX_STREAM_GAIN);
   let g = Math.min(ceiling, quantGain(gainMemory.get(key) ?? sweepGainAt(centerHz)));
   // one read per probe, 30 ms after 10 ms that are still unsettled; a stream would take three times as long
   const settle = Math.round(fs * 0.01);
