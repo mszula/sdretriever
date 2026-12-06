@@ -151,6 +151,7 @@ function ListenButton({ e, mode, name }: { e: Entry; mode: Parameters<typeof set
     <button
       className="icon-btn"
       disabled={!playing && !store.canListen(shownFreq(e))}
+      title={playing ? undefined : (store.whyNot("listen", shownFreq(e)) ?? undefined)}
       aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name })}
       aria-pressed={playing}
       onClick={() => (playing ? void store.endListening() : store.listen(shownFreq(e), settingsFor(mode), e.emitter?.id))}
@@ -445,6 +446,7 @@ function AviationSummary({ entries, onSelect }: SProps) {
         }
         status={trn(planes, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")}
         active={!!snap.tracking}
+        blocked={store.whyNot("track", 1090e6)}
         actions={
           <button
             className={`btn${snap.tracking ? "" : " primary"}`}
@@ -638,6 +640,7 @@ function DevicesSummary({ entries, onSelect }: SProps) {
           trn(sensing.devices.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: f(sensing.freqHz) })
         }
         active={!!sensing}
+        blocked={canSense ? null : store.whyNot("sense", region().ism[0])}
         actions={bands.map(({ hz, lora: forLora }) => {
           const here = sensing && Math.abs(sensing.freqHz - hz) < 150e3;
           return (

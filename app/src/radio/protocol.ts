@@ -669,3 +669,18 @@ export async function findDevice(vendorId: number, productId: number, serial: st
   if (!dev) throw new Error("device not found or no permission");
   return dev;
 }
+
+/** `open()`, tried again for a few seconds while claiming the device fails: a reload (Vite's too, after an edit)
+ *  opens it while the page before still holds it, and that one lets go within a second or two. Without this the
+ *  radio says "in use by another tab" right after every reload. Other errors go through at once. */
+export async function openRetrying<T>(dev: USBDevice, open: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await open();
+    } catch (err) {
+      if (attempt >= 5 || !/claimInterface|Unable to claim|Could not connect to the RTL-SDR/i.test(String(err))) throw err;
+      await dev.close().catch(() => {});
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+}

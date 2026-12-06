@@ -6,7 +6,7 @@ import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, openRetrying, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -31,7 +31,8 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
 
 async function open(vendorId: number, productId: number, serial: string, nth?: number) {
   await ready;
-  radio = await HackRF.open(await findDevice(vendorId, productId, serial, nth));
+  const dev = await findDevice(vendorId, productId, serial, nth);
+  radio = await openRetrying(dev, () => HackRF.open(dev));
   const [board, firmware] = await Promise.all([radio.board(), radio.firmware()]);
   post({ type: "opened", name: board, detail: firmware, minHz: 1e6, maxHz: 6000e6 });
 }

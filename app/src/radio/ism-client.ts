@@ -12,10 +12,11 @@ export class IsmClient {
     this.send({ type: "start", sampleRate, offsetHz, freqHz });
   }
 
-  /** Copies the bytes: the radio's transfer buffers are reused. */
+  /** Copies the bytes: the radio's transfer buffers are reused. Stamped with the time, so the decoder can tell how
+   *  far behind the radio it is. */
   push(bytes: Uint8Array) {
     const data = bytes.slice();
-    this.send({ type: "cs8", data }, [data.buffer]);
+    this.send({ type: "cs8", data, at: Date.now() }, [data.buffer]);
   }
 
   stop() {

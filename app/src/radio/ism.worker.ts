@@ -9,7 +9,8 @@ import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.t
 
 export type ToIsm =
   | { type: "start"; sampleRate: number; offsetHz: number; freqHz: number }
-  | { type: "cs8"; data: Uint8Array }
+  /** `at`: when the radio handed it over (Date.now(), the clock both workers share). */
+  | { type: "cs8"; data: Uint8Array; at: number }
   | { type: "stop" };
 export type FromIsm = { events: (Rtl433Event & { at_s: number })[]; seconds: number };
 
@@ -23,37 +24,48 @@ let pendingBytes = 0;
 /** Stream seconds at the start of what is pending. */
 let pieceStart = 0;
 let busy: Promise<void> = Promise.resolve();
+/** When the radio handed over the last bytes pending. */
+let pendingAt = 0;
 /** Recently reported messages, to drop the copy a piece's overlap brings. */
 let recent: { key: string; at: number }[] = [];
 
-function piece(c: NonNullable<typeof cfg>, data: Uint8Array, startS: number) {
-  busy = busy.then(async () => {
-    await ready;
-    const cu8 = ism_cu8(data, c.sampleRate, c.offsetHz);
-    const events = await decode433(cu8, c.freqHz);
-    const fresh: (Rtl433Event & { at_s: number })[] = [];
-    // LoRa anywhere in the stretch (a monitor on 868.3 MHz also hears 867–869.5 MHz)
-    const packets = lora_scan(data, c.sampleRate, -0.45 * c.sampleRate, 0.45 * c.sampleRate) as LoraPacket[];
-    const spans = packets.map(loraSpan);
-    for (const ev of loraEvents(packets, c.freqHz - c.offsetHz, startS)) {
-      const key = `lora|${deviceKey(ev)}`;
-      const at = Number(ev.at_s);
-      if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 0.05)) continue;
-      recent.push({ key, at });
-      fresh.push({ ...ev, at_s: at });
-    }
-    for (const ev of events) {
-      // the pulse analyser sees LoRa's chirps as an unknown transmitter
-      if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a - 0.1 && eventSeconds(ev) <= b + 0.1)) continue;
-      const at = startS + eventSeconds(ev);
-      const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });
-      if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 1)) continue;
-      recent.push({ key, at });
-      fresh.push({ ...ev, at_s: at });
-    }
-    recent = recent.filter((r) => r.at > startS - 10);
-    (postMessage as (m: FromIsm) => void)({ events: fresh, seconds: startS + data.length / 2 / c.sampleRate });
-  });
+/** `handedAt`: when the radio handed over its last bytes. */
+function piece(c: NonNullable<typeof cfg>, data: Uint8Array, startS: number, handedAt: number) {
+  busy = busy.then(() => decodePiece(c, data, startS, handedAt));
+}
+
+async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS: number, handedAt: number) {
+  await ready;
+  const cu8 = ism_cu8(data, c.sampleRate, c.offsetHz);
+  const events = await decode433(cu8, c.freqHz);
+  const fresh: (Rtl433Event & { at_s: number })[] = [];
+  // LoRa anywhere in the stretch (a monitor on 868.3 MHz also hears 867–869.5 MHz). Its search is the slow part:
+  // every burst in the band (remotes, sensors) gets tried at each spreading factor and bandwidth, ~9 s a piece on
+  // a busy 433 MHz (measured on RTL-SDR, 2026-12-06), while a piece brings 4 s of new samples. When a whole next
+  // piece has come in meanwhile, this one skips it: the monitor keeps up and reads every sensor, and LoRa resumes
+  // once it has caught up. (The search holds this thread, so what waits sits in the message queue, uncounted:
+  // the radio's timestamps tell.)
+  const behind = (Date.now() - handedAt) / 1000;
+  const packets = behind > PIECE_S - OVERLAP_S ? [] : (lora_scan(data, c.sampleRate, -0.45 * c.sampleRate, 0.45 * c.sampleRate) as LoraPacket[]);
+  const spans = packets.map(loraSpan);
+  for (const ev of loraEvents(packets, c.freqHz - c.offsetHz, startS)) {
+    const key = `lora|${deviceKey(ev)}`;
+    const at = Number(ev.at_s);
+    if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 0.05)) continue;
+    recent.push({ key, at });
+    fresh.push({ ...ev, at_s: at });
+  }
+  for (const ev of events) {
+    // the pulse analyser sees LoRa's chirps as an unknown transmitter
+    if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a - 0.1 && eventSeconds(ev) <= b + 0.1)) continue;
+    const at = startS + eventSeconds(ev);
+    const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });
+    if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 1)) continue;
+    recent.push({ key, at });
+    fresh.push({ ...ev, at_s: at });
+  }
+  recent = recent.filter((r) => r.at > startS - 10);
+  (postMessage as (m: FromIsm) => void)({ events: fresh, seconds: startS + data.length / 2 / c.sampleRate });
 }
 
 onmessage = (e: MessageEvent<ToIsm>) => {
@@ -71,6 +83,7 @@ onmessage = (e: MessageEvent<ToIsm>) => {
   } else if (cfg) {
     pending.push(m.data);
     pendingBytes += m.data.length;
+    pendingAt = m.at;
     const want = Math.round(cfg.sampleRate * PIECE_S) * 2;
     if (pendingBytes < want) return;
     const all = new Uint8Array(pendingBytes);
@@ -79,7 +92,7 @@ onmessage = (e: MessageEvent<ToIsm>) => {
       all.set(p, o);
       o += p.length;
     }
-    piece(cfg, all, pieceStart);
+    piece(cfg, all, pieceStart, pendingAt);
     // keep the overlap for the next piece
     const keep = Math.round(cfg.sampleRate * OVERLAP_S) * 2;
     pending = [all.slice(all.length - keep)];

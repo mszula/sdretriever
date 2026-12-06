@@ -2756,6 +2756,12 @@ ul.plain.summary li {
   font-size: 14px;
 }
 
+/* why the button is greyed out */
+.tool-body .note.blocked {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 .tool-actions {
   display: flex;
   flex-wrap: wrap;

@@ -36,6 +36,11 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
     };
   }
   if (!snap.scanning) return { phase: "idle", text: tr("ready") };
+  // as the software sweeps clamp it: a page's bands on the other end of the spectrum leave nothing to sweep
+  const st = snap.settings;
+  if (r.maxHz && Math.min(r.maxHz, Math.ceil(st.hiMhz) * 1e6) <= Math.max(r.minHz, Math.floor(st.loMhz) * 1e6)) {
+    return { phase: "idle", text: tr("waiting: the bands scanned are outside its {lo}–{hi} MHz", { lo: num(r.minHz / 1e6, 1), hi: num(r.maxHz / 1e6, 0) }) };
+  }
   if (r.status !== "scanning") return { phase: "sweep", text: tr("starting the scan…") };
 
   const rec = snap.recognition;
@@ -81,6 +86,9 @@ export function radioError(e: string | undefined): string {
   if (!e) return tr("error");
   if (/claimInterface|Unable to claim|Could not connect to the RTL-SDR/i.test(e)) return tr("in use by another tab or program");
   if (/stopped responding/i.test(e)) return tr("stopped responding, plug it in again");
+  if (/^no answer$/.test(e)) return tr("not answering, plug it in again");
+  if (/NetworkError|transfer error|USB read failed/i.test(e)) return tr("lost the USB connection, plug it in again");
+  if (/^(radio|analysis) worker:/.test(e)) return tr("failed to start, reload the page");
   if (/unsupported tuner/i.test(e)) return tr("its tuner chip is not supported (E4000, FC0012, FC0013, FC2580)");
   if (/disconnected|NotFoundError|No device selected/i.test(e)) return tr("disconnected");
   if (/Access denied|SecurityError/i.test(e)) return tr("no USB access");

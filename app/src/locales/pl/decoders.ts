@@ -214,4 +214,9 @@ export const decoders: Dict = {
   "directional antenna": "antena kierunkowa",
   "laptop": "laptop",
   "phone": "telefon",
+  // Why a decoder's button is greyed out (store.whyNot)
+  "Connect a radio first.": "Najpierw podłącz radio.",
+  "The radio is still connecting.": "Radio jeszcze się łączy.",
+  "The connected radios can't do this yet. It needs {radios}.": "Podłączone radia jeszcze tego nie umieją. Potrzebny jest {radios}.",
+  "{freq} is outside what the connected radios receive.": "{freq} wykracza poza zakres podłączonych radiów.",
 };

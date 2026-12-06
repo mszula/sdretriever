@@ -10,7 +10,8 @@ import type { BleReport } from "../radio/protocol.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { country } from "../tetra.ts";
 import { FAMILY_ICONS, StateIcon, type RecognitionState } from "../icons.tsx";
-import { MIN_SWEEPS, radioLabel, store, useStore, type RadioState } from "../store.ts";
+import { activityOf } from "../activity.ts";
+import { MIN_SWEEPS, radioLabel, softwareSweep, store, useStore, type RadioState } from "../store.ts";
 
 type Props = {
   entries: Entry[];
@@ -44,7 +45,8 @@ export function SignalList(props: Props) {
   })).filter((g) => g.items.length);
   const fresh = shown.filter((e) => e.isNew && !e.spur).length;
   const known = shown.filter((e) => e.identity).length;
-  const rec = useStore().recognition;
+  const snap = useStore();
+  const rec = snap.recognition;
   const stateOf = (e: Entry): RecognitionState => {
     // a target is keyed by its emitter, or by frequency when it had none yet when it was planned
     const keys = [e.emitter?.id !== undefined ? `e${e.emitter.id}` : "", `f${Math.round(e.s.freq / 1e3)}`].filter(Boolean);
@@ -56,6 +58,8 @@ export function SignalList(props: Props) {
   const now = shown.find((e) => stateOf(e) === "now");
   const hackrf = radios.find((r) => r.kind === "hackrf");
   const warming = scanning && hackrf && hackrf.status === "scanning" && hackrf.sweeps < MIN_SWEEPS.hackrf;
+  // a software sweep's first pass takes up to a minute: its progress, so the empty list does not look stuck
+  const firstPass = scanning && !warming ? radios.find((r) => softwareSweep(r.kind) && r.status === "scanning" && r.sweeps === 0) : undefined;
 
   return (
     <section aria-labelledby="around-title">
@@ -86,7 +90,8 @@ export function SignalList(props: Props) {
           label={tr("First look at the band, sweep {done} of {target}.", { done: hackrf.sweeps, target: MIN_SWEEPS.hackrf })}
         />
       )}
-      {!warming && shown.length > 0 && rec.enabled && known < shown.length && (
+      {firstPass && <Progress value={Math.round(firstPass.progress * 100)} max={100} label={`${firstPass.name}: ${activityOf(snap, firstPass).text}`} />}
+      {!warming && !firstPass && shown.length > 0 && rec.enabled && known < shown.length && (
         <Progress
           value={known}
           max={shown.length}
@@ -113,11 +118,13 @@ export function SignalList(props: Props) {
         </p>
       )}
 
-      {shown.length === 0 && !warming && empty !== null && (
+      {shown.length === 0 && !warming && !firstPass && empty !== null && (
         <p className="note empty">
           {empty ??
             (scanning
-              ? tr("The first signals show up after a dozen seconds or so.")
+              ? radios.some((r) => r.kind === "hackrf")
+                ? tr("The first signals show up after a dozen seconds or so.")
+                : tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
               : radios.length > 0
                 ? tr("Start the scan and everything on the air nearby shows up here.")
                 : tr("Connect a HackRF or an RTL-SDR to start."))}

@@ -230,7 +230,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
         </details>
       )}
 
-      {store.canDo("record", freq) && (
+      {store.canRecord(entry) && (
         <details className="detail-more">
           <summary>{tr("Record IQ")}</summary>
           <RecordBlock entry={entry} />

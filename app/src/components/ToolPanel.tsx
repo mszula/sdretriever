@@ -12,9 +12,11 @@ type Props = {
   status?: ReactNode;
   active: boolean;
   actions: ReactNode;
+  /** Why the button is greyed out (store.whyNot), shown under the description: a disabled button says nothing. */
+  blocked?: string | null;
 };
 
-export function ToolPanel({ icon: Icon, title, about, status, active, actions }: Props) {
+export function ToolPanel({ icon: Icon, title, about, status, active, actions, blocked }: Props) {
   return (
     <section className="tool" data-active={active || undefined}>
       <span className="tool-icon" aria-hidden="true">
@@ -26,6 +28,7 @@ export function ToolPanel({ icon: Icon, title, about, status, active, actions }:
           {active && <span className="lamp on" aria-hidden="true" />}
         </h3>
         <p className="note">{active && status ? status : about}</p>
+        {!active && blocked && <p className="note small blocked">{blocked}</p>}
       </div>
       <div className="tool-actions">{actions}</div>
     </section>

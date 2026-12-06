@@ -4,7 +4,7 @@ import init, { RtlSweep } from "../dsp/pkg/eter_dsp.js";
 import { AIRSPY_GAIN_STEPS, AIRSPY_USB_FILTERS, Airspy } from "./airspy.ts";
 import { AIRSPYHF_RANGE, AirspyHf } from "./airspyhf.ts";
 import { scope } from "./scope.ts";
-import { findDevice, type FromRadio, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { findDevice, openRetrying, type FromRadio, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const PREVIEW_MS = 700;
 const STEP_TIMEOUT_MS = 3000; // WebUSB transfers have no timeout of their own (see rtlsdr.worker.ts)
@@ -127,9 +127,12 @@ const isAirspy = (d: USBDevice) => AIRSPY_USB_FILTERS.some((f) => f.vendorId ===
 
 async function open(vendorId: number, productId: number, serial: string, nth?: number) {
   await ready;
-  usb = await findDevice(vendorId, productId, serial, nth);
-  await deadline(usb.open());
-  tuner = await deadline(isAirspy(usb) ? airspyTuner(usb) : airspyHfTuner(usb), 6000);
+  const u = await findDevice(vendorId, productId, serial, nth);
+  usb = u;
+  tuner = await openRetrying(u, async () => {
+    await deadline(u.open());
+    return deadline(isAirspy(u) ? airspyTuner(u) : airspyHfTuner(u), 6000);
+  });
   post({ type: "opened", name: tuner.name, detail: tuner.detail, minHz: tuner.minHz, maxHz: tuner.maxHz });
 }
 
@@ -164,7 +167,8 @@ async function scan(s: ScanSettings, id: number) {
   let t = tuner ?? (await reopen());
   const lo = Math.max(t.minHz, Math.floor(s.loMhz) * 1e6);
   const hi = Math.min(t.maxHz, Math.ceil(s.hiMhz) * 1e6);
-  if (hi <= lo) throw new Error(`the range is outside what ${t.name} can receive`);
+  // nothing of it within reach (a page's bands on the other end of the spectrum): idle, and the UI says why
+  if (hi <= lo) return;
   let gain = s.rtlGain;
   let stalled = false;
   const guarded = async <T>(op: (t: Tuner) => Promise<T>): Promise<T> => {

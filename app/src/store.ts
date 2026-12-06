@@ -16,8 +16,8 @@ import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded } from "./inventory.ts";
 import { stationWhat } from "./aprs.ts";
-import { bandAt } from "./bands.ts";
-import { getLang, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
+import { bandAt, formatFreq } from "./bands.ts";
+import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
 import { AIRSPY_USB_FILTERS } from "./radio/airspy.ts";
 import { AIRSPYHF_USB_FILTERS } from "./radio/airspyhf.ts";
@@ -101,12 +101,44 @@ export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "apr
 
 const FEATURES: Record<RadioKind, ReadonlySet<Feature>> = {
   hackrf: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2"]),
-  // the decoders that stream (aircraft, devices, APRS…) run in the HackRF worker only so far
-  rtlsdr: new Set<Feature>(["listen", "capture"]),
+  // every decoder runs at 2–2.4 MS/s, within what the stick delivers; IQ recording only for narrow signals (below)
+  rtlsdr: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2"]),
   // the Airspy worker only sweeps so far
   airspy: new Set<Feature>(),
   airspyhf: new Set<Feature>(),
 };
+
+/** How long a radio may stay "connecting" before it counts as not answering. */
+const CONNECT_TIMEOUT_MS = 30_000;
+
+/** A message that shows a radio in error works again: it plays, decodes or captured something. */
+function alive(m: FromRadio): boolean {
+  switch (m.type) {
+    case "capture":
+    case "audio":
+    case "aircraft":
+    case "ismEvents":
+    case "aprs":
+    case "dmr":
+    case "sondes":
+    case "vdl2":
+      return true;
+    case "listening":
+    case "tracking":
+    case "sensing":
+    case "aprsListening":
+    case "dmrListening":
+    case "sondeListening":
+      return m.freqHz !== null;
+    case "vdl2Listening":
+      return m.on;
+    default:
+      return false;
+  }
+}
+
+/** The fastest IQ recording a radio makes (recordingPlan picks 2.28, 8 or 20 MS/s by the signal's width). */
+const MAX_RECORD_FS: Record<RadioKind, number> = { hackrf: 20e6, rtlsdr: 2.56e6, airspy: 0, airspyhf: 0 };
 
 /** How a radio captures for recognition. */
 type Profile = {
@@ -568,8 +600,20 @@ class Store {
     this.workers.set(id, { kind, radio, analysis });
     radio.onmessage = (e: MessageEvent<FromRadio>) => this.onRadio(id, e.data);
     analysis.onmessage = (e: MessageEvent<FromAnalysis>) => this.onAnalysis(id, e.data);
+    // a worker that fails to load or throws outside its own handlers would otherwise leave the radio "connecting"
+    // (or silently not recognising) for good
+    const failed = (what: string) => (e: ErrorEvent) => {
+      if (this.workers.get(id)?.radio === radio) this.setRadio(id, { status: "error", error: `${what}: ${e.message || "failed to load"}` });
+    };
+    radio.onerror = failed("radio worker");
+    analysis.onerror = failed("analysis worker");
     this.set({ radios: { ...this.snap.radios, [id]: newRadio(id, kind) } });
     this.toRadio(id, open);
+    // opening takes a few seconds (RTL-SDR retries for a while when the page before still holds it); a radio that
+    // has not answered by then is not going to
+    setTimeout(() => {
+      if (this.workers.get(id)?.radio === radio && this.snap.radios[id]?.status === "connecting") this.setRadio(id, { status: "error", error: "no answer" });
+    }, CONNECT_TIMEOUT_MS);
   }
 
   private detach(id: RadioId) {
@@ -638,6 +682,19 @@ class Store {
     return this.radiosFor(f, hz).length > 0;
   }
 
+  /** Why no connected radio can do `f` at `hz`, in words for a greyed-out button; null when one can. */
+  whyNot(f: Feature, hz: number): string | null {
+    if (this.canDo(f, hz)) return null;
+    const radios = Object.values(this.snap.radios);
+    if (!radios.length) return tr("Connect a radio first.");
+    if (radios.every((r) => r.status === "connecting")) return tr("The radio is still connecting.");
+    if (!radios.some((r) => FEATURES[r.kind].has(f))) {
+      const kinds = (Object.keys(FEATURES) as RadioKind[]).filter((k) => FEATURES[k].has(f)).map((k) => NAMES[k]);
+      return tr("The connected radios can't do this yet. It needs {radios}.", { radios: new Intl.ListFormat(locale(), { type: "disjunction" }).format(kinds) });
+    }
+    return tr("{freq} is outside what the connected radios receive.", { freq: formatFreq(hz) });
+  }
+
   /** A radio for a session at `hz`, freed of everything else (captures, other sessions); the one the session
    *  already runs on stays if it reaches `hz`. Null if no radio can. */
   private takeRadio(f: Feature, hz: number, current?: RadioId): RadioId | null {
@@ -664,6 +721,9 @@ class Store {
     const r = this.snap.radios[id];
     if (!r) return;
     const kind = r.kind;
+    // an error stays on the radio's line until it works again, not for good: a stall it recovered from or a
+    // failed capture would otherwise hide that it plays or decodes now
+    if (r.status === "error" && alive(m)) this.setRadio(id, { status: "ready", error: undefined });
     switch (m.type) {
       case "opened":
         this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz });
@@ -1330,8 +1390,18 @@ class Store {
 
   /** Records `seconds` of IQ around a signal (HackRF) and keeps it as a SigMF archive to download; the sweep
    *  pauses meanwhile. The rate follows the signal's width; at most 100 MB. */
+  /** A radio that records this signal's IQ: one reaching it that samples as fast as its width needs. */
+  private recorder(e: Entry): RadioId | undefined {
+    const { sampleRate } = recordingPlan(e);
+    return this.radiosFor("record", e.s.freq).find((id) => MAX_RECORD_FS[this.snap.radios[id].kind] >= sampleRate);
+  }
+
+  canRecord(e: Entry): boolean {
+    return this.recorder(e) !== undefined;
+  }
+
   recordIq(e: Entry, seconds: number) {
-    const radio = this.radiosFor("record", e.s.freq)[0];
+    const radio = this.recorder(e);
     if (!radio || this.snap.recording?.state === "recording") return;
     const { sampleRate, centerHz, signalHz, maxSeconds } = recordingPlan(e);
     const secs = Math.min(seconds, maxSeconds);

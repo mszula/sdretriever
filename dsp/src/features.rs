@@ -138,7 +138,9 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     // OFDM sums many carriers, so its envelope varies a lot (Rayleigh, CV ≈ 0.52); a constant-envelope signal
     // that repeats itself (an FM station playing a tone) would otherwise pass the cyclic-prefix test
     let ofdm = if envelope.cv > 0.3 { ofdm(&x, fs_c, &bursts) } else { None };
-    let fm = if (60e3..=350e3).contains(&width) && envelope.cv < 0.35 {
+    // a weak station's envelope is as rough as noise (an RTL stick hears FM at 9-10 dB with CV 0.37-0.41), yet its
+    // pilot still shows: whatever the envelope, the pilot and RDS decide (classify), and noise has neither
+    let fm = if (60e3..=350e3).contains(&width) {
         let (mpx, fs_mpx, _) = mpx_of(iq, fs, offset_hz);
         let d = decode_mpx(&mpx, fs_mpx);
         let mean = mpx.iter().sum::<f32>() / mpx.len().max(1) as f32;
@@ -619,6 +621,20 @@ mod tests {
         let fm = f.fm.expect("FM");
         assert!(fm.pilot_snr_db > 15.0 && fm.rds_groups > 5, "{fm:?}");
         assert!(f.ofdm.is_none());
+    }
+
+    #[test]
+    fn weak_fm_still_shows_its_pilot() {
+        // noise roughens the envelope past what a constant-envelope signal shows, as on an RTL stick's weak
+        // stations (recorded 2026-12-06: 9-10 dB, CV 0.37-0.41, pilot 11-13 dB); the same noise alone is no station
+        let fs = 2.28e6;
+        let weak = analyze(&cs8_to_complex(&synth_cs8(fs, 1.5, &[SynthStation::example(400e3)], 0.7, 9)), fs, 400e3, 200e3);
+        assert!(weak.envelope.cv > 0.35, "rough envelope: {}", weak.envelope.cv);
+        let fm = weak.fm.as_ref().expect("the FM path runs");
+        assert!(fm.pilot_snr_db > 10.0, "{fm:?}");
+        assert_eq!(crate::classify::classify(&weak).class, "fm_broadcast");
+        let noise = analyze(&cs8_to_complex(&synth_cs8(fs, 1.5, &[], 0.7, 9)), fs, 400e3, 200e3);
+        assert!(!crate::classify::classify(&noise).class.starts_with("fm_broadcast"), "{:?}", noise.fm);
     }
 
     #[test]
