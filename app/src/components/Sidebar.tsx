@@ -10,6 +10,7 @@ import { NAV_SCREENS, SCREENS, screenOf } from "../screens.ts";
 import type { Entry } from "../signals.ts";
 import { PRESETS, store, useStore, type RadioState } from "../store.ts";
 import { screenColor } from "./Screens.tsx";
+import { dabStation } from "../dab.ts";
 
 type Props = { page: Page; entries: Entry[]; open: boolean; onClose: () => void };
 
@@ -220,7 +221,10 @@ function Busy() {
   const mhz = (hz: number, d = 3) => `${num(hz / 1e6, d)} MHz`;
   const what: [string, () => void][] = [];
   if (snap.listening)
-    what.push([tr("Listening to {name}", { name: snap.listening.station?.ps.trim() || mhz(snap.listening.freqHz, 2) }), () => void store.endListening()]);
+    what.push([
+      tr("Listening to {name}", { name: snap.listening.station?.ps.trim() || dabStation(snap.listening) || mhz(snap.listening.freqHz, 2) }),
+      () => void store.endListening(),
+    ]);
   if (snap.tracking) what.push([tr("Tracking aircraft ({n})", { n: snap.tracking.aircraft.length }), () => store.endTracking()]);
   if (snap.sensing) what.push([tr("Listening on {freq}", { freq: mhz(snap.sensing.freqHz) }), () => store.endSensing()]);
   if (snap.dmr) what.push([`DMR ${mhz(snap.dmr.freqHz, 4)}`, () => store.endDmr()]);

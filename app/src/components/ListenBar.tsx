@@ -3,10 +3,13 @@
 import { Headphones, Pencil, Square, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { formatFreq } from "../bands.ts";
+import { audioServices, codecText } from "../dab.ts";
 import { locale, num, tr } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { SquelchKind } from "../radio/protocol.ts";
-import { store, useStore } from "../store.ts";
+import { dabBlock } from "../screens.ts";
+import { store, useStore, type Listening } from "../store.ts";
 
 const MIN_HZ = 1e6;
 const MAX_HZ = 6e9;
@@ -30,6 +33,7 @@ export function ListenBar() {
   }, [mode]);
 
   if (!l) return null;
+  if (l.settings.mode === "dab") return <DabReceiver l={l} volume={snap.volume} />;
   const s = l.settings;
   const info = modeInfo(s.mode);
   const step = (dir: number, by = place) => {
@@ -134,6 +138,72 @@ export function ListenBar() {
           <Volume2 size={16} aria-hidden="true" />
           <span className="sr-only">{tr("Volume")}</span>
           <input type="range" min={0} max={1} step={0.05} value={snap.volume} onChange={(e) => store.setVolume(Number(e.target.value))} />
+        </label>
+
+        <button className="btn rx-stop" onClick={() => void store.endListening()}>
+          <Square className="icon" size={14} aria-hidden="true" /> {tr("Stop listening")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Listening to a DAB ensemble: the station and what is on, the ensemble's other stations to switch to (no
+ *  retuning), how the signal is doing. */
+function DabReceiver({ l, volume }: { l: Listening; volume: number }) {
+  const st = l.dab ?? null;
+  const stations = audioServices(st?.services ?? []);
+  const sid = l.settings.dabSid ?? st?.sid ?? null;
+  const station = st?.services.find((x) => x.sid === sid) ?? null;
+  const block = dabBlock(l.freqHz);
+  const playing = !!(l.live && st?.synced && st.decoding && st.codec);
+  const name = station?.label ?? (sid ? `SId ${sid}` : null);
+  const state = !l.live || !st ? tr("Tuning…") : !st.synced ? tr("Looking for the DAB signal…") : !st.decoding ? tr("Reading the station list…") : !st.codec ? tr("Waiting for the audio…") : null;
+  const where = [st?.ensemble ?? tr("DAB ensemble"), block && tr("block {block}", { block }), formatFreq(l.freqHz, 3)].filter(Boolean).join(" · ");
+  return (
+    <section className="receiver" aria-label={tr("Receiver")}>
+      <div className="rx-head">
+        <span className={`lamp${playing ? " on" : ""}`} aria-hidden="true" />
+        <Headphones className="icon" size={16} aria-hidden="true" />
+        <span className="rx-state">{where}</span>
+        {st?.label && <span className="rx-rt">{st.label}</span>}
+      </div>
+
+      <div className="rx-dab" aria-live="polite">
+        <span className="rx-station">{name ?? tr("DAB radio")}</span>
+        <span className="rx-dab-facts">
+          {state ??
+            [
+              st?.codec && codecText(st.codec, station?.bitrate_kbps),
+              st && tr("reception {pct} %", { pct: Math.round(st.fic_quality * 100) }),
+              st && st.audio.lost > 0 && tr("{lost} of {total} lost", { lost: st.audio.lost, total: st.audio.ok + st.audio.lost }),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+        </span>
+        {l.dabError && <span className="rx-dab-facts warn">{tr("The browser can't decode this audio: {error}", { error: l.dabError })}</span>}
+      </div>
+
+      <div className="rx-controls">
+        {stations.length > 1 && (
+          <select
+            className="btn rx-pick"
+            aria-label={tr("Station")}
+            value={sid ?? ""}
+            onChange={(e) => store.tune({ settings: { ...l.settings, dabSid: e.target.value } })}
+          >
+            {stations.map((x) => (
+              <option key={x.sid} value={x.sid}>
+                {x.label ?? `SId ${x.sid}`}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <label className="rx-volume">
+          <Volume2 size={16} aria-hidden="true" />
+          <span className="sr-only">{tr("Volume")}</span>
+          <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => store.setVolume(Number(e.target.value))} />
         </label>
 
         <button className="btn rx-stop" onClick={() => void store.endListening()}>

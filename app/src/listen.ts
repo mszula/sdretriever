@@ -24,7 +24,13 @@ export const MODES: ModeInfo[] = [
   { mode: "cw", short: "CW", get label() { return tr("Morse code, 700 Hz tone"); }, widths: [500, 250, 1000], step: 50 },
 ];
 
-export const modeInfo = (m: ListenMode): ModeInfo => MODES.find((x) => x.mode === m)!;
+/** DAB: not a mode to pick for any signal (the station list of an ensemble starts it), but listening has one. */
+export const DAB_MODE: ModeInfo = { mode: "dab", short: "DAB", get label() { return tr("DAB and DAB+ digital radio"); }, widths: [1_536_000], step: 1e3 };
+
+export const modeInfo = (m: ListenMode): ModeInfo => (m === "dab" ? DAB_MODE : MODES.find((x) => x.mode === m)!);
+
+/** Settings for a DAB ensemble (tuned to its block centre): the station `sid` or, without one, the first. */
+export const dabSettings = (sid?: string): ListenSettings => ({ mode: "dab", bandwidthHz: 1_536_000, squelch: "off", squelchDb: -50, dabSid: sid });
 
 export function settingsFor(mode: ListenMode, prev?: ListenSettings): ListenSettings {
   return {

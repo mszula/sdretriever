@@ -2152,6 +2152,43 @@ ul.plain.summary li {
   accent-color: var(--panel-ink);
 }
 
+/* DAB: the station's name where the dial is, what is on and how it arrives under it */
+.rx-dab {
+  grid-area: dial;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rx-station {
+  font-family: var(--condensed);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rx-dab-facts {
+  font-size: 13px;
+  color: var(--panel-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.rx-dab-facts.warn {
+  color: var(--lamp);
+}
+
+.btn.rx-pick {
+  height: 30px;
+  max-width: 16em;
+  background: var(--panel-2);
+  border-color: #4a5668;
+  color: var(--panel-ink);
+  font: inherit;
+}
+
 .btn.rx-stop {
   margin-left: auto;
   height: 30px;

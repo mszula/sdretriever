@@ -7,6 +7,7 @@ pub mod aprs;
 pub mod ble;
 pub mod classify;
 pub mod dab;
+pub mod dab_audio;
 pub mod dect;
 pub mod dmr;
 pub mod dvbt2;

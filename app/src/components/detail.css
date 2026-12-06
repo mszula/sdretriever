@@ -59,6 +59,14 @@
   border-bottom-right-radius: 0;
 }
 
+/* a station of a DAB ensemble, its play button on the right */
+.devices li.dab-station {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .listen-split .mode-pick {
   /* the options are long: the closed list shows only its first line */
   width: 9.5em;

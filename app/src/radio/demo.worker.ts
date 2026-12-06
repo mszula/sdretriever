@@ -1,8 +1,9 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora } from "../dsp/pkg/eter_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
+import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
@@ -248,8 +249,38 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
 }
 
-let chain: ListenChain | null = null;
+let chain: ListenChain | DabChain | null = null;
 const rds = () => (rdsClient ??= new RdsClient());
+
+/** The demo's DAB clips (public/demo): AAC for the DAB+ stations, Layer II for the MP2 one. */
+let dabClips: Promise<[Uint8Array, Uint8Array]> | null = null;
+const clip = (name: string) =>
+  fetch(`/demo/${name}`)
+    .then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0)))
+    .then((b) => new Uint8Array(b))
+    .catch(() => new Uint8Array(0));
+
+/** A demo DAB ensemble streamed at real-time pace into the DAB chain (the scene's blocks 12A and 12D). */
+async function listenDab(freqHz: number, settings: ListenSettings) {
+  const token = ++dabToken;
+  dabClips ??= Promise.all([clip("dab-aac.bin"), clip("dab-mp2.bin")]);
+  const [aac, mp2] = await dabClips;
+  // stopped or replaced while the clips loaded
+  if (token !== dabToken) return;
+  const which = Math.abs(freqHz - 229.072e6) < Math.abs(freqHz - 223.936e6) ? 1 : 0;
+  const fs = 2_048_000;
+  const tx = new DabDemo(which, 0, aac, mp2, 11);
+  const c = new DabChain(fs, freqHz, freqHz, settings, post);
+  chain = c;
+  const chunk = 131_072;
+  post({ type: "listening", freqHz });
+  listenTimer = setInterval(() => {
+    if (chain === c) c.push(tx.next(chunk));
+  }, (chunk / fs) * 1000);
+  dabTx = tx;
+}
+let dabTx: DabDemo | null = null;
+let dabToken = 0;
 
 function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) {
   if (chain?.retune(freqHz, settings)) {
@@ -265,6 +296,10 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopVdl2(false);
   if (timer) clearInterval(timer);
   timer = null;
+  if (settings.mode === "dab") {
+    void listenDab(freqHz, settings);
+    return;
+  }
   const fs = 2_280_000;
   const nearest = fmStations().sort((a, b) => Math.abs(a.e.mhz * 1e6 - freqHz) - Math.abs(b.e.mhz * 1e6 - freqHz))[0];
   // a few seconds at +300 kHz, played in a loop at real-time pace: the nearest FM station for wide FM, keyed AM
@@ -524,11 +559,14 @@ function stopAprs(resume = true, announce = true) {
 }
 
 function stopListen(resume = true, announce = true) {
+  dabToken++;
   if (!listenTimer) return;
   clearInterval(listenTimer);
   listenTimer = null;
   chain?.free();
   chain = null;
+  dabTx?.free();
+  dabTx = null;
   if (announce) post({ type: "listening", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
 }

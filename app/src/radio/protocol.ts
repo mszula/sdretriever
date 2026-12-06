@@ -38,7 +38,8 @@ export type ToRadio =
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
-   *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. */
+   *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. DAB: `freqHz`
+   *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
   | { type: "listen"; freqHz: number; settings: ListenSettings; deemphasisUs: number }
   | { type: "stopListen" }
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
@@ -60,13 +61,20 @@ export type ToRadio =
   | { type: "vdl2"; channels: number[] }
   | { type: "stopVdl2" };
 
-/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW. */
-export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw";
+/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio. */
+export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab";
 
 /** Squelch: always open, open on a channel standing over the band beside it, or over a power level. */
 export type SquelchKind = "off" | "auto" | "level";
 
-export type ListenSettings = { mode: ListenMode; bandwidthHz: number; squelch: SquelchKind; squelchDb: number };
+export type ListenSettings = {
+  mode: ListenMode;
+  bandwidthHz: number;
+  squelch: SquelchKind;
+  squelchDb: number;
+  /** DAB: the station (SId, hex) of the ensemble to play; none yet: the first one with audio. */
+  dabSid?: string;
+};
 
 export type FromRadio =
   | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
@@ -80,7 +88,11 @@ export type FromRadio =
   | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number }
   | { type: "captureFailed"; id: number; message: string }
   | { type: "listening"; freqHz: number | null }
-  | { type: "audio"; samples: Float32Array; rate: number }
+  /** `channels`: 2 for interleaved stereo (DAB), else mono. */
+  | { type: "audio"; samples: Float32Array; rate: number; channels?: number }
+  /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
+   *  when the browser's decoder refused the stream. */
+  | { type: "dabStatus"; status: DabStatus; audioError: string | null }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
@@ -398,6 +410,43 @@ export type DabReport = {
   ensemble_short: string | null;
   services: DabService[];
   seconds: number;
+};
+
+/** The station's audio as the browser decodes it (`dab_audio::Codec`). */
+export type DabCodec = {
+  /** "aac" (DAB+) or "mp2" (DAB). */
+  kind: "aac" | "mp2";
+  /** WebCodecs codec string. */
+  codec: string;
+  /** "HE-AAC v2", "HE-AAC", "AAC-LC", "MPEG Layer II". */
+  name: string;
+  sample_rate: number;
+  channels: number;
+  /** AudioSpecificConfig (AAC only). */
+  description: number[];
+  frame_samples: number;
+};
+
+/** Listening to a DAB ensemble (`dab_audio::Status`). */
+export type DabStatus = {
+  synced: boolean;
+  frames: number;
+  /** Share of good FIBs over the last frames (0–1). */
+  fic_quality: number;
+  freq_offset_hz: number;
+  null_db: number;
+  ensemble_id: string | null;
+  ensemble: string | null;
+  ensemble_short: string | null;
+  services: DabService[];
+  /** The station asked for, and whether its sub-channel is being decoded. */
+  sid: string | null;
+  decoding: boolean;
+  codec: DabCodec | null;
+  /** Super frames (DAB+) or frames (MP2) through and lost; bytes Reed-Solomon put right. */
+  audio: { ok: number; lost: number; fixed: number };
+  /** Dynamic label: what is on now. */
+  label: string | null;
 };
 
 /** DVB-T2 from its P1 symbols (`dvbt2::Report`). */

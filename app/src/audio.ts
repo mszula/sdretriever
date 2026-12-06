@@ -26,13 +26,14 @@ export class AudioPlayer {
     this.gain = gain;
   }
 
-  /** Lazily starts at the rate of the first chunk; the click that asked to listen already unlocked audio. */
-  push(samples: Float32Array, rate: number) {
+  /** Lazily starts at the rate of the first chunk; the click that asked to listen already unlocked audio.
+   *  `channels`: 2 for interleaved stereo. */
+  push(samples: Float32Array, rate: number, channels = 1) {
     if (!this.ctx || this.rate !== rate) {
       this.starting ??= this.start(rate).finally(() => (this.starting = null));
       return;
     }
-    this.node?.port.postMessage(samples, [samples.buffer]);
+    this.node?.port.postMessage({ samples, channels }, [samples.buffer]);
   }
 
   setVolume(v: number) {

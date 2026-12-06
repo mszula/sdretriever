@@ -2,6 +2,7 @@
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
 import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
 import { HackRF, SWEEP } from "./hackrf.ts";
+import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
@@ -15,7 +16,7 @@ let asmKey = "";
 let sweep = 0;
 /** The sweep to come back to after a capture or listening. */
 let lastScan: ScanSettings | null = null;
-let listener: ListenChain | null = null;
+let listener: ListenChain | DabChain | null = null;
 let tracker: AdsbTracker | null = null;
 /** VGA that gave a good level last time, per 10 MHz, so captures start close to the right gain. */
 const vgaMemory = new Map<number, number>();
@@ -267,6 +268,7 @@ async function narrowCapture(id: number, centerHz: number, outRate: number, seco
 
 const LISTEN_FS = 2_280_000; // 5 × 456 kHz: integer decimation all the way down to audio
 const LISTEN_OFFSET = 300e3; // keep the station away from HackRF's DC spike
+const DAB_FS = 2_048_000; // DAB's own rate, tuned to the block centre: its middle carrier is empty anyway
 
 const rds = () => (rdsClient ??= new RdsClient());
 
@@ -286,12 +288,14 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   await stopVdl2(false);
   await pauseSweep();
   const r = radio;
-  const center = freqHz - LISTEN_OFFSET;
-  const vga = await autoGain(center, LISTEN_FS);
-  const chain = new ListenChain(LISTEN_FS, center, freqHz, settings, deemphasisUs, rds, post);
+  const dab = settings.mode === "dab";
+  const fs = dab ? DAB_FS : LISTEN_FS;
+  const center = dab ? freqHz : freqHz - LISTEN_OFFSET;
+  const vga = await autoGain(center, fs);
+  const chain = dab ? new DabChain(fs, center, freqHz, settings, post) : new ListenChain(fs, center, freqHz, settings, deemphasisUs, rds, post);
   listener = chain;
   post({ type: "listening", freqHz });
-  await r.startReceive(center, LISTEN_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await r.startReceive(center, fs, { lna: LNA, vga, amp: false }, (d) => {
     if (listener === chain) chain.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
 }

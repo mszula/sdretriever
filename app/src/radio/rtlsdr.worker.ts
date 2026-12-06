@@ -5,6 +5,7 @@
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
 import init, { AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener } from "../dsp/pkg/eter_dsp.js";
+import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
@@ -45,6 +46,7 @@ const IN_FLIGHT = 4;
 /** A narrow target sits this far off the middle of the band, away from the DC spike. */
 const OFFSET_HZ = 300e3;
 const LISTEN_FS = 2_280_000; // 5 × 456 kHz: integer decimation all the way down to audio, as on HackRF
+const DAB_FS = 2_048_000; // DAB's own rate: 2048 samples a symbol
 const NARROW_FS = 2_000_000; // long narrow captures (VOR), decimated in WASM as they come
 /** The highest rate the RTL2832U delivers without dropping samples. */
 const MAX_FS = 2_560_000;
@@ -151,7 +153,7 @@ let discard = false;
 /** The stick is set up for the sweep (sample rate, gain); captures and listening change both. */
 let sweepReady = false;
 let sweepFs = SWEEP_FS;
-let chain: ListenChain | null = null;
+let chain: ListenChain | DabChain | null = null;
 let rdsClient: RdsClient | null = null;
 const rds = () => (rdsClient ??= new RdsClient());
 let ismClient: IsmClient | null = null;
@@ -606,11 +608,14 @@ async function narrowCapture(dev: RtlDevice, c: Capture) {
 async function runListen(req: Listen) {
   const dev = await device();
   sweepReady = false;
-  const center = req.freqHz - OFFSET_HZ;
-  await deadline(dev.setSampleRate(LISTEN_FS));
+  // DAB tuned to the block centre: its middle carrier is empty, so the DC spike costs nothing
+  const dab = req.settings.mode === "dab";
+  const fs = dab ? DAB_FS : LISTEN_FS;
+  const center = dab ? req.freqHz : req.freqHz - OFFSET_HZ;
+  await deadline(dev.setSampleRate(fs));
   await deadline(dev.setCenterFrequency(center));
-  await autoGain(dev, center, LISTEN_FS);
-  const c = new ListenChain(LISTEN_FS, center, req.freqHz, req.settings, req.deemphasisUs, rds, post);
+  await autoGain(dev, center, fs);
+  const c = dab ? new DabChain(fs, center, req.freqHz, req.settings, post) : new ListenChain(fs, center, req.freqHz, req.settings, req.deemphasisUs, rds, post);
   chain = c;
   post({ type: "listening", freqHz: req.freqHz });
   try {

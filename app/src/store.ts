@@ -14,6 +14,7 @@ import { PULSES } from "./pulses.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
+import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice } from "./inventory.ts";
 import { stationWhat } from "./aprs.ts";
 import { bandAt, formatFreq } from "./bands.ts";
@@ -41,6 +42,7 @@ import type {
   IsmDevice,
   IsmEvent,
   ListenSettings,
+  DabStatus,
   LteCarrier,
   RadioId,
   RadioKind,
@@ -252,6 +254,10 @@ export type Listening = {
   open: boolean;
   /** The radio confirmed it is tuned and playing. */
   live: boolean;
+  /** DAB: the ensemble and what plays, from the radio twice a second. */
+  dab?: DabStatus | null;
+  /** DAB: why the browser's decoder refused the station's audio. */
+  dabError?: string | null;
 };
 
 export type Tracking = {
@@ -839,7 +845,7 @@ class Store {
         }
         break;
       case "audio":
-        if (this.snap.listening?.radio === id) this.audio.push(m.samples, m.rate);
+        if (this.snap.listening?.radio === id) this.audio.push(m.samples, m.rate, m.channels ?? 1);
         break;
       case "tracking":
         if (this.snap.tracking?.radio !== id) break;
@@ -984,6 +990,15 @@ class Store {
       case "aircraft":
         if (this.snap.tracking?.radio === id) this.set({ tracking: { ...this.snap.tracking, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds } });
         break;
+      case "dabStatus": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.settings.mode !== "dab") break;
+        this.set({ listening: { ...l, dab: m.status, dabError: m.audioError } });
+        // started without a station (the ensemble's names were not read yet): the first with audio, once known
+        const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
+        if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
+        break;
+      }
       case "listenRds": {
         const l = this.snap.listening;
         if (l?.radio !== id) break;

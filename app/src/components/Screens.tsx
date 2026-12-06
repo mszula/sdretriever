@@ -8,7 +8,7 @@ import { classLabel, FAMILIES } from "../classes.ts";
 import { dectMaker } from "../dect.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { isLora, mergeMessage } from "../lora.ts";
-import { guessMode, settingsFor } from "../listen.ts";
+import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { PageHead } from "./PageHead.tsx";
 import { ToolPanel } from "./ToolPanel.tsx";
@@ -24,7 +24,7 @@ import type { SeenNetwork } from "../inventory.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { dabKind } from "../dab.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
-import { dabBlock, SCREENS, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
+import { dabBlock, dabBlockCentre, SCREENS, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
@@ -161,6 +161,33 @@ function ListenButton({ e, mode, name }: { e: Entry; mode: Parameters<typeof set
   );
 }
 
+/** A DAB station played with one click: the ensemble from its block centre, or only the station when another of
+ *  the same ensemble already plays. */
+function DabStationButton({ e, sid, name }: { e: Entry; sid: string; name: string }) {
+  const snap = useStore();
+  const hz = dabBlockCentre(shownFreq(e));
+  const l = snap.listening;
+  const here = hz !== null && l?.settings.mode === "dab" && Math.abs(l.freqHz - hz) < 1e3 ? l : null;
+  const playing = !!here && (here.settings.dabSid ?? here.dab?.sid) === sid;
+  const why = hz === null ? null : store.whyNot("listen", hz);
+  return (
+    <button
+      className="icon-btn"
+      disabled={!playing && (hz === null || !!why)}
+      title={playing ? undefined : (why ?? undefined)}
+      aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name })}
+      aria-pressed={playing}
+      onClick={() => {
+        if (playing) void store.endListening();
+        else if (here) store.tune({ settings: { ...here.settings, dabSid: sid } });
+        else if (hz !== null) store.listen(hz, dabSettings(sid), e.emitter?.id);
+      }}
+    >
+      <Headphones size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
 function RadioSummary({ entries, onSelect }: SProps) {
   const snap = useStore();
   const fm = entries.filter((e) => e.identity?.class.startsWith("fm_broadcast")).sort((a, b) => shownFreq(a) - shownFreq(b));
@@ -214,12 +241,20 @@ function RadioSummary({ entries, onSelect }: SProps) {
             </p>
             {named.length > 0 && (
               <Things
-                items={named.map((s) => ({
-                  key: String(s.sid),
-                  name: s.label,
-                  sub: dabKind(s.kind),
-                  aside: s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : undefined,
-                }))}
+                items={named.map((s) => {
+                  const audio = s.kind === "dab+" || s.kind === "dab";
+                  const l = snap.listening;
+                  const playing = l?.settings.mode === "dab" && Math.abs(l.freqHz - (dabBlockCentre(shownFreq(e)) ?? 0)) < 1e3 && (l.settings.dabSid ?? l.dab?.sid) === s.sid;
+                  return {
+                    key: String(s.sid),
+                    name: s.label,
+                    // what is on, while it plays
+                    sub: (playing && l?.dab?.label) || dabKind(s.kind),
+                    lead: audio ? <DabStationButton e={e} sid={s.sid} name={s.label ?? s.sid} /> : undefined,
+                    playing,
+                    aside: s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : undefined,
+                  };
+                })}
               />
             )}
           </Section>

@@ -1,6 +1,7 @@
 // What each radio is doing right now, in words, and how far along it is: the user should never have to wonder
 // whether anything is happening. Shown under every radio in the menu and on the first page.
 import { formatFreq } from "./bands.ts";
+import { dabStation } from "./dab.ts";
 import { num, tr } from "./i18n.ts";
 import { MIN_SWEEPS, softwareSweep, type RadioState, type Snapshot } from "./store.ts";
 
@@ -21,7 +22,11 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (r.status === "connecting") return { phase: "connecting", text: tr("connecting…") };
   if (r.status === "error") return { phase: "error", text: radioError(r.error) };
   const l = snap.listening;
-  if (l?.radio === r.id) return { phase: "listen", text: l.live ? tr("playing {freq}", { freq: f(l.freqHz) }) : tr("tuning to {freq}…", { freq: f(l.freqHz) }) };
+  if (l?.radio === r.id) {
+    const station = dabStation(l);
+    if (l.live && station) return { phase: "listen", text: tr("playing {station} (DAB)", { station }) };
+    return { phase: "listen", text: l.live ? tr("playing {freq}", { freq: f(l.freqHz) }) : tr("tuning to {freq}…", { freq: f(l.freqHz) }) };
+  }
   if (snap.tracking?.radio === r.id) return { phase: "decode", text: tr("following aircraft on {freq}", { freq: f(snap.tracking.freqHz) }) };
   if (snap.sensing?.radio === r.id) return { phase: "decode", text: tr("listening for devices on {freq}", { freq: f(snap.sensing.freqHz) }) };
   if (snap.aprs?.radio === r.id) return { phase: "decode", text: tr("decoding APRS on {freq}", { freq: f(snap.aprs.freqHz) }) };

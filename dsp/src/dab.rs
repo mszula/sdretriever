@@ -12,16 +12,17 @@ use std::collections::BTreeMap;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::dab_audio::{Protection, SubChannel};
 use crate::fm::Mixer;
 
 pub const FS: f64 = 2_048_000.0;
-const N: usize = 2048;
-const NG: usize = 504;
-const NS: usize = N + NG;
-const NNULL: usize = 2656;
-const FRAME: usize = NNULL + 76 * NS;
-const K: usize = 1536;
-const FIC_BITS: usize = 2304;
+pub(crate) const N: usize = 2048;
+pub(crate) const NG: usize = 504;
+pub(crate) const NS: usize = N + NG;
+pub(crate) const NNULL: usize = 2656;
+pub(crate) const FRAME: usize = NNULL + 76 * NS;
+pub(crate) const K: usize = 1536;
+pub(crate) const FIC_BITS: usize = 2304;
 
 // ---------- tables ----------
 
@@ -44,7 +45,7 @@ const H: [[u32; 16]; 4] = [
 ];
 
 /// The phase reference symbol's value on carrier k (k = -768..=768, 0 is empty).
-fn prs(k: i32) -> Complex32 {
+pub(crate) fn prs(k: i32) -> Complex32 {
     if k == 0 {
         return Complex32::new(0.0, 0.0);
     }
@@ -54,7 +55,7 @@ fn prs(k: i32) -> Complex32 {
 }
 
 /// Carrier of the n-th QPSK symbol (14.6.1).
-fn interleaving() -> Vec<i32> {
+pub(crate) fn interleaving() -> Vec<i32> {
     let mut out = Vec::with_capacity(K);
     let mut p = 0usize;
     for i in 0..2048 {
@@ -70,11 +71,11 @@ fn interleaving() -> Vec<i32> {
 
 const PI_15: u32 = 0b1110_1110_1110_1110_1110_1110_1110_1100;
 const PI_16: u32 = 0b1110_1110_1110_1110_1110_1110_1110_1110;
-const PI_TAIL: u32 = 0b1100_1100_1100_1100_1100_1100;
+pub(crate) const PI_TAIL: u32 = 0b1100_1100_1100_1100_1100_1100;
 
 /// Which of the 3096 mother-code bits of an FIC codeword are sent (11.2.1): 21 blocks with PI 16, 3 with PI 15,
 /// then the 24 tail bits.
-fn fic_puncturing() -> Vec<bool> {
+pub(crate) fn fic_puncturing() -> Vec<bool> {
     let mut keep = Vec::with_capacity(3096);
     for block in 0..24 {
         let v = if block < 21 { PI_16 } else { PI_15 };
@@ -87,7 +88,7 @@ fn fic_puncturing() -> Vec<bool> {
 }
 
 /// Energy dispersal PRBS (10.1): x^9 + x^5 + 1 from all ones.
-fn prbs(n: usize) -> Vec<u8> {
+pub(crate) fn prbs(n: usize) -> Vec<u8> {
     let mut reg: u16 = 0x1FF;
     (0..n)
         .map(|_| {
@@ -99,7 +100,7 @@ fn prbs(n: usize) -> Vec<u8> {
 }
 
 /// Mother code outputs (x0, x1, x2, x3) for input `a` with the six previous inputs in `s` (bit 0 = a_{i-1}).
-fn encode_step(s: usize, a: usize) -> [u8; 4] {
+pub(crate) fn encode_step(s: usize, a: usize) -> [u8; 4] {
     let bit = |d: usize| if d == 0 { a } else { s >> (d - 1) & 1 };
     let x0 = bit(0) ^ bit(2) ^ bit(3) ^ bit(5) ^ bit(6);
     let x1 = bit(0) ^ bit(1) ^ bit(2) ^ bit(3) ^ bit(6);
@@ -108,7 +109,7 @@ fn encode_step(s: usize, a: usize) -> [u8; 4] {
 }
 
 /// Soft Viterbi for the 1/4 mother code, terminated in state 0. `soft`: +1 for a 0 bit, -1 for a 1, 0 unknown.
-fn viterbi(soft: &[f32], info_bits: usize) -> Vec<u8> {
+pub(crate) fn viterbi(soft: &[f32], info_bits: usize) -> Vec<u8> {
     let steps = info_bits + 6;
     let outs: Vec<[[f32; 4]; 2]> = (0..64)
         .map(|s| [0, 1].map(|a| encode_step(s, a).map(|x| 1.0 - 2.0 * x as f32)))
@@ -188,7 +189,7 @@ const EBU_LATIN: [char; 256] = {
     out
 };
 
-fn label_text(charset: u8, bytes: &[u8]) -> String {
+pub(crate) fn label_text(charset: u8, bytes: &[u8]) -> String {
     let s: String = match charset {
         15 => String::from_utf8_lossy(bytes).into_owned(),
         0 => bytes.iter().map(|&b| EBU_LATIN[b as usize]).filter(|&c| c != '\0').collect(),
@@ -239,17 +240,53 @@ pub struct Report {
 }
 
 #[derive(Default)]
-struct Fic {
-    ensemble_id: Option<u16>,
-    ensemble: Option<(String, Option<String>)>,
-    services: BTreeMap<u32, Service>,
+pub(crate) struct Fic {
+    pub(crate) ensemble_id: Option<u16>,
+    pub(crate) ensemble: Option<(String, Option<String>)>,
+    pub(crate) services: BTreeMap<u32, Service>,
     /// SubChId → bit rate.
     bitrates: BTreeMap<u8, u32>,
+    /// SubChId → where the sub-channel sits in the CIF and how it is protected (FIG 0/1).
+    pub(crate) subchannels: BTreeMap<u8, SubChannel>,
 }
 
 impl Fic {
     fn service(&mut self, sid: u32, wide: bool) -> &mut Service {
         self.services.entry(sid).or_insert_with(|| Service { sid: if wide { format!("{sid:08X}") } else { format!("{sid:04X}") }, ..Default::default() })
+    }
+
+    /// One FIC codeword's soft bits (2304, punctured): its three FIBs decoded and the good ones taken in.
+    /// Returns (FIBs, of those with a good CRC).
+    pub(crate) fn codeword(&mut self, cw: &[f32], keep: &[bool], scramble: &[u8]) -> (u32, u32) {
+        let mut mother = vec![0f32; keep.len()];
+        let mut it = cw.iter();
+        for (m, &k) in mother.iter_mut().zip(keep) {
+            if k {
+                *m = *it.next().unwrap_or(&0.0);
+            }
+        }
+        let bits = viterbi(&mother, 768);
+        let bits: Vec<u8> = bits.iter().zip(scramble).map(|(a, b)| a ^ b).collect();
+        let (mut n, mut ok) = (0, 0);
+        for fib in bits.chunks_exact(256) {
+            n += 1;
+            let bytes: Vec<u8> = fib.chunks_exact(8).map(|c| c.iter().fold(0u8, |v, &b| v << 1 | b)).collect();
+            if fib_crc(&bytes[..30]) == u16::from_be_bytes([bytes[30], bytes[31]]) {
+                ok += 1;
+                self.add_fib(&bytes[..30]);
+            }
+        }
+        (n, ok)
+    }
+
+    /// The stations so far, by label, with their bit rates.
+    pub(crate) fn service_list(&self) -> Vec<Service> {
+        let mut services: Vec<Service> = self.services.values().cloned().collect();
+        for s in &mut services {
+            s.bitrate_kbps = s.subchannel.and_then(|c| self.bitrates.get(&c).copied());
+        }
+        services.sort_by(|a, b| a.label.cmp(&b.label));
+        services
     }
 
     /// One FIB's FIGs (30 bytes, CRC already checked).
@@ -275,33 +312,32 @@ impl Fic {
         let b = &d[1..];
         match ext {
             0 if b.len() >= 2 => self.ensemble_id = Some(u16::from_be_bytes([b[0], b[1]])),
-            // sub-channels: the bit rate from the long form (EEP); short-form UEP rates come from table 8
+            // sub-channels: start address, size and protection; the short form (UEP) is an index into table 8
             1 if cn == 0 => {
                 let mut j = 0;
                 while j + 3 <= b.len() {
                     let id = b[j] >> 2;
-                    if b[j + 2] & 0x80 == 0 {
-                        let index = (b[j + 2] & 0x3F) as usize;
-                        if let Some(&rate) = UEP_BITRATE.get(index) {
-                            self.bitrates.insert(id, rate);
-                        }
+                    let start = ((b[j] as u16 & 3) << 8) | b[j + 1] as u16;
+                    let sub = if b[j + 2] & 0x80 == 0 {
+                        let index = b[j + 2] & 0x3F;
                         j += 3;
+                        // the table switch (b6) picks a table nobody defined yet
+                        (b[j - 1] & 0x40 == 0).then(|| SubChannel::uep(id, start, index))
                     } else {
                         if j + 4 > b.len() {
                             break;
                         }
                         let option = b[j + 2] >> 4 & 7;
-                        let level = (b[j + 2] >> 2 & 3) as usize;
-                        let size = ((b[j + 2] as u32 & 3) << 8) | b[j + 3] as u32;
-                        let rate = match option {
-                            0 => Some(size / [12, 8, 6, 4][level] * 8),
-                            1 => Some(size / [27, 21, 18, 15][level] * 32),
-                            _ => None,
-                        };
-                        if let Some(r) = rate {
+                        let level = b[j + 2] >> 2 & 3;
+                        let size = ((b[j + 2] as u16 & 3) << 8) | b[j + 3] as u16;
+                        j += 4;
+                        (option <= 1).then_some(SubChannel { id, start, size, protection: Protection::Eep { b: option == 1, level } })
+                    };
+                    if let Some(sub) = sub {
+                        if let Some(r) = sub.bitrate_kbps() {
                             self.bitrates.insert(id, r);
                         }
-                        j += 4;
+                        self.subchannels.insert(id, sub);
                     }
                 }
             }
@@ -369,16 +405,9 @@ impl Fic {
     }
 }
 
-/// Bit rate (kb/s) of the short-form UEP index (table 8).
-const UEP_BITRATE: [u32; 64] = [
-    32, 32, 32, 32, 32, 48, 48, 48, 48, 48, 56, 56, 56, 56, 64, 64, 64, 64, 64, 80, 80, 80, 80, 80, 96, 96, 96, 96, 96,
-    112, 112, 112, 112, 128, 128, 128, 128, 128, 160, 160, 160, 160, 160, 192, 192, 192, 192, 192, 224, 224, 224, 224,
-    224, 256, 256, 256, 256, 256, 320, 320, 320, 384, 384, 384,
-];
-
 // ---------- receiver ----------
 
-fn median(v: &mut [f32]) -> f32 {
+pub(crate) fn median(v: &mut [f32]) -> f32 {
     let m = v.len() / 2;
     *v.select_nth_unstable_by(m, f32::total_cmp).1
 }
@@ -439,7 +468,7 @@ fn null_starts(x: &[Complex32]) -> (Vec<usize>, f32) {
 
 /// Where symbol 1's prefix really starts relative to the null-based guess, from the prefix correlation over the
 /// first symbols; and the fractional carrier offset from its phase.
-fn fine_timing(x: &[Complex32], start: usize) -> (isize, f64) {
+pub(crate) fn fine_timing(x: &[Complex32], start: usize) -> (isize, f64) {
     let mut best = (0isize, 0f32, Complex32::new(0.0, 0.0));
     for d in -96isize..=96 {
         let mut acc = Complex32::new(0.0, 0.0);
@@ -462,7 +491,7 @@ fn fine_timing(x: &[Complex32], start: usize) -> (isize, f64) {
 }
 
 /// Carriers -768..=768 (index k + 768) of the symbol starting (prefix included) at `p`.
-fn carriers(x: &[Complex32], p: usize, fft: &dyn rustfft::Fft<f32>) -> Vec<Complex32> {
+pub(crate) fn carriers(x: &[Complex32], p: usize, fft: &dyn rustfft::Fft<f32>) -> Vec<Complex32> {
     // start the window in the middle of the prefix: a timing error then only turns phases, the same way in
     // consecutive symbols, and the differential demodulation does not see it
     let mut buf: Vec<Complex32> = x[p + NG / 2..p + NG / 2 + N].to_vec();
@@ -472,7 +501,7 @@ fn carriers(x: &[Complex32], p: usize, fft: &dyn rustfft::Fft<f32>) -> Vec<Compl
 
 /// Whole-carrier offset: the phase reference symbol against its known values, compared carrier to neighbour
 /// (a timing slope and the channel cancel out).
-fn integer_offset(prs_rx: &[Complex32], prs_ref: &[Complex32]) -> i32 {
+pub(crate) fn integer_offset(prs_rx: &[Complex32], prs_ref: &[Complex32]) -> i32 {
     let score = |s: i32| -> f32 {
         let mut acc = Complex32::new(0.0, 0.0);
         for k in -760i32..760 {
@@ -539,30 +568,12 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             soft.extend(d.iter().map(|v| (v.im * s).clamp(-2.0, 2.0)));
         }
         for cw in soft.chunks_exact(FIC_BITS) {
-            let mut mother = vec![0f32; keep.len()];
-            let mut it = cw.iter();
-            for (m, &k) in mother.iter_mut().zip(&keep) {
-                if k {
-                    *m = *it.next().unwrap_or(&0.0);
-                }
-            }
-            let bits = viterbi(&mother, 768);
-            let bits: Vec<u8> = bits.iter().zip(&scramble).map(|(a, b)| a ^ b).collect();
-            for fib in bits.chunks_exact(256) {
-                fibs += 1;
-                let bytes: Vec<u8> = fib.chunks_exact(8).map(|c| c.iter().fold(0u8, |v, &b| v << 1 | b)).collect();
-                if fib_crc(&bytes[..30]) == u16::from_be_bytes([bytes[30], bytes[31]]) {
-                    fibs_ok += 1;
-                    fic.add_fib(&bytes[..30]);
-                }
-            }
+            let (n, ok) = fic.codeword(cw, &keep, &scramble);
+            fibs += n;
+            fibs_ok += ok;
         }
     }
-    let mut services: Vec<Service> = fic.services.into_values().collect();
-    for s in &mut services {
-        s.bitrate_kbps = s.subchannel.and_then(|c| fic.bitrates.get(&c).copied());
-    }
-    services.sort_by(|a, b| a.label.cmp(&b.label));
+    let services = fic.service_list();
     let (ensemble, ensemble_short) = fic.ensemble.map_or((None, None), |(l, s)| (Some(l), s));
     Some(Report {
         frames: nulls.len() as u32,
@@ -587,7 +598,11 @@ pub struct SynthService {
     pub subchannel: u8,
     pub dab_plus: bool,
     pub bitrate_kbps: u32,
+    pub protection: Protection,
 }
+
+/// EEP-3A, the usual protection.
+pub const EEP_3A: Protection = Protection::Eep { b: false, level: 2 };
 
 #[derive(Clone, Debug)]
 pub struct SynthEnsemble {
@@ -597,7 +612,7 @@ pub struct SynthEnsemble {
 }
 
 /// Text in EBU Latin, padded to 16 characters.
-fn ebu_bytes(s: &str) -> [u8; 16] {
+pub(crate) fn ebu_bytes(s: &str) -> [u8; 16] {
     let mut out = [b' '; 16];
     for (i, c) in s.chars().take(16).enumerate() {
         out[i] = EBU_LATIN.iter().position(|&e| e == c && c != '\0').unwrap_or(b'?' as usize) as u8;
@@ -606,14 +621,19 @@ fn ebu_bytes(s: &str) -> [u8; 16] {
 }
 
 /// The FIGs of an ensemble, each a complete FIG (header included).
-fn figs(e: &SynthEnsemble) -> Vec<Vec<u8>> {
+pub(crate) fn figs(e: &SynthEnsemble) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     // FIG 0/0: EId, change flags, alarm, CIF count (zeros will do)
     out.push(vec![0x05, 0x00, (e.eid >> 8) as u8, e.eid as u8, 0, 0]);
-    // FIG 0/1, long form EEP-3A: size = 6n CU for 8n kb/s
-    for s in &e.services {
-        let size = s.bitrate_kbps / 8 * 6;
-        out.push(vec![0x05, 0x01, s.subchannel << 2, 0, 0x80 | (2 << 2) | (size >> 8) as u8, size as u8]);
+    // FIG 0/1: start address and size; the long form for EEP, the short one (table 8 index) for UEP
+    for sub in crate::dab_audio::layout(e) {
+        let (id, start) = (sub.id << 2 | (sub.start >> 8) as u8, sub.start as u8);
+        out.push(match sub.protection {
+            Protection::Eep { b, level } => {
+                vec![0x05, 0x01, id, start, 0x80 | (b as u8) << 4 | level << 2 | (sub.size >> 8) as u8, sub.size as u8]
+            }
+            Protection::Uep { index } => vec![0x05, 0x01, id, start, index & 0x3F],
+        });
     }
     // FIG 0/2: one audio component per service, primary
     for s in &e.services {
@@ -641,7 +661,7 @@ fn figs(e: &SynthEnsemble) -> Vec<Vec<u8>> {
 }
 
 /// FIBs (32 bytes each, CRC included) carrying the FIGs in turn, starting at FIG `from`.
-fn fibs(figs: &[Vec<u8>], count: usize, from: usize) -> Vec<[u8; 32]> {
+pub(crate) fn fibs(figs: &[Vec<u8>], count: usize, from: usize) -> Vec<[u8; 32]> {
     let mut out = Vec::with_capacity(count);
     let mut next = from;
     for _ in 0..count {
@@ -668,7 +688,7 @@ fn fibs(figs: &[Vec<u8>], count: usize, from: usize) -> Vec<[u8; 32]> {
 }
 
 /// One FIC codeword (2304 bits) from three FIBs.
-fn fic_codeword(fibs3: &[[u8; 32]], keep: &[bool], scramble: &[u8]) -> Vec<u8> {
+pub(crate) fn fic_codeword(fibs3: &[[u8; 32]], keep: &[bool], scramble: &[u8]) -> Vec<u8> {
     let bits: Vec<u8> = fibs3.iter().flat_map(|f| f.iter().flat_map(|&b| (0..8).rev().map(move |i| b >> i & 1))).collect();
     let bits: Vec<u8> = bits.iter().zip(scramble).map(|(a, b)| a ^ b).collect();
     let mut s = 0usize;
@@ -681,56 +701,15 @@ fn fic_codeword(fibs3: &[[u8; 32]], keep: &[bool], scramble: &[u8]) -> Vec<u8> {
     mother.iter().zip(keep).filter(|&(_, &k)| k).map(|(&b, _)| b).collect()
 }
 
-/// An ensemble at 2.048 MS/s: `frames` transmission frames, the FIC carrying its FIGs, the MSC random.
+/// An ensemble at 2.048 MS/s: `frames` transmission frames, the FIC carrying its FIGs, the sub-channels random.
 pub fn modulate(e: &SynthEnsemble, frames: usize, seed: u64) -> Vec<Complex32> {
-    let ifft = rustfft::FftPlanner::<f32>::new().plan_fft_inverse(N);
-    let inter = interleaving();
-    let keep = fic_puncturing();
-    let scramble = prbs(768);
-    let all = figs(e);
-    let mut st = seed | 1;
-    let mut rnd = || {
-        st ^= st << 13;
-        st ^= st >> 7;
-        st ^= st << 17;
-        st
-    };
-    let mut out = Vec::with_capacity(frames * FRAME);
-    let mut fig_at = 0;
-    for _ in 0..frames {
-        out.extend(std::iter::repeat_n(Complex32::new(0.0, 0.0), NNULL));
-        let fib12 = fibs(&all, 12, fig_at);
-        fig_at += 12 * 2; // roughly two FIGs a FIB; the exact count does not matter, they keep coming round
-        let fic: Vec<u8> = fib12.chunks(3).flat_map(|g| fic_codeword(g, &keep, &scramble)).collect();
-        let mut z: Vec<Complex32> = (-768..=768).map(prs).collect();
-        for l in 1..=76 {
-            if l > 1 {
-                let p: Vec<u8> = if l <= 4 {
-                    fic[(l - 2) * 2 * K..(l - 1) * 2 * K].to_vec()
-                } else {
-                    (0..2 * K).map(|_| (rnd() & 1) as u8).collect()
-                };
-                for (n, &k) in inter.iter().enumerate() {
-                    let q = Complex32::new(1.0 - 2.0 * p[n] as f32, 1.0 - 2.0 * p[n + K] as f32) * std::f32::consts::FRAC_1_SQRT_2;
-                    z[(k + 768) as usize] *= q;
-                }
-            }
-            let mut buf = vec![Complex32::new(0.0, 0.0); N];
-            for k in -768i32..=768 {
-                buf[((k + N as i32) % N as i32) as usize] = z[(k + 768) as usize];
-            }
-            ifft.process(&mut buf);
-            let scale = 1.0 / (K as f32).sqrt();
-            out.extend(buf[N - NG..].iter().map(|v| v * scale));
-            out.extend(buf.iter().map(|v| v * scale));
-        }
-    }
-    out
+    let mut tx = crate::dab_audio::Transmitter::random(e, seed);
+    (0..frames).flat_map(|_| tx.frame()).collect()
 }
 
 /// The demo's ensemble.
 pub fn demo_ensemble() -> SynthEnsemble {
-    let svc = |sid, label, subchannel, bitrate_kbps| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps };
+    let svc = |sid, label, subchannel, bitrate_kbps| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps, protection: EEP_3A };
     SynthEnsemble {
         eid: 0x3201,
         label: "Mux Próba eter",
@@ -738,14 +717,14 @@ pub fn demo_ensemble() -> SynthEnsemble {
             svc(0x3211, "Radio Łąka", 1, 64),
             svc(0x3212, "Jazz Żółw", 2, 48),
             svc(0x3213, "Wiadomości 24", 3, 72),
-            SynthService { sid: 0x3214, label: "Klasyka MP2", subchannel: 4, dab_plus: false, bitrate_kbps: 128 },
+            SynthService { sid: 0x3214, label: "Klasyka MP2", subchannel: 4, dab_plus: false, bitrate_kbps: 96, protection: EEP_3A },
         ],
     }
 }
 
 /// The demo's second ensemble, on another block.
 pub fn demo_second() -> SynthEnsemble {
-    let svc = |sid, label, subchannel| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps: 56 };
+    let svc = |sid, label, subchannel| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps: 56, protection: EEP_3A };
     SynthEnsemble {
         eid: 0x3102,
         label: "Mux lokalny",

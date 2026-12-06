@@ -13,14 +13,14 @@ import { PULSES } from "../pulses.ts";
 import type { SeenNetwork, Sighting } from "../inventory.ts";
 import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
-import { dabBlock, tvChannel, wifiChannel } from "../screens.ts";
-import { dabKind } from "../dab.ts";
-import { guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
+import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
+import { audioServices, dabKind } from "../dab.ts";
+import { dabSettings, guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
 import { ago, clock, locale, num, tr, trn } from "../i18n.ts";
 import { toMorse } from "../morse.ts";
 import { arfcnHz, lteWidthMhz, operatorName } from "../plmn.ts";
 import { kindText, shownFreq, type Entry } from "../signals.ts";
-import { recordingPlan, store, useStore, type Sensing, type Tracking } from "../store.ts";
+import { recordingPlan, store, useStore, type Listening, type Sensing, type Tracking } from "../store.ts";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { PlacesMap, STRENGTH, TX_MARK } from "./PlacesMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
@@ -54,6 +54,13 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   // any connected radio that reaches the frequency: listening no longer waits for a particular one
   const canListen = audible && store.canListen(freq);
   const listeningHere = snap.listening && Math.abs(snap.listening.freqHz - freq) <= Math.max((s.freq_hi - s.freq_lo) / 2, 10e3);
+  // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
+  const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
+  const dabListening = dabHz !== null && snap.listening?.settings.mode === "dab" && Math.abs(snap.listening.freqHz - dabHz) < 1e3 ? snap.listening : null;
+  const dabWhyNot = dabHz !== null ? store.whyNot("listen", dabHz) : null;
+  // another station of the ensemble already playing: no retuning, the receiver keeps what it knows
+  const listenDab = (sid?: string) =>
+    dabListening ? store.tune({ settings: { ...dabListening.settings, dabSid: sid } }) : dabHz !== null && store.listen(dabHz, dabSettings(sid), emitter?.id);
   const listen = (mode: typeof listenMode) => store.listen(freq, settingsFor(mode, snap.listening?.settings), emitter?.id);
   const canRecognize = store.canRecognize(s);
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
@@ -94,9 +101,18 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       </header>
 
       <div className="detail-actions">
-        {listeningHere ? (
+        {listeningHere || dabListening ? (
           <button className="btn primary" onClick={() => void store.endListening()}>
             <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop listening")}
+          </button>
+        ) : dabHz !== null ? (
+          <button
+            className="btn primary"
+            disabled={!!dabWhyNot}
+            title={dabWhyNot ?? tr("Plays the first station; switch stations in the receiver.")}
+            onClick={() => listenDab(audioServices(identity?.dab?.services ?? [])[0]?.sid)}
+          >
+            <Headphones className="icon" size={16} aria-hidden="true" /> {tr("Listen (DAB)")}
           </button>
         ) : (
           canListen && (
@@ -135,7 +151,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
           </button>
         )}
       </div>
-      {listeningHere && (
+      {listeningHere && !dabListening && (
         <p className="note small detail-hint">{snap.listening!.live ? tr("Change mode and tuning in the receiver.") : tr("Tuning…")}</p>
       )}
 
@@ -149,7 +165,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
-      {identity?.dab && <DabBlock dab={identity.dab} freq={freq} />}
+      {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dabListening} whyNot={dabWhyNot} onListen={listenDab} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={freq} />}
@@ -393,10 +409,21 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
   );
 }
 
-function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number }) {
+type DabProps = {
+  dab: DabReport & { at: number };
+  freq: number;
+  /** Listening to this ensemble now: its live station list and what is on. */
+  listening: Listening | null;
+  whyNot: string | null;
+  onListen: (sid: string) => void;
+};
+
+function DabBlock({ dab, freq, listening, whyNot, onListen }: DabProps) {
   const time = clock(dab.at);
   const block = dabBlock(freq) ?? "?";
-  const named = dab.services.filter((s) => s.label);
+  const live = listening?.dab?.services.length ? listening.dab : null;
+  const named = (live?.services ?? dab.services).filter((s) => s.label);
+  const playing = listening ? (listening.settings.dabSid ?? listening.dab?.sid ?? null) : null;
   return (
     <div className="rds dab">
       <div className="ps">{dab.ensemble ?? tr("DAB multiplex")}</div>
@@ -415,17 +442,38 @@ function DabBlock({ dab, freq }: { dab: DabReport & { at: number }; freq: number
       </div>
       {named.length > 0 && (
         <ul className="devices">
-          {named.map((s) => (
-            <li key={s.sid}>
-              <div className="what">{s.label}</div>
-              <div className="meta">
-                {[dabKind(s.kind), s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : null, `SId ${s.sid}`].filter(Boolean).join(", ")}
-              </div>
-            </li>
-          ))}
+          {named.map((s) => {
+            const audio = s.kind === "dab+" || s.kind === "dab";
+            const now = playing === s.sid;
+            return (
+              <li key={s.sid} className="dab-station">
+                <div>
+                  <div className="what">{s.label}</div>
+                  <div className="meta">
+                    {[dabKind(s.kind), s.bitrate_kbps ? `${s.bitrate_kbps} kb/s` : null, `SId ${s.sid}`].filter(Boolean).join(", ")}
+                  </div>
+                  {now && listening?.dab?.label && <div className="facts">{listening.dab.label}</div>}
+                </div>
+                {audio &&
+                  (now ? (
+                    <button className="btn" onClick={() => void store.endListening()}>
+                      <Square className="icon" size={14} aria-hidden="true" /> {tr("Stop")}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn"
+                      disabled={!!whyNot}
+                      title={whyNot ?? tr("Listen to {station}", { station: s.label ?? s.sid })}
+                      onClick={() => onListen(s.sid)}
+                    >
+                      <Headphones className="icon" size={15} aria-hidden="true" /> {tr("Listen")}
+                    </button>
+                  ))}
+              </li>
+            );
+          })}
         </ul>
       )}
-      <p className="note small">{tr("DAB+ audio can't be played yet.")}</p>
     </div>
   );
 }
