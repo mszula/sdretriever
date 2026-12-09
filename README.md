@@ -1,4 +1,4 @@
-# eter
+# SDRetriever
 
 Kierunek projektu opisuje [docs/koncepcja.md](docs/koncepcja.md): aplikacja w przeglądarce, która sama przemiata
 pasmo, rozpoznaje sygnały i buduje inwentarz tego, co nadaje wokół. Bez backendu: radia przez WebUSB (tylko Chrome

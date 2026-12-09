@@ -1,4 +1,4 @@
-# eter - koncepcja: co nadaje wokół mnie
+# SDRetriever - koncepcja: co nadaje wokół mnie
 
 Notatka z rozpoznania przed budową webowej aplikacji do HackRF i RTL-SDR. Cel: zamiast klasycznego SDR (widmo,
 kręcenie częstotliwością, wybór demodulacji) narzędzie, które samo przemiata pasmo, rozpoznaje sygnały, wyciąga z
@@ -12,7 +12,7 @@ konkretnego sygnału, a nie punkt wyjścia. Stan na 2026-12-03.
 2. **HackRF i RTL-SDR**, oba naraz albo każdy osobno.
 3. **GPS przy obserwacjach.**
 4. **React + TypeScript** w interfejsie, **Rust → WASM** w DSP i dekoderach.
-5. **Kolejność:** najpierw inwentarz "Wokół mnie", bo to wyróżnia eter na tle innych narzędzi. Jako pierwszy
+5. **Kolejność:** najpierw inwentarz "Wokół mnie", bo to wyróżnia SDRetrievera na tle innych narzędzi. Jako pierwszy
    pełny typ karty FM + RDS: szybko daje efekt (nazwa stacji, co gra, słuchanie) i sprawdza cały tor od radia
    do karty.
 6. **Kod aplikacji w tym repo:** `app/` (React) i `dsp/` (crate w Ruście).
@@ -40,7 +40,7 @@ Na rynku (stan z grudnia 2026):
 Wniosek: dekodery to dziś towar, a BrowSDR i Antennaut pokazują, że w przeglądarce da się je uruchomić przy
 pełnej szybkości HackRF. Wszystkie te narzędzia dalej działają według schematu "ustaw częstotliwość, wybierz
 tryb". Nie znalazłem żadnego, który robi inwentarz nadajników wokół użytkownika: sam szuka, rozpoznaje, pamięta
-historię i pozwala oznaczać. Tu jest miejsce dla eteru.
+historię i pozwala oznaczać. Tu jest miejsce dla SDRetrievera.
 
 ## Ograniczenia sprzętu
 
@@ -50,7 +50,7 @@ historię i pozwala oznaczać. Tu jest miejsce dla eteru.
 | Szerokość naraz | do 20 MHz | do ok. 2,4 MHz | 10 MHz (Mini: 6 MHz) | do ok. 0,9 MHz |
 | Przetwornik | 8 bit, ok. 48 dB dynamiki | 8 bit | 12 bit | 16 bit na wyjściu |
 | Przemiatanie | sprzętowy tryb sweep, ok. 8 GHz/s, sama moc | brak, tylko programowo przestrajając co ok. 2 MHz | brak, programowo co ok. 7,6 MHz | brak, programowo co 0,3-0,6 MHz |
-| Rola w eterze | zwiadowca i szerokie przechwyty | stały słuchacz | drugi zwiadowca (na razie samo przemiatanie) | fale krótkie (na razie samo przemiatanie) |
+| Rola w SDRetrieverze | zwiadowca i szerokie przechwyty | stały słuchacz | drugi zwiadowca (na razie samo przemiatanie) | fale krótkie (na razie samo przemiatanie) |
 
 Co z tego wynika:
 
@@ -96,7 +96,7 @@ Ekrany zamiast trybów demodulacji:
 ## Jak rozpoznawać sygnały
 
 Po tym, jak sygnał wygląda i co da się z niego zdekodować, a nie po częstotliwości. Plany pasm różnią się między
-krajami (FM w Japonii od 76 MHz, OIRT 66–74 MHz, ISM 433 MHz w Europie i 915 MHz w USA), a eter ma docelowo
+krajami (FM w Japonii od 76 MHz, OIRT 66–74 MHz, ISM 433 MHz w Europie i 915 MHz w USA), a SDRetriever ma docelowo
 działać u każdego. Decyzja z 2026-12-03.
 
 1. **Wykrycie w przemiataniu.** Detektor (`dsp/src/detector.rs`) daje kandydatów: zakres, szczyt, charakter
@@ -128,7 +128,7 @@ Klasyfikator ML (np. modele z TorchSig) ma sens dopiero dla nieznanych sygnałó
 ## Sygnały: co, czym i jak trudno
 
 W kolumnie "Wzorzec" są projekty, z których bierzemy algorytm. W przeglądarce każdy trzeba przenieść do Rusta albo
-skompilować do WASM (C/C++ przez Emscripten). "Jest" znaczy, że dekoder działa w eterze w Pythonie i zostaje
+skompilować do WASM (C/C++ przez Emscripten). "Jest" znaczy, że dekoder działa w SDRetrieverze w Pythonie i zostaje
 do przeniesienia, "łatwe" - gotowy wzorzec do przeniesienia lub kompilacji, "średnie" - trzeba coś dopisać,
 "trudne" - duża praca albo ograniczenia sprzętu. Radio: H = HackRF, R = RTL-SDR.
 
