@@ -8,6 +8,7 @@ import init, { AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, 
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
+import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import {
@@ -153,6 +154,8 @@ function sweepGainAt(hz: number): number {
 
 let sw: Sweep | null = null;
 let gridPosted = false;
+/** What the stick receives outside the sweep, for the map and the waterfall (on the grid last sent). */
+const live = new LiveSpectrum(post);
 /** The sweep state goes once the loop is between two pieces of work (a step may be half way). */
 let discard = false;
 /** The stick is set up for the sweep (sample rate, gain); captures and listening change both. */
@@ -340,7 +343,9 @@ async function sweepStep(s: ScanSettings) {
     w.asm.take_row();
   }
   if (!gridPosted) {
-    post({ type: "grid", grid: { startHz: w.asm.start_hz(), binHz: w.asm.bin_hz(), bins: w.asm.bins() } });
+    const grid = { startHz: w.asm.start_hz(), binHz: w.asm.bin_hz(), bins: w.asm.bins() };
+    post({ type: "grid", grid });
+    live.setGrid(grid);
     gridPosted = true;
   }
   const t0 = performance.now();
@@ -436,6 +441,22 @@ function fillGaps(row: Float32Array, last: Float32Array | null): Float32Array {
     if (Number.isNaN(row[i])) row[i] = last && last.length === row.length && !Number.isNaN(last[i]) ? last[i] : median;
   }
   return row.slice();
+}
+
+// ---------- live spectrum ----------
+
+/** The spectrum of `iq` (the stick's u8, tuned to `centerHz` at `fs`, at gain `g`) for the map and the waterfall
+ *  while the stick does something other than sweep. Before any sweep it gets a grid over the stick's whole range. */
+function liveSpectrum(iq: Uint8Array, centerHz: number, fs: number, g: number, now = false) {
+  if (!live.hasGrid()) {
+    const asm = new RtlSweep(range.minHz, range.maxHz, MAX_BIN_HZ, FFT);
+    const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
+    asm.free();
+    post({ type: "grid", grid });
+    live.setGrid(grid);
+  }
+  // on the sweep's scale: its rows are at REF_GAIN (automatic) or at the gain set by hand
+  live.push(iq, centerHz, fs, g - (gainSetting ?? REF_GAIN), now);
 }
 
 // ---------- streaming: captures and listening ----------
@@ -570,6 +591,7 @@ async function runCapture(c: Capture) {
   let g = await autoGain(dev, c.centerHz, c.sampleRate);
   for (let tries = 0; ; tries++) {
     const body = (await receive(settle + bytes)).slice(settle);
+    liveSpectrum(body, c.centerHz, c.sampleRate, g, true);
     const { rms, clip } = level(body);
     // clipped (bursts the short probes missed): once more with less gain, by how much it clipped
     if (clip > 0.005 && tries < 2 && g > 0) {
@@ -589,6 +611,7 @@ async function narrowCapture(dev: RtlDevice, c: Capture) {
   await deadline(dev.setCenterFrequency(c.centerHz - OFFSET_HZ));
   const g = await autoGain(dev, c.centerHz - OFFSET_HZ, NARROW_FS);
   const nc = new NarrowCapture(NARROW_FS, OFFSET_HZ, Math.round(NARROW_FS / c.sampleRate));
+  const tuned = c.centerHz - OFFSET_HZ;
   try {
     const want = Math.round(c.sampleRate * c.seconds);
     let skip = Math.round(NARROW_FS * 0.01) * 2;
@@ -598,6 +621,7 @@ async function narrowCapture(dev: RtlDevice, c: Capture) {
         b = b.subarray(k);
         skip -= k;
       }
+      liveSpectrum(b, tuned, NARROW_FS, g);
       toCs8(b);
       nc.push(b);
       return nc.samples() < want;
@@ -619,13 +643,14 @@ async function runListen(req: Listen) {
   const center = dab ? req.freqHz : req.freqHz - OFFSET_HZ;
   await deadline(dev.setSampleRate(fs));
   await deadline(dev.setCenterFrequency(center));
-  await autoGain(dev, center, fs);
+  const g = await autoGain(dev, center, fs);
   const c = dab ? new DabChain(fs, center, req.freqHz, req.settings, post) : new ListenChain(fs, center, req.freqHz, req.settings, req.deemphasisUs, rds, post);
   chain = c;
   post({ type: "listening", freqHz: req.freqHz });
   try {
     await stream((b) => {
       if (listen !== req || !usb) return false;
+      liveSpectrum(b, center, fs, g);
       toCs8(b);
       c.push(b);
       return true;
@@ -646,12 +671,13 @@ async function runSession(s: Session) {
     await deadline(dev.setSampleRate(s.fs));
     await deadline(dev.setCenterFrequency(s.centerHz));
     // VDL2's aircraft arrive a little over the noise and need the full level; the rest are pulses with quiet between
-    await autoGain(dev, s.centerHz, s.fs, s.kind === "vdl2" ? TARGET_RMS : PULSE_RMS);
+    const g = await autoGain(dev, s.centerHz, s.fs, s.kind === "vdl2" ? TARGET_RMS : PULSE_RMS);
     if (session !== s) return;
     s.begin();
     let last = performance.now();
     await stream((b) => {
       if (session !== s || !usb) return false;
+      liveSpectrum(b, s.centerHz, s.fs, g);
       toCs8(b);
       s.push(b);
       const now = performance.now();

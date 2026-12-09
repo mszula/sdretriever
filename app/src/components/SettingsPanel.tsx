@@ -27,7 +27,7 @@ export function SettingsPanel() {
   const valid = s.loMhz >= 1 && s.hiMhz <= 6000 && s.hiMhz - s.loMhz >= 20;
   const cur = snap.settings;
   const changed = s.loMhz !== cur.loMhz || s.hiMhz !== cur.hiMhz || s.binHz !== cur.binHz;
-  const saved = store.inventory.emitters.size;
+  const saved = store.inventory.total;
 
   return (
     <div className="settings">

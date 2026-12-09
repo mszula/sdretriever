@@ -2690,6 +2690,112 @@ ul.plain.summary li {
   text-decoration: none;
 }
 
+/* listening sessions: the one under way under the page's title, the earlier ones folded below the groups */
+
+.visit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.visit-line .icon {
+  margin-right: -6px;
+  color: var(--ink-3);
+}
+
+.visits {
+  padding: 26px 0 8px;
+}
+
+.visits > h2 {
+  margin: 0;
+  font-family: var(--condensed);
+  font-weight: 700;
+  font-size: 23px;
+}
+
+.visits > .note {
+  margin-top: 2px;
+}
+
+.visits-geo .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.visits .visit {
+  margin-top: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.visits > .note + .visit {
+  margin-top: 8px;
+}
+
+.visit > summary {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 13px 0;
+}
+
+.visit > summary .digest-count {
+  font-family: var(--text);
+  font-weight: 400;
+}
+
+.visit .digest {
+  padding: 4px 0 18px;
+  border-bottom: 0;
+}
+
+.visit .digest-head:hover h3 {
+  text-decoration: none;
+}
+
+.visit .digest-head h3 {
+  margin: 0;
+  font-family: var(--condensed);
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.visit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 18px;
+}
+
+.page-head .visit-actions {
+  margin: 10px 0 0;
+}
+
+.visit-actions input {
+  width: 240px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--sheet);
+}
+
+.visits > .more {
+  margin-top: 10px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font-size: 14px;
+  cursor: pointer;
+}
+
 /* the first visit, before any radio */
 
 .welcome {

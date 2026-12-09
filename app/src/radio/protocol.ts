@@ -82,6 +82,9 @@ export type FromRadio =
   /** `partial`: a software sweep still in progress (preview only, not fed to the detector), `progress` of it
    *  done so far (0–1), the step it is at `atHz`. */
   | { type: "row"; row: Float32Array; partial: boolean; progress?: number; atHz?: number; sweep: number; sweepMs: number; mbps: number }
+  /** The spectrum of what the radio receives while it does something other than sweep (a capture, listening, a
+   *  decoder), on the grid it last sent: `values` for bins `start` on. Display only, never for the detector. */
+  | { type: "live"; start: number; values: Float32Array }
   | { type: "stopped" }
   | { type: "closed" }
   | { type: "error"; message: string }

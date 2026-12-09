@@ -1,5 +1,5 @@
 // Current detections from all radios, joined with the inventory (what they turned out to be) and, as a hint only,
-// with the band plan of the chosen region.
+// with the band plan of the chosen region. Recognised transmitters the latest analysis missed stay in (`heardAt`).
 import { bandAt, type Band } from "./bands.ts";
 import { FAMILIES, type Family } from "./classes.ts";
 import { tr } from "./i18n.ts";
@@ -23,6 +23,8 @@ export type Entry = {
   isNew: boolean;
   /** Looks like a HackRF clock line and nothing recognised it as a transmitter: hidden by default. */
   spur: boolean;
+  /** Recognised, not in the latest analysis: when the radio last found it (ms since the epoch). */
+  heardAt?: number;
 };
 
 export type Selection = { radio: RadioId; freq: number } | null;
@@ -33,9 +35,35 @@ export function shownFreq(e: Entry): number {
   return e.identity?.channelHz ?? e.identity?.freqHz ?? e.s.freq;
 }
 
+/** The band of one detection reaches the peak of the other (± 100 kHz), as Inventory.match has it. */
+function near(a: DetectedSignal, b: DetectedSignal): boolean {
+  const tol = 100e3;
+  return (a.freq >= b.freq_lo - tol && a.freq <= b.freq_hi + tol) || (b.freq >= a.freq_lo - tol && b.freq <= a.freq_hi + tol);
+}
+
+function entryOf(r: RadioState, s: DetectedSignal, emitter: Emitter | undefined, sessionStart: number, plan: BandPlan): Entry {
+  const identity = emitter?.identity;
+  const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
+  const band = plan === "on" ? bandAt(s.freq) : null;
+  return {
+    key: `${r.id}:${Math.round(s.freq / 1e3)}`,
+    radio: r.id,
+    s,
+    hint: band && band.category !== "other" ? band : null,
+    family,
+    color: FAMILIES[family].color,
+    emitter,
+    identity,
+    rds: emitter?.rds,
+    isNew: !emitter || emitter.firstSeen >= sessionStart,
+    spur: s.clock_spur && !(identity && identity.family !== "unknown" && identity.family !== "carrier"),
+  };
+}
+
 export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart: number, plan: BandPlan): Entry[] {
   const out: Entry[] = [];
   for (const r of Object.values(radios)) {
+    const mine: Entry[] = [];
     // a wide station split by the detector into a few pieces is still one transmitter: one row for it
     const byEmitter = new Map<number, DetectedSignal>();
     const lone: DetectedSignal[] = [];
@@ -48,25 +76,17 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
       const prev = byEmitter.get(id);
       byEmitter.set(id, prev ? joined(prev, s) : s);
     }
-    for (const s of [...byEmitter.values(), ...lone]) {
-      const emitter = store.inventory.match(s);
-      const identity = emitter?.identity;
-      const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
-      const band = plan === "on" ? bandAt(s.freq) : null;
-      out.push({
-        key: `${r.id}:${Math.round(s.freq / 1e3)}`,
-        radio: r.id,
-        s,
-        hint: band && band.category !== "other" ? band : null,
-        family,
-        color: FAMILIES[family].color,
-        emitter,
-        identity,
-        rds: emitter?.rds,
-        isNew: !emitter || emitter.firstSeen >= sessionStart,
-        spur: s.clock_spur && !(identity && identity.family !== "unknown" && identity.family !== "carrier"),
-      });
+    for (const s of [...byEmitter.values(), ...lone]) mine.push(entryOf(r, s, store.inventory.match(s), sessionStart, plan));
+    // recognised transmitters the latest analysis missed stay listed; one found now under another name (a piece the
+    // detector cut differently this time, saved on its own before anything recognised it) is this transmitter
+    for (const h of r.held) {
+      const emitter = store.inventory.emitters.get(h.emitterId);
+      if (!emitter?.identity) continue;
+      const i = mine.findIndex((e) => near(e.s, h.s));
+      if (i < 0) mine.push({ ...entryOf(r, h.s, emitter, sessionStart, plan), heardAt: h.at });
+      else if (!mine[i].identity) mine[i] = entryOf(r, mine[i].s, emitter, sessionStart, plan);
     }
+    out.push(...mine);
   }
   // two inventory entries for one station (pieces recorded before it was recognised) land on the same channel:
   // keep the stronger
@@ -80,18 +100,23 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
     }
     const k = `${e.radio}|${ch}`;
     const prev = byChannel.get(k);
-    if (!prev || e.s.peak_db > prev.s.peak_db) byChannel.set(k, prev ? { ...e, s: joined(prev.s, e.s) } : e);
-    else byChannel.set(k, { ...prev, s: joined(prev.s, e.s) });
+    if (!prev) {
+      byChannel.set(k, e);
+      continue;
+    }
+    // detected now if either piece is
+    const heardAt = prev.heardAt !== undefined && e.heardAt !== undefined ? Math.max(prev.heardAt, e.heardAt) : undefined;
+    byChannel.set(k, { ...(e.s.peak_db > prev.s.peak_db ? e : prev), s: joined(prev.s, e.s), heardAt });
   }
   return [...byChannel.values(), ...rest];
 }
 
-/** What earlier scans recognised with some confidence, as entries (no live detection behind them): for the home
- *  page before the first sweeps of a session. The most recently heard first. */
-export function knownEntries(maxAgeMs = 30 * 86_400_000): Entry[] {
+/** What earlier scans recognised with some confidence, as entries (no live detection behind them): this visit's for
+ *  the home page before the first sweeps, or another's (visits.ts). The most recently heard first. */
+export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 * 86_400_000): Entry[] {
   const now = Date.now();
   const out: Entry[] = [];
-  for (const em of store.inventory.emitters.values()) {
+  for (const em of emitters.values()) {
     const identity = em.identity;
     if (!identity || em.hidden || identity.confidence < 0.6 || now - em.lastSeen > maxAgeMs) continue;
     const family = (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown";

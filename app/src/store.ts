@@ -12,11 +12,13 @@ import { ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { PULSES } from "./pulses.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
+import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice } from "./inventory.ts";
 import { stationWhat } from "./aprs.ts";
+import { visitFor } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
@@ -59,7 +61,26 @@ const FILTERS: Record<RadioKind, USBDeviceFilter[]> = {
   airspyhf: AIRSPYHF_USB_FILTERS,
 };
 const NAMES: Record<RadioKind, string> = { hackrf: "HackRF", rtlsdr: "RTL-SDR", airspy: "Airspy", airspyhf: "Airspy HF+" };
-const HISTORY = 64; // rows kept for the activity strip
+/** Waterfall lines kept (and shown), one at most every LINE_MS: about a quarter of a minute. */
+const LINES = 64;
+const LINE_MS = 250;
+/** A recognised transmitter the analyses stop finding stays listed until HOLD_MISSES analyses that covered its
+ *  frequency missed it and HOLD_MS went by since it was last found. Time spent not sweeping (a stop, listening, a
+ *  round of captures) counts no misses, so it stays through those. */
+const HOLD_MISSES = 3;
+const HOLD_MS = 10 * 60_000;
+/** Peak above the floor a detection needs before recognition spends a capture on it, by the kind of radio that
+ *  found it. HackRF's rows hold one FFT per bin: below 10 dB much of what its detector finds is noise. A software
+ *  sweep averages ~128 FFTs per step, so whatever its detector finds (6 dB over the floor and up) is there. */
+const CHECK_DB: Record<RadioKind, number> = { hackrf: 10, rtlsdr: 6, airspy: 6, airspyhf: 6 };
+/** A signal weaker than this that a capture could not make out waits WEAK_RECHECK_MS for another, not two minutes:
+ *  checking every weak one again each round would leave little time for the sweep. */
+const CLEAR_DB = 10;
+const WEAK_RECHECK_MS = 600_000;
+
+/** Why a detection nothing recognised yet stays so: it waits its turn, it is too weak to be worth a capture, or no
+ *  connected radio records it whole (an RTL-SDR's 2.4 MHz holds neither a TV multiplex nor an LTE carrier). */
+export type Unchecked = "queued" | "weak" | "wide";
 const DETECTOR_SWEEPS: Record<RadioKind, number> = { hackrf: 120, rtlsdr: 20, airspy: 20, airspyhf: 20 };
 // HackRF rows hold one FFT per bin, so a bin's mean over n sweeps is Gamma-distributed: over 61k bins the
 // "6 dB above the floor" test lets through ~127 noise bins at n = 8, ~0.02 at 16, ~0.0002 at 20.
@@ -183,13 +204,18 @@ export type RadioState = {
   minHz: number;
   maxHz: number;
   grid?: Grid;
-  /** Latest row (complete or, for RTL, the sweep in progress). */
+  /** The latest level of every bin: the last sweep, with the steps of a software sweep in progress and what the
+   *  radio receives meanwhile (captures, listening, decoders) laid over it. */
   row?: Float32Array;
-  history: Float32Array[];
+  /** Waterfall lines, newest first: `row` as it was, one at most every LINE_MS, whatever the radio was doing. */
+  lines: Float32Array[];
   mean?: Float32Array;
   max?: Float32Array;
   floor?: Float32Array;
   signals: DetectedSignal[];
+  /** Recognised transmitters this radio found lately that the latest analysis missed (a weak sweep, the block cut
+   *  into other pieces, a restart on another range): still listed, with when they were last found (see HOLD_MS). */
+  held: { s: DetectedSignal; emitterId: number; at: number }[];
   sweeps: number;
   sweepMs: number;
   /** Share of the software sweep in progress done so far (RTL), 0–1, and where it is. */
@@ -334,8 +360,9 @@ function newRadio(id: RadioId, kind: RadioKind): RadioState {
     detail: "",
     minHz: 0,
     maxHz: 0,
-    history: [],
+    lines: [],
     signals: [],
+    held: [],
     sweeps: 0,
     sweepMs: 0,
     progress: 0,
@@ -451,6 +478,11 @@ class Store {
   private nextJobId = 1;
   private lastPlan = new Map<RadioId, number>();
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
+  /** When each radio's waterfall got its last line (performance.now()). */
+  private lineAt = new Map<RadioId, number>();
+  /** Recognised transmitters each radio's analyses found, by emitter id: the last detection, when, and how many
+   *  analyses covering it missed it since. */
+  private heard = new Map<RadioId, Map<number, { s: DetectedSignal; at: number; missed: number }>>();
 
   snap: Snapshot = {
     version: 0,
@@ -504,8 +536,18 @@ class Store {
     await this.inventory.open();
     this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
     this.updateRegion();
-    this.geo.subscribe((g) => this.set({ geo: g }));
+    this.settleVisit();
+    this.geo.subscribe((g) => {
+      const had = this.snap.geo.status === "ok";
+      this.set({ geo: g });
+      // now it is known whether this is another place
+      if (g.status === "ok" && !had) this.settleVisit();
+    });
     this.geo.resume();
+    // a page left open overnight, or carried somewhere
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) this.settleVisit();
+    });
     this.gps.subscribe((g) => {
       this.set({ gps: g });
       this.geo.fromGps(g.status === "fix" ? g.fix : null);
@@ -673,6 +715,82 @@ class Store {
     this.workers.get(id)?.analysis.postMessage(m, transfer);
   }
 
+  // ---------- listening sessions (visits.ts) ----------
+
+  /** A radio sweeps, plays or decodes. */
+  private working(): boolean {
+    return this.snap.scanning || [...this.workers.keys()].some((id) => this.busyWith(id) !== null);
+  }
+
+  /** Whether the app is still where (and when) the current visit was: if not, goes to the one that fits or begins
+   *  another. Never under the user's hands: while a radio works or signals are on the list, the next scan decides
+   *  (`now`). */
+  private settleVisit(now = false) {
+    if (this.working()) return;
+    if (!now && Object.values(this.snap.radios).some((r) => r.signals.length > 0)) return;
+    const inv = this.inventory;
+    const here = this.geo.position;
+    const t = Date.now();
+    const blank = inv.visit !== null && !inv.heardIn(inv.visit.id);
+    const v = visitFor([...inv.visits.values()], inv.visit, here, t, blank);
+    if (v && v === inv.visit) {
+      if (blank) void inv.updateVisit(v, { start: t, last: t, place: here ? { ...here } : v.place });
+      else if (here && !v.place) void inv.updateVisit(v, { place: { ...here } });
+      return;
+    }
+    if (v) inv.enter(v);
+    else inv.beginVisit(here);
+    this.clearView();
+  }
+
+  /** The user begins a visit, or goes back to an earlier one; a scan under way goes on in it. */
+  switchVisit(id: number | null) {
+    const v = id !== null ? this.inventory.visits.get(id) : null;
+    if (v === undefined || v === this.inventory.visit) return;
+    const scanning = this.snap.scanning;
+    // what is heard so far is saved to the visit it was heard in
+    if (this.working()) this.stop();
+    if (v) this.inventory.enter(v);
+    else this.inventory.beginVisit(this.geo.position);
+    void this.inventory.updateVisit(this.inventory.visit!, { opened: Date.now() });
+    this.clearView();
+    if (scanning) void this.start();
+  }
+
+  async renameVisit(id: number, name: string) {
+    const v = this.inventory.visits.get(id);
+    if (!v) return;
+    await this.inventory.updateVisit(v, { name: name.trim() || undefined });
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** Deletes an earlier visit with everything heard in it. */
+  async deleteVisit(id: number) {
+    if (id === this.inventory.visit?.id) return;
+    await this.inventory.deleteVisit(id);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** Clears what the radios show of the visit before. */
+  private clearView() {
+    this.dropJobs();
+    this.heard.clear();
+    this.tried.clear();
+    this.lteTried.clear();
+    this.devicesBase.clear();
+    this.aprsBase.clear();
+    for (const r of Object.values(this.snap.radios)) {
+      this.setRadio(r.id, { signals: [], held: [], row: undefined, lines: [], mean: undefined, max: undefined, floor: undefined, sweeps: 0, progress: 0 });
+      // the detector starts over too: a scan of the same range would go on from the sweeps it has
+      if (r.grid) {
+        this.toAnalysis(r.id, { type: "grid", grid: r.grid, capacity: DETECTOR_SWEEPS[r.kind], minSweeps: MIN_SWEEPS[r.kind] });
+        void this.loadFingerprint(r.id);
+      }
+    }
+    this.set({ skyHeard: null, vdl2Heard: null, inventoryVersion: this.snap.inventoryVersion + 1 });
+    this.updateRegion();
+  }
+
   // ---------- which radio does what ----------
 
   /** What holds a radio instead of the sweep, if anything. */
@@ -726,6 +844,7 @@ class Store {
     const all = this.radiosFor(f, hz);
     const id = current && all.includes(current) ? current : all[0];
     if (!id) return null;
+    this.settleVisit();
     this.dropJobs(id);
     if (this.snap.listening?.radio === id && f !== "listen") void this.endListening();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
@@ -754,16 +873,21 @@ class Store {
         this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz });
         if (this.snap.scanning) this.toRadio(id, { type: "scan", settings: this.sweepSettings() });
         break;
-      case "grid":
+      case "grid": {
+        // the sweep started again on the same range (after a stop, say): what was measured and detected still fits
+        if (r.grid && sameGrid(r.grid, m.grid)) break;
         delete this.recordings[id]; // a fingerprint only fits the grid it was recorded on
+        // another range: the picture moves onto it rather than going blank, and the signals stay listed until the
+        // first analysis on the new grid (recognised ones longer, see `held`)
+        const from = r.grid;
+        const move = (row?: Float32Array) => (row && from ? regrid(row, from, m.grid) : undefined);
         this.setRadio(id, {
           grid: m.grid,
-          row: undefined,
-          history: [],
-          mean: undefined,
-          max: undefined,
-          floor: undefined,
-          signals: [],
+          row: move(r.row),
+          lines: from ? r.lines.map((l) => regrid(l, from, m.grid)) : [],
+          mean: move(r.mean),
+          max: move(r.max),
+          floor: move(r.floor),
           sweeps: 0,
           progress: 0,
           recording: undefined,
@@ -772,8 +896,11 @@ class Store {
         this.toAnalysis(id, { type: "grid", grid: m.grid, capacity: DETECTOR_SWEEPS[kind], minSweeps: MIN_SWEEPS[kind] });
         void this.loadFingerprint(id);
         break;
+      }
       case "row": {
-        const patch: Partial<RadioState> = { row: m.row, status: "scanning", error: undefined };
+        // a software sweep's preview holds the steps done so far: the rest of the band keeps what was there before
+        const row = m.partial ? overlay(r.row, m.row, 0, m.row.length) : m.row;
+        const patch: Partial<RadioState> = { row, status: "scanning", error: undefined, ...this.line(id, row) };
         if (m.partial) {
           patch.progress = m.progress ?? 0;
           patch.atHz = m.atHz;
@@ -781,7 +908,6 @@ class Store {
           // a partial row's time is how long the sweep has run so far, not how long a sweep takes
           patch.sweepMs = m.sweepMs;
           patch.progress = 0;
-          patch.history = [m.row, ...r.history].slice(0, HISTORY);
           patch.sweeps = m.sweep;
           patch.mbps = m.mbps;
           // rows recorded without the antenna go to the fingerprint, not to the detector or the inventory
@@ -789,6 +915,13 @@ class Store {
           else this.toAnalysis(id, { type: "row", row: m.row.slice() });
         }
         this.setRadio(id, patch);
+        break;
+      }
+      case "live": {
+        // what the radio receives while it does not sweep: the map and the waterfall go on there
+        if (!r.grid) break;
+        const row = overlay(r.row, m.values, m.start, r.grid.bins);
+        this.setRadio(id, { row, ...this.line(id, row) });
         break;
       }
       case "stopped":
@@ -1019,10 +1152,14 @@ class Store {
       return;
     }
     const r = this.snap.radios[id];
+    // an analysis of the grid before (it crossed the switch to another range) does not fit this one
+    if (r?.grid && m.mean.length !== r.grid.bins) return;
+    // nor one of the sweeps before another visit began (clearView)
+    if (r && r.sweeps === 0) return;
     // the detector's clock-line guess (a narrow steady line on a multiple of 10 MHz) is about HackRF's own clock:
     // on another radio such a line is a transmitter (a station on 90.0 MHz), not to be hidden or put last
     const signals = r?.kind === "hackrf" ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
-    this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals });
+    this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals, held: this.keepHeard(id, signals) });
     void this.inventory.record(id, signals, this.geo.position).then((rec) => {
       if (rec.saved) {
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -1032,6 +1169,49 @@ class Store {
       // whole pass, the moment to go through what it found
       for (const other of this.workers.keys()) this.planRecognition(other, other === id && !!r && PROFILES[r.kind].hold);
     });
+  }
+
+  /** A waterfall line from `row` once the last one is LINE_MS old, so the waterfall moves on whatever the radio
+   *  does: sweeps, captures, listening. */
+  private line(id: RadioId, row: Float32Array): Partial<RadioState> {
+    const now = performance.now();
+    if (now - (this.lineAt.get(id) ?? -Infinity) < LINE_MS) return {};
+    this.lineAt.set(id, now);
+    return { lines: [row, ...(this.snap.radios[id]?.lines ?? [])].slice(0, LINES) };
+  }
+
+  /** Remembers the recognised transmitters in an analysis; returns those found before that it missed and that are
+   *  still to be listed (HOLD_MISSES, HOLD_MS). A detector looks at the last sweeps only: a block cut into other
+   *  pieces, a sweep at a lower gain, a restart on another range drop a station from its list for a while, not from
+   *  the air. */
+  private keepHeard(id: RadioId, signals: DetectedSignal[]): RadioState["held"] {
+    let heard = this.heard.get(id);
+    if (!heard) this.heard.set(id, (heard = new Map()));
+    const now = Date.now();
+    const seen = new Set<number>();
+    for (const s of signals) {
+      const e = this.inventory.match(s);
+      if (e?.id === undefined || !e.identity) continue;
+      seen.add(e.id);
+      heard.set(e.id, { s, at: now, missed: 0 });
+    }
+    const g = this.snap.radios[id]?.grid;
+    const covered = (hz: number) => !!g && hz >= g.startHz && hz <= g.startHz + g.bins * g.binHz;
+    const held: RadioState["held"] = [];
+    for (const [emitterId, h] of heard) {
+      if (seen.has(emitterId)) continue;
+      if (!this.inventory.emitters.get(emitterId)?.identity) {
+        heard.delete(emitterId);
+        continue;
+      }
+      if (covered(h.s.freq)) h.missed++;
+      if (h.missed >= HOLD_MISSES && now - h.at >= HOLD_MS) {
+        heard.delete(emitterId);
+        continue;
+      }
+      held.push({ s: h.s, emitterId, at: h.at });
+    }
+    return held;
   }
 
   // ---------- recognition ----------
@@ -1066,13 +1246,13 @@ class Store {
     const r = this.snap.radios[id];
     const p = PROFILES[r.kind];
     const now = Date.now();
-    const stale = (e?: Emitter) => {
+    const stale = (s: DetectedSignal, e?: Emitter) => {
       const id = e?.identity;
       if (!id || id.v !== RECOGNITION_VERSION || e?.recheck) return true;
       const age = now - id.at;
       // a station whose name has not come through yet is worth another short capture soon
       if (e?.rds && !e.rds.ps_complete) return age > 60_000;
-      if (id.confidence < 0.6) return age > 120_000;
+      if (id.confidence < 0.6) return age > (s.peak_db < CLEAR_DB ? WEAK_RECHECK_MS : 120_000);
       // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
       if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > LTE_RETRY_MS;
       // what is around changes (phones, watches): their channels are worth a look now and then
@@ -1097,11 +1277,11 @@ class Store {
     const pool = new Map<string, { s: DetectedSignal; e?: Emitter }>();
     for (const x of Object.values(this.snap.radios)) {
       for (const s of x.signals) {
-        if (s.peak_db < 10 || s.freq < r.minHz || s.freq > r.maxHz) continue;
+        if (s.peak_db < CHECK_DB[x.kind] || s.freq < r.minHz || s.freq > r.maxHz) continue;
         const e = this.inventory.match(s);
         const key = targetOf(s, e).key;
         if (claimed.has(key) || now - (this.tried.get(key) ?? 0) < RETRY_MS) continue;
-        if (!stale(e) || !capturable(s, e, p)) continue;
+        if (!stale(s, e) || !capturable(s, e, p)) continue;
         const had = pool.get(key);
         if (!had || rank(s) > rank(had.s)) pool.set(key, { s, e });
       }
@@ -1324,6 +1504,15 @@ class Store {
     this.hold(id, true);
     this.setRecognition();
     this.runNextJob(id);
+  }
+
+  /** Why a detection `radio` found is not recognised yet (see Unchecked). */
+  uncheckedWhy(s: DetectedSignal, radio: RadioId): Unchecked {
+    if (s.peak_db < CHECK_DB[this.snap.radios[radio]?.kind ?? "hackrf"]) return "weak";
+    const e = this.inventory.match(s);
+    const takes = (r: RadioState) =>
+      this.workers.has(r.id) && FEATURES[r.kind].has("capture") && s.freq >= r.minHz && s.freq <= r.maxHz && capturable(s, e, PROFILES[r.kind]);
+    return Object.values(this.snap.radios).some(takes) ? "queued" : "wide";
   }
 
   /** A radio could recognise this signal now. */
@@ -1925,6 +2114,7 @@ class Store {
   async start() {
     const radios = this.readyRadios();
     if (!radios.length) return;
+    this.settleVisit(true);
     this.set({ scanning: true, sessionStart: Date.now() });
     const st = this.snap.settings;
     // what the radios reach of the range: an RTL-SDR alone scans 24–1766 MHz of "the whole band"
@@ -2018,6 +2208,8 @@ class Store {
   async forgetInventory() {
     await this.inventory.forgetAll();
     this.journal = [];
+    this.heard.clear();
+    for (const id of Object.keys(this.snap.radios)) this.setRadio(id, { held: [] });
     this.devicesBase.clear();
     this.aprsBase.clear();
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1, skyHeard: null, vdl2Heard: null });

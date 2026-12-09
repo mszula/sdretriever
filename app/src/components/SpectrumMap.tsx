@@ -528,7 +528,8 @@ function drawAxis(ctx: CanvasRenderingContext2D, width: number, view: View, X: (
   }
 }
 
-/** Last sweeps as rows (newest on top), excess over the floor coloured by the service at that frequency. */
+/** The waterfall's last lines as rows (newest on top), excess over the floor coloured by the service at that
+ *  frequency. */
 function drawActivity(
   ctx: CanvasRenderingContext2D,
   stripCanvas: HTMLCanvasElement,
@@ -539,9 +540,9 @@ function drawActivity(
   const y0 = SPEC_H + CHART_H + AXIS_H;
   ctx.fillStyle = "#eef1f4";
   ctx.fillRect(0, y0, width, ACT_H);
-  const r = Object.values(radios).find((x) => x.grid && x.floor && x.history.length);
+  const r = Object.values(radios).find((x) => x.grid && x.floor && x.lines.length);
   if (!r) return;
-  const rows = r.history.length;
+  const rows = r.lines.length;
   stripCanvas.width = width;
   stripCanvas.height = rows;
   const sctx = stripCanvas.getContext("2d")!;
@@ -555,7 +556,7 @@ function drawActivity(
   }
   const base = [238, 241, 244];
   for (let y = 0; y < rows; y++) {
-    const row = r.history[y];
+    const row = r.lines[y];
     for (let x = 0; x < width; x++) {
       let v = 0;
       for (let i = cols[2 * x]; i < cols[2 * x + 1]; i++) {

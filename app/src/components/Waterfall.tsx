@@ -1,4 +1,5 @@
-// The classic view: recent sweeps as rows of colour, newest on top, on the same log axis as the map above.
+// The classic view: the spectrum over the last quarter of a minute as rows of colour, newest on top, on the same log
+// axis as the map above. A row every quarter second, from whatever the radio does: sweeping, capturing, listening.
 import { useEffect, useRef, useState } from "react";
 
 import { tr } from "../i18n.ts";
@@ -61,18 +62,18 @@ export function Waterfall({ view }: { view: View }) {
 
   useEffect(() => () => void (pending.current !== null && clearTimeout(pending.current)), []);
 
-  return <canvas ref={canvas} className="waterfall" height={MAX_ROWS * ROW_H} role="img" aria-label={tr("Waterfall: recent sweeps, newest on top")} />;
+  return <canvas ref={canvas} className="waterfall" height={MAX_ROWS * ROW_H} role="img" aria-label={tr("Waterfall: the last seconds, newest on top")} />;
 }
 
 function draw(el: HTMLCanvasElement, width: number, view: View) {
-  const r = Object.values(store.snap.radios).find((x) => x.grid && x.history.length);
+  const r = Object.values(store.snap.radios).find((x) => x.grid && x.lines.length);
   el.width = width;
   el.height = MAX_ROWS * ROW_H;
   const ctx = el.getContext("2d")!;
   ctx.fillStyle = "rgb(0 0 4)";
   ctx.fillRect(0, 0, width, el.height);
   if (!r) return;
-  const rows = r.history.slice(0, MAX_ROWS);
+  const rows = r.lines.slice(0, MAX_ROWS);
   const cols = columnBins(r.grid!, width, view);
   // a column shows its strongest bin; the colour range starts a little under the newest row's quiet level
   const levels = new Float32Array(rows.length * width);

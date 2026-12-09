@@ -1,4 +1,6 @@
-// The inventory of emitters heard so far, kept in IndexedDB so it survives reloads and builds up over time.
+// The inventory of emitters heard so far, kept in IndexedDB so it survives reloads and builds up over time. Each
+// visit (visits.ts) has a shelf of its own: emitters, APRS stations, devices. The rest of the app sees the current
+// one.
 import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
@@ -7,6 +9,7 @@ import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
 
@@ -51,6 +54,8 @@ export type SeenNetwork = WifiNetwork & { first: number; last: number };
 
 export type Emitter = {
   id?: number;
+  /** The visit it was heard in (Visit.id). */
+  visit: number;
   freq: number;
   freqLo: number;
   freqHi: number;
@@ -86,6 +91,8 @@ export type Flag = "star" | "watch" | "hide";
 /** One line of the journal. `name` is what the signal was called at the time (label, class or band hint). */
 export type JournalEvent = {
   id?: number;
+  /** The visit it happened in (Visit.id). */
+  visit?: number;
   at: number;
   kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde";
   emitterId?: number;
@@ -136,9 +143,25 @@ type Schema = {
   sessions: { key: number; value: Session };
   fingerprints: { key: string; value: Fingerprint };
   events: { key: number; value: JournalEvent; indexes: { at: number } };
-  aprs: { key: string; value: AprsSaved };
-  devices: { key: string; value: SavedDevice };
+  aprs: { key: [number, string]; value: AprsSaved & { visit: number } };
+  devices: { key: [number, string]; value: SavedDevice & { visit: number } };
+  visits: { key: number; value: Visit };
 };
+
+/** What was heard in one visit. */
+export type Shelf = {
+  /** Emitters by id. */
+  emitters: Map<number, Emitter>;
+  /** APRS stations, by callsign (or object name). */
+  aprs: Map<string, AprsSaved>;
+  /** Devices heard while monitoring, by IsmDevice.key. */
+  devices: Map<string, SavedDevice>;
+};
+
+const newShelf = (): Shelf => ({ emitters: new Map(), aprs: new Map(), devices: new Map() });
+
+/** The visit the app was in when it closed. */
+const VISIT_KEY = "eter.visit";
 
 /** An APRS station over all listening sessions: the newest of each field, times in ms since the epoch. */
 /** DMR on a channel over time: calls with times in ms since the epoch. */
@@ -173,17 +196,40 @@ export type SavedDevice = IsmDevice & { freqHz: number };
 
 export class Inventory {
   private db!: IDBPDatabase<Schema>;
-  /** All known emitters, kept in memory (a few thousand at most). */
-  emitters = new Map<number, Emitter>();
-  /** APRS stations ever heard, by callsign (or object name). */
-  aprs = new Map<string, AprsSaved>();
-  /** Devices ever heard while monitoring, by IsmDevice.key. */
-  devices = new Map<string, SavedDevice>();
+  /** Every visit, with results or only just begun. */
+  visits = new Map<number, Visit>();
+  /** The visit under way: what is heard now goes on its shelf. Null before open(). */
+  visit: Visit | null = null;
+  /** Everything known, kept in memory (a few thousand emitters at most), by visit. */
+  private shelves = new Map<number, Shelf>();
+  private shelf: Shelf = newShelf();
   private lastSave = new Map<RadioId, number>();
 
+  /** The current visit's emitters, by id. */
+  get emitters() {
+    return this.shelf.emitters;
+  }
+
+  /** APRS stations heard in this visit. */
+  get aprs() {
+    return this.shelf.aprs;
+  }
+
+  /** Devices heard while monitoring in this visit. */
+  get devices() {
+    return this.shelf.devices;
+  }
+
+  /** Signals saved over all visits. */
+  get total(): number {
+    let n = 0;
+    for (const s of this.shelves.values()) n += s.emitters.size;
+    return n;
+  }
+
   async open() {
-    this.db = await openDB<Schema>("eter", 5, {
-      upgrade(db, from) {
+    this.db = await openDB<Schema>("eter", 6, {
+      async upgrade(db, from, _to, tx) {
         if (from < 1) {
           const e = db.createObjectStore("emitters", { keyPath: "id", autoIncrement: true });
           e.createIndex("freq", "freq");
@@ -193,11 +239,108 @@ export class Inventory {
         if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
         if (from < 4) db.createObjectStore("aprs", { keyPath: "call" });
         if (from < 5) db.createObjectStore("devices", { keyPath: "key" });
+        if (from < 6) {
+          db.createObjectStore("visits", { keyPath: "id" });
+          const emitters = await tx.objectStore("emitters").getAll();
+          const events = await tx.objectStore("events").getAll();
+          const aprs = await tx.objectStore("aprs").getAll();
+          const devices = await tx.objectStore("devices").getAll();
+          // a station or device may come up in several visits
+          db.deleteObjectStore("aprs");
+          db.deleteObjectStore("devices");
+          db.createObjectStore("aprs", { keyPath: ["visit", "call"] });
+          db.createObjectStore("devices", { keyPath: ["visit", "key"] });
+          // what was heard before visits were told apart makes one
+          const times = [
+            ...emitters.flatMap((e) => [e.firstSeen, e.lastSeen]),
+            ...aprs.flatMap((a) => [a.first, a.last]),
+            ...devices.flatMap((d) => [d.first, d.last]),
+          ];
+          if (!times.length) return;
+          const id = times.reduce((a, b) => Math.min(a, b));
+          void tx.objectStore("visits").put({ id, start: id, last: times.reduce((a, b) => Math.max(a, b)) });
+          for (const e of emitters) void tx.objectStore("emitters").put({ ...e, visit: id });
+          for (const ev of events) void tx.objectStore("events").put({ ...ev, visit: id });
+          for (const a of aprs) void tx.objectStore("aprs").put({ ...a, visit: id });
+          for (const d of devices) void tx.objectStore("devices").put({ ...d, visit: id });
+        }
       },
     });
-    for (const e of await this.db.getAll("emitters")) this.emitters.set(e.id!, e);
-    for (const a of await this.db.getAll("aprs")) this.aprs.set(a.call, a);
-    for (const d of await this.db.getAll("devices")) this.devices.set(d.key, d);
+    for (const v of await this.db.getAll("visits")) this.visits.set(v.id, v);
+    for (const e of await this.db.getAll("emitters")) this.shelfOf(e.visit).emitters.set(e.id!, e);
+    for (const a of await this.db.getAll("aprs")) this.shelfOf(a.visit).aprs.set(a.call, a);
+    for (const d of await this.db.getAll("devices")) this.shelfOf(d.visit).devices.set(d.key, d);
+    const kept = this.visits.get(Number(localStorage.getItem(VISIT_KEY)));
+    const last = kept ?? [...this.visits.values()].sort((a, b) => b.last - a.last)[0];
+    // ones begun and left with nothing heard
+    for (const v of this.visits.values()) {
+      if (v === last || v.name || this.heardIn(v.id)) continue;
+      this.visits.delete(v.id);
+      await this.db.delete("visits", v.id);
+    }
+    if (last) this.enter(last);
+  }
+
+  /** What was heard in a visit. */
+  shelfOf(visit: number): Shelf {
+    let s = this.shelves.get(visit);
+    if (!s) this.shelves.set(visit, (s = newShelf()));
+    return s;
+  }
+
+  /** Anything was heard in a visit. */
+  heardIn(visit: number): boolean {
+    const s = this.shelves.get(visit);
+    return !!s && s.emitters.size + s.aprs.size + s.devices.size > 0;
+  }
+
+  /** The visits other than the current one in which something was heard, the latest first. */
+  earlierVisits(): Visit[] {
+    return [...this.visits.values()].filter((v) => v !== this.visit && this.heardIn(v.id)).sort((a, b) => b.last - a.last);
+  }
+
+  /** Begins a visit; what is heard from now on is its own. */
+  beginVisit(place: Position | null): Visit {
+    const now = Date.now();
+    let id = now;
+    while (this.visits.has(id)) id++;
+    const v: Visit = { id, start: now, last: now, ...(place ? { place: { ...place } } : {}) };
+    this.enter(v);
+    void this.db.put("visits", v);
+    return v;
+  }
+
+  /** Goes (back) to a visit. */
+  enter(v: Visit) {
+    this.visits.set(v.id, v);
+    this.visit = v;
+    this.shelf = this.shelfOf(v.id);
+    this.lastSave.clear();
+    localStorage.setItem(VISIT_KEY, String(v.id));
+  }
+
+  /** Changes a visit's name, place and so on. */
+  async updateVisit(v: Visit, patch: Partial<Visit>) {
+    Object.assign(v, patch);
+    await this.db.put("visits", v);
+  }
+
+  /** Something was heard in the current visit just now. */
+  private touch() {
+    if (this.visit) void this.updateVisit(this.visit, { last: Date.now() });
+  }
+
+  /** Deletes a visit other than the current one, with everything heard in it. */
+  async deleteVisit(id: number) {
+    const s = this.shelfOf(id);
+    this.shelves.delete(id);
+    this.visits.delete(id);
+    const tx = this.db.transaction(["visits", "emitters", "aprs", "devices"], "readwrite");
+    void tx.objectStore("visits").delete(id);
+    for (const e of s.emitters.keys()) void tx.objectStore("emitters").delete(e);
+    for (const call of s.aprs.keys()) void tx.objectStore("aprs").delete([id, call]);
+    for (const key of s.devices.keys()) void tx.objectStore("devices").delete([id, key]);
+    await tx.done;
   }
 
   /** The newest `n` journal events, newest first. */
@@ -212,6 +355,7 @@ export class Inventory {
   }
 
   async addEvent(ev: JournalEvent): Promise<JournalEvent> {
+    ev = { visit: this.visit?.id, ...ev };
     const id = await this.db.add("events", ev);
     // keep the journal bounded: drop the oldest beyond MAX_EVENTS now and then
     if (id % 200 === 0) {
@@ -265,10 +409,10 @@ export class Inventory {
   }
 
   /** Finds the known emitter a detection belongs to: the peak falls inside its band (± 100 kHz) or vice versa. */
-  match(s: DetectedSignal): Emitter | undefined {
+  match(s: DetectedSignal, emitters = this.emitters): Emitter | undefined {
     const tol = 100e3;
     let best: Emitter | undefined;
-    for (const e of this.emitters.values()) {
+    for (const e of emitters.values()) {
       const hit =
         (s.freq >= e.freqLo - tol && s.freq <= e.freqHi + tol) ||
         (e.freq >= s.freq_lo - tol && e.freq <= s.freq_hi + tol);
@@ -284,11 +428,16 @@ export class Inventory {
     if (now - (this.lastSave.get(radio) ?? 0) < SAVE_EVERY_MS) return out;
     this.lastSave.set(radio, now);
     out.saved = true;
+    // the visit may change while the writes below wait
+    const visit = this.visit!.id;
+    const { emitters } = this.shelf;
+    if (signals.length) this.touch();
     const tx = this.db.transaction("emitters", "readwrite");
     for (const s of signals) {
-      const known = this.match(s);
+      const known = this.match(s, emitters);
       const band = bandAt(s.freq);
       const e: Emitter = known ?? {
+        visit,
         freq: s.freq,
         freqLo: s.freq_lo,
         freqHi: s.freq_hi,
@@ -323,7 +472,7 @@ export class Inventory {
       if (!e.radios.includes(radio)) e.radios.push(radio);
       if (where) addPlace(e, where, s.peak_db);
       e.id = await tx.store.put(e);
-      this.emitters.set(e.id, e);
+      emitters.set(e.id, e);
     }
     await tx.done;
     return out;
@@ -469,47 +618,55 @@ export class Inventory {
 
   async update(e: Emitter) {
     await this.db.put("emitters", e);
-    this.emitters.set(e.id!, e);
+    this.shelfOf(e.visit).emitters.set(e.id!, e);
   }
 
+  /** Deletes everything and begins a visit afresh. */
   async forgetAll() {
+    const place = this.visit?.place ?? null;
+    this.shelves.clear();
+    this.visits.clear();
+    await this.db.clear("visits");
+    this.beginVisit(place);
     await this.db.clear("emitters");
     await this.db.clear("events");
     await this.db.clear("aprs");
     await this.db.clear("devices");
-    this.emitters.clear();
-    this.aprs.clear();
-    this.devices.clear();
   }
 
   async saveAprs(stations: AprsSaved[]) {
+    const visit = this.visit!.id;
+    this.touch();
     const tx = this.db.transaction("aprs", "readwrite");
     for (const a of stations) {
       this.aprs.set(a.call, a);
-      void tx.store.put(a);
+      void tx.store.put({ ...a, visit });
     }
     await tx.done;
   }
 
   /** Devices as they stand now (counts over all sessions); the map is up to date before this awaits. */
   async saveDevices(devices: SavedDevice[]) {
+    const visit = this.visit!.id;
+    this.touch();
     const tx = this.db.transaction("devices", "readwrite");
     for (const d of devices) {
       this.devices.set(d.key, d);
-      void tx.store.put(d);
+      void tx.store.put({ ...d, visit });
     }
     await tx.done;
   }
 
   async exportJson(): Promise<string> {
-    const [emitters, sessions, events, aprs, devices] = await Promise.all([
+    const [visits, emitters, sessions, events, aprs, devices] = await Promise.all([
+      this.db.getAll("visits"),
       this.db.getAll("emitters"),
       this.db.getAll("sessions"),
       this.db.getAll("events"),
       this.db.getAll("aprs"),
       this.db.getAll("devices"),
     ]);
-    return JSON.stringify({ format: "eter-inventory/4", exported: new Date().toISOString(), emitters, sessions, events, aprs, devices });
+    return JSON.stringify({ format: "eter-inventory/5", exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices });
   }
 }
 

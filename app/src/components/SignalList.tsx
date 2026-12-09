@@ -4,14 +4,14 @@ import { useState } from "react";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { categoryLabel } from "../ble.ts";
 import { FAMILIES, classLabel, type Family } from "../classes.ts";
-import { tr, trn } from "../i18n.ts";
+import { ago, tr, trn } from "../i18n.ts";
 import { findEntry, kindShort, shownFreq, type Entry, type Selection } from "../signals.ts";
 import type { BleReport } from "../radio/protocol.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { country } from "../tetra.ts";
 import { FAMILY_ICONS, StateIcon, type RecognitionState } from "../icons.tsx";
 import { activityOf } from "../activity.ts";
-import { MIN_SWEEPS, radioLabel, softwareSweep, store, useStore, type RadioState } from "../store.ts";
+import { MIN_SWEEPS, radioLabel, softwareSweep, store, useStore, type RadioState, type Unchecked } from "../store.ts";
 
 type Props = {
   entries: Entry[];
@@ -27,6 +27,17 @@ type Props = {
 };
 
 const ORDER = Object.keys(FAMILIES) as Family[];
+
+/** Why a row stays unchecked, when it is not just waiting its turn. */
+const UNCHECKED: Record<Unchecked, string | null> = {
+  queued: null,
+  get weak() {
+    return tr("too weak to check");
+  },
+  get wide() {
+    return tr("too wide for the radio to record");
+  },
+};
 const PER_GROUP = 8;
 
 export function SignalList(props: Props) {
@@ -45,6 +56,8 @@ export function SignalList(props: Props) {
   })).filter((g) => g.items.length);
   const fresh = shown.filter((e) => e.isNew && !e.spur).length;
   const known = shown.filter((e) => e.identity).length;
+  // what recognition gets to: the recognised and those waiting their turn (not the too weak or too wide)
+  const checkable = shown.filter((e) => e.identity || store.uncheckedWhy(e.s, e.radio) === "queued").length;
   const snap = useStore();
   const rec = snap.recognition;
   const stateOf = (e: Entry): RecognitionState => {
@@ -91,15 +104,15 @@ export function SignalList(props: Props) {
         />
       )}
       {firstPass && <Progress value={Math.round(firstPass.progress * 100)} max={100} label={`${firstPass.name}: ${activityOf(snap, firstPass).text}`} />}
-      {!warming && !firstPass && shown.length > 0 && rec.enabled && known < shown.length && (
+      {!warming && !firstPass && checkable > 0 && rec.enabled && known < checkable && (
         <Progress
           value={known}
-          max={shown.length}
+          max={checkable}
           label={
             radios.length > 0 && radios.every((r) => store.busyWith(r.id) !== null)
-              ? tr("Recognised {known} of {total}. The rest waits until you free the radio.", { known, total: shown.length })
+              ? tr("Recognised {known} of {total}. The rest waits until you free the radio.", { known, total: checkable })
               : [
-                  tr("Recognised {known} of {total}.", { known, total: shown.length }),
+                  tr("Recognised {known} of {total}.", { known, total: checkable }),
                   now && tr("Now {freq}.", { freq: formatFreq(shownFreq(now), shownFreq(now) >= 1e9 ? 4 : 3) }),
                   rec.waiting.length > 0 && tr("{n} in the queue.", { n: rec.waiting.length }),
                 ]
@@ -223,8 +236,9 @@ function SignalRow({ e, active, onSelect, state }: { e: Entry; active: boolean; 
               ? `TAC ${e.identity.lte.cell.sib1.tac}, eNodeB ${e.identity.lte.cell.sib1.enb_id}-${e.identity.lte.cell.sib1.local_cell}, PCI ${e.identity.lte.cell.pci}`
               : e.identity?.lte?.cells.length
               ? `PCI ${e.identity.lte.cells.map((c) => c.pci).join(", ")}${e.identity.lte.earfcn !== null ? `, EARFCN ${e.identity.lte.earfcn}` : ""}`
-              : `${formatWidth(s.freq_hi - s.freq_lo)}, ${kindShort(s)}`}
+              : [formatWidth(s.freq_hi - s.freq_lo), kindShort(s), !e.identity && UNCHECKED[store.uncheckedWhy(s, e.radio)]].filter(Boolean).join(", ")}
           {e.radio !== "hackrf" && `, ${radioLabel(e.radio)}`}
+          {e.heardAt !== undefined && `, ${tr("found {when}", { when: ago(e.heardAt) })}`}
         </div>
       </span>
       <span className="freq">{formatFreq(shownFreq(e), shownFreq(e) >= 1e9 ? 4 : 3)}</span>

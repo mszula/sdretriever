@@ -61,7 +61,7 @@ export const misc: Dict = {
   "First sweep. HackRF needs a second, RTL-SDR a minute or more for its whole range.": "Pierwszy przebieg. HackRF potrzebuje sekundy, RTL-SDR na cały swój zakres minuty albo więcej.",
   "Connect HackRF": "Podłącz HackRF",
   "Connect RTL-SDR": "Podłącz RTL-SDR",
-  "Waterfall: recent sweeps, newest on top": "Wodospad: ostatnie przebiegi, najnowszy na górze",
+  "Waterfall: the last seconds, newest on top": "Wodospad: ostatnie sekundy, najnowsze na górze",
   "synthetic data": "dane syntetyczne",
 
   // Bluetooth LE

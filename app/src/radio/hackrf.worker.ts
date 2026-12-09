@@ -1,10 +1,11 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
 import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
-import { HackRF, SWEEP } from "./hackrf.ts";
+import { HackRF, SWEEP, type Gains } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
+import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { findDevice, openRetrying, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
@@ -30,6 +31,27 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
   scope.postMessage(msg, transfer);
 }
 
+/** What the radio receives outside the sweep, for the map and the waterfall (on the sweep's grid). */
+const live = new LiveSpectrum(post);
+/** HackRF's front-end amplifier, dB. */
+const AMP_DB = 11;
+
+/** `r.startReceive` with what comes in also going to the map and the waterfall, on the sweep's scale. */
+function receiveLive(r: HackRF, centerHz: number, fs: number, g: Gains, onData: (d: DataView) => void, filterHz?: number) {
+  const sw = lastScan?.hackrf;
+  const offset = sw ? g.lna + g.vga + (g.amp ? AMP_DB : 0) - (sw.lna + sw.vga + (sw.amp ? AMP_DB : 0)) : 0;
+  return r.startReceive(
+    centerHz,
+    fs,
+    g,
+    (d) => {
+      if (live.due()) live.pushCs8(new Uint8Array(d.buffer, d.byteOffset, d.byteLength), centerHz, fs, offset);
+      onData(d);
+    },
+    filterHz,
+  );
+}
+
 async function open(vendorId: number, productId: number, serial: string, nth?: number) {
   await ready;
   const dev = await findDevice(vendorId, productId, serial, nth);
@@ -51,7 +73,9 @@ async function scan(s: ScanSettings, resume = false) {
   assembler?.free();
   const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, s.binHz), SWEEP.sampleRate);
   assembler = asm;
-  if (!resume && !sameGrid) post({ type: "grid", grid: { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() } });
+  const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
+  if (!resume && !sameGrid) post({ type: "grid", grid });
+  live.setGrid(grid);
   let lastT = performance.now();
   let lastBytes = 0;
   let lastRow: Float32Array | null = null;
@@ -120,7 +144,7 @@ async function receive(centerHz: number, fs: number, vga: number, bytes: number,
   let filled = 0;
   let done!: () => void;
   const full = new Promise<void>((res) => (done = res));
-  await r.startReceive(centerHz, fs, { lna, vga, amp: false }, (d) => {
+  await receiveLive(r, centerHz, fs, { lna, vga, amp: false }, (d) => {
     if (filled >= bytes) return;
     const chunk = new Uint8Array(d.buffer, d.byteOffset, Math.min(d.byteLength, bytes - filled));
     out.set(chunk, filled);
@@ -232,7 +256,7 @@ async function narrowCapture(id: number, centerHz: number, outRate: number, seco
     let received = 0;
     let done!: () => void;
     const full = new Promise<void>((res) => (done = res));
-    await r.startReceive(tuned, NARROW_FS, { lna: LNA, vga, amp: false }, (d) => {
+    await receiveLive(r, tuned, NARROW_FS, { lna: LNA, vga, amp: false }, (d) => {
       if (nc.samples() >= want) return;
       let b = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
       received += b.length;
@@ -295,7 +319,7 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   const chain = dab ? new DabChain(fs, center, freqHz, settings, post) : new ListenChain(fs, center, freqHz, settings, deemphasisUs, rds, post);
   listener = chain;
   post({ type: "listening", freqHz });
-  await r.startReceive(center, fs, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, center, fs, { lna: LNA, vga, amp: false }, (d) => {
     if (listener === chain) chain.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
 }
@@ -330,7 +354,7 @@ async function track(freqHz: number) {
   tracker = t;
   let last = performance.now();
   post({ type: "tracking", freqHz });
-  await r.startReceive(freqHz, TRACK_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, freqHz, TRACK_FS, { lna: LNA, vga, amp: false }, (d) => {
     if (tracker !== t) return;
     t.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
@@ -374,7 +398,7 @@ async function sense(freqHz: number) {
   const token = {};
   senseToken = token;
   post({ type: "sensing", freqHz });
-  await r.startReceive(center, SENSE_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, center, SENSE_FS, { lna: LNA, vga, amp: false }, (d) => {
     if (senseToken !== token) return;
     ismClient!.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
@@ -410,7 +434,7 @@ async function startAprs(freqHz: number) {
   aprs = a;
   let last = performance.now();
   post({ type: "aprsListening", freqHz });
-  await r.startReceive(center, APRS_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, center, APRS_FS, { lna: LNA, vga, amp: false }, (d) => {
     if (aprs !== a) return;
     a.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
@@ -442,7 +466,7 @@ async function startDmr(freqHz: number) {
   dmr = d;
   let last = performance.now();
   post({ type: "dmrListening", freqHz });
-  await r.startReceive(center, DMR_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await receiveLive(r, center, DMR_FS, { lna: LNA, vga, amp: false }, (b) => {
     if (dmr !== d) return;
     d.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -474,7 +498,7 @@ async function startSonde(freqHz: number) {
   sonde = s;
   let last = performance.now();
   post({ type: "sondeListening", freqHz });
-  await r.startReceive(center, SONDE_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await receiveLive(r, center, SONDE_FS, { lna: LNA, vga, amp: false }, (b) => {
     if (sonde !== s) return;
     s.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -508,7 +532,7 @@ async function startVdl2(channels: number[]) {
   vdl2 = v;
   let last = performance.now();
   post({ type: "vdl2Listening", on: true });
-  await r.startReceive(center, VDL2_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await receiveLive(r, center, VDL2_FS, { lna: LNA, vga, amp: false }, (b) => {
     if (vdl2 !== v) return;
     v.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();

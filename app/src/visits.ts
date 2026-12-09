@@ -1,0 +1,56 @@
+// Listening sessions ("sesje" in the interface; `Visit` here, because a scan run is called a session all over the
+// store). What is heard in one place belongs together: another city has other stations on the same frequencies, so
+// each visit has signals, devices and stations of its own and recognition never carries a name over.
+import { distanceM, type Position } from "./geo.ts";
+import { locale } from "./i18n.ts";
+
+export type Visit = {
+  /** When it began, ms since the epoch (bumped by one if taken). */
+  id: number;
+  /** The user's name for it. */
+  name?: string;
+  start: number;
+  /** When something was last heard in it. */
+  last: number;
+  /** When the user last began it or came back to it by hand: their word goes before the guess below. */
+  opened?: number;
+  /** Where it began, when the location was known. */
+  place?: Position;
+};
+
+/** Without a location, silence this long means another visit. */
+export const VISIT_GAP_MS = 6 * 3_600_000;
+/** As far as this from where a visit began is still the same place. */
+export const SAME_PLACE_M = 5_000;
+
+const near = (a: Position, b: Position) => distanceM(a, b) <= SAME_PLACE_M + a.accuracy + b.accuracy;
+
+/** The visit new results belong to; null: none of these, begin another. `blank`: nothing was heard in the current
+ *  one yet, so it gives way to a known place and serves as the new one otherwise. */
+export function visitFor(visits: Visit[], current: Visit | null, here: Position | null, now: number, blank = false): Visit | null {
+  if (current) {
+    if (current.opened !== undefined && now - current.opened < VISIT_GAP_MS) return current;
+    const recent = now - current.last < VISIT_GAP_MS;
+    if (!blank && (here && current.place ? near(here, current.place) : recent)) return current;
+  }
+  // back somewhere known, however long ago
+  const known = visits
+    .filter((v) => here && v.place && near(here, v.place) && !(blank && v === current))
+    .sort((a, b) => b.last - a.last);
+  return known[0] ?? (blank ? current : null);
+}
+
+/** The user's name, or when it was: "9 Dec, 22:42–23:10", with the year when it is not this one. */
+export function visitName(v: Visit, now = Date.now()): string {
+  if (v.name) return v.name;
+  const year = new Date(now).getFullYear();
+  const old = new Date(v.start).getFullYear() !== year || new Date(v.last).getFullYear() !== year;
+  const f = new Intl.DateTimeFormat(locale(), {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(old ? { year: "numeric" } : {}),
+  });
+  return f.formatRange(v.start, Math.max(v.start, v.last));
+}
