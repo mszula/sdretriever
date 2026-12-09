@@ -1,4 +1,4 @@
-// "Around you": the first page. Without a radio it says what eter does and offers the demo; with one, what is on
+// "Around you": the first page. Without a radio it says what SDRetriever does and offers the demo; with one, what is on
 // the air, by group, in names (stations, networks, aircraft, sensors) rather than frequencies, and what changed
 // lately. The spectrum with every raw signal is a page of its own.
 import { ChevronRight, History, MapPin, Play, Usb } from "lucide-react";
@@ -92,7 +92,7 @@ export function Home({ entries }: { entries: Entry[] }) {
           <p className="note">
             {onlySticks
               ? tr("RTL-SDR retunes step by step: a sweep of its whole range takes over a minute. Then it stops sweeping and recognises the signals it found, one by one.")
-              : tr("eter sweeps the band for about half a minute. Then it stops sweeping and recognises the signals it found, one by one.")}
+              : tr("SDRetriever sweeps the band for about half a minute. Then it stops sweeping and recognises the signals it found, one by one.")}
           </p>
         </div>
       )}
@@ -220,7 +220,7 @@ function EarlierVisits() {
       <p className="note">{tr("Each place keeps its own results.")}</p>
       {snap.geo.status === "off" && (
         <p className="note visits-geo">
-          {tr("With the location on, eter notices by itself that you are somewhere else.")}{" "}
+          {tr("With the location on, SDRetriever notices by itself that you are somewhere else.")}{" "}
           <button className="link" onClick={() => store.geo.start()}>
             <MapPin className="icon" size={14} aria-hidden="true" /> {tr("Turn on location")}
           </button>
@@ -499,14 +499,14 @@ function Recent() {
   );
 }
 
-/** Before any radio: what eter is, how to start, and the demo for anyone without one (or without WebUSB). */
+/** Before any radio: what SDRetriever is, how to start, and the demo for anyone without one (or without WebUSB). */
 function Welcome() {
   const snap = useStore();
   return (
     <div className="welcome">
       <h1>{tr("What's on the air around you")}</h1>
       <p className="lede">
-        {tr("Plug in a HackRF or an RTL-SDR. eter sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
+        {tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
       </p>
       {snap.usbSupported ? (
         <div className="welcome-actions">
@@ -521,7 +521,7 @@ function Welcome() {
           </button>
         </div>
       ) : (
-        <p className="warn">{tr("This browser can't talk to USB radios. Open eter in Chrome or Edge on a computer.")}</p>
+        <p className="warn">{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>
       )}
       <p className="welcome-demo">
         {tr("No radio at hand?")}{" "}
@@ -531,7 +531,7 @@ function Welcome() {
         <span className="note">{tr("Synthetic signals, no hardware needed.")}</span>
       </p>
       <ActivityStrip entries={[]} onOpen={() => go("spectrum")} version={snap.version} />
-      <p className="note small welcome-foot">{tr("eter has no server. Signals, names and places stay in this browser.")}</p>
+      <p className="note small welcome-foot">{tr("SDRetriever has no server. Signals, names and places stay in this browser.")}</p>
     </div>
   );
 }

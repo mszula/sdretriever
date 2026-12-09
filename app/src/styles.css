@@ -83,17 +83,32 @@ textarea {
 }
 
 .brand {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  align-items: center;
   font-family: var(--condensed);
   font-weight: 700;
-  font-size: 34px;
+  font-size: 31px;
   letter-spacing: 0.01em;
   line-height: 0.9;
   color: inherit;
   text-decoration: none;
 }
 
+.brand b {
+  font-weight: inherit;
+  color: #f0b03a;
+}
+
+.brand-mark {
+  grid-row: 1 / span 2;
+  width: 46px;
+  height: 46px;
+}
+
 .brand small {
-  display: block;
+  grid-column: 2;
   font-family: var(--text);
   font-weight: 400;
   font-size: 13px;
@@ -2326,7 +2341,17 @@ ul.plain.summary li {
   }
 
   .mobilebar .brand {
+    column-gap: 8px;
     font-size: 26px;
+  }
+
+  .mobilebar .brand span {
+    grid-row: 1 / span 2;
+  }
+
+  .mobilebar .brand-mark {
+    width: 34px;
+    height: 34px;
   }
 
   .mobile-page {

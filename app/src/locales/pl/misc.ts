@@ -221,7 +221,7 @@ export const misc: Dict = {
   "country {mcc}": "kraj {mcc}",
 
   // GPS and location
-  "This browser doesn't support Web Serial. Open eter in Chrome or Edge.": "Ta przeglądarka nie obsługuje Web Serial. Otwórz eter w Chrome albo Edge.",
+  "This browser doesn't support Web Serial. Open SDRetriever in Chrome or Edge.": "Ta przeglądarka nie obsługuje Web Serial. Otwórz SDRetriever w Chrome albo Edge.",
   "The port works, but no NMEA data comes through.": "Port działa, ale nie przychodzą z niego dane NMEA.",
   "GPS receiver disconnected.": "Odbiornik GPS odłączony.",
   "no Geolocation API": "brak Geolocation API",

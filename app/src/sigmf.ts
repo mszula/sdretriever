@@ -28,7 +28,7 @@ export function sigmfMeta(info: RecordingInfo, samples: number): object {
     "core:sample_rate": info.sampleRate,
     "core:version": "1.0.0",
     "core:hw": info.hw,
-    "core:recorder": "eter",
+    "core:recorder": "SDRetriever",
     "core:description": `${info.label ? `${info.label}, ` : ""}${(info.signalHz / 1e6).toFixed(4)} MHz`,
   };
   if (info.geo) {

@@ -1,6 +1,7 @@
 import { AudioWaveform, Menu, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { Brand } from "./components/Brand.tsx";
 import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
 import { ListenBar } from "./components/ListenBar.tsx";
@@ -12,7 +13,7 @@ import { SignalDetail } from "./components/SignalDetail.tsx";
 import { SignalList } from "./components/SignalList.tsx";
 import { DEFAULT_VIEW, FULL_VIEW, SpectrumMap, type View } from "./components/SpectrumMap.tsx";
 import { Waterfall } from "./components/Waterfall.tsx";
-import { go, href, linkTo, select, useRoute, type Page } from "./router.ts";
+import { go, select, useRoute, type Page } from "./router.ts";
 import { SCREENS, screenOf } from "./screens.ts";
 import { currentEntries, findEntry, type Entry } from "./signals.ts";
 import { store, useStore } from "./store.ts";
@@ -42,7 +43,7 @@ export function App() {
 
   useEffect(() => {
     setMenu(false);
-    document.title = page === "overview" ? "eter" : `${title(page)} - eter`;
+    document.title = page === "overview" ? "SDRetriever" : `${title(page)} - SDRetriever`;
   }, [page, snap.lang]);
 
   // Esc closes the card (the map and the receiver's dial handle their own keys first)
@@ -122,9 +123,7 @@ export function App() {
         <button className="icon-btn" onClick={() => setMenu(true)} aria-label={tr("Menu")} aria-expanded={menu}>
           <Menu size={20} aria-hidden="true" />
         </button>
-        <a className="brand" href={href("overview")} onClick={linkTo("overview")}>
-          eter
-        </a>
+        <Brand markOnly={page !== "overview"} />
         <span className="mobile-page">{page === "overview" ? "" : title(page)}</span>
         <ScanButton />
       </header>

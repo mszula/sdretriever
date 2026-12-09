@@ -2291,7 +2291,7 @@ class Store {
     const blob = new Blob([await this.inventory.exportJson()], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `eter-${new Date().toISOString().slice(0, 16).replace(":", "")}.json`;
+    a.download = `sdretriever-${new Date().toISOString().slice(0, 16).replace(":", "")}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   }

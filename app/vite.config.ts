@@ -42,14 +42,18 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
-        name: "eter",
-        short_name: "eter",
+        name: "SDRetriever",
+        short_name: "SDRetriever",
         description: "Co nadaje wokół Ciebie: HackRF i RTL-SDR w przeglądarce",
         lang: "pl",
         display: "standalone",
         background_color: "#e9edf1",
         theme_color: "#18222f",
-        icons: [{ src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+        icons: [
+          { src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+          { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "icon-maskable.svg", sizes: "any", type: "image/svg+xml", purpose: "maskable" },
+        ],
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,wasm,woff2,svg}"],

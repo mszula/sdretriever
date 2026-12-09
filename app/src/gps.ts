@@ -55,7 +55,7 @@ export class GpsSerial {
   /** Asks the user for the port (needs a click). */
   async connect() {
     const s = serial();
-    if (!s) return this.set({ status: "error", message: tr("This browser doesn't support Web Serial. Open eter in Chrome or Edge.") });
+    if (!s) return this.set({ status: "error", message: tr("This browser doesn't support Web Serial. Open SDRetriever in Chrome or Edge.") });
     try {
       const port = await s.requestPort();
       await this.start(port);

@@ -9,6 +9,7 @@ import { href, linkTo, type Page } from "../router.ts";
 import { NAV_SCREENS, SCREENS, screenOf } from "../screens.ts";
 import type { Entry } from "../signals.ts";
 import { PRESETS, store, useStore, type RadioState } from "../store.ts";
+import { Brand } from "./Brand.tsx";
 import { screenColor } from "./Screens.tsx";
 import { dabStation } from "../dab.ts";
 
@@ -20,10 +21,9 @@ export function Sidebar({ page, entries, open, onClose }: Props) {
   return (
     <aside className="sidebar" data-open={open} aria-label={tr("Menu")}>
       <div className="side-top">
-        <a className="brand" href={href("overview")} onClick={linkTo("overview")}>
-          eter
+        <Brand>
           <small>{tr("what's on the air around you")}</small>
-        </a>
+        </Brand>
         <button className="icon-btn side-close" onClick={onClose} aria-label={tr("Close menu")}>
           <X size={18} aria-hidden="true" />
         </button>
