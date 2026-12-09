@@ -32,8 +32,8 @@ export type ToRadio =
   | { type: "gains"; hackrf: HackrfGains; rtlGain: number | null }
   | { type: "stop" }
   | { type: "close" }
-  /** RTL-SDR: stop the sweep where it is while recognition captures one signal after another, then carry on
-   *  from there (a software sweep would otherwise take a step between every two captures). */
+  /** Stop the sweep while recognition captures one signal after another, then carry on (a software sweep from where
+   *  it was). */
   | { type: "hold"; on: boolean }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number }

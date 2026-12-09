@@ -128,7 +128,7 @@ export function SettingsPanel() {
           <input type="checkbox" checked={snap.recognition.enabled} onChange={(e) => store.setRecognitionEnabled(e.target.checked)} />
           <span>
             {tr("Recognise signals automatically")}
-            <small>{tr("HackRF pauses the scan now and then to check a new signal.")}</small>
+            <small>{tr("After a while of sweeping the scan pauses, and the signals found are checked one by one.")}</small>
           </span>
         </label>
         <label className="check">

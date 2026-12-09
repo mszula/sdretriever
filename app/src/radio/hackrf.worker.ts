@@ -17,6 +17,8 @@ let asmKey = "";
 let sweep = 0;
 /** The sweep to come back to after a capture or listening. */
 let lastScan: ScanSettings | null = null;
+/** Recognition goes through its list: no sweeping between its captures. */
+let hold = false;
 let listener: ListenChain | DabChain | null = null;
 let tracker: AdsbTracker | null = null;
 /** VGA that gave a good level last time, per 10 MHz, so captures start close to the right gain. */
@@ -208,9 +210,11 @@ function splitGain(total: number): { lna: number; vga: number } {
   return { lna, vga: Math.max(0, Math.min(62, Math.floor((total - lna) / 2) * 2)) };
 }
 
+const inSession = () => !!(listener || tracker || senseToken || aprs || dmr || sonde || vdl2);
+
 async function capture(id: number, centerHz: number, fs: number, seconds: number, filterHz?: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener || tracker || senseToken || aprs || dmr || sonde || vdl2) throw new Error("HackRF is busy listening");
+  if (inSession()) throw new Error("HackRF is busy listening");
   const resume = await pauseSweep();
   try {
     const key = Math.round(centerHz / 10e6);
@@ -231,7 +235,7 @@ async function capture(id: number, centerHz: number, fs: number, seconds: number
       break;
     }
   } finally {
-    if (resume && lastScan) await scan(lastScan, true);
+    if (resume && lastScan && !hold) await scan(lastScan, true);
   }
 }
 
@@ -242,7 +246,7 @@ const NARROW_OFFSET = 300e3; // the target off HackRF's DC spike
  *  it comes, so 20 s take a few MB instead of 80. */
 async function narrowCapture(id: number, centerHz: number, outRate: number, seconds: number) {
   if (!radio) throw new Error("HackRF is not open");
-  if (listener || tracker || senseToken || aprs || dmr || sonde || vdl2) throw new Error("HackRF is busy listening");
+  if (inSession()) throw new Error("HackRF is busy listening");
   const r = radio;
   const resume = await pauseSweep();
   const nc = new NarrowCapture(NARROW_FS, NARROW_OFFSET, Math.round(NARROW_FS / outRate));
@@ -286,7 +290,7 @@ async function narrowCapture(id: number, centerHz: number, outRate: number, seco
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: outRate, centerHz, vga, rms: 0 }, [cs8.buffer as ArrayBuffer]);
   } finally {
     nc.free();
-    if (resume && lastScan) await scan(lastScan, true);
+    if (resume && lastScan && !hold) await scan(lastScan, true);
   }
 }
 
@@ -586,6 +590,12 @@ async function stopAprs(resume = true, announce = true) {
 // messages are handled one at a time, so a capture never overlaps a restart of the sweep
 let queue: Promise<void> = Promise.resolve();
 
+/** Back to the sweep after the captures, if nothing else took the radio. */
+async function resumeSweep() {
+  if (hold || assembler || !lastScan || !radio || inSession()) return;
+  await scan(lastScan, true).catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+}
+
 onmessage = (e: MessageEvent<ToRadio>) => {
   const m = e.data;
   queue = queue.then(async () => {
@@ -597,8 +607,13 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         if (lastScan) lastScan = { ...lastScan, hackrf: m.hackrf };
         if (assembler && radio) await radio.setGains(m.hackrf);
       }
-      else if (m.type === "stop") {
+      else if (m.type === "hold") {
+        hold = m.on;
+        // the captures left the sweep off. A moment later, as what follows may be a stop or a session
+        if (!hold) setTimeout(() => (queue = queue.then(resumeSweep)), 50);
+      } else if (m.type === "stop") {
         lastScan = null;
+        hold = false;
         await stopListen(false);
         await stopTrack(false);
         await stopSense(false);

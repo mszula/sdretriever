@@ -114,6 +114,8 @@ function block(stepHz: number, n: number, on: Emitter[]): Uint8Array {
 }
 
 let lastScan: ScanSettings | null = null;
+/** Recognition goes through its list: no sweeps meanwhile. */
+let hold = false;
 let listenTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Broadcast FM stations of the scene (the only ones the demo can synthesise as IQ). */
@@ -584,6 +586,7 @@ async function scan(s: ScanSettings, resume = false) {
   const steps: number[] = [];
   for (let f = lo * 1e6; f < hi * 1e6; f += SWEEP.stepHz) steps.push(f, f + SWEEP.stepHz / 4);
   const once = () => {
+    if (hold) return;
     const on = SCENE.filter((e) => rand() < e.duty);
     for (const f of [...steps, lo * 1e6]) asm.push(block(f, n, on));
     const row = asm.take_row();
@@ -602,6 +605,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     await ready;
     post({ type: "opened", name: "HackRF (demo)", detail: msg("synthetic data"), minHz: 1e6, maxHz: 6000e6 });
   } else if (m.type === "scan") await scan(m.settings);
+  else if (m.type === "hold") hold = m.on;
   else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds);
   else if (m.type === "listen") listen(m.freqHz, m.settings, m.deemphasisUs);
   else if (m.type === "stopListen") stopListen();
@@ -626,6 +630,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopSonde(false);
     stopVdl2(false);
     lastScan = null;
+    hold = false;
     if (timer) clearInterval(timer);
     timer = null;
     post({ type: m.type === "stop" ? "stopped" : "closed" });

@@ -84,6 +84,8 @@ export type Emitter = {
   /** Something changed since it was recognised (it came back after a long silence, or changed character):
    *  worth a fresh capture even though it is known. */
   recheck?: boolean;
+  /** Captures in a row that did not make it out (or its name): the next one waits the longer (needsCapture). */
+  tries?: number;
 };
 
 export type Flag = "star" | "watch" | "hide";
@@ -421,12 +423,16 @@ export class Inventory {
     return best;
   }
 
-  /** Records an analysis. Writes to the database at most every 10 s per radio. */
-  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null): Promise<Recorded> {
+  /** Records an analysis. Writes to the database at most every 10 s per radio, unless `always`. */
+  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null, always = false): Promise<Recorded> {
     const now = Date.now();
     const out: Recorded = { saved: false, confirmed: [], reappeared: [] };
-    if (now - (this.lastSave.get(radio) ?? 0) < SAVE_EVERY_MS) return out;
+    const last = this.lastSave.get(radio);
+    if (!always && now - (last ?? 0) < SAVE_EVERY_MS) return out;
     this.lastSave.set(radio, now);
+    // how long a transmitter had been silent when the radio last looked: while it was recognising or playing it
+    // would not have heard it
+    const silentMs = (e: Emitter) => (last ?? now) - e.lastSeen;
     out.saved = true;
     // the visit may change while the writes below wait
     const visit = this.visit!.id;
@@ -453,7 +459,7 @@ export class Inventory {
         places: [],
       };
       // a known transmitter that went silent for a while or changed character gets looked at again
-      if (e.identity && (now - e.lastSeen > RECHECK_AFTER_SILENCE_MS || (e.kind === "continuous") !== (s.kind === "continuous"))) {
+      if (e.identity && (silentMs(e) > RECHECK_AFTER_SILENCE_MS || (e.kind === "continuous") !== (s.kind === "continuous"))) {
         e.recheck = true;
       }
       e.freq = s.freq;
@@ -462,7 +468,7 @@ export class Inventory {
       e.kind = s.kind;
       e.clockSpur = s.clock_spur;
       e.peakDb = Math.max(e.peakDb, s.peak_db);
-      if (e.watched && (e.absentSince || now - e.lastSeen > ABSENT_MS)) {
+      if (e.watched && (e.absentSince || silentMs(e) > ABSENT_MS)) {
         e.absentSince = undefined;
         out.reappeared.push(e);
       }
@@ -564,6 +570,7 @@ export class Inventory {
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
     if (rds) e.rds = rds;
+    e.tries = e.identity.confidence < 0.6 || (e.rds && !e.rds.ps_complete) ? (e.tries ?? 0) + 1 : 0;
     await this.db.put("emitters", e);
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through
     const cur = e.identity;

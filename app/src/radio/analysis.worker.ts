@@ -85,45 +85,57 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
   } else if (m.type === "clear") {
     detector?.clear();
   } else if (m.type === "identify") {
-    // the recogniser lives as long as the worker, so RDS keeps filling in across captures
-    identifier ??= new Identifier();
     const t0 = performance.now();
-    const cs8 = new Uint8Array(m.cs8);
-    const results = identifier.identify(
-      cs8,
-      m.sampleRate,
-      m.centerHz,
-      Float64Array.from(m.targets, (t) => t.freqHz - m.centerHz),
-      Float64Array.from(m.targets, (t) => t.widthHz),
-      m.targets.map((t) => t.key),
-    ) as Identified[];
-    // LoRa transmitters join the device list the way rtl_433's devices do
-    for (const r of results) if (r.lora?.packets.length) r.ism = loraEvents(r.lora.packets, m.centerHz);
-    // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
-    for (let i = 0; i < results.length; i++) {
-      const r = results[i];
-      const t = m.targets[i];
-      if (!ismCandidate(r, t.freqHz)) continue;
-      const events = await decode433(ism_cu8(cs8, m.sampleRate, t.freqHz - m.centerHz), t.freqHz);
-      if (!events.length) continue;
-      r.ism = events;
-      const decoded = events.filter((ev) => ev.model !== PULSES);
-      const models = [...new Set(decoded.map((ev) => ev.model))];
-      // a code that repeats is a transmitter for sure, only not one rtl_433 can name
-      const pulses = events.filter((ev) => ev.model === PULSES);
-      r.classification = {
-        class: "ism_device",
-        family: "data",
-        confidence: decoded.length ? 0.99 : 0.7,
-        evidence: [
-          ...r.classification.evidence,
-          decoded.length
-            ? { key: "rtl433", value: decoded.length, detail: models.join(", ") }
-            : { key: "pulse_code", value: pulses.reduce((n, ev) => n + Number(ev.repeats), 0), detail: [...new Set(pulses.map((ev) => String(ev.modulation)))].join(", ") },
-        ],
-      };
+    // an answer whatever happens: recognition waits for it
+    let results: Identified[] = [];
+    try {
+      results = await identify(m);
+    } catch (err) {
+      console.error("recognition failed", err);
+      identifier = null;
     }
     const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0 };
     scope.postMessage(msg);
   }
 };
+
+async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<Identified[]> {
+  // the recogniser lives as long as the worker, so RDS keeps filling in across captures
+  identifier ??= new Identifier();
+  const cs8 = new Uint8Array(m.cs8);
+  const results = identifier.identify(
+    cs8,
+    m.sampleRate,
+    m.centerHz,
+    Float64Array.from(m.targets, (t) => t.freqHz - m.centerHz),
+    Float64Array.from(m.targets, (t) => t.widthHz),
+    m.targets.map((t) => t.key),
+  ) as Identified[];
+  // LoRa transmitters join the device list the way rtl_433's devices do
+  for (const r of results) if (r.lora?.packets.length) r.ism = loraEvents(r.lora.packets, m.centerHz);
+  // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    const t = m.targets[i];
+    if (!ismCandidate(r, t.freqHz)) continue;
+    const events = await decode433(ism_cu8(cs8, m.sampleRate, t.freqHz - m.centerHz), t.freqHz);
+    if (!events.length) continue;
+    r.ism = events;
+    const decoded = events.filter((ev) => ev.model !== PULSES);
+    const models = [...new Set(decoded.map((ev) => ev.model))];
+    // a code that repeats is a transmitter for sure, only not one rtl_433 can name
+    const pulses = events.filter((ev) => ev.model === PULSES);
+    r.classification = {
+      class: "ism_device",
+      family: "data",
+      confidence: decoded.length ? 0.99 : 0.7,
+      evidence: [
+        ...r.classification.evidence,
+        decoded.length
+          ? { key: "rtl433", value: decoded.length, detail: models.join(", ") }
+          : { key: "pulse_code", value: pulses.reduce((n, ev) => n + Number(ev.repeats), 0), detail: [...new Set(pulses.map((ev) => String(ev.modulation)))].join(", ") },
+      ],
+    };
+  }
+  return results;
+}

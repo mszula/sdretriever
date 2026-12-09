@@ -63,6 +63,7 @@ export function Home({ entries }: { entries: Entry[] }) {
   const why = (e: Entry) => (e.identity ? null : store.uncheckedWhy(e.s, e.radio));
   const pending = real.filter((e) => why(e) === "queued").length;
   const weak = real.filter((e) => why(e) === "weak").length;
+  const brief = real.filter((e) => why(e) === "brief").length;
   const wide = real.filter((e) => why(e) === "wide").length;
   const onlySticks = radios.every((r) => r.kind === "rtlsdr");
 
@@ -91,7 +92,7 @@ export function Home({ entries }: { entries: Entry[] }) {
           <p className="note">
             {onlySticks
               ? tr("RTL-SDR retunes step by step: a sweep of its whole range takes over a minute. Then it stops sweeping and recognises the signals it found, one by one.")
-              : tr("A full sweep of 1–6000 MHz takes under a second. Recognition then checks the signals one by one.")}
+              : tr("eter sweeps the band for about half a minute. Then it stops sweeping and recognises the signals it found, one by one.")}
           </p>
         </div>
       )}
@@ -107,13 +108,14 @@ export function Home({ entries }: { entries: Entry[] }) {
           {digests.map(({ sc, d }) => (
             <DigestBlock key={sc.id} id={sc.id} digest={d} still={still} />
           ))}
-          {!still && unknown + pending + weak + wide > 0 && (
+          {!still && unknown + pending + weak + brief + wide > 0 && (
             <a className="digest-other" href={href("spectrum")} onClick={linkTo("spectrum")}>
               <span>
                 {[
                   unknown > 0 && trn(unknown, "{n} unidentified signal", "{n} unidentified signals"),
                   pending > 0 && trn(pending, "{n} not checked yet", "{n} not checked yet"),
                   wide > 0 && trn(wide, "{n} too wide for the radio to record", "{n} too wide for the radio to record"),
+                  brief > 0 && trn(brief, "{n} heard only for a moment", "{n} heard only for a moment"),
                   weak > 0 && trn(weak, "{n} too weak to check", "{n} too weak to check"),
                 ]
                   .filter(Boolean)

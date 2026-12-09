@@ -34,6 +34,9 @@ const UNCHECKED: Record<Unchecked, string | null> = {
   get weak() {
     return tr("too weak to check");
   },
+  get brief() {
+    return tr("heard only for a moment");
+  },
   get wide() {
     return tr("too wide for the radio to record");
   },
@@ -56,7 +59,7 @@ export function SignalList(props: Props) {
   })).filter((g) => g.items.length);
   const fresh = shown.filter((e) => e.isNew && !e.spur).length;
   const known = shown.filter((e) => e.identity).length;
-  // what recognition gets to: the recognised and those waiting their turn (not the too weak or too wide)
+  // what recognition gets to: the recognised and those waiting their turn (not the too weak, brief or wide)
   const checkable = shown.filter((e) => e.identity || store.uncheckedWhy(e.s, e.radio) === "queued").length;
   const snap = useStore();
   const rec = snap.recognition;

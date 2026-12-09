@@ -83,6 +83,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
       progress: r.sweeps / MIN_SWEEPS[r.kind],
     };
   }
+  if (rec.enabled && r.look < 1) return { phase: "sweep", text: tr("sweeping before it recognises signals, {p}%", { p: Math.floor(r.look * 100) }), progress: r.look };
   return { phase: "sweep", text: tr("sweeping, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) }) };
 }
 

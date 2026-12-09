@@ -11,6 +11,7 @@ import { classLabel, evidenceText } from "./classes.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { PULSES } from "./pulses.ts";
+import { CALM_MS, keysOf, lookProgress, MIN_SWEEPS, needsCapture, nextCaptures, notWorth, urges, type Candidate, type Look } from "./recognition.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
@@ -69,24 +70,12 @@ const LINE_MS = 250;
  *  round of captures) counts no misses, so it stays through those. */
 const HOLD_MISSES = 3;
 const HOLD_MS = 10 * 60_000;
-/** Peak above the floor a detection needs before recognition spends a capture on it, by the kind of radio that
- *  found it. HackRF's rows hold one FFT per bin: below 10 dB much of what its detector finds is noise. A software
- *  sweep averages ~128 FFTs per step, so whatever its detector finds (6 dB over the floor and up) is there. */
-const CHECK_DB: Record<RadioKind, number> = { hackrf: 10, rtlsdr: 6, airspy: 6, airspyhf: 6 };
-/** A signal weaker than this that a capture could not make out waits WEAK_RECHECK_MS for another, not two minutes:
- *  checking every weak one again each round would leave little time for the sweep. */
-const CLEAR_DB = 10;
-const WEAK_RECHECK_MS = 600_000;
-
-/** Why a detection nothing recognised yet stays so: it waits its turn, it is too weak to be worth a capture, or no
- *  connected radio records it whole (an RTL-SDR's 2.4 MHz holds neither a TV multiplex nor an LTE carrier). */
-export type Unchecked = "queued" | "weak" | "wide";
+/** Why a detection nothing recognised yet stays so: it waits its turn, it is too weak or was on too briefly to
+ *  be worth a capture, or no connected radio records it whole (an RTL-SDR's 2.4 MHz holds neither a TV multiplex
+ *  nor an LTE carrier). */
+export type Unchecked = "queued" | "weak" | "brief" | "wide";
 const DETECTOR_SWEEPS: Record<RadioKind, number> = { hackrf: 120, rtlsdr: 20, airspy: 20, airspyhf: 20 };
-// HackRF rows hold one FFT per bin, so a bin's mean over n sweeps is Gamma-distributed: over 61k bins the
-// "6 dB above the floor" test lets through ~127 noise bins at n = 8, ~0.02 at 16, ~0.0002 at 20.
-// RTL rows already average ~128 FFTs per step (Airspy 64, HF+ 128): one sweep is enough to start recognising,
-// later ones tell steady transmitters from bursts.
-export const MIN_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 1, airspy: 1, airspyhf: 1 };
+export { MIN_SWEEPS };
 const FINGERPRINT_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 3, airspy: 3, airspyhf: 3 };
 
 // Recognition captures. Narrow candidates share 4.56 MS/s captures (10 × 456 kHz, so FM decimates evenly);
@@ -114,10 +103,13 @@ const GSM = { sampleRate: 13e6 / 6, seconds: 2, span: 1.4e6 };
 const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
-const PLAN_EVERY_MS = 20_000;
-/** A target captured lately is not picked again this soon (its result may not have found a transmitter to stay
- *  with), so recognition moves on to the others. */
+/** A target captured lately is not picked again this soon: its result may still be on the way, or may not have
+ *  found a transmitter to stay with. */
 const RETRY_MS = 120_000;
+/** Captures of one radio analysed at a time, the one being analysed and the next: each takes tens of megabytes. */
+const MAX_ANALYZING = 2;
+/** An analysis that has not answered by now is not going to. */
+const ANALYSIS_TIMEOUT_MS = 60_000;
 
 /** What a radio can be asked to do besides sweeping. */
 export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2";
@@ -169,25 +161,21 @@ type Profile = {
   gsmSpan: number;
   /** Wideband captures (20 MS/s OFDM, TV, LTE, Wi-Fi). */
   wide: boolean;
-  /** Stop the sweep for a whole round of captures (a software sweep), rather than sweep between them. */
-  hold: boolean;
-  /** Pause between captures, for the sweep to refresh the map. */
-  gapMs: number;
-  /** Captures planned at a time. */
-  perRound: number;
+  /** Sweeps in software, retuning step by step. */
+  software: boolean;
 };
 
 const PROFILES: Record<RadioKind, Profile> = {
-  hackrf: { narrow: NARROW, gsmSpan: GSM.span, wide: true, hold: false, gapMs: 2_000, perRound: 4 },
+  hackrf: { narrow: NARROW, gsmSpan: GSM.span, wide: true, software: false },
   // 2.28 MS/s (5 × 456 kHz, so FM decimates evenly); the RTL2832U filter leaves about ±0.9 MHz of it usable
-  rtlsdr: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1.2e6 }, gsmSpan: 1.0e6, wide: false, hold: true, gapMs: 0, perRound: 12 },
-  // software sweeps too; without "capture" only `hold` is read
-  airspy: { narrow: NARROW, gsmSpan: GSM.span, wide: false, hold: true, gapMs: 0, perRound: 0 },
-  airspyhf: { narrow: NARROW, gsmSpan: GSM.span, wide: false, hold: true, gapMs: 0, perRound: 0 },
+  rtlsdr: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1.2e6 }, gsmSpan: 1.0e6, wide: false, software: true },
+  // without "capture" only `software` is read
+  airspy: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true },
+  airspyhf: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true },
 };
 
-/** A software sweep (retuning step by step): slow, so its progress is worth showing, and it holds for captures. */
-export const softwareSweep = (kind: RadioKind) => PROFILES[kind].hold;
+/** A software sweep (retuning step by step): slow, so its progress is worth showing. */
+export const softwareSweep = (kind: RadioKind) => PROFILES[kind].software;
 
 /** For things that hold a radio for long (listening, decoding): the one whose sweep is missed least goes first. */
 const SPARE_FIRST: Record<RadioKind, number> = { airspy: 0, airspyhf: 0, rtlsdr: 0, hackrf: 1 };
@@ -221,6 +209,8 @@ export type RadioState = {
   /** Share of the software sweep in progress done so far (RTL), 0–1, and where it is. */
   progress: number;
   atHz?: number;
+  /** How much of the look around before the next round of recognition is done, 0–1. */
+  look: number;
   mbps: number;
   /** A fingerprint exists for the current grid and gains. */
   fingerprint?: { created: number };
@@ -365,6 +355,7 @@ function newRadio(id: RadioId, kind: RadioKind): RadioState {
     held: [],
     sweeps: 0,
     sweepMs: 0,
+    look: 0,
     progress: 0,
     mbps: 0,
   };
@@ -381,7 +372,10 @@ export function radioLabel(id: RadioId): string {
   return radioName(id, NAMES[id.replace(/-\d+$/, "") as RadioKind] ?? id);
 }
 
-type CaptureJob = { id: number; centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number };
+/** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. */
+type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number };
+/** `signals`: how many of the round's signals are done with once it is. */
+type CaptureJob = CapturePlan & { signals: number };
 
 export type Snapshot = {
   version: number;
@@ -411,7 +405,7 @@ export type Snapshot = {
     /** Per radio: the frequency it is capturing now, and how many captures it has waiting. */
     now: Record<RadioId, number>;
     waitingBy: Record<RadioId, number>;
-    /** Captures of the round under way: done and planned. A round ends when no radio has any left. */
+    /** Signals of the round under way: done, and on its list altogether. */
     round: { done: number; total: number };
   };
   listening: Listening | null;
@@ -459,12 +453,20 @@ class Store {
   private recordings: Partial<Record<RadioId, { sum: Float64Array; count: Uint16Array; done: number; target: number }>> = {};
   /** Recognition captures waiting, per radio. */
   private jobs = new Map<RadioId, CaptureJob[]>();
-  private inFlight = new Map<RadioId, CaptureJob>();
+  private inFlight = new Map<RadioId, CaptureJob & { id: number }>();
+  /** The signals of the round under way that nobody has captured yet, by target key. */
+  private pool = new Map<string, Candidate>();
+  /** Radios going through them. */
+  private rounds = new Set<RadioId>();
+  /** When a radio last finished a round. */
+  private roundEnd = -Infinity;
+  /** What each radio has swept since its last round. */
+  private looks = new Map<RadioId, Look>();
   /** Every capture sent to a radio, by id, so a late reply still finds its targets. */
   private sent = new Map<number, CaptureJob>();
   /** When each target was last captured. */
   private tried = new Map<string, number>();
-  /** Radios told to hold their sweep for a round of captures. */
+  /** Radios told to hold their sweep for captures. */
   private held = new Set<RadioId>();
   private round = { done: 0, total: 0 };
   /** LTE carriers (kHz) given a capture of their own, and when: one that will not give its SIB1 is not captured
@@ -473,10 +475,9 @@ class Store {
   /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
   private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number }>();
   private nextRecordingId = 1_000_000;
-  /** Captures handed to the analysis worker and not answered yet: their target keys. */
-  private analyzing = new Map<number, string[]>();
+  /** Captures handed to a radio's analysis worker and not answered yet: their target keys, and since when. */
+  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number }>();
   private nextJobId = 1;
-  private lastPlan = new Map<RadioId, number>();
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
   /** When each radio's waterfall got its last line (performance.now()). */
   private lineAt = new Map<RadioId, number>();
@@ -589,8 +590,8 @@ class Store {
   }
 
   private setRecognition(patch: Partial<Snapshot["recognition"]> = {}) {
-    const keys = (jobs: CaptureJob[]) => jobs.flatMap((j) => j.targets.flatMap((t) => t.key.split("+")));
-    const waiting = [...this.jobs.values()].flat();
+    const keys = (jobs: CaptureJob[]) => jobs.flatMap((j) => j.targets.flatMap(keysOf));
+    const waiting = [...keys([...this.jobs.values()].flat()), ...this.pool.keys()];
     this.set({
       recognition: {
         ...this.snap.recognition,
@@ -598,10 +599,10 @@ class Store {
         queued: waiting.length,
         busy: this.inFlight.size > 0,
         capturing: keys([...this.inFlight.values()]),
-        analyzing: [...this.analyzing.values()].flat(),
-        waiting: keys(waiting),
+        analyzing: [...this.analyzing.values()].flatMap((a) => a.keys),
+        waiting,
         now: Object.fromEntries([...this.inFlight].map(([id, j]) => [id, j.targets[0]?.freqHz ?? j.centerHz])),
-        waitingBy: Object.fromEntries([...this.jobs].map(([id, q]) => [id, q.length])),
+        waitingBy: Object.fromEntries([...this.workers.keys()].map((id) => [id, (this.jobs.get(id)?.length ?? 0) + (this.rounds.has(id) ? this.pool.size : 0)])),
         round: { ...this.round },
       },
     });
@@ -674,6 +675,8 @@ class Store {
     w.radio.terminate();
     w.analysis.terminate();
     this.workers.delete(id);
+    for (const [n, a] of this.analyzing) if (a.radio === id) this.analyzing.delete(n);
+    this.looks.delete(id);
     this.dropJobs(id);
     const { [id]: _gone, ...rest } = this.snap.radios;
     this.set({ radios: rest });
@@ -779,6 +782,7 @@ class Store {
     this.lteTried.clear();
     this.devicesBase.clear();
     this.aprsBase.clear();
+    this.freshLook();
     for (const r of Object.values(this.snap.radios)) {
       this.setRadio(r.id, { signals: [], held: [], row: undefined, lines: [], mean: undefined, max: undefined, floor: undefined, sweeps: 0, progress: 0 });
       // the detector starts over too: a scan of the same range would go on from the sweeps it has
@@ -856,9 +860,9 @@ class Store {
     return id;
   }
 
-  /** A session ended on a radio: it goes back to the sweep, and to recognition when it has nothing waiting. */
+  /** A session ended on a radio: it goes back to the sweep, or first to the signals still waiting. */
   private freed(id: RadioId | undefined) {
-    if (id) setTimeout(() => this.planRecognition(id, true), 0);
+    if (id) setTimeout(() => this.beginRound(id, true), 0);
   }
 
   private onRadio(id: RadioId, m: FromRadio) {
@@ -877,6 +881,7 @@ class Store {
         // the sweep started again on the same range (after a stop, say): what was measured and detected still fits
         if (r.grid && sameGrid(r.grid, m.grid)) break;
         delete this.recordings[id]; // a fingerprint only fits the grid it was recorded on
+        this.freshLook(id);
         // another range: the picture moves onto it rather than going blank, and the signals stay listed until the
         // first analysis on the new grid (recognised ones longer, see `held`)
         const from = r.grid;
@@ -912,7 +917,10 @@ class Store {
           patch.mbps = m.mbps;
           // rows recorded without the antenna go to the fingerprint, not to the detector or the inventory
           if (this.recordings[id]) this.addToFingerprint(id, m.row);
-          else this.toAnalysis(id, { type: "row", row: m.row.slice() });
+          else {
+            patch.look = this.lookedOnce(id, kind);
+            this.toAnalysis(id, { type: "row", row: m.row.slice() });
+          }
         }
         this.setRadio(id, patch);
         break;
@@ -948,7 +956,7 @@ class Store {
         const job = this.sent.get(m.id);
         this.sent.delete(m.id);
         if (job) {
-          this.analyzing.set(m.id, job.targets.flatMap((t) => t.key.split("+")));
+          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now() });
           this.toAnalysis(
             id,
             { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets },
@@ -1149,6 +1157,8 @@ class Store {
     if (m.type === "identified") {
       this.analyzing.delete(m.id);
       void this.applyIdentified(m.results);
+      // the round may have been waiting for the analysis to catch up
+      if (this.rounds.has(id)) this.runNextJob(id);
       return;
     }
     const r = this.snap.radios[id];
@@ -1160,14 +1170,14 @@ class Store {
     // on another radio such a line is a transmitter (a station on 90.0 MHz), not to be hidden or put last
     const signals = r?.kind === "hackrf" ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
     this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals, held: this.keepHeard(id, signals) });
-    void this.inventory.record(id, signals, this.geo.position).then((rec) => {
+    // a round is about to begin: every signal goes on record, for its result to have somewhere to go
+    const round = this.due(id) !== null;
+    void this.inventory.record(id, signals, this.geo.position, round).then((rec) => {
       if (rec.saved) {
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         void this.journalRecorded(rec);
       }
-      // new detections: radios with nothing to do look for work in them; a software sweep has just finished a
-      // whole pass, the moment to go through what it found
-      for (const other of this.workers.keys()) this.planRecognition(other, other === id && !!r && PROFILES[r.kind].hold);
+      if (round) this.beginRound(id);
     });
   }
 
@@ -1215,10 +1225,10 @@ class Store {
   }
 
   // ---------- recognition ----------
-  // Every radio that can capture takes part: each has its own queue, planned from all radios' detections within its
-  // reach, and a target queued for one radio is left to it. A round goes through the candidates one capture after
-  // another; when a radio's queue runs dry it looks for more at once, so recognition keeps going until nothing is
-  // left to check.
+  // In rounds (recognition.ts). A radio sweeps until it has had a good look around; what is worth a capture by then
+  // goes on the round's list (`pool`), and the sweep holds while the list is gone through to its end, one capture
+  // right after another. Several radios share a list: each adds what it found once its own look is over and takes
+  // what it can capture. `jobs` holds what goes first: a signal the user asked about, the rest of a set of captures.
 
   private canCapture(id: RadioId): boolean {
     const r = this.snap.radios[id];
@@ -1240,79 +1250,118 @@ class Store {
     return q;
   }
 
-  /** Detections that have not been recognised (or only weakly, or long ago), within the radio's reach and
-   *  capturable by it, strongest first. */
-  private candidates(id: RadioId): { s: DetectedSignal; e?: Emitter }[] {
-    const r = this.snap.radios[id];
-    const p = PROFILES[r.kind];
-    const now = Date.now();
-    const stale = (s: DetectedSignal, e?: Emitter) => {
-      const id = e?.identity;
-      if (!id || id.v !== RECOGNITION_VERSION || e?.recheck) return true;
-      const age = now - id.at;
-      // a station whose name has not come through yet is worth another short capture soon
-      if (e?.rds && !e.rds.ps_complete) return age > 60_000;
-      if (id.confidence < 0.6) return age > (s.peak_db < CLEAR_DB ? WEAK_RECHECK_MS : 120_000);
-      // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
-      if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > LTE_RETRY_MS;
-      // what is around changes (phones, watches): their channels are worth a look now and then
-      if (id.class === "ble") return age > 900_000;
-      if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
-      // known only by its beacon rhythm: in 2.4 GHz the beacons can still give the network's name
-      if (id.class === "wifi_beacons" && e && e.freq >= 2400e6 && e.freq <= 2500e6) return age > 600_000;
-      if (id.class === "dab") return age > 1_800_000;
-      // OFDM that looks like DAB: the FIC can still name the ensemble
-      if (id.class === "ofdm_dab") return age > 600_000;
-      // OFDM that looks like DVB-T: the P1 symbol can confirm T2
-      if (id.class === "ofdm_dvbt") return age > 600_000;
-      // a confident answer about a steady transmitter stays until something changes (see Emitter.recheck):
-      // capturing it again only holds up the sweep and the signals nobody has looked at yet
-      return false;
-    };
-    // suspected HackRF clock lines still get checked, with a small handicap: a real station can sit on a
-    // multiple of 10 MHz (a station on 90.0 MHz looks exactly like one in the sweep)
-    const rank = (s: DetectedSignal) => s.peak_db - (s.clock_spur ? 6 : 0);
-    const claimed = new Set([...this.jobs.values(), [...this.inFlight.values()]].flat().flatMap((j) => j.targets.flatMap((t) => t.key.split("+"))));
-    // a transmitter several radios hear counts once, as the strongest of them
-    const pool = new Map<string, { s: DetectedSignal; e?: Emitter }>();
-    for (const x of Object.values(this.snap.radios)) {
-      for (const s of x.signals) {
-        if (s.peak_db < CHECK_DB[x.kind] || s.freq < r.minHz || s.freq > r.maxHz) continue;
-        const e = this.inventory.match(s);
-        const key = targetOf(s, e).key;
-        if (claimed.has(key) || now - (this.tried.get(key) ?? 0) < RETRY_MS) continue;
-        if (!stale(s, e) || !capturable(s, e, p)) continue;
-        const had = pool.get(key);
-        if (!had || rank(s) > rank(had.s)) pool.set(key, { s, e });
-      }
+  /** The look before a round starts over (a radio's, or all): after a round, on another range. */
+  private freshLook(id?: RadioId) {
+    for (const k of id ? [id] : [...this.looks.keys()]) {
+      this.looks.delete(k);
+      this.setRadio(k, { look: 0 });
     }
-    return [...pool.values()].sort((a, b) => rank(b.s) - rank(a.s));
   }
 
-  /** Plans the next round of captures for a radio with nothing queued. `force`: not only every PLAN_EVERY_MS. */
-  private planRecognition(id: RadioId, force = false) {
-    if (!this.canCapture(id) || this.queue(id).length || this.inFlight.has(id)) return;
+  /** Counts a whole sweep; returns how much of the look before a round is done. */
+  private lookedOnce(id: RadioId, kind: RadioKind): number {
     const now = Date.now();
-    if (!force && now - (this.lastPlan.get(id) ?? 0) < PLAN_EVERY_MS) return;
-    this.lastPlan.set(id, now);
-    const p = PROFILES[this.snap.radios[id].kind];
-    const jobs = this.jobsFor(id, this.candidates(id).slice(0, 12)).slice(0, p.perRound);
-    if (!jobs.length) {
-      this.hold(id, false);
-      return;
+    const look = this.looks.get(id) ?? { since: now, sweeps: 0 };
+    look.sweeps++;
+    this.looks.set(id, look);
+    return lookProgress(kind, look, now);
+  }
+
+  /** The radio could begin a round now: it has looked around enough, or (`now`) need not. */
+  private mayBegin(id: RadioId, now = false): boolean {
+    if (!this.canCapture(id) || this.held.has(id)) return false;
+    return now || lookProgress(this.snap.radios[id].kind, this.looks.get(id), Date.now()) >= 1;
+  }
+
+  /** The radio can capture this signal. */
+  private takes(id: RadioId, { s, e }: Candidate): boolean {
+    const r = this.snap.radios[id];
+    return FEATURES[r.kind].has("capture") && s.freq >= r.minHz && s.freq <= r.maxHz && capturable(s, e, PROFILES[r.kind]);
+  }
+
+  /** The detections of all radios that need a capture this one can make and that no list has yet, by target key. */
+  private candidates(id: RadioId): Map<string, Candidate> {
+    const now = Date.now();
+    const claimed = new Set([...this.jobs.values(), [...this.inFlight.values()]].flat().flatMap((j) => j.targets.flatMap(keysOf)));
+    // a transmitter several radios hear counts once, as the strongest of them
+    const found = new Map<string, Candidate>();
+    for (const x of Object.values(this.snap.radios)) {
+      for (const s of x.signals) {
+        if (notWorth(s, x.kind)) continue;
+        const e = this.inventory.match(s);
+        const key = targetOf(s, e).key;
+        if (claimed.has(key) || this.pool.has(key) || now - (this.tried.get(key) ?? 0) < RETRY_MS) continue;
+        if (!needsCapture(e, now, RECOGNITION_VERSION) || !this.takes(id, { s, e })) continue;
+        const had = found.get(key);
+        if (!had || s.peak_db > had.s.peak_db) found.set(key, { s, e });
+      }
     }
-    // a round that had finished starts over; one still going on another radio grows
-    if (this.round.done >= this.round.total) this.round = { done: 0, total: 0 };
-    this.round.total += jobs.length;
+    return found;
+  }
+
+  /** What the radio would put on the list in a round begun now; null when there is nothing to begin one for. */
+  private due(id: RadioId, now = false): Map<string, Candidate> | null {
+    if (!this.mayBegin(id, now)) return null;
+    const found = this.candidates(id);
+    // another radio's round is on: this one helps
+    if (this.rounds.size) return found.size || [...this.pool.values()].some((c) => this.takes(id, c)) ? found : null;
+    // bursts and signals checked before are no reason to leave the sweep again at once
+    const calm = Date.now() - this.roundEnd >= CALM_MS;
+    return [...found.values()].some((c) => calm || urges(c)) ? found : null;
+  }
+
+  /** Puts what there is to recognise on the list and has the radio go through it, its sweep on hold. `now`: without
+   *  looking around first. */
+  private beginRound(id: RadioId, now = false) {
+    const found = this.due(id, now);
+    if (!found) return;
+    this.addToRound(found.size);
+    for (const [key, c] of found) this.pool.set(key, c);
+    const jobs = this.pull(id);
+    if (!jobs.length) return;
+    this.rounds.add(id);
     this.queue(id).push(...jobs);
-    if (p.hold) this.hold(id, true);
+    this.hold(id, true);
     this.setRecognition();
     this.runNextJob(id);
   }
 
+  /** The list is done with, or the radio is needed elsewhere: back to the sweep. */
+  private endRound(id: RadioId) {
+    this.hold(id, false);
+    if (!this.rounds.delete(id)) return;
+    this.freshLook(id);
+    this.roundEnd = Date.now();
+    // left over: what only a radio busy with something else could capture
+    if (!this.rounds.size) this.pool.clear();
+    this.setRecognition();
+  }
+
+  /** The radio's next captures off the round's list. */
+  private pull(id: RadioId): CaptureJob[] {
+    const now = Date.now();
+    const mine: Candidate[] = [];
+    for (const [key, c] of this.pool) {
+      // the result of another capture may have settled it meanwhile: one for a whole block speaks for its pieces
+      const e = key.startsWith("e") ? this.inventory.emitters.get(Number(key.slice(1))) : this.inventory.match(c.s);
+      if (e && !needsCapture(e, now, RECOGNITION_VERSION)) {
+        this.pool.delete(key);
+        this.round.done++;
+      } else if (this.takes(id, c)) mine.push(c);
+    }
+    const plans = nextCaptures(this.jobsFor(id, mine), this.pool);
+    return counted(plans, plans.flatMap((p) => p.targets.flatMap(keysOf)).filter((k) => this.pool.delete(k)).length);
+  }
+
+  /** `n` more signals to get through, in the round under way or a new one. */
+  private addToRound(n: number) {
+    if (!this.rounds.size && !this.inFlight.size) this.round = { done: 0, total: 0 };
+    this.round.total += n;
+  }
+
   /** Captures for the candidates, in the radio's way: narrow ones clustered into shared captures, DAB, TV, Wi-Fi,
    *  LTE, navaids and GSM each at their own rate. */
-  private jobsFor(id: RadioId, candidates: { s: DetectedSignal; e?: Emitter }[]): CaptureJob[] {
+  private jobsFor(id: RadioId, candidates: Candidate[]): CapturePlan[] {
     if (!candidates.length) return [];
     const p = PROFILES[this.snap.radios[id].kind];
     const all = Object.values(this.snap.radios).flatMap((r) => r.signals);
@@ -1325,7 +1374,7 @@ class Store {
     // narrow carriers in the base stations' bands: GSM, read at its own rate
     const gsm = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && isGsm(c.s)).map((c) => targetOf(c.s, c.e));
     // LTE carriers confirmed earlier but still without SIB1: a capture centred on each carrier
-    const lte = new Map<number, CaptureJob>();
+    const lte = new Map<number, CapturePlan>();
     for (const c of candidates.filter((c) => lteOwn(c.e))) {
       const hz = c.e!.identity!.lte!.freq_hz;
       const k = Math.round(hz / 1e5);
@@ -1348,14 +1397,13 @@ class Store {
   }
 
   /** One capture per TV channel, centred on it, at its elementary rate. */
-  private tvJobs(targets: CaptureTarget[]): CaptureJob[] {
+  private tvJobs(targets: CaptureTarget[]): CapturePlan[] {
     const by = new Map<number, CaptureTarget[]>();
     for (const t of targets) {
       const c = tvChannelCentre(t.freqHz)!;
       by.set(c, [...(by.get(c) ?? []), t]);
     }
     return [...by].map(([centerHz, ts]) => ({
-      id: this.nextJobId++,
       centerHz,
       sampleRate: (tvChannelAt(centerHz)?.widthHz ?? 8e6) * TV.ratePerHz,
       seconds: TV.seconds,
@@ -1365,74 +1413,88 @@ class Store {
 
   /** An LTE carrier: a capture centred on it; one known (from its MIB) to be 15 or 20 MHz wide gets the 20 MHz
    *  filter, which lets a little of the neighbours fold onto its edges but no longer cuts them off. */
-  private lteJob(t: CaptureTarget, carrierHz: number, nRb?: number): CaptureJob {
-    this.lteTried.set(Math.round(carrierHz / 1e3), Date.now());
+  private lteJob(t: CaptureTarget, carrierHz: number, nRb?: number): CapturePlan {
     const filterHz = nRb !== undefined && nRb >= 75 ? 20e6 : undefined;
-    return { id: this.nextJobId++, centerHz: carrierHz, sampleRate: LTE.sampleRate, seconds: LTE.seconds, targets: [t], filterHz };
+    return { centerHz: carrierHz, sampleRate: LTE.sampleRate, seconds: LTE.seconds, targets: [t], filterHz, carrierKhz: Math.round(carrierHz / 1e3) };
   }
 
   /** A navaid: one long narrow capture centred on it. */
-  private vorJob(t: CaptureTarget): CaptureJob {
-    return { id: this.nextJobId++, centerHz: t.freqHz, sampleRate: VOR.sampleRate, seconds: VOR.seconds, targets: [t], narrow: true };
+  private vorJob(t: CaptureTarget): CapturePlan {
+    return { centerHz: t.freqHz, sampleRate: VOR.sampleRate, seconds: VOR.seconds, targets: [t], narrow: true };
   }
 
   /** One capture per DAB block, centred on it. */
-  private dabJobs(targets: CaptureTarget[]): CaptureJob[] {
+  private dabJobs(targets: CaptureTarget[]): CapturePlan[] {
     const by = new Map<number, CaptureTarget[]>();
     for (const t of targets) {
       const c = dabBlockCentre(t.freqHz)!;
       by.set(c, [...(by.get(c) ?? []), t]);
     }
-    return [...by].map(([centerHz, ts]) => ({ id: this.nextJobId++, centerHz, sampleRate: DAB.sampleRate, seconds: DAB.seconds, targets: ts }));
+    return [...by].map(([centerHz, ts]) => ({ centerHz, sampleRate: DAB.sampleRate, seconds: DAB.seconds, targets: ts }));
   }
 
   /** One capture per 2.4 GHz channel, centred on it (targets on the same channel share it). */
-  private wifiJobs(targets: CaptureTarget[]): CaptureJob[] {
+  private wifiJobs(targets: CaptureTarget[]): CapturePlan[] {
     const by = new Map<number, CaptureTarget[]>();
     for (const t of targets) for (const c of wifiCentres(t)) by.set(c, [...(by.get(c) ?? []), t]);
-    return [...by].map(([centerHz, ts]) => ({ id: this.nextJobId++, centerHz, sampleRate: WIFI.sampleRate, seconds: WIFI.seconds, targets: ts }));
+    return [...by].map(([centerHz, ts]) => ({ centerHz, sampleRate: WIFI.sampleRate, seconds: WIFI.seconds, targets: ts }));
   }
 
-  private job(targets: CaptureTarget[], sampleRate: number, seconds: number, avoidDc: boolean): CaptureJob {
+  private job(targets: CaptureTarget[], sampleRate: number, seconds: number, avoidDc: boolean): CapturePlan {
     const lo = Math.min(...targets.map((t) => t.freqHz));
     const hi = Math.max(...targets.map((t) => t.freqHz));
     let centerHz = (lo + hi) / 2;
     // HackRF's DC spike sits at the centre: keep narrow targets off it
     if (avoidDc && targets.some((t) => Math.abs(t.freqHz - centerHz) < 120e3)) centerHz -= 250e3;
-    return { id: this.nextJobId++, centerHz, sampleRate, seconds, targets };
+    return { centerHz, sampleRate, seconds, targets };
   }
 
   private runNextJob(id: RadioId) {
-    if (this.inFlight.has(id) || !this.canCapture(id)) return;
-    const job = this.queue(id).shift();
-    if (!job) {
-      // the round is over for this radio: more right away, what was just captured is no longer a candidate
-      this.planRecognition(id, true);
+    if (this.inFlight.has(id)) return;
+    clearTimeout(this.jobTimers.get(id));
+    // in trouble, or doing something else: the sweep brings it back
+    if (!this.canCapture(id)) return this.endRound(id);
+    if (this.analyzingBy(id) >= MAX_ANALYZING) {
+      // "identified" goes on from here; the timer is for an analysis that never answers
+      this.jobTimers.set(id, setTimeout(() => this.runNextJob(id), 2_000));
       return;
     }
+    const q = this.queue(id);
+    if (!q.length && this.rounds.has(id)) q.push(...this.pull(id));
+    const next = q.shift();
+    if (!next) return this.endRound(id);
+    const job = { ...next, id: this.nextJobId++ };
     this.inFlight.set(id, job);
     this.sent.set(job.id, job);
-    for (const t of job.targets) this.tried.set(t.key, Date.now());
+    for (const t of job.targets) for (const k of keysOf(t)) this.tried.set(k, Date.now());
+    if (job.carrierKhz !== undefined) this.lteTried.set(job.carrierKhz, Date.now());
     this.setRecognition();
     this.toRadio(id, { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz });
   }
 
-  /** A capture came back (or failed): the next one, after the radio's pause. */
-  private captureDone(id: RadioId, jobId: number) {
-    if (this.inFlight.get(id)?.id !== jobId) return;
-    this.inFlight.delete(id);
-    this.round.done = Math.min(this.round.total, this.round.done + 1);
-    this.setRecognition();
-    const timer = this.jobTimers.get(id);
-    if (timer) clearTimeout(timer);
-    const r = this.snap.radios[id];
-    this.jobTimers.set(id, setTimeout(() => this.runNextJob(id), r ? PROFILES[r.kind].gapMs : 0));
+  /** How many captures the radio's analysis worker has still to answer. */
+  private analyzingBy(id: RadioId): number {
+    let n = 0;
+    for (const [k, a] of this.analyzing) {
+      if (Date.now() - a.at > ANALYSIS_TIMEOUT_MS) this.analyzing.delete(k);
+      else if (a.radio === id) n++;
+    }
+    return n;
   }
 
-  /** A software sweep stops for a round of captures and goes on once it is over. */
+  /** A capture came back (or failed): the next one. */
+  private captureDone(id: RadioId, jobId: number) {
+    const job = this.inFlight.get(id);
+    if (job?.id !== jobId) return;
+    this.inFlight.delete(id);
+    this.round.done = Math.min(this.round.total, this.round.done + job.signals);
+    this.setRecognition();
+    this.runNextJob(id);
+  }
+
+  /** The sweep stops for captures and goes on once they are done. */
   private hold(id: RadioId, on: boolean) {
-    const r = this.snap.radios[id];
-    if (!r || !PROFILES[r.kind].hold || this.held.has(id) === on) return;
+    if (this.held.has(id) === on) return;
     if (on) this.held.add(id);
     else this.held.delete(id);
     this.toRadio(id, { type: "hold", on });
@@ -1440,12 +1502,19 @@ class Store {
 
   /** Forgets the captures waiting (one radio's, or all); one already under way still gets analysed. */
   private dropJobs(id?: RadioId) {
-    for (const k of id ? [id] : [...this.jobs.keys(), ...this.inFlight.keys()]) {
-      const left = this.jobs.get(k)?.length ?? 0;
-      this.round.total = Math.max(this.round.done, this.round.total - left - (this.inFlight.has(k) ? 1 : 0));
+    for (const k of new Set(id ? [id] : [...this.jobs.keys(), ...this.inFlight.keys(), ...this.held])) {
+      const left = [...(this.jobs.get(k) ?? []), this.inFlight.get(k)].reduce((n, j) => n + (j?.signals ?? 0), 0);
+      this.round.total = Math.max(this.round.done, this.round.total - left);
+      clearTimeout(this.jobTimers.get(k));
       this.jobs.delete(k);
       this.inFlight.delete(k);
+      this.rounds.delete(k);
       this.hold(k, false);
+    }
+    // nobody is left to go through the list
+    if (!this.rounds.size) {
+      this.round.total = Math.max(this.round.done, this.round.total - this.pool.size);
+      this.pool.clear();
     }
     this.setRecognition();
   }
@@ -1484,8 +1553,9 @@ class Store {
         if (!c.cells.length || c.cell?.sib1 || Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) continue;
         const id = this.radiosFor("capture", c.freq_hz).find((x) => PROFILES[this.snap.radios[x].kind].wide && this.canCapture(x));
         if (!id) continue;
-        this.queue(id).unshift(this.lteJob({ key: r.key, freqHz: c.freq_hz, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell?.mib?.n_rb));
-        this.round.total++;
+        this.lteTried.set(k, Date.now());
+        this.queue(id).unshift({ ...this.lteJob({ key: r.key, freqHz: c.freq_hz, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell?.mib?.n_rb), signals: 1 });
+        this.addToRound(1);
         this.setRecognition();
         this.runNextJob(id);
       }
@@ -1498,9 +1568,8 @@ class Store {
     if (!id) return;
     const jobs = this.jobsFor(id, [{ s, e }]);
     if (!jobs.length) return;
-    if (this.round.done >= this.round.total) this.round = { done: 0, total: 0 };
-    this.round.total += jobs.length;
-    this.queue(id).unshift(...jobs);
+    this.addToRound(1);
+    this.queue(id).unshift(...counted(jobs, 1));
     this.hold(id, true);
     this.setRecognition();
     this.runNextJob(id);
@@ -1508,11 +1577,10 @@ class Store {
 
   /** Why a detection `radio` found is not recognised yet (see Unchecked). */
   uncheckedWhy(s: DetectedSignal, radio: RadioId): Unchecked {
-    if (s.peak_db < CHECK_DB[this.snap.radios[radio]?.kind ?? "hackrf"]) return "weak";
-    const e = this.inventory.match(s);
-    const takes = (r: RadioState) =>
-      this.workers.has(r.id) && FEATURES[r.kind].has("capture") && s.freq >= r.minHz && s.freq <= r.maxHz && capturable(s, e, PROFILES[r.kind]);
-    return Object.values(this.snap.radios).some(takes) ? "queued" : "wide";
+    const why = notWorth(s, this.snap.radios[radio]?.kind ?? "hackrf");
+    if (why) return why;
+    const c = { s, e: this.inventory.match(s) };
+    return Object.keys(this.snap.radios).some((id) => this.workers.has(id) && this.takes(id, c)) ? "queued" : "wide";
   }
 
   /** A radio could recognise this signal now. */
@@ -1525,7 +1593,7 @@ class Store {
     localStorage.setItem(RECOGNITION_KEY, on ? "on" : "off");
     this.setRecognition({ enabled: on });
     if (!on) this.dropJobs();
-    else for (const id of this.workers.keys()) this.planRecognition(id, true);
+    else for (const id of this.workers.keys()) this.beginRound(id);
   }
 
   setBandPlan(p: BandPlan) {
@@ -1978,6 +2046,8 @@ class Store {
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
     if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || now - this.snap.sessionStart < ABSENT_MS) return;
+    // nor does the silence of a long round of captures, until the sweep has had time to hear it again
+    if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
     for (const e of gone) {
       await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
@@ -2116,6 +2186,8 @@ class Store {
     if (!radios.length) return;
     this.settleVisit(true);
     this.set({ scanning: true, sessionStart: Date.now() });
+    this.freshLook();
+    this.roundEnd = -Infinity;
     const st = this.snap.settings;
     // what the radios reach of the range: an RTL-SDR alone scans 24–1766 MHz of "the whole band"
     const rs = radios.map((k) => this.snap.radios[k]);
@@ -2223,6 +2295,11 @@ class Store {
     a.click();
     URL.revokeObjectURL(a.href);
   }
+}
+
+/** Captures that together deal with `signals` signals: they count once the last is done. */
+function counted(plans: CapturePlan[], signals: number): CaptureJob[] {
+  return plans.map((p, i) => ({ ...p, signals: i === plans.length - 1 ? signals : 0 }));
 }
 
 /** A detection as a capture target: narrow ones by their peak and a channel wide enough for broadcast FM,
