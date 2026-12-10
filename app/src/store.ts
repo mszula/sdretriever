@@ -229,17 +229,17 @@ export const PRESETS: Preset[] = [
   {
     id: "all",
     label: msg("Whole band, 1–6000 MHz"),
-    settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false }, rtlGain: null },
+    settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false, auto: true }, rtlGain: null },
   },
   {
     id: "low",
     label: msg("Up to 1100 MHz, more sensitive"),
-    settings: { loMhz: 1, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: null },
+    settings: { loMhz: 1, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true, auto: true }, rtlGain: null },
   },
   {
     id: "ism",
     label: msg("400–900 MHz, finer"),
-    settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true }, rtlGain: null },
+    settings: { loMhz: 400, hiMhz: 900, binHz: 25_000, hackrf: { lna: 40, vga: 30, amp: true, auto: true }, rtlGain: null },
   },
 ];
 
@@ -2123,7 +2123,10 @@ class Store {
     const g = r?.grid;
     if (!g) return null;
     const s = this.snap.settings;
-    const gain = r.kind === "hackrf" ? `${s.hackrf.lna}/${s.hackrf.vga}/${s.hackrf.amp ? 1 : 0}` : `${s.rtlGain ?? "agc"}`;
+    const h = s.hackrf;
+    // HackRF's automatic rows are on the scale of 32 + 20 dB (REF_GAIN): a fingerprint recorded there still fits
+    const hackrf = !h.auto ? `${h.lna}/${h.vga}/${h.amp ? 1 : 0}` : h.amp ? "auto/1" : "32/20/0";
+    const gain = r.kind === "hackrf" ? hackrf : `${s.rtlGain ?? "agc"}`;
     return `${id}|${Math.round(g.startHz)}|${g.binHz.toFixed(2)}|${g.bins}|${gain}`;
   }
 

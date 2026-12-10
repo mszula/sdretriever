@@ -8,7 +8,8 @@ import { ListenChain } from "./listen-chain.ts";
 import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { findDevice, openRetrying, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { AMP_DB, REF_GAIN, SweepGain } from "./sweep-gain.ts";
+import { findDevice, openRetrying, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type HackrfGains, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -21,10 +22,19 @@ let lastScan: ScanSettings | null = null;
 let hold = false;
 let listener: ListenChain | DabChain | null = null;
 let tracker: AdsbTracker | null = null;
-/** VGA that gave a good level last time, per 10 MHz, so captures start close to the right gain. */
-const vgaMemory = new Map<number, number>();
+/** The sweep's automatic gain, kept for when it comes back to the same range (null: set by hand). */
+let auto: SweepGain | null = null;
+let autoKey = "";
+/** The last whole row, for the bins a row comes without (bands left out, loud steps). */
+let lastRow: Float32Array | null = null;
+/** The sweep goes on after this many ms at a lower gain, even without some of its steps. */
+const TIER_MS = 1000;
+
+/** LNA + VGA that gave a good level last time, per 10 MHz, so captures start close to the right gain. */
+const gainMemory = new Map<number, number>();
 
 const LNA = 40;
+const MAX_GAIN = LNA + 62;
 const TARGET_RMS = 20; // int8 levels: enough above quantisation, far from clipping (see skany/korpus)
 
 let rdsClient: RdsClient | null = null;
@@ -35,13 +45,13 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
 
 /** What the radio receives outside the sweep, for the map and the waterfall (on the sweep's grid). */
 const live = new LiveSpectrum(post);
-/** HackRF's front-end amplifier, dB. */
-const AMP_DB = 11;
+const totalDb = (g: Gains) => g.lna + g.vga + (g.amp ? AMP_DB : 0);
 
 /** `r.startReceive` with what comes in also going to the map and the waterfall, on the sweep's scale. */
 function receiveLive(r: HackRF, centerHz: number, fs: number, g: Gains, onData: (d: DataView) => void, filterHz?: number) {
   const sw = lastScan?.hackrf;
-  const offset = sw ? g.lna + g.vga + (g.amp ? AMP_DB : 0) - (sw.lna + sw.vga + (sw.amp ? AMP_DB : 0)) : 0;
+  const scale = sw?.auto ? REF_GAIN : sw ? totalDb(sw) : totalDb(g);
+  const offset = totalDb(g) - scale;
   return r.startReceive(
     centerHz,
     fs,
@@ -70,30 +80,99 @@ async function scan(s: ScanSettings, resume = false) {
   const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), 20);
   const ranges = sweepRanges(lo, hi, s.skipMhz ?? [], s.focusMhz ?? []);
   // a restart on the same grid (other bands skipped) keeps the detector's history
-  const sameGrid = assembler !== null && asmKey === `${lo}|${hi}|${s.binHz}`;
-  asmKey = `${lo}|${hi}|${s.binHz}`;
+  const key = `${lo}|${hi}|${s.binHz}`;
+  const sameGrid = assembler !== null && asmKey === key;
+  if (asmKey !== key) lastRow = null;
+  asmKey = key;
   assembler?.free();
   const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, s.binHz), SWEEP.sampleRate);
   assembler = asm;
+  const g = (auto = chooseGain(s.hackrf, lo, hi));
+  if (g) {
+    g.swept.fill(0);
+    for (const [a, b] of ranges) g.swept.fill(1, (a - lo) / STEP_MHZ, (b - lo) / STEP_MHZ);
+    if (!resume) g.restart();
+  }
+  let waiting = !resume;
   const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
   if (!resume && !sameGrid) post({ type: "grid", grid });
   live.setGrid(grid);
-  let lastT = performance.now();
+  let tier = 0;
+  let tierAt = 0;
+  let lastT = 0;
   let lastBytes = 0;
-  let lastRow: Float32Array | null = null;
-  await r.startSweep(ranges, s.hackrf, (d) => {
+
+  /** Sweeps from the bottom again, at the usual gain (tier 0) or over the loud steps of a lower one. HackRF cannot
+   *  change its gain while sweeping: one time in twenty it sends nothing more (Mayhem 2.4.0, any gain request). */
+  const start = async (t: number) => {
+    tier = t;
+    tierAt = lastT = performance.now();
+    lastBytes = 0;
+    asm.set_tiers(g?.tiers() ?? new Uint8Array());
+    asm.restart(g?.offsetDb(t) ?? 0, t);
+    await r.startSweep(t ? joinSteps(g!.stepsAt(t).map((k) => lo + k * STEP_MHZ)) : ranges, g?.gains(t) ?? s.hackrf, onData);
+    r.done().catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+  };
+  /** The same from the stream itself, unless a message to come has ended the sweep. */
+  let restarting = false;
+  const restart = (t: number) => {
+    restarting = true;
+    enqueue(async () => {
+      if (assembler === asm) await start(t);
+      restarting = false;
+    });
+  };
+
+  const onData = (d: DataView) => {
     if (assembler !== asm) return;
-    if (asm.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)) === 0) return;
-    const row = asm.take_row();
-    if (!row) return;
-    if (ranges.length > 1) lastRow = fillGaps(row, lastRow);
+    const rows = asm.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
+    if (tier > 0) {
+      if (restarting || (!asm.tier_done() && now - tierAt < TIER_MS)) return;
+      g!.visited(tier, asm.take_levels(), now);
+      restart(g!.due());
+      return;
+    }
+    const row = rows ? asm.take_row() : undefined;
+    if (!row) return;
+    const sweepMs = (now - lastT) / rows;
     const mbps = (r.bytes - lastBytes) / (now - lastT) / 1000;
-    post({ type: "row", row, partial: false, sweep: ++sweep, sweepMs: now - lastT, mbps }, [row.buffer]);
     lastT = now;
     lastBytes = r.bytes;
-  });
-  r.done().catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+    let partial = false;
+    if (g && !restarting) {
+      const { found, changed } = g.row(asm.take_levels(), now);
+      const due = g.due();
+      // steps found loud came clipped: the row goes without them. At the start it is only for show until the
+      // lower gains have been to them
+      blank(row, asm, found);
+      partial = waiting && due > 0;
+      asm.set_tiers(g.tiers());
+      if (changed || due) restart(changed ? 0 : due);
+    }
+    if (!partial) {
+      waiting = false;
+      if (g || ranges.length > 1) lastRow = fillGaps(row, lastRow);
+      sweep++;
+    }
+    post({ type: "row", row, partial, sweep, sweepMs, mbps }, [row.buffer]);
+  };
+  await start(g?.due() ?? 0);
+}
+
+/** The sweep's automatic gain (null: set by hand). What it learned about a range stays. */
+function chooseGain(g: HackrfGains, lo: number, hi: number): SweepGain | null {
+  if (!g.auto) return null;
+  const key = `${lo}|${hi}|${g.amp}`;
+  const known = auto && autoKey === key ? auto : new SweepGain((hi - lo) / STEP_MHZ, g.amp);
+  autoKey = key;
+  return known;
+}
+
+/** Takes these 20 MHz steps out of a row. */
+function blank(row: Float32Array, asm: HackrfSweep, steps: number[]) {
+  const perStep = (STEP_MHZ * 1e6) / asm.bin_hz();
+  for (const k of steps) row.fill(NaN, Math.floor(k * perStep), Math.ceil((k + 1) * perStep));
 }
 
 const STEP_MHZ = 20;
@@ -102,11 +181,19 @@ const MAX_RANGES = 10; // what HackRF's sweep mode takes
 /** lo..hi in 20 MHz steps, leaving out steps that lie wholly in a skipped band or (with a focus) touch none of
  *  the focus bands. The first step always stays: the assembler starts a new row when the sweep comes back to it. */
 function sweepRanges(lo: number, hi: number, skip: [number, number][], focus: [number, number][]): [number, number][] {
-  const out: [number, number][] = [];
+  const steps: number[] = [];
   for (let f = lo; f < hi; f += STEP_MHZ) {
     const outside = focus.length > 0 && !focus.some(([a, b]) => f < b && f + STEP_MHZ > a);
     const skipped = f > lo && (outside || skip.some(([a, b]) => f >= a && f + STEP_MHZ <= b));
-    if (skipped) continue;
+    if (!skipped) steps.push(f);
+  }
+  return joinSteps(steps);
+}
+
+/** 20 MHz steps starting at these MHz as the ranges HackRF sweeps. */
+function joinSteps(steps: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const f of steps) {
     const last = out.at(-1);
     if (last && last[1] === f) last[1] = f + STEP_MHZ;
     else out.push([f, f + STEP_MHZ]);
@@ -117,16 +204,20 @@ function sweepRanges(lo: number, hi: number, skip: [number, number][], focus: [n
     for (let i = 1; i < out.length - 1; i++) if (out[i + 1][0] - out[i][1] < out[k + 1][0] - out[k][1]) k = i;
     out.splice(k, 2, [out[k][0], out[k + 1][1]]);
   }
-  return out.length ? out : [[lo, hi]];
+  return out;
 }
 
 /** Bins of skipped bands keep the last spectrum seen there (or the row's median before any): the detector needs
  *  whole rows. Returns a copy for next time. */
 function fillGaps(row: Float32Array, last: Float32Array | null): Float32Array {
-  const finite = row.filter((v) => !Number.isNaN(v)).sort();
-  const median = finite.length ? finite[finite.length >> 1] : 0;
+  if (last?.length !== row.length) last = null;
+  let median: number | undefined;
+  const middle = () => {
+    const finite = row.filter((v) => !Number.isNaN(v)).sort();
+    return finite.length ? finite[finite.length >> 1] : 0;
+  };
   for (let i = 0; i < row.length; i++) {
-    if (Number.isNaN(row[i])) row[i] = last && last.length === row.length && !Number.isNaN(last[i]) ? last[i] : median;
+    if (Number.isNaN(row[i])) row[i] = last ? last[i] : (median ??= middle());
   }
   return row.slice();
 }
@@ -140,13 +231,13 @@ async function pauseSweep(): Promise<boolean> {
 }
 
 /** Receives exactly `bytes` of IQ at a fixed frequency. */
-async function receive(centerHz: number, fs: number, vga: number, bytes: number, lna = LNA, filterHz?: number): Promise<Uint8Array> {
+async function receive(centerHz: number, fs: number, g: Gains, bytes: number, filterHz?: number): Promise<Uint8Array> {
   const r = radio!;
   const out = new Uint8Array(bytes);
   let filled = 0;
   let done!: () => void;
   const full = new Promise<void>((res) => (done = res));
-  await receiveLive(r, centerHz, fs, { lna, vga, amp: false }, (d) => {
+  await receiveLive(r, centerHz, fs, g, (d) => {
     if (filled >= bytes) return;
     const chunk = new Uint8Array(d.buffer, d.byteOffset, Math.min(d.byteLength, bytes - filled));
     out.set(chunk, filled);
@@ -183,31 +274,33 @@ function level(iq: Uint8Array, skip: number): { rms: number; clip: number } {
   return { rms: Math.sqrt(sum / n), clip: clip / n };
 }
 
-/** A few short test receptions to set VGA so the converter sees ~`target` RMS without clipping. */
-async function autoGain(centerHz: number, fs: number, target = TARGET_RMS): Promise<number> {
-  const key = Math.round(centerHz / 10e6);
-  let vga = vgaMemory.get(key) ?? 30;
-  for (let i = 0; i < 3; i++) {
-    const probe = await receive(centerHz, fs, vga, Math.round(fs * 0.03) * 2);
-    const { rms, clip } = level(probe, Math.round(fs * 0.01) * 2); // the first 10 ms after tuning are unsettled
-    let next = vga + 20 * Math.log10(target / Math.max(rms, 0.5));
-    if (clip > 0.002) next = Math.min(next, vga - 6);
-    next = Math.max(0, Math.min(62, Math.round(next / 2) * 2));
-    if (Math.abs(next - vga) < 3) break;
-    vga = next;
-  }
-  vgaMemory.set(key, vga);
-  return vga;
-}
-
 /** Highest LNA + VGA that did not clip, per 10 MHz: strong bursts (a Wi-Fi router next door, 3% of the time) slip
  *  past autoGain's short probes, which then set the gain for the noise between them. */
 const gainCeiling = new Map<number, number>();
 
 /** A total gain as LNA (8 dB steps, kept high for the noise figure) and VGA (2 dB steps). */
-function splitGain(total: number): { lna: number; vga: number } {
+function splitGain(total: number): Gains {
   const lna = Math.max(0, Math.min(LNA, Math.floor(total / 8) * 8));
-  return { lna, vga: Math.max(0, Math.min(62, Math.floor((total - lna) / 2) * 2)) };
+  return { lna, vga: Math.max(0, Math.min(62, Math.floor((total - lna) / 2) * 2)), amp: false };
+}
+
+/** A few short test receptions to set the gain so the converter sees ~`target` RMS without clipping: VGA first,
+ *  next to a strong transmitter LNA too. */
+async function autoGain(centerHz: number, fs: number, target = TARGET_RMS): Promise<Gains> {
+  const key = Math.round(centerHz / 10e6);
+  const ceiling = gainCeiling.get(key) ?? MAX_GAIN;
+  let total = Math.min(ceiling, gainMemory.get(key) ?? LNA + 30);
+  for (let i = 0; i < 4; i++) {
+    const probe = await receive(centerHz, fs, splitGain(total), Math.round(fs * 0.03) * 2);
+    const { rms, clip } = level(probe, Math.round(fs * 0.01) * 2); // the first 10 ms after tuning are unsettled
+    let next = total + 20 * Math.log10(target / Math.max(rms, 0.5));
+    if (clip > 0.002) next = Math.min(next, total - 6);
+    next = Math.max(0, Math.min(ceiling, Math.round(next / 2) * 2));
+    if (Math.abs(next - total) < 3) break;
+    total = next;
+  }
+  gainMemory.set(key, total);
+  return splitGain(total);
 }
 
 const inSession = () => !!(listener || tracker || senseToken || aprs || dmr || sonde || vdl2);
@@ -218,20 +311,20 @@ async function capture(id: number, centerHz: number, fs: number, seconds: number
   const resume = await pauseSweep();
   try {
     const key = Math.round(centerHz / 10e6);
-    let { lna, vga } = splitGain(Math.min(LNA + (await autoGain(centerHz, fs)), gainCeiling.get(key) ?? Infinity));
+    let g = await autoGain(centerHz, fs);
     const settle = Math.round(fs * 0.01) * 2;
     for (let tries = 0; ; tries++) {
-      const iq = await receive(centerHz, fs, vga, settle + Math.round(fs * seconds) * 2, lna, filterHz);
+      const iq = await receive(centerHz, fs, g, settle + Math.round(fs * seconds) * 2, filterHz);
       const body = iq.slice(settle);
       const { rms, clip } = level(body, 0);
       // clipped: once more with less gain, by how much it clipped
-      if (clip > 0.005 && tries < 3 && lna + vga > 0) {
-        const total = Math.max(0, lna + vga - (clip > 0.2 ? 30 : clip > 0.02 ? 20 : 12));
+      if (clip > 0.005 && tries < 3 && g.lna + g.vga > 0) {
+        const total = Math.max(0, g.lna + g.vga - (clip > 0.2 ? 30 : clip > 0.02 ? 20 : 12));
         gainCeiling.set(key, total);
-        ({ lna, vga } = splitGain(total));
+        g = splitGain(total);
         continue;
       }
-      post({ type: "capture", id, cs8: body.buffer, sampleRate: fs, centerHz, vga, rms }, [body.buffer]);
+      post({ type: "capture", id, cs8: body.buffer, sampleRate: fs, centerHz, vga: g.vga, rms }, [body.buffer]);
       break;
     }
   } finally {
@@ -254,13 +347,13 @@ async function narrowCapture(id: number, centerHz: number, outRate: number, seco
     const tuned = centerHz - NARROW_OFFSET;
     // the full capture level: weak carriers (a VOR 50 km away) must stand above HackRF's own spurs, and steady
     // signals need no headroom for pulses
-    const vga = await autoGain(tuned, NARROW_FS);
+    const g = await autoGain(tuned, NARROW_FS);
     const want = Math.round(outRate * seconds);
     let skip = Math.round(NARROW_FS * 0.01) * 2; // the first 10 ms after tuning are unsettled
     let received = 0;
     let done!: () => void;
     const full = new Promise<void>((res) => (done = res));
-    await receiveLive(r, tuned, NARROW_FS, { lna: LNA, vga, amp: false }, (d) => {
+    await receiveLive(r, tuned, NARROW_FS, g, (d) => {
       if (nc.samples() >= want) return;
       let b = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
       received += b.length;
@@ -287,7 +380,7 @@ async function narrowCapture(id: number, centerHz: number, outRate: number, seco
       await r.stop();
     }
     const cs8 = nc.finish();
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: outRate, centerHz, vga, rms: 0 }, [cs8.buffer as ArrayBuffer]);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: outRate, centerHz, vga: g.vga, rms: 0 }, [cs8.buffer as ArrayBuffer]);
   } finally {
     nc.free();
     if (resume && lastScan && !hold) await scan(lastScan, true);
@@ -319,11 +412,11 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   const dab = settings.mode === "dab";
   const fs = dab ? DAB_FS : LISTEN_FS;
   const center = dab ? freqHz : freqHz - LISTEN_OFFSET;
-  const vga = await autoGain(center, fs);
+  const g = await autoGain(center, fs);
   const chain = dab ? new DabChain(fs, center, freqHz, settings, post) : new ListenChain(fs, center, freqHz, settings, deemphasisUs, rds, post);
   listener = chain;
   post({ type: "listening", freqHz });
-  await receiveLive(r, center, fs, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, center, fs, g, (d) => {
     if (listener === chain) chain.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
 }
@@ -353,12 +446,12 @@ async function track(freqHz: number) {
   await stopVdl2(false);
   await pauseSweep();
   const r = radio;
-  const vga = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
+  const g = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
   const t = new AdsbTracker();
   tracker = t;
   let last = performance.now();
   post({ type: "tracking", freqHz });
-  await receiveLive(r, freqHz, TRACK_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, freqHz, TRACK_FS, g, (d) => {
     if (tracker !== t) return;
     t.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
@@ -396,13 +489,13 @@ async function sense(freqHz: number) {
   await pauseSweep();
   const r = radio;
   const center = freqHz - SENSE_OFFSET;
-  const vga = await autoGain(center, SENSE_FS, TRACK_RMS);
+  const g = await autoGain(center, SENSE_FS, TRACK_RMS);
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
   ismClient.start(SENSE_FS, SENSE_OFFSET, freqHz);
   const token = {};
   senseToken = token;
   post({ type: "sensing", freqHz });
-  await receiveLive(r, center, SENSE_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, center, SENSE_FS, g, (d) => {
     if (senseToken !== token) return;
     ismClient!.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
@@ -433,12 +526,12 @@ async function startAprs(freqHz: number) {
   await pauseSweep();
   const r = radio;
   const center = freqHz - APRS_OFFSET;
-  const vga = await autoGain(center, APRS_FS, TRACK_RMS);
+  const g = await autoGain(center, APRS_FS, TRACK_RMS);
   const a = new AprsListener(APRS_FS, APRS_OFFSET);
   aprs = a;
   let last = performance.now();
   post({ type: "aprsListening", freqHz });
-  await receiveLive(r, center, APRS_FS, { lna: LNA, vga, amp: false }, (d) => {
+  await receiveLive(r, center, APRS_FS, g, (d) => {
     if (aprs !== a) return;
     a.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
@@ -465,12 +558,12 @@ async function startDmr(freqHz: number) {
   await pauseSweep();
   const r = radio;
   const center = freqHz - DMR_OFFSET;
-  const vga = await autoGain(center, DMR_FS, TRACK_RMS);
+  const g = await autoGain(center, DMR_FS, TRACK_RMS);
   const d = new DmrListener(DMR_FS, DMR_OFFSET);
   dmr = d;
   let last = performance.now();
   post({ type: "dmrListening", freqHz });
-  await receiveLive(r, center, DMR_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await receiveLive(r, center, DMR_FS, g, (b) => {
     if (dmr !== d) return;
     d.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -497,12 +590,12 @@ async function startSonde(freqHz: number) {
   await pauseSweep();
   const r = radio;
   const center = freqHz - SONDE_OFFSET;
-  const vga = await autoGain(center, SONDE_FS, TRACK_RMS);
+  const g = await autoGain(center, SONDE_FS, TRACK_RMS);
   const s = new SondeListener(SONDE_FS, SONDE_OFFSET);
   sonde = s;
   let last = performance.now();
   post({ type: "sondeListening", freqHz });
-  await receiveLive(r, center, SONDE_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await receiveLive(r, center, SONDE_FS, g, (b) => {
     if (sonde !== s) return;
     s.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -531,12 +624,12 @@ async function startVdl2(channels: number[]) {
   await pauseSweep();
   const r = radio;
   // the full capture level: aircraft hundreds of kilometres away arrive a little over the noise
-  const vga = await autoGain(center, VDL2_FS);
+  const g = await autoGain(center, VDL2_FS);
   const v = new Vdl2Listener(VDL2_FS, Float64Array.from(channels, (c) => c - center));
   vdl2 = v;
   let last = performance.now();
   post({ type: "vdl2Listening", on: true });
-  await receiveLive(r, center, VDL2_FS, { lna: LNA, vga, amp: false }, (b) => {
+  await receiveLive(r, center, VDL2_FS, g, (b) => {
     if (vdl2 !== v) return;
     v.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -590,22 +683,31 @@ async function stopAprs(resume = true, announce = true) {
 // messages are handled one at a time, so a capture never overlaps a restart of the sweep
 let queue: Promise<void> = Promise.resolve();
 
+/** Something to do between the messages. */
+function enqueue(job: () => Promise<void>) {
+  queue = queue.then(job).catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+}
+
 /** Back to the sweep after the captures, if nothing else took the radio. */
 async function resumeSweep() {
   if (hold || assembler || !lastScan || !radio || inSession()) return;
   await scan(lastScan, true).catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
 }
 
+/** The newest gains asked for: a slider being dragged sends many. */
+let newestGains: ToRadio | null = null;
+
 onmessage = (e: MessageEvent<ToRadio>) => {
   const m = e.data;
+  if (m.type === "gains") newestGains = m;
   queue = queue.then(async () => {
     try {
       if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
       else if (m.type === "scan") await scan(m.settings);
       else if (m.type === "gains") {
-        // on the fly while sweeping; captures and listening set their own and come back to these
+        // captures and listening set their own and come back to these
         if (lastScan) lastScan = { ...lastScan, hackrf: m.hackrf };
-        if (assembler && radio) await radio.setGains(m.hackrf);
+        if (assembler && lastScan && m === newestGains) await scan(lastScan, true);
       }
       else if (m.type === "hold") {
         hold = m.on;

@@ -48,6 +48,20 @@ impl HackrfSweep {
     pub fn blocks(&self) -> f64 {
         self.0.blocks() as f64
     }
+    /// Several gains in one sweep (radio/sweep-gain.ts): see `SweepAssembler`.
+    pub fn restart(&mut self, offset_db: f32, tier: u8) {
+        self.0.restart(offset_db, tier)
+    }
+    pub fn set_tiers(&mut self, tiers: &[u8]) {
+        self.0.set_tiers(tiers)
+    }
+    pub fn tier_done(&self) -> bool {
+        self.0.tier_done()
+    }
+    /// RMS and clipped fraction of each 20 MHz step, in pairs.
+    pub fn take_levels(&mut self) -> Vec<f32> {
+        self.0.take_levels()
+    }
 }
 
 #[wasm_bindgen]

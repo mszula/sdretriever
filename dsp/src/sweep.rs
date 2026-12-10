@@ -11,6 +11,10 @@ use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
 pub const BLOCK_BYTES: usize = 16384;
+/// The end of a block, where the radio has settled: after a long hop the first half is still off frequency.
+const SETTLED_BYTES: usize = BLOCK_BYTES / 4;
+/// Two blocks (INTERLEAVED) cover this much.
+const STEP_HZ: u64 = 20_000_000;
 /// HackRF tops out at 7250 MHz; hackrf_sweep skips steps above that.
 const MAX_FREQ_HZ: u64 = 7_250_000_000;
 
@@ -30,6 +34,16 @@ pub fn sweep_range_mhz(lo_mhz: u32, hi_mhz: u32, step_mhz: u32) -> (u32, u32) {
     (lo_mhz, lo_mhz + steps * step_mhz)
 }
 
+/// What the converter saw of one 20 MHz step, in int8 levels.
+#[derive(Clone, Copy, Default)]
+struct StepLevel {
+    /// Sum of squares without the DC offset.
+    power: f64,
+    clipped: u32,
+    samples: u32,
+    blocks: u32,
+}
+
 pub struct SweepAssembler {
     n: usize,
     fs: f64,
@@ -46,6 +60,13 @@ pub struct SweepAssembler {
     started: bool,
     leftover: Vec<u8>,
     blocks: u64,
+    /// Taken off every level, dB: rows at different gains land on one scale.
+    offset_db: f32,
+    /// The gain each step is taken at: 0 the usual one, 1 and up the lower ones for loud steps.
+    tiers: Vec<u8>,
+    /// The gain the radio is at.
+    tier: u8,
+    levels: Vec<StepLevel>,
 }
 
 impl SweepAssembler {
@@ -53,6 +74,7 @@ impl SweepAssembler {
     pub fn new(lo_mhz: u32, hi_mhz: u32, n: usize, fs: f64) -> Self {
         let bin_hz = fs / n as f64;
         let bins = (((hi_mhz - lo_mhz) as f64 * 1e6) / bin_hz).round() as usize;
+        let steps = ((hi_mhz - lo_mhz) as u64 * 1_000_000).div_ceil(STEP_HZ) as usize;
         let window = hann(n);
         let fft = FftPlanner::new().plan_fft_forward(n);
         let scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
@@ -72,7 +94,46 @@ impl SweepAssembler {
             started: false,
             leftover: Vec::new(),
             blocks: 0,
+            offset_db: 0.0,
+            tiers: vec![0; steps],
+            tier: 0,
+            levels: vec![StepLevel::default(); steps],
         }
+    }
+
+    /// The radio starts sweeping anew at a gain `offset_db` above the scale of the rows: the usual one over the whole
+    /// range (`tier` 0) or a lower one over the loud steps, whose spectra go into the row to come.
+    pub fn restart(&mut self, offset_db: f32, tier: u8) {
+        self.offset_db = offset_db;
+        self.tier = tier;
+        self.started = false;
+        self.leftover.clear();
+        self.levels.fill(StepLevel::default());
+    }
+
+    /// The gain (tier) each 20 MHz step is to be taken at.
+    pub fn set_tiers(&mut self, tiers: &[u8]) {
+        self.tiers = tiers.to_vec();
+    }
+
+    /// Every step taken at this gain has come since `restart`.
+    pub fn tier_done(&self) -> bool {
+        self.tiers.iter().zip(&self.levels).all(|(&t, l)| t != self.tier || l.blocks >= 2)
+    }
+
+    /// Level of each step since the last call or restart: RMS (int8 levels) and the fraction of clipped samples,
+    /// in pairs; NaN for steps not received.
+    pub fn take_levels(&mut self) -> Vec<f32> {
+        let out = self
+            .levels
+            .iter()
+            .flat_map(|l| {
+                let n = l.samples as f64;
+                if l.samples == 0 { [f32::NAN; 2] } else { [(l.power / n).sqrt() as f32, (l.clipped as f64 / n) as f32] }
+            })
+            .collect();
+        self.levels.fill(StepLevel::default());
+        out
     }
 
     pub fn bins(&self) -> usize {
@@ -127,34 +188,69 @@ impl SweepAssembler {
         self.blocks += 1;
         let f = u64::from_le_bytes(b[2..10].try_into().unwrap());
         let mut done = 0;
-        if f == self.start_hz {
-            if self.started {
-                let fresh = vec![f32::NAN; self.bins];
-                self.finished = Some(std::mem::replace(&mut self.row, fresh));
-                done = 1;
+        if self.tier == 0 {
+            if f == self.start_hz {
+                if self.started {
+                    let fresh = vec![f32::NAN; self.bins];
+                    self.finished = Some(std::mem::replace(&mut self.row, fresh));
+                    done = 1;
+                }
+                self.started = true;
             }
-            self.started = true;
+            if !self.started {
+                return done;
+            }
         }
-        if !self.started || f > MAX_FREQ_HZ {
+        if f > MAX_FREQ_HZ || f < self.start_hz {
+            return done;
+        }
+        let step = ((f - self.start_hz) / STEP_HZ) as usize;
+        self.measure(step, &b[BLOCK_BYTES - SETTLED_BYTES..]);
+        if self.tiers.get(step).copied().unwrap_or(0) != self.tier {
             return done;
         }
         let n = self.n;
-        let samples = &b[BLOCK_BYTES - 2 * n..];
-        for i in 0..n {
-            let re = samples[2 * i] as i8 as f32 / 128.0;
-            let im = samples[2 * i + 1] as i8 as f32 / 128.0;
-            self.buf[i] = Complex32::new(re * self.window[i], im * self.window[i]);
+        // a loud step's spectrum stands for several rows: averaged, or its noise peaks would stay put long enough to
+        // pass for signals. Otherwise the end of the block, as hackrf_sweep
+        let segments = if self.tier > 0 { (SETTLED_BYTES / (2 * n)).max(1) } else { 1 };
+        self.power.fill(0.0);
+        for samples in b.rchunks_exact(2 * n).take(segments) {
+            for i in 0..n {
+                let re = samples[2 * i] as i8 as f32 / 128.0;
+                let im = samples[2 * i + 1] as i8 as f32 / 128.0;
+                self.buf[i] = Complex32::new(re * self.window[i], im * self.window[i]);
+            }
+            self.fft.process_with_scratch(&mut self.buf, &mut self.scratch);
+            let scale = 1.0 / n as f32;
+            for (p, x) in self.power.iter_mut().zip(&self.buf) {
+                let (re, im) = (x.re * scale, x.im * scale);
+                *p += re * re + im * im;
+            }
         }
-        self.fft.process_with_scratch(&mut self.buf, &mut self.scratch);
-        let scale = 1.0 / n as f32;
-        for (p, x) in self.power.iter_mut().zip(&self.buf) {
-            let (re, im) = (x.re * scale, x.im * scale);
-            *p = 10.0 * (re * re + im * im + 1e-20).log10();
+        for p in &mut self.power {
+            *p = 10.0 * (*p / segments as f32 + 1e-20).log10() - self.offset_db;
         }
         let quarter = n / 4;
         self.place(f, 1 + (n * 5) / 8, quarter);
         self.place(f + (self.fs / 2.0) as u64, 1 + n / 8, quarter);
         done
+    }
+
+    fn measure(&mut self, step: usize, samples: &[u8]) {
+        let Some(l) = self.levels.get_mut(step) else { return };
+        let (mut squares, mut sum_i, mut sum_q) = (0i64, 0i64, 0i64);
+        for s in samples.chunks_exact(2) {
+            let (i, q) = (s[0] as i8 as i64, s[1] as i8 as i64);
+            squares += i * i + q * q;
+            sum_i += i;
+            sum_q += q;
+            l.clipped += (i >= 127 || i <= -127) as u32 + (q >= 127 || q <= -127) as u32;
+        }
+        let pairs = (samples.len() / 2) as f64;
+        // HackRF's DC offset alone can be a few levels, as much as the noise
+        l.power += squares as f64 - ((sum_i * sum_i + sum_q * sum_q) as f64) / pairs;
+        l.samples += samples.len() as u32 / 2 * 2;
+        l.blocks += 1;
     }
 
     fn place(&mut self, lo: u64, src: usize, count: usize) {
@@ -264,5 +360,90 @@ mod tests {
         }
         assert_eq!(done, 1);
         assert_eq!(a.take_row(), b.take_row());
+    }
+
+    /// A pass over 2400–2440 MHz: noise of ±`amp` levels in the first step, ±`loud` in the second.
+    fn pass(amp: f64, loud: f64, seed: &mut u32) -> Vec<u8> {
+        let mut noise = |a: f64| {
+            *seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (((*seed >> 16) as f64 / 32767.5 - 1.0) * a).round().clamp(-128.0, 127.0) as i8 as u8
+        };
+        steps(2_400_000_000, 2_440_000_000)
+            .into_iter()
+            .flat_map(|f| {
+                let a = if f < 2_420_000_000 { amp } else { loud };
+                let mut b: Vec<u8> = (0..BLOCK_BYTES).map(|_| noise(a)).collect();
+                b[..2].copy_from_slice(&[0x7F; 2]);
+                b[2..10].copy_from_slice(&f.to_le_bytes());
+                b
+            })
+            .collect()
+    }
+
+    fn median(x: &[f32]) -> f32 {
+        let mut v = x.to_vec();
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    }
+
+    #[test]
+    fn levels_show_which_step_clips() {
+        let mut s = SweepAssembler::new(2400, 2440, fft_size(FS, 100_000.0), FS);
+        let mut seed = 3;
+        s.push(&pass(10.0, 300.0, &mut seed));
+        let l = s.take_levels();
+        assert_eq!(l.len(), 4);
+        assert!((l[0] - 10.0 / 3f32.sqrt()).abs() < 0.2, "rms {}", l[0]);
+        assert_eq!(l[1], 0.0);
+        assert!(l[3] > 0.5, "clipped {}", l[3]);
+        assert!(s.take_levels().iter().all(|x| x.is_nan()), "taken");
+    }
+
+    #[test]
+    fn a_loud_step_comes_from_the_lower_gain() {
+        let n = fft_size(FS, 100_000.0);
+        let mut s = SweepAssembler::new(2400, 2440, n, FS);
+        let mut seed = 5;
+        s.set_tiers(&[0, 2]);
+        let data = pass(10.0, 300.0, &mut seed);
+        s.push(&data);
+        assert_eq!(s.push(&data[..BLOCK_BYTES]), 1);
+        let half = s.bins() / 2;
+        let row = s.take_row().unwrap();
+        assert!(row[..half].iter().all(|x| x.is_finite()) && row[half..].iter().all(|x| x.is_nan()), "without the loud step");
+        // only the loud step, 20 dB down
+        s.restart(-20.0, 2);
+        assert!(!s.tier_done());
+        let data = pass(1.0, 30.0, &mut seed);
+        s.push(&data[2 * BLOCK_BYTES..3 * BLOCK_BYTES]);
+        assert!(!s.tier_done(), "half of the step is still to come");
+        s.push(&data[3 * BLOCK_BYTES..]);
+        assert!(s.tier_done());
+        // and back: the rest of the row
+        s.restart(0.0, 0);
+        let data = pass(10.0, 300.0, &mut seed);
+        assert_eq!(s.push(&data), 0);
+        assert_eq!(s.push(&data[..BLOCK_BYTES]), 1);
+        let row = s.take_row().unwrap();
+        assert!(row.iter().all(|x| x.is_finite()));
+        // 30 levels at -20 dB is what 300 would be: 29.5 dB over the quiet step's 10
+        let d = median(&row[half..]) - median(&row[..half]);
+        assert!((d - 29.5).abs() < 2.5, "{d} dB between the steps");
+        // averaged: smoother than one FFT
+        let spread = |x: &[f32]| x.iter().fold(f32::MIN, |a, &v| a.max(v)) - median(x);
+        assert!(spread(&row[half + 1..]) < 5.0 && spread(&row[..half]) > 6.0, "{} {}", spread(&row[half + 1..]), spread(&row[..half]));
+    }
+
+    #[test]
+    fn a_lower_gain_at_the_bottom_of_the_range_makes_no_row() {
+        let mut s = SweepAssembler::new(2400, 2440, fft_size(FS, 100_000.0), FS);
+        let mut seed = 9;
+        s.set_tiers(&[1, 0]);
+        s.restart(-12.0, 1);
+        let data = pass(30.0, 30.0, &mut seed);
+        for _ in 0..3 {
+            assert_eq!(s.push(&data[..2 * BLOCK_BYTES]), 0);
+        }
+        assert!(s.tier_done());
     }
 }

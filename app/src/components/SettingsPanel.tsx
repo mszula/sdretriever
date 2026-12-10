@@ -87,14 +87,25 @@ export function SettingsPanel() {
       <section className="set">
         <h2>HackRF</h2>
         <p className="note small">{tr("Gain applies at once, also while scanning.")}</p>
-        <label>
-          LNA <output>{s.hackrf.lna} dB</output>
-          <input type="range" min={0} max={40} step={8} value={s.hackrf.lna} onChange={(e) => setHackrf({ lna: +e.target.value })} />
+        <label className="check">
+          <input type="checkbox" checked={s.hackrf.auto} onChange={(e) => setHackrf({ auto: e.target.checked })} />
+          <span>
+            {tr("Automatic gain")}
+            <small>{tr("HackRF raises it until it hears the noise. Where a strong transmitter would clip, it sweeps separately at a lower one.")}</small>
+          </span>
         </label>
-        <label>
-          VGA <output>{s.hackrf.vga} dB</output>
-          <input type="range" min={0} max={62} step={2} value={s.hackrf.vga} onChange={(e) => setHackrf({ vga: +e.target.value })} />
-        </label>
+        {!s.hackrf.auto && (
+          <>
+            <label>
+              LNA <output>{s.hackrf.lna} dB</output>
+              <input type="range" min={0} max={40} step={8} value={s.hackrf.lna} onChange={(e) => setHackrf({ lna: +e.target.value })} />
+            </label>
+            <label>
+              VGA <output>{s.hackrf.vga} dB</output>
+              <input type="range" min={0} max={62} step={2} value={s.hackrf.vga} onChange={(e) => setHackrf({ vga: +e.target.value })} />
+            </label>
+          </>
+        )}
         <label className="check">
           <input type="checkbox" checked={s.hackrf.amp} onChange={(e) => setHackrf({ amp: e.target.checked })} />
           <span>
@@ -102,6 +113,7 @@ export function SettingsPanel() {
             <small>{tr("Strong signals will overload the receiver.")}</small>
           </span>
         </label>
+        <p className="note small">{tr("Captures, listening and decoding set the gain on their own for each frequency.")}</p>
       </section>
 
       <section className="set">

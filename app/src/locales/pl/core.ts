@@ -112,6 +112,7 @@ export const core: Dict = {
   "GSM/LTE 900 (phones → tower)": "GSM/LTE 900 (telefony → maszt)",
   "GSM/LTE 900 (tower → phones)": "GSM/LTE 900 (maszt → telefony)",
   "Guessed from the time zone. The first GSM or LTE cell read will confirm it.": "Zgadnięte ze strefy czasowej. Pierwsza odczytana komórka GSM albo LTE to potwierdzi.",
+  "HackRF raises it until it hears the noise. Where a strong transmitter would clip, it sweeps separately at a lower one.": "HackRF podnosi je, aż usłyszy szum. Miejsca, w których silny nadajnik by go przesterował, przemiata osobno, z niższym.",
   "HackRF makes some interference of its own. The fingerprint remembers it, so it doesn't pose as transmitters. It holds for the current range and gain.": "HackRF sam wytwarza trochę zakłóceń. Odcisk je zapamiętuje, żeby nie udawały nadajników. Działa dla obecnego zakresu i wzmocnienia.",
   "After a while of sweeping the scan pauses, and the signals found are checked one by one.": "Po chwili przemiatania skan staje, a znalezione sygnały są sprawdzane po kolei.",
   "hidden": "ukryty",

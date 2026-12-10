@@ -6,7 +6,9 @@ export type RadioKind = "hackrf" | "rtlsdr" | "airspy" | "airspyhf";
  *  fingerprints and sessions saved before several radios of a kind were possible still match. */
 export type RadioId = string;
 
-export type HackrfGains = { lna: number; vga: number; amp: boolean };
+/** `auto`: LNA and VGA set by the sweep itself (sweep-gain.ts); `lna` and `vga` wait for when it is off. The
+ *  amplifier is always the user's. */
+export type HackrfGains = { lna: number; vga: number; amp: boolean; auto: boolean };
 
 export type ScanSettings = {
   loMhz: number;

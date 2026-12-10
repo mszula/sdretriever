@@ -61,7 +61,8 @@ export type Gains = { lna: number; vga: number; amp: boolean };
 
 export class HackRF {
   readonly usb: USBDevice;
-  private receiving = false;
+  /** The reception under way, if any. */
+  private stream: object | null = null;
   private loops: Promise<void>[] = [];
   /** Bytes received since the start of reception, for throughput stats. */
   bytes = 0;
@@ -191,18 +192,18 @@ export class HackRF {
   }
 
   private startLoops(onData: (d: DataView) => void): void {
-    this.receiving = true;
+    const stream = (this.stream = {});
     this.bytes = 0;
     const loop = async () => {
-      while (this.receiving) {
+      while (this.stream === stream) {
         let r: USBInTransferResult;
         try {
           r = await this.usb.transferIn(1, TRANSFER_SIZE);
         } catch (e) {
-          if (!this.receiving) return; // cancelled by stop()
+          if (this.stream !== stream) return; // cancelled by stop()
           throw e;
         }
-        if (!this.receiving) return;
+        if (this.stream !== stream) return;
         if (r.status !== "ok") throw new Error(`HackRF: transfer returned ${r.status}`);
         if (r.data) {
           this.bytes += r.data.byteLength;
@@ -219,14 +220,14 @@ export class HackRF {
   }
 
   async stop(): Promise<void> {
-    if (!this.receiving) return;
-    this.receiving = false;
+    if (!this.stream) return;
+    this.stream = null;
     await this.setMode(MODE.off).catch(() => {});
     // releasing the interface cancels in-flight transfers; otherwise stale data would reach the next reception
     await this.usb.releaseInterface(0).catch(() => {});
-    // a transfer that never comes back must not hold everything up: captures hung twice with the sweep paused,
-    // and this wait is the likeliest place (not confirmed)
-    await Promise.race([Promise.allSettled(this.loops), new Promise((r) => setTimeout(r, 1000))]);
+    // a transfer that never comes back must not hold everything up: in Chrome one stop in a hundred does not see
+    // them all cancelled
+    await Promise.race([Promise.allSettled(this.loops), new Promise((r) => setTimeout(r, 250))]);
     this.loops = [];
     await this.usb.claimInterface(0);
   }
