@@ -246,13 +246,25 @@ fn dab_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Opti
     Some(crate::dab::report(iq, fs, 0.0))
 }
 
-/// DVB-T2 in a capture at a TV channel's elementary rate, centred on the channel.
-fn dvbt2_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Option<crate::dvbt2::Report> {
-    let rate = (fs - crate::dvbt2::FS_8MHZ).abs() < 10.0 || (fs - crate::dvbt2::FS_7MHZ).abs() < 10.0;
-    if !rate || (target_hz - center_hz).abs() > 4e6 {
-        return None;
+/// A TV multiplex: what the whole channel looks like, and its P1 symbols when it is DVB-T2.
+struct Multiplex {
+    features: features::Features,
+    classification: classify::Classification,
+    dvbt2: Option<crate::dvbt2::Report>,
+}
+
+/// The TV multiplex in a capture at a TV channel's elementary rate (8/7 of the channel's width), centred on the
+/// channel. The sweep breaks a multiplex into a dozen narrow pieces: one look at the channel answers for them all.
+fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
+    let width = [6e6, 7e6, 8e6].into_iter().find(|w| (fs - w * 8.0 / 7.0).abs() < 10.0)?;
+    let dvbt2 = crate::dvbt2::report(iq, fs, 0.0);
+    let features = features::analyze(iq, fs, 0.0, width * 0.95);
+    let mut classification = classify::classify(&features);
+    if let Some(r) = &dvbt2 {
+        classify::confirm_dvbt2(&mut classification, r);
     }
-    crate::dvbt2::report(iq, fs, 0.0)
+    classify::realistic(&mut classification, center_hz);
+    matches!(classification.class, "dvbt2" | "ofdm_dvbt").then_some(Multiplex { features, classification, dvbt2 })
 }
 
 /// One target's result from an IQ capture.
@@ -282,6 +294,35 @@ struct Identified {
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
     channel_hz: Option<f64>,
+}
+
+impl Identified {
+    /// A result that says only what the target looks like.
+    fn new(key: String, features: features::Features, classification: classify::Classification) -> Self {
+        Self {
+            key,
+            features,
+            classification,
+            rds: None,
+            lte: Vec::new(),
+            ble: None,
+            adsb: None,
+            tetra: None,
+            dect: None,
+            am: None,
+            wifi: None,
+            dab: None,
+            dvbt2: None,
+            vor: None,
+            gsm: None,
+            dmr: None,
+            sonde: None,
+            vdl2: None,
+            lora: None,
+            freq_hz: None,
+            channel_hz: None,
+        }
+    }
 }
 
 /// The nearest point of `origin + k·step` within `tol`.
@@ -321,7 +362,17 @@ impl Identifier {
             *v -= mean;
         }
         let mut out = Vec::new();
+        let tv = multiplex(&iq, fs, center_hz);
         for ((off, w), key) in offsets.iter().zip(widths).zip(keys) {
+            if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
+                out.push(Identified {
+                    freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz),
+                    channel_hz: m.dvbt2.is_some().then_some(center_hz),
+                    dvbt2: m.dvbt2.clone(),
+                    ..Identified::new(key, m.features.clone(), m.classification.clone())
+                });
+                continue;
+            }
             let f = features::analyze(&iq, fs, *off, *w);
             let mut classification = classify::classify(&f);
             let rds = f.fm.as_ref().filter(|fm| !fm.groups.is_empty()).and_then(|fm| {
@@ -381,10 +432,6 @@ impl Identifier {
                 classify::confirm_dab(&mut classification, r.as_ref());
             }
             let dab = dab.flatten();
-            let dvbt2 = dvbt2_report(&iq, fs, center_hz, center_hz + off);
-            if let Some(r) = &dvbt2 {
-                classify::confirm_dvbt2(&mut classification, r);
-            }
             // a long narrow capture in the navaid band: a VOR or a localizer
             let vor = if (107.9e6..=118.1e6).contains(&(center_hz + off)) && iq.len() as f64 / fs >= 5.0 {
                 crate::vor::report(&iq, fs).filter(|r| r.kind.is_some())
@@ -433,8 +480,10 @@ impl Identifier {
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
             }
-            // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read
-            let lora = if *w < 700e3 && crate::lora::in_bands(hz) {
+            // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
+            // another decoder read already: the search takes a second
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || sonde.is_some() || gsm.is_some();
+            let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
             } else {
@@ -461,7 +510,6 @@ impl Identifier {
                     (f0, f0)
                 }
                 "adsb" => (Some(1090e6), Some(1090e6)),
-                "dvbt2" => (dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz), Some(center_hz)),
                 "dab" | "ofdm_dab" if dab.is_some() => {
                     (dab.as_ref().map(|r| center_hz + r.freq_offset_hz), Some(center_hz))
                 }
@@ -503,7 +551,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2, vor, gsm, dmr, sonde, vdl2, lora, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, sonde, vdl2, lora, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))

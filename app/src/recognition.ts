@@ -52,11 +52,11 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   const age = now - id.at;
   if (e.recheck && age > RECHECK_MS) return true;
   // one that a capture could not make out gets another later, and later still after each that brings nothing: up to
-  // 16 times as long. Retrying them all every round would leave no end to the list
+  // 16 times as long. There are hundreds of them, so retrying them every round would leave no end to the list
   const wait = (ms: number) => ms * 2 ** Math.min(4, Math.max(0, (e.tries ?? 1) - 1));
   // a station whose name has not come through yet is worth another short capture soon
   if (e.rds && !e.rds.ps_complete) return age > wait(60_000);
-  if (id.confidence < 0.6) return age > wait(600_000);
+  if (id.confidence < 0.6) return age > wait(1_800_000);
   // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
   if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > 600_000;
   // what is around changes (phones, watches): their channels are worth a look now and then
@@ -92,7 +92,21 @@ function worth({ s, e }: Candidate): number {
 }
 
 /** Tuning, setting the gain and getting the samples across, on top of the capture itself. */
-const OVERHEAD_S = 0.7;
+const OVERHEAD_S = 0.2;
+
+/** Bands above 1 GHz where a narrow signal is worth listening to for longer: aircraft transponders, DECT, Bluetooth. */
+const SLOW_BANDS: [number, number][] = [
+  [1085e6, 1095e6],
+  [1880e6, 1930e6],
+  [2400e6, 2500e6],
+];
+
+/** A steady signal where none of the decoders needs to wait for anything (RDS, TETRA's system information, a sensor's
+ *  next packet are all below 1 GHz): a short look says what it is. A sweep to 6 GHz finds a hundred of them, mostly
+ *  one to a capture. */
+export function quick(s: DetectedSignal): boolean {
+  return s.freq >= 1e9 && s.kind === "continuous" && !SLOW_BANDS.some(([lo, hi]) => s.freq >= lo && s.freq <= hi);
+}
 
 /** The emitter (or frequency) keys a target stands for: a merged one ("e12+e15") for several. */
 export const keysOf = (t: CaptureTarget): string[] => t.key.split("+");

@@ -11,7 +11,7 @@ import { classLabel, evidenceText } from "./classes.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { PULSES } from "./pulses.ts";
-import { CALM_MS, keysOf, lookProgress, MIN_SWEEPS, needsCapture, nextCaptures, notWorth, urges, type Candidate, type Look } from "./recognition.ts";
+import { CALM_MS, keysOf, lookProgress, MIN_SWEEPS, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate, type Look } from "./recognition.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
@@ -82,6 +82,8 @@ const FINGERPRINT_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 3, a
 // wide ones (OFDM) get short 20 MS/s captures.
 const NARROW_MAX_HZ = 1.2e6;
 const NARROW = { sampleRate: 4_560_000, seconds: 1.5, span: 2.0e6, minWidth: 250e3 };
+/** A narrow capture with nothing in it to wait for (recognition.ts `quick`). */
+const QUICK_S = 0.4;
 const WIDE = { sampleRate: 20_000_000, seconds: 0.08, span: 12e6 };
 /** 2.4 GHz Wi-Fi: a whole channel, long enough for two beacons of every access point (one per 102.4 ms). */
 const WIFI = { sampleRate: 20_000_000, seconds: 0.25 };
@@ -108,8 +110,10 @@ const LTE_RETRY_MS = 600_000;
 const RETRY_MS = 120_000;
 /** Captures of one radio analysed at a time, the one being analysed and the next: each takes tens of megabytes. */
 const MAX_ANALYZING = 2;
-/** An analysis that has not answered by now is not going to. */
+/** An analysis that has not answered by now is not going to: its worker starts over. */
 const ANALYSIS_TIMEOUT_MS = 60_000;
+/** A target whose analysis failed or never answered waits this long, so that it does not hold up every round. */
+const FAILED_RETRY_MS = 30 * 60_000;
 
 /** What a radio can be asked to do besides sweeping. */
 export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2";
@@ -445,7 +449,9 @@ class Store {
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   /** Dev only: the last few captures, for dumpCaptures(). */
   private dumps: { name: string; cs8: ArrayBuffer }[] = [];
-  private workers = new Map<RadioId, { kind: RadioKind; radio: Worker; analysis: Worker }>();
+  /** Each radio's workers. Recognition (`identifier`) has one of its own, from the first capture on: it can take
+   *  seconds, and one that fails can start over without the detector losing its sweeps. */
+  private workers = new Map<RadioId, { kind: RadioKind; radio: Worker; analysis: Worker; identifier?: Worker }>();
   /** USB devices given a worker, and their radio ids. */
   private devices = new Map<USBDevice, RadioId>();
   private listeners = new Set<() => void>();
@@ -475,10 +481,12 @@ class Store {
   /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
   private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number }>();
   private nextRecordingId = 1_000_000;
-  /** Captures handed to a radio's analysis worker and not answered yet: their target keys, and since when. */
+  /** Captures handed to a radio's recognition worker and not answered yet: their target keys, and since when. */
   private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number }>();
   private nextJobId = 1;
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
+  /** Radios about to begin a round, once what they found is on record. */
+  private beginning = new Set<RadioId>();
   /** When each radio's waterfall got its last line (performance.now()). */
   private lineAt = new Map<RadioId, number>();
   /** Recognised transmitters each radio's analyses found, by emitter id: the last detection, when, and how many
@@ -674,6 +682,7 @@ class Store {
     if (!w) return;
     w.radio.terminate();
     w.analysis.terminate();
+    w.identifier?.terminate();
     this.workers.delete(id);
     for (const [n, a] of this.analyzing) if (a.radio === id) this.analyzing.delete(n);
     this.looks.delete(id);
@@ -957,9 +966,8 @@ class Store {
         this.sent.delete(m.id);
         if (job) {
           this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now() });
-          this.toAnalysis(
-            id,
-            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets },
+          this.identifierOf(id)?.postMessage(
+            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets } satisfies ToAnalysis,
             [m.cs8],
           );
         }
@@ -1155,7 +1163,10 @@ class Store {
 
   private onAnalysis(id: RadioId, m: FromAnalysis) {
     if (m.type === "identified") {
-      this.analyzing.delete(m.id);
+      // the next one starts now
+      for (const a of this.analyzing.values()) if (a.radio === id) a.at = Date.now();
+      if (m.failed) this.restartIdentifier(id, m.id);
+      else this.analyzing.delete(m.id);
       void this.applyIdentified(m.results);
       // the round may have been waiting for the analysis to catch up
       if (this.rounds.has(id)) this.runNextJob(id);
@@ -1171,14 +1182,21 @@ class Store {
     const signals = r?.kind === "hackrf" ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
     this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals, held: this.keepHeard(id, signals) });
     // a round is about to begin: every signal goes on record, for its result to have somewhere to go
-    const round = this.due(id) !== null;
-    void this.inventory.record(id, signals, this.geo.position, round).then((rec) => {
-      if (rec.saved) {
-        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
-        void this.journalRecorded(rec);
-      }
-      if (round) this.beginRound(id);
-    });
+    const round = !this.beginning.has(id) && this.due(id) !== null;
+    if (round) this.beginning.add(id);
+    void this.inventory
+      .record(id, signals, this.geo.position, round)
+      .then((rec) => {
+        if (rec.saved) {
+          this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+          void this.journalRecorded(rec);
+        }
+      })
+      .finally(() => {
+        if (!round) return;
+        this.beginning.delete(id);
+        this.beginRound(id);
+      });
   }
 
   /** A waterfall line from `row` once the last one is LINE_MS old, so the waterfall moves on whatever the radio
@@ -1381,11 +1399,14 @@ class Store {
       if (!lte.has(k)) lte.set(k, this.lteJob(targetOf(c.s, c.e), hz, c.e!.identity!.lte!.cell?.mib?.n_rb));
     }
     const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s) && !lteOwn(c.e));
-    const narrowAll = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ).map((c) => targetOf(c.s, c.e));
+    const narrowCands = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ);
+    const narrowAll = narrowCands.map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
+    const brief = new Set(narrowCands.filter((c) => quick(c.s)).map((c) => targetOf(c.s, c.e).key));
+    const narrowSeconds = (ts: CaptureTarget[]) => (ts.every((t) => brief.has(t.key)) ? QUICK_S : p.narrow.seconds);
     const wide = mergeWide(others.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ), all);
     return [
-      ...cluster(narrow, p.narrow.span).map((ts) => this.job(ts, p.narrow.sampleRate, p.narrow.seconds, true)),
+      ...cluster(narrow, p.narrow.span).map((ts) => this.job(ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
       ...cluster(gsm, p.gsmSpan).map((ts) => this.job(ts, GSM.sampleRate, GSM.seconds, true)),
@@ -1472,14 +1493,42 @@ class Store {
     this.toRadio(id, { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz });
   }
 
-  /** How many captures the radio's analysis worker has still to answer. */
+  /** How many captures the radio's recognition worker has still to answer. */
   private analyzingBy(id: RadioId): number {
-    let n = 0;
-    for (const [k, a] of this.analyzing) {
-      if (Date.now() - a.at > ANALYSIS_TIMEOUT_MS) this.analyzing.delete(k);
-      else if (a.radio === id) n++;
+    const mine = [...this.analyzing].filter(([, a]) => a.radio === id);
+    // they are analysed in turn: the first is the one that never answers
+    if (!mine.length || Date.now() - mine[0][1].at <= ANALYSIS_TIMEOUT_MS) return mine.length;
+    this.restartIdentifier(id, mine[0][0]);
+    return 0;
+  }
+
+  /** The radio's recognition worker. */
+  private identifierOf(id: RadioId): Worker | undefined {
+    const w = this.workers.get(id);
+    if (!w || w.identifier) return w?.identifier;
+    const worker = new Worker(new URL("./radio/analysis.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e: MessageEvent<FromAnalysis>) => this.onAnalysis(id, e.data);
+    worker.onerror = (e) => {
+      console.error("recognition worker", e.message);
+      const first = [...this.analyzing].find(([, a]) => a.radio === id);
+      if (w.identifier === worker) this.restartIdentifier(id, first?.[0]);
+      if (this.rounds.has(id)) this.runNextJob(id);
+    };
+    return (w.identifier = worker);
+  }
+
+  /** The radio's recognition worker failed, or does not answer (capture `culprit`): a new one for the next capture.
+   *  What else it had is lost with it, and comes up again in a later round. */
+  private restartIdentifier(id: RadioId, culprit?: number) {
+    const w = this.workers.get(id);
+    w?.identifier?.terminate();
+    if (w) w.identifier = undefined;
+    for (const [n, a] of this.analyzing) {
+      if (a.radio !== id) continue;
+      if (n === culprit) for (const k of a.keys) this.tried.set(k, Date.now() + FAILED_RETRY_MS - RETRY_MS);
+      this.analyzing.delete(n);
     }
-    return n;
+    this.setRecognition();
   }
 
   /** A capture came back (or failed): the next one. */

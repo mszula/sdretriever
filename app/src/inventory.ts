@@ -5,6 +5,7 @@ import { openDB, type IDBPDatabase } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { keepNamedDab } from "./dab-identity.ts";
+import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
@@ -206,6 +207,8 @@ export class Inventory {
   private shelves = new Map<number, Shelf>();
   private shelf: Shelf = newShelf();
   private lastSave = new Map<RadioId, number>();
+  /** Where each shelf's emitters are, by their map. */
+  private indexes = new WeakMap<Map<number, Emitter>, EmitterIndex>();
 
   /** The current visit's emitters, by id. */
   get emitters() {
@@ -280,6 +283,7 @@ export class Inventory {
       this.visits.delete(v.id);
       await this.db.delete("visits", v.id);
     }
+    this.indexes = new WeakMap();
     if (last) this.enter(last);
   }
 
@@ -411,16 +415,14 @@ export class Inventory {
   }
 
   /** Finds the known emitter a detection belongs to: the peak falls inside its band (± 100 kHz) or vice versa. */
-  match(s: DetectedSignal, emitters = this.emitters): Emitter | undefined {
-    const tol = 100e3;
-    let best: Emitter | undefined;
-    for (const e of emitters.values()) {
-      const hit =
-        (s.freq >= e.freqLo - tol && s.freq <= e.freqHi + tol) ||
-        (e.freq >= s.freq_lo - tol && e.freq <= s.freq_hi + tol);
-      if (hit && (!best || Math.abs(e.freq - s.freq) < Math.abs(best.freq - s.freq))) best = e;
-    }
-    return best;
+  match(s: DetectedSignal): Emitter | undefined {
+    return this.index(this.emitters).match(s);
+  }
+
+  private index(emitters: Map<number, Emitter>): EmitterIndex {
+    let i = this.indexes.get(emitters);
+    if (!i) this.indexes.set(emitters, (i = new EmitterIndex(emitters)));
+    return i;
   }
 
   /** Records an analysis. Writes to the database at most every 10 s per radio, unless `always`. */
@@ -438,9 +440,11 @@ export class Inventory {
     const visit = this.visit!.id;
     const { emitters } = this.shelf;
     if (signals.length) this.touch();
-    const tx = this.db.transaction("emitters", "readwrite");
+    const index = this.index(emitters);
+    const heard = new Set<Emitter>();
+    const fresh: Emitter[] = [];
     for (const s of signals) {
-      const known = this.match(s, emitters);
+      const known = nearest(s, [index.match(s), nearest(s, fresh)]);
       const band = bandAt(s.freq);
       const e: Emitter = known ?? {
         visit,
@@ -477,9 +481,19 @@ export class Inventory {
       if (e.seen === CONFIRM_SEEN && !e.clockSpur) out.confirmed.push(e);
       if (!e.radios.includes(radio)) e.radios.push(radio);
       if (where) addPlace(e, where, s.peak_db);
-      e.id = await tx.store.put(e);
-      emitters.set(e.id, e);
+      heard.add(e);
+      if (!known) fresh.push(e);
+      index.add(e);
     }
+    // all at once: waiting for each of hundreds in turn, on a busy page, takes longer than there is until the next
+    const tx = this.db.transaction("emitters", "readwrite");
+    await Promise.all(
+      [...heard].map(async (e) => {
+        e.id = await tx.store.put(e);
+        emitters.set(e.id, e);
+        index.add(e);
+      }),
+    );
     await tx.done;
     return out;
   }
@@ -625,7 +639,9 @@ export class Inventory {
 
   async update(e: Emitter) {
     await this.db.put("emitters", e);
-    this.shelfOf(e.visit).emitters.set(e.id!, e);
+    const { emitters } = this.shelfOf(e.visit);
+    emitters.set(e.id!, e);
+    this.index(emitters).add(e);
   }
 
   /** Deletes everything and begins a visit afresh. */

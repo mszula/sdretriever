@@ -711,7 +711,8 @@ export type FromAnalysis =
       signals: DetectedSignal[];
       sweeps: number;
     }
-  | { type: "identified"; id: number; results: Identified[]; ms: number };
+  /** `failed`: the recogniser broke down; its worker is of no more use. */
+  | { type: "identified"; id: number; results: Identified[]; ms: number; failed?: boolean };
 
 /** Finds a device this origin already has permission for (workers cannot show the chooser). */
 export async function findDevice(vendorId: number, productId: number, serial: string, nth = 0): Promise<USBDevice> {

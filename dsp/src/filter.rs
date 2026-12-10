@@ -196,10 +196,38 @@ fn gcd(a: usize, b: usize) -> usize {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
-/// Rational resampling by up/down with a Kaiser-windowed FIR, like scipy.signal.resample_poly (one shot).
+/// The largest factor `resample_poly` goes by exactly.
+const MAX_FACTOR: usize = 4096;
+
+/// The fraction nearest to `up`/`down` with neither part above MAX_FACTOR (a convergent of its continued fraction),
+/// off by a millionth or so.
+fn small_ratio(up: usize, down: usize) -> (usize, usize) {
+    let (mut a, mut b) = (up as u64, down as u64);
+    let ((mut p0, mut q0), (mut p, mut q)) = ((0u64, 1u64), (1u64, 0u64));
+    while b != 0 {
+        let k = a / b;
+        // the largest step that still fits; a shorter one than `k` ends the search
+        let fit = [(p, p0), (q, q0)].into_iter().filter(|&(x, _)| x > 0).map(|(x, x0)| (MAX_FACTOR as u64 - x0) / x).min().unwrap_or(k).min(k);
+        if fit < k {
+            // a step under half of `k` would land further off than where we are
+            if fit * 2 > k {
+                (p, q) = (fit * p + p0, fit * q + q0);
+            }
+            break;
+        }
+        (p0, q0, p, q) = (p, q, k * p + p0, k * q + q0);
+        (a, b) = (b, a % b);
+    }
+    (p.max(1) as usize, q.max(1) as usize)
+}
+
+/// Rational resampling by up/down with a Kaiser-windowed FIR, like scipy.signal.resample_poly (one shot). The
+/// filter is 20 times the larger factor long, so a ratio of two sample rates with nothing in common (DVB-T2's
+/// 64/7 MS/s and a round one) goes by a nearby one instead: exactly, it would take gigabytes.
 pub fn resample_poly(x: &[Complex32], up: usize, down: usize) -> Vec<Complex32> {
     let g = gcd(up, down);
     let (up, down) = (up / g, down / g);
+    let (up, down) = if up.max(down) > MAX_FACTOR { small_ratio(up, down) } else { (up, down) };
     if up == down {
         return x.to_vec();
     }
@@ -243,6 +271,19 @@ pub fn resample_poly(x: &[Complex32], up: usize, down: usize) -> Vec<Complex32> 
 #[cfg(test)]
 mod resample_tests {
     use super::*;
+
+    #[test]
+    fn rates_with_nothing_in_common_get_a_small_ratio() {
+        // TV's and GSM's capture rates, LoRa's and TETRA's resampling, and a ratio past 1
+        for (up, down) in [(8_000_000, 9_142_857), (2_000_000, 2_166_667), (72_000, 1_083_333), (28_800, 82_909), (4_999_999, 1_000_003)] {
+            let (p, q) = small_ratio(up, down);
+            assert!(p.max(q) <= MAX_FACTOR, "{up}/{down}: {p}/{q}");
+            let ppm = ((p as f64 / q as f64) / (up as f64 / down as f64) - 1.0).abs() * 1e6;
+            assert!(ppm < 5.0, "{up}/{down}: {p}/{q} is {ppm} ppm off");
+        }
+        let x: Vec<Complex32> = (0..20_000).map(|i| Complex32::from_polar(1.0, i as f32 * 0.01)).collect();
+        assert_eq!(resample_poly(&x, 8_000_000, 9_142_857).len(), 17_500);
+    }
 
     #[test]
     fn resampling_keeps_a_tone_and_its_frequency() {

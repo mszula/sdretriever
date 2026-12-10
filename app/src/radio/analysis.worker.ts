@@ -1,5 +1,5 @@
-// Runs the detector (Rust/WASM) for one radio. Separate from the radio worker so a slow analysis never
-// stalls USB reads.
+// Runs the detector (Rust/WASM) for one radio, and in a second copy of this worker its recognition. Separate from
+// the radio worker so a slow analysis never stalls USB reads.
 import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/eter_dsp.js";
 import { loraEvents } from "../lora.ts";
 import { PULSES } from "../pulses.ts";
@@ -88,13 +88,14 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
     const t0 = performance.now();
     // an answer whatever happens: recognition waits for it
     let results: Identified[] = [];
+    let failed = false;
     try {
       results = await identify(m);
     } catch (err) {
       console.error("recognition failed", err);
-      identifier = null;
+      failed = true;
     }
-    const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0 };
+    const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0, failed };
     scope.postMessage(msg);
   }
 };

@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import type { Emitter } from "./inventory.ts";
 import type { DetectedSignal } from "./radio/protocol.ts";
-import { keysOf, lookProgress, needsCapture, nextCaptures, notWorth, urges, type Candidate } from "./recognition.ts";
+import { keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate } from "./recognition.ts";
 
 const V = 1;
 const MIN = 60_000;
@@ -42,13 +42,20 @@ test("what captures could not make out is retried more and more rarely", () => {
   const due = (tries: number) => {
     for (let m = 1; ; m++) if (needsCapture(emitter({ confidence: 0.2 }, { tries }), m * MIN + 1, V)) return m;
   };
-  assert.deepEqual([1, 2, 3, 4, 5, 9].map(due), [10, 20, 40, 80, 160, 160]);
+  assert.deepEqual([1, 2, 3, 4, 5, 9].map(due), [30, 60, 120, 240, 480, 480]);
 });
 
 test("a transmitter on the edge of steady is not captured every time it changes its mind", () => {
   const e = emitter({}, { recheck: true });
   assert.ok(!needsCapture(e, 9 * MIN, V));
   assert.ok(needsCapture(e, 11 * MIN, V));
+});
+
+test("only a steady signal high up gets a short capture", () => {
+  assert.ok(quick(signal({ freq: 3500e6 })));
+  assert.ok(!quick(signal({ freq: 98e6 })), "FM has RDS to wait for");
+  assert.ok(!quick(signal({ freq: 3500e6, kind: "bursts" })), "a burst has to come round again");
+  assert.ok(!quick(signal({ freq: 1090e6 })), "aircraft transponders");
 });
 
 test("only a steady signal nobody has looked at makes a radio stop sweeping at once", () => {
