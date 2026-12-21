@@ -1,0 +1,34 @@
+name: Signal or decoder
+description: A signal that is named wrongly or not at all, or a protocol worth decoding
+labels: [signal]
+body:
+  - type: textarea
+    id: signal
+    attributes:
+      label: The signal
+      description: What SDRetriever says about it, and what you think it is and why.
+    validations:
+      required: true
+  - type: input
+    id: frequency
+    attributes:
+      label: Frequency and width
+      placeholder: 433.92 MHz, about 60 kHz
+    validations:
+      required: true
+  - type: input
+    id: country
+    attributes:
+      label: Country
+      description: Band plans differ, so the country helps. No need to be more precise.
+  - type: textarea
+    id: links
+    attributes:
+      label: Specification or other decoders
+      description: Links to the standard, a description or an existing open source decoder.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Recording
+      description: |
+        A short SigMF recording helps most (the signal's card has a button for it). Crop it to the signal, and don't attach one that contains private data.

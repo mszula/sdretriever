@@ -1,0 +1,46 @@
+name: Bug
+description: Something does not work or shows a wrong result
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Screenshots, logs and recordings can show where you live (cell IDs, Wi-Fi names, coordinates). Please blur or replace them first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw and what you expected.
+    validations:
+      required: true
+  - type: dropdown
+    id: radio
+    attributes:
+      label: Radio
+      options:
+        - Demo, no radio
+        - HackRF One
+        - RTL-SDR
+        - Airspy R2 or Mini
+        - Airspy HF+
+        - Several at once
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Browser and system
+      placeholder: Chrome 142 on macOS 15
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Version
+      description: The output of `git rev-parse --short HEAD`.
+  - type: textarea
+    id: console
+    attributes:
+      label: Browser console
+      description: Errors from the console, if there are any.
+      render: text

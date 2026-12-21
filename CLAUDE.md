@@ -1,0 +1,76 @@
+# SDRetriever
+
+A web app that sweeps the radio spectrum with an SDR (HackRF, RTL-SDR, Airspy) and shows what transmits nearby. It
+receives only. The DSP is Rust compiled to WebAssembly, the interface is React and TypeScript, and the radios are
+driven over WebUSB. There is no server.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules for people, and they apply here too.
+[docs/concept.md](docs/concept.md) explains why things are the way they are, and [docs/decoders.md](docs/decoders.md)
+describes each decoder.
+
+## Layout
+
+- `dsp/src/`: the Rust crate. `sweep.rs` and `rtl_sweep.rs` build the spectrum, `detector.rs` finds signals,
+  `features.rs` measures them, `classify.rs` names them, and there is one file per decoder. `wasm.rs` is the only file
+  the app sees.
+- `dsp/examples/`: each decoder as a command that reads a `.cs8` recording.
+- `app/src/radio/`: the USB drivers, one worker per kind of radio, `demo.worker.ts` (a synthetic HackRF) and
+  `protocol.ts` (the messages between workers and the store).
+- `app/src/store.ts`: the state of the app, the pool of radios and who does what.
+- `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to
+  check next, `visits.ts` splits results into sessions, `region.ts` holds what depends on the country.
+- `app/src/components/`: the interface. `app/src/locales/`: translations.
+- `scripts/dab_demo_clip.py`: makes the demo's DAB audio with ffmpeg.
+
+Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433/` (`npm run rtl433`).
+
+## Commands
+
+```bash
+cd dsp && cargo test --release     # always --release: the DSP tests are slow without it
+cd app && npm test                 # node's test runner on src/*.test.ts
+cd app && npm run typecheck
+cd app && npm run dsp              # rebuild the WASM after a change in dsp/
+cd app && npm run dev              # builds everything and serves http://localhost:5180
+cd app && npm run build
+```
+
+`.claude/launch.json` has the dev server as `sdretriever-app`. It runs Vite only, so build the WASM modules first.
+Check changes in the interface at `http://localhost:5180/?demo`, which needs no radio.
+
+On the dev server the browser console has the store as `sdretriever`. `sdretriever.dumpCaptures()` writes the latest IQ
+captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
+
+## Rules
+
+- Never run `cargo fmt` in `dsp/`. The crate is formatted by hand (about 120 characters a line).
+- Code, comments, docs and commits are in English. Text for the interface goes through `tr`, `trn` or `msg` and needs a
+  Polish translation in `app/src/locales/pl/`. `i18n.test.ts` checks that none is missing or left over.
+- Identify a signal by its features and by a decoder that confirmed it. Frequency may only rule out what exists
+  nowhere in the world. The national band plan is a hint, never the source of a name.
+- Assume no country. What depends on the region goes to `region.ts`.
+- When recognition changes what it would say about a signal, raise `RECOGNITION_VERSION` in `inventory.ts`.
+- Radios are a pool. Pick one by what it can do (`FEATURES` and `PROFILES` in `store.ts`), not by
+  `kind === "hackrf"`. Any number of radios can be connected.
+- Recognition works in rounds: sweep the whole range first, then check the list of signals to its end.
+- Results never disappear. They survive stopping, switching tasks, unplugging the radio and a reload, and starting
+  again adds to them. Each kind of stored result belongs to a visit (`visits.ts`), because another place has other
+  stations on the same frequencies.
+- The spectrum and the waterfall stay live whatever the radio is doing.
+- A disabled control says why (`store.whyNot`). Counters and lists don't promise work the app won't do.
+- Test decoders on synthetic signals with noise, a frequency offset and clock drift. Check the CRC wherever there is one.
+
+## Privacy
+
+- Never put real cell IDs, BSSIDs, network names, DECT identities or coordinates in code, tests, docs or commits. Use
+  made-up ones.
+- Never commit recordings or anything from `skany/`.
+- From networks that are not public, read only the open signalling. From Meshtastic's public channel, show names,
+  hardware, battery and sensors, but not text messages or positions.
+
+## Working with real hardware
+
+- Only one tab or program can hold a radio. Close the others first.
+- Stop the scan before you reload the page: an RTL-SDR interrupted in the middle of a transfer may hang until it is
+  unplugged. Editing `store.ts` or a worker reloads the page through Vite.
+- On RTL-SDR the length passed to `readSamples` has to be a multiple of 256 samples, or the transfer fails.

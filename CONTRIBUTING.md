@@ -1,0 +1,106 @@
+# Contributing
+
+Thanks for wanting to help. Useful things, from small to large:
+
+- a bug report, with the radio and browser you used
+- a signal that SDRetriever names wrongly or cannot name
+- a translation of the interface
+- testing on hardware nobody has tried yet (Airspy, Windows, Linux)
+- a new decoder
+
+For anything bigger than a fix, open an issue first, so that we agree on the approach before you put the hours in.
+
+## Setting up
+
+The [README](README.md#try-it) lists what to install. Then:
+
+```bash
+cd app
+npm install
+npm run dev
+```
+
+You don't need a radio for most of the work. <http://localhost:5180/?demo> runs the whole app on a synthetic HackRF:
+the sweep, the detector, recognition and the decoders are the real ones.
+
+After a change in `dsp/`, run `npm run dsp` to rebuild the WASM module. `npm run serve` starts Vite alone, without
+rebuilding anything.
+
+## Checks
+
+CI runs the same commands, so run them before you open a pull request. The type check needs the WASM modules, which
+`npm run dev` or `npm run dsp && npm run rtl433` builds.
+
+```bash
+cd dsp && cargo test --release
+```
+
+```bash
+cd app && npm test && npm run typecheck
+```
+
+`npm run build` makes the production build.
+
+## Code
+
+- Code, comments and commit messages are in English.
+- **Don't run `cargo fmt` in `dsp/`.** The crate is formatted by hand, with lines of up to about 120 characters. No
+  rustfmt setting reproduces it, so the formatter would rewrite every file. Follow the code around your change.
+- A comment says why something is done, or where a constant comes from. A decoder names its specification at the top.
+
+### Text in the interface
+
+The source strings are English and sit in the code, wrapped in `tr("...")`, `trn(n, "...", "...")` or `msg("...")`
+from `app/src/i18n.ts`. Each needs a Polish translation in `app/src/locales/pl/`, and a test fails if one is missing. If
+you don't speak Polish, say so in the pull request and someone will add it.
+
+To add a language, copy `app/src/locales/pl/`, translate it, and register it in `app/src/i18n.ts`.
+
+### Anywhere in the world
+
+The app is for people in every country, so nothing in it may assume one of them. Bands, channel plans, operators and
+units differ. What depends on the region goes to `app/src/region.ts`, and everything else has to work without it.
+
+## A new decoder
+
+1. Write it in `dsp/src/` as a function or a struct that takes IQ samples and returns what it read. Check the CRC or
+   the parity wherever the protocol has one: a wrong name is worse than none.
+2. Test it on a synthetic signal: a modulator in the same file, with noise, a carrier offset and a drifting clock.
+   This is how the other decoders are tested.
+3. Add `dsp/examples/<name>.rs`, which runs it on a `.cs8` recording, and describe it in
+   [docs/decoders.md](docs/decoders.md).
+4. Try it on real recordings, also of other signals. It should stay silent on those.
+5. Export it in `dsp/src/wasm.rs`, and connect it to recognition in `classify.rs` or as a listening mode in the app.
+6. If recognition can now give a different answer for the same signal, raise `RECOGNITION_VERSION` in
+   `app/src/inventory.ts`.
+
+A signal gets its name from its features and from a decoder that confirmed it. Frequency can only rule something out,
+as in "there is no FM broadcasting at 1.9 GHz anywhere in the world".
+
+## What we don't accept
+
+- Transmitting. SDRetriever only receives.
+- Decoding calls or messages of people, breaking encryption, or tracking subscribers. From networks that are not for
+  the public we read only what the network says about itself.
+
+## Recordings and privacy
+
+A recording or a screenshot can show where you live: cell IDs, Wi-Fi names and addresses, DECT bases, nearby aircraft
+and coordinates. Before you attach anything to an issue or commit it:
+
+- crop it to the signal in question
+- blur or replace identifiers and coordinates
+- in tests and docs, use made-up identifiers
+
+Don't commit recordings. Tests run on synthetic signals.
+
+## Pull requests
+
+Keep a pull request to one subject and describe how you checked it: which radio, or the demo, or a test. Commit
+subjects are short and imperative, like "Add a DMR decoder".
+
+By contributing you agree that your work is licensed under [GPL-3.0-or-later](LICENSE). If you bring in code or tables
+from another project, check that its licence allows it and add it to
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
