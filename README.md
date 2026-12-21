@@ -36,7 +36,7 @@ npm run dev
 ```
 
 The first run takes a few minutes, because it downloads rtl_433 and compiles it to WebAssembly. Then open
-<http://localhost:5180/?demo> for the demo, or <http://localhost:5180> with a radio plugged in.
+<http://localhost:5180/?demo> for the demo, or <http://localhost:5180> with a radio plugged in, and press Scan.
 
 A real radio needs Chrome, Edge or another Chromium browser, as Firefox and Safari have no WebUSB. The app has been
 tested on macOS. On Linux you need udev rules that give you access to the device, and on Windows an RTL-SDR needs the
