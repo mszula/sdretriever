@@ -121,6 +121,7 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     // audio while up: envelope minus its 100 ms mean, over that mean
     let w20 = (rate * 0.02) as usize;
     let mut powers = Vec::new();
+    let mut tenths: Vec<Vec<f32>> = Vec::new(); // the same, by the 100 ms they are from
     let mut sum2 = 0f64;
     let mut n = 0usize;
     for (i, c) in env.chunks_exact(w100).enumerate() {
@@ -134,6 +135,7 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             sum2 += p as f64 * s.len() as f64;
             n += s.len();
         }
+        tenths.push(powers[powers.len() - c.len() / w20..].to_vec());
     }
     let seconds = (iq.len() as f64 / fs) as f32;
     if powers.len() < 10 {
@@ -146,10 +148,23 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     }
     let dropouts = low as f32 / all.max(1) as f32;
     let modulation = (sum2 / n as f64).sqrt() as f32;
-    let mean = powers.iter().sum::<f32>() / powers.len() as f32;
-    let var = powers.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / powers.len() as f32;
-    let rhythm = var.sqrt() / mean.max(1e-12);
-    Some(Report { carrier_share, modulation, rhythm, dropouts, speech: rhythm > 0.7 && modulation > 0.08 && dropouts < 0.1, seconds })
+    let rhythm = spread(&powers);
+    // one packet in noise has a rhythm too: a loud moment among quiet ones. But the pauses of speech are the bare
+    // carrier, a level line, while noise never falls quiet (its envelope spreads by 0.27)
+    powers.sort_by(f32::total_cmp);
+    let pauses = powers[powers.len() / 10] < 0.15;
+    // and one packet over somebody's steady carrier is over after a moment, while syllables go on
+    tenths.sort_by(|a, b| b.iter().sum::<f32>().total_cmp(&a.iter().sum()));
+    let goes_on = keyed || spread(&tenths[2..].concat()) > 0.35;
+    let speech = rhythm > 0.7 && modulation > 0.08 && dropouts < 0.1 && pauses && goes_on;
+    Some(Report { carrier_share, modulation, rhythm, dropouts, speech, seconds })
+}
+
+/// Coefficient of variation: the standard deviation over the mean.
+fn spread(x: &[f32]) -> f32 {
+    let mean = x.iter().sum::<f32>() / x.len().max(1) as f32;
+    let var = x.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / x.len().max(1) as f32;
+    var.sqrt() / mean.max(1e-12)
 }
 
 // ---------------------------------------------------------------- synthesis (tests and the demo)
@@ -285,6 +300,47 @@ mod tests {
             .collect();
         let r = analyse(&x, fs, 100e3).unwrap();
         assert!(!r.speech, "{r:?}");
+    }
+
+    /// Noise with one 12 ms FSK packet `offset_hz` from the centre, `db` over the noise in the ±4 kHz channel, on
+    /// top of a steady carrier 12 dB over it if `carrier`.
+    fn one_packet(fs: f64, offset_hz: f64, seconds: f64, db: f32, carrier: bool, seed: u64) -> Vec<Complex32> {
+        let mut rng = Lcg(seed);
+        let sigma = 0.02f32;
+        let level = |db: f32| (2.0 * sigma * sigma * (8e3 / fs) as f32 * 10f32.powf(db / 10.0)).sqrt();
+        let start = ((0.1 + 0.8 * rng.next() as f64) * seconds * fs) as usize;
+        let (mut phase, mut tone) = (0f64, 0f64);
+        (0..(seconds * fs) as usize)
+            .map(|i| {
+                let mut v = Complex32::new(sigma * rng.gauss(), sigma * rng.gauss());
+                if carrier {
+                    v += Complex32::from_polar(level(12.0), (2.0 * std::f64::consts::PI * (offset_hz * i as f64 / fs).fract()) as f32);
+                }
+                if (start..start + (0.012 * fs) as usize).contains(&i) {
+                    if (i - start) % (fs / 19_200.0) as usize == 0 {
+                        tone = if rng.next() > 0.5 { offset_hz } else { offset_hz - 66e3 };
+                    }
+                    phase = (phase + tone / fs).fract();
+                    v += Complex32::from_polar(level(db), (2.0 * std::f64::consts::PI * phase) as f32);
+                }
+                v
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_packet_is_not_speech() {
+        let fs = 240e3;
+        let mut rhythmic = 0;
+        for seed in 0..30u64 {
+            for (seconds, db, carrier) in [(1.5, 15.0, false), (1.5, 20.0, false), (0.5, 15.0, false), (1.5, 22.0, true), (0.5, 22.0, true)] {
+                let r = analyse(&one_packet(fs, 30e3, seconds, db, carrier, seed + 1), fs, 30e3).unwrap();
+                rhythmic += (r.rhythm > 0.7 && r.dropouts < 0.1) as u32;
+                assert!(!r.speech, "seed {seed}, {seconds} s, {db} dB, carrier {carrier}: {r:?}");
+            }
+        }
+        // the rhythm alone would have taken most of them for speech
+        assert!(rhythmic > 75, "{rhythmic} of 150");
     }
 
     #[test]

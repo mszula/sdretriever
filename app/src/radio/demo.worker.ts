@@ -69,7 +69,7 @@ const SCENE: Emitter[] = [
   { mhz: 1842.5, widthKhz: 14000, db: 26, duty: 1 },
   { mhz: 1899.4, widthKhz: 1100, db: 24, duty: 0.8 },
   { mhz: 2406, widthKhz: 1000, db: 22, duty: 0.1 }, // one of the channels the demo's Bluetooth headphones hop over
-  { mhz: 2437, widthKhz: 18000, db: 36, duty: 0.6 },
+  { mhz: 2437, widthKhz: 18000, db: 29, duty: 0.6 }, // more would not fit in 8 bits, and clipping puts false signals beside it
   { mhz: 2462, widthKhz: 18000, db: 28, duty: 0.4 },
   { mhz: 2475, widthKhz: 2000, db: 20, duty: 0.05 }, // Zigbee and Thread, channel 25
   { mhz: 2654, widthKhz: 18000, db: 22, duty: 1 },

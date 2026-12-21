@@ -9,6 +9,7 @@ import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import type { AisHeard } from "./ais.ts";
 import { mergeNbiot } from "./carriers.ts";
+import { confirmedAt, DECODED, outweighs } from "./confirmed.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
@@ -21,13 +22,15 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 22;
+export const RECOGNITION_VERSION = 23;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
 export type Identity = Classification & {
   at: number;
   v?: number;
+  /** When a decoder last stood behind the class (`at` is the latest capture, whatever it brought). */
+  confirmed?: number;
   lte?: LteCarrier;
   /** The 5G cell on this carrier. */
   nr?: NrCell;
@@ -600,15 +603,16 @@ export class Inventory {
     // named it lately: it stays DAB, an ensemble already turned into plain OFDM that way comes back
     const kept = old?.v === RECOGNITION_VERSION ? keepNamedDab(old, c, now) : null;
     if (kept) c = kept;
-    // a 5G block of up to 100 MHz takes several captures, and only one of them holds the synchronisation block
-    if (old?.v === RECOGNITION_VERSION && old.nr && !nr && !lte && c.confidence < 0.9 && now - old.at < 3_600_000) {
-      nr = old.nr;
-      c = { class: old.class, family: old.family, confidence: old.confidence, evidence: old.evidence };
-    }
     // a decoder's "no" (no DAB null symbol where the looks said DAB) outweighs any confidence from looks
     const refuted = c.evidence.some((e) => e.key === "dab_no_null");
+    // and what a decoder read outweighs looks: a LoRa channel caught while a neighbour's sensor spoke, or a part of a
+    // 5G block without the synchronisation block (one of up to 100 MHz takes several captures)
     const fresh =
-      !old || old.v !== RECOGNITION_VERSION || refuted || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
+      !old ||
+      old.v !== RECOGNITION_VERSION ||
+      refuted ||
+      (!outweighs(old, c, now) && (c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000));
+    const confirmed = c.confidence >= DECODED ? now : !fresh && old ? confirmedAt(old) : null;
     const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
     const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
     const keepWifi = old?.wifi && old.v === RECOGNITION_VERSION;
@@ -620,8 +624,8 @@ export class Inventory {
     const sameNr = !!oldNr && !!nr && Math.abs(oldNr.freq_hz - nr.freq_hz) < 50e3;
     if (nr && sameNr && !nr.sib1 && oldNr.sib1) nr = { ...nr, mib: nr.mib ?? oldNr.mib, sib1: oldNr.sib1 };
     if (fresh)
-      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}), ...(old?.dmr ? { dmr: old.dmr } : {}), ...(old?.voice ? { voice: old.voice } : {}) };
-    else e.identity = { ...old, at: now };
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}), ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}), ...(old?.dmr ? { dmr: old.dmr } : {}), ...(old?.voice ? { voice: old.voice } : {}) };
+    else e.identity = { ...old, at: now, ...(confirmed !== null ? { confirmed } : {}) };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
     if (tetra) e.identity.tetra = tetra;

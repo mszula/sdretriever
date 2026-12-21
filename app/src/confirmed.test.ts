@@ -1,0 +1,42 @@
+// node --experimental-strip-types --test src/confirmed.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { CONFIRMED_KEEP_MS, confirmedAt, outweighs } from "./confirmed.ts";
+import { PULSES } from "./pulses.ts";
+import type { Classification, IsmEvent } from "./radio/protocol.ts";
+
+const NOW = 1_796_550_000_000;
+const HOUR = 3_600_000;
+
+const says = (cls: string, confidence: number): Classification => ({ class: cls, family: "data", confidence, evidence: [] });
+const lora = { ...says("lora", 0.99), at: NOW - 60_000 };
+
+test("a guess does not replace what a decoder read", () => {
+  // a sensor's burst taken for speech, bare noise, and a packet too weak to read
+  for (const c of [says("am_voice", 0.85), says("unknown", 0.2), says("lora", 0.9)]) assert.ok(outweighs(lora, c, NOW), c.class);
+  // also hours later: the transmitter was just silent
+  assert.ok(outweighs({ ...lora, at: NOW - 30 * HOUR }, says("am_voice", 0.85), NOW));
+});
+
+test("another decoder's answer does", () => {
+  assert.ok(!outweighs(lora, says("wmbus", 0.99), NOW));
+  assert.ok(!outweighs(lora, says("gsm", 0.95), NOW));
+});
+
+test("guesses do not outweigh each other this way", () => {
+  assert.ok(!outweighs({ ...says("ofdm", 0.85), at: NOW }, says("ofdm_dvbt", 0.65), NOW));
+  assert.equal(confirmedAt({ ...says("dmr", 0.9), at: NOW }), null);
+});
+
+test("captures that only kept the answer do not make it last for ever", () => {
+  const kept = { ...lora, at: NOW - 60_000, confirmed: NOW - CONFIRMED_KEEP_MS - 1 };
+  assert.ok(!outweighs(kept, says("am_voice", 0.85), NOW));
+  assert.ok(outweighs({ ...kept, confirmed: NOW - CONFIRMED_KEEP_MS + 1 }, says("am_voice", 0.85), NOW));
+});
+
+test("a transmitter that no decoder knows is not confirmed by its bursts", () => {
+  const heard = (model: string) => ({ ...says("ism_device", 0.99), at: NOW, ism: { devices: [{ message: { model } as IsmEvent }] } });
+  assert.equal(confirmedAt(heard(PULSES)), null);
+  assert.equal(confirmedAt(heard("Demo-Sensor")), NOW);
+});
