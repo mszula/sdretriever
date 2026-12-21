@@ -1,42 +1,34 @@
 // "Around you": the first page. Without a radio it says what SDRetriever does and offers the demo; with one, what is on
 // the air, by group, in names (stations, networks, aircraft, sensors) rather than frequencies, and what changed
 // lately. The spectrum with every raw signal is a page of its own.
-import { ChevronRight, History, MapPin, Play, Usb } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { activityOf } from "../activity.ts";
-import { formatFreq } from "../bands.ts";
-import { classLabel, FAMILIES } from "../classes.ts";
-import { clock, tr, trn } from "../i18n.ts";
+import { classLabel } from "../classes.ts";
+import { tr, trn } from "../i18n.ts";
+import { inkOfScreen, signatureOfScreen } from "../inks.ts";
+import type { Identity, SeenNetwork } from "../inventory.ts";
 import { ismFacts, ismModel } from "../ism.ts";
-import { operatorName } from "../plmn.ts";
-import { go, href, linkTo, select } from "../router.ts";
-import { NAV_SCREENS, screenOf, tvChannel, tvChannelCentre, wifiChannel, type ScreenId } from "../screens.ts";
+import { brand, freqText, tvName } from "../names.ts";
+import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
+import { go, href, linkTo } from "../router.ts";
+import { dabBlockCentre, NAV_SCREENS, screenOf, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
 import { skyOf, store, useStore } from "../store.ts";
-import type { Identity, SeenNetwork } from "../inventory.ts";
-import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
-import { ActivityStrip } from "./ActivityStrip.tsx";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
-import { iconOf, journalText } from "./Journal.tsx";
-import { PageHead } from "./PageHead.tsx";
-import { screenColor } from "./Screens.tsx";
+import { JournalLine } from "./Journal.tsx";
+import { Mark } from "./Mark.tsx";
+import { openCard } from "./parts.tsx";
+import { Signature } from "./Signature.tsx";
+import { Button, Field, Key, LinkButton, More, PageHead, Part } from "./ui.tsx";
 
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
 type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; devices: IsmDevice[] };
 
-const f = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
 const byStrength = (a: Entry, b: Entry) => b.s.peak_db - a.s.peak_db;
-/** "Orange" from "Orange (260-03)". */
-const brand = (mcc: string, mnc: string) => operatorName(mcc, mnc).replace(/ \(.*\)$/, "");
-
-export function isDemo(): boolean {
-  return new URLSearchParams(location.search).has("demo");
-}
 
 export function Home({ entries }: { entries: Entry[] }) {
   const snap = useStore();
@@ -47,8 +39,8 @@ export function Home({ entries }: { entries: Entry[] }) {
   const known = real.filter((e) => e.identity).length;
   // before the first sweeps of a session: what earlier scans recognised, as a reminder (not clickable: there is no
   // live signal behind it to open)
-  const before = real.length ? [] : knownEntries();
-  const source = real.length ? real : before;
+  const still = !real.length;
+  const source = still ? knownEntries() : real;
   const digests = source.length
     ? digestsOf(source, {
         sky: (saved) => skyOf(snap, saved),
@@ -57,14 +49,6 @@ export function Home({ entries }: { entries: Entry[] }) {
         devices: [...store.inventory.devices.values(), ...(snap.sensing?.devices ?? [])],
       })
     : [];
-  const still = !real.length;
-  const unknown = real.filter((e) => e.identity && screenOf(e) === "unknown").length;
-  // only what recognition will get to is "not checked yet": the rest says why it will not
-  const why = (e: Entry) => (e.identity ? null : store.uncheckedWhy(e.s, e.radio));
-  const pending = real.filter((e) => why(e) === "queued").length;
-  const weak = real.filter((e) => why(e) === "weak").length;
-  const brief = real.filter((e) => why(e) === "brief").length;
-  const wide = real.filter((e) => why(e) === "wide").length;
   const onlySticks = radios.every((r) => r.kind === "rtlsdr");
 
   return (
@@ -72,65 +56,62 @@ export function Home({ entries }: { entries: Entry[] }) {
       <PageHead
         title={tr("Around you")}
         sub={
-          real.length
-            ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
-            : snap.scanning
-              ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
-              : tr("The radio is ready. Start the scan to see what's on the air.")
+          <>
+            <p>
+              {real.length
+                ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
+                : snap.scanning
+                  ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
+                  : onlySticks
+                    ? tr("The radio is ready. RTL-SDR retunes step by step, so a sweep of its whole range takes over a minute. Then it recognises the signals it found, one by one.")
+                    : tr("The radio is ready. It sweeps the band for about half a minute, then recognises the signals it found, one by one.")}
+            </p>
+            <ThisVisit />
+          </>
         }
-      >
-        <ThisVisit />
-      </PageHead>
-      {snap.scanning && <RadiosNow />}
-      <ActivityStrip entries={entries} onOpen={() => go("spectrum")} version={snap.version} />
-
-      {!snap.scanning && real.length === 0 && (
-        <div className="ready">
-          <button className="btn scan big" onClick={() => void store.start()}>
-            <Play className="icon" size={18} aria-hidden="true" /> {tr("Scan")}
-          </button>
-          <p className="note">
-            {onlySticks
-              ? tr("RTL-SDR retunes step by step: a sweep of its whole range takes over a minute. Then it stops sweeping and recognises the signals it found, one by one.")
-              : tr("SDRetriever sweeps the band for about half a minute. Then it stops sweeping and recognises the signals it found, one by one.")}
-          </p>
-        </div>
-      )}
-
-      <div className="home">
-        <div className="digests">
+      />
+      <div className="two">
+        <div>
           {still && digests.length > 0 && (
             <div className="before">
-              <h2>{tr("Heard before")}</h2>
-              <p className="note">{tr("From earlier scans in this session. Start the scan to see what's on the air now.")}</p>
+              <h2 className="t-heading">{tr("Heard before")}</h2>
+              <p className="muted">{tr("From earlier scans in this session. Start the scan to see what's on the air now.")}</p>
             </div>
           )}
           {digests.map(({ sc, d }) => (
-            <DigestBlock key={sc.id} id={sc.id} digest={d} still={still} />
+            <Group key={sc.id} id={sc.id} digest={d} still={still} />
           ))}
-          {!still && unknown + pending + weak + brief + wide > 0 && (
-            <a className="digest-other" href={href("spectrum")} onClick={linkTo("spectrum")}>
-              <span>
-                {[
-                  unknown > 0 && trn(unknown, "{n} unidentified signal", "{n} unidentified signals"),
-                  pending > 0 && trn(pending, "{n} not checked yet", "{n} not checked yet"),
-                  wide > 0 && trn(wide, "{n} too wide for the radio to record", "{n} too wide for the radio to record"),
-                  brief > 0 && trn(brief, "{n} heard only for a moment", "{n} heard only for a moment"),
-                  weak > 0 && trn(weak, "{n} too weak to check", "{n} too weak to check"),
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-              </span>
-              <span className="go">
-                {tr("Spectrum")} <ChevronRight size={16} aria-hidden="true" />
-              </span>
-            </a>
-          )}
+          {!still && <Rest entries={real} />}
           <EarlierVisits />
         </div>
         <Recent />
       </div>
     </>
+  );
+}
+
+/** The signals with no name, and why: only what recognition will get to is "not checked yet". */
+function Rest({ entries }: { entries: Entry[] }) {
+  const unknown = entries.filter((e) => e.identity && screenOf(e) === "unknown").length;
+  const count = (w: string) => entries.filter((e) => !e.identity && store.uncheckedWhy(e.s, e.radio) === w).length;
+  const [pending, weak, brief, wide] = ["queued", "weak", "brief", "wide"].map(count);
+  if (!(unknown + pending + weak + brief + wide)) return null;
+  return (
+    <p className="rest">
+      {[
+        unknown > 0 && trn(unknown, "{n} unidentified signal", "{n} unidentified signals"),
+        pending > 0 && trn(pending, "{n} not checked yet", "{n} not checked yet"),
+        wide > 0 && trn(wide, "{n} too wide for the radio to record", "{n} too wide for the radio to record"),
+        brief > 0 && trn(brief, "{n} heard only for a moment", "{n} heard only for a moment"),
+        weak > 0 && trn(weak, "{n} too weak to check", "{n} too weak to check"),
+      ]
+        .filter(Boolean)
+        .join(", ")}
+      {". "}
+      <a className="link" href={href("spectrum")} onClick={linkTo("spectrum")}>
+        {tr("All on the spectrum")}
+      </a>
+    </p>
   );
 }
 
@@ -144,29 +125,21 @@ function ThisVisit() {
   if (renaming) return <RenameVisit visit={visit} onDone={() => setRenaming(false)} />;
   const blank = !store.inventory.heardIn(visit.id) && !snap.scanning;
   const before = blank ? store.inventory.earlierVisits()[0] : undefined;
+  if (blank) {
+    return (
+      <p className="acts">
+        <span>{tr("New session")}</span>
+        {before && <LinkButton onClick={() => store.switchVisit(before.id)}>{tr("Go back to: {name}", { name: visitName(before) })}</LinkButton>}
+      </p>
+    );
+  }
   return (
-    <p className="visit-line">
-      <History className="icon" size={15} aria-hidden="true" />
-      {blank ? (
-        <>
-          <span>{tr("New session")}</span>
-          {before && (
-            <button className="link" onClick={() => store.switchVisit(before.id)}>
-              {tr("Go back to: {name}", { name: visitName(before) })}
-            </button>
-          )}
-        </>
-      ) : (
-        <>
-          <span>{tr("Session: {name}", { name: visitName(visit) })}</span>
-          <button className="link" onClick={() => setRenaming(true)}>
-            {tr("Rename")}
-          </button>
-          <button className="link" title={tr("Puts the results so far aside and starts afresh, for example in another place.")} onClick={() => store.switchVisit(null)}>
-            {tr("Start a new session")}
-          </button>
-        </>
-      )}
+    <p className="acts">
+      <span>{tr("Session: {name}", { name: visitName(visit) })}</span>
+      <LinkButton onClick={() => setRenaming(true)}>{tr("Rename")}</LinkButton>
+      <LinkButton title={tr("Puts the results so far aside and starts afresh, for example in another place.")} onClick={() => store.switchVisit(null)}>
+        {tr("Start a new session")}
+      </LinkButton>
     </p>
   );
 }
@@ -175,29 +148,25 @@ function RenameVisit({ visit, onDone }: { visit: Visit; onDone: () => void }) {
   const [name, setName] = useState(visit.name ?? "");
   return (
     <form
-      className="visit-actions"
+      className="line rename"
       onSubmit={(e) => {
         e.preventDefault();
         void store.renameVisit(visit.id, name);
         onDone();
       }}
     >
-      <input
-        type="text"
+      <Field
+        label={tr("Session name")}
+        width={280}
         autoFocus
         value={name}
         maxLength={60}
-        aria-label={tr("Session name")}
         placeholder={tr("e.g. Home or Office")}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === "Escape" && onDone()}
       />
-      <button className="btn" type="submit">
-        {tr("Save")}
-      </button>
-      <button className="btn quiet" type="button" onClick={onDone}>
-        {tr("Cancel")}
-      </button>
+      <Button type="submit">{tr("Save")}</Button>
+      <Button onClick={onDone}>{tr("Cancel")}</Button>
     </form>
   );
 }
@@ -215,154 +184,130 @@ function EarlierVisits() {
   );
   if (!visits.length) return null;
   return (
-    <section className="visits" aria-labelledby="visits-title">
-      <h2 id="visits-title">{tr("Earlier sessions")}</h2>
-      <p className="note">{tr("Each place keeps its own results.")}</p>
+    <Part title={tr("Earlier sessions")} note={tr("Each place keeps its own results.")}>
       {snap.geo.status === "off" && (
-        <p className="note visits-geo">
-          {tr("With the location on, SDRetriever notices by itself that you are somewhere else.")}{" "}
-          <button className="link" onClick={() => store.geo.start()}>
-            <MapPin className="icon" size={14} aria-hidden="true" /> {tr("Turn on location")}
-          </button>
+        <p className="muted">
+          {tr("With the location on, SDRetriever notices by itself that you are somewhere else.")} <LinkButton onClick={() => store.geo.start()}>{tr("Turn on location")}</LinkButton>
         </p>
       )}
-      {(all ? visits : visits.slice(0, VISITS_SHOWN)).map(({ v, known }) => (
-        <EarlierVisit key={v.id} visit={v} known={known} />
-      ))}
+      <div>
+        {(all ? visits : visits.slice(0, VISITS_SHOWN)).map(({ v, known }) => (
+          <EarlierVisit key={v.id} visit={v} known={known} />
+        ))}
+      </div>
       {visits.length > VISITS_SHOWN && (
-        <button className="more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? tr("Show only the latest") : tr("Show all ({n})", { n: visits.length })}
-        </button>
+        <p>
+          <LinkButton aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? tr("Show only the latest") : tr("Show all ({n})", { n: visits.length })}
+          </LinkButton>
+        </p>
       )}
-    </section>
+    </Part>
   );
 }
 
 function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
-  const [open, setOpen] = useState(false);
-  const [renaming, setRenaming] = useState(false);
   const name = visitName(visit);
-  const shelf = store.inventory.shelfOf(visit.id);
-  const digests = open ? digestsOf(known, { sky: (saved) => saved?.aircraft ?? [], aprs: shelf.aprs.size, devices: [...shelf.devices.values()] }) : [];
   return (
-    <details className="all-signals visit" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>
-        <span className="visit-name">{name}</span>
-        <span className="digest-count">
-          {[visit.name && visitName({ ...visit, name: undefined }), trn(known.length, "{n} recognised", "{n} recognised")].filter(Boolean).join(", ")}
+    <More
+      title={
+        <span>
+          {name} <span className="soft">{[visit.name && visitName({ ...visit, name: undefined }), trn(known.length, "{n} recognised", "{n} recognised")].filter(Boolean).join(", ")}</span>
         </span>
-      </summary>
-      {open && (
-        <>
-          {digests.length ? (
-            digests.map(({ sc, d }) => <DigestBlock key={sc.id} id={sc.id} digest={d} still past />)
-          ) : (
-            <p className="note">{tr("Nothing was recognised in this session.")}</p>
-          )}
-          {renaming ? (
-            <RenameVisit visit={visit} onDone={() => setRenaming(false)} />
-          ) : (
-            <div className="visit-actions">
-              <button className="btn" onClick={() => store.switchVisit(visit.id)}>
-                {tr("Continue this session")}
-              </button>
-              <button className="btn quiet" onClick={() => setRenaming(true)}>
-                {tr("Rename")}
-              </button>
-              <button
-                className="btn quiet danger"
-                onClick={() => {
-                  if (confirm(tr("Delete the session \"{name}\" with everything heard in it? This can't be undone.", { name }))) void store.deleteVisit(visit.id);
-                }}
-              >
-                {tr("Delete")}
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </details>
+      }
+    >
+      <VisitResults visit={visit} known={known} name={name} />
+    </More>
   );
 }
 
-/** What every radio is doing this moment, with how far along it is. */
-function RadiosNow() {
-  const snap = useStore();
-  const radios = Object.values(snap.radios);
+function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
+  const [renaming, setRenaming] = useState(false);
+  const shelf = store.inventory.shelfOf(visit.id);
+  const digests = digestsOf(known, { sky: (saved) => saved?.aircraft ?? [], aprs: shelf.aprs.size, devices: [...shelf.devices.values()] });
   return (
-    <ul className="radios-now" aria-label={tr("What the radios are doing")}>
-      {radios.map((r) => {
-        const a = activityOf(snap, r);
-        return (
-          <li key={r.id} data-phase={a.phase}>
-            <span className="lamp on" aria-hidden="true" />
-            <span className="who">{r.name}</span>
-            <span className="what" aria-live="polite">
-              {a.text}
-            </span>
-            {a.progress !== undefined && (
-              <span className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(a.progress * 100)} aria-label={a.text}>
-                <span style={{ width: `${Math.min(100, a.progress * 100)}%` }} />
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** `still`: nothing behind the chips to open; `past`: of an earlier session, so the group's page is not about it. */
-function DigestBlock({ id, digest, still, past }: { id: Exclude<ScreenId, "unknown">; digest: Digest; still: boolean; past?: boolean }) {
-  const sc = NAV_SCREENS.find((s) => s.id === id)!;
-  const Icon = sc.icon;
-  const shown = past ? digest.items : digest.items.slice(0, 8);
-  const more = digest.items.length - shown.length;
-  const head = (
     <>
-      <Icon className="icon" size={20} aria-hidden="true" />
-      {past ? <h3>{tr(sc.label)}</h3> : <h2>{tr(sc.label)}</h2>}
-      <span className="digest-count">{digest.headline}</span>
+      {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
+      {renaming ? (
+        <RenameVisit visit={visit} onDone={() => setRenaming(false)} />
+      ) : (
+        <div className="line">
+          <Button onClick={() => store.switchVisit(visit.id)}>{tr("Continue this session")}</Button>
+          <Button onClick={() => setRenaming(true)}>{tr("Rename")}</Button>
+          <Button
+            onClick={() => {
+              if (confirm(tr("Delete the session \"{name}\" with everything heard in it? This can't be undone.", { name }))) void store.deleteVisit(visit.id);
+            }}
+          >
+            {tr("Delete")}
+          </Button>
+        </div>
+      )}
     </>
   );
+}
+
+/** A service and its things. `still`: nothing behind them to open; `past`: of an earlier session, so the
+ *  service's page is not about it. */
+function Group({ id, digest, still, past }: { id: Exclude<ScreenId, "unknown">; digest: Digest; still: boolean; past?: boolean }) {
+  const { listening } = useStore();
+  const sc = NAV_SCREENS.find((s) => s.id === id)!;
+  const shown = past ? digest.items : digest.items.slice(0, 8);
+  const more = digest.items.length - shown.length;
+  const Title = past ? "h3" : "h2";
+  const head = (
+    <>
+      <Signature kind={signatureOfScreen(id)} ink={inkOfScreen(id)} size={36} />
+      <Title>{tr(sc.label)}</Title>
+      <span className="muted">{digest.headline}</span>
+    </>
+  );
+  // a station that plays now stands on the light, wherever it is on the page
+  const plays = (e?: Entry) => {
+    if (!e || !listening) return false;
+    const hz = listening.settings.mode === "dab" ? dabBlockCentre(shownFreq(e)) : shownFreq(e);
+    return hz !== null && Math.abs(listening.freqHz - hz) < (e.identity?.class.startsWith("fm_broadcast") ? 150e3 : 5e3);
+  };
   return (
-    <section className="digest" data-still={still || undefined} style={{ "--swatch": screenColor(id) } as React.CSSProperties}>
+    <section className="group">
       {past ? (
-        <div className="digest-head">{head}</div>
+        <div className="group-head">{head}</div>
       ) : (
-        <a className="digest-head" href={href(id)} onClick={linkTo(id)}>
+        <a className="group-head" href={href(id)} onClick={linkTo(id)}>
           {head}
-          <ChevronRight className="chev" size={18} aria-hidden="true" />
         </a>
       )}
-      <ul className="chips">
-        {shown.map((i) => (
-          <li key={i.key}>
-            {still ? (
-              <span className="chip">
-                <span className="chip-name">{i.label}</span>
-                {i.sub && <span className="chip-sub">{i.sub}</span>}
-              </span>
-            ) : (
-              <button className="chip" onClick={() => (i.entry ? select({ radio: i.entry.radio, freq: i.entry.s.freq }) : go(id))}>
-                <span className="chip-name">{i.label}</span>
-                {i.sub && <span className="chip-sub">{i.sub}</span>}
-              </button>
-            )}
-          </li>
-        ))}
-        {more > 0 &&
-          (still ? (
-            <li>
-              <span className="chip more">{tr("+{n} more", { n: more })}</span>
+      <ul className="things">
+        {shown.map((i) => {
+          const body = (
+            <>
+              <b>{i.label}</b>
+              {i.sub && <small>{i.sub}</small>}
+            </>
+          );
+          return (
+            <li key={i.key}>
+              {still ? (
+                <span className="thing">{body}</span>
+              ) : (
+                <button type="button" className="thing" data-on={plays(i.entry) || undefined} onClick={() => (i.entry ? openCard(i.entry) : go(id))}>
+                  {body}
+                </button>
+              )}
             </li>
-          ) : (
-            <li>
-              <a className="chip more" href={href(id)} onClick={linkTo(id)}>
+          );
+        })}
+        {more > 0 && (
+          <li>
+            {still ? (
+              <span className="muted">{tr("+{n} more", { n: more })}</span>
+            ) : (
+              <a className="link" href={href(id)} onClick={linkTo(id)}>
                 {tr("+{n} more", { n: more })}
               </a>
-            </li>
-          ))}
+            )}
+          </li>
+        )}
       </ul>
     </section>
   );
@@ -380,7 +325,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Beside): Digest {
   switch (id) {
     case "radio": {
       for (const e of entries.filter((x) => x.identity?.class.startsWith("fm_broadcast")).sort(byStrength))
-        one(e, e.emitter?.label || e.rds?.ps.trim() || f(shownFreq(e)), f(shownFreq(e)));
+        one(e, e.emitter?.label || e.rds?.ps.trim() || freqText(shownFreq(e)), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dab)) {
         const n = e.identity!.dab!.services.filter((s) => s.label).length;
         one(e, e.identity!.dab!.ensemble ?? tr("DAB ensemble"), n ? trn(n, "{n} station", "{n} stations") : "DAB+");
@@ -388,11 +333,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Beside): Digest {
       return { headline: trn(items.length, "{n} station", "{n} stations"), items };
     }
     case "tv": {
-      for (const e of entries.filter((x) => x.identity).sort((a, b) => shownFreq(a) - shownFreq(b))) {
-        const mid = (e.s.freq_lo + e.s.freq_hi) / 2;
-        const ch = tvChannel(tvChannelCentre(mid) ?? mid);
-        one(e, ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex"), classLabel(e.identity!, e.rds).split(",")[0]);
-      }
+      for (const e of entries.filter((x) => x.identity).sort((a, b) => shownFreq(a) - shownFreq(b))) one(e, tvName(e), classLabel(e.identity!, e.rds).split(",")[0]);
       return { headline: trn(items.length, "{n} multiplex", "{n} multiplexes"), items };
     }
     case "cellular": {
@@ -403,11 +344,11 @@ function digest(id: ScreenId, entries: Entry[], beside: Beside): Digest {
         if (seen.has(k)) continue;
         seen.add(k);
         const p = c.cell?.sib1?.plmns[0];
-        one(e, p ? `${brand(p.mcc, p.mnc)} LTE` : "LTE", [c.band, f(c.freq_hz)].filter(Boolean).join(", "));
+        one(e, p ? `${brand(p.mcc, p.mnc)} LTE` : "LTE", [c.band, freqText(c.freq_hz)].filter(Boolean).join(", "));
       }
       for (const e of entries.filter((x) => x.identity?.gsm?.mcc)) {
         const g = e.identity!.gsm!;
-        one(e, `${brand(g.mcc!, g.mnc!)} GSM`, f(shownFreq(e)));
+        one(e, `${brand(g.mcc!, g.mnc!)} GSM`, freqText(shownFreq(e)));
       }
       return { headline: trn(items.length, "{n} carrier", "{n} carriers"), items };
     }
@@ -436,23 +377,23 @@ function digest(id: ScreenId, entries: Entry[], beside: Beside): Digest {
       for (const a of sky) items.push({ key: `a${a.icao}`, label: aircraftLabel(a), sub: "ADS-B", entry: adsb });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;
-        one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), f(shownFreq(e)));
+        one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));
       }
-      for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial }), f(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, f(shownFreq(e)), tr("voice"));
+      for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial }), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {
         headline: sky.length ? trn(sky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),
         items,
       };
     }
     case "voice": {
-      for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, f(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.dmr)) one(e, "DMR", f(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), f(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.dmr)) one(e, "DMR", freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), freqText(shownFreq(e)));
       const { aprs } = beside;
       if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });
       for (const e of entries.filter((x) => x.identity && !x.identity.tetra && !x.identity.dmr && !x.identity.dect).sort(byStrength))
-        one(e, e.emitter?.label || classLabel(e.identity!, e.rds), f(shownFreq(e)));
+        one(e, e.emitter?.label || classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       return { headline: trn(items.length, "{n} signal", "{n} signals"), items };
     }
     case "devices": {
@@ -477,20 +418,14 @@ function Recent() {
   const events = store.journal.filter((ev) => ev.visit === store.inventory.visit?.id).slice(0, 7);
   if (!events.length) return null;
   return (
-    <aside className="recent" aria-labelledby="recent-title">
-      <h2 id="recent-title">{tr("Lately")}</h2>
-      <ol>
-        {events.map((ev) => {
-          const Icon = iconOf(ev);
-          const family = ev.family && ev.family in FAMILIES ? FAMILIES[ev.family as keyof typeof FAMILIES] : null;
-          return (
-            <li key={ev.id ?? ev.at}>
-              <time dateTime={new Date(ev.at).toISOString()}>{clock(ev.at)}</time>
-              <Icon className="icon" size={15} style={{ color: family?.color ?? "var(--ink-3)" }} aria-hidden="true" />
-              <span>{journalText(ev)}</span>
-            </li>
-          );
-        })}
+    <aside className="lately" aria-labelledby="recent-title">
+      <h2 className="t-heading" id="recent-title">
+        {tr("Lately")}
+      </h2>
+      <ol className="journal">
+        {events.map((ev) => (
+          <JournalLine key={ev.id ?? ev.at} ev={ev} />
+        ))}
       </ol>
       <a className="link" href={href("journal")} onClick={linkTo("journal")}>
         {tr("Whole journal")}
@@ -502,36 +437,41 @@ function Recent() {
 /** Before any radio: what SDRetriever is, how to start, and the demo for anyone without one (or without WebUSB). */
 function Welcome() {
   const snap = useStore();
+  const connect = (kind?: "hackrf" | "rtlsdr") => void store.connect(kind).catch(() => {});
   return (
-    <div className="welcome">
-      <h1>{tr("What's on the air around you")}</h1>
-      <p className="lede">
-        {tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
-      </p>
-      {snap.usbSupported ? (
-        <div className="welcome-actions">
-          <button className="btn scan big" onClick={() => void store.connect("hackrf").catch(() => {})}>
-            <Usb className="icon" size={18} aria-hidden="true" /> {tr("Connect {radio}", { radio: "HackRF" })}
-          </button>
-          <button className="btn big" onClick={() => void store.connect("rtlsdr").catch(() => {})}>
-            <Usb className="icon" size={18} aria-hidden="true" /> {tr("Connect {radio}", { radio: "RTL-SDR" })}
-          </button>
-          <button className="btn big" onClick={() => void store.connect().catch(() => {})}>
-            <Usb className="icon" size={18} aria-hidden="true" /> {tr("Another radio")}
-          </button>
-        </div>
-      ) : (
-        <p className="warn">{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>
-      )}
-      <p className="welcome-demo">
-        {tr("No radio at hand?")}{" "}
-        <a className="btn" href={`${import.meta.env.BASE_URL}?demo`}>
-          {tr("Try the demo")}
-        </a>{" "}
-        <span className="note">{tr("Synthetic signals, no hardware needed.")}</span>
-      </p>
-      <ActivityStrip entries={[]} onOpen={() => go("spectrum")} version={snap.version} />
-      <p className="note small welcome-foot">{tr("SDRetriever has no server. Signals, names and places stay in this browser.")}</p>
+    <div className="start">
+      <div>
+        <h1 className="t-title">{tr("What's on the air around you")}</h1>
+        <p className="lede">
+          {tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
+        </p>
+        {snap.usbSupported ? (
+          <div className="acts">
+            <Key big onClick={() => connect("hackrf")}>
+              {tr("Connect {radio}", { radio: "HackRF" })}
+            </Key>
+            <Key big light onClick={() => connect("rtlsdr")}>
+              {tr("Connect {radio}", { radio: "RTL-SDR" })}
+            </Key>
+            <Key big light onClick={() => connect()}>
+              {tr("Another radio")}
+            </Key>
+          </div>
+        ) : (
+          <p>
+            <strong>{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</strong>
+          </p>
+        )}
+        <p>
+          {tr("No radio at hand?")}{" "}
+          <a className="link" href={`${import.meta.env.BASE_URL}?demo`}>
+            {tr("Try the demo")}
+          </a>
+          , {tr("with synthetic signals and no hardware.")}
+        </p>
+        <p className="t-small muted">{tr("SDRetriever has no server. Signals, names and places stay in this browser.")}</p>
+      </div>
+      <Mark size={300} />
     </div>
   );
 }

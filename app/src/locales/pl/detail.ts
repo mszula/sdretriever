@@ -2,7 +2,16 @@ import type { Dict } from "../../i18n.ts";
 
 export const detail: Dict = {
   // ---------- classes.ts: families ----------
+  "(virtual address: guest network, mesh or phone hotspot)": "(adres wirtualny: sieć gościnna, mesh albo hotspot telefonu)",
+  "climbing": "wznosi się",
+  "descending": "opada",
+  "How it was identified ({confidence})": "Po czym poznany ({confidence})",
+  "Level of the channel": "Poziom w kanale",
+  "Level of the channel, {db} dB": "Poziom w kanale, {db} dB",
   "Radio": "Radio",
+  "reception {pct}%": "odbiór {pct}%",
+  "Squelch threshold, {db} dB": "Próg blokady szumu, {db} dB",
+  "The scan stops and the radio stays on {freq}.": "Skan stanie, a radio zostanie na {freq}.",
   "TV": "Telewizja",
   "Cellular networks": "Sieci komórkowe",
   "Wi-Fi and Bluetooth": "Wi-Fi i Bluetooth",
@@ -253,10 +262,8 @@ export const detail: Dict = {
   "Show on spectrum": "Pokaż na widmie",
   "Check again": "Sprawdź jeszcze raz",
   "Identify now": "Rozpoznaj teraz",
-  "Change mode and tuning in the receiver.": "Tryb i strojenie zmienisz w odbiorniku.",
   "Tuning…": "Stroję…",
   "Probably HackRF clock interference, not a transmitter.": "Pewnie zakłócenie z zegara HackRF, nie nadajnik.",
-  "How it was identified": "Po czym poznany",
   "Checked {ago}.": "Sprawdzony {ago}.",
   "Recognition is turned off in Settings.": "Rozpoznawanie jest wyłączone w Ustawieniach.",
   "Frequency": "Częstotliwość",
@@ -267,7 +274,6 @@ export const detail: Dict = {
   "{from} to {to}": "{from} do {to}",
   "Strength": "Siła",
   "average +{db} dB": "średnio +{db} dB",
-  "+{db} dB above the noise floor": "+{db} dB nad tłem",
   "Transmits": "Nadaje",
   "Band plan": "Plan pasm",
   "The band plan is only a hint. Identification relies on the signal itself.":
@@ -276,17 +282,14 @@ export const detail: Dict = {
   "Last seen": "Ostatnio",
   "Places": "Miejsca",
   "{n} place": { one: "{n} miejsce", few: "{n} miejsca", many: "{n} miejsc", other: "{n} miejsca" },
-  "none, turn on location": "brak, włącz lokalizację",
   "Record IQ": "Nagraj IQ",
   "Name and note": "Nazwa i notatka",
 
   // ---------- SignalDetail.tsx: decoded services ----------
   "traffic announcements": "komunikaty drogowe",
   "also on {freqs} MHz": "też na {freqs} MHz",
-  "band {band}": "pasmo {band}",
   "unlisted band": "pasmo spoza tabeli",
   "{n} antenna": { one: "{n} antena", few: "{n} anteny", many: "{n} anten", other: "{n} anteny" },
-  "TAC {tac}, eNodeB {enb}, cell {cell}, PCI {pci}": "TAC {tac}, eNodeB {enb}, komórka {cell}, PCI {pci}",
   "barred": "zablokowana",
   "threshold {dbm} dBm": "próg {dbm} dBm",
   "phone up to {dbm} dBm": "telefon do {dbm} dBm",
@@ -323,10 +326,7 @@ export const detail: Dict = {
     many: "{n} ramek, FIC {ok}/{total}, odchyłka {offset} kHz",
     other: "{n} ramki, FIC {ok}/{total}, odchyłka {offset} kHz",
   },
-  "Plays the first station; switch stations in the receiver.": "Gra pierwsza stacja, inną wybierzesz w odbiorniku.",
   "Listen (DAB)": "Słuchaj (DAB)",
-  "Listen to {station}": "Słuchaj: {station}",
-  "Listen": "Słuchaj",
 
   // ---------- listening to DAB (ListenBar, listen.ts, dab.ts) ----------
   "DAB and DAB+ digital radio": "Radio cyfrowe DAB i DAB+",
@@ -336,7 +336,6 @@ export const detail: Dict = {
   "Looking for the DAB signal…": "Szukam sygnału DAB…",
   "Reading the station list…": "Czytam listę stacji…",
   "Waiting for the audio…": "Czekam na dźwięk…",
-  "reception {pct} %": "odbiór {pct}%",
   "{lost} of {total} lost": "utracone {lost} z {total}",
   "The browser can't decode this audio: {error}": "Przeglądarka nie dekoduje tego dźwięku: {error}",
   "Station": "Stacja",
@@ -344,12 +343,9 @@ export const detail: Dict = {
   "Wi-Fi, channel {ch}": { one: "Wi-Fi, kanał {ch}", few: "Wi-Fi, kanały {ch}", many: "Wi-Fi, kanały {ch}", other: "Wi-Fi, kanały {ch}" },
   "{n} network, at {time}.": { one: "{n} sieć, o {time}.", few: "{n} sieci, o {time}.", many: "{n} sieci, o {time}.", other: "{n} sieci, o {time}." },
   "channel {ch}": "kanał {ch}",
-  "Guest network, mesh or phone hotspot": "Sieć gościnna, mesh albo hotspot telefonu",
-  "(virtual address)": "(adres wirtualny)",
   "{n} beacon": { one: "{n} beacon", few: "{n} beacony", many: "{n} beaconów", other: "{n} beaconu" },
   "LAC is the area where the network looks for a phone. The cell ID points to an antenna on the mast.":
     "LAC to obszar, w którym sieć szuka telefonu. Numer komórki wskazuje antenę na maszcie.",
-  "cell {id}": "komórka {id}",
   "Neighbour cells on channels {list}.": "Sąsiednie komórki na kanałach {list}.",
   "No neighbour list.": "Bez listy sąsiadów.",
   "ident {ident} in Morse code": "znak {ident} w alfabecie Morse'a",
@@ -451,10 +447,8 @@ export const detail: Dict = {
   },
   "Stop tracking": "Przestań śledzić",
   "Track aircraft": "Śledź samoloty",
-  "The scan stops and HackRF stays on {freq}.": "Skan stanie, HackRF zostanie na {freq}.",
 
   // ---------- SignalDetail.tsx: recording and name ----------
-  "IQ recording": "Nagranie IQ",
   "SigMF file, {rate} MS/s. The scan stops while recording.": "Plik SigMF, {rate} MS/s. Na czas nagrania skan staje.",
   "Recording length": "Długość nagrania",
   "Recording…": "Nagrywam…",

@@ -1,11 +1,11 @@
 // DMR: listening on a channel, what was heard there (colour code, who transmits, calls), and the channels on the
 // Radio comms screen. Only the open signalling: talkgroups and radio IDs from the call headers, no voice.
-import { Radio, Square } from "lucide-react";
-
 import { ago, tr, trn } from "../i18n.ts";
 import type { DmrHeard } from "../inventory.ts";
 import type { DmrCall } from "../radio/protocol.ts";
 import { store, useStore } from "../store.ts";
+import { Reads } from "./parts.tsx";
+import { Key } from "./ui.tsx";
 
 /** Who the bursts came from, by the code the decoder gives. */
 function sourceName(x: string): string {
@@ -57,9 +57,11 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
   const ccs = [...new Set([...(saved?.colour_codes ?? []), ...(d?.summary?.colour_codes ?? [])])];
   const s = d?.summary;
   return (
-    <div className="rds dmr" aria-live="off">
-      <div className="ps">{d ? tr("DMR monitoring") : "DMR"}</div>
-      <div className="meta">
+    <Reads title={d ? tr("DMR monitoring") : "DMR"}>
+      {(sources.length > 0 || ccs.length > 0) && (
+        <p>{[sources.length > 0 && sourcesText(sources), ccs.length > 0 && tr("colour code {cc}", { cc: ccs.join(", ") })].filter(Boolean).join(", ")}</p>
+      )}
+      <p className="muted">
         {d
           ? d.live
             ? s?.bursts
@@ -72,37 +74,24 @@ export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; 
           : sources.length
             ? tr("Shows who transmits and to which group. No audio.")
             : tr("Could be a business or public service radio. Monitoring will tell if it's DMR.")}
-      </div>
-      {(sources.length > 0 || ccs.length > 0) && (
-        <div className="facts">
-          {[sources.length > 0 && sourcesText(sources), ccs.length > 0 && tr("colour code {cc}", { cc: ccs.join(", ") })].filter(Boolean).join(", ")}
-        </div>
-      )}
+      </p>
       {calls.length > 0 && (
-        <ul className="devices">
+        <ul className="rows">
           {calls.map((c, i) => (
-            <li key={`${c.first}-${i}`}>
-              <div className="what">{callText(c)}</div>
-              <div className="meta">
+            <li key={`${c.first}-${i}`} className="entry">
+              <span className="t-name">{callText(c)}</span>
+              <span className="t-small muted">
                 {[ago(c.first), `${Math.max(1, Math.round((c.last - c.first) / 1000))} s`, !c.ended && tr("end not heard")].filter(Boolean).join(", ")}
-              </div>
+              </span>
             </li>
           ))}
         </ul>
       )}
       {(d || canListen) && (
-        <div className="listen">
-          {d ? (
-            <button className="btn primary" onClick={() => store.endDmr()}>
-              <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop monitoring")}
-            </button>
-          ) : (
-            <button className="btn" onClick={() => store.listenDmr(freq, emitterId)}>
-              <Radio className="icon" size={16} aria-hidden="true" /> {tr("Monitor DMR")}
-            </button>
-          )}
-        </div>
+        <Key light={!d} on={!!d} icon={d ? "stop" : undefined} onClick={() => (d ? store.endDmr() : store.listenDmr(freq, emitterId))}>
+          {d ? tr("Stop monitoring") : tr("Monitor DMR")}
+        </Key>
       )}
-    </div>
+    </Reads>
   );
 }

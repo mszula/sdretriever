@@ -38,6 +38,9 @@ function subscribe(onChange: () => void) {
 
 const snapshot = () => location.pathname + location.search;
 
+/** The app on a synthetic radio (?demo). */
+export const isDemo = (): boolean => new URLSearchParams(location.search).has("demo");
+
 export type Route = { page: Page; selection: Selection };
 
 export function parse(pathname: string, search: string): Route {
@@ -56,7 +59,7 @@ export function useRoute(): Route {
 /** The address of a page, with a signal card open or not. */
 export function href(page: Page, selection: Selection = null): string {
   const q: string[] = [];
-  if (new URLSearchParams(location.search).has("demo")) q.push("demo");
+  if (isDemo()) q.push("demo");
   if (selection) q.push(`s=${selection.radio}:${Math.round(selection.freq / 1e3)}`);
   const qs = q.join("&");
   return `${BASE}/${PATHS[page]}${qs ? `?${qs}` : ""}`;

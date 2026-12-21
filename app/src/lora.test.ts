@@ -52,7 +52,7 @@ test("a Meshtastic node: its name from node info, its battery from telemetry", (
   assert.equal(info.model, MESHTASTIC);
   assert.equal(info.id, "!2f6a91c4");
   assert.equal(info.freq, 869.525);
-  assert.equal(loraIdentity(info), "SDRetriever demo (SDRT) · !2f6a91c4");
+  assert.equal(loraIdentity(info), "SDRetriever demo (SDRT), !2f6a91c4");
   const later = loraEvents([{ ...base, mesh: mesh({ port: 67, battery: 87, hop_limit: 2 }) }], 869.52e6, 30)[0];
   assert.equal(later.at_s, 30.25);
   // no name in the telemetry message: the merged one keeps the earlier

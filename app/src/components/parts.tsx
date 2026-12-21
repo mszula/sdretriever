@@ -1,0 +1,119 @@
+// What the pages and the card are built of besides the controls: rows that open a signal, and a tool that holds
+// a radio for longer (tracking aircraft, monitoring a channel).
+import type { ReactNode } from "react";
+
+import { num, tr } from "../i18n.ts";
+import type { Ink, SignatureKind } from "../inks.ts";
+import { select } from "../router.ts";
+import type { Entry } from "../signals.ts";
+import { Signature } from "./Signature.tsx";
+import { Key, Meter, Why } from "./ui.tsx";
+
+export type Row = {
+  key: string;
+  name: ReactNode;
+  /** One line of facts under the name. */
+  sub?: ReactNode;
+  kind?: SignatureKind;
+  ink?: Ink;
+  /** On the right: the frequency, a time, a count. */
+  side?: ReactNode;
+  /** Strength over the noise, dB. */
+  db?: number;
+  /** A key left of the row: listen. */
+  lead?: ReactNode;
+  /** The signal whose card it opens. */
+  entry?: Entry;
+  /** Known by something weaker than recognition: the name in a lighter hand. */
+  dim?: boolean;
+  /** Being recognised right now. */
+  now?: boolean;
+};
+
+export const openCard = (e: Entry) => select({ radio: e.radio, freq: e.s.freq });
+
+/** One line per thing: its signature, name and facts, the frequency on the right, how strong it is. */
+export function Rows({ items, selected }: { items: Row[]; selected?: Entry }) {
+  const levels = items.some((i) => i.db !== undefined);
+  return (
+    <ul className="rows">
+      {items.map((i) => {
+        const body = (
+          <>
+            <span className="state" data-now={i.now || undefined}>
+              {i.kind && <Signature kind={i.kind} ink={i.ink} size={24} />}
+            </span>
+            <span className="what">
+              <span className="t-name">{i.name}</span>
+              <small>{i.sub}</small>
+            </span>
+            <span className="hz">{i.side}</span>
+            {levels && (i.db !== undefined ? <Meter db={i.db} /> : <span />)}
+            {levels && <span className="db">{i.db !== undefined && `+${num(i.db)} dB`}</span>}
+          </>
+        );
+        const cls = `row${levels ? "" : " plain"}`;
+        const e = i.entry;
+        const row = e ? (
+          <button type="button" className={cls} data-dim={i.dim || undefined} aria-current={e === selected || undefined} onClick={() => openCard(e)}>
+            {body}
+          </button>
+        ) : (
+          <div className={cls} data-dim={i.dim || undefined}>
+            {body}
+          </div>
+        );
+        return (
+          <li key={i.key} className={i.lead ? "with-lead" : undefined}>
+            {i.lead}
+            {row}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The key next to a row: plays it, or stops it. */
+export function PlayKey({ playing, name, disabled, onPlay, onStop }: { playing: boolean; name: string; disabled?: boolean; onPlay: () => void; onStop: () => void }) {
+  return (
+    <Key
+      light
+      on={playing}
+      icon={playing ? "stop" : "play"}
+      className="lead-key"
+      disabled={disabled && !playing}
+      aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name })}
+      onClick={playing ? onStop : onPlay}
+    />
+  );
+}
+
+/** A radio put to one job for longer: what it does or did, and the key that starts and ends it. */
+export function Tool({ text, running, start, end, blocked, onStart, onEnd, children }: {
+  text: ReactNode; running: boolean; start: string; end: string; blocked?: string | null; onStart: () => void; onEnd: () => void; children?: ReactNode;
+}) {
+  return (
+    <div className="stack">
+      <p>{text}</p>
+      <Why reason={running ? null : blocked}>
+        <div className="line">
+          {children}
+          <Key light={!running} on={running} icon={running ? "stop" : undefined} disabled={!running && !!blocked} onClick={running ? onEnd : onStart}>
+            {running ? end : start}
+          </Key>
+        </div>
+      </Why>
+    </div>
+  );
+}
+
+/** What a decoder read, on a card: a title, lines, a list. */
+export function Reads({ title, children }: { title: ReactNode; children?: ReactNode }) {
+  return (
+    <section className="reads">
+      <h3 className="t-heading">{title}</h3>
+      {children}
+    </section>
+  );
+}

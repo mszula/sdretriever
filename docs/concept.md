@@ -83,8 +83,10 @@ Screens instead of demodulation modes:
   what it carries: "Radio Demo 100.0 MHz, playing: ...", "DAB+ ensemble 12A, 12 stations", "Play LTE mast, B20, PCI
   250", "Nexus weather sensor 433.92 MHz, 4.2°C", "Aircraft LOT3AB, FL350". On top of that, signal strength over
   time, first and last time heard, and how sure the recognition is.
-- **Band map.** A 1-6000 MHz strip on a logarithmic scale with coloured blocks instead of a raw waterfall. A click
-  on a block opens its card.
+- **Dial.** On top of every page, across the whole width: a 1-6000 MHz scale (logarithmic) with the live spectrum, a
+  strip of the band plan and the names of what was recognised. Its glass is lit while a radio is connected, a red
+  needle shows where the radio works, and a page of one group shows only its own bands. A click on a name opens its
+  card.
 - **Map.** Aircraft, radiosondes, ships, satellite passes, fixed transmitters from databases (LTE masts, FM and
   DVB-T transmitters) and **tracks from trips**: where a given signal was heard and how strong it was. Several
   points give a rough position of the transmitter.

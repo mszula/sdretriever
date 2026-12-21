@@ -48,19 +48,10 @@ export const misc: Dict = {
   },
   "Today": "Dziś",
   "Yesterday": "Wczoraj",
-  "Empty. Start a scan to log new signals and identifications here.": "Pusto. Włącz skan, a nowe sygnały i rozpoznania będą się tu zapisywać.",
 
   // Spectrum map and waterfall
-  "Spectrum from {lo} to {hi}. Arrow keys pan, plus and minus zoom, zero resets.":
-    "Widmo od {lo} do {hi}. Strzałki przesuwają, plus i minus przybliżają, zero wraca do całości.",
-  "Or double-click the map": "Albo dwuklik na mapie",
   "Full range": "Cały zakres",
   "level {level} dB": "poziom {level} dB",
-  "Connect a HackRF or an RTL-SDR.": "Podłącz HackRF albo RTL-SDR.",
-  "Radio ready. Click Scan.": "Radio gotowe. Kliknij Skanuj.",
-  "First sweep. HackRF needs a second, RTL-SDR a minute or more for its whole range.": "Pierwszy przebieg. HackRF potrzebuje sekundy, RTL-SDR na cały swój zakres minuty albo więcej.",
-  "Connect HackRF": "Podłącz HackRF",
-  "Connect RTL-SDR": "Podłącz RTL-SDR",
   "Waterfall: the last seconds, newest on top": "Wodospad: ostatnie sekundy, najnowsze na górze",
   "synthetic data": "dane syntetyczne",
 

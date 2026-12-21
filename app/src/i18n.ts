@@ -81,12 +81,12 @@ export function trn(n: number, one: string, other: string, params?: Record<strin
 
 const formats = new Map<string, Intl.NumberFormat>();
 
-/** A number with `digits` decimals in the language's notation; `group` adds thousands separators. */
+/** A number with `digits` decimals in the language's notation and a real minus; `group` adds thousands separators. */
 export function num(v: number, digits = 0, group = false): string {
   const k = `${digits}|${group}`;
   let f = formats.get(k);
   if (!f) formats.set(k, (f = new Intl.NumberFormat(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: group })));
-  return f.format(v);
+  return f.format(v).replace("-", "−");
 }
 
 /** "18:53" or "18:53:07". */

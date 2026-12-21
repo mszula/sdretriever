@@ -153,8 +153,7 @@ release is at <https://github.com/merbanan/rtl_433/tree/25.12> and the script ho
 | [React](https://react.dev) | MIT |
 | [Leaflet](https://leafletjs.com) | BSD-2-Clause |
 | [idb](https://github.com/jakearchibald/idb) | ISC |
-| [Lucide](https://lucide.dev) icons | ISC |
-| [Barlow](https://github.com/jpt/barlow) and Barlow Condensed, through Fontsource | OFL-1.1 |
+| [Radio Canada](https://github.com/cbcrc/radiocanadafonts), the typeface, (c) 2017 The Radio-Canada Project Authors, through Fontsource | OFL-1.1 |
 | [RustFFT](https://github.com/ejmahler/RustFFT), [Serde](https://serde.rs), [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) and their dependencies | MIT or Apache-2.0 |
 
 `npm run build` writes the licence texts of the packages in the main bundle to `app/dist/.vite/license.md`. webrtlsdr is

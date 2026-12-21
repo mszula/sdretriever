@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "license": "GPL-3.0-or-later",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "dsp": "cd ../dsp && cargo build --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ../app/src/dsp/pkg target/wasm32-unknown-unknown/release/sdretriever_dsp.wasm",
@@ -16,12 +18,10 @@
     "test": "node --experimental-strip-types --test src/*.test.ts"
   },
   "dependencies": {
-    "@fontsource/barlow": "^5.3.0",
-    "@fontsource/barlow-condensed": "^5.3.0",
+    "@fontsource-variable/radio-canada": "^5.3.1",
     "@jtarrio/webrtlsdr": "^3.0.7",
     "idb": "^8.0.4",
     "leaflet": "^1.9.4",
-    "lucide-react": "^1.87.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

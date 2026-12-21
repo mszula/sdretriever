@@ -1,10 +1,9 @@
 // Screens: one per group of services, each with the bands to sweep when the user wants only that group. A signal
 // lands on a screen by what recognition says it is; the bands only steer the sweep (the user's choice), so they
 // span what the services use in every region.
-import { Binary, CircleHelp, Mic, Plane, Radio, RadioTower, Tv, Wifi, type LucideIcon } from "lucide-react";
-
+import type { Segment } from "./dial.ts";
 import { msg } from "./i18n.ts";
-import { tvChannelAt } from "./region.ts";
+import { region, tvChannelAt } from "./region.ts";
 import { shownFreq, type Entry } from "./signals.ts";
 
 export type ScreenId = "radio" | "tv" | "cellular" | "wireless" | "aviation" | "voice" | "devices" | "unknown";
@@ -13,7 +12,6 @@ export type Screen = {
   id: ScreenId;
   /** English; tr() where shown. */
   label: string;
-  icon: LucideIcon;
   /** One sentence on what is there (English; tr() where shown). */
   about: string;
   /** Bands to sweep for this screen, MHz; null: the whole range. */
@@ -24,7 +22,6 @@ export const SCREENS: Screen[] = [
   {
     id: "radio",
     label: msg("Radio"),
-    icon: Radio,
     about: msg("FM stations and DAB+ ensembles in range."),
     bands: [
       [64, 110],
@@ -34,7 +31,6 @@ export const SCREENS: Screen[] = [
   {
     id: "tv",
     label: msg("TV"),
-    icon: Tv,
     about: msg("Terrestrial TV multiplexes with their channel numbers."),
     bands: [
       [174, 230],
@@ -44,7 +40,6 @@ export const SCREENS: Screen[] = [
   {
     id: "cellular",
     label: msg("Cellular"),
-    icon: RadioTower,
     about: msg("GSM and LTE base stations with operator and cell number."),
     bands: [
       [700, 960],
@@ -57,7 +52,6 @@ export const SCREENS: Screen[] = [
   {
     id: "wireless",
     label: msg("Wi-Fi and Bluetooth"),
-    icon: Wifi,
     about: msg("Wi-Fi networks and Bluetooth devices nearby."),
     bands: [
       [2400, 2500],
@@ -68,7 +62,6 @@ export const SCREENS: Screen[] = [
   {
     id: "aviation",
     label: msg("Aviation"),
-    icon: Plane,
     about: msg("Aircraft, air traffic radio and navigation beacons."),
     bands: [
       [108, 137],
@@ -78,7 +71,6 @@ export const SCREENS: Screen[] = [
   {
     id: "voice",
     label: msg("Radio comms"),
-    icon: Mic,
     about: msg("Radio amateurs, emergency services, businesses and cordless phones."),
     bands: [
       [26, 28],
@@ -90,7 +82,6 @@ export const SCREENS: Screen[] = [
   {
     id: "devices",
     label: msg("Devices"),
-    icon: Binary,
     about: msg("Weather sensors, remotes, meters and LoRa (Meshtastic, LoRaWAN) on 315, 433, 868 and 915 MHz."),
     bands: [
       [169, 170],
@@ -103,7 +94,6 @@ export const SCREENS: Screen[] = [
   {
     id: "unknown",
     label: msg("Unknown"),
-    icon: CircleHelp,
     about: msg("Signals not checked yet, and ones that match nothing known."),
     bands: null,
   },
@@ -111,6 +101,33 @@ export const SCREENS: Screen[] = [
 
 /** The groups that have a page of their own (unknown signals live on the spectrum page). */
 export const NAV_SCREENS = SCREENS.filter((s) => s.id !== "unknown") as (Screen & { id: Exclude<ScreenId, "unknown"> })[];
+
+/** What the dial shows on a group's page, Hz: where its services are in this region. Narrower than the bands of the
+ *  sweep, so that names have room; whatever is heard outside gets a piece of its own (withOutliers). */
+export function dialOf(id: ScreenId): Segment[] {
+  const r = region();
+  const seg = (lo: number, hi: number, weight = 1): Segment => ({ lo: lo * 1e6, hi: hi * 1e6, weight });
+  switch (id) {
+    case "radio": {
+      const fm = r.id === "japan" ? seg(76, 95, 1.9) : seg(87, 108.5, 1.9);
+      return r.tv === "cept" || r.tv === "australia" || r.id === "korea" ? [fm, seg(174, 240)] : [fm];
+    }
+    case "tv":
+      return r.tv === "cept" ? [seg(470, r.tvTopHz / 1e6 + 6)] : [seg(174, 216, 0.5), seg(470, r.tvTopHz / 1e6 + 6, 1.5)];
+    case "cellular":
+      return [seg(700, 960, 1.6), seg(1710, 2200), seg(2490, 2700, 0.6)];
+    case "wireless":
+      return [seg(2395, 2500, 1.6), seg(5150, 5900)];
+    case "aviation":
+      return [seg(108, 137.5, 2), seg(1085, 1095, 0.6)];
+    case "voice":
+      return [seg(136, 175), seg(380, 470, 1.6), seg(1880, 1930, 0.6)];
+    case "devices":
+      return r.ism.map((hz) => (hz === 868.3e6 ? seg(863, 870, 1.4) : hz === 915e6 ? seg(902, 928, 1.4) : seg(hz / 1e6 - 1, hz / 1e6 + 1)));
+    default:
+      return [seg(24, 6000)];
+  }
+}
 
 /** The screen a signal belongs to. Airband AM voice goes with aviation (108–137 MHz is aeronautical everywhere). */
 export function screenOf(e: Entry): ScreenId {

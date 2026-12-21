@@ -1,23 +1,21 @@
-import { AudioWaveform, Menu, Play, Square } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { Brand } from "./components/Brand.tsx";
+import { DEFAULT_VIEW, FULL_VIEW, type View } from "./components/Dial.tsx";
+import { Glass } from "./components/Glass.tsx";
 import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
-import { ListenBar } from "./components/ListenBar.tsx";
-import { PageHead } from "./components/PageHead.tsx";
+import { Receiver } from "./components/Receiver.tsx";
 import { ScreenHeader, ScreenSummary } from "./components/Screens.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
-import { Sidebar } from "./components/Sidebar.tsx";
 import { SignalDetail } from "./components/SignalDetail.tsx";
 import { SignalList } from "./components/SignalList.tsx";
-import { DEFAULT_VIEW, FULL_VIEW, SpectrumMap, type View } from "./components/SpectrumMap.tsx";
+import { More, PageHead, Switch } from "./components/ui.tsx";
 import { Waterfall } from "./components/Waterfall.tsx";
+import { tr, trn } from "./i18n.ts";
 import { go, select, useRoute, type Page } from "./router.ts";
 import { SCREENS, screenOf } from "./screens.ts";
 import { currentEntries, findEntry, type Entry } from "./signals.ts";
-import { store, useStore } from "./store.ts";
-import { tr, trn } from "./i18n.ts";
+import { useStore } from "./store.ts";
 
 function title(page: Page): string {
   if (page === "overview") return tr("Around you");
@@ -32,7 +30,6 @@ export function App() {
   const { page, selection } = useRoute();
   const [view, setView] = useState<View>(DEFAULT_VIEW);
   const [showSpurs, setShowSpurs] = useState(false);
-  const [menu, setMenu] = useState(false);
 
   const entries = useMemo(
     () => currentEntries(snap.radios, snap.sessionStart, snap.bandPlan),
@@ -42,38 +39,35 @@ export function App() {
   const selected = findEntry(entries, selection);
 
   useEffect(() => {
-    setMenu(false);
     document.title = page === "overview" ? "SDRetriever" : `${title(page)} - SDRetriever`;
   }, [page, snap.lang]);
 
-  // Esc closes the card (the map and the receiver's dial handle their own keys first)
+  // Esc closes the card (the dial and the receiver's digits handle their own keys first)
   useEffect(() => {
     if (!selected) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if ((e.target as HTMLElement).closest("input, textarea, select, canvas, .dial")) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, .dial")) return;
       select(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selected]);
 
-  const showOnMap = (e: Entry) => {
+  const showOnDial = (e: Entry) => {
     const w = Math.max(e.s.freq_hi - e.s.freq_lo, 200e3);
     setView({ lo: Math.max(FULL_VIEW.lo, e.s.freq_lo - w * 4), hi: Math.min(FULL_VIEW.hi, e.s.freq_hi + w * 4) });
     go("spectrum", { radio: e.radio, freq: e.s.freq });
+    window.scrollTo({ top: 0 });
   };
 
-  const list = (shown: Entry[], empty?: string | null) => (
+  const list = (shown: Entry[], empty = true) => (
     <SignalList
       entries={shown}
       empty={empty}
-      selection={selection}
-      onSelect={select}
+      selected={selected}
       showSpurs={showSpurs}
       onShowSpurs={setShowSpurs}
-      scanning={snap.scanning}
-      radios={Object.values(snap.radios)}
       onFingerprint={() => {
         go("settings");
         setTimeout(() => document.getElementById("odcisk")?.scrollIntoView({ block: "start" }), 50);
@@ -85,124 +79,83 @@ export function App() {
   if (page === "overview") {
     content = <Home entries={entries} />;
   } else if (page === "spectrum") {
-    // before the scan the map already says what to do
-    content = <Spectrum entries={entries} view={view} onView={setView} showSpurs={showSpurs} list={list(entries, snap.scanning ? undefined : null)} />;
-  } else if (page === "journal") {
     content = (
       <>
-        <PageHead title={tr("Journal")} sub={tr("What happened on the air, newest first.")} />
-        <Journal entries={entries} onSelect={select} />
+        <SpectrumHead entries={entries} view={view} />
+        {list(entries)}
       </>
     );
+  } else if (page === "journal") {
+    content = <Journal entries={entries} />;
   } else if (page === "settings") {
     content = (
       <>
         <PageHead title={tr("Settings")} sub={tr("Language, region, scan range, gain and saved signals.")} />
-        <SettingsPanel key={`${snap.presetId}:${snap.settings.loMhz}:${snap.settings.hiMhz}:${snap.settings.binHz}`} />
+        <SettingsPanel />
       </>
     );
   } else {
     const mine = entries.filter((e) => screenOf(e) === page);
     content = (
       <>
-        <ScreenHeader id={page} entries={mine} />
-        <ScreenSummary id={page} entries={mine} onSelect={select} />
-        {mine.length > 0 && (
-          <details className="all-signals">
-            <summary>{tr("All signals ({n})", { n: mine.length })}</summary>
-            {list(mine, null)}
-          </details>
-        )}
+        <ScreenHeader id={page} />
+        <ScreenSummary id={page} entries={mine} selected={selected} />
+        {mine.length > 0 && <More title={tr("All signals ({n})", { n: mine.length })}>{list(mine, false)}</More>}
       </>
     );
   }
 
   return (
-    <div className="shell" data-card={selected ? "open" : undefined} data-listening={snap.listening ? "on" : undefined}>
-      <header className="mobilebar">
-        <button className="icon-btn" onClick={() => setMenu(true)} aria-label={tr("Menu")} aria-expanded={menu}>
-          <Menu size={20} aria-hidden="true" />
-        </button>
-        <Brand markOnly={page !== "overview"} />
-        <span className="mobile-page">{page === "overview" ? "" : title(page)}</span>
-        <ScanButton />
-      </header>
-      <Sidebar page={page} entries={entries} open={menu} onClose={() => setMenu(false)} />
-      {menu && <div className="scrim" onClick={() => setMenu(false)} aria-hidden="true" />}
-      <div className="main">
-        <main className="page" key={page}>
+    <div className="app">
+      <Glass page={page} entries={entries} selected={selected} view={view} onView={setView} />
+      <div className="desk" data-card={selected ? "open" : undefined}>
+        <main className="main" key={page}>
           {content}
         </main>
         {selected && (
-          <>
-            <div className="scrim card-scrim" onClick={() => select(null)} aria-hidden="true" />
-            <SignalDetail entry={selected} onShow={showOnMap} onClose={() => select(null)} />
-          </>
+          <div className="card-column">
+            <SignalDetail entry={selected} onShow={showOnDial} onClose={() => select(null)} />
+          </div>
         )}
-        <ListenBar />
       </div>
+      <Receiver />
     </div>
   );
 }
 
-function ScanButton() {
-  const snap = useStore();
-  const ready = Object.values(snap.radios).some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error");
-  if (!ready && !snap.scanning) return null;
-  return snap.scanning ? (
-    <button className="btn scan on" onClick={() => store.stop()}>
-      <Square className="icon" size={14} aria-hidden="true" /> {tr("Stop")}
-    </button>
-  ) : (
-    <button className="btn scan" onClick={() => void store.start()}>
-      <Play className="icon" size={14} aria-hidden="true" /> {tr("Scan")}
-    </button>
-  );
-}
+const WATERFALL_KEY = "sdretriever.waterfall";
 
-function Spectrum({
-  entries,
-  view,
-  onView,
-  showSpurs,
-  list,
-}: {
-  entries: Entry[];
-  view: View;
-  onView: (v: View) => void;
-  showSpurs: boolean;
-  list: React.ReactNode;
-}) {
-  const { selection } = useRoute();
-  const [waterfall, setWaterfall] = useState(() => localStorage.getItem("sdretriever.waterfall") === "on");
-  const toggle = () => {
-    localStorage.setItem("sdretriever.waterfall", waterfall ? "off" : "on");
-    setWaterfall(!waterfall);
-  };
+/** The spectrum itself is on the glass; here its waterfall, on the same axis, and how many signals there are. */
+function SpectrumHead({ entries, view }: { entries: Entry[]; view: View }) {
+  const [waterfall, setWaterfall] = useState(() => localStorage.getItem(WATERFALL_KEY) === "on");
   const real = entries.filter((e) => !e.spur);
   const known = real.filter((e) => e.identity).length;
-  const total = real.length;
   return (
     <>
+      {waterfall && (
+        <div className="fall">
+          <Waterfall segments={[view]} />
+        </div>
+      )}
       <PageHead
+        row
         title={tr("Spectrum")}
         sub={
           real.length
-            ? trn(total, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
-            : tr("Every signal on one map, with what the band plan says lives there.")
+            ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
+            : tr("Every signal on one dial, with what the band plan says lives there.")
         }
-      />
-      <div className="map-card">
-        <SpectrumMap view={view} onView={onView} entries={entries} selection={selection} onSelect={select} showSpurs={showSpurs} />
-        {waterfall && <Waterfall view={view} />}
-        <div className="map-tools">
-          <button className="link" aria-pressed={waterfall} onClick={toggle}>
-            <AudioWaveform className="icon" size={14} aria-hidden="true" /> {waterfall ? tr("Hide waterfall") : tr("Show waterfall")}
-          </button>
-          <span className="note small">{tr("Scroll to zoom, drag to pan, double-click to see it all.")}</span>
-        </div>
-      </div>
-      {list}
+      >
+        <Switch
+          checked={waterfall}
+          onChange={(e) => {
+            localStorage.setItem(WATERFALL_KEY, e.target.checked ? "on" : "off");
+            setWaterfall(e.target.checked);
+          }}
+        >
+          {tr("Show waterfall")}
+        </Switch>
+      </PageHead>
     </>
   );
 }

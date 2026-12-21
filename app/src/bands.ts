@@ -1,7 +1,6 @@
-// Band plans for hints and for the map's allocation chart, one per kind of region (region.ts picks it): Europe
-// (CEPT), the USA and Canada (FCC), and for everywhere
-// else only what is the same the world over. Each band has a category for colour and grouping. Labels are
-// English, translated where shown (src/locales).
+// Band plans for hints and for the strip under the dial, one per kind of region (region.ts picks it): Europe
+// (CEPT), the USA and Canada (FCC), and for everywhere else only what is the same the world over. The category of a
+// band gives its ink (inks.ts). Labels are English, translated where shown (src/locales).
 import { msg, num, tr } from "./i18n.ts";
 import { region, type PlanId } from "./region.ts";
 
@@ -17,21 +16,6 @@ export type Category =
   | "radar"
   | "wifi"
   | "other";
-
-/** Service colours in the spirit of a printed frequency allocation chart, tuned for a light background. */
-export const CATEGORIES: Record<Category, { readonly label: string; color: string }> = {
-  broadcast: { get label() { return tr("Radio"); }, color: "#e39a0b" },
-  tv: { get label() { return tr("TV"); }, color: "#8a55d6" },
-  cellular: { get label() { return tr("Mobile networks"); }, color: "#2f7de1" },
-  aviation: { get label() { return tr("Aviation"); }, color: "#0e9e96" },
-  iot: { get label() { return tr("IoT and ISM"); }, color: "#4e9f3d" },
-  services: { get label() { return tr("Services and radio"); }, color: "#dd4b33" },
-  amateur: { get label() { return tr("Amateur radio and PMR"); }, color: "#c9a400" },
-  space: { get label() { return tr("Satellites and navigation"); }, color: "#5966e8" },
-  radar: { get label() { return tr("Radars"); }, color: "#c04482" },
-  wifi: { get label() { return tr("Wi-Fi and Bluetooth"); }, color: "#de5fa8" },
-  other: { get label() { return tr("Outside the band plan"); }, color: "#8a94a6" },
-};
 
 /** A band; `label` reads in the current language. */
 export type Band = { lo: number; hi: number; readonly label: string; category: Category };

@@ -1,0 +1,142 @@
+/* Colours, sizes and type of SDRetriever. Controls and pages name these; no hex value stands anywhere else.
+   Two sets: the light says what goes on (gold: on, red: a radio is here now), the inks say what a signal is. */
+@import "@fontsource-variable/radio-canada/wdth.css";
+
+:root {
+  color-scheme: light;
+  --font: "Radio Canada Variable", "Segoe UI", system-ui, sans-serif;
+
+  /* ground and print */
+  --page: #f3f0f5;
+  --surface: #ffffff;
+  --groove: #e3dce8;
+  --ink: #1d1026;
+  --ink-2: #5c4b69;
+  --line: #d2c9d9;
+  --line-strong: #83728f;
+
+  /* the light */
+  --lamp: #f6b42c;
+  --lamp-off: #d8d0de;
+  --lamp-dim: #fde9b8;
+  --on-lamp: #1d1026;
+  --on-lamp-2: #59361c;
+  --on-lamp-off: #4d3d59;
+  --needle: #c22a1b;
+  --needle-lit: #b3200f;
+
+  /* keys and the receiver */
+  --key: #1d1026;
+  --on-key: #ffffff;
+  --key-edge: #6b3f86;
+  --key-glass-edge: #6b3f86;
+  --chassis: #1d1026;
+  --on-chassis: #f4eef7;
+  --on-chassis-2: #b9a8c6;
+  --key-chassis: #3a2549;
+  --edge-chassis: #8d7b9b;
+  --needle-chassis: #ff6650;
+  --focus: #8c2a63;
+
+  /* the seven inks: on the page, and (-lit) on the golden glass */
+  --paint-radio: #cc6004;
+  --paint-air: #0381b5;
+  --paint-voice: #04736c;
+  --paint-tv: #7024ab;
+  --paint-cell: #3266e4;
+  --paint-data: #257e03;
+  --paint-wifi: #db428e;
+  --paint-radio-lit: #a44c03;
+  --paint-air-lit: #056b97;
+  --paint-voice-lit: #035954;
+  --paint-tv-lit: #5f0397;
+  --paint-cell-lit: #1c4cc8;
+  --paint-data-lit: #1c6701;
+  --paint-wifi-lit: #bb1f74;
+
+  /* the retriever; the same in both themes */
+  --dog: #f6b42c;
+  --dog-ear: #cf7f12;
+  --dog-chin: #e6b564;
+  --dog-muzzle: #ffe9b8;
+  --dog-ink: #1d1026;
+  --dog-radio: #f57404;
+  --dog-air: #05aef3;
+  --dog-voice: #06a89f;
+  --dog-tv: #9d57de;
+  --dog-cell: #457cfd;
+  --dog-data: #3fad1e;
+  --dog-wifi: #f75ea7;
+
+  /* the waterfall, from quiet to loud */
+  --heat-0: #1d1026;
+  --heat-1: #4a1a5a;
+  --heat-2: #93295f;
+  --heat-3: #d8432f;
+  --heat-4: #f6b42c;
+  --heat-5: #fff0bf;
+
+  /* sizes */
+  --radius-tag: 2px;
+  --radius-field: 3px;
+  --radius-key: 5px;
+  --control: 40px;
+  --travel: 4px;
+  --gutter: 32px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #160b1e;
+  --surface: #24152f;
+  --groove: #0d0513;
+  --ink: #f4eef7;
+  --ink-2: #b9a8c6;
+  --line: #3f2e4d;
+  --line-strong: #8d7b9b;
+
+  --lamp: #e5a023;
+  --lamp-off: #3a2a47;
+  --lamp-dim: #4b3413;
+  --on-lamp-2: #4a2a12;
+  --on-lamp-off: #b9a8c6;
+  --needle: #ff6650;
+  --needle-lit: #9e1808;
+
+  --key: #f4eef7;
+  --on-key: #1d1026;
+  --key-edge: #9c88ab;
+  --chassis: #0a040f;
+  --focus: #fff0bf;
+
+  --paint-radio: #fe9557;
+  --paint-air: #96d7ff;
+  --paint-voice: #0ddace;
+  --paint-tv: #c48cff;
+  --paint-cell: #5b8df9;
+  --paint-data: #94ef80;
+  --paint-wifi: #fe7bb5;
+  --paint-radio-lit: #934302;
+  --paint-air-lit: #035f87;
+  --paint-voice-lit: #014a46;
+  --paint-tv-lit: #4e017e;
+  --paint-cell-lit: #113fbb;
+  --paint-data-lit: #165402;
+  --paint-wifi-lit: #a80365;
+}
+
+@media (pointer: coarse) {
+  :root { --control: 44px; }
+}
+@media (max-width: 860px) {
+  :root { --gutter: 16px; }
+}
+
+/* the inks as one pair of names, so a rule colours whatever family stands on the element */
+[data-fam="radio"] { --fam: var(--paint-radio); --fam-lit: var(--paint-radio-lit); }
+[data-fam="air"] { --fam: var(--paint-air); --fam-lit: var(--paint-air-lit); }
+[data-fam="voice"] { --fam: var(--paint-voice); --fam-lit: var(--paint-voice-lit); }
+[data-fam="tv"] { --fam: var(--paint-tv); --fam-lit: var(--paint-tv-lit); }
+[data-fam="cell"] { --fam: var(--paint-cell); --fam-lit: var(--paint-cell-lit); }
+[data-fam="data"] { --fam: var(--paint-data); --fam-lit: var(--paint-data-lit); }
+[data-fam="wifi"] { --fam: var(--paint-wifi); --fam-lit: var(--paint-wifi-lit); }

@@ -15,7 +15,6 @@ export type Entry = {
   /** What the band plan of the chosen region says lives there; null when hints are off or nothing matches. */
   hint: Band | null;
   family: Family;
-  color: string;
   emitter?: Emitter;
   identity?: Identity;
   rds?: RdsStation;
@@ -51,7 +50,6 @@ function entryOf(r: RadioState, s: DetectedSignal, emitter: Emitter | undefined,
     s,
     hint: band && band.category !== "other" ? band : null,
     family,
-    color: FAMILIES[family].color,
     emitter,
     identity,
     rds: emitter?.rds,
@@ -139,7 +137,6 @@ export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 
       },
       hint: null,
       family,
-      color: FAMILIES[family].color,
       emitter: em,
       identity,
       rds: em.rds,

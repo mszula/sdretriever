@@ -1,40 +1,21 @@
 // Radiosondes: following one on its frequency, its path on a map with the landing guess, and the facts.
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import { Square, Wind } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 
 import { ago, getLang, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import type { Sonde } from "../radio/protocol.ts";
 import { store, useStore } from "../store.ts";
-import { ATTRIBUTION, TILES } from "./AircraftMap.tsx";
-import { TX_MARK } from "./PlacesMap.tsx";
-
-const PATH = "#27456e";
-const INK = "#18222f";
+import { INK, estimateIcon, homeMark, paint, useMap, type Point } from "./map.ts";
+import { Reads } from "./parts.tsx";
+import { Key } from "./ui.tsx";
 
 /** Radiosondes fly on 400–406 MHz (meteorological aids). */
 export const sondeRange = (hz: number) => hz >= 400e6 && hz <= 406.1e6;
 
-export function SondeMap({ sonde, home }: { sonde: Sonde; home: { lat: number; lon: number } | null }) {
-  const el = useRef<HTMLDivElement>(null);
-  const map = useRef<L.Map | null>(null);
-  const layer = useRef<L.LayerGroup | null>(null);
-  const fitted = useRef(0);
+function SondeMap({ sonde, home }: { sonde: Sonde; home: Point | null }) {
+  const { el, map, layer, fitted } = useMap(14);
   const lang = getLang();
-
-  useEffect(() => {
-    const m = L.map(el.current!, { zoomControl: true, scrollWheelZoom: false }).setView([52, 19.4], 6);
-    L.tileLayer(TILES, { maxZoom: 14, attribution: ATTRIBUTION }).addTo(m);
-    layer.current = L.layerGroup().addTo(m);
-    map.current = m;
-    return () => {
-      m.remove();
-      map.current = null;
-      fitted.current = 0;
-    };
-  }, []);
 
   useEffect(() => {
     const m = map.current;
@@ -44,20 +25,19 @@ export function SondeMap({ sonde, home }: { sonde: Sonde; home: { lat: number; l
     const pts: L.LatLngTuple[] = sonde.trail.map((p) => [p[0], p[1]]);
     const f = sonde.last;
     if (f.lat !== null && f.lon !== null) pts.push([f.lat, f.lon]);
-    if (pts.length > 1) L.polyline(pts, { color: PATH, weight: 2.5, opacity: 0.7 }).addTo(g);
+    if (pts.length > 1) L.polyline(pts, { color: paint("air"), weight: 2.5, opacity: 0.8 }).addTo(g);
     if (f.lat !== null && f.lon !== null) {
-      L.circleMarker([f.lat, f.lon], { radius: 7, color: "#fff", weight: 2, fillColor: PATH, fillOpacity: 1 })
+      L.circleMarker([f.lat, f.lon], { radius: 7, color: "var(--surface)", weight: 2, fillColor: paint("air"), fillOpacity: 1 })
         .bindTooltip(`${sonde.serial}${f.alt_m !== null ? `, ${Math.round(f.alt_m)} m` : ""}`, { permanent: true, direction: "right", offset: [8, 0] })
         .addTo(g);
     }
     if (sonde.landing) {
-      const icon = L.divIcon({ className: "tx-mark", iconSize: [24, 24], iconAnchor: [12, 12], html: TX_MARK });
-      L.marker(sonde.landing, { icon, keyboard: false }).bindTooltip(tr("Approximate landing spot")).addTo(g);
+      L.marker(sonde.landing, { icon: estimateIcon(), keyboard: false }).bindTooltip(tr("Approximate landing spot")).addTo(g);
       L.polyline([pts.at(-1) ?? sonde.landing, sonde.landing], { color: INK, weight: 1.5, dashArray: "6 5", interactive: false }).addTo(g);
       pts.push(sonde.landing);
     }
     if (home) {
-      L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2, fillColor: "#f7f9fb", fillOpacity: 1 }).bindTooltip(tr("You")).addTo(g);
+      homeMark(home).addTo(g);
       pts.push([home.lat, home.lon]);
     }
     // frame the scene when it first has a path, then again only if it has grown a lot
@@ -67,7 +47,11 @@ export function SondeMap({ sonde, home }: { sonde: Sonde; home: { lat: number; l
     }
   }, [sonde, home, lang]);
 
-  return <div ref={el} className="aircraft-map" role="img" aria-label={tr("Radiosonde flight map")} />;
+  return (
+    <div className="map">
+      <div ref={el} role="img" aria-label={tr("Radiosonde flight map")} />
+    </div>
+  );
 }
 
 export function sondeFacts(s: Sonde, home: { lat: number; lon: number } | null): string[] {
@@ -100,9 +84,16 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
   const s = so?.sondes.at(-1) ?? saved;
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
-    <div className="rds sonde" aria-live="off">
-      <div className="ps">{s ? tr("Radiosonde {serial}", { serial: s.serial }) : so ? tr("Sonde tracking") : tr("Maybe a radiosonde")}</div>
-      <div className="meta">
+    <Reads title={s ? tr("Radiosonde {serial}", { serial: s.serial }) : so ? tr("Sonde tracking") : tr("Maybe a radiosonde")}>
+      {s && <p>{sondeFacts(s, home).join(", ")}</p>}
+      {s?.landing && (
+        <p>
+          {home
+            ? tr("Will land about {distance} from you (estimate).", { distance: formatDistance(offset(home, { lat: s.landing[0], lon: s.landing[1] }).m) })
+            : tr("Will land roughly at the marked spot.")}
+        </p>
+      )}
+      <p className="muted">
         {so
           ? so.live
             ? s
@@ -112,29 +103,13 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
           : s
             ? tr("Last heard {ago}.", { ago: ago(saved?.at ?? Date.now()) })
             : tr("Weather balloons launch around 11 and 23 UTC. Tracking shows position and altitude.")}
-      </div>
-      {s && <div className="facts">{sondeFacts(s, home).join(", ")}</div>}
-      {s?.landing && (
-        <div className="facts">
-          {home
-            ? tr("Will land about {distance} from you (estimate).", { distance: formatDistance(offset(home, { lat: s.landing[0], lon: s.landing[1] }).m) })
-            : tr("Will land roughly at the marked spot.")}
-        </div>
-      )}
+      </p>
       {s && (s.last.lat !== null || s.trail.length > 0) && <SondeMap sonde={s} home={home} />}
       {(so || canFollow) && (
-        <div className="listen">
-          {so ? (
-            <button className="btn primary" onClick={() => store.endSonde()}>
-              <Square className="icon" size={15} aria-hidden="true" /> {tr("Stop tracking")}
-            </button>
-          ) : (
-            <button className="btn" onClick={() => store.followSonde(freq, emitterId)}>
-              <Wind className="icon" size={16} aria-hidden="true" /> {tr("Track the sonde")}
-            </button>
-          )}
-        </div>
+        <Key light={!so} on={!!so} icon={so ? "stop" : undefined} onClick={() => (so ? store.endSonde() : store.followSonde(freq, emitterId))}>
+          {so ? tr("Stop tracking") : tr("Track the sonde")}
+        </Key>
       )}
-    </div>
+    </Reads>
   );
 }

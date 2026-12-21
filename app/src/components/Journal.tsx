@@ -1,30 +1,15 @@
-import {
-  Bell,
-  BellOff,
-  BellRing,
-  EyeOff,
-  Play,
-  Plane,
-  PhoneCall,
-  RadioTower,
-  ScanSearch,
-  Sparkles,
-  Square,
-  Star,
-  Thermometer,
-  Wind,
-  type LucideIcon,
-} from "lucide-react";
 // The journal: what happened, newest first, a day at a time. A line about a signal that is on the air now opens
 // its card.
 import { formatFreq } from "../bands.ts";
 import { FAMILIES, type Family } from "../classes.ts";
 import { clock, longDate, tr, trn } from "../i18n.ts";
+import { inkOf, signatureOf, type SignatureKind } from "../inks.ts";
 import type { Flag, JournalEvent } from "../inventory.ts";
-import type { Entry, Selection } from "../signals.ts";
+import type { Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
-
-type Props = { entries: Entry[]; onSelect: (s: Selection) => void };
+import { openCard } from "./parts.tsx";
+import { Signature } from "./Signature.tsx";
+import { Empty, Icon, PageHead, type IconName } from "./ui.tsx";
 
 const FLAG_ON: Record<Flag, (name: string) => string> = {
   star: (name) => tr("Interesting: {name}", { name }),
@@ -38,7 +23,7 @@ const FLAG_OFF: Record<Flag, (name: string) => string> = {
 };
 
 /** One line of the journal in words. */
-export function journalText(ev: JournalEvent): string {
+function journalText(ev: JournalEvent): string {
   const at = ev.freq !== undefined ? ` (${formatFreq(ev.freq, ev.freq >= 1e9 ? 4 : 3)})` : "";
   const name = `${ev.name ?? tr("signal")}${at}`;
   switch (ev.kind) {
@@ -82,25 +67,31 @@ export function journalText(ev: JournalEvent): string {
   }
 }
 
-const KIND_ICONS: Record<JournalEvent["kind"], LucideIcon> = {
-  session_start: Play,
-  session_end: Square,
-  new: Sparkles,
-  new_many: Sparkles,
-  identified: ScanSearch,
-  flag: Star,
-  appeared: BellRing,
-  gone: BellOff,
-  aircraft: Plane,
-  device: Thermometer,
-  station: RadioTower,
-  call: PhoneCall,
-  sonde: Wind,
-};
+/** What an event was about, when only its kind says so. */
+const KIND_SIGNATURE: Partial<Record<JournalEvent["kind"], SignatureKind>> = { aircraft: "adsb", device: "sensor", station: "am", call: "dmr", sonde: "sonde" };
+const KIND_ICON: Partial<Record<JournalEvent["kind"], IconName>> = { session_start: "play", session_end: "stop" };
+const FLAG_ICON: Record<Flag, IconName> = { star: "star", watch: "bell", hide: "hide" };
 
-export function iconOf(ev: JournalEvent): LucideIcon {
-  if (ev.kind === "flag") return ev.flag === "watch" ? Bell : ev.flag === "hide" ? EyeOff : Star;
-  return KIND_ICONS[ev.kind];
+/** One event: when, a sign of what kind of signal it was about, and what happened. */
+export function JournalLine({ ev, entry }: { ev: JournalEvent; entry?: Entry }) {
+  const family = ev.family && ev.family in FAMILIES ? (ev.family as Family) : undefined;
+  const mhz = ev.freq !== undefined ? ev.freq / 1e6 : undefined;
+  const own = KIND_SIGNATURE[ev.kind];
+  const icon = ev.kind === "flag" ? FLAG_ICON[ev.flag ?? "star"] : KIND_ICON[ev.kind];
+  const ink = own === "adsb" || own === "sonde" ? "air" : own === "sensor" ? "data" : own ? "voice" : family && inkOf(family, undefined, mhz);
+  return (
+    <li>
+      <time dateTime={new Date(ev.at).toISOString()}>{clock(ev.at)}</time>
+      {icon ? <Icon name={icon} /> : <Signature kind={own ?? signatureOf(undefined, family)} ink={ink} size={18} />}
+      {entry ? (
+        <button type="button" className="line-link" onClick={() => openCard(entry)}>
+          {journalText(ev)}
+        </button>
+      ) : (
+        <span>{journalText(ev)}</span>
+      )}
+    </li>
+  );
 }
 
 function day(t: number): string {
@@ -112,14 +103,9 @@ function day(t: number): string {
   return longDate(t);
 }
 
-export function Journal({ entries, onSelect }: Props) {
+export function Journal({ entries }: { entries: Entry[] }) {
   useStore();
   const events = store.journal;
-  if (!events.length) {
-    return (
-      <p className="note">{tr("Empty. Start a scan to log new signals and identifications here.")}</p>
-    );
-  }
   const days: { label: string; items: JournalEvent[] }[] = [];
   for (const ev of events) {
     const label = day(ev.at);
@@ -129,34 +115,16 @@ export function Journal({ entries, onSelect }: Props) {
   // a line about a signal on the air now opens its card
   const live = (ev: JournalEvent) => entries.find((e) => e.emitter?.id !== undefined && e.emitter.id === ev.emitterId);
   return (
-    <div className="journal">
+    <div className="narrow">
+      <PageHead title={tr("Journal")} sub={tr("What happened on the air, newest first.")} />
+      {!events.length && <Empty kind="unknown" title={tr("Nothing written yet")}>{tr("Start a scan to log new signals and identifications here.")}</Empty>}
       {days.map((d) => (
-        <section key={d.label} aria-label={d.label}>
-          <h3>{d.label}</h3>
-          <ol>
-            {d.items.map((ev) => {
-              const e = live(ev);
-              const family = (ev.family && ev.family in FAMILIES ? ev.family : null) as Family | null;
-              const body = (
-                <>
-                  <time dateTime={new Date(ev.at).toISOString()}>{clock(ev.at)}</time>
-                  {(() => {
-                    const Icon = iconOf(ev);
-                    return <Icon className="icon" size={15} style={{ color: family ? FAMILIES[family].color : "var(--ink-3)" }} aria-hidden="true" />;
-                  })()}
-                  <span className="what">{journalText(ev)}</span>
-                </>
-              );
-              return (
-                <li key={ev.id ?? ev.at} className={`ev ${ev.kind}`}>
-                  {e ? (
-                    <button onClick={() => onSelect({ radio: e.radio, freq: e.s.freq })}>{body}</button>
-                  ) : (
-                    <div>{body}</div>
-                  )}
-                </li>
-              );
-            })}
+        <section key={d.label} className="day" aria-label={d.label}>
+          <h2 className="t-heading">{d.label}</h2>
+          <ol className="journal">
+            {d.items.map((ev) => (
+              <JournalLine key={ev.id ?? ev.at} ev={ev} entry={live(ev)} />
+            ))}
           </ol>
         </section>
       ))}

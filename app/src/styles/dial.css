@@ -1,0 +1,92 @@
+/* The glass with the dial, the waterfall and the receiver. */
+
+/* ---------- the dial ---------- */
+.glass {
+  --key-edge: var(--key-glass-edge); --glass: var(--lamp); --glass-ink: var(--on-lamp); --glass-ink-2: var(--on-lamp-2); --glass-needle: var(--needle-lit);
+  --key: var(--on-lamp); --on-key: var(--on-chassis); --focus: var(--on-lamp);
+  background: var(--glass); color: var(--glass-ink);
+  padding-bottom: 6px;
+  transition: background-color 500ms ease-out;
+}
+.lit-off { --glass: var(--lamp-off); --glass-ink: var(--on-lamp-off); --glass-ink-2: var(--on-lamp-off); }
+.glass.lit-off { --glass: var(--lamp-off); --glass-ink: var(--on-lamp-off); --glass-ink-2: var(--on-lamp-off); }
+.dial { position: relative; user-select: none; -webkit-user-select: none; }
+.dial canvas { position: absolute; left: 0; width: 100%; }
+.dial svg { position: relative; display: block; width: 100%; overflow: visible; }
+.dial text { font-size: 13px; font-weight: 600; font-stretch: 75%; fill: var(--glass-ink); }
+.dial .faint { fill: var(--glass-ink-2); }
+.dial .hatching { fill: var(--glass-ink); opacity: 0.4; }
+.dial .band { fill: var(--fam-lit, var(--glass-ink-2)); }
+.lit-off .dial .band { fill: var(--glass-ink); opacity: 0.35; }
+.dial .tick { stroke: var(--glass-ink); stroke-width: 1; }
+.dial .tick.big { stroke-width: 2; }
+.dial .chosen { fill: var(--glass-ink); opacity: 0.14; }
+.dial .cursor { stroke: var(--glass-ink); stroke-width: 1; }
+.dial[data-zoom] { cursor: crosshair; touch-action: pan-y; }
+.dial[data-zoom]:active { cursor: grabbing; }
+
+/* a name hangs from a line that starts at its signal */
+.dial .flag { cursor: pointer; }
+.dial .flag .lead { stroke: var(--fam-lit, var(--glass-ink)); stroke-width: 2; }
+.dial .flag rect { fill: transparent; }
+.dial .flag text { paint-order: stroke; stroke: var(--glass); stroke-width: 4px; }
+.dial .flag:hover text { text-decoration: underline; }
+.dial .flag[data-sel] rect { fill: var(--glass-ink); }
+.dial .flag[data-sel] text { fill: var(--glass); stroke: none; }
+
+.dial .needle { transition: transform 500ms cubic-bezier(0.3, 0, 0.2, 1); pointer-events: none; }
+.dial line.needle { stroke: var(--glass-needle); stroke-width: 3; }
+.dial .needle rect { fill: var(--glass-needle); }
+.dial .needle text { fill: var(--on-chassis); }
+
+/* what is under the cursor, in one place that does not move */
+.readout { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; min-height: 48px; padding: 6px var(--gutter) 2px; }
+.readout .at { font-size: 20px; line-height: 26px; font-weight: 600; font-stretch: 75%; }
+.readout .txt { flex: 1 1 200px; min-width: 0; }
+.readout .acts { display: flex; align-items: center; gap: 8px; }
+.glass .btn { --line-strong: var(--glass-ink-2); --ink: var(--glass-ink); }
+.glass .btn:hover:not(:disabled) { background-color: var(--lamp-dim); --ink: var(--glass-ink); }
+.glass.lit-off .btn:hover:not(:disabled), .glass .link:hover { background-color: transparent; }
+.glass .link { color: inherit; }
+
+.waterfall { display: block; width: 100%; background: var(--heat-0); image-rendering: pixelated; }
+.plate { border-radius: var(--radius-field); overflow: hidden; background: var(--heat-0); }
+.plate canvas { display: block; width: 100%; }
+.plate-axis { display: flex; justify-content: space-between; padding-top: 4px; color: var(--ink-2); }
+
+/* ---------- the receiver ---------- */
+.playing { position: sticky; bottom: 0; z-index: 600; }
+.receiver { --focus: var(--lamp); background: var(--chassis); color: var(--on-chassis); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px 36px; align-items: center; padding: 16px var(--gutter); }
+.receiver .now { display: grid; gap: 4px; min-width: 0; }
+.receiver .now b { font-size: 20px; line-height: 24px; }
+.receiver .now span { color: var(--on-chassis-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.receiver .panel { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
+.receiver .panel label, .receiver .panel .sq { display: grid; gap: 2px; font-size: 13px; line-height: 16px; color: var(--on-chassis-2); width: 176px; }
+.receiver .slider { color: var(--on-chassis); }
+.receiver .slider .live { background: var(--needle-chassis); }
+.receiver .keys button { --surface: var(--key-chassis); --ink: var(--on-chassis); --line-strong: var(--edge-chassis); }
+.receiver .key { --key: var(--on-chassis); --on-key: var(--chassis); --key-edge: var(--edge-chassis); }
+.tuning { display: inline-flex; align-items: baseline; font-size: 44px; line-height: 44px; font-weight: 600; font-stretch: 75%; color: var(--lamp); border-radius: var(--radius-field); }
+.tuning span { position: relative; padding: 0 1px; }
+.tuning .lead { opacity: 0.35; }
+.tuning .fine { font-size: 0.68em; }
+.tuning [data-place] { cursor: ns-resize; }
+.tuning .gap { width: 8px; padding: 0; }
+.tuning [data-active="true"]::after { content: ""; position: absolute; left: 1px; right: 1px; bottom: -4px; height: 4px; background: currentColor; }
+.tuning.still { cursor: default; }
+.tuning.typed { cursor: text; }
+.tuning.typed input { width: 6.2em; height: 44px; padding: 0 4px; border: 0; border-bottom: 4px solid currentColor; background: none; font: inherit; line-height: 40px; color: inherit; outline: 0; }
+.receiver .under { display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--on-chassis-2); }
+.receiver .link { color: var(--on-chassis); }
+.receiver .panel { grid-column: 1 / -1; }
+.receiver .select { --surface: var(--key-chassis); --ink: var(--on-chassis); --line-strong: var(--edge-chassis); --lamp-dim: var(--chassis); }
+.tuning .unit { font-size: 17px; margin-left: 8px; color: var(--on-chassis-2); font-stretch: 93%; }
+
+/* ---------- the signal card ---------- */
+.card-column { background: var(--surface); border-left: 2px solid var(--ink); }
+/* the card stays in view next to a long list, above the receiver when something plays */
+.card { position: sticky; top: 0; max-height: calc(100dvh - var(--receiver, 0px)); overflow-y: auto; padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
+.card-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; }
+.card-top .hz { font-size: 20px; line-height: 26px; font-weight: 600; font-stretch: 75%; }
+.card-acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.card-acts .key { margin-bottom: 0; }

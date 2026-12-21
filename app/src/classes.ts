@@ -19,17 +19,17 @@ export type Family =
   | "pending";
 
 // labels are getters, so whoever reads FAMILIES[f].label gets the current language
-export const FAMILIES: Record<Family, { label: string; color: string }> = {
-  broadcast: { get label() { return tr("Radio"); }, color: "#e39a0b" },
-  tv: { get label() { return tr("TV"); }, color: "#8a55d6" },
-  cellular: { get label() { return tr("Cellular networks"); }, color: "#2f7de1" },
-  wifi: { get label() { return tr("Wi-Fi and Bluetooth"); }, color: "#de5fa8" },
-  aviation: { get label() { return tr("Aviation"); }, color: "#27456e" },
-  data: { get label() { return tr("Data and sensors"); }, color: "#4e9f3d" },
-  voice: { get label() { return tr("Two-way radio"); }, color: "#0e9e96" },
-  carrier: { get label() { return tr("Carriers"); }, color: "#6b7a90" },
-  unknown: { get label() { return tr("Unrecognised"); }, color: "#8a94a6" },
-  pending: { get label() { return tr("Not checked yet"); }, color: "#b3bcc8" },
+export const FAMILIES: Record<Family, { label: string }> = {
+  broadcast: { get label() { return tr("Radio"); } },
+  tv: { get label() { return tr("TV"); } },
+  cellular: { get label() { return tr("Cellular networks"); } },
+  wifi: { get label() { return tr("Wi-Fi and Bluetooth"); } },
+  aviation: { get label() { return tr("Aviation"); } },
+  data: { get label() { return tr("Data and sensors"); } },
+  voice: { get label() { return tr("Two-way radio"); } },
+  carrier: { get label() { return tr("Carriers"); } },
+  unknown: { get label() { return tr("Unrecognised"); } },
+  pending: { get label() { return tr("Not checked yet"); } },
 };
 
 // getters for the same reason; names that are the same in every language are plain strings

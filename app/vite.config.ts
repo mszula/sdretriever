@@ -47,8 +47,8 @@ export default defineConfig({
         description: "See what transmits around you, with a HackRF, RTL-SDR or Airspy in the browser",
         lang: "en",
         display: "standalone",
-        background_color: "#e9edf1",
-        theme_color: "#18222f",
+        background_color: "#f3f0f5",
+        theme_color: "#d8d0de",
         icons: [
           { src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
           { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
@@ -57,6 +57,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,wasm,woff2,svg}"],
+        // the font's scripts that no translation uses load only when a network's name needs them
+        globIgnores: ["**/radio-canada-{canadian-aboriginal,vietnamese}-*"],
         maximumFileSizeToCacheInBytes: 8_000_000,
       },
     }),

@@ -93,7 +93,7 @@ export function loraModel(ev: IsmEvent): string {
 export function loraIdentity(ev: IsmEvent): string {
   switch (ev.model) {
     case MESHTASTIC:
-      return [ev.name ? (ev.short ? `${ev.name} (${ev.short})` : String(ev.name)) : null, ev.id].filter(Boolean).join(" · ");
+      return [ev.name ? (ev.short ? `${ev.name} (${ev.short})` : String(ev.name)) : null, ev.id].filter(Boolean).join(", ");
     case LORAWAN:
       return ev.type === "join_request" ? `DevEUI ${ev.id}` : `DevAddr ${ev.id}`;
     case GATEWAY:

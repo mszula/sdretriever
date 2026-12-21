@@ -3,7 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#18222f" />
+    <meta name="theme-color" content="#d8d0de" />
+    <script>
+      // before the first paint: the theme picked in the settings, else the system's (src/theme.ts)
+      const t = localStorage.getItem("sdretriever.theme");
+      document.documentElement.dataset.theme =
+        t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>SDRetriever</title>
   </head>
