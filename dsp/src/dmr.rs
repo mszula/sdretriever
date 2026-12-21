@@ -32,7 +32,7 @@ const SYNCS: [(u64, &str, Option<u8>); 9] = [
 ];
 
 /// Dibit to symbol: 01 → +3, 00 → +1, 10 → −1, 11 → −3.
-fn symbol_of(dibit: u8) -> f32 {
+pub(crate) fn symbol_of(dibit: u8) -> f32 {
     match dibit & 3 {
         0b01 => 3.0,
         0b00 => 1.0,
@@ -91,7 +91,7 @@ fn rs129_parity(d: &[u8]) -> [u8; 3] {
 }
 
 /// CRC-CCITT (x^16 + x^12 + x^5 + 1) over bytes, register starting at `init`.
-fn crc_ccitt(d: &[u8], init: u16) -> u16 {
+pub(crate) fn crc_ccitt(d: &[u8], init: u16) -> u16 {
     let mut c = init;
     for &b in d {
         c ^= (b as u16) << 8;
@@ -130,11 +130,11 @@ fn bptc_encode(data: &[u8]) -> Vec<u8> {
     raw
 }
 
-fn bytes_of(bits: &[u8]) -> Vec<u8> {
+pub(crate) fn bytes_of(bits: &[u8]) -> Vec<u8> {
     bits.chunks(8).map(|c| c.iter().fold(0u8, |a, &b| (a << 1) | b)).collect()
 }
 
-fn bits_of(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn bits_of(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().flat_map(|&b| (0..8).rev().map(move |i| (b >> i) & 1)).collect()
 }
 
@@ -207,7 +207,7 @@ pub struct Burst {
 }
 
 /// Root raised cosine, α = 0.2, ±4 symbols, at `sps` samples a symbol, unit sum.
-fn rrc(sps: f64) -> Vec<f32> {
+pub(crate) fn rrc(sps: f64) -> Vec<f32> {
     let a = 0.2;
     let half = (4.0 * sps).round() as i64;
     let h: Vec<f64> = (-half..=half)

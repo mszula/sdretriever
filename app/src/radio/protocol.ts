@@ -47,17 +47,17 @@ export type ToRadio =
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopTrack" }
-  /** Pause the sweep and listen for devices at `freqHz`: rtl_433's, LoRa and meters below 1 GHz, Zigbee and Thread
+  /** Pause the sweep and listen for devices at `freqHz`: rtl_433's, LoRa, meters and Z-Wave below 1 GHz, Zigbee and Thread
    *  at 2.4 GHz (`WPAN_HZ`: over the whole band, a stretch at a time). */
   | { type: "sense"; freqHz: number }
   | { type: "stopSense" }
   /** Pause the sweep and decode APRS packets at `freqHz` (144.800 MHz). `around`: where the demo's stations are. */
   | { type: "aprs"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopAprs" }
-  /** Pause the sweep and decode DMR bursts on the channel at `freqHz`. */
+  /** Pause the sweep and decode digital voice (DMR, D-STAR, YSF, P25) on the channel at `freqHz`. */
   | { type: "dmr"; freqHz: number }
   | { type: "stopDmr" }
-  /** Pause the sweep and follow RS41 radiosondes on `freqHz`. `around`: where the demo's sonde flies. */
+  /** Pause the sweep and follow radiosondes on `freqHz`. `around`: where the demo's sonde flies. */
   | { type: "sonde"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopSonde" }
   /** Pause the sweep and decode VDL2 on these channels (Hz, within 1 MHz of each other: the region's). */
@@ -65,7 +65,11 @@ export type ToRadio =
   | { type: "stopVdl2" }
   /** Pause the sweep and decode ACARS on every channel within 1 MHz of `freqHz`. */
   | { type: "acars"; freqHz: number }
-  | { type: "stopAcars" };
+  | { type: "stopAcars" }
+  /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
+   *  ships sail. */
+  | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
+  | { type: "stopAis" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab";
@@ -117,12 +121,16 @@ export type FromRadio =
   | { type: "acarsListening"; freqHz: number | null }
   /** Once a second while decoding ACARS. */
   | { type: "acars"; summary: AcarsSummary; seconds: number }
+  | { type: "aisListening"; freqHz: number | null }
+  /** Once a second while decoding AIS: every station of this session. */
+  | { type: "ais"; summary: AisSummary; seconds: number }
   /** Once a second while decoding VDL2. */
   | { type: "vdl2"; summary: Vdl2Summary; seconds: number }
   /** Once a second while following radiosondes. */
-  | { type: "sondes"; sondes: Sonde[]; frames: number; seconds: number }
-  /** Once a second while decoding DMR. */
-  | { type: "dmr"; summary: DmrSummary; recent: DmrBurst[]; seconds: number }
+  /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. */
+  | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
+  /** Once a second while decoding digital voice: DMR, and the other modes. */
+  | { type: "dmr"; summary: DmrSummary; recent: DmrBurst[]; voice: VoiceReport; seconds: number }
   /** Once a second while decoding APRS: stations heard this session and the last packets. */
   | { type: "aprs"; stations: AprsStation[]; log: AprsHeard[]; packets: number; seconds: number };
 
@@ -654,6 +662,21 @@ export type WpanNetwork = {
 
 export type WpanReport = { networks: WpanNetwork[]; packets: number; seconds: number };
 
+/** dsp/src/zwave.rs: Network (a Z-Wave network, from the headers of its frames). */
+export type ZwaveNetwork = {
+  home: number;
+  freq_hz: number;
+  rates_kbps: number[];
+  /** Devices heard, by their number; 1 is the controller that started the network. */
+  nodes: number[];
+  frames: number;
+  first_s: number;
+  last_s: number;
+  snr_db: number;
+};
+
+export type ZwaveReport = { networks: ZwaveNetwork[] };
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -674,20 +697,23 @@ export type Identified = {
   vor: VorReport | null;
   gsm: GsmReport | null;
   dmr: DmrSummary | null;
+  voice: VoiceReport | null;
   sonde: Sonde | null;
   vdl2: Vdl2Summary | null;
   acars: AcarsSummary | null;
+  ais: AisSummary | null;
   lora: LoraReport | null;
   meters: { telegrams: MeterTelegram[]; seconds: number } | null;
   /** Also on Wi-Fi and Bluetooth targets: their frames share the channels. */
   wpan: WpanReport | null;
+  zwave: ZwaveReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages (LoRa's, the meters' and Zigbee's too, as the same kind of device message), added by the
+  /** rtl_433's messages (LoRa's, the meters', Zigbee's and Z-Wave's too, as the same kind of device message), added by the
    *  analysis worker. */
   ism?: IsmEvent[] | null;
 };
@@ -715,6 +741,34 @@ export type AcarsSummary = {
   messages: AcarsMessage[];
 };
 
+/** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
+ *  "base" a shore station, "aton" a buoy or a lighthouse, "sar" a rescue aircraft. */
+export type AisMessage = {
+  mmsi: number;
+  msg_type: number;
+  kind: "A" | "B" | "base" | "aton" | "sar" | null;
+  name: string | null;
+  callsign: string | null;
+  imo: number | null;
+  /** For "aton" the type of the mark. */
+  ship_type: number | null;
+  length_m: number | null;
+  beam_m: number | null;
+  draught_m: number | null;
+  destination: string | null;
+  /** Navigational status: 0 under way, 1 at anchor, 5 moored… */
+  status: number | null;
+  lat: number | null;
+  lon: number | null;
+  speed_kn: number | null;
+  course: number | null;
+  heading: number | null;
+};
+
+/** dsp/src/ais.rs: Ship. Times in seconds of stream, `trail` (lat, lon) as it moved. */
+export type AisShip = { last: AisMessage; messages: number; first_s: number; last_s: number; trail: [number, number][] };
+export type AisSummary = { ships: AisShip[]; messages: number };
+
 /** dsp/src/vdl2.rs: Summary. Times in seconds of stream; addresses are 24-bit (ICAO for aircraft). */
 export type Vdl2Summary = {
   bursts: number;
@@ -723,7 +777,7 @@ export type Vdl2Summary = {
   messages: { t: number; channel_hz: number; from: number; to: number; acars: Acars }[];
 };
 
-/** dsp/src/rs41.rs: Frame. */
+/** dsp/src/sonde.rs: Frame. */
 export type SondeFrame = {
   serial: string;
   frame: number;
@@ -740,8 +794,12 @@ export type SondeFrame = {
   extended: boolean;
 };
 
-/** dsp/src/rs41.rs: Sonde. Times in seconds of stream; trail as [lat, lon, alt]. */
+/** dsp/src/sonde.rs: Sonde. Times in seconds of stream; trail as [lat, lon, alt]. */
 export type Sonde = {
+  /** "RS41", "DFM", "M10" or "M20". */
+  kind: string;
+  /** The finer model ("DFM-17"), when its frames tell. */
+  model: string | null;
   serial: string;
   last: SondeFrame;
   frames: number;
@@ -779,6 +837,34 @@ export type DmrSummary = {
   colour_codes: number[];
   calls: DmrCall[];
   csbk: number[];
+  seconds: number;
+};
+
+/** dsp/src/voice.rs: Call, in D-STAR, YSF or P25. Times in seconds of stream. */
+export type VoiceCall = {
+  mode: string;
+  /** Call sign, or P25 radio ID. */
+  from: string | null;
+  /** Call sign, "CQCQCQ" or "ALL" for everybody, or a P25 talkgroup or radio ID. */
+  to: string | null;
+  /** Repeaters and gateways named on air. */
+  via: string[];
+  group: boolean | null;
+  /** Only P25 says. */
+  encrypted: boolean | null;
+  emergency: boolean;
+  first_s: number;
+  last_s: number;
+  ended: boolean;
+};
+
+/** dsp/src/voice.rs: Summary. */
+export type VoiceReport = {
+  frames: number;
+  modes: string[];
+  /** P25 network access codes, the most common first. */
+  nacs: number[];
+  calls: VoiceCall[];
   seconds: number;
 };
 

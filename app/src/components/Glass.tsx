@@ -50,8 +50,8 @@ export function Glass({ page, entries, selected, view, onView }: Props) {
   const rows = !lit || (idle && !zoom) ? 0 : isService(page) ? 2 : small ? 3 : 4;
 
   return (
-    <header>
-      <div className={`glass${lit ? "" : " lit-off"}`} ref={ref}>
+    <header className={`lid${lit ? "" : " lit-off"}`}>
+      <div className="glass" ref={ref}>
         <div className="top">
           <Logo size={small ? 36 : 44} />
           <RadioStatus />
@@ -111,6 +111,7 @@ function endOf(snap: Snapshot, id: string): (() => void) | null {
   if (snap.sonde?.radio === id) return () => store.endSonde();
   if (snap.vdl2?.radio === id) return () => store.endVdl2();
   if (snap.acars?.radio === id) return () => store.endAcars();
+  if (snap.ais?.radio === id) return () => store.endAis();
   return null;
 }
 
@@ -200,13 +201,6 @@ function ScanKey({ page }: { page: Page }) {
     if (page === "overview" || !snap.usbSupported) return null;
     return <Key onClick={() => void store.connect().catch(() => {})}>{tr("Connect a radio")}</Key>;
   }
-  if (snap.scanning) {
-    return (
-      <Key on icon="stop" onClick={() => store.stop()}>
-        {tr("Stop scan")}
-      </Key>
-    );
-  }
   // the whole band is what the connected radios receive together
   const lo = Math.round(Math.max(1, Math.min(...radios.map((r) => r.minHz || Infinity)) / 1e6));
   const hi = Math.round(Math.min(6000, Math.max(...radios.map((r) => r.maxHz || 0)) / 1e6));
@@ -217,15 +211,17 @@ function ScanKey({ page }: { page: Page }) {
   if (focus) options.push(["focus", tr("Only {page}: {bands} MHz", { page: tr(focus.label), bands: focus.bands!.map(([a, b]) => `${a}–${b}`).join(", ") })]);
   return (
     <SplitKey
-      icon="play"
+      on={snap.scanning}
+      icon={snap.scanning ? "stop" : "play"}
+      other={snap.scanning ? scanText(snap) : tr("Stop scan")}
       pickLabel={tr("What to scan")}
       options={options}
       value={focus ? "focus" : snap.presetId}
       onPick={(v) => v !== "focus" && v !== "custom" && store.choosePreset(v)}
-      disabled={!radios.some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error")}
-      onClick={() => void store.start()}
+      disabled={!snap.scanning && !radios.some((r) => r.status === "ready" || r.status === "scanning" || r.status === "error")}
+      onClick={() => (snap.scanning ? store.stop() : void store.start())}
     >
-      {scanText(snap)}
+      {snap.scanning ? tr("Stop scan") : scanText(snap)}
     </SplitKey>
   );
 }

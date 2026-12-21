@@ -2,6 +2,7 @@
 // store). What is heard in one place belongs together: another city has other stations on the same frequencies, so
 // each visit has signals, devices and stations of its own and recognition never carries a name over.
 import type { AcarsHeard } from "./acars.ts";
+import type { AisHeard } from "./ais.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -19,6 +20,8 @@ export type Visit = {
   place?: Position;
   /** ACARS heard in it. */
   acars?: AcarsHeard;
+  /** Ships heard in it (AIS). */
+  ais?: AisHeard;
 };
 
 /** Without a location, silence this long means another visit. */

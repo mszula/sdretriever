@@ -8,9 +8,8 @@
 //! polarity), bits read at the header's pace, bytes LSB first, the mask removed, each block's CRC checked.
 
 use rustfft::num_complex::Complex32;
-use serde::Serialize;
 
-use crate::receiver::{Mode, Receiver, Squelch};
+use crate::sonde::{Frame, demo_flight, fsk};
 
 pub const BAUD: f64 = 4800.0;
 /// The header as it goes on air (before the mask is removed).
@@ -57,29 +56,9 @@ pub fn ecef_to_geodetic(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
     (lat.to_degrees(), lon.to_degrees(), h)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Frame {
-    pub serial: String,
-    pub frame: u16,
-    pub lat: Option<f64>,
-    pub lon: Option<f64>,
-    pub alt_m: Option<f64>,
-    /// Horizontal speed, km/h, its direction (degrees from north) and the climb rate, m/s.
-    pub speed_kmh: Option<f64>,
-    pub heading: Option<f64>,
-    pub climb_ms: Option<f64>,
-    pub satellites: Option<u8>,
-    /// UTC from the GPS week and time of week, ms since the epoch.
-    pub gps_time_ms: Option<f64>,
-    /// Blocks whose CRC held, out of all.
-    pub blocks_ok: u8,
-    pub blocks: u8,
-    pub extended: bool,
-}
-
 /// Reads a descrambled frame's blocks.
 fn parse(f: &[u8]) -> Option<Frame> {
-    let mut out = Frame { extended: f.get(FRAME_TYPE_AT) == Some(&0xF0), ..Default::default() };
+    let mut out = Frame { kind: "RS41", extended: f.get(FRAME_TYPE_AT) == Some(&0xF0), ..Default::default() };
     let mut pos = BLOCKS_AT;
     let mut have_status = false;
     while pos + 4 <= f.len() {
@@ -216,97 +195,6 @@ impl Decoder {
     }
 }
 
-/// A sonde over time: its latest frame and where it has been.
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct Sonde {
-    pub serial: String,
-    pub last: Frame,
-    pub frames: u32,
-    pub first_s: f64,
-    pub last_s: f64,
-    /// (lat, lon, alt) every few frames.
-    pub trail: Vec<(f64, f64, f64)>,
-    /// The highest point so far (the balloon bursts there and the sonde falls).
-    pub max_alt_m: f64,
-    /// Where it comes down if it keeps falling as now (only while descending).
-    pub landing: Option<(f64, f64)>,
-}
-
-/// Rough landing point while falling: the ground (`ground_m`) reached at the current sink rate, drifting with the
-/// current horizontal velocity. Wind changes with height, so it is a few kilometres' guess.
-fn landing(f: &Frame, ground_m: f64) -> Option<(f64, f64)> {
-    let (lat, lon, alt, climb, v, hd) = (f.lat?, f.lon?, f.alt_m?, f.climb_ms?, f.speed_kmh? / 3.6, f.heading?);
-    if climb > -2.0 || alt <= ground_m {
-        return None;
-    }
-    let t = (alt - ground_m) / -climb;
-    let d = v * t;
-    let (dn, de) = (d * hd.to_radians().cos(), d * hd.to_radians().sin());
-    Some((lat + dn / 111_132.0, lon + de / (111_320.0 * lat.to_radians().cos())))
-}
-
-pub struct Listener {
-    rx: Receiver,
-    dec: Decoder,
-    fs: f64,
-    samples: u64,
-    pub sondes: Vec<Sonde>,
-    pub frames: u32,
-}
-
-impl Listener {
-    pub fn new(fs: f64, offset_hz: f64) -> Self {
-        let rx = Receiver::new(fs, offset_hz, Mode::Nfm, 15_000.0, Squelch::Off);
-        let dec = Decoder::new(rx.audio_rate);
-        Self { rx, dec, fs, samples: 0, sondes: Vec::new(), frames: 0 }
-    }
-
-    pub fn push(&mut self, iq: &[Complex32]) -> usize {
-        self.samples += iq.len() as u64;
-        let audio = self.rx.process(iq);
-        let got = self.dec.push(&audio);
-        let n = got.len();
-        for (t, f) in got {
-            self.frames += 1;
-            let i = match self.sondes.iter().position(|s| s.serial == f.serial) {
-                Some(i) => i,
-                None => {
-                    self.sondes.push(Sonde { serial: f.serial.clone(), first_s: t, ..Default::default() });
-                    self.sondes.len() - 1
-                }
-            };
-            let s = &mut self.sondes[i];
-            s.frames += 1;
-            s.last_s = t;
-            if let (Some(la), Some(lo), Some(al)) = (f.lat, f.lon, f.alt_m) {
-                if s.trail.last().is_none_or(|p| (p.2 - al).abs() > 50.0 || (p.0 - la).abs() > 0.002 || (p.1 - lo).abs() > 0.002) {
-                    s.trail.push((la, lo, al));
-                    if s.trail.len() > 400 {
-                        s.trail.remove(0);
-                    }
-                }
-                s.max_alt_m = s.max_alt_m.max(al);
-            }
-            s.landing = landing(&f, 250.0);
-            s.last = f;
-        }
-        n
-    }
-
-    pub fn seconds(&self) -> f64 {
-        self.samples as f64 / self.fs
-    }
-}
-
-/// One capture: a sonde `offset_hz` from the centre. None when no frame came through.
-pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Sonde> {
-    let mut l = Listener::new(fs, offset_hz);
-    for chunk in iq.chunks(1 << 18) {
-        l.push(chunk);
-    }
-    l.sondes.into_iter().next()
-}
-
 // ---------- synthesis (tests and the demo) ----------
 
 /// A descrambled standard frame: status (frame number, serial), measurement (zeros), GPS time, GPS position and
@@ -366,29 +254,18 @@ pub fn build_frame(serial: &str, frame: u16, lat: f64, lon: f64, alt: f64, v_enu
     f
 }
 
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        ((self.0 >> 40) as f32 / (1u64 << 24) as f32) - 0.5
-    }
-}
-
 /// The demo sonde: rising from near (lat, lon) at 5 m/s, drifting east-north-east at 40 km/h, `t0` s after launch;
 /// a frame each second, GFSK at `offset_hz` in complex baseband at `fs`.
 pub fn synth_capture(lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
-    let mut g = Lcg(seed);
     let n = (seconds * fs) as usize;
-    let mut out = vec![Complex32::new(0.0, 0.0); n];
     // each frame starts on a whole second; the carrier stays on between them (as the real sonde's does)
     let mut freq = vec![0f32; n];
     let spb = fs / BAUD;
     let first = t0.ceil() as i64;
     for k in first..=(t0 + seconds).floor() as i64 {
         let t = k as f64;
-        let (ve, vn) = (11.1 * 0.93, 11.1 * 0.37);
-        let f = build_frame("T1234567", (t as u32 % 65536) as u16, lat + vn * t / 111_132.0, lon + ve * t / (111_320.0 * lat.to_radians().cos()), 150.0 + 5.0 * t, (ve, vn, 5.0), 1.8e12 + t * 1000.0);
+        let x = demo_flight(lat, lon, t);
+        let f = build_frame("T1234567", (t as u32 % 65536) as u16, x.lat, x.lon, x.alt, x.v_enu, x.unix_ms);
         let bits: Vec<f32> = f.iter().enumerate().flat_map(|(i, &b)| {
             let air = if i < 8 { HEADER_AIR[i] } else { b ^ MASK[i % 64] };
             (0..8).map(move |j| if (air >> j) & 1 == 1 { 1.0 } else { -1.0 })
@@ -402,28 +279,13 @@ pub fn synth_capture(lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, offset_
             }
         }
     }
-    // a little Gaussian smoothing of the frequency (GFSK), ±2.4 kHz
-    let w = (spb / 2.0).max(1.0) as usize;
-    let mut sm = vec![0f32; n];
-    let mut acc = 0f32;
-    for i in 0..n {
-        acc += freq[i];
-        if i >= w {
-            acc -= freq[i - w];
-        }
-        sm[i] = acc / w as f32;
-    }
-    let mut ph = 0f64;
-    for i in 0..n {
-        ph += 2.0 * std::f64::consts::PI * (offset_hz + 2400.0 * sm[i] as f64) / fs;
-        out[i] = Complex32::from_polar(0.3, ph as f32) + Complex32::new(noise * g.next(), noise * g.next());
-    }
-    out
+    fsk(&freq, spb, 2400.0, fs, offset_hz, noise, seed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sonde::Listener;
 
     #[test]
     fn mask_reproduces_the_header() {
@@ -471,15 +333,5 @@ mod tests {
             assert!((f.climb_ms.unwrap() - 5.0).abs() < 0.1 && (f.speed_kmh.unwrap() - 40.0).abs() < 1.0, "{f:?}");
             assert!(s.landing.is_none(), "rising: no landing yet");
         }
-    }
-
-    #[test]
-    fn landing_ahead_while_falling() {
-        let mut f = Frame { lat: Some(50.0), lon: Some(18.0), alt_m: Some(5250.0), climb_ms: Some(-10.0), speed_kmh: Some(36.0), heading: Some(90.0), ..Default::default() };
-        let (la, lo) = landing(&f, 250.0).unwrap();
-        // 500 s at 10 m/s eastwards: 5 km east
-        assert!((la - 50.0).abs() < 1e-6 && ((lo - 18.0) * 111_320.0 * 50f64.to_radians().cos() - 5000.0).abs() < 1.0);
-        f.climb_ms = Some(5.0);
-        assert!(landing(&f, 250.0).is_none());
     }
 }

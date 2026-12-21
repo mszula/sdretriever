@@ -25,11 +25,14 @@ import { shownFreq, type Entry } from "../signals.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
+import { sondeName } from "../sonde.ts";
+import { sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
+import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
+import { AisSection } from "./Ais.tsx";
 import { AprsSection } from "./Aprs.tsx";
-import { sourcesText } from "./Dmr.tsx";
 import { openCard, PlayKey, Rows, Tool, type Row } from "./parts.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
 import { sondeFacts } from "./Sonde.tsx";
@@ -45,8 +48,8 @@ export function ScreenHeader({ id }: { id: ScreenId }) {
   return (
     <PageHead title={tr(screen.label)} kind={signatureOfScreen(id)} ink={inkOfScreen(id)} size={small ? 40 : 52} sub={tr(screen.about)}>
       {screen.bands && (
-        <Key light={!focused} on={focused} onClick={() => store.focusOn(focused ? null : id)}>
-          {focused ? tr("Scan the whole band") : tr("Scan only these bands")}
+        <Key light on={focused} icon="lamp" aria-pressed={focused} onClick={() => store.focusOn(focused ? null : id)}>
+          {tr("Scan only these bands")}
         </Key>
       )}
     </PageHead>
@@ -399,7 +402,7 @@ function AviationSummary({ entries, selected, drones }: Props & { drones: HeardD
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   const live = snap.sonde?.sondes ?? [];
-  const saved = sondes.filter((e) => !live.some((s) => s.serial === e.identity!.sonde!.serial));
+  const saved = sondes.filter((e) => !live.some((s) => sondeName(s) === sondeName(e.identity!.sonde!)));
   return (
     <>
       <Part title={tr("Aircraft (ADS-B)")}>
@@ -463,15 +466,15 @@ function AviationSummary({ entries, selected, drones }: Props & { drones: HeardD
             selected={selected}
             items={[
               ...live.map((s) => ({
-                key: `live-${s.serial}`,
+                key: `live-${sondeName(s)}`,
                 kind: "sonde" as const,
                 ink: "air" as const,
                 now: true,
-                name: tr("Radiosonde {serial}", { serial: s.serial }),
+                name: tr("Radiosonde {serial}", { serial: sondeName(s) }),
                 sub: tr("tracking, {facts}", { facts: sondeFacts(s, home).join(", ") }),
                 side: snap.sonde ? freqText(snap.sonde.freqHz) : undefined,
               })),
-              ...saved.map((e) => ({ ...rowOf(e), name: tr("Radiosonde {serial}", { serial: e.identity!.sonde!.serial }), sub: sondeFacts(e.identity!.sonde!, home).join(", ") })),
+              ...saved.map((e) => ({ ...rowOf(e), name: tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), sub: sondeFacts(e.identity!.sonde!, home).join(", ") })),
             ]}
           />
         </Part>
@@ -490,7 +493,8 @@ function VoiceSummary({ entries, selected }: Props) {
   const tetra = entries.filter((e) => e.identity?.tetra);
   const dect = entries.filter((e) => e.identity?.dect);
   const dmr = entries.filter((e) => e.identity?.dmr);
-  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr);
+  const digital = entries.filter((e) => e.identity?.voice && !e.identity.dmr);
+  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice);
   const items: Row[] = [
     ...tetra.map((e) => {
       const t = e.identity!.tetra!;
@@ -514,6 +518,11 @@ function VoiceSummary({ entries, selected }: Props) {
           .join(", "),
       };
     }),
+    ...digital.map((e) => {
+      const v = e.identity!.voice!;
+      const last = v.calls.at(-1);
+      return { ...rowOf(e), name: e.emitter?.label || v.modes.join(", "), sub: last ? voiceCallText(last) : tr("nobody named yet") };
+    }),
     ...dect.map((e) => ({
       ...rowOf(e),
       name: e.emitter?.label || tr("DECT base"),
@@ -529,7 +538,8 @@ function VoiceSummary({ entries, selected }: Props) {
         </Part>
       )}
       <AprsSection />
-      {items.length === 0 && <Nothing idle={tr("TETRA, DMR and DECT show up here. Start the scan.")} busy={tr("Nothing besides APRS yet.")} />}
+      <AisSection />
+      {items.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );
 }
@@ -553,8 +563,8 @@ function DevicesSummary({ entries, selected }: Props) {
   const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
   const lora = devices.filter((x) => isLora(x.d.message));
   const meters = devices.filter((x) => isMeter(x.d.message));
-  const networks = devices.filter((x) => isWpan(x.d.message));
-  const sensors = devices.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message) && !isWpan(x.d.message));
+  const networks = devices.filter((x) => isWpan(x.d.message) || isZwave(x.d.message));
+  const sensors = devices.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message) && !isWpan(x.d.message) && !isZwave(x.d.message));
   const r = region();
   // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…; and where its LoRa
   // channels are, when no sensor band's monitor already covers them; Zigbee's 2.4 GHz last
@@ -591,8 +601,8 @@ function DevicesSummary({ entries, selected }: Props) {
           {bands.map(({ hz, name, whyNot }) => {
             const here = !!sensing && Math.abs(sensing.freqHz - hz) < 150e3;
             return (
-              <Key key={hz} light={!here} on={here} icon={here ? "stop" : undefined} disabled={!!whyNot && !here} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
-                {here ? tr("End monitoring") : name}
+              <Key key={hz} light on={here} icon={here ? "stop" : "play"} aria-pressed={here} disabled={!!whyNot && !here} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
+                {name}
               </Key>
             );
           })}
@@ -615,9 +625,9 @@ function DevicesSummary({ entries, selected }: Props) {
         </Part>
       )}
       {networks.length > 0 && (
-        <Part title={tr("Zigbee and Thread")} note={trn(networks.length, "{n} network", "{n} networks")}>
+        <Part title={tr("Zigbee, Thread and Z-Wave")} note={trn(networks.length, "{n} network", "{n} networks")}>
           <Rows selected={selected} items={rows(networks)} />
-          <p className="t-small muted">{tr("Smart home networks. What the devices say is encrypted, so you only see which networks are there.")}</p>
+          <p className="t-small muted">{tr("Smart home networks. You see which ones are there and how many devices talk, not what they say.")}</p>
         </Part>
       )}
       {sensors.length > 0 && (

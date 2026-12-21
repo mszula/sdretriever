@@ -4,7 +4,7 @@
 // others and carries on from the same step afterwards.
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
-import init, { AcarsListener, AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -15,11 +15,13 @@ import {
   findDevice,
   openRetrying,
   type AcarsSummary,
+  type AisSummary,
   type Aircraft,
   type AprsHeard,
   type AprsStation,
   type DmrBurst,
   type DmrSummary,
+  type VoiceReport,
   type FromRadio,
   type ListenSettings,
   type ScanSettings,
@@ -52,7 +54,7 @@ const DAB_FS = 2_048_000; // DAB's own rate: 2048 samples a symbol
 const NARROW_FS = 2_000_000; // long narrow captures (VOR), decimated in WASM as they come
 /** The highest rate the RTL2832U delivers without dropping samples. */
 const MAX_FS = 2_560_000;
-/** The decoders' rate (as on HackRF): Mode S at 2 MS/s like dump1090 on the same sticks, APRS, DMR, RS41 and
+/** The decoders' rate (as on HackRF): Mode S at 2 MS/s like dump1090 on the same sticks, APRS, digital voice, radiosondes and
  *  VDL2 at their own rates decimated from it. */
 const DECODER_FS = 2_000_000;
 /** The device monitor's rate: ±1.08 MHz usable around where the stick tunes (see senseCenter). */
@@ -84,10 +86,10 @@ const MAX_STREAM_GAIN = 11 * GAIN_STEP;
 
 type Capture = Extract<ToRadio, { type: "capture" }>;
 type Listen = { freqHz: number; settings: ListenSettings; deemphasisUs: number };
-/** A decoder that follows a stream: aircraft, devices, APRS, DMR, radiosondes, VDL2, ACARS. One at a time, as on
- *  HackRF; a new one ends the one before. */
+/** A decoder that follows a stream: aircraft, devices, APRS, DMR, radiosondes, VDL2, ACARS, AIS. One at a time, as
+ *  on HackRF; a new one ends the one before. */
 type Session = {
-  kind: "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars";
+  kind: "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
   /** Where the stick tunes, and how fast it samples. */
   centerHz: number;
   fs: number;
@@ -672,7 +674,7 @@ async function runSession(s: Session) {
     await deadline(dev.setSampleRate(s.fs));
     await deadline(dev.setCenterFrequency(s.centerHz));
     // VDL2's aircraft arrive a little over the noise and need the full level; the rest are pulses with quiet between
-    const g = await autoGain(dev, s.centerHz, s.fs, s.kind === "vdl2" || s.kind === "acars" ? TARGET_RMS : PULSE_RMS);
+    const g = await autoGain(dev, s.centerHz, s.fs, ["vdl2", "acars", "ais"].includes(s.kind) ? TARGET_RMS : PULSE_RMS);
     if (session !== s) return;
     s.begin();
     let last = performance.now();
@@ -775,29 +777,33 @@ function aprsSession(freqHz: number): Session {
 
 /** DMR bursts on one channel. */
 function dmrSession(freqHz: number): Session {
-  let d: DmrListener | null = null;
+  let d: { bursts: DmrListener; voice: VoiceListener } | null = null;
   return {
     kind: "dmr",
     centerHz: freqHz - OFFSET_HZ,
     fs: DECODER_FS,
     begin() {
       if (d) return;
-      d = new DmrListener(DECODER_FS, OFFSET_HZ);
+      d = { bursts: new DmrListener(DECODER_FS, OFFSET_HZ), voice: new VoiceListener(DECODER_FS, OFFSET_HZ) };
       post({ type: "dmrListening", freqHz });
     },
-    push: (b) => d?.push(b),
+    push(b) {
+      d?.bursts.push(b);
+      d?.voice.push(b);
+    },
     report() {
-      if (d) post({ type: "dmr", summary: d.summary() as DmrSummary, recent: d.recent() as DmrBurst[], seconds: d.seconds() });
+      if (d) post({ type: "dmr", summary: d.bursts.summary() as DmrSummary, recent: d.bursts.recent() as DmrBurst[], voice: d.voice.summary() as VoiceReport, seconds: d.bursts.seconds() });
     },
     end(announce) {
-      d?.free();
+      d?.bursts.free();
+      d?.voice.free();
       d = null;
       if (announce) post({ type: "dmrListening", freqHz: null });
     },
   };
 }
 
-/** RS41 radiosondes (400–406 MHz). */
+/** Radiosondes (400–406 MHz). */
 function sondeSession(freqHz: number): Session {
   let so: SondeListener | null = null;
   return {
@@ -811,7 +817,7 @@ function sondeSession(freqHz: number): Session {
     },
     push: (b) => so?.push(b),
     report() {
-      if (so) post({ type: "sondes", sondes: so.sondes() as Sonde[], frames: so.frames(), seconds: so.seconds() });
+      if (so) post({ type: "sondes", sondes: so.sondes() as Sonde[], unnamed: so.unnamed() ?? null, frames: so.frames(), seconds: so.seconds() });
     },
     end(announce) {
       so?.free();
@@ -871,6 +877,31 @@ function acarsSession(freqHz: number): Session {
   };
 }
 
+/** AIS on both channels, `freqHz` halfway between them. */
+function aisSession(freqHz: number): Session {
+  const centerHz = freqHz - OFFSET_HZ;
+  let a: AisListener | null = null;
+  return {
+    kind: "ais",
+    centerHz,
+    fs: DECODER_FS,
+    begin() {
+      if (a) return;
+      a = new AisListener(DECODER_FS, centerHz);
+      post({ type: "aisListening", freqHz });
+    },
+    push: (b) => a?.push(b),
+    report() {
+      if (a) post({ type: "ais", summary: a.summary() as AisSummary, seconds: a.seconds() });
+    },
+    end(announce) {
+      a?.free();
+      a = null;
+      if (announce) post({ type: "aisListening", freqHz: null });
+    },
+  };
+}
+
 /** The session a message asks for, if it asks for one. */
 function sessionFor(m: ToRadio): Session | null {
   switch (m.type) {
@@ -888,6 +919,8 @@ function sessionFor(m: ToRadio): Session | null {
       return vdl2Session(m.channels);
     case "acars":
       return acarsSession(m.freqHz);
+    case "ais":
+      return aisSession(m.freqHz);
     default:
       return null;
   }
@@ -902,6 +935,7 @@ const STOPS: Partial<Record<ToRadio["type"], Session["kind"]>> = {
   stopSonde: "sonde",
   stopVdl2: "vdl2",
   stopAcars: "acars",
+  stopAis: "ais",
 };
 
 onmessage = async (e: MessageEvent<ToRadio>) => {

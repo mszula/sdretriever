@@ -149,8 +149,8 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
-| AIS | 161.975, 162.025 | ships → map (if there is water in range) | AIS-catcher (C++) | R | easy |
-| Radiosondes | 400-406 | RS41: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`rs41.rs`), modelled on rs1729 | H | exists |
+| AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
+| Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists; all but the RS41 checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Amateur radio, PMR446, CB | 27, 144-146, 430-440, 446 | active channels, repeaters, CTCSS, audio | our own FM/AM demodulator | R H | easy |
 | POCSAG/FLEX pagers | various | detection and parameters | multimon-ng (C) | R | easy |
@@ -163,10 +163,13 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
 | TETRA | 380-395, 410-430 | network, colour, LA | our own (`tetra.rs`) | H R | exists |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | our own (`dmr.rs`), modelled on dsd and MMDVM | H | exists |
+| D-STAR, YSF | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom (no audio) | our own (`dstar.rs`, `ysf.rs`) | R H | exists, checked on synthetic signals |
+| P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | our own (`p25.rs`) | R H | exists, checked on synthetic signals |
 | dPMR, NXDN | 146-174, 410-470 | colour code, groups, radio IDs | dsd-fme (C) | R | medium |
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | our own (`dect.rs`) | H | exists |
 | BLE | 2402-2480 | devices, manufacturer, Find My | our own (`ble.rs`) | H | exists |
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
+| Z-Wave | 865-869, 908-926 | networks (home ID), number of devices | our own (`zwave.rs`) | R H | exists, checked on synthetic signals |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | pictures of the Earth | SatDump (too big for WASM, our own decoder) + pass prediction | R H | hard, QFH antenna |
 | NOAA APT | 137 | nothing: the last one, NOAA-15, was switched off on 19.08.2025 | - | - | - |
@@ -236,7 +239,7 @@ Chrome, localhost (Vite)
 ## Legal scope
 
 The rule: we fully decode public and broadcast systems (radio, TV, ADS-B, AIS, APRS, amateur radio, radiosondes,
-weather satellites). Non-public systems (5G, LTE, GSM, TETRA, DMR, pagers, LoRaWAN, wM-Bus, Zigbee, Thread) only to
+weather satellites). Non-public systems (5G, LTE, GSM, TETRA, DMR, P25, pagers, LoRaWAN, wM-Bus, Zigbee, Thread, Z-Wave) only to
 the level of open broadcast metadata, without content, because the secrecy of communications under the Polish
 Electronic Communications Law (Prawo komunikacji elektronicznej) applies. This is not legal advice, only a safe
 default. A grey area that needs a deliberate decision: content from the public Meshtastic channel (the default key is

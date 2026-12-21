@@ -5,13 +5,11 @@ import { useEffect } from "react";
 import { ago, getLang, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import type { Sonde } from "../radio/protocol.ts";
+import { sondeName } from "../sonde.ts";
 import { store, useStore } from "../store.ts";
 import { INK, estimateIcon, homeMark, paint, useMap, type Point } from "./map.ts";
 import { Reads } from "./parts.tsx";
-import { Key } from "./ui.tsx";
-
-/** Radiosondes fly on 400–406 MHz (meteorological aids). */
-export const sondeRange = (hz: number) => hz >= 400e6 && hz <= 406.1e6;
+import { JobKey } from "./ui.tsx";
 
 function SondeMap({ sonde, home }: { sonde: Sonde; home: Point | null }) {
   const { el, map, layer, fitted } = useMap(14);
@@ -28,7 +26,7 @@ function SondeMap({ sonde, home }: { sonde: Sonde; home: Point | null }) {
     if (pts.length > 1) L.polyline(pts, { color: paint("air"), weight: 2.5, opacity: 0.8 }).addTo(g);
     if (f.lat !== null && f.lon !== null) {
       L.circleMarker([f.lat, f.lon], { radius: 7, color: "var(--surface)", weight: 2, fillColor: paint("air"), fillOpacity: 1 })
-        .bindTooltip(`${sonde.serial}${f.alt_m !== null ? `, ${Math.round(f.alt_m)} m` : ""}`, { permanent: true, direction: "right", offset: [8, 0] })
+        .bindTooltip(`${sondeName(sonde)}${f.alt_m !== null ? `, ${Math.round(f.alt_m)} m` : ""}`, { permanent: true, direction: "right", offset: [8, 0] })
         .addTo(g);
     }
     if (sonde.landing) {
@@ -84,7 +82,7 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
   const s = so?.sondes.at(-1) ?? saved;
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   return (
-    <Reads title={s ? tr("Radiosonde {serial}", { serial: s.serial }) : so ? tr("Sonde tracking") : tr("Maybe a radiosonde")}>
+    <Reads title={s ? tr("Radiosonde {serial}", { serial: sondeName(s) }) : so ? tr("Sonde tracking") : tr("Maybe a radiosonde")}>
       {s && <p>{sondeFacts(s, home).join(", ")}</p>}
       {s?.landing && (
         <p>
@@ -98,7 +96,9 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
           ? so.live
             ? s
               ? trn(so.frames, "{n} frame in {seconds} s. Scan paused.", "{n} frames in {seconds} s. Scan paused.", { seconds: Math.round(so.seconds) })
-              : tr("Waiting {seconds} s for a frame.", { seconds: Math.round(so.seconds) })
+              : so.unnamed
+                ? tr("Hearing a {kind} sonde. It needs up to half a minute to say its serial number.", { kind: so.unnamed })
+                : tr("Waiting {seconds} s for a frame.", { seconds: Math.round(so.seconds) })
             : tr("Tuning…")
           : s
             ? tr("Last heard {ago}.", { ago: ago(saved?.at ?? Date.now()) })
@@ -106,9 +106,7 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
       </p>
       {s && (s.last.lat !== null || s.trail.length > 0) && <SondeMap sonde={s} home={home} />}
       {(so || canFollow) && (
-        <Key light={!so} on={!!so} icon={so ? "stop" : undefined} onClick={() => (so ? store.endSonde() : store.followSonde(freq, emitterId))}>
-          {so ? tr("Stop tracking") : tr("Track the sonde")}
-        </Key>
+        <JobKey running={!!so} start={tr("Track the sonde")} end={tr("Stop tracking")} onStart={() => store.followSonde(freq, emitterId)} onEnd={() => store.endSonde()} />
       )}
     </Reads>
   );

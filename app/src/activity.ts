@@ -32,10 +32,11 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (snap.sensing?.radio === r.id && snap.sensing.freqHz === WPAN_HZ) return { phase: "decode", text: tr("listening for Zigbee and Thread in 2.4 GHz") };
   if (snap.sensing?.radio === r.id) return { phase: "decode", text: tr("listening for devices on {freq}", { freq: f(snap.sensing.freqHz) }) };
   if (snap.aprs?.radio === r.id) return { phase: "decode", text: tr("decoding APRS on {freq}", { freq: f(snap.aprs.freqHz) }) };
-  if (snap.dmr?.radio === r.id) return { phase: "decode", text: tr("decoding DMR on {freq}", { freq: f(snap.dmr.freqHz) }) };
+  if (snap.dmr?.radio === r.id) return { phase: "decode", text: tr("decoding digital voice on {freq}", { freq: f(snap.dmr.freqHz) }) };
   if (snap.sonde?.radio === r.id) return { phase: "decode", text: tr("following radiosondes on {freq}", { freq: f(snap.sonde.freqHz) }) };
   if (snap.vdl2?.radio === r.id) return { phase: "decode", text: tr("decoding VDL2 messages from aircraft") };
   if (snap.acars?.radio === r.id) return { phase: "decode", text: tr("decoding ACARS messages from aircraft") };
+  if (snap.ais?.radio === r.id) return { phase: "decode", text: tr("decoding AIS messages from ships") };
   if (r.recording) {
     return {
       phase: "sweep",

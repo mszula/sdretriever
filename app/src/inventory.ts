@@ -7,11 +7,12 @@ import { bandAt, type Category } from "./bands.ts";
 import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
+import type { AisHeard } from "./ais.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
-import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -19,7 +20,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 19;
+export const RECOGNITION_VERSION = 20;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -46,6 +47,8 @@ export type Identity = Classification & {
   sonde?: Sonde & { at: number };
   /** DMR heard here: colour codes, sources, calls (newest last), over recognition and listening. */
   dmr?: DmrHeard;
+  /** The other digital voice modes heard here: D-STAR, YSF, P25. */
+  voice?: VoiceHeard;
   /** A GSM cell's identity, the latest capture that named it on top of what earlier ones read. */
   gsm?: GsmReport & { at: number };
   /** A VOR's name and radial, or a localizer's, from the latest long capture. */
@@ -101,7 +104,7 @@ export type JournalEvent = {
   /** The visit it happened in (Visit.id). */
   visit?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -195,6 +198,28 @@ export function mergeDmr(old: DmrHeard | undefined, s: DmrSummary, startedAt: nu
   };
 }
 
+/** D-STAR, YSF or P25 on a channel over time: calls with times in ms since the epoch. */
+export type VoiceHeard = {
+  modes: string[];
+  nacs: number[];
+  calls: (Omit<VoiceCall, "first_s" | "last_s"> & { first: number; last: number })[];
+  at: number;
+};
+
+/** Adds a session (times in stream seconds from `startedAt`) to what was heard before; the last 50 calls stay. */
+export function mergeVoice(old: VoiceHeard | undefined, s: VoiceReport, startedAt: number, now: number): VoiceHeard {
+  const calls = s.calls.map(({ first_s, last_s, ...c }) => ({ ...c, first: startedAt + first_s * 1000, last: startedAt + last_s * 1000 }));
+  return {
+    modes: [...new Set([...(old?.modes ?? []), ...s.modes])],
+    nacs: [...new Set([...(old?.nacs ?? []), ...s.nacs])],
+    calls: [...(old?.calls ?? []), ...calls].slice(-50),
+    at: now,
+  };
+}
+
+/** The class of a signal that turned out to be one of them. */
+export const VOICE_CLASS: Record<string, string> = { "D-STAR": "dstar", YSF: "ysf", P25: "p25" };
+
 export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: number; last: number };
 
 /** A 433/868 MHz device or LoRa node over all monitoring sessions, with the frequency it was last heard on. Kept
@@ -243,6 +268,12 @@ async function upgrade(
     for (const a of aprs) void tx.objectStore("aprs").put({ ...a, visit: id });
     for (const d of devices) void tx.objectStore("devices").put({ ...d, visit: id });
   }
+}
+
+/** An identity after a listening session decoded the signal: what only looks had said gives way to that. */
+function decodedAs(old: Identity | undefined, cls: string, family: Classification["family"], now: number): Identity {
+  if (old && old.confidence >= 0.9) return old;
+  return { ...old, class: cls, family, confidence: 0.99, evidence: old?.evidence ?? [], at: now, v: RECOGNITION_VERSION };
 }
 
 export class Inventory {
@@ -315,7 +346,7 @@ export class Inventory {
   /** Anything was heard in a visit. */
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!this.visits.get(visit)?.acars;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!this.visits.get(visit)?.acars || !!this.visits.get(visit)?.ais;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -548,6 +579,7 @@ export class Inventory {
     dmr: DmrSummary | null = null,
     sonde: Sonde | null = null,
     nr: NrCell | null = null,
+    voice: VoiceReport | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -579,7 +611,7 @@ export class Inventory {
     const sameNr = !!oldNr && !!nr && Math.abs(oldNr.freq_hz - nr.freq_hz) < 50e3;
     if (nr && sameNr && !nr.sib1 && oldNr.sib1) nr = { ...nr, mib: nr.mib ?? oldNr.mib, sib1: oldNr.sib1 };
     if (fresh)
-      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}) };
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}), ...(old?.dmr ? { dmr: old.dmr } : {}), ...(old?.voice ? { voice: old.voice } : {}) };
     else e.identity = { ...old, at: now };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
@@ -591,6 +623,7 @@ export class Inventory {
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
     if (dmr) e.identity.dmr = mergeDmr(old?.dmr, dmr, now, now);
+    if (voice) e.identity.voice = mergeVoice(old?.voice, voice, now, now);
     if (sonde) e.identity.sonde = { ...sonde, at: now };
     if (gsm) {
       // SI2 and SI3 come round every couple of seconds: what one capture missed, an earlier one may have read
@@ -628,9 +661,7 @@ export class Inventory {
     const e = this.emitters.get(id);
     if (!e) return;
     const now = Date.now();
-    e.identity = e.identity
-      ? { ...e.identity, sonde: { ...s, at: now } }
-      : { class: "radiosonde", family: "aviation", confidence: 0.99, evidence: [], at: now, v: RECOGNITION_VERSION, sonde: { ...s, at: now } };
+    e.identity = { ...decodedAs(e.identity, "radiosonde", "aviation", now), sonde: { ...s, at: now } };
     await this.db.put("emitters", e);
   }
 
@@ -639,10 +670,16 @@ export class Inventory {
     const e = this.emitters.get(id);
     if (!e) return;
     const now = Date.now();
-    const dmr = mergeDmr(e.identity?.dmr, s, startedAt, now);
-    e.identity = e.identity
-      ? { ...e.identity, dmr }
-      : { class: "dmr", family: "voice", confidence: 0.99, evidence: [], at: now, v: RECOGNITION_VERSION, dmr };
+    e.identity = { ...decodedAs(e.identity, "dmr", "voice", now), dmr: mergeDmr(e.identity?.dmr, s, startedAt, now) };
+    await this.db.put("emitters", e);
+  }
+
+  /** The same for the other digital voice modes. */
+  async setVoice(id: number, s: VoiceReport, startedAt: number) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const now = Date.now();
+    e.identity = { ...decodedAs(e.identity, VOICE_CLASS[s.modes[0]], "voice", now), voice: mergeVoice(e.identity?.voice, s, startedAt, now) };
     await this.db.put("emitters", e);
   }
 
@@ -715,6 +752,11 @@ export class Inventory {
     const { heard, fresh } = addAcars(v.acars, messages, startedAt);
     await this.updateVisit(v, { last: Date.now(), acars: heard });
     return fresh;
+  }
+
+  /** Ships heard over AIS in the visit, as they stand. */
+  async saveAis(ais: AisHeard) {
+    await this.updateVisit(this.visit!, { last: Date.now(), ais });
   }
 
   async exportJson(): Promise<string> {

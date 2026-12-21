@@ -6,6 +6,7 @@ import { isMeter, meterFacts, meterIdentity, meterModel } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
 import type { IsmEvent } from "./radio/protocol.ts";
 import { isWpan, wpanFacts, wpanIdentity, wpanModel } from "./zigbee.ts";
+import { isZwave, zwaveFacts, zwaveIdentity } from "./zwave.ts";
 
 /** A reading with its unit, one phrase per field. */
 type Fmt = (v: number | string | boolean) => string;
@@ -49,6 +50,7 @@ export function ismModel(ev: IsmEvent): string {
   if (isLora(ev)) return loraModel(ev);
   if (isMeter(ev)) return meterModel(ev);
   if (isWpan(ev)) return wpanModel(ev);
+  if (isZwave(ev)) return ev.model;
   return isPulses(ev) ? tr("Unrecognised transmitter") : ev.model;
 }
 
@@ -76,6 +78,7 @@ export function ismFacts(ev: IsmEvent): string[] {
   if (isLora(ev)) return loraFacts(ev);
   if (isMeter(ev)) return meterFacts(ev);
   if (isWpan(ev)) return wpanFacts(ev);
+  if (isZwave(ev)) return zwaveFacts(ev);
   if (isPulses(ev)) {
     const changes = Number(ev.variants ?? 1) > 1;
     return [
@@ -98,6 +101,7 @@ export function ismIdentity(ev: IsmEvent): string {
   if (isLora(ev)) return loraIdentity(ev);
   if (isMeter(ev)) return meterIdentity(ev);
   if (isWpan(ev)) return wpanIdentity(ev);
+  if (isZwave(ev)) return zwaveIdentity(ev);
   if (isPulses(ev)) return Number(ev.variants ?? 1) > 1 ? "" : tr("code {value}", { value: String(ev.code) });
   return [ev.id !== undefined ? `id ${ev.id}` : null, ev.channel !== undefined ? tr("channel {channel}", { channel: String(ev.channel) }) : null]
     .filter(Boolean)

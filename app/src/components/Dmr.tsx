@@ -1,96 +1,56 @@
-// DMR: listening on a channel, what was heard there (colour code, who transmits, calls), and the channels on the
-// Radio comms screen. Only the open signalling: talkgroups and radio IDs from the call headers, no voice.
-import { ago, tr, trn } from "../i18n.ts";
-import type { DmrHeard } from "../inventory.ts";
-import type { DmrCall } from "../radio/protocol.ts";
+// Digital voice (DMR, D-STAR, YSF, P25): listening on a channel and what was heard there (who transmits, colour codes,
+// calls). Only the open signalling, from the headers of calls, no voice.
+import { ago, tr } from "../i18n.ts";
+import type { DmrHeard, VoiceHeard } from "../inventory.ts";
 import { store, useStore } from "../store.ts";
+import { callLines, heardText, sourcesText } from "../voice.ts";
 import { Reads } from "./parts.tsx";
-import { Key } from "./ui.tsx";
+import { JobKey } from "./ui.tsx";
 
-/** Who the bursts came from, by the code the decoder gives. */
-function sourceName(x: string): string {
-  switch (x) {
-    case "bs":
-      return tr("repeater");
-    case "ms":
-      return tr("handhelds");
-    case "direct":
-      return tr("direct mode");
-    case "rc":
-      return tr("reverse channel");
-    default:
-      return x;
-  }
-}
+type Props = { freq: number; emitterId?: number; saved: DmrHeard | null; savedVoice: VoiceHeard | null; canListen: boolean };
 
-export function sourcesText(s: string[]): string {
-  return s.map(sourceName).join(", ");
-}
-
-type CallRow = Omit<DmrCall, "first_s" | "last_s"> & { first: number; last: number };
-
-function callText(c: CallRow): string {
-  const who = c.group ? tr("group {id}", { id: c.target }) : tr("to radio {id}", { id: c.target });
-  return [
-    tr("{target} ← radio {source}", { target: who, source: c.source }),
-    c.slot && tr("slot {slot}", { slot: c.slot }),
-    c.emergency && tr("EMERGENCY"),
-    c.privacy && tr("encrypted"),
-  ]
-    .filter(Boolean)
-    .join(", ");
-}
-
-/** DMR is used on professional VHF/UHF (and 800/900 MHz) channels a few kHz wide. */
-export function dmrRange(hz: number): boolean {
-  return [[66e6, 88e6], [136e6, 174e6], [400e6, 480e6], [806e6, 941e6]].some(([lo, hi]) => hz >= lo && hz <= hi);
-}
-
-/** On a signal's card: what DMR said here, and listening for more. */
-export function DmrBlock({ freq, emitterId, saved, canListen }: { freq: number; emitterId?: number; saved: DmrHeard | null; canListen: boolean }) {
+/** On a signal's card: what digital voice said here, and listening for more. */
+export function DmrBlock({ freq, emitterId, saved, savedVoice, canListen }: Props) {
   const snap = useStore();
   const d = snap.dmr && Math.abs(snap.dmr.freqHz - freq) < 6.25e3 ? snap.dmr : null;
-  // this session's calls with wall-clock times, on top of the saved ones
-  const live: CallRow[] = d?.summary?.calls.map(({ first_s, last_s, ...c }) => ({ ...c, first: d.startedAt + first_s * 1000, last: d.startedAt + last_s * 1000 })) ?? [];
-  const calls = [...(saved?.calls ?? []), ...live].slice(-12).reverse();
-  const sources = [...new Set([...(saved?.sources ?? []), ...(d?.summary?.sources ?? [])])];
-  const ccs = [...new Set([...(saved?.colour_codes ?? []), ...(d?.summary?.colour_codes ?? [])])];
-  const s = d?.summary;
+  const union = <T,>(a: T[] = [], b: T[] = []) => [...new Set([...a, ...b])];
+  const sources = union(saved?.sources, d?.summary?.sources);
+  const ccs = union(saved?.colour_codes, d?.summary?.colour_codes);
+  const nacs = union(savedVoice?.nacs, d?.voice?.nacs);
+  const modes = [...(sources.length || ccs.length ? ["DMR"] : []), ...union(savedVoice?.modes, d?.voice?.modes)];
+  // this session's calls on top of the saved ones
+  const calls = callLines(saved, savedVoice, d).slice(-12).reverse();
+  const facts = [
+    sources.length > 0 && sourcesText(sources),
+    ccs.length > 0 && tr("colour code {cc}", { cc: ccs.join(", ") }),
+    nacs.length > 0 && `NAC ${nacs.map((n) => n.toString(16).toUpperCase().padStart(3, "0")).join(", ")}`,
+  ].filter(Boolean);
   return (
-    <Reads title={d ? tr("DMR monitoring") : "DMR"}>
-      {(sources.length > 0 || ccs.length > 0) && (
-        <p>{[sources.length > 0 && sourcesText(sources), ccs.length > 0 && tr("colour code {cc}", { cc: ccs.join(", ") })].filter(Boolean).join(", ")}</p>
-      )}
+    <Reads title={d ? tr("Digital voice monitoring") : modes.join(", ") || tr("Digital voice")}>
+      {facts.length > 0 && <p>{facts.join(", ")}</p>}
       <p className="muted">
         {d
           ? d.live
-            ? s?.bursts
-              ? trn(s.bursts, "{n} burst in {seconds} s, {voice} with voice. Scan paused.", "{n} bursts in {seconds} s, {voice} with voice. Scan paused.", {
-                  seconds: Math.round(d.seconds),
-                  voice: s.voice,
-                })
-              : tr("Quiet for {seconds} s. A repeater only transmits while someone talks.", { seconds: Math.round(d.seconds) })
+            ? (heardText(d.summary, d.voice, d.seconds) ?? tr("Quiet for {seconds} s. A repeater only transmits while someone talks.", { seconds: Math.round(d.seconds) }))
             : tr("Tuning…")
-          : sources.length
+          : modes.length
             ? tr("Shows who transmits and to which group. No audio.")
-            : tr("Could be a business or public service radio. Monitoring will tell if it's DMR.")}
+            : tr("Could be a business, public service or amateur radio. Monitoring will tell if it's DMR, D-STAR, YSF or P25.")}
       </p>
       {calls.length > 0 && (
         <ul className="rows">
           {calls.map((c, i) => (
             <li key={`${c.first}-${i}`} className="entry">
-              <span className="t-name">{callText(c)}</span>
+              <span className="t-name">{c.text}</span>
               <span className="t-small muted">
-                {[ago(c.first), `${Math.max(1, Math.round((c.last - c.first) / 1000))} s`, !c.ended && tr("end not heard")].filter(Boolean).join(", ")}
+                {[modes.length > 1 && c.mode, ago(c.first), `${Math.max(1, Math.round((c.last - c.first) / 1000))} s`, !c.ended && tr("end not heard")].filter(Boolean).join(", ")}
               </span>
             </li>
           ))}
         </ul>
       )}
       {(d || canListen) && (
-        <Key light={!d} on={!!d} icon={d ? "stop" : undefined} onClick={() => (d ? store.endDmr() : store.listenDmr(freq, emitterId))}>
-          {d ? tr("Stop monitoring") : tr("Monitor DMR")}
-        </Key>
+        <JobKey running={!!d} start={tr("Monitor digital voice")} end={tr("Stop monitoring")} onStart={() => store.listenDmr(freq, emitterId)} onEnd={() => store.endDmr()} />
       )}
     </Reads>
   );

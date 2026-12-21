@@ -61,9 +61,9 @@ station while the HackRF keeps scanning.
 | TV | DVB-T2 | channel and transmission parameters |
 | Cellular | 5G, LTE, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements | networks, channels, security, device makers |
-| Aviation | ADS-B, ACARS on VHF and VDL2, VOR, ILS, RS41 radiosondes, drones' Remote ID, AM voice | aircraft and sondes on a map, drones, messages, bearings, live audio |
-| Radio comms | TETRA, DMR, DECT, APRS | networks, talkgroups and radio IDs, stations on a map |
-| Devices | over 200 protocols through rtl_433, wireless M-Bus, LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread | weather sensors, remotes, meters, mesh nodes, smart home networks |
+| Aviation | ADS-B, ACARS on VHF and VDL2, VOR, ILS, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, AM voice | aircraft and sondes on a map, drones, messages, bearings, live audio |
+| Radio comms | TETRA, DMR, D-STAR, YSF, P25, DECT, APRS, AIS | networks, talkgroups and radio IDs, stations and ships on a map |
+| Devices | over 200 protocols through rtl_433, wireless M-Bus, LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread, Z-Wave | weather sensors, remotes, meters, mesh nodes, smart home networks |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
@@ -73,7 +73,7 @@ USB, LSB or CW, or recorded to [SigMF](https://sigmf.org).
 
 ## Receive only
 
-SDRetriever does not transmit. From systems that are not meant for the public (5G, LTE, GSM, TETRA, DMR, DECT, LoRaWAN, Zigbee) it
+SDRetriever does not transmit. From systems that are not meant for the public (5G, LTE, GSM, TETRA, DMR, P25, DECT, LoRaWAN, Zigbee, Z-Wave) it
 reads only the open signalling a network uses to introduce itself. It does not decode calls or message contents, break
 encryption or track subscribers. From the public Meshtastic channel and from MeshCore adverts it shows what a node
 says about itself, but not text messages or coordinates. It shows which meter is on the air, but not its readings, and

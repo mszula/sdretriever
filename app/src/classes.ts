@@ -50,11 +50,16 @@ const CLASS_LABELS: Record<string, string> = {
   lora: "LoRa",
   wmbus: "Wireless M-Bus",
   get wpan() { return tr("Zigbee or Thread"); },
+  zwave: "Z-Wave",
   gsm: "GSM",
   dmr: "DMR",
-  get radiosonde() { return tr("RS41 radiosonde"); },
+  dstar: "D-STAR",
+  ysf: "System Fusion (YSF)",
+  p25: "P25",
+  get radiosonde() { return tr("Radiosonde"); },
   vdl2: "VDL2 (ACARS)",
   acars: "ACARS",
+  get ais() { return tr("Ships (AIS)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
   get ofdm_wifi() { return tr("Wi-Fi"); },
@@ -98,6 +103,10 @@ export function classLabel(
   if (c.class === "wpan" && c.ism?.devices.length) {
     const ds = c.ism.devices;
     return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "Zigbee and Thread, {n} network", "Zigbee and Thread, {n} networks");
+  }
+  if (c.class === "zwave" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "Z-Wave, {n} network", "Z-Wave, {n} networks");
   }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb?.aircraft.length) return trn(c.adsb.aircraft.length, "{n} aircraft (ADS-B)", "{n} aircraft (ADS-B)");
@@ -249,10 +258,16 @@ export function evidenceText(e: Evidence): string | null {
       const planes = Number(e.detail);
       return planes ? `${messages}, ${trn(planes, "{n} aircraft", "{n} aircraft")}` : messages;
     }
+    case "ais_messages":
+      return `${trn(e.value, "{n} AIS message", "{n} AIS messages")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
     case "wpan_frames":
       return trn(e.value, "{n} IEEE 802.15.4 frame", "{n} IEEE 802.15.4 frames");
+    case "zwave_frames":
+      return trn(e.value, "{n} Z-Wave frame", "{n} Z-Wave frames");
     case "sonde_frames":
-      return trn(e.value, "{n} RS41 frame, sonde {serial}", "{n} RS41 frames, sonde {serial}", { serial: e.detail ?? "" });
+      return trn(e.value, "{n} frame, sonde {serial}", "{n} frames, sonde {serial}", { serial: e.detail ?? "" });
+    case "sonde_unnamed":
+      return tr("frames of a {kind} sonde", { kind: e.detail ?? "" });
     case "sonde_alt":
       return tr("altitude {alt} m", { alt: num(e.value) });
     case "dmr_sync": {
@@ -260,9 +275,12 @@ export function evidenceText(e: Evidence): string | null {
       const modes = (e.detail ?? "").split(",").map((x) => roles[x] ?? x).join(", ");
       return trn(e.value, "{n} DMR burst ({modes})", "{n} DMR bursts ({modes})", { modes });
     }
+    case "voice_frames":
+      return trn(e.value, "{n} {mode} frame", "{n} {mode} frames", { mode: e.detail ?? "" });
     case "dmr_cc":
       return tr("colour code {cc}", { cc: e.value });
     case "dmr_calls":
+    case "voice_calls":
       return trn(e.value, "{n} call with a header", "{n} calls with a header");
     case "gsm_sch":
       return trn(e.value, "{n} GSM sync burst, BSIC {bsic}", "{n} GSM sync bursts, BSIC {bsic}", { bsic: e.detail ?? "" });

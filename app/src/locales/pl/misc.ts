@@ -30,7 +30,7 @@ export const misc: Dict = {
   "Went silent: {name}": "Ucichł: {name}",
   "New device: {name}": "Nowe urządzenie: {name}",
   "Radiosonde {name}": "Radiosonda {name}",
-  "DMR call: {name}": "Rozmowa DMR: {name}",
+  "Radio call: {name}": "Rozmowa przez radio: {name}",
   "New APRS station: {name}": "Nowa stacja APRS: {name}",
   "New APRS station: {name} ({detail})": "Nowa stacja APRS: {name} ({detail})",
   "Aircraft on VDL2: {name}": "Samolot w VDL2: {name}",

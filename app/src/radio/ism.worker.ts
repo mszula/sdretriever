@@ -1,13 +1,14 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
 // message on the seam is not lost), through rtl_433 at the frequency asked for, LoRa across the whole stretch, and
-// Wireless M-Bus meters when their channel is in it. In 2.4 GHz: Zigbee and Thread in whole stretches, one at a time.
+// Wireless M-Bus meters and Z-Wave networks when their channels are in it. In 2.4 GHz: Zigbee and Thread in whole stretches, one at a time.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { ism_cu8, lora_scan, meter_scan, wpan_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { ism_cu8, lora_scan, meter_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
 import { cutShort, loraEvents, loraSpan } from "../lora.ts";
 import { meterEvents } from "../meters.ts";
 import { PULSES } from "../pulses.ts";
 import { wpanEvents } from "../zigbee.ts";
-import type { IsmEvent, LoraPacket, MeterTelegram, WpanReport } from "./protocol.ts";
+import { zwaveEvents } from "../zwave.ts";
+import type { IsmEvent, LoraPacket, MeterTelegram, WpanReport, ZwaveReport } from "./protocol.ts";
 import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.ts";
 
 export type ToIsm =
@@ -87,8 +88,9 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   const centerHz = c.freqHz - c.offsetHz;
   const hearsMeters = Math.abs(METERS_HZ - centerHz) + METERS_HALF_HZ < 0.5 * c.sampleRate;
   const meters = hearsMeters ? (meter_scan(data, c.sampleRate, centerHz) as MeterTelegram[]) : [];
+  const zwave = zwave_scan(data, c.sampleRate, centerHz) as ZwaveReport | null;
   // a telegram is a few milliseconds long
-  const spans = [...packets.map(loraSpan), ...meters.map((t): [number, number] => [t.at_s, t.at_s])];
+  const spans = [...packets.map(loraSpan), ...meters.map((t): [number, number] => [t.at_s, t.at_s]), ...(zwave?.networks ?? []).map((n): [number, number] => [n.first_s, n.first_s])];
   const own = (evs: IsmEvent[], from: string) => {
     for (const ev of evs as Rtl433Event[]) {
       const key = `${from}|${deviceKey(ev)}`;
@@ -101,8 +103,9 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   for (const j of joined) own(loraEvents(j.packets, centerHz, j.startS), "lora");
   own(loraEvents(packets, centerHz, startS), "lora");
   own(meterEvents(meters, centerHz, startS), "meter");
+  if (zwave) own(zwaveEvents(zwave, startS), "zwave");
   for (const ev of events) {
-    // the pulse analyser sees LoRa's chirps and the meters' telegrams as an unknown transmitter
+    // the pulse analyser sees LoRa's chirps, the meters' telegrams and Z-Wave as an unknown transmitter
     if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a - 0.1 && eventSeconds(ev) <= b + 0.1)) continue;
     const at = startS + eventSeconds(ev);
     const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });

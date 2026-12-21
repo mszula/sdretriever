@@ -81,7 +81,6 @@
 .row .t-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row[data-dim] .t-name { font-weight: 400; }
 .row:not(button) { cursor: default; }
-.row:not(button):hover { background: none; }
 .row.plain { grid-template-columns: 28px minmax(0, 1fr) minmax(76px, auto); }
 .mark-icon { display: inline-block; margin-right: 6px; vertical-align: -2px; }
 .mark-icon .icon { width: 16px; height: 16px; }
@@ -141,7 +140,7 @@
 .map .leaflet-control-attribution a { color: var(--ink); }
 .map .leaflet-bar { border: 0; box-shadow: none; }
 .map .leaflet-bar a { width: 32px; height: 32px; line-height: 30px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); }
-.map .leaflet-bar a:hover { background: var(--lamp-dim); }
+.map .leaflet-bar a:hover { background: linear-gradient(var(--hover), var(--hover)) var(--surface); }
 .map .leaflet-bar a:first-child { border-radius: var(--radius-field) var(--radius-field) 0 0; border-bottom: 0; }
 .map .leaflet-bar a:last-child { border-radius: 0 0 var(--radius-field) var(--radius-field); }
 .map .leaflet-tooltip { border: 0; border-radius: var(--radius-tag); background: var(--surface); color: var(--ink); box-shadow: none; padding: 1px 5px; font-size: 13px; line-height: 16px; font-weight: 600; font-stretch: 75%; }
@@ -155,9 +154,17 @@
 
 /* ---------- narrower ---------- */
 @media (max-width: 1340px) {
-  .pages a { padding: 0 11px; }
+  .pages a { padding: 0 10px; font-stretch: 86%; }
   .receiver .panel { column-gap: 20px; }
+  .receiver .keys button { padding: 0 9px; font-stretch: 78%; }
   .receiver .panel label, .receiver .panel .sq { width: 156px; }
+}
+/* every page stays in sight: narrower letters first, then no counts */
+@media (min-width: 861px) and (max-width: 1240px) {
+  .pages { gap: 2px; }
+  .pages a { padding: 0 8px; font-stretch: 75%; }
+  .pages a .n { display: none; }
+  .pages .gap { flex-basis: 8px; }
 }
 @container page (max-width: 700px) { .group, .part { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1100px) {
@@ -172,7 +179,9 @@
   .top .doing li { flex-wrap: wrap; row-gap: 0; }
   .top .doing .txt { order: 1; flex: 1 0 100%; white-space: normal; }
   .top .doing { order: 3; flex-basis: 100%; justify-items: start; text-align: left; }
-  .pages a { height: 46px; padding: 0 14px; }
+  .top .split { flex: 1 0 100%; }
+  .top .split .key:first-child { flex: 1; }
+  .pages a { height: 46px; padding: 0 14px; font-stretch: 93%; }
   .pages a[aria-current="page"] { height: 50px; }
   .pages .gap { flex: 0 0 8px; }
   .main { padding-top: 20px; }
@@ -190,7 +199,7 @@
   .receiver .panel > :is(label, .sq) { width: auto; }
   .receiver .panel > :is(.keys, .field) { grid-column: 1 / -1; }
   .receiver .keys { display: flex; }
-  .receiver .keys button { flex: 1; min-width: 0; padding: 0; }
+  .receiver .keys button { flex: 1 0 auto; min-width: 0; padding: 0 6px; }
   .receiver .freq { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: end; gap: 0 20px; }
   .receiver .tuning { font-size: 36px; line-height: 40px; }
   .receiver .now { grid-row: 1; grid-column: 1; gap: 0; }

@@ -73,7 +73,7 @@ export const SCREENS: Screen[] = [
   {
     id: "voice",
     label: msg("Radio comms"),
-    about: msg("Radio amateurs, emergency services, businesses and cordless phones."),
+    about: msg("Radio amateurs, ships, emergency services, businesses and cordless phones."),
     bands: [
       [26, 28],
       [136, 175],
@@ -84,7 +84,7 @@ export const SCREENS: Screen[] = [
   {
     id: "devices",
     label: msg("Devices"),
-    about: msg("Weather sensors, remotes, meters, LoRa (Meshtastic, MeshCore, LoRaWAN, APRS), Zigbee and Thread."),
+    about: msg("Weather sensors, remotes, meters, LoRa (Meshtastic, MeshCore, LoRaWAN, APRS), Zigbee, Thread and Z-Wave."),
     bands: [
       [169, 170],
       [314, 316],

@@ -12,7 +12,7 @@ import { compass, formatDistance, offset } from "../locate.ts";
 import { store, useStore, type AprsSession } from "../store.ts";
 import { arrow, escape, homeMark, named, paint, shape, useMap, type Point } from "./map.ts";
 import { Reads, Tool } from "./parts.tsx";
-import { Key, Part, Select, Why } from "./ui.tsx";
+import { JobKey, Part, Select, Why } from "./ui.tsx";
 
 const MARK = paint("voice");
 
@@ -205,9 +205,7 @@ export function AprsCardBlock() {
         {n ? trn(n, "{n} station on the Radio comms page.", "{n} stations on the Radio comms page.") : tr("Stations show up on the Radio comms page.")}
       </p>
       <Why reason={a ? null : store.whyNot("aprs", aprsHz())}>
-        <Key light={!a} on={!!a} icon={a ? "stop" : undefined} disabled={!a && !store.canDo("aprs", aprsHz())} onClick={() => (a ? store.endAprs() : store.listenAprs())}>
-          {a ? tr("End monitoring") : tr("Monitor APRS")}
-        </Key>
+        <JobKey running={!!a} start={tr("Monitor APRS")} end={tr("End monitoring")} disabled={!store.canDo("aprs", aprsHz())} onStart={() => store.listenAprs()} onEnd={() => store.endAprs()} />
       </Why>
     </Reads>
   );

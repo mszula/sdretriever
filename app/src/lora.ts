@@ -5,6 +5,7 @@ import { symbolName, weatherText } from "./aprs.ts";
 import { num, tr, trn } from "./i18n.ts";
 import type { AprsWeather, IsmEvent, LoraPacket } from "./radio/protocol.ts";
 import { isWpan, mergeWpan } from "./zigbee.ts";
+import { isZwave, mergeZwave } from "./zwave.ts";
 
 /** The start of a packet the capture's end cut off: its CRC never came. */
 export const cutShort = (p: LoraPacket, seconds: number) => p.header && p.has_crc && p.crc_ok === null && loraSpan(p)[1] > seconds;
@@ -110,6 +111,7 @@ export function loraSpan(p: LoraPacket): [number, number] {
 /** A device's messages merge (a node names itself every few hours, its readings come in between). */
 export function mergeMessage(old: IsmEvent, ev: IsmEvent): IsmEvent {
   if (isWpan(old) && isWpan(ev)) return mergeWpan(old, ev);
+  if (isZwave(old) && isZwave(ev)) return mergeZwave(old, ev);
   return isLora(old) && isLora(ev) ? { ...old, ...ev } : ev;
 }
 

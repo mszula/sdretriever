@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_acars, add_lora, add_meter, add_wpan } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_dstar, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_acars, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -9,7 +9,7 @@ import { ListenChain } from "./listen-chain.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, Aircraft, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, Vdl2Summary, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -32,6 +32,8 @@ const SCENE: Emitter[] = [
   { mhz: 127.6, widthKhz: 10, db: 22, duty: 0.35 },
   { mhz: 131.725, widthKhz: 12, db: 20, duty: 0.2 }, // ACARS
   { mhz: 144.8, widthKhz: 12, db: 24, duty: 0.15 },
+  { mhz: 161.975, widthKhz: 20, db: 22, duty: 0.2 }, // AIS, both channels
+  { mhz: 162.025, widthKhz: 20, db: 22, duty: 0.2 },
   { mhz: 223.936, widthKhz: 1536, db: 24, duty: 1 },
   { mhz: 229.072, widthKhz: 1536, db: 20, duty: 1 },
   { mhz: 425.5, widthKhz: 25, db: 26, duty: 1 },
@@ -41,7 +43,9 @@ const SCENE: Emitter[] = [
   { mhz: 433.775, widthKhz: 125, db: 20, duty: 0.05 }, // a radio amateur's weather station, LoRa APRS
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 },
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
+  { mhz: 438.55, widthKhz: 8, db: 22, duty: 0.4 }, // a radio amateurs' D-STAR repeater
   { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
+  { mhz: 405.3, widthKhz: 12, db: 18, duty: 1 }, // DFM-09 radiosonde
   { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
@@ -52,6 +56,7 @@ const SCENE: Emitter[] = [
   { mhz: 868.3, widthKhz: 200, db: 24, duty: 0.06 },
   { mhz: 868.95, widthKhz: 180, db: 20, duty: 0.05 }, // water meter, Wireless M-Bus mode T
   { mhz: 869.525, widthKhz: 250, db: 22, duty: 0.04 }, // Meshtastic nodes, LongFast
+  { mhz: 869.85, widthKhz: 130, db: 20, duty: 0.03 }, // Z-Wave, 100 kbit/s
   { mhz: 921.6, widthKhz: 200, db: 24, duty: 1 }, // the railway's GSM-R, ARFCN 957
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
   { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
@@ -131,8 +136,12 @@ const fmStations = () => SCENE.map((e, i) => ({ e, i })).filter(({ e }) => e.wid
 /** Where the demo's aircraft fly when the browser gives no position: Warsaw. */
 /** The demo gate remote (fixed-code OOK, pressed every 9 s): rtl_433 has no decoder for it, its analyser describes it. */
 const REMOTE_HZ = 433.92e6;
+const DSTAR_HZ = 438.55e6;
+const DFM_HZ = 405.3e6;
 /** Just before the demo meter calls (every 8 s, from the third second on). */
 const METER_T0 = 2.8;
+/** Just before a frame of the demo's Z-Wave network (every 5 s, from the second second on). */
+const ZWAVE_T0 = 1.8;
 const DEMO_SKY = { lat: 52.23, lon: 21.01 };
 let sky = DEMO_SKY;
 const flightStart = performance.now();
@@ -157,9 +166,21 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
+  // another maker's on 405.3 MHz; it takes longer than a capture to say its serial number
+  if (Math.abs(DFM_HZ - centerHz) < fs / 2 - 50e3) {
+    const cs8 = synth_dfm(fs, DFM_HZ - centerHz, 900.2, seconds, sky.lat, sky.lon, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
   // DMR: the demo repeater on 456.3 MHz
   if (Math.abs(456.3e6 - centerHz) < fs / 2 - 50e3) {
     const cs8 = synth_dmr(fs, 456.3e6 - centerHz, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // D-STAR: the amateur repeater on 438.55 MHz, a transmission that begins in the capture
+  if (Math.abs(DSTAR_HZ - centerHz) < fs / 2 - 50e3) {
+    const cs8 = synth_dstar(fs, DSTAR_HZ - centerHz, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -193,12 +214,14 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
     add_lora(cs8, fs, centerHz, loraT0);
     add_meter(cs8, fs, centerHz, METER_T0);
+    add_zwave(cs8, fs, centerHz, ZWAVE_T0);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  if (Math.abs(869.525e6 - centerHz) < fs / 2 - 150e3 || Math.abs(868.1e6 - centerHz) < fs / 2 - 150e3) {
+  if (Math.abs(869.85e6 - centerHz) < fs / 2 - 100e3 || Math.abs(869.525e6 - centerHz) < fs / 2 - 150e3 || Math.abs(868.1e6 - centerHz) < fs / 2 - 150e3) {
     const cs8 = synth_lora(fs, centerHz, loraT0, seconds, id);
     add_meter(cs8, fs, centerHz, METER_T0);
+    add_zwave(cs8, fs, centerHz, ZWAVE_T0);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -248,6 +271,12 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   // ACARS on 131.725 MHz, a message just after the capture starts
   if (Math.abs(131.725e6 - centerHz) < fs / 2 - 100e3) {
     const cs8 = synth_acars(fs, centerHz, 1, seconds, id);
+    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    return;
+  }
+  // AIS on its two channels: a message a second, on each in turn
+  if (Math.abs(162e6 - centerHz) < fs / 2 - 100e3) {
+    const cs8 = synth_ais(fs, centerHz, (performance.now() / 1000) % 1200, seconds, sky.lat, sky.lon, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -331,6 +360,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   if (settings.mode === "dab") {
@@ -375,6 +405,7 @@ function sense(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
@@ -393,6 +424,7 @@ function sense(freqHz: number) {
         : synth_ism(SENSE_FS, Math.abs(freqHz - 868.3e6) < 1.5e6 ? SENSE_OFFSET + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
     add_lora(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_meter(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
+    add_zwave(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     ismClient!.push(chunk);
     t += 0.25;
   }, 250);
@@ -444,6 +476,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   sky = around ?? DEMO_SKY;
@@ -484,6 +517,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   const at = around ?? DEMO_SKY;
@@ -503,7 +537,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
 }
 
 let dmrTimer: ReturnType<typeof setInterval> | null = null;
-let dmr: DmrListener | null = null;
+let dmr: { bursts: DmrListener; voice: VoiceListener } | null = null;
 
 /** The demo repeater: 12 s of synthetic DMR at 250 kS/s, played in a loop at real-time pace. */
 function startDmr(freqHz: number) {
@@ -515,22 +549,25 @@ function startDmr(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 250e3;
-  const tape = synth_dmr(fs, 50e3, 12, 7);
-  const d = new DmrListener(fs, 50e3);
+  const tape = Math.abs(freqHz - DSTAR_HZ) < 10e3 ? synth_dstar(fs, 50e3, 12, 7) : synth_dmr(fs, 50e3, 12, 7);
+  const d = { bursts: new DmrListener(fs, 50e3), voice: new VoiceListener(fs, 50e3) };
   dmr = d;
   const chunk = Math.round(fs * 0.5) * 2;
   let at = 0;
   let last = performance.now();
   post({ type: "dmrListening", freqHz });
   dmrTimer = setInterval(() => {
-    d.push(tape.subarray(at, at + chunk));
+    const piece = tape.subarray(at, at + chunk);
+    d.bursts.push(piece);
+    d.voice.push(piece);
     at = at + chunk >= tape.length ? 0 : at + chunk;
     if (performance.now() - last >= 1000) {
       last = performance.now();
-      post({ type: "dmr", summary: d.summary() as DmrSummary, recent: d.recent() as DmrBurst[], seconds: d.seconds() });
+      post({ type: "dmr", summary: d.bursts.summary() as DmrSummary, recent: d.bursts.recent() as DmrBurst[], voice: d.voice.summary() as VoiceReport, seconds: d.bursts.seconds() });
     }
   }, 500);
 }
@@ -538,7 +575,7 @@ function startDmr(freqHz: number) {
 let sondeTimer: ReturnType<typeof setInterval> | null = null;
 let sondeListener: SondeListener | null = null;
 
-/** The demo sonde: a second of synthetic RS41 at 250 kS/s each second, starting 10 minutes into the flight. */
+/** The demo sondes: a second of synthetic RS41 (or DFM) at 250 kS/s each second, starting 10 minutes into the flight. */
 function startSonde(freqHz: number, around: { lat: number; lon: number } | null) {
   stopListen(false);
   stopTrack(false);
@@ -548,6 +585,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopSonde(false, false);
   stopVdl2(false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   const at = around ?? DEMO_SKY;
@@ -557,9 +595,9 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   let t = 600.7;
   post({ type: "sondeListening", freqHz });
   sondeTimer = setInterval(() => {
-    s.push(synth_rs41(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)));
+    s.push((Math.abs(freqHz - DFM_HZ) < 10e3 ? synth_dfm : synth_rs41)(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)));
     t += 1;
-    post({ type: "sondes", sondes: s.sondes() as Sonde[], frames: s.frames(), seconds: s.seconds() });
+    post({ type: "sondes", sondes: s.sondes() as Sonde[], unnamed: s.unnamed() ?? null, frames: s.frames(), seconds: s.seconds() });
   }, 1000);
 }
 
@@ -576,6 +614,7 @@ function startVdl2() {
   stopSonde(false);
   stopVdl2(false, false);
   stopAcars(false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 250e3;
@@ -603,6 +642,7 @@ function startAcars(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false, false);
+  stopAis(false);
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 1e6;
@@ -624,6 +664,46 @@ function stopAcars(resume = true, announce = true) {
   acarsListener?.free();
   acarsListener = null;
   if (announce) post({ type: "acarsListening", freqHz: null });
+  if (resume && lastScan) void scan(lastScan, true);
+}
+
+let aisTimer: ReturnType<typeof setInterval> | null = null;
+let aisListener: AisListener | null = null;
+
+/** The demo's ships: a second of synthetic 1 MS/s at a time, at real-time pace (a message in each). */
+function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopAis(false, false);
+  if (timer) clearInterval(timer);
+  timer = null;
+  sky = around ?? DEMO_SKY;
+  const fs = 1e6;
+  const center = freqHz - 200e3;
+  const a = new AisListener(fs, center);
+  aisListener = a;
+  let t = Math.floor((performance.now() / 1000) % 1200) - 0.5;
+  post({ type: "aisListening", freqHz });
+  aisTimer = setInterval(() => {
+    a.push(synth_ais(fs, center, t, 1, sky.lat, sky.lon, Math.round(t)));
+    t += 1;
+    post({ type: "ais", summary: a.summary() as AisSummary, seconds: a.seconds() });
+  }, 1000);
+}
+
+function stopAis(resume = true, announce = true) {
+  if (!aisTimer) return;
+  clearInterval(aisTimer);
+  aisTimer = null;
+  aisListener?.free();
+  aisListener = null;
+  if (announce) post({ type: "aisListening", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
 }
 
@@ -651,7 +731,8 @@ function stopDmr(resume = true, announce = true) {
   if (!dmrTimer) return;
   clearInterval(dmrTimer);
   dmrTimer = null;
-  dmr?.free();
+  dmr?.bursts.free();
+  dmr?.voice.free();
   dmr = null;
   if (announce) post({ type: "dmrListening", freqHz: null });
   if (resume && lastScan) void scan(lastScan, true);
@@ -730,6 +811,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopVdl2") stopVdl2();
   else if (m.type === "acars") startAcars(m.freqHz);
   else if (m.type === "stopAcars") stopAcars();
+  else if (m.type === "ais") startAis(m.freqHz, m.around);
+  else if (m.type === "stopAis") stopAis();
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);
@@ -739,6 +822,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopSonde(false);
     stopVdl2(false);
     stopAcars(false);
+    stopAis(false);
     lastScan = null;
     hold = false;
     if (timer) clearInterval(timer);

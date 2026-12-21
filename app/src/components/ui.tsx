@@ -1,6 +1,6 @@
-// The controls. A Key moves a radio: it has travel, stays pressed and lit for as long as the radio does what it
-// says. A Button moves data and is flat. What can't be used now is hatched and says why next to it (Why), never
-// in a tooltip.
+// The controls. A Key moves a radio: it has travel, and for as long as the radio does what it says it stays pressed
+// and its sign is lit. A pressed key is the same key: its face, size and place never change. A Button moves data and
+// is flat. What can't be used now is hatched and says why next to it (Why), never in a tooltip.
 import { Fragment, useId, useRef, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
 import { num, tr } from "../i18n.ts";
@@ -16,6 +16,7 @@ const ICONS = {
   play: <path className="f" d="M5 3l12 7-12 7z" />,
   stop: <rect className="f" x="4" y="4" width="12" height="12" />,
   record: <circle className="f" cx="10" cy="10" r="6" />,
+  lamp: <circle className="lamp" cx="10" cy="10" r="6" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
   down: <path d="M5 8l5 5 5-5" />,
   right: <path d="M8 5l5 5-5 5" />,
@@ -39,15 +40,34 @@ export function Icon({ name }: { name: IconName }) {
 
 // ---------- keys: they move a radio ----------
 
-/** `on`: the radio is doing it now. The label then says what pressing the key ends. */
-type KeyProps = Btn & { on?: boolean; big?: boolean; light?: boolean; icon?: IconName };
+/** `on`: the radio is doing it now; needs an icon, which is what lights up. `other`: the label the key has in its
+ *  other state. It keeps room for the longer one, so that pressing it moves nothing around it. */
+type KeyProps = Btn & { on?: boolean; big?: boolean; light?: boolean; icon?: IconName; other?: string };
 
-export function Key({ on, big, light, icon, children, className, ...rest }: KeyProps) {
+export function Key({ on, big, light, icon, other, children, className, ...rest }: KeyProps) {
   return (
     <button type="button" className={cls("key", big && "big", light && "light", rest.disabled && "hatch", className)} data-on={on || undefined} {...rest}>
       {icon && <Icon name={icon} />}
-      {children}
+      {other === undefined ? (
+        children
+      ) : (
+        <span className="either">
+          <span>{children}</span>
+          <span aria-hidden="true">{other}</span>
+        </span>
+      )}
     </button>
+  );
+}
+
+/** The key of a longer job: starts it, stays pressed while it goes on, and ends it. */
+export function JobKey({
+  running, start, end, onStart, onEnd, disabled, ...key
+}: Omit<KeyProps, "on" | "icon" | "other" | "onClick"> & { running: boolean; start: string; end: string; onStart: () => void; onEnd: () => void }) {
+  return (
+    <Key light on={running} icon={running ? "stop" : "play"} other={running ? start : end} disabled={disabled && !running} onClick={running ? onEnd : onStart} {...key}>
+      {running ? end : start}
+    </Key>
   );
 }
 
@@ -58,7 +78,7 @@ export function SplitKey({
   return (
     <span className="split">
       <Key {...key} />
-      <span className={cls("key pick", key.big && "big", key.light && "light", key.disabled && "hatch")}>
+      <span className={cls("key pick", key.big && "big", key.light && "light", key.disabled && "hatch")} data-off={key.disabled || undefined}>
         <select aria-label={pickLabel} value={value} onChange={(e) => onPick(e.target.value)} disabled={key.disabled}>
           {options.map(([v, t]) => (
             <option key={v} value={v}>

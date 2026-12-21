@@ -10,6 +10,7 @@ import type { BleReport } from "./radio/protocol.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
 import { kindShort, shownFreq, type Entry } from "./signals.ts";
 import { radioLabel, store, type Unchecked } from "./store.ts";
+import { sondeName } from "./sonde.ts";
 import { country } from "./tetra.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 
@@ -53,13 +54,13 @@ export function flagName(e: Entry): string | null {
     return n.drone ? ssidLabel(n) : (n.ssid ?? tr("Wi-Fi"));
   }
   if (i.vor) return `${i.vor.kind === "ils" ? "ILS" : "VOR"} ${i.vor.ident ?? ""}`.trim();
-  if (i.sonde) return i.sonde.serial;
+  if (i.sonde) return sondeName(i.sonde);
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
   if (i.ism?.devices.length) {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(i.ism.devices.length, "{n} device", "{n} devices");
   }
-  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", vdl2: "VDL2", acars: "ACARS", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", wifi_beacons: tr("Wi-Fi") };
+  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", vdl2: "VDL2", acars: "ACARS", ais: "AIS", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
   if (i.class === "am_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
@@ -99,8 +100,8 @@ function readings(e: Entry): string {
   if (i.ism?.devices.length) {
     const ds = i.ism.devices;
     return ds.length === 1
-      ? // the names of LoRa nodes, meters and Zigbee networks have the identity in them (classLabel)
-        [i.class !== "lora" && i.class !== "wmbus" && i.class !== "wpan" && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
+      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks have the identity in them (classLabel)
+        [i.class !== "lora" && i.class !== "wmbus" && i.class !== "wpan" && i.class !== "zwave" && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
       : ds.map((d) => [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" ")).join(", ");
   }
   if (i.dect) return i.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ");

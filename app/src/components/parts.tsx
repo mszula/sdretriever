@@ -7,7 +7,7 @@ import type { Ink, SignatureKind } from "../inks.ts";
 import { select } from "../router.ts";
 import type { Entry } from "../signals.ts";
 import { Signature } from "./Signature.tsx";
-import { Key, Meter, Why } from "./ui.tsx";
+import { JobKey, Key, Meter, Why } from "./ui.tsx";
 
 export type Row = {
   key: string;
@@ -99,9 +99,7 @@ export function Tool({ text, running, start, end, blocked, onStart, onEnd, child
       <Why reason={running ? null : blocked}>
         <div className="line">
           {children}
-          <Key light={!running} on={running} icon={running ? "stop" : undefined} disabled={!running && !!blocked} onClick={running ? onEnd : onStart}>
-            {running ? end : start}
-          </Key>
+          <JobKey running={running} start={start} end={end} disabled={!!blocked} onStart={onStart} onEnd={onEnd} />
         </div>
       </Why>
     </div>

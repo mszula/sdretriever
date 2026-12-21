@@ -20,6 +20,7 @@ import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./scree
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
+import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { stationWhat } from "./aprs.ts";
 import { visitFor } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
@@ -30,13 +31,18 @@ import { AIRSPYHF_USB_FILTERS } from "./radio/airspyhf.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import { RTL_USB_FILTERS } from "./radio/rtlsdr-ids.ts";
 import { carriersAt, nrCentres, nrNames } from "./carriers.ts";
+import { sondeName } from "./sonde.ts";
+import { dmrCallText, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
+import { isZwave } from "./zwave.ts";
 import type {
   Aircraft,
+  AisSummary,
   AprsHeard,
   AprsStation,
   DmrBurst,
   DmrSummary,
+  VoiceReport,
   Sonde,
   Vdl2Summary,
   AcarsMessage,
@@ -100,8 +106,8 @@ const TV = { ratePerHz: 8 / 7, seconds: 0.5 };
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
-/** ACARS is read from the narrow captures, analysed about this long after they began. */
-const ACARS_CAPTURE_MS = 3_000;
+/** ACARS and AIS are read from the narrow captures, analysed about this long after they began. */
+const HEARD_AGO_MS = 3_000;
 /** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
  *  multiframes, so SI2–SI4 all come round. */
 const GSM = { sampleRate: 13e6 / 6, seconds: 2, span: 1.4e6 };
@@ -124,12 +130,12 @@ const ANALYSIS_TIMEOUT_MS = 60_000;
 const FAILED_RETRY_MS = 30 * 60_000;
 
 /** What a radio can be asked to do besides sweeping. */
-export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars";
+export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
 
 const FEATURES: Record<RadioKind, ReadonlySet<Feature>> = {
-  hackrf: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars"]),
+  hackrf: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"]),
   // every decoder runs at 2–2.4 MS/s, within what the stick delivers; IQ recording only for narrow signals (below)
-  rtlsdr: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars"]),
+  rtlsdr: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"]),
   // the Airspy worker only sweeps so far
   airspy: new Set<Feature>(),
   airspyhf: new Set<Feature>(),
@@ -150,6 +156,7 @@ function alive(m: FromRadio): boolean {
     case "sondes":
     case "vdl2":
     case "acars":
+    case "ais":
       return true;
     case "listening":
     case "tracking":
@@ -158,6 +165,7 @@ function alive(m: FromRadio): boolean {
     case "dmrListening":
     case "sondeListening":
     case "acarsListening":
+    case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
       return m.on;
@@ -334,11 +342,24 @@ export type AcarsSession = {
   startedAt: number;
 };
 
+/** Decoding AIS; the ships go on the visit's list (inventory.visit.ais). */
+export type AisSession = {
+  radio: RadioId;
+  freqHz: number;
+  summary: AisSummary;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 export type SondeSession = {
   radio: RadioId;
   freqHz: number;
   emitterId?: number;
   sondes: Sonde[];
+  /** The kind of a sonde that has not said its serial number yet. */
+  unnamed: string | null;
   frames: number;
   seconds: number;
   live: boolean;
@@ -351,6 +372,8 @@ export type DmrSession = {
   emitterId?: number;
   summary: DmrSummary | null;
   recent: DmrBurst[];
+  /** D-STAR, YSF and P25, looked for at the same time. */
+  voice: VoiceReport | null;
   seconds: number;
   live: boolean;
   /** When the stream started, ms since the epoch. */
@@ -447,6 +470,7 @@ export type Snapshot = {
   /** What the last VDL2 session heard (it stays after stopping, until the page reloads). */
   vdl2Heard: Vdl2Session | null;
   acars: AcarsSession | null;
+  ais: AisSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
    *  signal's card took it. */
   skyHeard: { aircraft: Aircraft[]; at: number } | null;
@@ -554,6 +578,7 @@ class Store {
     vdl2: null,
     vdl2Heard: null,
     acars: null,
+    ais: null,
     skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
@@ -741,6 +766,10 @@ class Store {
     }
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (s.acars?.radio === id) this.set({ acars: null });
+    if (s.ais?.radio === id) {
+      void this.keepAis(s.ais);
+      this.set({ ais: null });
+    }
     if (!this.workers.size && this.snap.scanning) this.stop();
   }
 
@@ -816,6 +845,8 @@ class Store {
     this.lteTried.clear();
     this.devicesBase.clear();
     this.aprsBase.clear();
+    this.aisBase = undefined;
+    this.aisLogged.clear();
     this.freshLook();
     for (const r of Object.values(this.snap.radios)) {
       this.setRadio(r.id, { signals: [], held: [], row: undefined, lines: [], mean: undefined, max: undefined, floor: undefined, sweeps: 0, progress: 0 });
@@ -842,6 +873,7 @@ class Store {
     if (s.sonde?.radio === id) return "sonde";
     if (s.vdl2?.radio === id) return "vdl2";
     if (s.acars?.radio === id) return "acars";
+    if (s.ais?.radio === id) return "ais";
     return null;
   }
 
@@ -893,6 +925,7 @@ class Store {
     if (this.snap.sonde?.radio === id && f !== "sonde") this.endSonde();
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
+    if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
 
@@ -1084,6 +1117,28 @@ class Store {
         if (news.length) void this.keepAcars(news, a.startedAt);
         break;
       }
+      case "aisListening":
+        if (this.snap.ais?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepAis(this.snap.ais);
+          this.set({ ais: null });
+          this.freed(id);
+        } else {
+          this.set({ ais: { ...this.snap.ais, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "ais": {
+        const a = this.snap.ais;
+        if (a?.radio !== id) break;
+        const next = { ...a, summary: m.summary, seconds: m.seconds };
+        this.set({ ais: next });
+        this.logShips(m.summary, this.aisBase);
+        if (Date.now() - this.aisSavedAt > 15_000) {
+          this.aisSavedAt = Date.now();
+          void this.keepAis(next);
+        }
+        break;
+      }
       case "sondeListening":
         if (this.snap.sonde?.radio !== id) break;
         if (m.freqHz === null) {
@@ -1098,11 +1153,11 @@ class Store {
         const so = this.snap.sonde;
         if (so?.radio !== id) break;
         for (const x of m.sondes) {
-          if (so.sondes.some((y) => y.serial === x.serial)) continue;
-          const alt = x.last.alt_m !== null ? ` na ${Math.round(x.last.alt_m)} m` : "";
-          void this.log({ at: Date.now(), kind: "sonde", emitterId: so.emitterId, freq: so.freqHz, name: `${x.serial}${alt}`, family: "aviation" });
+          if (so.sondes.some((y) => y.kind === x.kind && y.serial === x.serial)) continue;
+          const alt = x.last.alt_m !== null ? `, ${num(Math.round(x.last.alt_m))} m` : "";
+          void this.log({ at: Date.now(), kind: "sonde", emitterId: so.emitterId, freq: so.freqHz, name: `${sondeName(x)}${alt}`, family: "aviation" });
         }
-        this.set({ sonde: { ...so, sondes: m.sondes, frames: m.frames, seconds: m.seconds } });
+        this.set({ sonde: { ...so, sondes: m.sondes, unnamed: m.unnamed, frames: m.frames, seconds: m.seconds } });
         break;
       }
       case "dmrListening":
@@ -1121,10 +1176,12 @@ class Store {
         // a new call in the journal once its header (with who calls whom) came through
         const before = d.summary?.calls.length ?? 0;
         for (const c of m.summary.calls.slice(before)) {
-          const who = `${c.group ? "grupa" : "radio"} ${c.target} ← ${c.source}${c.slot ? `, szczelina ${c.slot}` : ""}`;
-          void this.log({ at: Date.now(), kind: "call", emitterId: d.emitterId, freq: d.freqHz, name: who, family: "voice" });
+          void this.log({ at: Date.now(), kind: "call", emitterId: d.emitterId, freq: d.freqHz, name: `DMR, ${dmrCallText(c)}`, family: "voice" });
         }
-        this.set({ dmr: { ...d, summary: m.summary, recent: m.recent, seconds: m.seconds } });
+        for (const c of m.voice.calls.slice(d.voice?.calls.length ?? 0)) {
+          void this.log({ at: Date.now(), kind: "call", emitterId: d.emitterId, freq: d.freqHz, name: [c.mode, voiceCallText(c)].filter(Boolean).join(", "), family: "voice" });
+        }
+        this.set({ dmr: { ...d, summary: m.summary, recent: m.recent, voice: m.voice, seconds: m.seconds } });
         break;
       }
       case "aprsListening":
@@ -1654,7 +1711,7 @@ class Store {
         const at = carriersAt(r, this.inventory.emitters.get(id)?.freq);
         // Zigbee caught beside Wi-Fi or Bluetooth goes on the Devices page, not on their card
         const ism = r.wpan && r.classification.class !== "wpan" ? null : (r.ism ?? null);
-        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr);
+        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -1667,7 +1724,8 @@ class Store {
     }
     for (const r of results) {
       if (r.wpan && r.classification.class !== "wpan" && r.ism?.length) await this.addDevices(r.ism);
-      if (r.acars?.messages.length) await this.keepAcars(r.acars.messages, Date.now() - ACARS_CAPTURE_MS);
+      if (r.ais) await this.addShips(r.ais, Date.now() - HEARD_AGO_MS);
+      if (r.acars?.messages.length) await this.keepAcars(r.acars.messages, Date.now() - HEARD_AGO_MS);
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -2051,9 +2109,71 @@ class Store {
     }
   }
 
+  // ---------- AIS ----------
+
+  /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
+  private aisBase: AisHeard | undefined;
+  private aisLogged = new Set<number>();
+  private aisSavedAt = 0;
+
+  /** Decodes AIS on both its channels; the sweep pauses meanwhile. */
+  listenAis() {
+    const cur = this.snap.ais;
+    const id = this.takeRadio("ais", AIS_HZ, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepAis(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopAis" });
+    }
+    this.aisBase = this.inventory.visit?.ais;
+    this.aisSavedAt = Date.now();
+    this.set({ ais: { radio: id, freqHz: AIS_HZ, summary: { ships: [], messages: 0 }, seconds: 0, live: false, startedAt: Date.now() } });
+    const p = this.geo.position;
+    this.toRadio(id, { type: "ais", freqHz: AIS_HZ, around: p ? { lat: p.lat, lon: p.lon } : null });
+  }
+
+  endAis() {
+    const a = this.snap.ais;
+    if (!a) return;
+    this.toRadio(a.radio, { type: "stopAis" });
+    void this.keepAis(a);
+    this.set({ ais: null });
+    this.freed(a.radio);
+  }
+
+  /** Ships heard in the visit, with this session's on top. */
+  shipsHeard(a = this.snap.ais): AisHeard | undefined {
+    return a?.summary.messages ? mergeAis(this.aisBase, a.summary, a.startedAt) : this.inventory.visit?.ais;
+  }
+
+  private async keepAis(a: AisSession) {
+    if (!a.summary.messages) return;
+    await this.inventory.saveAis(this.shipsHeard(a)!);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** Ships from a capture of recognition (it began at `startedAt`), also while another radio monitors AIS. */
+  private async addShips(now: AisSummary, startedAt: number) {
+    const a = this.snap.ais;
+    const before = a ? this.aisBase : this.inventory.visit?.ais;
+    this.logShips(now, before);
+    const heard = mergeAis(before, now, startedAt);
+    if (a) this.aisBase = heard;
+    await this.inventory.saveAis(a ? this.shipsHeard(a)! : heard);
+  }
+
+  /** A ship goes in the journal once, when it says its name. */
+  private logShips(now: AisSummary, before: AisHeard | undefined) {
+    for (const { last: s } of now.ships) {
+      if (!s.name || this.aisLogged.has(s.mmsi) || before?.ships.some((x) => x.mmsi === s.mmsi && x.name)) continue;
+      this.aisLogged.add(s.mmsi);
+      void this.log({ at: Date.now(), kind: "ship", name: s.name, detail: [shipKind(s), flagName(s.mmsi)].filter(Boolean).join(", "), freq: AIS_HZ, family: "voice" });
+    }
+  }
+
   // ---------- radiosondes ----------
 
-  /** Follows RS41 radiosondes on `freqHz`; the sweep pauses meanwhile. */
+  /** Follows radiosondes on `freqHz`; the sweep pauses meanwhile. */
   followSonde(freqHz: number, emitterId?: number) {
     const cur = this.snap.sonde;
     const id = this.takeRadio("sonde", freqHz, cur?.radio);
@@ -2062,7 +2182,7 @@ class Store {
       void this.keepSonde(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSonde" });
     }
-    this.set({ sonde: { radio: id, freqHz, emitterId, sondes: [], frames: 0, seconds: 0, live: false, startedAt: Date.now() } });
+    this.set({ sonde: { radio: id, freqHz, emitterId, sondes: [], unnamed: null, frames: 0, seconds: 0, live: false, startedAt: Date.now() } });
     const p = this.geo.position;
     this.toRadio(id, { type: "sonde", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
   }
@@ -2094,9 +2214,9 @@ class Store {
     return best?.id;
   }
 
-  // ---------- DMR ----------
+  // ---------- digital voice: DMR, D-STAR, YSF, P25 ----------
 
-  /** Decodes DMR on the channel at `freqHz`; the sweep pauses meanwhile. */
+  /** Decodes digital voice on the channel at `freqHz`; the sweep pauses meanwhile. */
   listenDmr(freqHz: number, emitterId?: number) {
     const cur = this.snap.dmr;
     const id = this.takeRadio("dmr", freqHz, cur?.radio);
@@ -2105,7 +2225,7 @@ class Store {
       void this.keepDmr(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopDmr" });
     }
-    this.set({ dmr: { radio: id, freqHz, emitterId, summary: null, recent: [], seconds: 0, live: false, startedAt: Date.now() } });
+    this.set({ dmr: { radio: id, freqHz, emitterId, summary: null, recent: [], voice: null, seconds: 0, live: false, startedAt: Date.now() } });
     this.toRadio(id, { type: "dmr", freqHz });
   }
 
@@ -2121,8 +2241,9 @@ class Store {
   /** What was heard stays on the signal's card. */
   private async keepDmr(d: DmrSession) {
     const card = this.cardFor(d.emitterId, d.freqHz);
-    if (card === undefined || !d.summary?.bursts) return;
-    await this.inventory.setDmr(card, d.summary, d.startedAt);
+    if (card === undefined || (!d.summary?.bursts && !d.voice?.frames)) return;
+    if (d.summary?.bursts) await this.inventory.setDmr(card, d.summary, d.startedAt);
+    if (d.voice?.frames) await this.inventory.setVoice(card, d.voice, d.startedAt);
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
@@ -2225,7 +2346,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || this.snap.acars || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -2453,6 +2574,7 @@ class Store {
     if (this.snap.sensing) this.endSensing();
     if (this.snap.vdl2) this.endVdl2();
     if (this.snap.acars) this.endAcars();
+    if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
@@ -2468,6 +2590,8 @@ class Store {
     for (const id of Object.keys(this.snap.radios)) this.setRadio(id, { held: [] });
     this.devicesBase.clear();
     this.aprsBase.clear();
+    this.aisBase = undefined;
+    this.aisLogged.clear();
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1, skyHeard: null, vdl2Heard: null });
   }
 
@@ -2554,7 +2678,7 @@ export function skyOf(snap: Snapshot, saved: { aircraft: Aircraft[]; at: number 
 }
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev) || isWpan(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }

@@ -173,10 +173,15 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "gsm" => &[(869.0, 894.0), (918.0, 960.0), (1805.0, 1880.0), (1930.0, 1990.0)],
         // professional radio: VHF, UHF and the 800/900 MHz bands
         "dmr" => &[(66.0, 88.0), (136.0, 174.0), (400.0, 480.0), (806.0, 941.0)],
+        // amateur bands from 50 MHz up
+        "dstar" | "ysf" => &[(50.0, 54.0), (144.0, 148.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
+        "p25" => &[(136.0, 174.0), (380.0, 512.0), (746.0, 941.0)],
         // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes)
         "radiosonde" => &[(400.0, 406.1), (1668.0, 1700.0)],
         // aeronautical VHF data links: 136.0–137 MHz in Europe, the airband elsewhere
         "vdl2" | "acars" => &[(118.0, 137.0)],
+        // both channels, the same all over the world
+        "ais" => &[(161.9, 162.1)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
@@ -192,13 +197,15 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "lora" => &crate::lora::BANDS,
         "wmbus" => &[(863.0, 870.0)],
         "wpan" => &[(2400.0, 2485.0)],
+        // India and Europe; the Americas, Australia and East Asia
+        "zwave" => &[(865.0, 870.0), (908.0, 927.0)],
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -279,6 +286,22 @@ pub fn confirm_dmr(c: &mut Classification, s: &crate::dmr::Summary) {
     }
 }
 
+/// D-STAR, YSF or P25: frames whose own check held. Never two of them on one channel at once, so the first counts.
+pub fn confirm_voice(c: &mut Classification, s: &crate::voice::Summary) {
+    let Some(mode) = s.modes.first() else { return };
+    c.class = match *mode {
+        "D-STAR" => "dstar",
+        "YSF" => "ysf",
+        _ => "p25",
+    };
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("voice_frames", s.frames as f32, mode.to_string()));
+    if !s.calls.is_empty() {
+        c.evidence.push(ev("voice_calls", s.calls.len() as f32));
+    }
+}
+
 /// VDL Mode 2: bursts whose AVLC frames passed their CRC, from aircraft and ground stations.
 pub fn confirm_vdl2(c: &mut Classification, s: &crate::vdl2::Summary) {
     c.class = "vdl2";
@@ -296,12 +319,28 @@ pub fn confirm_acars(c: &mut Classification, s: &crate::acars::Summary) {
     c.evidence.push(ev_d("acars_messages", s.count as f32, s.aircraft.len().to_string()));
 }
 
+/// AIS: messages with a good CRC, from ships, shore stations and buoys.
+pub fn confirm_ais(c: &mut Classification, s: &crate::ais::Summary) {
+    c.class = "ais";
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("ais_messages", s.messages as f32, s.ships.len().to_string()));
+}
+
 /// Zigbee or Thread: frames whose check sequence held, from the networks named in their headers.
 pub fn confirm_wpan(c: &mut Classification, r: &crate::wpan::Report) {
     c.class = "wpan";
     c.family = "data";
     c.confidence = 0.99;
     c.evidence.push(ev_d("wpan_frames", r.packets as f32, r.networks.len().to_string()));
+}
+
+/// Z-Wave: frames whose check held, from the networks named in their headers.
+pub fn confirm_zwave(c: &mut Classification, r: &crate::zwave::Report) {
+    c.class = "zwave";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("zwave_frames", r.networks.iter().map(|n| n.frames).sum::<u32>() as f32, r.networks.len().to_string()));
 }
 
 /// LoRa: a run of upchirps, the sync word and downchirps (nothing else chirps like that); a header whose checksum
@@ -325,15 +364,23 @@ pub fn confirm_meters(c: &mut Classification, r: &crate::wmbus::Report) {
     c.evidence.push(ev_d("wmbus_telegrams", r.telegrams.len() as f32, r.telegrams[0].mode.to_string()));
 }
 
-/// An RS41 radiosonde: frames with a good CRC, its serial number and (with GPS) where it is.
-pub fn confirm_sonde(c: &mut Classification, s: &crate::rs41::Sonde) {
+/// A radiosonde: frames that passed their check, its make and serial number, and (with GPS) where it is.
+pub fn confirm_sonde(c: &mut Classification, s: &crate::sonde::Sonde) {
     c.class = "radiosonde";
     c.family = "aviation";
     c.confidence = 0.99;
-    c.evidence.push(ev_d("sonde_frames", s.frames as f32, s.serial.clone()));
+    c.evidence.push(ev_d("sonde_frames", s.frames as f32, format!("{} {}", s.model.as_deref().unwrap_or(s.kind), s.serial)));
     if let Some(alt) = s.last.alt_m {
         c.evidence.push(ev("sonde_alt", alt as f32));
     }
+}
+
+/// A radiosonde whose frames came through, but not yet its serial number: a DFM takes half a minute to spell it.
+pub fn confirm_unnamed_sonde(c: &mut Classification, kind: &str) {
+    c.class = "radiosonde";
+    c.family = "aviation";
+    c.confidence = 0.95;
+    c.evidence.push(ev_d("sonde_unnamed", 1.0, kind.to_string()));
 }
 
 /// A GSM broadcast carrier: synchronisation bursts with a good CRC from one base station, and its System

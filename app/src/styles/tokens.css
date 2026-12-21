@@ -22,6 +22,7 @@
   --on-lamp: #1d1026;
   --on-lamp-2: #59361c;
   --on-lamp-off: #4d3d59;
+  --lamp-rim: var(--on-lamp);
   --needle: #c22a1b;
   --needle-lit: #b3200f;
 
@@ -76,6 +77,11 @@
   --heat-4: #f6b42c;
   --heat-5: #fff0bf;
 
+  /* over any face and any ground: a pointer on it, a finger on it, out of use */
+  --hover: color-mix(in oklab, currentColor 10%, transparent);
+  --press: color-mix(in oklab, currentColor 20%, transparent);
+  --hatching: repeating-linear-gradient(135deg, color-mix(in oklab, currentColor 24%, transparent) 0 1.5px, transparent 1.5px 6px);
+
   /* sizes */
   --radius-tag: 2px;
   --radius-field: 3px;
@@ -100,6 +106,7 @@
   --lamp-dim: #4b3413;
   --on-lamp-2: #4a2a12;
   --on-lamp-off: #b9a8c6;
+  --lamp-rim: var(--lamp);
   --needle: #ff6650;
   --needle-lit: #9e1808;
 

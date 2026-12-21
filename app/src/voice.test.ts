@@ -1,0 +1,65 @@
+// node --experimental-strip-types --test src/voice.test.ts
+// Digital voice (as dsp/src/dmr.rs and voice.rs hand it over) in words, and radiosondes' names. Call signs and
+// numbers are made up.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { DmrCall, VoiceCall } from "./radio/protocol.ts";
+import { sondeName } from "./sonde.ts";
+import { callLines, digitalVoiceRange, dmrCallText, heardText, voiceCallText } from "./voice.ts";
+
+const call = (o: Partial<VoiceCall> = {}): VoiceCall => ({
+  mode: "D-STAR",
+  from: "N0CALL",
+  to: "CQCQCQ",
+  via: [],
+  group: null,
+  encrypted: null,
+  emergency: false,
+  first_s: 2,
+  last_s: 7,
+  ended: true,
+  ...o,
+});
+const dmr: DmrCall = { slot: 1, group: true, target: 100, source: 1234567, emergency: false, privacy: true, fid: 0, cc: 1, first_s: 1, last_s: 4, ended: true };
+
+test("a call says who talks to whom, in each mode's terms", () => {
+  assert.equal(voiceCallText(call({ via: ["N0RPT B", "N0RPT G"] })), "everyone ← N0CALL, via N0RPT B, N0RPT G");
+  assert.equal(voiceCallText(call({ mode: "YSF", to: "ALL" })), "everyone ← N0CALL");
+  assert.equal(voiceCallText(call({ mode: "P25", from: "4711", to: "815", group: true, encrypted: true })), "group 815 ← radio 4711, encrypted");
+  assert.equal(voiceCallText(call({ mode: "P25", from: "4711", to: "4712", group: false, emergency: true })), "to radio 4712 ← radio 4711, EMERGENCY");
+  assert.equal(dmrCallText(dmr), "group 100 ← radio 1234567, slot 1, encrypted");
+});
+
+test("a call that names only one side, or nobody", () => {
+  assert.equal(voiceCallText(call({ to: null })), "N0CALL");
+  assert.equal(voiceCallText(call({ mode: "P25", from: null, to: "815", group: true })), "group 815");
+  assert.equal(voiceCallText(call({ from: null, to: null })), "a call, nobody named yet");
+});
+
+test("saved calls and this session's of both decoders make one list in time order", () => {
+  const { first_s: _a, last_s: _b, ...saved } = call();
+  const live = {
+    startedAt: 100_000,
+    summary: { bursts: 9, voice: 4, data: 0, idle: 0, sources: ["bs"], colour_codes: [1], calls: [dmr], csbk: [], seconds: 9 },
+    voice: { frames: 3, modes: ["D-STAR"], nacs: [], calls: [call()], seconds: 9 },
+  };
+  const lines = callLines(null, { modes: ["D-STAR"], nacs: [], calls: [{ ...saved, first: 5_000, last: 6_000 }], at: 6_000 }, live);
+  assert.deepEqual(lines.map((l) => [l.mode, l.first]), [["D-STAR", 5_000], ["DMR", 101_000], ["D-STAR", 102_000]]);
+});
+
+test("what was heard names the mode", () => {
+  assert.equal(heardText(null, null, 5), null);
+  assert.equal(heardText(null, { frames: 1, modes: ["P25"], nacs: [0x293], calls: [], seconds: 5 }, 5.2), "1 P25 frame in 5 s. Scan paused.");
+});
+
+test("digital voice is looked for on narrow-band radio only", () => {
+  for (const hz of [145.6e6, 162e6, 438.55e6, 460e6, 851e6, 1297e6]) assert.ok(digitalVoiceRange(hz), String(hz));
+  for (const hz of [100e6, 127e6, 600e6, 1090e6, 2.44e9]) assert.ok(!digitalVoiceRange(hz), String(hz));
+});
+
+test("a sonde is called by its model, else its make; the ones saved before had no make", () => {
+  assert.equal(sondeName({ kind: "DFM", model: "DFM-17", serial: "12345678" }), "DFM-17 12345678");
+  assert.equal(sondeName({ kind: "M20", model: null, serial: "012-2-34567" }), "M20 012-2-34567");
+  assert.equal(sondeName({ serial: "S1234567" }), "RS41 S1234567");
+});

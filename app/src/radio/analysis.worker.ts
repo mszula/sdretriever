@@ -5,6 +5,7 @@ import { loraEvents } from "../lora.ts";
 import { meterEvents } from "../meters.ts";
 import { PULSES } from "../pulses.ts";
 import { wpanEvents } from "../zigbee.ts";
+import { zwaveEvents } from "../zwave.ts";
 import { decode433 } from "./rtl433.ts";
 import { scope } from "./scope.ts";
 import type { DetectedSignal, FromAnalysis, Identified, ToAnalysis } from "./protocol.ts";
@@ -20,7 +21,7 @@ let lastRun = 0;
 let minSweeps = 1;
 
 /** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
-const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan"]);
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave"]);
 
 /** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
 /** Where rtl_433's devices are allowed anywhere in the world: 27 and 40 MHz remotes, 169 MHz wM-Bus, 300–470 MHz
@@ -114,11 +115,12 @@ async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<I
     Float64Array.from(m.targets, (t) => t.widthHz),
     m.targets.map((t) => t.key),
   ) as Identified[];
-  // LoRa transmitters, meters and Zigbee networks join the device list the way rtl_433's devices do
+  // LoRa transmitters, meters, Zigbee and Z-Wave networks join the device list the way rtl_433's devices do
   for (const r of results) {
     if (r.lora?.packets.length) r.ism = loraEvents(r.lora.packets, m.centerHz);
     if (r.meters?.telegrams.length) r.ism = meterEvents(r.meters.telegrams, m.centerHz);
     if (r.wpan?.networks.length) r.ism = wpanEvents(r.wpan, m.centerHz);
+    if (r.zwave?.networks.length) r.ism = zwaveEvents(r.zwave);
   }
   // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
   for (let i = 0; i < results.length; i++) {

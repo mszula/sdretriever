@@ -75,22 +75,26 @@ pub struct Receiver {
     audio: Vec<f32>,
 }
 
+/// Decimation of `fs` to about 48 kS/s, in stages of at most 10, each with its own anti-alias filter; and the exact rate.
+pub(crate) fn to_if(fs: f64) -> (Vec<ComplexDecimator>, f64) {
+    let mut d = (fs / IF_TARGET).round().max(1.0) as usize;
+    let mut stages = Vec::new();
+    let mut rate = fs;
+    while d > 1 {
+        let k = (2..=10).rev().find(|k| d % k == 0).unwrap_or(d);
+        let out = rate / k as f64;
+        stages.push(ComplexDecimator::new(lowpass(8 * k + 1, out * 0.42, rate), k));
+        rate = out;
+        d /= k;
+    }
+    (stages, rate)
+}
+
 impl Receiver {
     /// `offset_hz`: the channel relative to the tuned frequency; `bandwidth_hz`: the channel width (NFM 12.5 kHz,
     /// AM 8 kHz, SSB 2.7 kHz, CW 500 Hz).
     pub fn new(fs: f64, offset_hz: f64, mode: Mode, bandwidth_hz: f64, squelch: Squelch) -> Self {
-        let mut d = (fs / IF_TARGET).round().max(1.0) as usize;
-        let if_rate = fs / d as f64;
-        // decimate in stages of at most 10, each with its own anti-alias filter
-        let mut stages = Vec::new();
-        let mut rate = fs;
-        while d > 1 {
-            let k = (2..=10).rev().find(|k| d % k == 0).unwrap_or(d);
-            let out = rate / k as f64;
-            stages.push(ComplexDecimator::new(lowpass(8 * k + 1, out * 0.42, rate), k));
-            rate = out;
-            d /= k;
-        }
+        let (stages, if_rate) = to_if(fs);
         let bw = bandwidth_hz.clamp(100.0, if_rate * 0.8);
         let shift_hz = match mode {
             Mode::Usb => 300.0 + bw / 2.0,
@@ -137,6 +141,12 @@ impl Receiver {
     /// Channel power, dBFS (smoothed).
     pub fn power_db(&self) -> f32 {
         10.0 * self.power.max(1e-12).log10()
+    }
+
+    /// The last samples at the IF rate before the channel filter (±0.42 of that rate; in the sideband modes shifted
+    /// by the passband's centre), for a decoder that needs a wider channel than the one listened to.
+    pub fn if_samples(&self) -> &[Complex32] {
+        &self.buf
     }
 
     /// IQ in, audio at 24 kHz out.

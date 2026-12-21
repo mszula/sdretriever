@@ -50,7 +50,7 @@ function Chassis({ children }: { children: ReactNode }) {
 }
 
 const StopKey = () => (
-  <Key icon="stop" onClick={() => void store.endListening()}>
+  <Key on icon="stop" onClick={() => void store.endListening()}>
     {tr("Stop listening")}
   </Key>
 );

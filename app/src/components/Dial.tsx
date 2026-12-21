@@ -94,7 +94,7 @@ function needlesOf(snap: Snapshot): Needle[] {
   const vdl2 = region().vdl2;
   const out: Needle[] = [];
   for (const r of Object.values(snap.radios)) {
-    const session = [snap.listening, snap.tracking, snap.sensing, snap.aprs, snap.dmr, snap.sonde, snap.acars].find((s) => s?.radio === r.id);
+    const session = [snap.listening, snap.tracking, snap.sensing, snap.aprs, snap.dmr, snap.sonde, snap.acars, snap.ais].find((s) => s?.radio === r.id);
     const hz =
       session?.freqHz ??
       (snap.vdl2?.radio === r.id ? (vdl2[0] + vdl2[vdl2.length - 1]) / 2 : undefined) ??

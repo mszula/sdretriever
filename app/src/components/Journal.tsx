@@ -52,11 +52,13 @@ function journalText(ev: JournalEvent): string {
     case "sonde":
       return tr("Radiosonde {name}", { name });
     case "call":
-      return tr("DMR call: {name}", { name });
+      return tr("Radio call: {name}", { name });
     case "station":
       return ev.detail
         ? tr("New APRS station: {name} ({detail})", { name: ev.name ?? "", detail: ev.detail })
         : tr("New APRS station: {name}", { name: ev.name ?? "" });
+    case "ship":
+      return tr("New ship: {name} ({detail})", { name, detail: ev.detail ?? "" });
     case "aircraft": {
       if (ev.detail?.startsWith("VDL2: ")) return tr("Aircraft on VDL2: {name}", { name: ev.detail.slice(6) });
       if (ev.detail?.startsWith("ACARS: ")) return tr("Aircraft on ACARS: {name}", { name: ev.detail.slice(7) });
@@ -69,7 +71,7 @@ function journalText(ev: JournalEvent): string {
 }
 
 /** What an event was about, when only its kind says so. */
-const KIND_SIGNATURE: Partial<Record<JournalEvent["kind"], SignatureKind>> = { aircraft: "adsb", device: "sensor", station: "am", call: "dmr", sonde: "sonde" };
+const KIND_SIGNATURE: Partial<Record<JournalEvent["kind"], SignatureKind>> = { aircraft: "adsb", device: "sensor", station: "am", call: "dmr", sonde: "sonde", ship: "vdl2" };
 const KIND_ICON: Partial<Record<JournalEvent["kind"], IconName>> = { session_start: "play", session_end: "stop" };
 const FLAG_ICON: Record<Flag, IconName> = { star: "star", watch: "bell", hide: "hide" };
 

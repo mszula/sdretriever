@@ -4,7 +4,7 @@ import { ACARS_HZ, acarsLabel, acarsReg, type AcarsHeard } from "../acars.ts";
 import { clock, num, tr, trn } from "../i18n.ts";
 import { store, useStore } from "../store.ts";
 import { Reads, Rows, Tool } from "./parts.tsx";
-import { Key, Part } from "./ui.tsx";
+import { JobKey, Part } from "./ui.tsx";
 
 /** The latest messages first: when, who, what kind, and the text. */
 function Messages({ heard, max, channelHz }: { heard: AcarsHeard; max: number; channelHz?: number }) {
@@ -87,9 +87,7 @@ export function AcarsBlock({ freq }: { freq: number }) {
       {heard && <Messages heard={heard} max={8} channelHz={freq} />}
       <p className="t-small muted">{tr("Only messages that came through without errors are shown.")}</p>
       {(session || canMonitor) && (
-        <Key light={!session} on={!!session} icon={session ? "stop" : undefined} onClick={() => (session ? store.endAcars() : store.listenAcars())}>
-          {session ? tr("End monitoring") : tr("Monitor ACARS")}
-        </Key>
+        <JobKey running={!!session} start={tr("Monitor ACARS")} end={tr("End monitoring")} onStart={() => store.listenAcars()} onEnd={() => store.endAcars()} />
       )}
     </Reads>
   );

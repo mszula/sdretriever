@@ -28,26 +28,30 @@ import { kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
+import { sondeRange } from "../sonde.ts";
+import { digitalVoiceRange } from "../voice.ts";
 import { isWpan, wpanRange } from "../zigbee.ts";
+import { isZwave } from "../zwave.ts";
 import { AcarsBlock } from "./Acars.tsx";
+import { AisBlock } from "./Ais.tsx";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
-import { DmrBlock, dmrRange } from "./Dmr.tsx";
+import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
 import { PlayKey, Reads, Rows } from "./parts.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
-import { SondeBlock, sondeRange } from "./Sonde.tsx";
-import { Button, Facts, Field, IconButton, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Why } from "./ui.tsx";
+import { SondeBlock } from "./Sonde.tsx";
+import { Button, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Why } from "./ui.tsx";
 import { Waterfall } from "./Waterfall.tsx";
 
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "lora", "wmbus", "nr", "acars", "wpan"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "wpan"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -64,16 +68,16 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
   const canSense =
     store.canDo("sense", freq) &&
-    (["ism_device", "lora", "wmbus", "wpan"].includes(identity?.class ?? "") ||
+    (["ism_device", "lora", "wmbus", "wpan", "zwave"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "vdl2"].includes(identity?.class ?? "")));
-  // narrow professional-radio channels: DMR is worth listening for (decoded services have their own blocks)
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "ais", "vdl2"].includes(identity?.class ?? "")));
+  // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
-    dmrRange(freq) &&
+    digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["tetra", "ism_device", "wmbus", "gsm"].includes(identity?.class ?? "") &&
+    !["tetra", "ism_device", "wmbus", "zwave", "gsm", "ais"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq);
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
@@ -98,14 +102,15 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       <div className="card-acts">
         {dabHz !== null ? (
           <Why reason={dab.here ? null : dab.whyNot}>
-            <Key
-              on={!!dab.here}
-              icon={dab.here ? "stop" : "play"}
-              disabled={!dab.here && !!dab.whyNot}
-              onClick={() => (dab.here ? void store.endListening() : dab.play(audioServices(identity?.dab?.services ?? [])[0]?.sid))}
-            >
-              {dab.here ? tr("Stop listening") : tr("Listen (DAB)")}
-            </Key>
+            <JobKey
+              light={false}
+              running={!!dab.here}
+              start={tr("Listen (DAB)")}
+              end={tr("Stop listening")}
+              disabled={!!dab.whyNot}
+              onStart={() => dab.play(audioServices(identity?.dab?.services ?? [])[0]?.sid)}
+              onEnd={() => void store.endListening()}
+            />
           </Why>
         ) : (
           <ListenKey entry={entry} />
@@ -133,12 +138,13 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
+      {identity?.class === "ais" && <AisBlock />}
       {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={freq} />}
       {(identity?.sonde || canSonde || (snap.sonde && Math.abs(snap.sonde.freqHz - freq) < 10e3)) && (
         <SondeBlock freq={freq} emitterId={emitter?.id} saved={identity?.sonde ?? null} canFollow={canSonde} />
       )}
-      {(identity?.dmr || canDmr || (snap.dmr && Math.abs(snap.dmr.freqHz - freq) < 6.25e3)) && (
-        <DmrBlock freq={freq} emitterId={emitter?.id} saved={identity?.dmr ?? null} canListen={canDmr} />
+      {(identity?.dmr || identity?.voice || canDmr || (snap.dmr && Math.abs(snap.dmr.freqHz - freq) < 6.25e3)) && (
+        <DmrBlock freq={freq} emitterId={emitter?.id} saved={identity?.dmr ?? null} savedVoice={identity?.voice ?? null} canListen={canDmr} />
       )}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
@@ -263,25 +269,23 @@ function ListenKey({ entry }: { entry: Entry }) {
   const freq = shownFreq(entry);
   const width = s.freq_hi - s.freq_lo;
   const l = snap.listening;
-  if (l && Math.abs(l.freqHz - freq) <= Math.max(width / 2, 10e3)) {
-    return (
-      <Key on icon="stop" onClick={() => void store.endListening()}>
-        {tr("Stop listening")}
-      </Key>
-    );
-  }
+  const here = l && Math.abs(l.freqHz - freq) <= Math.max(width / 2, 10e3) ? l : null;
   // wide digital signals (LTE, Wi-Fi, DVB-T2…) sound like noise through any demodulator: no point offering it;
   // a signal nobody has named yet can always be listened to, it may say what it is
   const unknown = !identity || identity.family === "unknown";
   const audible = !NOT_AUDIO.has(identity?.class ?? "") && (width < 400e3 || !!identity?.class.startsWith("fm_broadcast") || unknown);
-  if (!audible) return null;
-  const mode = guessMode(entry);
-  const why = store.whyNot("listen", freq);
-  const listen = (m: ListenMode) => store.listen(freq, settingsFor(m, l?.settings), emitter?.id);
+  if (!audible && !here) return null;
+  const mode = here?.settings.mode ?? guessMode(entry);
+  const why = here ? null : store.whyNot("listen", freq);
+  // a signal that plays already changes its mode without tuning again
+  const listen = (m: ListenMode) => (here ? store.tune({ settings: settingsFor(m, here.settings) }) : store.listen(freq, settingsFor(m, l?.settings), emitter?.id));
+  const start = tr("Listen ({mode})", { mode: modeInfo(mode).short });
   return (
     <Why reason={why}>
       <SplitKey
-        icon="play"
+        on={!!here}
+        icon={here ? "stop" : "play"}
+        other={here ? start : tr("Stop listening")}
         light={DATA_ONLY.has(identity?.class ?? "")}
         disabled={!!why}
         title={modeInfo(mode).label}
@@ -289,9 +293,9 @@ function ListenKey({ entry }: { entry: Entry }) {
         options={MODES.map((m) => [m.mode, `${m.short}: ${m.label}`])}
         value={mode}
         onPick={(m) => listen(m as ListenMode)}
-        onClick={() => listen(mode)}
+        onClick={() => (here ? void store.endListening() : listen(mode))}
       >
-        {tr("Listen ({mode})", { mode: modeInfo(mode).short })}
+        {here ? tr("Stop listening") : start}
       </SplitKey>
     </Why>
   );
@@ -718,8 +722,9 @@ function sourceOf(messages: IsmEvent[]): string {
   if (messages.every(isLora)) return tr("Read from LoRa packets.");
   if (messages.every(isMeter)) return tr("Read from Wireless M-Bus telegrams. SDRetriever leaves the readings out.");
   if (messages.every(isWpan)) return tr("Read from the headers of IEEE 802.15.4 frames. What the devices say is encrypted.");
+  if (messages.every(isZwave)) return tr("Read from the headers of Z-Wave frames. SDRetriever leaves out what the devices say.");
   if (messages.every((m) => m.model === PULSES)) return tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.");
-  return messages.some((m) => isLora(m) || isMeter(m) || isWpan(m)) ? tr("Decoded by SDRetriever and rtl_433.") : tr("Decoded by rtl_433.");
+  return messages.some((m) => isLora(m) || isMeter(m) || isWpan(m) || isZwave(m)) ? tr("Decoded by SDRetriever and rtl_433.") : tr("Decoded by rtl_433.");
 }
 
 type IsmProps = { sensing: Sensing | null; saved: { devices: IsmDevice[]; at: number } | null; canSense: boolean; emitterId?: number; freq: number };
@@ -766,9 +771,7 @@ function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
         </ul>
       )}
       {(sensing || canSense) && (
-        <Key light={!sensing} on={!!sensing} icon={sensing ? "stop" : undefined} onClick={() => (sensing ? store.endSensing() : store.sense(freq, emitterId))}>
-          {sensing ? tr("Stop listening for devices") : tr("Listen for devices")}
-        </Key>
+        <JobKey running={!!sensing} start={tr("Listen for devices")} end={tr("Stop listening for devices")} onStart={() => store.sense(freq, emitterId)} onEnd={() => store.endSensing()} />
       )}
     </Reads>
   );
@@ -868,9 +871,7 @@ function AdsbBlock({ tracking, snapshot, home, emitterId, freq }: AdsbProps) {
       </p>
       {(tracking || placed.length > 0) && <AircraftMap aircraft={aircraft} home={home} />}
       {aircraft.length > 0 && <AircraftTable aircraft={aircraft} home={home} now={tracking?.seconds} />}
-      <Key light={!tracking} on={!!tracking} icon={tracking ? "stop" : undefined} onClick={() => (tracking ? store.endTracking() : store.track(1090e6, emitterId))}>
-        {tracking ? tr("Stop tracking") : tr("Track aircraft")}
-      </Key>
+      <JobKey running={!!tracking} start={tr("Track aircraft")} end={tr("Stop tracking")} onStart={() => store.track(1090e6, emitterId)} onEnd={() => store.endTracking()} />
       {!tracking && (
         <p className="t-small muted">{tr("The scan stops and the radio stays on {freq}.", { freq: formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3) })}</p>
       )}
@@ -901,7 +902,7 @@ function RecordBlock({ entry }: { entry: Entry }) {
           onChange={(e) => setSeconds(Number(e.target.value))}
           options={DURATIONS.filter((d) => d <= maxSeconds || d === DURATIONS[0]).map((d) => [d, `${d} s (${size(d)})`])}
         />
-        <Key light={!(busy && rec)} on={!!(busy && rec)} icon="record" disabled={busy && !rec} onClick={() => !busy && store.recordIq(entry, seconds)}>
+        <Key light on={!!(busy && rec)} icon="record" other={busy && rec ? tr("Record IQ") : tr("Recording…")} disabled={busy && !rec} onClick={() => !busy && store.recordIq(entry, seconds)}>
           {busy && rec ? tr("Recording…") : tr("Record IQ")}
         </Key>
       </div>
