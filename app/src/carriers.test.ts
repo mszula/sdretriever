@@ -1,0 +1,93 @@
+// node --experimental-strip-types --test src/carriers.test.ts
+// Which carrier of a capture a detected piece belongs to, and where to capture for a 5G block.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { carriersAt, nrBand, nrCentres, nrNames } from "./carriers.ts";
+import type { Classification, LteCarrier, NrCell } from "./radio/protocol.ts";
+
+const cls = (c: string): Classification => ({ class: c, family: "cellular", confidence: 0.95, evidence: [] }) as Classification;
+
+const nr = (freq_hz: number, o: Partial<NrCell> = {}): NrCell => ({
+  freq_hz,
+  gscn: 7811,
+  arfcn: 643296,
+  scs_khz: 30,
+  bands: ["n77", "n78"],
+  pci: 512,
+  snr_db: 14,
+  cfo_hz: 120,
+  blocks: 2,
+  beam: 0,
+  mib: null,
+  sib1: null,
+  cut_off: false,
+  others: [],
+  ...o,
+});
+const mib = (k_ssb: number) => ({ sfn: 1, scs_khz: 30, k_ssb, dmrs_pos: 2, coreset0: 1, search0: 0, barred: false, half_frame: 0 });
+const sib1 = (center_hz: number, n_rb: number, scs_khz: number, band = 78) => ({
+  plmns: [{ mcc: "001", mnc: "01" }],
+  tac: 7,
+  cell_id: 123,
+  q_rx_lev_min_dbm: -120,
+  sibs: [],
+  carrier: { band, scs_khz, n_rb, width_mhz: 20, center_hz },
+});
+const lte = (freq_hz: number, occupied_hz = 9e6) => ({ freq_hz, occupied_hz, band: "B28", earfcn: 9300, cells: [{ pci: 5, above_db: 10 }], cell: null }) as unknown as LteCarrier;
+
+test("LTE and 5G side by side in one capture: each piece gets its own", () => {
+  const r = { classification: cls("lte"), lte: [lte(763e6)], nr: [nr(777.75e6, { scs_khz: 15 })] };
+  const left = carriersAt(r, 763.4e6);
+  assert.equal(left.lte?.freq_hz, 763e6);
+  assert.equal(left.nr, null);
+  assert.equal(left.c.class, "lte");
+  const right = carriersAt(r, 778e6);
+  assert.equal(right.lte, null);
+  assert.equal(right.nr?.pci, 512);
+  assert.equal(right.c.class, "nr");
+});
+
+test("one carrier shared by LTE and 5G keeps both", () => {
+  const both = carriersAt({ classification: cls("lte"), lte: [lte(1840e6, 18e6)], nr: [nr(1843e6, { scs_khz: 15, bands: ["n3"] })] }, 1839e6);
+  assert.ok(both.lte && both.nr);
+  assert.equal(both.c.class, "lte");
+});
+
+test("a 5G cell found elsewhere in the capture names nothing here", () => {
+  // SIB1 says the carrier is 20 MHz wide around 3500 MHz
+  const cell = nr(3498e6, { sib1: sib1(3500e6, 51, 30) });
+  const off = carriersAt({ classification: cls("nr"), lte: [], nr: [cell] }, 3515e6);
+  assert.equal(off.nr, null);
+  assert.equal(off.c.class, "ofdm_lte_nr");
+  assert.equal(carriersAt({ classification: cls("nr"), lte: [], nr: [cell] }, 3507e6).nr, cell);
+});
+
+test("a capture with neither leaves the answer as it is", () => {
+  const c = cls("ofdm");
+  assert.deepEqual(carriersAt({ classification: c, lte: [], nr: [] }, 500e6), { c, lte: null, nr: null });
+});
+
+test("cells that work only beside LTE never name themselves", () => {
+  assert.equal(nrNames(nr(3.5e9, { mib: mib(6) })), true);
+  assert.equal(nrNames(nr(3.5e9, { mib: mib(24) })), false);
+  // nothing read yet: worth another capture
+  assert.equal(nrNames(nr(3.5e9)), true);
+});
+
+test("the band is what SIB1 says, or all that have a block there", () => {
+  assert.equal(nrBand(nr(3.5e9)), "n77/n78");
+  assert.equal(nrBand(nr(3.5e9, { sib1: sib1(3.5e9, 51, 30, 78) })), "n78");
+});
+
+test("a block of 100 MHz is captured in overlapping pieces that miss no synchronisation block", () => {
+  const centres = nrCentres(3.65e9, 98e6)!;
+  assert.ok(centres.length <= 10, String(centres.length));
+  // a 7.2 MHz block anywhere in it is whole in one of the captures (19 MHz of each usable)
+  for (let hz = 3.65e9 - 49e6 + 3.6e6; hz <= 3.65e9 + 49e6 - 3.6e6; hz += 0.5e6) {
+    assert.ok(centres.some((c) => Math.abs(hz - c) + 3.6e6 <= 9.5e6), `${hz / 1e6} MHz`);
+  }
+  // one capture is enough for 20 MHz carriers, and wide blocks elsewhere are not 5G
+  assert.equal(nrCentres(3.65e9, 18e6), null);
+  assert.equal(nrCentres(5.5e9, 80e6), null);
+});

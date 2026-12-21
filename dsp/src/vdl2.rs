@@ -10,6 +10,7 @@
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::acars::{self, Acars};
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::fm::Mixer;
 
@@ -316,7 +317,7 @@ impl Gf {
 // ---------- AVLC and ACARS ----------
 
 /// CRC-16/X.25 run without the final inversion: a frame with its FCS leaves 0xF0B8.
-fn crc_x25(d: &[u8], init: u16) -> u16 {
+pub fn crc_x25(d: &[u8], init: u16) -> u16 {
     let mut c = init;
     for &b in d {
         c ^= b as u16;
@@ -346,52 +347,6 @@ fn address_bytes(a: Address, last: bool) -> [u8; 4] {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Acars {
-    pub mode: char,
-    /// The aircraft's registration, e.g. ".SP-LWA" (leading dots pad it to 7).
-    pub reg: String,
-    pub label: String,
-    pub block_id: char,
-    pub flight: Option<String>,
-    pub msg_num: Option<String>,
-    pub text: String,
-    pub crc_ok: bool,
-}
-
-fn acars(b: &[u8]) -> Option<Acars> {
-    // b: from the mode octet to DEL (the SOH was the 01 of FF FF 01)
-    let n = b.len();
-    if n < 16 || b[n - 1] != 0x7F {
-        return None;
-    }
-    let body = &b[..n - 1];
-    // CRC-16/KERMIT over everything including the CRC leaves zero
-    let crc_ok = crc_x25(body, 0) == 0;
-    let t: Vec<u8> = body[..body.len() - 2].iter().map(|c| c & 0x7F).collect();
-    let end = *t.last()?;
-    if end != 0x03 && end != 0x17 {
-        return None;
-    }
-    let t = &t[..t.len() - 1];
-    let s = |x: &[u8]| -> String { x.iter().map(|&c| if (0x20..0x7F).contains(&c) { c as char } else { ' ' }).collect() };
-    let mode = t[0] as char;
-    let reg = s(&t[1..8]);
-    let label = s(&t[9..11]);
-    let block_id = if t[11] == 0 { ' ' } else { t[11] as char };
-    let mut rest = &t[12..];
-    let (mut flight, mut msg_num) = (None, None);
-    if rest.first() == Some(&0x02) {
-        rest = &rest[1..];
-        if block_id.is_ascii_digit() && rest.len() >= 10 {
-            msg_num = Some(s(&rest[..4]));
-            flight = Some(s(&rest[4..10]).trim().to_string());
-            rest = &rest[10..];
-        }
-    }
-    Some(Acars { mode, reg, label, block_id, flight, msg_num, text: s(rest).trim().to_string(), crc_ok })
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Frame {
     pub src: Address,
     pub dst: Address,
@@ -411,7 +366,7 @@ fn avlc(f: &[u8]) -> Option<Frame> {
     let lcf = f[8];
     let kind = if lcf & 1 == 0 { "I" } else if lcf & 3 == 1 { "S" } else { "U" };
     let payload = &f[9..];
-    let ac = (kind == "I" && payload.len() > 3 && payload[..3] == [0xFF, 0xFF, 0x01]).then(|| acars(&payload[3..])).flatten();
+    let ac = (kind == "I" && payload.len() > 3 && payload[..3] == [0xFF, 0xFF, 0x01]).then(|| acars::parse(&payload[3..])).flatten();
     Some(Frame { src, dst, kind, other_len: if ac.is_some() { 0 } else { payload.len() }, acars: ac })
 }
 
@@ -1067,28 +1022,12 @@ fn hdlc_bits(frames: &[Vec<u8>]) -> Vec<u8> {
 
 /// An AVLC I-frame carrying an ACARS downlink from `icao` to ground station `gs`.
 pub fn acars_frame(icao: u32, gs: u32, reg: &str, label: &str, flight: &str, text: &str) -> Vec<u8> {
-    let odd = |c: u8| if c.count_ones() % 2 == 0 { c | 0x80 } else { c };
-    let mut m: Vec<u8> = Vec::new();
-    m.push(b'2');
-    m.extend(format!("{reg:.>7}").bytes());
-    m.push(0x15);
-    m.extend(label.bytes());
-    m.push(b'5');
-    m.push(0x02);
-    m.extend(b"M01A");
-    m.extend(format!("{flight:<6}").bytes());
-    m.extend(text.bytes());
-    m.push(0x03);
-    let mut m: Vec<u8> = m.into_iter().map(odd).collect();
-    let c = crc_x25(&m, 0);
-    m.extend(c.to_le_bytes());
-    m.push(0x7F);
     let mut f = Vec::new();
     f.extend(address_bytes(Address { addr: gs, kind: 4 }, false));
     f.extend(address_bytes(Address { addr: icao, kind: 1 }, true));
     f.push(0x00); // I-frame
     f.extend([0xFF, 0xFF, 0x01]);
-    f.extend(m);
+    f.extend(acars::downlink(reg, label, flight, text));
     let fcs = !crc_x25(&f, 0xFFFF);
     f.extend(fcs.to_le_bytes());
     f

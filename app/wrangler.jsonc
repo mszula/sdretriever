@@ -1,0 +1,14 @@
+// The published app: a Cloudflare Worker with no code, only the files of dist/. CI deploys it (.github/workflows/ci.yml),
+// and public/_headers sets the headers.
+{
+  "name": "sdretriever",
+  "compatibility_date": "2026-12-21",
+  "assets": {
+    "directory": "./dist",
+    // pages have their own addresses (src/router.ts)
+    "not_found_handling": "single-page-application"
+  },
+  "workers_dev": true,
+  // addresses for the previews of pull requests
+  "preview_urls": true
+}

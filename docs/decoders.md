@@ -47,11 +47,19 @@ DAB audio is decoded by the browser through WebCodecs. The crate only delivers t
 |---|---|---|
 | LTE carriers and cell IDs from PSS and SSS | `lte.rs` | `lte` |
 | LTE MIB and SIB1: bandwidth, operator, TAC, cell, band | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
+| 5G NR: cell ID and beam from the synchronisation block, then MIB and SIB1: operator, TAC, cell, band, width | `nr.rs`, `polar.rs`, `ldpc.rs` | `nr -- FILE.cs8 3650 20e6` |
 | GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours; GSM-R (the railways' network) the same way | `gsm.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
 
 LTE follows the path a phone takes: PSS and SSS, the PBCH, the PCFICH, the common PDCCH search space for SI-RNTI and the
 PDSCH with a max-log-MAP turbo decoder. It handles 1, 2 and 4 antenna ports. When SIB1 does not fit in a capture, the
 app records the carrier again, centred.
+
+5G hides its synchronisation block anywhere in the carrier, on a raster of its own, so `nr.rs` searches the raster over
+the whole capture: PSS, SSS, then the PBCH with a polar decoder. The MIB says where CORESET 0 is, a DCI there says where
+SIB1 is, and SIB1 goes through an LDPC decoder. The app covers a wide block (up to 100 MHz) with several captures and
+records the cell once more, centred. Many carriers work only beside an LTE cell and broadcast no SIB1: of those you see
+the cell ID and the band. The decoder covers the bands below 7 GHz. So far it has run on synthetic cells only, not on a
+real one.
 
 GSM-R is GSM on channels 940-974 (918.2-925 MHz), which the standard sets aside for railways in every country, so the
 channel alone tells the two apart once a cell has been read.
@@ -78,12 +86,16 @@ NAN or Bluetooth long range.
 |---|---|---|
 | ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position | `adsb.rs` | `adsb` |
 | VDL Mode 2 on 136 MHz with ACARS messages | `vdl2.rs` | `vdl2 -- FILE.cs8 134 8e6` |
+| ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Vaisala RS41 radiosondes on 400-406 MHz | `rs41.rs` | none yet |
 | AM voice: finds active carriers and tells speech from ATIS | `am.rs` | `am` |
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
-CRC. VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
+CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel
+within 1 MHz of 131.5 MHz, and only messages with a good CRC count. It has been checked on synthetic messages only.
+
+VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
 fly.
 
 ## Voice networks and amateur radio
@@ -103,9 +115,15 @@ fly.
 - Utility meters on wireless M-Bus (EN 13757-4), modes T and C on 868.95 MHz: `wmbus.rs`, tried with
   `wmbus -- FILE.cs8 868.7 4.56e6`. It reads who the meter is (maker, number, what it measures) and whether it encrypts,
   and leaves the readings out. Mode S comes from rtl_433, and the app drops the readings there too.
+- Zigbee and Thread in 2.4 GHz (IEEE 802.15.4): `wpan.rs`, tried with `wpan -- FILE.cs8 2472.5 20e6`. It reads the MAC
+  headers and beacons, which go out in the clear: the network's number and name, its channel and how many devices talk.
+  What the devices say is encrypted. The app searches Wi-Fi captures for it, and its monitor goes over the whole band
+  20 MHz at a time. It has been checked on synthetic networks, and on real Wi-Fi and Bluetooth for false finds.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
   LoRaWAN, Meshtastic and MeshCore headers, the public Meshtastic channel and MeshCore's adverts (a node's name and
-  type, not its coordinates). Try a recording with `lora -- FILE.cs8 869.5 4.56e6`. To measure its sensitivity:
+  type, not its coordinates). Radio amateurs' LoRa APRS goes on to `aprs.rs`: call sign, weather and comment, and only
+  the fact that a station shares its position. Its packets take seconds, so the monitor joins the ones that its 6 s pieces
+  cut in half. Try a recording with `lora -- FILE.cs8 869.5 4.56e6`. To measure its sensitivity:
   `cargo test --release lora::tests::sensitivity -- --ignored --nocapture`.
 
 ## Drivers without a browser

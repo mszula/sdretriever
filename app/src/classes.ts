@@ -1,7 +1,8 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { getLang, num, tr, trn } from "./i18n.ts";
-import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, NrCell, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import { nrBand } from "./carriers.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isMeter } from "./meters.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
@@ -40,6 +41,7 @@ const CLASS_LABELS: Record<string, string> = {
   get fm_wide() { return tr("Wideband FM (not broadcast)"); },
   get ofdm_lte_nr() { return tr("LTE or 5G"); },
   lte: "LTE",
+  nr: "5G",
   ble: "Bluetooth LE",
   get adsb() { return tr("Aircraft (ADS-B)"); },
   get tetra() { return tr("TETRA network"); },
@@ -47,10 +49,12 @@ const CLASS_LABELS: Record<string, string> = {
   get ism_device() { return tr("Sensor or remote"); },
   lora: "LoRa",
   wmbus: "Wireless M-Bus",
+  get wpan() { return tr("Zigbee or Thread"); },
   gsm: "GSM",
   dmr: "DMR",
   get radiosonde() { return tr("RS41 radiosonde"); },
   vdl2: "VDL2 (ACARS)",
+  acars: "ACARS",
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
   get ofdm_wifi() { return tr("Wi-Fi"); },
@@ -74,7 +78,7 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report },
+  c: Classification & { lte?: LteCarrier; nr?: NrCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -91,6 +95,10 @@ export function classLabel(
     // LoRa nodes share the band, and one saved signal may have heard both
     return ds.every((d) => isMeter(d.message)) ? trn(ds.length, "{n} meter", "{n} meters") : trn(ds.length, "{n} device", "{n} devices");
   }
+  if (c.class === "wpan" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "Zigbee and Thread, {n} network", "Zigbee and Thread, {n} networks");
+  }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb?.aircraft.length) return trn(c.adsb.aircraft.length, "{n} aircraft (ADS-B)", "{n} aircraft (ADS-B)");
   if (c.evidence.some((e) => e.key === "image_suspect")) {
@@ -102,6 +110,12 @@ export function classLabel(
     const plmn = c.lte.cell?.sib1?.plmns[0];
     const name = plmn ? `LTE ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "LTE";
     return c.lte.band ? tr("{name}, band {band}", { name, band: c.lte.band }) : name;
+  }
+  if (c.class === "nr" && c.nr) {
+    const plmn = c.nr.sib1?.plmns[0];
+    const name = plmn ? `5G ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "5G";
+    const band = nrBand(c.nr);
+    return band ? tr("{name}, band {band}", { name, band }) : name;
   }
   if (c.class === "dvbt2" && c.dvbt2) return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}`;
   if (c.class === "dab" && c.dab) {
@@ -166,6 +180,10 @@ export function evidenceText(e: Evidence): string | null {
       return e.detail ? tr("LTE sync, PCI {pci}", { pci: e.detail }) : tr("LTE sync, cell unclear");
     case "lte_sib1":
       return tr("SIB1 decoded, {detail}", { detail: e.detail ?? "" });
+    case "nr_cells":
+      return tr("5G sync, PCI {pci}", { pci: e.detail ?? "" });
+    case "nr_sib1":
+      return tr("SIB1 decoded, {detail}", { detail: e.detail ?? "" });
     case "dvbt2_p1": {
       const p1 = trn(e.value, "{n} DVB-T2 P1 symbol", "{n} DVB-T2 P1 symbols");
       return e.detail ? `${p1}, ${e.detail}` : p1;
@@ -226,6 +244,13 @@ export function evidenceText(e: Evidence): string | null {
       const planes = Number(e.detail);
       return e.detail && e.detail !== "0" ? `${frames}, ${trn(planes, "{n} aircraft", "{n} aircraft")}` : frames;
     }
+    case "acars_messages": {
+      const messages = trn(e.value, "{n} ACARS message", "{n} ACARS messages");
+      const planes = Number(e.detail);
+      return planes ? `${messages}, ${trn(planes, "{n} aircraft", "{n} aircraft")}` : messages;
+    }
+    case "wpan_frames":
+      return trn(e.value, "{n} IEEE 802.15.4 frame", "{n} IEEE 802.15.4 frames");
     case "sonde_frames":
       return trn(e.value, "{n} RS41 frame, sonde {serial}", "{n} RS41 frames, sonde {serial}", { serial: e.detail ?? "" });
     case "sonde_alt":

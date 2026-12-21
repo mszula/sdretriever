@@ -3,6 +3,7 @@
 // lately. The spectrum with every raw signal is a page of its own.
 import { useMemo, useState } from "react";
 
+import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
 import { droneName, dronesOf, type HeardDrone } from "../drones.ts";
 import { tr, trn } from "../i18n.ts";
@@ -28,7 +29,7 @@ import { Button, Field, Key, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; devices: IsmDevice[]; drones: HeardDrone[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; devices: IsmDevice[]; drones: HeardDrone[] };
 
 const byStrength = (a: Entry, b: Entry) => b.s.peak_db - a.s.peak_db;
 
@@ -47,6 +48,7 @@ export function Home({ entries }: { entries: Entry[] }) {
     ? digestsOf(source, {
         sky: (saved) => skyOf(snap, saved),
         aprs: store.inventory.aprs.size,
+        acars: store.inventory.visit?.acars?.aircraft.length ?? 0,
         // saved from monitoring, and heard right now
         devices: [...store.inventory.devices.values(), ...(snap.sensing?.devices ?? [])],
       })
@@ -226,7 +228,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => saved?.aircraft ?? [], aprs: shelf.aprs.size, devices: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => saved?.aircraft ?? [], aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, devices: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -350,6 +352,15 @@ function digest(id: ScreenId, entries: Entry[], beside: Beside): Digest {
         const p = c.cell?.sib1?.plmns[0];
         one(e, p ? `${brand(p.mcc, p.mnc)} LTE` : "LTE", [c.band, freqText(c.freq_hz)].filter(Boolean).join(", "));
       }
+      const blocks = new Set<number>();
+      for (const e of entries.filter((x) => x.identity?.nr).sort(byStrength)) {
+        const c = e.identity!.nr!;
+        const k = Math.round(c.freq_hz / 1e5);
+        if (blocks.has(k)) continue;
+        blocks.add(k);
+        const p = c.sib1?.plmns[0];
+        one(e, p ? `${brand(p.mcc, p.mnc)} 5G` : "5G", [nrBand(c), freqText(c.sib1?.carrier?.center_hz ?? c.freq_hz)].filter(Boolean).join(", "));
+      }
       for (const e of entries.filter((x) => x.identity?.gsm?.mcc)) {
         const g = e.identity!.gsm!;
         one(e, `${brand(g.mcc!, g.mnc!)} ${gsmName(shownFreq(e))}`, freqText(shownFreq(e)));
@@ -380,6 +391,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Beside): Digest {
       const sky = beside.sky(adsb?.identity?.adsb);
       for (const a of sky) items.push({ key: `a${a.icao}`, label: aircraftLabel(a), sub: "ADS-B", entry: adsb });
       for (const d of beside.drones) items.push({ key: `d${d.key}`, label: droneName(d.drone), sub: "Remote ID", entry: d.entry });
+      if (beside.acars) items.push({ key: "acars", label: "ACARS", sub: trn(beside.acars, "{n} aircraft", "{n} aircraft") });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;
         one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));

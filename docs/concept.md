@@ -148,18 +148,18 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ADS-B | 1090 | callsign, altitude, position → map | our own (`adsb.rs`) | R H | exists |
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
-| ACARS (VHF) | 131.525, 131.725 | messages from aircraft | acarsdec (C) | R | easy |
+| ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
 | AIS | 161.975, 162.025 | ships → map (if there is water in range) | AIS-catcher (C++) | R | easy |
 | Radiosondes | 400-406 | RS41: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`rs41.rs`), modelled on rs1729 | H | exists |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Amateur radio, PMR446, CB | 27, 144-146, 430-440, 446 | active channels, repeaters, CTCSS, audio | our own FM/AM demodulator | R H | easy |
 | POCSAG/FLEX pagers | various | detection and parameters | multimon-ng (C) | R | easy |
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
-| LoRa, LoRaWAN, Meshtastic, MeshCore | 433, 868, 915 (Meshtastic 869.525 in Europe) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates) | our own (`lora.rs`, `lora_mac.rs`) | R H | exists |
+| LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates); LoRa APRS: stations and their weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
 | wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95, rtl_433 for mode S | R H | exists, without 169 MHz |
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-2600 | PCI; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
-| 5G NR | 700, 3400-3800 | PCI from the SSB block | our own | H | medium |
+| 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
 | TETRA | 380-395, 410-430 | network, colour, LA | our own (`tetra.rs`) | H R | exists |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | our own (`dmr.rs`), modelled on dsd and MMDVM | H | exists |
@@ -167,7 +167,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | our own (`dect.rs`) | H | exists |
 | BLE | 2402-2480 | devices, manufacturer, Find My | our own (`ble.rs`) | H | exists |
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
-| Zigbee, Thread | 2405-2480 | networks (PAN ID), devices | our own (O-QPSK 2 Mchip/s) | H | medium |
+| Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | pictures of the Earth | SatDump (too big for WASM, our own decoder) + pass prediction | R H | hard, QFH antenna |
 | NOAA APT | 137 | nothing: the last one, NOAA-15, was switched off on 19.08.2025 | - | - | - |
 | ISS, cubesats | 145.8, 435-438 | SSTV, APRS, telemetry | SatNOGS DB | R H | medium |
@@ -235,14 +235,14 @@ Chrome, localhost (Vite)
 
 ## Legal scope
 
-The rule: we fully decode public and broadcast systems (radio, TV, ADS-B, AIS, APRS, amateur
-radio, radiosondes, weather satellites). Non-public systems (LTE, GSM, TETRA, DMR, pagers, LoRaWAN, wM-Bus) only to
+The rule: we fully decode public and broadcast systems (radio, TV, ADS-B, AIS, APRS, amateur radio, radiosondes,
+weather satellites). Non-public systems (5G, LTE, GSM, TETRA, DMR, pagers, LoRaWAN, wM-Bus, Zigbee, Thread) only to
 the level of open broadcast metadata, without content, because the secrecy of communications under the Polish
 Electronic Communications Law (Prawo komunikacji elektronicznej) applies. This is not legal advice, only a safe
-default. A grey area that needs a deliberate decision: content from the public Meshtastic channel (the default key
-is public by design). Decision from 2026-12-06: from the public channel we read what a node says about itself
-(name, board, role, battery, sensor readings and the fact that it shares its position), but without the content of
-text messages and without coordinates. For private channels we stay with the open header.
+default. A grey area that needs a deliberate decision: content from the public Meshtastic channel (the default key is
+public by design). Decision from 2026-12-06: from the public channel we read what a node says about itself (name,
+board, role, battery, sensor readings and the fact that it shares its position), but without the content of text
+messages and without coordinates. For private channels we stay with the open header.
 
 ## Sources
 

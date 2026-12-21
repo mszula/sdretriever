@@ -1,0 +1,5 @@
+# Read by Cloudflare (wrangler.jsonc), not served. The isolation headers are the same as in vite.config.ts.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+  X-Content-Type-Options: nosniff

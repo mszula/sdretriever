@@ -1,6 +1,6 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/sdretriever_dsp.js";
 import { HackRF, SWEEP, type Gains } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -9,7 +9,8 @@ import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { AMP_DB, REF_GAIN, SweepGain } from "./sweep-gain.ts";
-import { findDevice, openRetrying, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type HackrfGains, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
+import { findDevice, openRetrying, type AcarsSummary, type Aircraft, type AprsHeard, type AprsStation, type DmrBurst, type DmrSummary, type Sonde, type Vdl2Summary, type FromRadio, type HackrfGains, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
 
 const ready = init();
 let radio: HackRF | null = null;
@@ -303,7 +304,7 @@ async function autoGain(centerHz: number, fs: number, target = TARGET_RMS): Prom
   return splitGain(total);
 }
 
-const inSession = () => !!(listener || tracker || senseToken || aprs || dmr || sonde || vdl2);
+const inSession = () => !!(listener || tracker || senseToken || aprs || dmr || sonde || vdl2 || acars);
 
 async function capture(id: number, centerHz: number, fs: number, seconds: number, filterHz?: number) {
   if (!radio) throw new Error("HackRF is not open");
@@ -407,6 +408,7 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   await stopDmr(false);
   await stopSonde(false);
   await stopVdl2(false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
   const dab = settings.mode === "dab";
@@ -444,6 +446,7 @@ async function track(freqHz: number) {
   await stopDmr(false);
   await stopSonde(false);
   await stopVdl2(false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
   const g = await autoGain(freqHz, TRACK_FS, TRACK_RMS);
@@ -486,13 +489,25 @@ async function sense(freqHz: number) {
   await stopDmr(false);
   await stopSonde(false);
   await stopVdl2(false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
+  ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
+  const token = {};
+  if (wpanRange(freqHz)) {
+    senseToken = token;
+    post({ type: "sensing", freqHz });
+    // on its own: the messages (the one that ends it among them) go on being handled
+    void hop(token, wpanStretches(freqHz)).catch((e) => {
+      if (senseToken !== token || !radio) return;
+      post({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      queue = queue.then(() => stopSense());
+    });
+    return;
+  }
   const center = freqHz - SENSE_OFFSET;
   const g = await autoGain(center, SENSE_FS, TRACK_RMS);
-  ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
   ismClient.start(SENSE_FS, SENSE_OFFSET, freqHz);
-  const token = {};
   senseToken = token;
   post({ type: "sensing", freqHz });
   await receiveLive(r, center, SENSE_FS, g, (d) => {
@@ -501,9 +516,42 @@ async function sense(freqHz: number) {
   });
 }
 
+const WPAN_FS = 20_000_000;
+/** The radio is receiving a stretch, between two searches. */
+let stretch: Promise<Uint8Array | null> | null = null;
+
+/** Zigbee and Thread: a stretch of 20 MHz at a time (four channels), searched before the next, because no computer
+ *  keeps up with 20 MS/s of it. Their networks say something every few seconds. */
+async function hop(token: object, centers: number[]) {
+  const t0 = performance.now();
+  let failed = 0;
+  for (let i = 0; senseToken === token; i++) {
+    const center = centers[i % centers.length];
+    stretch = (async () => {
+      const g = await autoGain(center, WPAN_FS, TRACK_RMS);
+      return senseToken === token ? receive(center, WPAN_FS, g, Math.round(WPAN_FS * WPAN_STRETCH_S) * 2) : null;
+    })();
+    let iq: Uint8Array | null;
+    try {
+      iq = await stretch;
+      failed = 0;
+    } catch (e) {
+      // a stream that stalled once is worth another try
+      if (++failed === 3) throw e;
+      continue;
+    }
+    if (!iq || senseToken !== token) return;
+    const atS = (performance.now() - t0) / 1000;
+    const events = await ismClient!.wpan(iq, WPAN_FS, center, atS);
+    if (senseToken === token) post({ type: "ismEvents", events, seconds: atS });
+  }
+}
+
 async function stopSense(resume = true, announce = true) {
   if (!senseToken) return;
   senseToken = null;
+  // a stretch under way ends by itself in half a second; stopped halfway, it would get in the way of what comes next
+  await stretch?.catch(() => {});
   await radio?.stop();
   ismClient?.stop();
   if (announce) post({ type: "sensing", freqHz: null });
@@ -523,6 +571,7 @@ async function startAprs(freqHz: number) {
   await stopDmr(false);
   await stopSonde(false);
   await stopVdl2(false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - APRS_OFFSET;
@@ -555,6 +604,7 @@ async function startDmr(freqHz: number) {
   await stopDmr(false, false);
   await stopSonde(false);
   await stopVdl2(false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - DMR_OFFSET;
@@ -587,6 +637,7 @@ async function startSonde(freqHz: number) {
   await stopDmr(false);
   await stopSonde(false, false);
   await stopVdl2(false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
   const center = freqHz - SONDE_OFFSET;
@@ -621,6 +672,7 @@ async function startVdl2(channels: number[]) {
   await stopDmr(false);
   await stopSonde(false);
   await stopVdl2(false, false);
+  await stopAcars(false);
   await pauseSweep();
   const r = radio;
   // the full capture level: aircraft hundreds of kilometres away arrive a little over the noise
@@ -647,6 +699,49 @@ async function stopVdl2(resume = true, announce = true) {
   await radio?.stop();
   v.free();
   if (announce) post({ type: "vdl2Listening", on: false });
+  if (resume && lastScan) await scan(lastScan, true);
+}
+
+const ACARS_FS = 2_000_000;
+let acars: AcarsListener | null = null;
+
+/** ACARS on every channel within 1 MHz of `freqHz`, which has to be on their 25 kHz raster. */
+async function startAcars(freqHz: number) {
+  if (!radio) throw new Error("HackRF is not open");
+  await stopListen(false);
+  await stopTrack(false);
+  await stopSense(false);
+  await stopAprs(false);
+  await stopDmr(false);
+  await stopSonde(false);
+  await stopVdl2(false);
+  await stopAcars(false, false);
+  await pauseSweep();
+  const r = radio;
+  // the full capture level, as for VDL2
+  const g = await autoGain(freqHz, ACARS_FS);
+  const a = new AcarsListener(ACARS_FS, freqHz);
+  acars = a;
+  let last = performance.now();
+  post({ type: "acarsListening", freqHz });
+  await receiveLive(r, freqHz, ACARS_FS, g, (b) => {
+    if (acars !== a) return;
+    a.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
+    const now = performance.now();
+    if (now - last >= 1000) {
+      last = now;
+      post({ type: "acars", summary: a.summary() as AcarsSummary, seconds: a.seconds() });
+    }
+  });
+}
+
+async function stopAcars(resume = true, announce = true) {
+  if (!acars) return;
+  const a = acars;
+  acars = null;
+  await radio?.stop();
+  a.free();
+  if (announce) post({ type: "acarsListening", freqHz: null });
   if (resume && lastScan) await scan(lastScan, true);
 }
 
@@ -723,6 +818,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         await stopDmr(false);
         await stopSonde(false);
         await stopVdl2(false);
+        await stopAcars(false);
         await pauseSweep();
         post({ type: "stopped" });
       } else if (m.type === "close") {
@@ -750,6 +846,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
       else if (m.type === "stopSonde") await stopSonde();
       else if (m.type === "vdl2") await startVdl2(m.channels);
       else if (m.type === "stopVdl2") await stopVdl2();
+      else if (m.type === "acars") await startAcars(m.freqHz);
+      else if (m.type === "stopAcars") await stopAcars();
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });
     }

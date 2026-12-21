@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { GATEWAY, LORAWAN, MESHCORE, MESHTASTIC, hwName, loraEvents, loraFacts, loraIdentity, loraSpan, mergeMessage } from "./lora.ts";
+import { cutShort, GATEWAY, LORA_APRS, LORAWAN, MESHCORE, MESHTASTIC, hwName, loraEvents, loraFacts, loraIdentity, loraSpan, mergeMessage } from "./lora.ts";
 import type { LoraPacket, Mesh } from "./radio/protocol.ts";
 
 const base: LoraPacket = {
@@ -23,6 +23,7 @@ const base: LoraPacket = {
   lorawan: null,
   mesh: null,
   core: null,
+  aprs: null,
 };
 
 const mesh = (m: Partial<Mesh>): Mesh => ({
@@ -126,4 +127,33 @@ test("a MeshCore node by its advert, and the traffic of a network nobody signs",
   assert.deepEqual(loraFacts(ev), ["repeater", "2 hops away", "shares its position", "SF8, 62.5 kHz"]);
   assert.deepEqual([other.model, other.id, loraIdentity(other)], [MESHCORE, undefined, ""]);
   assert.deepEqual(loraFacts(other), ["traffic between nodes", "SF8, 62.5 kHz"]);
+});
+
+test("a LoRa APRS station: who it is, its weather and comment, no position", () => {
+  const aprs = {
+    call: "DEMOWX-13",
+    kind: "weather" as const,
+    symbol: "weather",
+    position: true,
+    weather: { wind_dir: 90, wind_kmh: 8, gust_kmh: 19.3, temp_c: 5, humidity: 85, pressure_hpa: 1013.2, rain_1h_mm: null },
+    comment: "LoRa demo",
+    device: "gateway" as const,
+    hops: 0,
+  };
+  const ev = loraEvents([{ ...base, sf: 12, bw_hz: 125e3, sync_word: 0x12, aprs }], 433.77e6)[0];
+  assert.equal(ev.model, LORA_APRS);
+  assert.equal(loraIdentity(ev), "DEMOWX-13");
+  const facts = loraFacts(ev).join("; ");
+  assert.ok(facts.includes("LoRa demo") && facts.includes("5") && facts.includes("SF12, 125 kHz"), facts);
+  assert.ok(facts.includes("shares its position"), facts);
+  assert.ok(!Object.keys(ev).some((k) => /lat|lon/.test(k)));
+});
+
+test("a packet the capture's end cut off is known by its missing CRC", () => {
+  const long = { ...base, sf: 12, bw_hz: 125e3, length: 70, at_s: 4, crc_ok: null };
+  assert.equal(cutShort(long, 6), true);
+  // whole ones, and ones that never had a CRC, are not looked for again
+  assert.equal(cutShort({ ...long, crc_ok: true }, 6), false);
+  assert.equal(cutShort({ ...long, has_crc: false }, 6), false);
+  assert.equal(cutShort({ ...long, at_s: 0.1 }, 60), false);
 });

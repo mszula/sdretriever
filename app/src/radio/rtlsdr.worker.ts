@@ -4,7 +4,7 @@
 // others and carries on from the same step afterwards.
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
-import init, { AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener } from "../dsp/pkg/sdretriever_dsp.js";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -14,6 +14,7 @@ import { scope } from "./scope.ts";
 import {
   findDevice,
   openRetrying,
+  type AcarsSummary,
   type Aircraft,
   type AprsHeard,
   type AprsStation,
@@ -83,10 +84,10 @@ const MAX_STREAM_GAIN = 11 * GAIN_STEP;
 
 type Capture = Extract<ToRadio, { type: "capture" }>;
 type Listen = { freqHz: number; settings: ListenSettings; deemphasisUs: number };
-/** A decoder that follows a stream: aircraft, devices, APRS, DMR, radiosondes, VDL2. One at a time, as on
+/** A decoder that follows a stream: aircraft, devices, APRS, DMR, radiosondes, VDL2, ACARS. One at a time, as on
  *  HackRF; a new one ends the one before. */
 type Session = {
-  kind: "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2";
+  kind: "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars";
   /** Where the stick tunes, and how fast it samples. */
   centerHz: number;
   fs: number;
@@ -671,7 +672,7 @@ async function runSession(s: Session) {
     await deadline(dev.setSampleRate(s.fs));
     await deadline(dev.setCenterFrequency(s.centerHz));
     // VDL2's aircraft arrive a little over the noise and need the full level; the rest are pulses with quiet between
-    const g = await autoGain(dev, s.centerHz, s.fs, s.kind === "vdl2" ? TARGET_RMS : PULSE_RMS);
+    const g = await autoGain(dev, s.centerHz, s.fs, s.kind === "vdl2" || s.kind === "acars" ? TARGET_RMS : PULSE_RMS);
     if (session !== s) return;
     s.begin();
     let last = performance.now();
@@ -846,6 +847,30 @@ function vdl2Session(channels: number[]): Session {
   };
 }
 
+/** ACARS on every channel within 1 MHz of `freqHz`, which is on their 25 kHz raster, as on HackRF. */
+function acarsSession(freqHz: number): Session {
+  let a: AcarsListener | null = null;
+  return {
+    kind: "acars",
+    centerHz: freqHz,
+    fs: DECODER_FS,
+    begin() {
+      if (a) return;
+      a = new AcarsListener(DECODER_FS, freqHz);
+      post({ type: "acarsListening", freqHz });
+    },
+    push: (b) => a?.push(b),
+    report() {
+      if (a) post({ type: "acars", summary: a.summary() as AcarsSummary, seconds: a.seconds() });
+    },
+    end(announce) {
+      a?.free();
+      a = null;
+      if (announce) post({ type: "acarsListening", freqHz: null });
+    },
+  };
+}
+
 /** The session a message asks for, if it asks for one. */
 function sessionFor(m: ToRadio): Session | null {
   switch (m.type) {
@@ -861,6 +886,8 @@ function sessionFor(m: ToRadio): Session | null {
       return sondeSession(m.freqHz);
     case "vdl2":
       return vdl2Session(m.channels);
+    case "acars":
+      return acarsSession(m.freqHz);
     default:
       return null;
   }
@@ -874,6 +901,7 @@ const STOPS: Partial<Record<ToRadio["type"], Session["kind"]>> = {
   stopDmr: "dmr",
   stopSonde: "sonde",
   stopVdl2: "vdl2",
+  stopAcars: "acars",
 };
 
 onmessage = async (e: MessageEvent<ToRadio>) => {

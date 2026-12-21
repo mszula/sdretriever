@@ -16,6 +16,7 @@ skany/
 node_modules/
 app/src/dsp/pkg/
 app/dev-dist/
+app/.wrangler/
 dsp/target/
 
 # rtl_433 (GPL-2.0-or-later) built to WebAssembly by app/scripts/build-rtl433.sh: its source checkout and the output

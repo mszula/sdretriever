@@ -97,4 +97,7 @@ test("a target's other captures come along, and one for nothing on the list is n
   const c = { seconds: 0.25, targets: [target("e4")] };
   assert.deepEqual(new Set(nextCaptures([a, b, c], list(["e2", { s: signal() }]))), new Set([a, b]));
   assert.deepEqual(nextCaptures([c], list(["e2", { s: signal() }])), []);
+  // a 5G block's captures each look at their own part of it
+  const parts = [3.64e9, 3.651e9, 3.662e9].map((freqHz) => ({ seconds: 0.08, targets: [{ ...target("e5"), freqHz }] }));
+  assert.deepEqual(new Set(nextCaptures([c, ...parts], list(["e5", { s: signal() }]))), new Set(parts));
 });

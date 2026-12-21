@@ -4,6 +4,7 @@ import { formatFreq } from "./bands.ts";
 import { dabStation } from "./dab.ts";
 import { num, tr } from "./i18n.ts";
 import { MIN_SWEEPS, softwareSweep, type RadioState, type Snapshot } from "./store.ts";
+import { WPAN_HZ } from "./zigbee.ts";
 
 export type Activity = {
   /** What it does: the dot's colour and the line's look follow it. */
@@ -28,11 +29,13 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
     return { phase: "listen", text: l.live ? tr("playing {freq}", { freq: f(l.freqHz) }) : tr("tuning to {freq}…", { freq: f(l.freqHz) }) };
   }
   if (snap.tracking?.radio === r.id) return { phase: "decode", text: tr("following aircraft on {freq}", { freq: f(snap.tracking.freqHz) }) };
+  if (snap.sensing?.radio === r.id && snap.sensing.freqHz === WPAN_HZ) return { phase: "decode", text: tr("listening for Zigbee and Thread in 2.4 GHz") };
   if (snap.sensing?.radio === r.id) return { phase: "decode", text: tr("listening for devices on {freq}", { freq: f(snap.sensing.freqHz) }) };
   if (snap.aprs?.radio === r.id) return { phase: "decode", text: tr("decoding APRS on {freq}", { freq: f(snap.aprs.freqHz) }) };
   if (snap.dmr?.radio === r.id) return { phase: "decode", text: tr("decoding DMR on {freq}", { freq: f(snap.dmr.freqHz) }) };
   if (snap.sonde?.radio === r.id) return { phase: "decode", text: tr("following radiosondes on {freq}", { freq: f(snap.sonde.freqHz) }) };
   if (snap.vdl2?.radio === r.id) return { phase: "decode", text: tr("decoding VDL2 messages from aircraft") };
+  if (snap.acars?.radio === r.id) return { phase: "decode", text: tr("decoding ACARS messages from aircraft") };
   if (r.recording) {
     return {
       phase: "sweep",

@@ -219,4 +219,48 @@ export const decoders: Dict = {
   "The radio is still connecting.": "Radio jeszcze się łączy.",
   "The connected radios can't do this yet. It needs {radios}.": "Podłączone radia jeszcze tego nie umieją. Potrzebny jest {radios}.",
   "{freq} is outside what the connected radios receive.": "{freq} wykracza poza zakres podłączonych radiów.",
+
+  // 5G
+  "5G sync, PCI {pci}": "synchronizacja 5G, PCI {pci}",
+  "Middle of the carrier": "Środek nośnej",
+  "Sync block": "Blok synchronizacji",
+  "beam {n}": "wiązka {n}",
+  "This carrier works only together with LTE, so it doesn't say whose it is.": "Ta nośna działa tylko razem z LTE, więc nie mówi, czyja jest.",
+
+  // ACARS on VHF
+  "Aircraft messages (ACARS)": "Wiadomości z samolotów (ACARS)",
+  "Short messages between aircraft and airlines, on the older channels around {freq}. Range is hundreds of kilometres.": "Krótkie wiadomości między samolotami a liniami lotniczymi, na starszych kanałach w okolicy {freq}. Zasięg to setki kilometrów.",
+  "Monitor ACARS": "Nasłuchuj ACARS",
+  "{messages} in {s} s.": "{messages} w {s} s.",
+  "to every aircraft": "do wszystkich samolotów",
+  "Only messages that came through without errors are shown.": "Widać tylko wiadomości odebrane bez błędów.",
+  "decoding ACARS messages from aircraft": "dekoduje wiadomości ACARS z samolotów",
+  "Aircraft on ACARS: {name}": "Samolot w ACARS: {name}",
+
+  // Zigbee and Thread in 2.4 GHz
+  "Zigbee or Thread": "Zigbee lub Thread",
+  "Zigbee and Thread": "Zigbee i Thread",
+  "Zigbee and Thread, {n} network": {
+    one: "Zigbee i Thread, {n} sieć",
+    few: "Zigbee i Thread, {n} sieci",
+    many: "Zigbee i Thread, {n} sieci",
+    other: "Zigbee i Thread, {n} sieci",
+  },
+  "{n} network": { one: "{n} sieć", few: "{n} sieci", many: "{n} sieci", other: "{n} sieci" },
+  "{n} Zigbee or Thread network heard.": {
+    one: "Słychać {n} sieć Zigbee lub Thread.",
+    few: "Słychać {n} sieci Zigbee lub Thread.",
+    many: "Słychać {n} sieci Zigbee lub Thread.",
+    other: "Słychać {n} sieci Zigbee lub Thread.",
+  },
+  "{n} IEEE 802.15.4 frame": {
+    one: "{n} ramka IEEE 802.15.4",
+    few: "{n} ramki IEEE 802.15.4",
+    many: "{n} ramek IEEE 802.15.4",
+    other: "{n} ramki IEEE 802.15.4",
+  },
+  "open for new devices": "przyjmuje nowe urządzenia",
+  "listening for Zigbee and Thread in 2.4 GHz": "nasłuchuje Zigbee i Thread w paśmie 2,4 GHz",
+  "Smart home networks. What the devices say is encrypted, so you only see which networks are there.": "Sieci inteligentnego domu. To, co mówią urządzenia, jest zaszyfrowane, więc widać tylko, jakie sieci są w pobliżu.",
+  "Read from the headers of IEEE 802.15.4 frames. What the devices say is encrypted.": "Odczytane z nagłówków ramek IEEE 802.15.4. To, co mówią urządzenia, jest zaszyfrowane.",
 };

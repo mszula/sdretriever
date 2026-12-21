@@ -40,13 +40,15 @@ export const SCREENS: Screen[] = [
   {
     id: "cellular",
     label: msg("Cellular"),
-    about: msg("GSM and LTE base stations with operator and cell number."),
+    about: msg("GSM, LTE and 5G base stations with operator and cell number."),
     bands: [
+      [617, 652], // 5G's n71
       [700, 960],
       [1427, 1518],
       [1710, 2200],
       [2300, 2700],
-      [3300, 3800],
+      [3300, 4200],
+      [4400, 5000],
     ],
   },
   {
@@ -82,13 +84,14 @@ export const SCREENS: Screen[] = [
   {
     id: "devices",
     label: msg("Devices"),
-    about: msg("Weather sensors, remotes, meters and LoRa (Meshtastic, MeshCore, LoRaWAN) on 315, 433, 868 and 915 MHz."),
+    about: msg("Weather sensors, remotes, meters, LoRa (Meshtastic, MeshCore, LoRaWAN, APRS), Zigbee and Thread."),
     bands: [
       [169, 170],
       [314, 316],
       [433, 435],
       [863, 870],
       [902, 928],
+      [2400, 2485],
     ],
   },
   {
@@ -115,7 +118,7 @@ export function dialOf(id: ScreenId): Segment[] {
     case "tv":
       return r.tv === "cept" ? [seg(470, r.tvTopHz / 1e6 + 6)] : [seg(174, 216, 0.5), seg(470, r.tvTopHz / 1e6 + 6, 1.5)];
     case "cellular":
-      return [seg(700, 960, 1.6), seg(1710, 2200), seg(2490, 2700, 0.6)];
+      return [seg(700, 960, 1.6), seg(1710, 2200), seg(2490, 2700, 0.6), seg(3300, 4200, 0.6)];
     case "wireless":
       return [seg(2395, 2500, 1.6), seg(5150, 5900)];
     case "aviation":

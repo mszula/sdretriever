@@ -1,6 +1,7 @@
 // What recognition spends its captures on, and in which order. It goes in rounds: a radio sweeps until it has had a
 // good look, the signals found by then that are worth a capture make a list, and the sweep stops while the list is
 // gone through to its end. What turns up meanwhile waits for the next round, so the list only gets shorter.
+import { nrNames } from "./carriers.ts";
 import type { Emitter } from "./inventory.ts";
 import type { CaptureTarget, DetectedSignal, RadioKind } from "./radio/protocol.ts";
 
@@ -59,6 +60,8 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   if (id.confidence < 0.6) return age > wait(1_800_000);
   // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
   if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > 600_000;
+  // the same for a 5G cell, if it broadcasts one
+  if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return age > 600_000;
   // what is around changes (phones, watches): their channels are worth a look now and then
   if (id.class === "ble") return age > 900_000;
   if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
@@ -112,8 +115,8 @@ export function quick(s: DetectedSignal): boolean {
 export const keysOf = (t: CaptureTarget): string[] => t.key.split("+");
 
 /** The capture to make next: the one that gets through most of the list for its time (a dozen FM stations in one
- *  capture first, a 20 s one for a lone VOR last), with the others its targets need (a wide Wi-Fi channel takes
- *  several). Empty when none of them is for anything on the list. */
+ *  capture first, a 20 s one for a lone VOR last), with the others its targets need (a wide Wi-Fi channel or a 5G
+ *  block takes several, each for its part of it). Empty when none of them is for anything on the list. */
 export function nextCaptures<J extends { seconds: number; targets: CaptureTarget[] }>(jobs: J[], list: ReadonlyMap<string, Candidate>): J[] {
   let best: J | undefined;
   let top = 0;
@@ -129,6 +132,6 @@ export function nextCaptures<J extends { seconds: number; targets: CaptureTarget
   }
   if (!best) return [];
   const out = [best];
-  for (const j of out) for (const k of jobs) if (!out.includes(k) && k.targets.some((t) => j.targets.includes(t))) out.push(k);
+  for (const j of out) for (const k of jobs) if (!out.includes(k) && k.targets.some((t) => j.targets.some((u) => u.key === t.key))) out.push(k);
   return out;
 }

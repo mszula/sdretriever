@@ -24,7 +24,7 @@ use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
-use crate::lora_mac::{self, LoRaWan, Mesh, MeshCore};
+use crate::lora_mac::{self, LoRaWan, LoraAprs, Mesh, MeshCore};
 
 /// Samples per chip the channel is brought to: enough to interpolate a symbol's samples anywhere in time.
 const OS: usize = 4;
@@ -75,6 +75,7 @@ pub struct Packet {
     pub lorawan: Option<LoRaWan>,
     pub mesh: Option<Mesh>,
     pub core: Option<MeshCore>,
+    pub aprs: Option<LoraAprs>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -689,6 +690,7 @@ fn decode(
         lorawan: None,
         mesh: None,
         core: None,
+        aprs: None,
     };
     let mut symbols = 8;
     if let Some(h) = h {
@@ -731,12 +733,16 @@ fn decode(
 }
 
 /// What the payload is: LoRaWAN by its public sync word, Meshtastic by its own (or, with any other, when the
-/// public channel's key opens it), MeshCore by how its packets are built.
+/// public channel's key opens it), LoRa APRS by its mark, MeshCore by how its packets are built.
 fn interpret(pk: &mut Packet, bytes: &[u8]) {
     match pk.sync_word {
         Some(SYNC_LORAWAN) => pk.lorawan = lora_mac::lorawan(bytes, pk.inverted),
         Some(SYNC_MESHTASTIC) if !pk.inverted => pk.mesh = lora_mac::meshtastic(bytes, false),
         _ if !pk.inverted => {
+            pk.aprs = lora_mac::lora_aprs(bytes);
+            if pk.aprs.is_some() {
+                return;
+            }
             pk.mesh = lora_mac::meshtastic(bytes, true);
             if pk.mesh.is_none() && pk.sync_word == Some(SYNC_PRIVATE) {
                 // an advert says enough by itself; the rest only on the bandwidths nearly every MeshCore network uses,
@@ -1079,7 +1085,7 @@ struct Demo {
     amp: f32,
 }
 
-const DEMO: [Demo; 4] = [
+const DEMO: [Demo; 5] = [
     // two Meshtastic nodes on Europe's public channel (869.525 MHz, LongFast), one heard through a relay
     Demo { hz: 869.525e6, every: 12.0, phase: 0.0, ppm: 6.0, amp: 0.3 },
     Demo { hz: 869.525e6, every: 12.0, phase: 6.0, ppm: -9.0, amp: 0.12 },
@@ -1087,6 +1093,8 @@ const DEMO: [Demo; 4] = [
     Demo { hz: 868.1e6, every: 10.0, phase: 2.0, ppm: 11.0, amp: 0.2 },
     // a MeshCore repeater on 433.65 MHz with the community's narrow settings for the band
     Demo { hz: 433.65e6, every: 9.0, phase: 4.5, ppm: 4.0, amp: 0.2 },
+    // an amateur's weather station on LoRa APRS, SF12: a packet takes four seconds
+    Demo { hz: 433.775e6, every: 18.0, phase: 13.45, ppm: -3.0, amp: 0.15 },
 ];
 
 fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
@@ -1104,6 +1112,10 @@ fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
             // relayed once on the way here
             p[12] = 3 << 5 | 2;
             (mesh, p)
+        }
+        4 => {
+            let tx = Tx { sf: 12, bw: 125e3, cr: 1, sync_word: SYNC_PRIVATE, preamble: 8, crc: true, inverted: false };
+            (tx, lora_mac::aprs_payload(&format!("DEMOWX-13>APLRG1:_01010000c090s005g012t0{}h85b10132 LoRa demo", 41 + k % 3)))
         }
         3 => {
             let tx = Tx { sf: 8, bw: 62.5e3, cr: 4, sync_word: SYNC_PRIVATE, preamble: 32, crc: true, inverted: false };
@@ -1126,8 +1138,8 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
         if (d.hz - center_hz).abs() > fs / 2.0 - 150e3 {
             continue;
         }
-        // packets that started up to 2 s before the capture may still be on the air
-        let first = ((t0 - 2.0 - d.phase) / d.every).ceil().max(0.0) as u64;
+        // packets that started up to 5 s before the capture may still be on the air
+        let first = ((t0 - 5.0 - d.phase) / d.every).ceil().max(0.0) as u64;
         let mut k = first;
         while d.phase + k as f64 * d.every < t0 + span {
             let (tx, payload) = demo_packet(i, k);
@@ -1341,6 +1353,21 @@ mod tests {
         let got = scan(&x, fs, -350e3, 480e3);
         let names: Vec<&str> = got.iter().filter_map(|p| p.core.as_ref()?.node.as_ref()?.name.as_deref()).collect();
         assert_eq!((names.as_slice(), got.len()), (&["Demo repeater"][..], 1), "{got:?}");
+    }
+
+    #[test]
+    fn demo_weather_station_on_lora_aprs() {
+        let fs = 1e6;
+        let mut x = vec![Complex32::default(); (5.5 * fs) as usize];
+        Noise(Lcg(4)).add(&mut x, 0.02);
+        add_demo(&mut x, fs, 433.775e6 - 200e3, 12.95);
+        // its own channel: the repeater 125 kHz below is on at the same time
+        let got = scan(&x, fs, 130e3, 350e3);
+        let a = got.iter().find_map(|p| p.aprs.as_ref()).expect("packet");
+        assert_eq!((a.call.as_str(), a.kind, a.comment.as_str()), ("DEMOWX-13", "weather", "LoRa demo"));
+        // it is on the air for so long, and a piece of the monitor may end in the middle: the header says so
+        let cut = scan(&x[..(2.5 * fs) as usize], fs, 130e3, 350e3);
+        assert_eq!(cut.iter().map(|p| (p.header, p.has_crc, p.crc_ok)).collect::<Vec<_>>(), [(true, true, None)]);
     }
 
     /// Decoding against SNR in the channel, clock error and coding rate (`cargo test --release -- --ignored`).

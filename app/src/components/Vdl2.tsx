@@ -1,29 +1,11 @@
 // VDL2 on the aviation screen: listening on the region's data link channels, the aircraft and ground stations
 // heard, and the ACARS messages (registration, flight, label, text).
+import { acarsLabel } from "../acars.ts";
 import { clock, num, tr, trn } from "../i18n.ts";
 import { region } from "../region.ts";
 import { store, useStore } from "../store.ts";
 import { Rows, Tool } from "./parts.tsx";
 import { Part } from "./ui.tsx";
-
-/** What common ACARS labels mean (ARINC 618/620). */
-const LABELS = new Map<string, () => string>([
-  ["H1", () => tr("onboard systems message")],
-  ["B9", () => tr("ATIS request")],
-  ["B6", () => tr("oceanic clearance request")],
-  ["5Z", () => tr("airline message")],
-  ["Q0", () => tr("link test")],
-  ["_d", () => tr("acknowledgement")],
-  ["10", () => tr("flight report")],
-  ["15", () => tr("position report")],
-  ["16", () => tr("position report")],
-  ["80", () => tr("OOOI report (out, off, on, in)")],
-  ["SA", () => tr("link status")],
-  ["4N", () => tr("position and flight data")],
-  ["2Z", () => tr("flight data")],
-  ["QQ", () => tr("takeoff report")],
-  ["QR", () => tr("landing report")],
-]);
 
 const hex = (a: number) => a.toString(16).toUpperCase().padStart(6, "0");
 
@@ -88,7 +70,7 @@ export function Vdl2Section() {
                 <tr key={`${m.t}-${i}`}>
                   <td>{at(m.t)}</td>
                   <th scope="row">{name(m.from)}</th>
-                  <td title={tr("label {label}", { label: m.acars.label })}>{LABELS.get(m.acars.label)?.() ?? m.acars.label}</td>
+                  <td title={tr("label {label}", { label: m.acars.label })}>{acarsLabel(m.acars.label)}</td>
                   <td className="text">{m.acars.text || tr("no text")}</td>
                 </tr>
               ))}

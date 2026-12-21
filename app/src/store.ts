@@ -19,6 +19,7 @@ import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice } from "./inventory.ts";
+import { ACARS_HZ } from "./acars.ts";
 import { stationWhat } from "./aprs.ts";
 import { visitFor } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
@@ -28,7 +29,8 @@ import { AIRSPY_USB_FILTERS } from "./radio/airspy.ts";
 import { AIRSPYHF_USB_FILTERS } from "./radio/airspyhf.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import { RTL_USB_FILTERS } from "./radio/rtlsdr-ids.ts";
-import { lteWidthMhz } from "./plmn.ts";
+import { carriersAt, nrCentres, nrNames } from "./carriers.ts";
+import { isWpan } from "./zigbee.ts";
 import type {
   Aircraft,
   AprsHeard,
@@ -37,6 +39,7 @@ import type {
   DmrSummary,
   Sonde,
   Vdl2Summary,
+  AcarsMessage,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -47,7 +50,6 @@ import type {
   IsmEvent,
   ListenSettings,
   DabStatus,
-  LteCarrier,
   RadioId,
   RadioKind,
   RdsStation,
@@ -98,12 +100,17 @@ const TV = { ratePerHz: 8 / 7, seconds: 0.5 };
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
+/** ACARS is read from the narrow captures, analysed about this long after they began. */
+const ACARS_CAPTURE_MS = 3_000;
 /** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
  *  multiframes, so SI2–SI4 all come round. */
 const GSM = { sampleRate: 13e6 / 6, seconds: 2, span: 1.4e6 };
 /** LTE: a capture centred on a confirmed carrier, so all of it (up to 10 MHz; 15 and 20 MHz carriers lose their
  *  edges to the 15 MHz filter) is there for SIB1; 80 ms holds four of its transmissions. */
 const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
+/** 5G: a capture centred on a cell's synchronisation block, wide enough for the channel with SIB1 beside it; long
+ *  enough for one that sends SIB1 only every 160 ms. */
+const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
 /** A target captured lately is not picked again this soon: its result may still be on the way, or may not have
@@ -117,12 +124,12 @@ const ANALYSIS_TIMEOUT_MS = 60_000;
 const FAILED_RETRY_MS = 30 * 60_000;
 
 /** What a radio can be asked to do besides sweeping. */
-export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2";
+export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars";
 
 const FEATURES: Record<RadioKind, ReadonlySet<Feature>> = {
-  hackrf: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2"]),
+  hackrf: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars"]),
   // every decoder runs at 2–2.4 MS/s, within what the stick delivers; IQ recording only for narrow signals (below)
-  rtlsdr: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2"]),
+  rtlsdr: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars"]),
   // the Airspy worker only sweeps so far
   airspy: new Set<Feature>(),
   airspyhf: new Set<Feature>(),
@@ -142,6 +149,7 @@ function alive(m: FromRadio): boolean {
     case "dmr":
     case "sondes":
     case "vdl2":
+    case "acars":
       return true;
     case "listening":
     case "tracking":
@@ -149,6 +157,7 @@ function alive(m: FromRadio): boolean {
     case "aprsListening":
     case "dmrListening":
     case "sondeListening":
+    case "acarsListening":
       return m.freqHz !== null;
     case "vdl2Listening":
       return m.on;
@@ -313,6 +322,18 @@ export type Vdl2Session = {
   startedAt: number;
 };
 
+/** Decoding ACARS; the messages go on the visit's list (inventory.visit.acars). */
+export type AcarsSession = {
+  radio: RadioId;
+  freqHz: number;
+  /** Messages in this session. */
+  count: number;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 export type SondeSession = {
   radio: RadioId;
   freqHz: number;
@@ -425,6 +446,7 @@ export type Snapshot = {
   vdl2: Vdl2Session | null;
   /** What the last VDL2 session heard (it stays after stopping, until the page reloads). */
   vdl2Heard: Vdl2Session | null;
+  acars: AcarsSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
    *  signal's card took it. */
   skyHeard: { aircraft: Aircraft[]; at: number } | null;
@@ -531,6 +553,7 @@ class Store {
     sonde: null,
     vdl2: null,
     vdl2Heard: null,
+    acars: null,
     skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
@@ -717,6 +740,7 @@ class Store {
       this.set({ sonde: null });
     }
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
+    if (s.acars?.radio === id) this.set({ acars: null });
     if (!this.workers.size && this.snap.scanning) this.stop();
   }
 
@@ -817,6 +841,7 @@ class Store {
     if (s.dmr?.radio === id) return "dmr";
     if (s.sonde?.radio === id) return "sonde";
     if (s.vdl2?.radio === id) return "vdl2";
+    if (s.acars?.radio === id) return "acars";
     return null;
   }
 
@@ -867,6 +892,7 @@ class Store {
     if (this.snap.dmr?.radio === id && f !== "dmr") this.endDmr();
     if (this.snap.sonde?.radio === id && f !== "sonde") this.endSonde();
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
+    if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
     return id;
   }
 
@@ -1040,6 +1066,24 @@ class Store {
         this.set({ vdl2: { ...v, summary: m.summary, seconds: m.seconds } });
         break;
       }
+      case "acarsListening":
+        if (this.snap.acars?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.set({ acars: null });
+          this.freed(id);
+        } else {
+          this.set({ acars: { ...this.snap.acars, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "acars": {
+        const a = this.snap.acars;
+        if (a?.radio !== id) break;
+        // the summary keeps the last hundred: only what came since the one before
+        const news = m.summary.count > a.count ? m.summary.messages.slice(a.count - m.summary.count) : [];
+        this.set({ acars: { ...a, count: m.summary.count, seconds: m.seconds } });
+        if (news.length) void this.keepAcars(news, a.startedAt);
+        break;
+      }
       case "sondeListening":
         if (this.snap.sonde?.radio !== id) break;
         if (m.freqHz === null) {
@@ -1124,7 +1168,8 @@ class Store {
             const known =
               this.devicesBase.has(key) ||
               (sn.emitterId !== undefined && this.inventory.emitters.get(sn.emitterId)?.identity?.ism?.devices.some((d) => d.key === key));
-            if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq: sn.freqHz, name: deviceName(ev), family: "data" });
+            const freq = isWpan(ev) ? Number(ev.freq) * 1e6 : sn.freqHz;
+            if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq, name: deviceName(ev), family: "data" });
           }
         }
         devices.sort((a, b) => b.last - a.last);
@@ -1399,7 +1444,14 @@ class Store {
       const k = Math.round(hz / 1e5);
       if (!lte.has(k)) lte.set(k, this.lteJob(targetOf(c.s, c.e), hz, c.e!.identity!.lte!.cell?.mib?.n_rb));
     }
-    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s) && !lteOwn(c.e));
+    // 5G cells known by their number only: the same, centred on the synchronisation block
+    const nr = new Map<number, CapturePlan>();
+    for (const c of candidates.filter((c) => !lteOwn(c.e) && nrOwn(c.e))) {
+      const hz = c.e!.identity!.nr!.freq_hz;
+      const k = Math.round(hz / 1e5);
+      if (!nr.has(k)) nr.set(k, this.nrJob(targetOf(c.s, c.e), hz));
+    }
+    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s) && !lteOwn(c.e) && !nrOwn(c.e));
     const narrowCands = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ);
     const narrowAll = narrowCands.map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
@@ -1412,10 +1464,29 @@ class Store {
       ...vor.map((t) => this.vorJob(t)),
       ...cluster(gsm, p.gsmSpan).map((ts) => this.job(ts, GSM.sampleRate, GSM.seconds, true)),
       ...lte.values(),
+      ...nr.values(),
       ...this.tvJobs(tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
-      ...cluster(wide.filter((t) => !isWifi(t)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
+      ...wide.flatMap((t) => this.nrBlockJobs(t)),
+      ...cluster(wide.filter((t) => !isWifi(t) && !nrCentres(t.freqHz, t.widthHz)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
     ];
+  }
+
+  /** A 5G cell: a capture centred on its synchronisation block. */
+  private nrJob(t: CaptureTarget, blockHz: number): CapturePlan {
+    return { centerHz: blockHz, sampleRate: NR.sampleRate, seconds: NR.seconds, targets: [{ ...t, freqHz: blockHz, widthHz: Math.min(t.widthHz, NR.filterHz) }], filterHz: NR.filterHz, carrierKhz: Math.round(blockHz / 1e3) };
+  }
+
+  /** A block too wide for one capture, in a band 5G uses in such blocks: captures side by side, each looking at its own
+   *  part of it. */
+  private nrBlockJobs(t: CaptureTarget): CapturePlan[] {
+    return (nrCentres(t.freqHz, t.widthHz) ?? []).map((centerHz) => ({
+      centerHz,
+      sampleRate: WIDE.sampleRate,
+      seconds: WIDE.seconds,
+      targets: [{ ...t, freqHz: centerHz, widthHz: NR.filterHz }],
+      filterHz: NR.filterHz,
+    }));
   }
 
   /** One capture per TV channel, centred on it, at its elementary rate. */
@@ -1580,7 +1651,10 @@ class Store {
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
         }
         if (id === undefined) continue;
-        const notable = await this.inventory.setIdentity(id, r.classification, r.rds, carrierFor(r.lte, this.inventory.emitters.get(id)?.freq), r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, r.ism ?? null, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde);
+        const at = carriersAt(r, this.inventory.emitters.get(id)?.freq);
+        // Zigbee caught beside Wi-Fi or Bluetooth goes on the Devices page, not on their card
+        const ism = r.wpan && r.classification.class !== "wpan" ? null : (r.ism ?? null);
+        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -1591,24 +1665,35 @@ class Store {
         }
       }
     }
+    for (const r of results) {
+      if (r.wpan && r.classification.class !== "wpan" && r.ism?.length) await this.addDevices(r.ism);
+      if (r.acars?.messages.length) await this.keepAcars(r.acars.messages, Date.now() - ACARS_CAPTURE_MS);
+    }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
     // a cell that names its country settles the region
     this.updateRegion();
+    // a 5G cell whose SIB1 lay outside the capture, the same way
+    for (const r of results)
+      for (const c of r.nr) if (c.cut_off && !c.sib1 && nrNames(c)) this.captureCell(r, c.freq_hz, (t) => this.nrJob(t, c.freq_hz));
     // an LTE carrier whose SIB1 did not come through (cut off at the capture's edge, most often): once more,
     // centred on it, by a radio that captures wide
     for (const r of results)
-      for (const c of r.lte) {
-        const k = Math.round(c.freq_hz / 1e3);
-        if (!c.cells.length || c.cell?.sib1 || Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) continue;
-        const id = this.radiosFor("capture", c.freq_hz).find((x) => PROFILES[this.snap.radios[x].kind].wide && this.canCapture(x));
-        if (!id) continue;
-        this.lteTried.set(k, Date.now());
-        this.queue(id).unshift({ ...this.lteJob({ key: r.key, freqHz: c.freq_hz, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell?.mib?.n_rb), signals: 1 });
-        this.addToRound(1);
-        this.setRecognition();
-        this.runNextJob(id);
-      }
+      for (const c of r.lte)
+        if (c.cells.length && !c.cell?.sib1) this.captureCell(r, c.freq_hz, (t) => this.lteJob({ ...t, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell?.mib?.n_rb));
+  }
+
+  /** One more capture, for a cell of its own, unless it had one lately. */
+  private captureCell(r: Identified, hz: number, plan: (t: CaptureTarget) => CapturePlan) {
+    const k = Math.round(hz / 1e3);
+    if (Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) return;
+    const id = this.radiosFor("capture", hz).find((x) => PROFILES[this.snap.radios[x].kind].wide && this.canCapture(x));
+    if (!id) return;
+    this.lteTried.set(k, Date.now());
+    this.queue(id).unshift({ ...plan({ key: r.key, freqHz: hz, widthHz: 9e6 }), signals: 1 });
+    this.addToRound(1);
+    this.setRecognition();
+    this.runNextJob(id);
   }
 
   /** Recognise one signal now (from its card), on the first free radio that can. */
@@ -1682,6 +1767,7 @@ class Store {
         if (!i) continue;
         if (i.gsm?.mcc) mccs.push(Number(i.gsm.mcc));
         for (const p of i.lte?.cell?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
+        for (const p of i.nr?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
         if (i.tetra) mccs.push(i.tetra.mcc);
       }
       const g = guessFromNetworks(mccs) ?? guessFromTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -1878,10 +1964,24 @@ class Store {
   private mergedDevices(sn: Sensing): SavedDevice[] {
     return sn.devices.map((d) => {
       const b = this.devicesBase.get(d.key);
-      return b
-        ? { ...d, count: b.count + d.count, first: Math.min(b.first, d.first), message: mergeMessage(b.message, d.message), freqHz: sn.freqHz }
-        : { ...d, freqHz: sn.freqHz };
+      // Zigbee's monitor goes over the whole of 2.4 GHz
+      const freqHz = isWpan(d.message) ? Number(d.message.freq) * 1e6 : sn.freqHz;
+      return b ? { ...d, count: b.count + d.count, first: Math.min(b.first, d.first), message: mergeMessage(b.message, d.message), freqHz } : { ...d, freqHz };
     });
+  }
+
+  /** Devices heard outside a monitoring session, on the Devices page. */
+  private async addDevices(events: IsmEvent[]) {
+    const now = Date.now();
+    const out = new Map<string, SavedDevice>();
+    for (const ev of events) {
+      const key = `${ev.model}|${ev.id ?? ""}|${ev.channel ?? ""}`;
+      const o = out.get(key) ?? this.inventory.devices.get(key);
+      const freqHz = Number(ev.freq) * 1e6;
+      out.set(key, o ? { ...o, count: o.count + 1, last: now, message: mergeMessage(o.message, ev), freqHz } : { key, model: ev.model, count: 1, first: now, last: now, message: ev, freqHz });
+      if (!o) void this.log({ at: now, kind: "device", freq: freqHz, name: deviceName(ev), family: "data" });
+    }
+    await this.inventory.saveDevices([...out.values()]);
   }
 
   /** The Devices page's list, saved as it stands (saving again only overwrites). */
@@ -1919,6 +2019,36 @@ class Store {
     this.toRadio(v.radio, { type: "stopVdl2" });
     this.set({ vdl2Heard: v, vdl2: null });
     this.freed(v.radio);
+  }
+
+  // ---------- ACARS ----------
+
+  /** Decodes ACARS on the channels around 131.5 MHz; the sweep pauses meanwhile. */
+  listenAcars() {
+    const cur = this.snap.acars;
+    const id = this.takeRadio("acars", ACARS_HZ, cur?.radio);
+    if (!id) return;
+    if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopAcars" });
+    this.set({ acars: { radio: id, freqHz: ACARS_HZ, count: 0, seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "acars", freqHz: ACARS_HZ });
+  }
+
+  endAcars() {
+    const a = this.snap.acars;
+    if (!a) return;
+    this.toRadio(a.radio, { type: "stopAcars" });
+    this.set({ acars: null });
+    this.freed(a.radio);
+  }
+
+  /** Messages for the visit's list; an aircraft goes in the journal the first time, and once more with its flight. */
+  private async keepAcars(messages: AcarsMessage[], startedAt: number) {
+    const fresh = await this.inventory.addAcars(messages, startedAt);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    for (const a of fresh) {
+      const name = [a.reg, a.flight].filter(Boolean).join(", ");
+      void this.log({ at: Date.now(), kind: "aircraft", count: 1, detail: `ACARS: ${name}`, family: "aviation" });
+    }
   }
 
   // ---------- radiosondes ----------
@@ -2095,7 +2225,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || this.snap.acars || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -2322,6 +2452,7 @@ class Store {
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
     if (this.snap.vdl2) this.endVdl2();
+    if (this.snap.acars) this.endAcars();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
@@ -2398,18 +2529,6 @@ function mergeWide(cands: { s: DetectedSignal; e?: Emitter }[], all: DetectedSig
   return out;
 }
 
-/** Of the carriers found in a capture, the one a detected piece at `freq` belongs to: the one whose occupied
- *  block covers it, else the nearest within 5 MHz. */
-function carrierFor(carriers: LteCarrier[], freq: number | undefined): LteCarrier | null {
-  if (!carriers.length || freq === undefined) return null;
-  const dist = (c: LteCarrier) => Math.abs(c.freq_hz - freq);
-  // the width the cell gave in its MIB, else the occupied block it was found in
-  const width = (c: LteCarrier) => Math.max(c.occupied_hz, c.cell?.mib ? lteWidthMhz(c.cell.mib.n_rb) * 0.9e6 : 0, 1.08e6);
-  const inside = carriers.filter((c) => dist(c) <= width(c) / 2 + 0.5e6);
-  const pool = inside.length ? inside : carriers.filter((c) => dist(c) <= 5e6);
-  return pool.sort((a, b) => dist(a) - dist(b))[0] ?? null;
-}
-
 const JOURNAL_KEEP = 500;
 
 /** What to call a signal in the journal: the user's name, what it was recognised as, or the band-plan hint. */
@@ -2435,7 +2554,7 @@ export function skyOf(snap: Snapshot, saved: { aircraft: Aircraft[]; at: number 
 }
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }
@@ -2484,11 +2603,14 @@ const isTv = (s: DetectedSignal, e?: Emitter) =>
 /** An LTE carrier confirmed earlier but still without SIB1: it gets a capture centred on it. */
 const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length && !e.identity.lte.cell?.sib1;
 
+/** A 5G cell found earlier but still without SIB1, if it broadcasts one: a capture centred on it. */
+const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNames(e.identity.nr);
+
 /** Whether a radio captures this signal for recognition: a wideband one anything; a stick at 2.4 MS/s narrow
  *  signals (GSM and navaids among them) and DAB ensembles (1.5 MHz, at their own 2.048 MS/s). */
 function capturable(s: DetectedSignal, e: Emitter | undefined, p: Profile): boolean {
   if (p.wide) return true;
-  if (isTv(s, e) || lteOwn(e)) return false;
+  if (isTv(s, e) || lteOwn(e) || nrOwn(e)) return false;
   return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s);
 }
 

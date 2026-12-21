@@ -1,14 +1,20 @@
 // LoRa transmitters as the device list, the signal card and the journal show them: Meshtastic and MeshCore nodes,
-// LoRaWAN devices and gateways, other LoRa links. dsp/src/lora.rs decodes the packets; here they become device messages
+// LoRaWAN devices and gateways, radio amateurs' APRS stations, other LoRa links. dsp/src/lora.rs decodes the packets; here they become device messages
 // of the same shape rtl_433's have (so they share the device list, the inventory and the journal), and words.
+import { symbolName, weatherText } from "./aprs.ts";
 import { num, tr, trn } from "./i18n.ts";
-import type { IsmEvent, LoraPacket } from "./radio/protocol.ts";
+import type { AprsWeather, IsmEvent, LoraPacket } from "./radio/protocol.ts";
+import { isWpan, mergeWpan } from "./zigbee.ts";
+
+/** The start of a packet the capture's end cut off: its CRC never came. */
+export const cutShort = (p: LoraPacket, seconds: number) => p.header && p.has_crc && p.crc_ok === null && loraSpan(p)[1] > seconds;
 
 /** Model names: the systems' own names, the same in every language (a gateway's is translated where shown). */
 export const MESHTASTIC = "Meshtastic";
 export const MESHCORE = "MeshCore";
 export const LORAWAN = "LoRaWAN";
 export const GATEWAY = "LoRaWAN gateway";
+export const LORA_APRS = "LoRa APRS";
 export const LORA = "LoRa";
 
 export const isLora = (ev: IsmEvent) => ev.lora === true;
@@ -35,7 +41,16 @@ export function loraEvents(packets: LoraPacket[], centerHz: number, at = 0): Ism
     const m = p.mesh;
     const w = p.lorawan;
     const c = p.core;
-    if (c) {
+    const a = p.aprs;
+    if (a) {
+      // what the station says about itself; its messages to others and its position stay out
+      Object.assign(ev, { model: LORA_APRS, id: a.call, hops: a.hops });
+      if (a.symbol) ev.symbol = a.symbol;
+      if (a.device) ev.device = a.device;
+      if (a.position) ev.position = true;
+      if (a.comment) ev.comment = a.comment;
+      for (const [k, v] of Object.entries(a.weather ?? {})) if (v !== null) ev[`wx_${k}`] = v;
+    } else if (c) {
       ev.model = MESHCORE;
       if (c.hops !== null) ev.hops = c.hops;
       // only adverts say who sends; the rest is the network's traffic, all in one line
@@ -94,6 +109,7 @@ export function loraSpan(p: LoraPacket): [number, number] {
 
 /** A device's messages merge (a node names itself every few hours, its readings come in between). */
 export function mergeMessage(old: IsmEvent, ev: IsmEvent): IsmEvent {
+  if (isWpan(old) && isWpan(ev)) return mergeWpan(old, ev);
   return isLora(old) && isLora(ev) ? { ...old, ...ev } : ev;
 }
 
@@ -112,6 +128,8 @@ export function loraIdentity(ev: IsmEvent): string {
       return ev.type === "join_request" ? `DevEUI ${ev.id}` : `DevAddr ${ev.id}`;
     case GATEWAY:
       return "";
+    case LORA_APRS:
+      return String(ev.id);
     default:
       return radio(ev);
   }
@@ -209,6 +227,17 @@ function hopsText(hops: number): string {
   return hops === 0 ? tr("heard directly") : trn(hops, "{n} hop away", "{n} hops away");
 }
 
+const WEATHER = ["temp_c", "humidity", "pressure_hpa", "wind_dir", "wind_kmh", "gust_kmh", "rain_1h_mm"] as const;
+
+/** The weather an APRS station sent, from its message's fields. */
+const weatherOf = (ev: IsmEvent) => Object.fromEntries(WEATHER.map((k) => [k, ev[`wx_${k}`] === undefined ? null : Number(ev[`wx_${k}`])])) as AprsWeather;
+
+/** What a LoRa APRS station is: its symbol says it best, else the software's name. */
+function stationKind(ev: IsmEvent): string | null {
+  const own = symbolName(ev.symbol === undefined ? null : String(ev.symbol));
+  return own ?? (ev.device === "tracker" ? tr("tracker") : ev.device === "gateway" ? tr("internet gateway (I-gate)") : null);
+}
+
 function lorawanType(t: string): string | null {
   switch (t) {
     case "join_request":
@@ -249,6 +278,14 @@ export function loraFacts(ev: IsmEvent): string[] {
         if (ev.hops !== undefined) out.push(hopsText(Number(ev.hops)));
         if (ev.position) out.push(tr("shares its position"));
       }
+      out.push(radio(ev));
+      break;
+    case LORA_APRS:
+      out.push(stationKind(ev));
+      out.push(weatherText(weatherOf(ev)));
+      if (ev.comment) out.push(String(ev.comment));
+      if (ev.hops) out.push(tr("via a digipeater"));
+      if (ev.position) out.push(tr("shares its position"));
       out.push(radio(ev));
       break;
     case LORAWAN:

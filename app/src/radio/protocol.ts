@@ -47,7 +47,8 @@ export type ToRadio =
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopTrack" }
-  /** Pause the sweep and listen for 433/868 MHz devices (rtl_433) at `freqHz`. */
+  /** Pause the sweep and listen for devices at `freqHz`: rtl_433's, LoRa and meters below 1 GHz, Zigbee and Thread
+   *  at 2.4 GHz (`WPAN_HZ`: over the whole band, a stretch at a time). */
   | { type: "sense"; freqHz: number }
   | { type: "stopSense" }
   /** Pause the sweep and decode APRS packets at `freqHz` (144.800 MHz). `around`: where the demo's stations are. */
@@ -61,7 +62,10 @@ export type ToRadio =
   | { type: "stopSonde" }
   /** Pause the sweep and decode VDL2 on these channels (Hz, within 1 MHz of each other: the region's). */
   | { type: "vdl2"; channels: number[] }
-  | { type: "stopVdl2" };
+  | { type: "stopVdl2" }
+  /** Pause the sweep and decode ACARS on every channel within 1 MHz of `freqHz`. */
+  | { type: "acars"; freqHz: number }
+  | { type: "stopAcars" };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab";
@@ -110,6 +114,9 @@ export type FromRadio =
   | { type: "dmrListening"; freqHz: number | null }
   | { type: "sondeListening"; freqHz: number | null }
   | { type: "vdl2Listening"; on: boolean }
+  | { type: "acarsListening"; freqHz: number | null }
+  /** Once a second while decoding ACARS. */
+  | { type: "acars"; summary: AcarsSummary; seconds: number }
   /** Once a second while decoding VDL2. */
   | { type: "vdl2"; summary: Vdl2Summary; seconds: number }
   /** Once a second while following radiosondes. */
@@ -262,6 +269,50 @@ export type LteCellInfo = {
   si_tries: number;
   si_found: number;
   sib1: LteSib1 | null;
+};
+
+/** Mirrors `nr::Mib`. */
+export type NrMib = {
+  sfn: number;
+  scs_khz: number;
+  /** 24 and up: no SIB1 on this carrier, phones get it from an LTE cell. */
+  k_ssb: number;
+  dmrs_pos: number;
+  coreset0: number;
+  search0: number;
+  barred: boolean;
+  half_frame: number;
+};
+
+/** Mirrors `nr::Sib1`: operators, tracking area, cell identity (36 bits), and the carrier it says it is on. */
+export type NrSib1 = {
+  plmns: { mcc: string; mnc: string }[];
+  tac: number | null;
+  cell_id: number;
+  q_rx_lev_min_dbm: number | null;
+  sibs: number[];
+  carrier: { band: number | null; scs_khz: number; n_rb: number; width_mhz: number | null; center_hz: number } | null;
+};
+
+/** Mirrors `nr::Cell`: a 5G cell found by its synchronisation block. */
+export type NrCell = {
+  /** Centre of the synchronisation block, which may lie anywhere in the carrier. */
+  freq_hz: number;
+  gscn: number;
+  arfcn: number;
+  scs_khz: number;
+  /** Bands with a block there ("n78"); SIB1 says which it is. */
+  bands: string[];
+  pci: number;
+  snr_db: number;
+  cfo_hz: number;
+  blocks: number;
+  beam: number | null;
+  mib: NrMib | null;
+  sib1: NrSib1 | null;
+  /** The capture was too narrow for SIB1. */
+  cut_off: boolean;
+  others: number[];
 };
 
 /** One Bluetooth LE advertiser (`ble::Device`); names for the numbers are in ble.ts. */
@@ -552,6 +603,19 @@ export type LoraPacket = {
   lorawan: LoRaWan | null;
   mesh: Mesh | null;
   core: MeshCorePacket | null;
+  aprs: LoraAprs | null;
+};
+
+/** dsp/src/lora_mac.rs: LoraAprs (a radio amateur's station). */
+export type LoraAprs = {
+  call: string;
+  kind: AprsPacket["kind"];
+  symbol: string | null;
+  position: boolean;
+  weather: AprsWeather | null;
+  comment: string;
+  device: "tracker" | "gateway" | null;
+  hops: number;
 };
 
 export type LoraReport = { packets: LoraPacket[]; seconds: number };
@@ -570,6 +634,26 @@ export type MeterTelegram = {
   snr_db: number;
 };
 
+/** dsp/src/wpan.rs: Network (Zigbee, Thread or another IEEE 802.15.4 network, from the open parts of its frames). */
+export type WpanNetwork = {
+  kind: "zigbee" | "thread" | null;
+  pan: number;
+  channel: number;
+  ext_pan: string | null;
+  name: string | null;
+  /** Lets new devices join now; null: no beacon said. */
+  joinable: boolean | null;
+  /** Short addresses heard, hex; "0000" is a Zigbee network's coordinator. */
+  nodes: string[];
+  packets: number;
+  snr_db: number;
+  offset_hz: number;
+  first_s: number;
+  last_s: number;
+};
+
+export type WpanReport = { networks: WpanNetwork[]; packets: number; seconds: number };
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -577,6 +661,8 @@ export type Identified = {
   rds: RdsStation | null;
   /** Confirmed carriers inside the target; a merged target can hold several operators' carriers. */
   lte: LteCarrier[];
+  /** 5G cells inside the target, the strongest on each frequency. */
+  nr: NrCell[];
   ble: BleReport | null;
   adsb: AdsbReport | null;
   tetra: TetraCell | null;
@@ -590,20 +676,23 @@ export type Identified = {
   dmr: DmrSummary | null;
   sonde: Sonde | null;
   vdl2: Vdl2Summary | null;
+  acars: AcarsSummary | null;
   lora: LoraReport | null;
   meters: { telegrams: MeterTelegram[]; seconds: number } | null;
+  /** Also on Wi-Fi and Bluetooth targets: their frames share the channels. */
+  wpan: WpanReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages (LoRa's and the meters' too, as the same kind of device message), added by the analysis
-   *  worker. */
+  /** rtl_433's messages (LoRa's, the meters' and Zigbee's too, as the same kind of device message), added by the
+   *  analysis worker. */
   ism?: IsmEvent[] | null;
 };
 
-/** dsp/src/vdl2.rs: Acars. */
+/** dsp/src/acars.rs: Acars, a message as VHF ACARS and VDL2 carry it. */
 export type Acars = {
   mode: string;
   reg: string;
@@ -613,6 +702,17 @@ export type Acars = {
   msg_num: string | null;
   text: string;
   crc_ok: boolean;
+};
+
+/** dsp/src/acars.rs: Message; `t` in seconds of stream, `down` from an aircraft. */
+export type AcarsMessage = { t: number; channel_hz: number; down: boolean; acars: Acars };
+
+/** dsp/src/acars.rs: Summary. `count` all messages so far, `messages` the last hundred. */
+export type AcarsSummary = {
+  count: number;
+  channels_hz: number[];
+  aircraft: { reg: string; flight: string | null; messages: number; first_s: number; last_s: number }[];
+  messages: AcarsMessage[];
 };
 
 /** dsp/src/vdl2.rs: Summary. Times in seconds of stream; addresses are 24-bit (ICAO for aircraft). */

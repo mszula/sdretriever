@@ -1,0 +1,72 @@
+// Which of the LTE and 5G carriers found in a capture a detected piece of spectrum belongs to, and what a 5G cell says
+// about where it is. A capture often holds several operators' carriers, and the sweep breaks one carrier into pieces.
+import { lteWidthMhz } from "./plmn.ts";
+import type { Classification, Identified, LteCarrier, NrCell } from "./radio/protocol.ts";
+
+const lteWidth = (c: LteCarrier) =>
+  // the width the cell gave in its MIB, else the occupied block it was found in
+  Math.max(c.occupied_hz, c.cell?.mib ? lteWidthMhz(c.cell.mib.n_rb) * 0.9e6 : 0, 1.08e6);
+const covers = (c: LteCarrier, hz: number) => Math.abs(c.freq_hz - hz) <= lteWidth(c) / 2 + 0.5e6;
+
+/** The LTE carrier whose occupied block covers `freq`, else the nearest within 5 MHz. */
+function lteFor(carriers: LteCarrier[], freq: number): LteCarrier | null {
+  const dist = (c: LteCarrier) => Math.abs(c.freq_hz - freq);
+  const inside = carriers.filter((c) => covers(c, freq));
+  const pool = inside.length ? inside : carriers.filter((c) => dist(c) <= 5e6);
+  return pool.sort((a, b) => dist(a) - dist(b))[0] ?? null;
+}
+
+/** The 5G cell whose carrier covers `freq`. One without SIB1 does not say how wide its carrier is, and its
+ *  synchronisation block may sit anywhere in it: up to 20 MHz wide below 2.4 GHz, 100 MHz above. */
+function nrFor(cells: NrCell[], freq: number): NrCell | null {
+  const dist = (c: NrCell) => Math.abs((c.sib1?.carrier?.center_hz ?? c.freq_hz) - freq);
+  const reach = (c: NrCell) => {
+    const k = c.sib1?.carrier;
+    return k ? (k.n_rb * 12 * k.scs_khz * 1e3) / 2 + 1e6 : c.freq_hz < 2.4e9 ? 10e6 : 50e6;
+  };
+  return cells.filter((c) => dist(c) <= reach(c)).sort((a, b) => dist(a) - dist(b))[0] ?? null;
+}
+
+/** What a capture says about the piece at `freq`: its carrier (both, when LTE and 5G share one) and the class that
+ *  goes with it. */
+export function carriersAt(r: Pick<Identified, "classification" | "lte" | "nr">, freq: number | undefined): { c: Classification; lte: LteCarrier | null; nr: NrCell | null } {
+  const c = r.classification;
+  if (freq === undefined || (!r.lte.length && !r.nr.length)) return { c, lte: null, nr: null };
+  let lte = lteFor(r.lte, freq);
+  let nr = nrFor(r.nr, freq);
+  if (lte && nr) {
+    if (!covers(lte, freq)) lte = null;
+    // dynamic spectrum sharing: one carrier with both
+    else if (!covers(lte, nr.freq_hz)) nr = null;
+  }
+  if (nr && !lte && c.class === "lte") return { c: { ...c, class: "nr" }, lte, nr };
+  // a cell found in the capture, but not on this piece
+  if (!nr && c.class === "nr") return { c: { ...c, class: "ofdm_lte_nr", confidence: 0.7 }, lte, nr };
+  return { c, lte, nr };
+}
+
+/** This carrier broadcasts SIB1 (operator, cell identity): k_SSB below 24 (TS 38.213, 4.1). The others work only
+ *  beside an LTE cell, which tells the phones all they need. */
+export const nrNames = (c: NrCell) => !c.mib || c.mib.k_ssb < 24;
+
+/** 5G carriers of 20–100 MHz live here (n41, n77/n78, n79), with the synchronisation block anywhere in them. */
+const WIDE_NR: [number, number][] = [
+  [2496e6, 2690e6],
+  [3300e6, 4200e6],
+  [4400e6, 5000e6],
+];
+
+/** Centres of 20 MS/s captures over a block wider than one of them, so that a synchronisation block (7.2 MHz) is whole
+ *  in at least one; null when a single capture will do. */
+export function nrCentres(freqHz: number, widthHz: number): number[] | null {
+  if (widthHz <= 19e6 || !WIDE_NR.some(([lo, hi]) => freqHz >= lo && freqHz <= hi)) return null;
+  const STEP = 11e6;
+  const n = Math.min(10, Math.max(2, Math.ceil((widthHz - 7.2e6) / STEP)));
+  return Array.from({ length: n }, (_, i) => freqHz + (i - (n - 1) / 2) * STEP);
+}
+
+/** "n78", or "n77/n78" while SIB1 has not said which. */
+export function nrBand(c: NrCell): string | null {
+  const b = c.sib1?.carrier?.band;
+  return b ? `n${b}` : c.bands.length ? c.bands.join("/") : null;
+}

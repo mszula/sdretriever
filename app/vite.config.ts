@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
@@ -7,6 +7,7 @@ import { VitePWA } from "vite-plugin-pwa";
 
 // Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers. "credentialless"
 // rather than "require-corp", so map tiles (served without CORP headers) still load, just without cookies.
+// The published app gets the same from public/_headers.
 const isolation = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "credentialless",
@@ -35,10 +36,30 @@ const dumps: Plugin = {
   },
 };
 
+// The licences go out with the app as one text file, linked from the settings: ours, the third-party notices with the
+// licences they refer to, the font's, and the packages of the main bundle, which Vite writes there first (build.license)
+const LICENCES = "licences.txt";
+const licences: Plugin = {
+  name: "sdretriever-licences",
+  apply: "build",
+  writeBundle({ dir }) {
+    const root = resolve(__dirname, "..");
+    const out = join(dir!, LICENCES);
+    const parts = [
+      ...["THIRD-PARTY-NOTICES.md", "LICENSE", ...readdirSync(join(root, "LICENSES")).map((f) => `LICENSES/${f}`)].map((f) => [f, join(root, f)]),
+      ["Radio Canada, the typeface", resolve(__dirname, "node_modules/@fontsource-variable/radio-canada/LICENSE")],
+      ["Packages", out],
+    ];
+    const line = "=".repeat(80);
+    writeFileSync(out, parts.map(([name, file]) => `${line}\n${name}\n${line}\n\n${readFileSync(file, "utf8").trim()}\n`).join("\n\n"));
+  },
+};
+
 export default defineConfig({
   plugins: [
     react(),
     dumps,
+    licences,
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
@@ -60,12 +81,13 @@ export default defineConfig({
         // the font's scripts that no translation uses load only when a network's name needs them
         globIgnores: ["**/radio-canada-{canadian-aboriginal,vietnamese}-*"],
         maximumFileSizeToCacheInBytes: 8_000_000,
+        // the service worker answers every other address with the app
+        navigateFallbackDenylist: [/\/licences\.txt$/],
       },
     }),
   ],
   server: { port: 5180, headers: isolation },
   preview: { port: 5180, headers: isolation },
   worker: { format: "es" },
-  // .vite/license.md: the licences of everything bundled, to publish along with the app
-  build: { target: "es2022", license: true },
+  build: { target: "es2022", license: { fileName: LICENCES } },
 });

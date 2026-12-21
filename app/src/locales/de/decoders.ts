@@ -197,4 +197,33 @@ export const decoders: Dict = {
   "The radio is still connecting.": "Der Empfänger verbindet sich noch.",
   "The connected radios can't do this yet. It needs {radios}.": "Die verbundenen Empfänger können das noch nicht. Dafür brauchst du {radios}.",
   "{freq} is outside what the connected radios receive.": "{freq} liegt außerhalb des Bereichs der verbundenen Empfänger.",
+
+  // 5G
+  "5G sync, PCI {pci}": "5G-Sync, PCI {pci}",
+  "Middle of the carrier": "Trägermitte",
+  "Sync block": "Sync-Block",
+  "beam {n}": "Strahl {n}",
+  "This carrier works only together with LTE, so it doesn't say whose it is.": "Dieser Träger arbeitet nur zusammen mit LTE und sagt deshalb nicht, wem er gehört.",
+
+  // ACARS on VHF
+  "Aircraft messages (ACARS)": "Flugzeugnachrichten (ACARS)",
+  "Short messages between aircraft and airlines, on the older channels around {freq}. Range is hundreds of kilometres.": "Kurze Nachrichten zwischen Flugzeugen und Fluggesellschaften, auf den älteren Kanälen um {freq}. Die Reichweite beträgt Hunderte Kilometer.",
+  "Monitor ACARS": "ACARS empfangen",
+  "{messages} in {s} s.": "{messages} in {s} s.",
+  "to every aircraft": "an alle Flugzeuge",
+  "Only messages that came through without errors are shown.": "Es erscheinen nur fehlerfrei empfangene Nachrichten.",
+  "decoding ACARS messages from aircraft": "dekodiert ACARS-Nachrichten von Flugzeugen",
+  "Aircraft on ACARS: {name}": "Flugzeug über ACARS: {name}",
+
+  // Zigbee and Thread in 2.4 GHz
+  "Zigbee or Thread": "Zigbee oder Thread",
+  "Zigbee and Thread": "Zigbee und Thread",
+  "Zigbee and Thread, {n} network": { one: "Zigbee und Thread, {n} Netz", other: "Zigbee und Thread, {n} Netze" },
+  "{n} network": { one: "{n} Netz", other: "{n} Netze" },
+  "{n} Zigbee or Thread network heard.": { one: "{n} Zigbee- oder Thread-Netz empfangen.", other: "{n} Zigbee- oder Thread-Netze empfangen." },
+  "{n} IEEE 802.15.4 frame": { one: "{n} IEEE-802.15.4-Frame", other: "{n} IEEE-802.15.4-Frames" },
+  "open for new devices": "offen für neue Geräte",
+  "listening for Zigbee and Thread in 2.4 GHz": "sucht Zigbee und Thread im 2,4-GHz-Band",
+  "Smart home networks. What the devices say is encrypted, so you only see which networks are there.": "Smart-Home-Netze. Was die Geräte senden, ist verschlüsselt, daher siehst du nur, welche Netze es gibt.",
+  "Read from the headers of IEEE 802.15.4 frames. What the devices say is encrypted.": "Aus den Headern von IEEE-802.15.4-Frames gelesen. Was die Geräte senden, ist verschlüsselt.",
 };

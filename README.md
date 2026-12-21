@@ -47,7 +47,7 @@ WinUSB driver (Zadig installs it).
 | Radio | Range | What works |
 |---|---|---|
 | HackRF One | 1-6000 MHz, a full sweep in under a second | everything |
-| RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no LTE, Wi-Fi, Bluetooth or DVB-T2 decoding |
+| RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or DVB-T2 decoding |
 | Airspy R2, Mini and HF+ | depends on the model | sweeping only, not tested on hardware yet |
 
 You can connect several radios at once. A task goes to whichever one is free and can do it, so an RTL-SDR can play a
@@ -59,11 +59,11 @@ station while the HackRF keeps scanning.
 |---|---|---|
 | Radio | FM with RDS, DAB and DAB+ | station names, what is playing, live audio |
 | TV | DVB-T2 | channel and transmission parameters |
-| Cellular | LTE, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
+| Cellular | 5G, LTE, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements | networks, channels, security, device makers |
-| Aviation | ADS-B, VDL2 and ACARS, VOR, ILS, RS41 radiosondes, drones' Remote ID, AM voice | aircraft and sondes on a map, drones, messages, bearings, live audio |
+| Aviation | ADS-B, ACARS on VHF and VDL2, VOR, ILS, RS41 radiosondes, drones' Remote ID, AM voice | aircraft and sondes on a map, drones, messages, bearings, live audio |
 | Radio comms | TETRA, DMR, DECT, APRS | networks, talkgroups and radio IDs, stations on a map |
-| Devices | over 200 protocols through rtl_433, wireless M-Bus, LoRaWAN, Meshtastic, MeshCore | weather sensors, remotes, meters, mesh nodes |
+| Devices | over 200 protocols through rtl_433, wireless M-Bus, LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread | weather sensors, remotes, meters, mesh nodes, smart home networks |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
@@ -73,7 +73,7 @@ USB, LSB or CW, or recorded to [SigMF](https://sigmf.org).
 
 ## Receive only
 
-SDRetriever does not transmit. From systems that are not meant for the public (LTE, GSM, TETRA, DMR, DECT, LoRaWAN) it
+SDRetriever does not transmit. From systems that are not meant for the public (5G, LTE, GSM, TETRA, DMR, DECT, LoRaWAN, Zigbee) it
 reads only the open signalling a network uses to introduce itself. It does not decode calls or message contents, break
 encryption or track subscribers. From the public Meshtastic channel and from MeshCore adverts it shows what a node
 says about itself, but not text messages or coordinates. It shows which meter is on the air, but not its readings, and
@@ -101,8 +101,19 @@ for the background of the maps. Keep in mind that exported files and recordings 
 - answer unknown paths with `index.html`, because pages have their own addresses
 - send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`
 
-The build contains rtl_433 and other open source packages. If you publish it, keep `.vite/license.md`,
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and `LICENSES/` with it and link to the source code.
+The app takes the root of its domain, not a folder. Results and permissions for radios belong to the address, so moving
+the app to another domain leaves them behind.
+
+The repository is set up for [Cloudflare Workers](https://developers.cloudflare.com/workers/static-assets/), whose free
+plan is enough: `app/wrangler.jsonc` and `app/public/_headers` do the above. CI publishes every push to `main` and gives
+each pull request from a branch of this repository a preview. To turn that on in your copy, set in the repository's
+settings, under Secrets and variables → Actions:
+
+- the variable `CLOUDFLARE_ACCOUNT_ID`
+- the secret `CLOUDFLARE_API_TOKEN`, a token made from the "Edit Cloudflare Workers" template
+
+The build contains rtl_433 and other open source packages. Their licences go out with it in `licences.txt`, linked from
+the settings page next to the source code. If you publish a changed version, point that link to your code.
 
 ## Contributing
 

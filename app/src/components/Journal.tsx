@@ -59,6 +59,7 @@ function journalText(ev: JournalEvent): string {
         : tr("New APRS station: {name}", { name: ev.name ?? "" });
     case "aircraft": {
       if (ev.detail?.startsWith("VDL2: ")) return tr("Aircraft on VDL2: {name}", { name: ev.detail.slice(6) });
+      if (ev.detail?.startsWith("ACARS: ")) return tr("Aircraft on ACARS: {name}", { name: ev.detail.slice(7) });
       const n = ev.count ?? 0;
       return ev.detail
         ? trn(n, "Aircraft tracking, {n} aircraft ({detail})", "Aircraft tracking, {n} aircraft ({detail})", { detail: ev.detail })

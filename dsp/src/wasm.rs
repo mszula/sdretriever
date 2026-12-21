@@ -308,6 +308,11 @@ struct Identified {
     vdl2: Option<crate::vdl2::Summary>,
     lora: Option<crate::lora::Report>,
     meters: Option<crate::wmbus::Report>,
+    /// 5G cells inside the target, also on carriers LTE shares with them.
+    nr: Vec<crate::nr::Cell>,
+    acars: Option<crate::acars::Summary>,
+    /// Zigbee and Thread networks nearer to this target than to any other in the capture.
+    wpan: Option<crate::wpan::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -338,6 +343,9 @@ impl Identified {
             vdl2: None,
             lora: None,
             meters: None,
+            nr: Vec::new(),
+            acars: None,
+            wpan: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -348,6 +356,25 @@ impl Identified {
 fn snap(f: f64, origin: f64, step: f64, tol: f64) -> Option<f64> {
     let c = origin + ((f - origin) / step).round() * step;
     ((f - c).abs() <= tol).then_some(c)
+}
+
+/// Zigbee and Thread networks in a capture from the 2.4 GHz band, each with the target nearest to its channel. A
+/// Wi-Fi channel covers several of theirs, so they usually turn up in captures made for something else.
+fn wpan_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::wpan::Report>> {
+    let mut out = vec![None; offsets.len()];
+    if fs < 4e6 || !(2395e6..=2490e6).contains(&center_hz) {
+        return out;
+    }
+    let Some(r) = crate::wpan::report(iq, fs, center_hz) else { return out };
+    for n in r.networks {
+        let at = crate::wpan::channel_hz(n.channel) - center_hz;
+        let gap = |i: &usize| ((offsets[*i] - at).abs() - widths[*i] / 2.0).max(0.0);
+        let Some(i) = (0..offsets.len()).min_by(|a, b| gap(a).total_cmp(&gap(b))) else { continue };
+        let own = out[i].get_or_insert(crate::wpan::Report { networks: Vec::new(), packets: 0, seconds: r.seconds });
+        own.packets += n.packets;
+        own.networks.push(n);
+    }
+    out
 }
 
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
@@ -382,7 +409,8 @@ impl Identifier {
         }
         let mut out = Vec::new();
         let tv = multiplex(&iq, fs, center_hz);
-        for ((off, w), key) in offsets.iter().zip(widths).zip(keys) {
+        let mut wpans = wpan_reports(&iq, fs, center_hz, offsets, widths);
+        for (i, ((off, w), key)) in offsets.iter().zip(widths).zip(keys).enumerate() {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
                     freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz),
@@ -415,6 +443,15 @@ impl Identifier {
             }
             if lte.iter().any(|c| !c.cells.is_empty()) {
                 classify::confirm_lte(&mut classification, &lte);
+            }
+            // 5G: its synchronisation block, wherever it sits in the carrier (rarely in the middle)
+            let nr = if *w > 1.2e6 || classification.class == "ofdm_lte_nr" || classification.class == "lte" {
+                crate::nr::cells(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0)
+            } else {
+                Vec::new()
+            };
+            if !nr.is_empty() {
+                classify::confirm_nr(&mut classification, &nr);
             }
             // short pulse trains: try Mode S, then Bluetooth LE advertising; the CRC decides
             let adsb = if adsb_candidate(&f, fs) { crate::adsb::report(&iq, fs, *off) } else { None };
@@ -495,6 +532,15 @@ impl Identifier {
             if let Some(v) = &vdl2 {
                 classify::confirm_vdl2(&mut classification, v);
             }
+            // ACARS on the airband's 25 kHz channels: AM like the voice around it, but the block check tells
+            let acars = if vdl2.is_none() && f.width_hz < 40e3 && (118e6..=137e6).contains(&hz) && iq.len() as f64 / fs >= 0.3 {
+                crate::acars::report(&iq, fs, center_hz, am_at.unwrap_or_else(|| crate::am::carrier_offset(&iq, fs, *off)))
+            } else {
+                None
+            };
+            if let Some(s) = &acars {
+                classify::confirm_acars(&mut classification, s);
+            }
             let gsm = gsm_report(&iq, fs, center_hz, *off, *w, &f);
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
@@ -506,7 +552,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || sonde.is_some() || gsm.is_some() || meters.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || sonde.is_some() || gsm.is_some() || meters.is_some() || !nr.is_empty();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -516,6 +562,11 @@ impl Identifier {
             if let Some(r) = &lora {
                 classify::confirm_lora(&mut classification, r);
             }
+            // a Wi-Fi channel or a Bluetooth packet stays what it is, whoever else is heard on it
+            let wpan = wpans[i].take();
+            if let Some(r) = wpan.as_ref().filter(|_| wifi.is_none() && ble.is_none() && !classification.class.contains("wifi")) {
+                classify::confirm_wpan(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -524,6 +575,20 @@ impl Identifier {
                     (Some(f0), snap(f0, 0.0, 50e3, 12e3))
                 }
                 "lte" => (lte.first().map(|c| c.freq_hz), lte.first().map(|c| c.freq_hz)),
+                // the whole carrier's centre when the cell gave it, else its synchronisation block's
+                "nr" => {
+                    let best = nr.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db));
+                    let f0 = best.map(|c| c.sib1.as_ref().and_then(|s| s.carrier.as_ref()).map_or(c.freq_hz, |k| k.center_hz));
+                    (f0, f0)
+                }
+                "acars" => {
+                    let f0 = acars.as_ref().and_then(|s| s.channels_hz.first().copied());
+                    (f0, f0)
+                }
+                "wpan" => {
+                    let best = wpan.as_ref().and_then(|r| r.networks.iter().max_by_key(|n| n.packets));
+                    (best.map(|n| center_hz + n.offset_hz), best.map(|n| crate::wpan::channel_hz(n.channel)))
+                }
                 "ble" => {
                     let ch = ble.as_ref().and_then(|r| r.channels.first().copied());
                     let f0 = ch.map(|c| match c {
@@ -581,7 +646,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, sonde, vdl2, lora, meters, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, sonde, vdl2, lora, meters, nr, acars, wpan, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -922,6 +987,27 @@ pub fn lora_scan(cs8: &[u8], fs: f64, lo_hz: f64, hi_hz: f64) -> Result<JsValue,
     packets.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Zigbee and Thread networks in a cs8 stretch from the 2.4 GHz band (the device monitor); null when none.
+#[wasm_bindgen]
+pub fn wpan_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let mut iq = cs8_to_complex(cs8);
+    let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
+    iq.iter_mut().for_each(|v| *v -= mean);
+    crate::wpan::report(&iq, fs, center_hz).serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// The demo's Zigbee and Thread networks, added onto a cs8 buffer centred on `center_hz`, `t0` seconds into their
+/// schedule.
+#[wasm_bindgen]
+pub fn add_wpan(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::wpan::add_demo(&mut x, fs, center_hz, t0);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
 /// The demo's LoRa transmitters (two Meshtastic nodes on 869.525 MHz, a LoRaWAN sensor on 868.1 MHz) in a cs8
 /// capture centred on `center_hz`, `t0` seconds into the demo.
 #[wasm_bindgen]
@@ -1175,6 +1261,43 @@ pub fn synth_lte(fs: f64, offsets: &[f64], which: &[u32], t0: f64, seconds: f64,
         .collect()
 }
 
+/// The demo's 5G synchronisation blocks, on points of the raster near the middle of their carriers.
+const NR_DEMO_HZ: [f64; 2] = [648.0 * 1.2e6 + 150e3, 3e9 + 451.0 * 1.44e6];
+
+/// The demo's 5G cells (0: 778 MHz, 10 MHz wide; 1: 3650 MHz, 20 MHz wide) as cs8 at `fs` around `center_hz`, from
+/// frame `t0 · 100` on.
+#[wasm_bindgen]
+pub fn synth_nr(fs: f64, center_hz: f64, which: u32, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    use crate::nr::synth::{Identity, Tx};
+    let sfn = ((t0 * 100.0) as u64 % 1024) as u16;
+    // made-up identities, the networks of the demo's LTE
+    let who = |mnc: &'static str, tac: u32, cell_id: u64, band: u16| Some(Identity { plmns: vec![("260", mnc)], tac, cell_id, band });
+    let mut tx = if which == 0 {
+        Tx { pci: 217, scs_khz: 15, n_rb: 52, ssb_hz: 0.0, sfn, coreset0: 1, search0: 4, k_ssb: 6, beam: 0, sib1: who("03", 11111, 4660 << 14 | 1, 28), mcs: 4, interleaved: false, load: 0.5 }
+    } else {
+        Tx { pci: 512, scs_khz: 30, n_rb: 51, ssb_hz: 0.0, sfn, coreset0: 13, search0: 0, k_ssb: 4, beam: 2, sib1: who("02", 22222, 74565 << 14 | 5, 78), mcs: 4, interleaved: true, load: 0.5 }
+    };
+    tx.ssb_hz = NR_DEMO_HZ[which.min(1) as usize];
+    let frames = (seconds * 100.0).ceil() as usize + 1;
+    let (x, rate) = tx.downlink(frames, 0.0, seed as u64 + 1);
+    let mut g = crate::filter::resample_poly(&x, fs.round() as usize / 1000, rate.round() as usize / 1000);
+    crate::fm::Mixer::new(center_hz - tx.center_hz(), fs).process(&mut g);
+    let mut rng = seed as u64 | 1;
+    let mut noise = || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        ((rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.08
+    };
+    let n = (seconds * fs) as usize;
+    (0..n)
+        .flat_map(|i| {
+            let v = g.get(i).copied().unwrap_or_default() * 0.16;
+            [((v.re + noise()) * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, ((v.im + noise()) * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]
+        })
+        .collect()
+}
+
 /// DMR on one channel (`offset_hz` from the tuned frequency): IQ in; bursts, calls and colour codes out.
 #[wasm_bindgen]
 pub struct DmrListener {
@@ -1289,6 +1412,60 @@ pub fn synth_vdl2(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> 
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()
+}
+
+/// ACARS on every 25 kHz channel of a stream: aircraft and their messages. `fs` a multiple of 25 kHz.
+#[wasm_bindgen]
+pub struct AcarsListener {
+    inner: crate::acars::Listener,
+}
+
+#[wasm_bindgen]
+impl AcarsListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { inner: crate::acars::Listener::new(fs, center_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's ACARS traffic (a message every 1.1 s, on 131.525 and 131.725 MHz in turn), `t0` s in, as cs8 at `fs`
+/// around `center_hz`.
+#[wasm_bindgen]
+pub fn synth_acars(fs: f64, center_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let sent = crate::acars::demo_messages(t0, seconds, [131.525e6 - center_hz, 131.725e6 - center_hz]);
+    crate::acars::synth_capture(&sent, seconds, fs, 180.0, 0.03, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+#[cfg(test)]
+mod nr_demo_tests {
+    use super::*;
+
+    #[test]
+    fn demo_cells_are_read_from_wide_captures() {
+        for (which, center, plmn) in [(0, 778e6, "03"), (1, 3650e6, "02")] {
+            let iq = cs8_to_complex(&synth_nr(20e6, center, which, 3.0, 0.08, 9));
+            let cells = crate::nr::cells(&iq, 20e6, center, -9.5e6, 9.5e6);
+            let sib = cells.first().and_then(|c| c.sib1.as_ref()).expect("SIB1");
+            assert_eq!((cells.len(), sib.plmns[0].mnc.as_str()), (1, plmn), "{cells:?}");
+            let carrier = sib.carrier.as_ref().expect("carrier");
+            assert!((carrier.center_hz - center).abs() < 0.8e6, "{carrier:?}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -143,6 +143,23 @@ pub fn confirm_lte(c: &mut Classification, carriers: &[crate::lte::Carrier]) {
     }
 }
 
+/// 5G NR: a synchronisation block whose broadcast channel passed its CRC. On a carrier shared with LTE the class stays
+/// LTE's and the 5G cell goes along.
+pub fn confirm_nr(c: &mut Classification, cells: &[crate::nr::Cell]) {
+    if c.class != "lte" {
+        c.class = "nr";
+        c.family = "cellular";
+        c.confidence = 0.98;
+    }
+    let pcis: Vec<String> = cells.iter().map(|x| x.pci.to_string()).collect();
+    c.evidence.push(ev_d("nr_cells", pcis.len() as f32, pcis.join(", ")));
+    for s in cells.iter().filter_map(|x| x.sib1.as_ref()) {
+        let plmn = s.plmns.first().map(|p| format!("{}-{}", p.mcc, p.mnc)).unwrap_or_default();
+        let tac = s.tac.map_or(String::new(), |t| format!(" TAC {t}"));
+        c.evidence.push(ev_d("nr_sib1", s.cell_id as f32, format!("{plmn}{tac} NCI {}", s.cell_id)));
+    }
+}
+
 /// Where each service exists anywhere in the world, MHz (ITU allocations across all regions; generous).
 fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
     Some(match class {
@@ -159,12 +176,12 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes)
         "radiosonde" => &[(400.0, 406.1), (1668.0, 1700.0)],
         // aeronautical VHF data links: 136.0–137 MHz in Europe, the airband elsewhere
-        "vdl2" => &[(118.0, 137.0)],
+        "vdl2" | "acars" => &[(118.0, 137.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
-        "ofdm_lte_nr" | "lte" => &[(410.0, 7125.0)],
+        "ofdm_lte_nr" | "lte" | "nr" => &[(410.0, 7125.0)],
         "adsb" => &[(1085.0, 1095.0)],
         "ble" => &[(2398.0, 2485.0)],
         // 802.11b DSSS exists only in 2.4 GHz
@@ -174,13 +191,14 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "dect" => &[(1875.0, 1935.0)],
         "lora" => &crate::lora::BANDS,
         "wmbus" => &[(863.0, 870.0)],
+        "wpan" => &[(2400.0, 2485.0)],
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -268,6 +286,22 @@ pub fn confirm_vdl2(c: &mut Classification, s: &crate::vdl2::Summary) {
     c.confidence = 0.99;
     let aircraft = s.stations.iter().filter(|x| x.kind == "aircraft").count();
     c.evidence.push(ev_d("vdl2_frames", s.frames as f32, aircraft.to_string()));
+}
+
+/// ACARS on VHF: messages whose block check held, from aircraft and to them.
+pub fn confirm_acars(c: &mut Classification, s: &crate::acars::Summary) {
+    c.class = "acars";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("acars_messages", s.count as f32, s.aircraft.len().to_string()));
+}
+
+/// Zigbee or Thread: frames whose check sequence held, from the networks named in their headers.
+pub fn confirm_wpan(c: &mut Classification, r: &crate::wpan::Report) {
+    c.class = "wpan";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("wpan_frames", r.packets as f32, r.networks.len().to_string()));
 }
 
 /// LoRa: a run of upchirps, the sync word and downchirps (nothing else chirps like that); a header whose checksum

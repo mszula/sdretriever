@@ -14,8 +14,14 @@
 //! the repeaters it went through, and the payload. A node's advert is signed, not encrypted: its public key, name
 //! and role, and that it reports a position (which is not read). Messages are encrypted, and those on the public
 //! channel, whose key everybody knows, are left alone as well.
+//!
+//! LoRa APRS: radio amateurs' packets as text ("SP0ABC-7>APLRT1,WIDE1-1:!…") after three octets `<`, FF, 01, a
+//! convention of the first trackers that the others kept. Of those only who sends, as what and the weather is
+//! passed on: aprs.rs shows the network itself on its own frequency.
 
 use serde::Serialize;
+
+use crate::aprs::{self, Weather};
 
 // ---------- AES-128 (encryption only: CTR mode needs nothing else) ----------
 
@@ -589,6 +595,52 @@ pub fn core_advert(key: u32, role: u8, name: &str, hops: u8) -> Vec<u8> {
     p
 }
 
+// ---------- LoRa APRS ----------
+
+const APRS_MARK: [u8; 3] = [b'<', 0xFF, 0x01];
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LoraAprs {
+    pub call: String,
+    /// As in aprs.rs: position, status, weather, message…
+    pub kind: &'static str,
+    /// Symbol table and code: what the station says it is.
+    pub symbol: Option<String>,
+    /// The packet gives a position (not read out).
+    pub position: bool,
+    pub weather: Option<Weather>,
+    pub comment: String,
+    /// "tracker" or "gateway", when the software's own name (the destination address) tells.
+    pub device: Option<&'static str>,
+    /// Digipeaters it has been through.
+    pub hops: u8,
+}
+
+/// Reads an amateur station's packet.
+pub fn lora_aprs(p: &[u8]) -> Option<LoraAprs> {
+    let f = aprs::from_text(p.strip_prefix(&APRS_MARK)?)?;
+    // the call sign: letters and digits with a number after a dash at most
+    let call = f.source.as_str();
+    if !(3..=9).contains(&call.len()) || !call.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-') {
+        return None;
+    }
+    // aprs.org's list of software: trackers and gateways of the common LoRa firmwares
+    let device = match f.dest.as_str() {
+        d if d.starts_with("APLRG") || d.starts_with("APLG") => Some("gateway"),
+        d if d.starts_with("APLRT") || d.starts_with("APLT") => Some("tracker"),
+        _ => None,
+    };
+    let hops = f.path.iter().filter(|(_, used)| *used).count() as u8;
+    let k = aprs::parse(&f);
+    let comment = if k.kind == "message" { String::new() } else { k.comment };
+    Some(LoraAprs { call: call.to_string(), kind: k.kind, symbol: k.symbol, position: k.lat.is_some(), weather: k.weather, comment, device, hops })
+}
+
+/// A packet as LoRa APRS sends it, for the synthetic transmitters.
+pub fn aprs_payload(text: &str) -> Vec<u8> {
+    [&APRS_MARK, text.as_bytes()].concat()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,6 +679,21 @@ mod tests {
         };
         let passed = (0..20_000).filter(|i| meshcore(&(0..5 + i % 80).map(|_| byte()).collect::<Vec<u8>>()).is_some()).count();
         assert!(passed < 300, "{passed}");
+    }
+
+    #[test]
+    fn lora_aprs_stations() {
+        let p = lora_aprs(&aprs_payload("N0CALL-7>APLRT1,WIDE1-1:!0000.00N/00000.00E>Tracker, bat 4.05 V")).expect("tracker");
+        assert_eq!((p.call.as_str(), p.kind, p.position, p.device, p.hops), ("N0CALL-7", "position", true, Some("tracker"), 0));
+        assert_eq!((p.symbol.as_deref(), p.comment.as_str()), (Some("/>"), "Tracker, bat 4.05 V"));
+        // weather, relayed by a gateway
+        let p = lora_aprs(&aprs_payload("N0CALL-13>APLRG1,N0CALL-10*:!0000.00N/00000.00E_090/005g012t041h85b10132")).expect("weather");
+        assert_eq!((p.hops, p.device, p.weather.and_then(|w| w.temp_c).map(f64::round)), (1, Some("gateway"), Some(5.0)));
+        // what stations write to each other is not passed on
+        let p = lora_aprs(&aprs_payload("N0CALL>APRS::N0CALL-9 :hello{1")).expect("message");
+        assert_eq!((p.kind, p.comment.as_str()), ("message", ""));
+        assert_eq!(lora_aprs(b"N0CALL>APRS:>no mark"), None);
+        assert_eq!(lora_aprs(&aprs_payload("T=21.5;H=48>1:2")), None);
     }
 
     #[test]

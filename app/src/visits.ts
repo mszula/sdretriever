@@ -1,6 +1,7 @@
 // Listening sessions ("sesje" in the interface; `Visit` here, because a scan run is called a session all over the
 // store). What is heard in one place belongs together: another city has other stations on the same frequencies, so
 // each visit has signals, devices and stations of its own and recognition never carries a name over.
+import type { AcarsHeard } from "./acars.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -16,6 +17,8 @@ export type Visit = {
   opened?: number;
   /** Where it began, when the location was known. */
   place?: Position;
+  /** ACARS heard in it. */
+  acars?: AcarsHeard;
 };
 
 /** Without a location, silence this long means another visit. */

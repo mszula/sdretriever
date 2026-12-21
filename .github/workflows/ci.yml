@@ -16,6 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   WASM_BINDGEN_VERSION: 0.2.130 # the same as in dsp/Cargo.lock
   EMSDK_VERSION: 5.0.7
+  WRANGLER_VERSION: 4.176.0
 
 jobs:
   dsp:
@@ -69,3 +70,49 @@ jobs:
         working-directory: app
       - run: npm run build
         working-directory: app
+      - uses: actions/upload-artifact@v7
+        if: vars.CLOUDFLARE_ACCOUNT_ID != ''
+        with:
+          name: app
+          path: app/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  # main goes to the public address, a pull request to an address of its own. The job stays off until the repository
+  # knows the Cloudflare account (README, "Hosting"). Pull requests from forks get no secrets, so no preview either.
+  publish:
+    name: Publish
+    needs: [dsp, app]
+    if: >-
+      vars.CLOUDFLARE_ACCOUNT_ID != '' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: false
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+          path: app/dist
+      - name: Deploy
+        if: github.event_name == 'push'
+        run: npx --yes wrangler@$WRANGLER_VERSION deploy --message "$GITHUB_SHA"
+      - name: Preview the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          NAME: pr-${{ github.event.pull_request.number }}
+        run: |
+          set -o pipefail
+          npx --yes wrangler@$WRANGLER_VERSION preview --name "$NAME" --json | tee "$RUNNER_TEMP/preview.json"
+          url=$(jq -er '.preview.urls[0]' "$RUNNER_TEMP/preview.json")
+          echo "Preview: $url" >> "$GITHUB_STEP_SUMMARY"

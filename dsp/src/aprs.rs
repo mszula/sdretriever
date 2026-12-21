@@ -675,7 +675,7 @@ pub fn parse(f: &Frame) -> Packet {
         }
         b'}' => {
             // third-party traffic (from the internet, or another network): the inner packet as text
-            if let Some(inner) = third_party(body) {
+            if let Some(inner) = from_text(body) {
                 let mut q = parse(&inner);
                 q.path.insert(0, format!("{}*", f.source));
                 return q;
@@ -686,8 +686,8 @@ pub fn parse(f: &Frame) -> Packet {
     p
 }
 
-/// "SRC>DEST,PATH:info" inside a third-party packet.
-fn third_party(b: &[u8]) -> Option<Frame> {
+/// A packet as text, "SRC>DEST,PATH:info": inside a third-party packet, and what LoRa APRS sends.
+pub fn from_text(b: &[u8]) -> Option<Frame> {
     let colon = b.iter().position(|&c| c == b':')?;
     let head = std::str::from_utf8(&b[..colon]).ok()?;
     let (source, rest) = head.split_once('>')?;

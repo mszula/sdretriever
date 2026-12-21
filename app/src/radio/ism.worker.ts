@@ -1,20 +1,23 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
 // message on the seam is not lost), through rtl_433 at the frequency asked for, LoRa across the whole stretch, and
-// Wireless M-Bus meters when their channel is in it.
+// Wireless M-Bus meters when their channel is in it. In 2.4 GHz: Zigbee and Thread in whole stretches, one at a time.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { ism_cu8, lora_scan, meter_scan } from "../dsp/pkg/sdretriever_dsp.js";
-import { loraEvents, loraSpan } from "../lora.ts";
+import init, { ism_cu8, lora_scan, meter_scan, wpan_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import { cutShort, loraEvents, loraSpan } from "../lora.ts";
 import { meterEvents } from "../meters.ts";
 import { PULSES } from "../pulses.ts";
-import type { IsmEvent, LoraPacket, MeterTelegram } from "./protocol.ts";
+import { wpanEvents } from "../zigbee.ts";
+import type { IsmEvent, LoraPacket, MeterTelegram, WpanReport } from "./protocol.ts";
 import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.ts";
 
 export type ToIsm =
   | { type: "start"; sampleRate: number; offsetHz: number; freqHz: number }
   /** `at`: when the radio handed it over (Date.now(), the clock both workers share). */
   | { type: "cs8"; data: Uint8Array; at: number }
-  | { type: "stop" };
-export type FromIsm = { events: (Rtl433Event & { at_s: number })[]; seconds: number };
+  | { type: "stop" }
+  /** A whole stretch of 2.4 GHz, `atS` seconds into the monitoring; answered with the same `ask`. */
+  | { type: "wpan"; ask: number; data: Uint8Array; sampleRate: number; centerHz: number; atS: number };
+export type FromIsm = { events: IsmEvent[]; seconds: number; ask?: number };
 
 const PIECE_S = 6;
 /** Longer than a long LoRa packet (Meshtastic's LongFast: up to 1.6 s), so each is whole in one piece. */
@@ -33,6 +36,31 @@ let busy: Promise<void> = Promise.resolve();
 let pendingAt = 0;
 /** Recently reported messages, to drop the copy a piece's overlap brings. */
 let recent: { key: string; at: number }[] = [];
+/** LoRa packets longer than the overlap that the last piece's end cut off, and that piece: LoRa APRS at SF12 takes
+ *  4–5 s. */
+let cut: { packets: LoraPacket[]; data: Uint8Array; startS: number } | null = null;
+
+/** The packets the last piece cut off, whole: each looked for once more, on its own channel only, from just before it
+ *  began into this piece. */
+function rejoin(c: NonNullable<typeof cfg>, data: Uint8Array, startS: number): { packets: LoraPacket[]; startS: number }[] {
+  const last = cut;
+  cut = null;
+  if (!last) return [];
+  const bytes = (s: number) => Math.round(s * c.sampleRate) * 2;
+  // where this piece goes on from the last one
+  const seam = last.data.length - bytes(startS - last.startS);
+  return last.packets.map((p) => {
+    const [a, b] = loraSpan(p);
+    const from = Math.max(0, bytes(a - 0.2));
+    const head = last.data.subarray(from);
+    const tail = data.subarray(seam, Math.max(seam, seam + bytes(b + 0.2) - last.data.length));
+    const whole = new Uint8Array(head.length + tail.length);
+    whole.set(head);
+    whole.set(tail, head.length);
+    const packets = lora_scan(whole, c.sampleRate, p.offset_hz - p.bw_hz, p.offset_hz + p.bw_hz) as LoraPacket[];
+    return { packets, startS: last.startS + from / 2 / c.sampleRate };
+  });
+}
 
 /** `handedAt`: when the radio handed over its last bytes. */
 function piece(c: NonNullable<typeof cfg>, data: Uint8Array, startS: number, handedAt: number) {
@@ -52,6 +80,10 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   // the radio's timestamps tell.)
   const behind = (Date.now() - handedAt) / 1000;
   const packets = behind > PIECE_S - OVERLAP_S ? [] : (lora_scan(data, c.sampleRate, -0.45 * c.sampleRate, 0.45 * c.sampleRate) as LoraPacket[]);
+  const seconds = data.length / 2 / c.sampleRate;
+  const joined = rejoin(c, data, startS);
+  const unfinished = packets.filter((p) => cutShort(p, seconds));
+  if (unfinished.length) cut = { packets: unfinished, data, startS };
   const centerHz = c.freqHz - c.offsetHz;
   const hearsMeters = Math.abs(METERS_HZ - centerHz) + METERS_HALF_HZ < 0.5 * c.sampleRate;
   const meters = hearsMeters ? (meter_scan(data, c.sampleRate, centerHz) as MeterTelegram[]) : [];
@@ -66,6 +98,7 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
       fresh.push({ ...ev, at_s: at });
     }
   };
+  for (const j of joined) own(loraEvents(j.packets, centerHz, j.startS), "lora");
   own(loraEvents(packets, centerHz, startS), "lora");
   own(meterEvents(meters, centerHz, startS), "meter");
   for (const ev of events) {
@@ -78,7 +111,20 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
     fresh.push({ ...ev, at_s: at });
   }
   recent = recent.filter((r) => r.at > startS - 10);
-  (postMessage as (m: FromIsm) => void)({ events: fresh, seconds: startS + data.length / 2 / c.sampleRate });
+  (postMessage as (m: FromIsm) => void)({ events: fresh, seconds: startS + seconds });
+}
+
+async function searchWpan(m: Extract<ToIsm, { type: "wpan" }>) {
+  await ready;
+  let events: IsmEvent[] = [];
+  try {
+    const r = wpan_scan(m.data, m.sampleRate, m.centerHz) as WpanReport | null;
+    if (r) events = wpanEvents(r, m.centerHz, m.atS);
+  } catch (e) {
+    // the monitor waits for an answer before it goes on
+    console.error("Zigbee search failed", e);
+  }
+  (postMessage as (m: FromIsm) => void)({ events, seconds: m.atS + m.data.length / 2 / m.sampleRate, ask: m.ask });
 }
 
 onmessage = (e: MessageEvent<ToIsm>) => {
@@ -89,8 +135,12 @@ onmessage = (e: MessageEvent<ToIsm>) => {
     pendingBytes = 0;
     pieceStart = 0;
     recent = [];
+    cut = null;
+  } else if (m.type === "wpan") {
+    busy = busy.then(() => searchWpan(m));
   } else if (m.type === "stop") {
     cfg = null;
+    cut = null;
     pending = [];
     pendingBytes = 0;
   } else if (cfg) {

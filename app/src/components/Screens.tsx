@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 
 import { categoryLabel } from "../ble.ts";
+import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
@@ -24,6 +25,8 @@ import { shownFreq, type Entry } from "../signals.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
+import { isWpan, WPAN_HZ } from "../zigbee.ts";
+import { AcarsSection } from "./Acars.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { sourcesText } from "./Dmr.tsx";
@@ -235,16 +238,23 @@ function CellularSummary({ entries }: Props) {
     .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort(byFreq);
   const systems = ["GSM", "GSM-R"].map((name) => ({ name, cells: gsm.filter((e) => gsmName(shownFreq(e)) === name) })).filter((x) => x.cells.length > 0);
-  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.gsm);
-  if (!lte.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
-  // one row per carrier: pieces of one carrier point at the same EARFCN
-  const seen = new Set<number>();
-  const carriers = lte.filter((e) => {
-    const k = Math.round(e.identity!.lte!.freq_hz / 1e5);
-    if (seen.has(k)) return false;
-    seen.add(k);
-    return true;
-  });
+  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.gsm);
+  const nr = entries
+    .filter((e) => e.identity?.nr)
+    .sort((a, b) => a.identity!.nr!.freq_hz - b.identity!.nr!.freq_hz || Number(!!b.identity!.nr!.sib1) - Number(!!a.identity!.nr!.sib1));
+  if (!lte.length && !nr.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
+  // one row per carrier: pieces of one carrier point at the same EARFCN, or the same 5G synchronisation block
+  const once = (list: Entry[], hz: (e: Entry) => number) => {
+    const seen = new Set<number>();
+    return list.filter((e) => {
+      const k = Math.round(hz(e) / 1e5);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+  const carriers = once(lte, (e) => e.identity!.lte!.freq_hz);
+  const cells5g = once(nr, (e) => e.identity!.nr!.freq_hz);
   const network = (e: Entry, name: string) => <LinkButton onClick={() => openCard(e)}>{name}</LinkButton>;
   const unread = other.length > 0 && <p className="muted">{trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}</p>;
   return (
@@ -270,6 +280,30 @@ function CellularSummary({ entries }: Props) {
               };
             })}
           />
+          {!cells5g.length && unread}
+        </Part>
+      )}
+      {cells5g.length > 0 && (
+        <Part wide title="5G" note={trn(cells5g.length, "{n} carrier", "{n} carriers")}>
+          <Table
+            head={[tr("Network"), tr("Band"), "TAC", tr("Cell"), "PCI", tr("Frequency")]}
+            rows={cells5g.map((e) => {
+              const c = e.identity!.nr!;
+              const sib = c.sib1;
+              const width = sib?.carrier?.width_mhz;
+              return {
+                key: e.key,
+                cells: [
+                  network(e, sib?.plmns.length ? sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ") : tr("unknown network")),
+                  [nrBand(c) ?? "–", width && `${num(width)} MHz`].filter(Boolean).join(", "),
+                  sib?.tac ?? "–",
+                  sib?.cell_id ?? "–",
+                  [c.pci, ...c.others].join(", "),
+                  freqText(sib?.carrier?.center_hz ?? c.freq_hz),
+                ],
+              };
+            })}
+          />
           {unread}
         </Part>
       )}
@@ -284,7 +318,7 @@ function CellularSummary({ entries }: Props) {
           />
         </Part>
       ))}
-      {!carriers.length && other.length > 0 && <Part title="LTE / 5G">{unread}</Part>}
+      {!carriers.length && !cells5g.length && other.length > 0 && <Part title="LTE / 5G">{unread}</Part>}
     </>
   );
 }
@@ -407,6 +441,7 @@ function AviationSummary({ entries, selected, drones }: Props & { drones: HeardD
         </Part>
       )}
       <Vdl2Section />
+      <AcarsSection />
       {navaids.length > 0 && (
         <Part title={tr("Navigation beacons")}>
           <Rows
@@ -518,15 +553,20 @@ function DevicesSummary({ entries, selected }: Props) {
   const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
   const lora = devices.filter((x) => isLora(x.d.message));
   const meters = devices.filter((x) => isMeter(x.d.message));
-  const sensors = devices.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message));
+  const networks = devices.filter((x) => isWpan(x.d.message));
+  const sensors = devices.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message) && !isWpan(x.d.message));
   const r = region();
-  const canSense = Object.keys(snap.radios).length > 0 && r.ism.some((hz) => store.canDo("sense", hz));
   // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…; and where its LoRa
-  // channels are, when no sensor band's monitor already covers them
-  const bands = [...r.ism.map((hz) => ({ hz, lora: false })), ...(r.ism.some((hz) => Math.abs(hz - r.lora) < 150e3) ? [] : [{ hz: r.lora, lora: true }])];
-  const sensing = snap.sensing;
-  const blocked = canSense ? null : store.whyNot("sense", r.ism[0]);
+  // channels are, when no sensor band's monitor already covers them; Zigbee's 2.4 GHz last
   const mhz = (hz: number) => `${num(hz / 1e6, hz % 1e6 === 0 ? 0 : hz % 1e5 === 0 ? 1 : 2)} MHz`;
+  const bands = [
+    ...r.ism.map((hz) => ({ hz, name: mhz(hz) })),
+    ...(r.ism.some((hz) => Math.abs(hz - r.lora) < 150e3) ? [] : [{ hz: r.lora, name: `LoRa ${mhz(r.lora)}` }]),
+    { hz: WPAN_HZ, name: `Zigbee ${num(2.4, 1)} GHz` },
+  ].map((b) => ({ ...b, whyNot: store.whyNot("sense", b.hz) }));
+  const sensing = snap.sensing;
+  // one reason for every key, or the reason of the ones that are off
+  const blocked = [...new Set(bands.map((b) => b.whyNot).filter((x) => x !== null))];
   const rows = (list: typeof devices): Row[] =>
     list.map(({ e, d }) => ({
       key: d.key,
@@ -542,29 +582,42 @@ function DevicesSummary({ entries, selected }: Props) {
       <Part title={tr("Device monitoring")}>
         <p>
           {sensing
-            ? trn(sensing.devices.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: freqText(sensing.freqHz) })
+            ? sensing.freqHz === WPAN_HZ
+              ? trn(sensing.devices.length, "{n} Zigbee or Thread network heard.", "{n} Zigbee or Thread networks heard.")
+              : trn(sensing.devices.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: freqText(sensing.freqHz) })
             : tr("Sensors and LoRa nodes transmit rarely, so it's best to listen longer on one frequency.")}
         </p>
         <div className="line">
-          {bands.map(({ hz, lora: forLora }) => {
+          {bands.map(({ hz, name, whyNot }) => {
             const here = !!sensing && Math.abs(sensing.freqHz - hz) < 150e3;
             return (
-              <Key key={hz} light={!here} on={here} icon={here ? "stop" : undefined} disabled={!canSense && !here} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
-                {here ? tr("End monitoring") : forLora ? `LoRa ${mhz(hz)}` : mhz(hz)}
+              <Key key={hz} light={!here} on={here} icon={here ? "stop" : undefined} disabled={!!whyNot && !here} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
+                {here ? tr("End monitoring") : name}
               </Key>
             );
           })}
         </div>
-        {!sensing && blocked && <p className="t-small muted">{blocked}</p>}
+        {!sensing &&
+          blocked.map((reason) => (
+            <p key={reason} className="t-small muted">
+              {reason}
+            </p>
+          ))}
       </Part>
       {lora.length > 0 && (
-        <Part title={tr("LoRa: Meshtastic, MeshCore and LoRaWAN")} note={trn(lora.length, "{n} device", "{n} devices")}>
+        <Part title={tr("LoRa: Meshtastic, MeshCore, LoRaWAN and APRS")} note={trn(lora.length, "{n} device", "{n} devices")}>
           <Rows selected={selected} items={rows(lora)} />
         </Part>
       )}
       {meters.length > 0 && (
         <Part title={tr("Utility meters")} note={trn(meters.length, "{n} meter", "{n} meters")}>
           <Rows selected={selected} items={rows(meters)} />
+        </Part>
+      )}
+      {networks.length > 0 && (
+        <Part title={tr("Zigbee and Thread")} note={trn(networks.length, "{n} network", "{n} networks")}>
+          <Rows selected={selected} items={rows(networks)} />
+          <p className="t-small muted">{tr("Smart home networks. What the devices say is encrypted, so you only see which networks are there.")}</p>
         </Part>
       )}
       {sensors.length > 0 && (

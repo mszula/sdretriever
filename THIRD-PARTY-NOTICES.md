@@ -156,9 +156,9 @@ release is at <https://github.com/merbanan/rtl_433/tree/25.12> and the script ho
 | [Radio Canada](https://github.com/cbcrc/radiocanadafonts), the typeface, (c) 2017 The Radio-Canada Project Authors, through Fontsource | OFL-1.1 |
 | [RustFFT](https://github.com/ejmahler/RustFFT), [Serde](https://serde.rs), [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) and their dependencies | MIT or Apache-2.0 |
 
-`npm run build` writes the licence texts of the packages in the main bundle to `app/dist/.vite/license.md`. webrtlsdr is
-missing there, because it runs in a worker with a bundle of its own, so its licence is in `LICENSES/`. The Rust crates
-are pinned in `dsp/Cargo.lock`, and each carries its licence in its source.
+`npm run build` puts this file, the licences and the licence texts of the packages in the main bundle together in
+`app/dist/licences.txt`. Vite doesn't collect webrtlsdr's, because it runs in a worker with a bundle of its own, so its
+licence is in `LICENSES/`. The Rust crates are pinned in `dsp/Cargo.lock`, and each carries its licence in its source.
 
 ### Maps
 
