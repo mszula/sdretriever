@@ -36,8 +36,6 @@ pub struct Call {
     /// Only P25 says; the amateur modes have no such field.
     pub encrypted: Option<bool>,
     pub emergency: bool,
-    /// Always None: D-STAR's slow data has a short message, but messages of people are not read here.
-    pub text: Option<String>,
     pub first_s: f64,
     pub last_s: f64,
     /// The end of the transmission was heard.
@@ -48,7 +46,10 @@ pub struct Call {
 pub struct Summary {
     /// Frames of all modes that passed a check, and D-STAR's data syncs after a header that did.
     pub frames: u32,
+    /// The one with the most frames first.
     pub modes: Vec<&'static str>,
+    #[serde(skip)]
+    per_mode: Vec<(&'static str, u32)>,
     /// P25 network access codes, most common first.
     pub nacs: Vec<u16>,
     pub calls: Vec<Call>,
@@ -76,9 +77,12 @@ pub(crate) struct Sign {
 impl Summary {
     pub(crate) fn add(&mut self, s: Sign) {
         self.frames += 1;
-        if !self.modes.contains(&s.mode) {
-            self.modes.push(s.mode);
+        match self.per_mode.iter_mut().find(|(m, _)| *m == s.mode) {
+            Some(m) => m.1 += 1,
+            None => self.per_mode.push((s.mode, 1)),
         }
+        self.per_mode.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        self.modes = self.per_mode.iter().map(|&(m, _)| m).collect();
         if !s.call {
             return;
         }
@@ -110,7 +114,6 @@ impl Summary {
                 group: s.group,
                 encrypted: s.encrypted,
                 emergency: s.emergency,
-                text: None,
                 first_s: s.first_s,
                 last_s: s.last_s,
                 ended: s.end,
@@ -379,7 +382,8 @@ pub(crate) fn conv_encode(bits: &[u8], polys: [u32; 2]) -> Vec<u8> {
 /// last `memory` of the bits returned are the tail.
 pub(crate) fn viterbi(soft: &[f32], polys: [u32; 2], memory: u32) -> Vec<u8> {
     let states = 1usize << memory;
-    let outs: Vec<[f32; 2]> = (0..2 * states).map(|r| polys.map(|p| if (r as u32 & p).count_ones() & 1 == 1 { 1.0 } else { -1.0 })).collect();
+    let level = |r: u32, p: u32| if (r & p).count_ones() & 1 == 1 { 1.0 } else { -1.0 };
+    let outs: Vec<[f32; 2]> = (0..2 * states as u32).map(|r| polys.map(|p| level(r, p))).collect();
     let mut metric = vec![f32::MIN; states];
     metric[0] = 0.0;
     let mut decisions = Vec::with_capacity(soft.len() / 2);
@@ -511,7 +515,9 @@ mod tests {
     #[test]
     fn a_later_frame_extends_its_call() {
         let mut s = Summary::default();
-        let sign = |t: f64, from: Option<&str>, end: bool| Sign { mode: "YSF", first_s: t, last_s: t + 0.1, call: true, from: from.map(Into::into), end, ..Sign::default() };
+        let sign = |t: f64, from: Option<&str>, end: bool| {
+            Sign { mode: "YSF", first_s: t, last_s: t + 0.1, call: true, from: from.map(Into::into), end, ..Sign::default() }
+        };
         s.add(sign(0.0, None, false));
         s.add(sign(0.1, Some("N0CALL"), false));
         s.add(sign(0.2, None, true));
@@ -532,7 +538,8 @@ mod tests {
         x.extend(crate::ysf::synth_capture(1.5, FS, 30e3, 0.05, 2));
         x.extend(crate::p25::synth_capture(1.5, FS, 30e3, 0.05, 3));
         let s = report(&x, FS, 30e3).expect("frames");
-        assert_eq!(s.modes, ["D-STAR", "YSF", "P25"]);
+        // the one with the most frames comes first
+        assert_eq!(s.modes, ["YSF", "P25", "D-STAR"]);
         assert_eq!(s.calls.len(), 3, "{s:?}");
         assert!(s.calls.iter().all(|c| c.ended && c.from.is_some() && c.to.is_some()), "{s:?}");
         assert!(s.calls.windows(2).all(|w| w[0].last_s < w[1].first_s));

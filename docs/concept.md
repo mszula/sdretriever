@@ -150,7 +150,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
 | AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
-| Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists; all but the RS41 checked on synthetic signals |
+| Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Amateur radio, PMR446, CB | 27, 144-146, 430-440, 446 | active channels, repeaters, CTCSS, audio | our own FM/AM demodulator | R H | easy |
 | POCSAG/FLEX pagers | various | detection and parameters | multimon-ng (C) | R | easy |

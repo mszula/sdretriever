@@ -18,6 +18,9 @@ const BURST_SYMBOLS: usize = 132;
 const SYNC_AT: usize = 54; // the sync's first symbol within a burst
 const CACH_SYMBOLS: usize = 12;
 
+/// Least share of inner symbols in a burst (see `inner_share`).
+const INNER_SHARE: f32 = 0.34;
+
 /// The sync patterns (48 bits, first bit in the top), what they mean and, for direct mode, the timeslot.
 const SYNCS: [(u64, &str, Option<u8>); 9] = [
     (0x755F_D7DF_75F7, "bs_voice", None),
@@ -314,6 +317,10 @@ impl Decoder {
                     at = j;
                 }
             }
+            if self.inner_share(at, best.1) < INNER_SHARE {
+                i = at + 1;
+                continue;
+            }
             let abs = self.base + at as u64;
             self.last_sync = Some(abs);
             out.push(self.read_burst(at, best.1, score, abs));
@@ -327,6 +334,20 @@ impl Decoder {
             self.base += drop as u64;
         }
         out
+    }
+
+    /// How many of the symbols around a sync are on the inner levels: half of them in four-level FSK, hardly any in the
+    /// two-level kind. A sync is all outer symbols, so 4800 baud of that kind (D-STAR) hits one by chance every few
+    /// seconds.
+    fn inner_share(&self, at: usize, pattern: usize) -> f32 {
+        let p = &self.patterns[pattern].0;
+        let value = |k: i64| self.buf[(at as f64 + (k - SYNC_AT as i64) as f64 * self.sps).round() as usize];
+        let sync: Vec<f32> = (0..24).map(|k| value(SYNC_AT as i64 + k)).collect();
+        let dc = sync.iter().sum::<f32>() / 24.0;
+        let unit = sync.iter().zip(p).map(|(v, s)| (v - dc) * s.signum()).sum::<f32>() / 24.0 / 3.0;
+        let around = (0..BURST_SYMBOLS as i64).filter(|k| !(SYNC_AT as i64..SYNC_AT as i64 + 24).contains(k));
+        let inner = around.filter(|&k| (value(k) - dc).abs() < 2.0 * unit).count();
+        inner as f32 / (BURST_SYMBOLS - 24) as f32
     }
 
     fn read_burst(&self, at: usize, pattern: usize, score: f32, abs: u64) -> Burst {
@@ -483,23 +504,49 @@ pub struct Listener {
     samples: u64,
     pub summary: Summary,
     pub recent: Vec<Burst>,
+    /// Bursts that nothing has confirmed yet, and the time of the last one that counted.
+    waiting: Vec<Burst>,
+    counted: Option<f64>,
+}
+
+/// Every burst of a channel starts on this grid, s.
+const GRID_S: f64 = 0.03;
+/// How long one burst can confirm another, s.
+const NEAR_S: f64 = 3.0;
+
+fn on_grid(a: f64, b: f64) -> bool {
+    let steps = (a - b).abs() / GRID_S;
+    (a - b).abs() < NEAR_S && (steps - steps.round()).abs() * GRID_S < 0.5e-3
 }
 
 impl Listener {
     pub fn new(fs: f64, offset_hz: f64) -> Self {
         let rx = Receiver::new(fs, offset_hz, Mode::Nfm, 12_500.0, Squelch::Off);
         let dec = Decoder::new(rx.audio_rate);
-        Self { rx, dec, fs, samples: 0, summary: Summary::default(), recent: Vec::new() }
+        Self { rx, dec, fs, samples: 0, summary: Summary::default(), recent: Vec::new(), waiting: Vec::new(), counted: None }
     }
 
+    /// Returns how many bursts were added.
     pub fn push(&mut self, iq: &[Complex32]) -> usize {
         self.samples += iq.len() as u64;
         let audio = self.rx.process(iq);
-        let bursts = self.dec.push(&audio);
-        let n = bursts.len();
-        for b in bursts {
-            self.summary.add(&b);
-            self.recent.push(b);
+        let mut n = 0;
+        for b in self.dec.push(&audio) {
+            // a sync alone may be chance: a burst counts with a check that held, or once another keeps time with it
+            self.waiting.retain(|w| b.t - w.t < NEAR_S);
+            let checked = b.lc.is_some() || b.csbk.is_some();
+            let (agree, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|w| on_grid(w.t, b.t));
+            self.waiting = rest;
+            if !checked && agree.is_empty() && !self.counted.is_some_and(|t| on_grid(t, b.t)) {
+                self.waiting.push(b);
+                continue;
+            }
+            self.counted = Some(b.t);
+            for b in agree.into_iter().chain([b]) {
+                self.summary.add(&b);
+                self.recent.push(b);
+                n += 1;
+            }
         }
         if self.recent.len() > 60 {
             let drop = self.recent.len() - 60;
@@ -514,7 +561,7 @@ impl Listener {
     }
 }
 
-/// One capture: a channel `offset_hz` from the centre of `iq`. None when no burst matched a sync.
+/// One capture: a channel `offset_hz` from the centre of `iq`. None when no burst counted.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Summary> {
     let mut l = Listener::new(fs, offset_hz);
     for chunk in iq.chunks(1 << 18) {
@@ -705,6 +752,17 @@ mod tests {
             let s = report(&x, fs, 300e3 + err).expect("bursts");
             assert!(s.calls.iter().any(|c| c.group && c.target == 260), "{err}: {s:?}");
         }
+    }
+
+    #[test]
+    fn other_digital_voice_of_the_same_speed_is_not_dmr() {
+        let fs = 100_000.0;
+        let bursts = |x: Vec<Complex32>| report(&x, fs, 20e3).map_or(0, |s| s.bursts);
+        // six minutes of D-STAR, whose two levels hit a sync every four seconds
+        let dstar: u32 = (0..18).map(|seed| bursts(crate::dstar::synth_capture(20.0, fs, 20e3, 0.05, seed))).sum();
+        assert_eq!(dstar, 0);
+        assert_eq!(bursts(crate::ysf::synth_capture(20.0, fs, 20e3, 0.05, 1)), 0);
+        assert_eq!(bursts(crate::p25::synth_capture(20.0, fs, 20e3, 0.05, 1)), 0);
     }
 
     #[test]

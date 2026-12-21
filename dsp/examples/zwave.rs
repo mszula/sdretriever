@@ -11,7 +11,7 @@ fn main() {
         let fs: f64 = a[2].parse().unwrap();
         let mut x = vec![Complex32::default(); (fs * 10.0) as usize];
         add_demo(&mut x, fs, 869.3e6, 0.0);
-        let cs8: Vec<u8> = x.iter().flat_map(|v| [(v.re * 128.0).round() as i8 as u8, (v.im * 128.0).round() as i8 as u8]).collect();
+        let cs8: Vec<u8> = x.iter().flat_map(|v| [v.re, v.im]).map(|v| (v * 128.0).round() as i8 as u8).collect();
         std::fs::write(&a[1], cs8).unwrap();
         return;
     }

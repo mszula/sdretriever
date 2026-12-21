@@ -545,12 +545,9 @@ impl Identifier {
             if let Some(s) = &voice {
                 classify::confirm_voice(&mut classification, s);
             }
-            // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture holds one)
+            // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
             let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) {
-                let mut l = crate::sonde::Listener::new(fs, crate::am::carrier_offset(&iq, fs, *off));
-                iq.chunks(1 << 18).for_each(|c| {
-                    l.push(c);
-                });
+                let l = crate::sonde::heard(&iq, fs, crate::am::carrier_offset(&iq, fs, *off));
                 let kind = l.unnamed();
                 (l.sondes.into_iter().next(), kind)
             } else {
@@ -584,7 +581,8 @@ impl Identifier {
             if let Some(s) = &acars {
                 classify::confirm_acars(&mut classification, s);
             }
-            let ais = if f.width_hz < 60e3 { crate::ais::report(&iq, fs, center_hz, *off) } else { None };
+            // both channels together are 70 kHz wide
+            let (ais, ais_hz) = if f.width_hz < 100e3 { crate::ais::report(&iq, fs, center_hz, *off, *w).unzip() } else { (None, None) };
             if let Some(s) = &ais {
                 classify::confirm_ais(&mut classification, s);
             }
@@ -687,10 +685,7 @@ impl Identifier {
                     let raster = f0.filter(|_| best.is_some_and(|p| p.bw_hz >= 125e3));
                     (f0, raster.and_then(|v| snap(v, 0.0, 100e3, 15e3).or_else(|| snap(v, 0.0, 25e3, 6e3))))
                 }
-                "ais" => {
-                    let f0 = crate::ais::CHANNELS_HZ.into_iter().find(|v| (v - hz).abs() < 10e3);
-                    (f0, f0)
-                }
+                "ais" => (ais_hz, ais_hz),
                 "wmbus" => {
                     let f0 = meters.as_ref().map(|r| center_hz + r.telegrams[0].offset_hz);
                     (f0, Some(crate::wmbus::CHANNEL_HZ))

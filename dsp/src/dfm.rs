@@ -32,6 +32,9 @@ const SERIAL_READS: u8 = 2;
 const SILENCE_S: f64 = 120.0;
 /// Fixes kept while the serial number is not known yet.
 const HELD: usize = 90;
+/// Frames on one 280-bit grid that make it a DFM, whatever they say: 1.5 s holds five or six. Noise passes for a data
+/// block less than once in a hundred thousand, and then the header and the grid have to fit too.
+const GRID_FRAMES: u32 = 3;
 
 /// The 16 code words, first bit highest: the data, then the parity of the other three bits for each.
 fn code_word(d: u8) -> u8 {
@@ -191,8 +194,9 @@ pub struct Decoder {
     /// The order of the fields: 3 and 4 differ from the older ones.
     layout: Option<u8>,
     config: Config,
-    /// The last frame's time and polarity.
-    heard: Option<(f64, f32)>,
+    /// When the last frame came, and how many have come on its grid.
+    heard: Option<f64>,
+    on_grid: u32,
     /// Fixes waiting for the serial number.
     held: Vec<(f64, Frame)>,
     /// The last position let through and the last one left out: time, latitude, longitude, height.
@@ -209,15 +213,16 @@ impl Decoder {
             layout: None,
             config: Config::default(),
             heard: None,
+            on_grid: 0,
             held: Vec::new(),
             fix: None,
             odd: None,
         }
     }
 
-    /// Whether a sonde is heard whose serial number is not known yet.
+    /// Whether a sonde is heard whose serial number is not known yet: from a few frames, or from a whole second.
     pub fn unnamed(&self) -> bool {
-        self.config.serial.is_none() && !self.held.is_empty()
+        self.config.serial.is_none() && (self.on_grid >= GRID_FRAMES || !self.held.is_empty())
     }
 
     pub fn push(&mut self, audio: &[f32]) -> Vec<(f64, Frame)> {
@@ -230,10 +235,15 @@ impl Decoder {
                 continue;
             }
             self.framer.skip(&h, BITS);
-            if self.heard.is_some_and(|(t, _)| h.t - t > SILENCE_S) {
+            let since = self.heard.map_or(f64::MAX, |t| h.t - t);
+            if since > SILENCE_S {
                 self.forget();
             }
-            self.heard = Some((h.t, h.sign));
+            // a few lost frames in between are fine, more would let the clocks' difference blur the grid
+            let slots = (since / FRAME_S).round();
+            let fits = (1.0..=5.0).contains(&slots) && (since - slots * FRAME_S).abs() < 2.0 / BAUD;
+            self.on_grid = if fits || self.on_grid >= GRID_FRAMES { self.on_grid.saturating_add(1) } else { 1 };
+            self.heard = Some(h.t);
             if let Some((c, clean)) = conf {
                 self.config.read(&c, clean);
             }
@@ -254,7 +264,7 @@ impl Decoder {
     /// Starts over, as for another sonde.
     fn forget(&mut self) {
         (self.config, self.layout, self.fix, self.odd) = (Config::default(), None, None, None);
-        (self.set, self.last) = ([None; 9], None);
+        (self.set, self.last, self.on_grid) = ([None; 9], None, 0);
         self.held.clear();
     }
 
@@ -454,4 +464,196 @@ pub fn synth(who: &Sender, lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, o
 pub fn synth_capture(lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
     let who = Sender { serial: 19_012_345, top: 10, layout: 2, inverted: false, ppm: 0.0 };
     synth(&who, lat, lon, t0, seconds, fs, offset_hz, noise, seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sonde::{Listener, report};
+
+    const FS: f64 = 100_000.0;
+
+    fn sender() -> Sender {
+        Sender { serial: 19_012_345, top: 10, layout: 2, inverted: false, ppm: 0.0 }
+    }
+
+    fn listen(x: &[Complex32], offset_hz: f64) -> Listener {
+        let mut l = Listener::new(FS, offset_hz);
+        for c in x.chunks(1 << 16) {
+            l.push(c);
+        }
+        l
+    }
+
+    /// Soft bits of a block, as the framer gives them.
+    fn soft(nibbles: &[u8]) -> Vec<f32> {
+        (0..8).flat_map(|j| nibbles.iter().map(move |&n| if (code_word(n) >> (7 - j)) & 1 == 1 { 1.0 } else { -1.0 })).collect()
+    }
+
+    #[test]
+    fn words_of_the_code() {
+        // the generator's parity rows from dfm09mod: 0111, 1011, 1101, 1110
+        assert_eq!([1u8, 2, 4, 8, 15].map(code_word), [0b0001_1110, 0b0010_1101, 0b0100_1011, 0b1000_0111, 0xFF]);
+        for a in 0..16u8 {
+            for b in 0..a {
+                assert!((code_word(a) ^ code_word(b)).count_ones() >= 4);
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_survives_wrong_bits_and_knows_its_limits() {
+        let want = [6, 3, 2, 4, 6, 9, 5];
+        let s = soft(&want);
+        assert_eq!(block(&s), Some((want.to_vec(), true)));
+        // one weak wrong bit in every other word, and two in one of them
+        let mut a = s.clone();
+        for i in [0, 2, 4, 6, 7 + 2] {
+            a[i] *= -0.3;
+        }
+        assert_eq!(block(&a), Some((want.to_vec(), false)));
+        // two strong ones in a word: it could be another
+        let mut b = s.clone();
+        b[0] = -s[0];
+        b[7] = -s[7];
+        assert_eq!(block(&b), None);
+        assert_eq!(block(&vec![0.0; 56]), None);
+    }
+
+    /// The app's captures for recognition are 1.5 s long and start anywhere in a second.
+    #[test]
+    fn a_short_capture_is_enough_to_know_it() {
+        for i in 0..12 {
+            let who = Sender { inverted: i % 2 == 1, ppm: 100.0, ..sender() };
+            let x = synth(&who, 50.1, 18.5, 600.0 + 0.09 * i as f64, 1.5, FS, 21_000.0, 0.9, i);
+            let l = listen(&x, 20_000.0);
+            assert_eq!((l.unnamed(), l.sondes.len(), l.frames), (Some("DFM"), 0, 0), "piece {i}");
+        }
+    }
+
+    /// A sonde of each model flying by, in noise, off the frequency and with a clock that runs fast or slow.
+    #[test]
+    fn every_model_with_its_position_and_serial() {
+        let cases = [
+            (sender(), "19012345", "DFM-09"),
+            (Sender { ppm: 150.0, serial: 514_835, ..sender() }, "514835", "DFM-09"),
+            (Sender { inverted: true, serial: 23_012_345, layout: 3, ppm: -150.0, ..sender() }, "23012345", "DFM-17"),
+            (Sender { inverted: true, serial: 21_054_321, top: 11, layout: 4, ppm: 600.0 }, "21054321", "DFM-17"),
+        ];
+        for (i, (who, serial, model)) in cases.into_iter().enumerate() {
+            let x = synth(&who, 50.1, -18.5, 600.3, 40.0, FS, 21_500.0, 0.9, 3 + i as u64);
+            let l = listen(&x, 20_000.0);
+            assert_eq!(l.sondes.len(), 1, "{who:?}: {:?}", l.sondes);
+            let s = &l.sondes[0];
+            assert_eq!((s.kind, s.model.as_deref(), s.serial.as_str()), ("DFM", Some(model), serial), "{who:?}");
+            assert!((36..=40).contains(&s.frames), "{who:?}: {} frames", s.frames);
+            assert!(s.first_s < 2.0, "the seconds before the serial number are kept: {}", s.first_s);
+            let f = &s.last;
+            let t = (f.gps_time_ms.unwrap() - 1.8e12) / 1000.0;
+            let want = demo_flight(50.1, -18.5, t);
+            assert!((600.0..642.0).contains(&t) && t.fract() == 0.0 && f.frame == want.counter as u16, "{f:?}");
+            assert!((f.lat.unwrap() - want.lat).abs() < 1e-6 && (f.lon.unwrap() - want.lon).abs() < 1e-6, "{f:?}");
+            assert!((f.alt_m.unwrap() - want.alt).abs() < 0.02 && f.climb_ms == Some(5.0), "{f:?}");
+            assert!((f.speed_kmh.unwrap() - 40.0).abs() < 0.1 && (f.heading.unwrap() - 68.3).abs() < 0.1, "{f:?}");
+            assert_eq!((f.satellites, f.blocks_ok, f.blocks), (Some(9), 9, 9));
+        }
+    }
+
+    #[test]
+    fn no_sonde_before_its_serial_number() {
+        let x = synth_capture(50.1, 18.5, 600.0, 14.0, FS, 0.0, 0.3, 1);
+        let l = listen(&x, 0.0);
+        assert!(l.sondes.is_empty() && l.frames == 0, "{:?}", l.sondes);
+        assert_eq!(l.unnamed(), Some("DFM"));
+        assert!(report(&x, FS, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_dfm06_gives_its_number_whole() {
+        let mut c = Config::default();
+        // channel 5 empty, channel 6 with the hexadecimal number
+        let (empty, number) = ([5, 10, 0, 0, 0, 0, 0], [6, 3, 10, 4, 6, 9, 5]);
+        c.read(&empty, true);
+        c.read(&number, true);
+        assert_eq!(c.serial, None);
+        // one wrong reading in between starts the count again
+        c.read(&[6, 3, 10, 4, 6, 9, 4], false);
+        c.read(&number, true);
+        assert_eq!(c.serial, None);
+        c.read(&number, true);
+        assert_eq!((c.serial.as_deref(), c.model(-1.0)), (Some("3A4695"), Some("DFM-06")));
+        // a doubtful block doesn't take it back, a clean one does
+        c.read(&[6, 3, 10, 4, 6, 9, 4], false);
+        assert_eq!(c.serial.as_deref(), Some("3A4695"));
+        c.read(&[6, 1, 10, 4, 6, 9, 4], true);
+        assert_eq!(c.serial, None);
+    }
+
+    #[test]
+    fn halves_of_two_serial_numbers_never_mix() {
+        let mut c = Config::default();
+        let half = |serial: u32, k: u64| build_config(31 + 32 * k, 10, serial);
+        assert_eq!(half(19_012_345, 0)[..2], [10, 0xC]);
+        for k in 0..4 {
+            assert_eq!(c.serial, None, "after {k}");
+            c.read(&half(19_012_345, k), true);
+        }
+        assert_eq!(c.serial.as_deref(), Some("19012345"));
+        // the next sonde, whose high half is lost every time
+        for k in [1, 3, 5] {
+            c.read(&half(20_054_321, k), true);
+            assert_eq!(c.serial, None);
+        }
+        for k in [6, 8] {
+            c.read(&half(20_054_321, k), true);
+        }
+        assert_eq!(c.serial.as_deref(), Some("20054321"));
+    }
+
+    /// Runs sub-frames through a decoder whose serial number is known, and returns what came out.
+    fn seconds(subs: &[(u64, usize, f64)]) -> Vec<Frame> {
+        let mut d = Decoder::new(24_000.0);
+        for &(x, id, t) in subs {
+            d.sub_frame(id, x, t);
+        }
+        d.held.into_iter().map(|(_, f)| f).collect()
+    }
+
+    fn second(t: f64) -> [u64; 9] {
+        build_data(&demo_flight(50.0, 18.0, t), 2)
+    }
+
+    #[test]
+    fn a_fix_comes_from_one_second() {
+        let (a, b) = (second(100.0), second(101.0));
+        let all = |d: &[u64; 9], t: f64| -> Vec<(u64, usize, f64)> { (0..9).map(|i| (d[i], i, t + i as f64 * SUB_S)).collect() };
+        let got = seconds(&[all(&a, 0.0), all(&b, 1.008)].concat());
+        assert_eq!(got.iter().map(|f| f.frame).collect::<Vec<_>>(), [100, 101]);
+        // the latitude of one second and the longitude of the next: no position in either
+        let (x, y) = (all(&a, 0.0), all(&b, 1.008));
+        let got = seconds(&[&x[..3], &y[3..]].concat());
+        assert!(got.iter().all(|f| f.lat.is_none()), "{got:?}");
+        // one sub-frame lost: that second has its time, and the next one is whole
+        let got = seconds(&[&x[..3], &x[4..], &y[..]].concat());
+        let have: Vec<_> = got.iter().map(|f| (f.lat.is_some(), f.gps_time_ms.is_some(), f.blocks_ok)).collect();
+        assert_eq!(have, [(false, true, 8), (true, true, 9)]);
+    }
+
+    #[test]
+    fn impossible_values_are_left_out() {
+        let at = |lat: f64, alt: f64, t: f64| {
+            let d = build_data(&Fix { lat, alt, ..demo_flight(50.0, 18.0, t) }, 2);
+            (0..9).map(|i| (d[i], i, t + i as f64 * SUB_S)).collect::<Vec<_>>()
+        };
+        let lats = |subs: Vec<Vec<(u64, usize, f64)>>| seconds(&subs.concat()).iter().map(|f| f.lat).collect::<Vec<_>>();
+        // off the globe, too high, a jump of a degree for one second
+        assert_eq!(lats(vec![at(95.0, 900.0, 0.0), at(50.0, 90_000.0, 1.0)]), [None, None]);
+        assert_eq!(lats(vec![at(50.0, 900.0, 0.0), at(51.0, 900.0, 1.0), at(50.0, 910.0, 2.0)]), [Some(50.0), None, Some(50.0)]);
+        // a jump that stays: another sonde
+        assert_eq!(lats(vec![at(50.0, 900.0, 0.0), at(51.0, 900.0, 1.0), at(51.0, 905.0, 2.0)]), [Some(50.0), None, Some(51.0)]);
+        // no fix yet
+        let none = build_data(&Fix { lat: 0.0, lon: 0.0, alt: 0.0, ..demo_flight(0.0, 0.0, 0.0) }, 2);
+        let got = seconds(&(0..9).map(|i| (none[i], i, i as f64 * SUB_S)).collect::<Vec<_>>());
+        assert_eq!((got[0].lat, got[0].speed_kmh, got[0].gps_time_ms), (None, None, Some(1.8e12)));
+    }
 }

@@ -97,8 +97,7 @@ within 1 MHz of 131.5 MHz, and only messages with a good CRC count. It has been 
 
 A sonde's channel goes to all three decoders at once, because only the frames say who made it. What comes out is the same
 for each: number, position, height, climb, drift and a rough landing spot. A DFM spells its serial number over half a
-minute, so until then the app says only that a DFM is there. The RS41 has been heard for real; the DFM, M10 and M20 have
-been checked on synthetic frames only.
+minute, so until then the app says only that a DFM is there. All four have been checked on synthetic frames only.
 
 VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
 fly.
@@ -115,10 +114,11 @@ fly.
 | AIS: ships, shore stations and buoys on 161.975 and 162.025 MHz | `ais.rs` | `ais -- FILE.cs8 161.7 2e6` |
 
 Digital voice has one monitor in the app, which looks for DMR, D-STAR, YSF and P25 at the same time: a card cannot tell
-beforehand which of them a narrow channel carries. A mode counts only when its own check held (D-STAR's header CRC, YSF's
-FICH, P25's network identifier), never by a sync pattern alone. Of D-STAR and YSF, which only radio amateurs use, it shows
-call signs and repeaters. Of P25 it shows the open signalling: network access code, talkgroup, radio ID and whether the call
-is encrypted. D-STAR, YSF and P25 have been checked on synthetic signals only.
+beforehand which of them a narrow channel carries. A mode counts only when its own check held (D-STAR's header CRC,
+YSF's FICH, P25's network identifier, for DMR a checksum or bursts that keep its 30 ms rhythm), never by a sync pattern
+alone. Of D-STAR and YSF, which only radio amateurs use, it shows call signs and repeaters. Of P25 it shows the open
+signalling: network access code, talkgroup, radio ID and whether the call is encrypted. D-STAR, YSF and P25 have been
+checked on synthetic signals only.
 
 AIS is GMSK at 9600 bit/s in packets of 27 ms. `ais.rs` finds the start of a packet in the FM discriminator, then reads
 the bits coherently, which takes about 2 dB less signal, and keeps only messages with a good CRC. The app listens to both
@@ -138,10 +138,11 @@ a real recording.
   headers and beacons, which go out in the clear: the network's number and name, its channel and how many devices talk.
   What the devices say is encrypted. The app searches Wi-Fi captures for it, and its monitor goes over the whole band
   20 MHz at a time. It has been checked on synthetic networks, and on real Wi-Fi and Bluetooth for false finds.
-- Z-Wave below 1 GHz (ITU-T G.9959): `zwave.rs`, tried with `zwave -- FILE.cs8 868.7 4e6`. It knows every country's
-  channels and all three data rates (9.6, 40 and 100 kbit/s), and reads the header of a frame, which goes out in the clear:
-  the network's number (home ID) and which of its devices talk. The rest of the frame only goes into the checksum. Z-Wave
-  Long Range is something else and is not read. It has been checked on synthetic frames only.
+- Z-Wave below 1 GHz (ITU-T G.9959): `zwave.rs`, tried with `zwave -- FILE.cs8 868.7 4e6`. It knows the channels from
+  published lists of the world's regions and all three data rates (9.6, 40 and 100 kbit/s), and reads the header of a
+  frame, which goes out in the clear: the network's number (home ID) and which of its devices talk. The rest of the
+  frame only goes into the checksum. Z-Wave Long Range is something else and is not read. It has been checked on
+  synthetic frames only.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
   LoRaWAN, Meshtastic and MeshCore headers, the public Meshtastic channel and MeshCore's adverts (a node's name and
   type, not its coordinates). Radio amateurs' LoRa APRS goes on to `aprs.rs`: call sign, weather and comment, and only

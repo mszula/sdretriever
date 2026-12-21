@@ -148,6 +148,12 @@ struct Stream {
     slow: Vec<u8>,
 }
 
+impl Stream {
+    fn new(next: f64, place: usize, fit: Fit, since: f64, known: bool) -> Self {
+        Self { next, place, fit, since, known, missed: 0, half: Vec::new(), slow: Vec::new() }
+    }
+}
+
 fn levels(bits: &[u8]) -> Vec<f32> {
     bits.iter().map(|&b| if b == 1 { -1.0 } else { 1.0 }).collect()
 }
@@ -235,7 +241,7 @@ impl Decoder {
             let end = start + HEADER_BITS as f64 * self.track.sps;
             let t = self.track.seconds(at);
             out.push(Frame { t, until: self.track.seconds(end), what: What::Header(h) });
-            self.stream = Some(Stream { next: end, place: 0, fit, since: t, known: true, missed: 0, half: Vec::new(), slow: Vec::new() });
+            self.stream = Some(Stream::new(end, 0, fit, t, true));
             self.header_at = end;
         }
         self.header_at = self.header_at.max(to);
@@ -261,7 +267,7 @@ impl Decoder {
                     };
                     let next = at + 24.0 * self.track.sps;
                     let since = self.track.seconds(at);
-                    self.stream = Some(Stream { next, place: 1, fit, since, known: false, missed: 0, half: Vec::new(), slow: Vec::new() });
+                    self.stream = Some(Stream::new(next, 1, fit, since, false));
                 }
                 // the end pattern may start anywhere in the frame, so its length is needed on top
                 Some(s) if s.next > self.track.back((FRAME_BITS + 48) as f64) => {
@@ -353,7 +359,11 @@ fn transmission(h: &Header, frames: usize, g: &mut Lcg) -> Vec<u8> {
     let coded = conv_encode(&info, CODE);
     bits.extend(interleaver().into_iter().zip(scrambler(HEADER_BITS)).map(|(k, x)| coded[k] ^ x));
     // the header again in the slow data: eight blocks of five bytes, one with the last, and a filler
-    let mut slow: Vec<u8> = header.chunks(5).flat_map(|c| std::iter::once(SLOW_HEADER | c.len() as u8).chain(c.iter().copied())).collect();
+    let mut slow: Vec<u8> = Vec::new();
+    for block in header.chunks(5) {
+        slow.push(SLOW_HEADER | block.len() as u8);
+        slow.extend(block);
+    }
     slow.resize(3 * (SUPERFRAME - 1), 0x66);
     for k in 0..frames {
         bits.extend((0..VOICE_BITS).map(|_| g.bit()));
@@ -437,7 +447,8 @@ mod tests {
         assert_eq!(to("Q0TEST").1, Some(false));
         assert_eq!(to("REF999CL").1, None);
         assert_eq!(to("U").1, None);
-        assert_eq!(Header { rpt1: Some("DIRECT".into()), rpt2: Some("DIRECT".into()), ..demo_header() }.sign().via, Vec::<String>::new());
+        let direct = Header { rpt1: Some("DIRECT".into()), rpt2: Some("DIRECT".into()), ..demo_header() };
+        assert!(direct.sign().via.is_empty());
     }
 
     #[test]
@@ -450,7 +461,7 @@ mod tests {
             let c = &s.calls[0];
             assert_eq!((c.from.as_deref(), c.to.as_deref(), c.group), (Some("N0CALL/DEMO"), Some("CQCQCQ"), Some(true)));
             assert_eq!(c.via, ["N0CALL B", "N0CALL G"]);
-            assert!(c.ended && !c.emergency && c.encrypted.is_none() && c.text.is_none());
+            assert!(c.ended && !c.emergency && c.encrypted.is_none());
             // 1.6 s of voice after the header
             assert!((c.first_s - 0.21).abs() < 0.02 && (c.last_s - c.first_s - 1.75).abs() < 0.03, "{c:?}");
             // the header, a sync each 0.42 s and the end

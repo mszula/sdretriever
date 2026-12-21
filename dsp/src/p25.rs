@@ -291,7 +291,6 @@ pub struct Decoder {
     gf: Gf64,
     known: Vec<u16>,
     algorithm: Option<u8>,
-    pub debug: Vec<String>,
 }
 
 impl Decoder {
@@ -307,7 +306,6 @@ impl Decoder {
             gf: Gf64::new(),
             known: Vec::new(),
             algorithm: None,
-            debug: vec![],
         }
     }
 
@@ -357,11 +355,14 @@ impl Decoder {
                 self.nids.iter().enumerate().map(move |(nac, n)| ((n ^ rest).count_ones(), nac as u16, kind))
             })
             .min()?;
+        // all zeros and all ones are words of the code too, and a carrier beside the channel's centre reads as one
+        if matches!((nac, UNITS[kind].0), (0, Unit::Header) | (0xFFF, Unit::TerminatorLc)) {
+            return None;
+        }
         let known = self.known.contains(&nac);
         if errors > if known { NID_ERRORS_KNOWN } else { NID_ERRORS } {
             return None;
         }
-        self.debug = vec![format!("{errors} errors, score {:.2} unit {:.4} dc {:.3} got {got:016x}", fit.score, fit.unit, fit.dc)];
         if !known {
             self.known.push(nac);
         }
@@ -516,7 +517,8 @@ mod tests {
         assert_eq!(row(12, 0, 12), [0o62, 0o44, 0o3, 0o25, 0o14, 0o16, 0o27, 0o3, 0o53, 0o4, 0o36, 0o47]);
         assert_eq!(row(12, 1, 12), [0o11, 0o12, 0o11, 0o11, 0o16, 0o64, 0o67, 0o55, 0o1, 0o76, 0o26, 0o73]);
         assert_eq!(row(16, 0, 8), [0o51, 0o45, 0o67, 0o15, 0o64, 0o67, 0o52, 0o12]);
-        assert_eq!(row(20, 0, 16), [0o74, 0o37, 0o34, 0o6, 0o2, 0o7, 0o44, 0o64, 0o26, 0o14, 0o26, 0o44, 0o54, 0o13, 0o77, 0o5]);
+        let header = [0o74, 0o37, 0o34, 0o6, 0o2, 0o7, 0o44, 0o64, 0o26, 0o14, 0o26, 0o44, 0o54, 0o13, 0o77, 0o5];
+        assert_eq!(row(20, 0, 16), header);
         // the first row of the NID's matrix is its generator, turned by one
         assert_eq!(bch(0x8000), 0x8000_CD93_0BDD_3B2A);
         assert!((0..64).all(|a| (0..a).all(|b| (hamming(a) ^ hamming(b)).count_ones() >= 3)));
@@ -571,6 +573,22 @@ mod tests {
     }
 
     #[test]
+    fn a_carrier_beside_the_centre_has_no_nid() {
+        // it jumps like a sync, then stays: at +1 the bits are all zeros, at −3 and beyond all ones
+        let sync: Vec<f32> = bits_msb(SYNC, 48).chunks(2).map(|d| symbol_of((d[0] << 1) | d[1])).collect();
+        for level in [1.0, -4.0] {
+            let mut symbols = vec![level; 40];
+            for _ in 0..5 {
+                symbols.extend(&sync);
+                symbols.extend([level; 200]);
+            }
+            let air = Air { seconds: 0.6, fs: FS, offset_hz: 30e3, noise: 0.1, drift_ppm: 0.0, start_s: 0.0 };
+            let x = modulate(&symbols, &pulse(), 600.0, &air, &mut Lcg(4));
+            assert!(report(&x, FS, 30e3).is_none(), "level {level}");
+        }
+    }
+
+    #[test]
     fn a_control_channel_has_a_nac_and_no_calls() {
         let mut g = Lcg(8);
         let mut symbols = vec![1.0; 10];
@@ -590,7 +608,8 @@ mod tests {
         let mut g = Lcg(9);
         let symbols = transmission(&DEMO, 3, &mut g);
         let h = rrc(PULSE_SPS as f64);
-        let cosine: Vec<f32> = (0..h.len()).map(|i| (0..h.len()).filter(|&j| i + h.len() / 2 >= j && i + h.len() / 2 - j < h.len()).map(|j| h[j] * h[i + h.len() / 2 - j]).sum()).collect();
+        let twice = |i: usize| (0..h.len()).filter_map(|j| Some(h[j] * h.get((i + h.len() / 2).checked_sub(j)?)?)).sum();
+        let cosine: Vec<f32> = (0..h.len()).map(twice).collect();
         let mut base = vec![Complex32::new(0.0, 0.0); symbols.len() * PULSE_SPS + cosine.len()];
         let mut phase = 0f32;
         for (k, s) in symbols.iter().enumerate() {
@@ -604,7 +623,8 @@ mod tests {
                 .map(|i| {
                     let t = i as f64 / FS;
                     let v = base.get(((t - 0.2) * 48_000.0) as usize).copied().filter(|_| t >= 0.2).unwrap_or_default();
-                    v * Complex32::from_polar(1.0, (2.0 * std::f64::consts::PI * (30e3 * t).fract()) as f32) + Complex32::new(noise * g.next(), noise * g.next())
+                    let turn = (2.0 * std::f64::consts::PI * (30e3 * t).fract()) as f32;
+                    v * Complex32::from_polar(1.0, turn) + Complex32::new(noise * g.next(), noise * g.next())
                 })
                 .collect();
             let s = report(&x, FS, 30e3 + tuned).expect("units");

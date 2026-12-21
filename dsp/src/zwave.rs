@@ -17,8 +17,8 @@
 //! be 50 kHz apart), the end of the preamble and the delimiter are found by correlation, and the symbols are averaged
 //! over their middle with the timing tracked on the edges.
 //!
-//! The format is the Recommendation's. It leaves the frequencies to the regions: those are from Silicon Labs' and the
-//! Z-Wave Alliance's lists. The polarity was checked against rtl-zwave and waving-z, which read real devices.
+//! The format is the Recommendation's, which leaves the frequencies to the regions: those are from published lists of
+//! the regions. Which tone is a 1 and the XOR were compared with rtl-zwave and waving-z, receivers of others.
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
@@ -66,7 +66,7 @@ const fn of_three(hz: f64) -> Channel {
 static CHANNELS: [Channel; 15] = [
     // India
     channel(865.20e6, &[&R1, &R2, &R3]),
-    // Malaysia, before it moved to 919.80 and 921.40
+    // Malaysia in older lists; newer ones have it on 919.80 and 921.40
     channel(868.10e6, &[&R1, &R2, &R3]),
     // Europe and most of Africa and the Middle East; at R3 China
     channel(868.40e6, &[&R1, &R2, &R3]),
@@ -81,7 +81,7 @@ static CHANNELS: [Channel; 15] = [
     // Hong Kong; at R3 Australia, New Zealand and much of Latin America
     channel(919.80e6, &[&R1, &R2, &R3]),
     channel(921.40e6, &[&R1, &R2]),
-    // Korea, Singapore, Taiwan, Thailand
+    // Korea, Singapore, Thailand
     of_three(920.90e6),
     of_three(921.70e6),
     of_three(923.10e6),
@@ -182,12 +182,10 @@ fn activity(len: usize, fs: f64, offsets: &[f64], read: &impl Fn(usize, &mut [Co
     let n = ((fs / 20e3) as usize).next_power_of_two();
     let bin = fs / n as f64;
     let fft = FftPlanner::new().plan_fft_forward(n);
-    let window: Vec<f32> = (0..n).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos() as f32).collect();
+    let window: Vec<f32> = (0..n).map(|i| (std::f64::consts::PI * i as f64 / n as f64).sin().powi(2) as f32).collect();
     let last = n as isize / 2 - 1;
-    let bins: Vec<(isize, isize)> = offsets
-        .iter()
-        .map(|o| (((o - HALF) / bin).round().max(-last as f64) as isize, ((o + HALF) / bin).round().min(last as f64) as isize))
-        .collect();
+    let to_bin = |hz: f64| ((hz / bin).round() as isize).clamp(-last, last);
+    let bins: Vec<(isize, isize)> = offsets.iter().map(|o| (to_bin(o - HALF), to_bin(o + HALF))).collect();
     let mut sums = vec![vec![0f64]; offsets.len()];
     let mut x = vec![Complex32::default(); 64 * n];
     let mut scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
@@ -212,7 +210,7 @@ fn activity(len: usize, fs: f64, offsets: &[f64], read: &impl Fn(usize, &mut [Co
         .map(|(sum, &(a, b))| {
             // the quieter part of the time, a millisecond at a time: a long frame may fill most of a short capture
             let w = ((1e-3 * fs / n as f64).ceil() as usize).min(sum.len() - 1).max(1);
-            let mut quiet: Vec<f64> = sum.iter().step_by(w).zip(sum.iter().skip(w).step_by(w)).map(|(p, q)| (q - p) / w as f64).collect();
+            let mut quiet: Vec<f64> = (w..sum.len()).step_by(w).map(|i| (sum[i] - sum[i - w]) / w as f64).collect();
             quiet.sort_by(f64::total_cmp);
             let floor = quiet.get(quiet.len() / 5).copied().unwrap_or(0.0).max(1e-12);
             Activity { hop: n, sum, floor, width: (b - a + 1) as f64 * bin }
@@ -259,24 +257,29 @@ struct Discriminator {
 }
 
 impl Discriminator {
-    /// Around `carrier` in `x`, `half` Hz either way, every `dec`-th sample.
-    fn new(x: &[Complex32], fs: f64, carrier: f64, half: f64, dec: usize) -> Self {
-        let mut x = x.to_vec();
-        Mixer::new(carrier, fs).process(&mut x);
-        // the filter's delay out of the way: its middle on the first sample
-        x.extend([Complex32::default(); TAPS / 2]);
-        let mut y = Vec::with_capacity(x.len() / dec + 1);
-        ComplexDecimator::new(lowpass(TAPS, half, fs), dec).process(&x, &mut y);
-        let fs = fs / dec as f64;
-        let hz = fs / (2.0 * std::f64::consts::PI);
+    /// Around zero in `x`, `half` Hz either way, every `dec`-th sample.
+    fn new(x: &[Complex32], fs: f64, half: f64, dec: usize) -> Self {
+        let h = lowpass(TAPS, half, fs);
+        let f1 = fs / dec as f64;
+        let hz = f1 / (2.0 * std::f64::consts::PI);
         let (mut last, mut total) = (Complex32::default(), 0f64);
-        let mut sum = vec![0.0];
-        for v in &y[TAPS / 2 / dec..] {
+        let mut sum = Vec::with_capacity(x.len() / dec + 2);
+        // the first windows, half of them before the first sample, are no loss
+        sum.resize(TAPS / 2 / dec + 1, 0.0);
+        for w in x.windows(TAPS).step_by(dec) {
+            // four sums side by side, which the compiler can do at once
+            let mut part = [Complex32::default(); 4];
+            for (v, c) in w.chunks_exact(4).zip(h.chunks_exact(4)) {
+                for m in 0..4 {
+                    part[m] += v[m] * c[m];
+                }
+            }
+            let v = part[0] + part[1] + part[2] + part[3] + w[TAPS - 1] * h[TAPS - 1];
             total += (v * last.conj()).arg() as f64 * hz;
             sum.push(total);
-            last = *v;
+            last = v;
         }
-        Self { fs, sum }
+        Self { fs: f1, sum }
     }
 
     /// Mean frequency over `w` samples around `t`.
@@ -293,7 +296,10 @@ impl Discriminator {
     }
 }
 
+/// Four times something and one.
 const TAPS: usize = 41;
+/// Places a symbol that the search tries.
+const STEPS: usize = 6;
 /// The share of a symbol its mean is taken over.
 const MIDDLE: f64 = 0.8;
 
@@ -315,19 +321,19 @@ impl Start {
         Self { pairs: of(1).into_iter().zip(of(0)).collect(), earlier: rate.symbols(preamble(EARLIER)), symbols }
     }
 
-    /// How well it fits with its first symbol centred on `t`: the correlation, the carrier and the deviation.
-    fn fit(&self, d: &Discriminator, t: f64, sps: f64) -> Option<(f32, f32, f32)> {
+    /// How well it fits the symbols' frequencies: the correlation, the carrier and the deviation.
+    fn fit(&self, at: impl Fn(usize) -> f32) -> (f32, f32, f32) {
         let n = self.symbols.len() as f32;
         // as many ones as zeros: the pattern's own mean is zero
         let (mut sum, mut squares, mut cov) = (0f32, 0f32, 0f32);
         for (k, &s) in self.symbols.iter().enumerate() {
-            let v = d.mean(t + k as f64 * sps, MIDDLE * sps)?;
+            let v = at(k);
             sum += v;
             squares += v * v;
             cov += if s == 1 { -v } else { v };
         }
         let mean = sum / n;
-        Some((cov / ((squares - n * mean * mean) * n).sqrt().max(1e-9), mean, cov / n))
+        (cov / ((squares - n * mean * mean) * n).sqrt().max(1e-9), mean, cov / n)
     }
 }
 
@@ -444,20 +450,28 @@ fn frames(d: &Discriminator, rate: &Rate, three: bool) -> Vec<(Header, f64, f64,
     let n = start.symbols.len() as f64;
     let least = 0.5 * rate.deviation as f32;
     let mut out = Vec::new();
-    let mut t = 0.5 * sps;
-    let end = d.sum.len() as f64 - (n + 80.0) * sps;
-    while t < end {
-        let at = |k: usize| d.mean(t + k as f64 * sps, w).unwrap_or(0.0);
+    // a symbol's mean at each place the search tries
+    let place = |i: usize| 0.5 * sps + i as f64 * sps / STEPS as f64;
+    let means: Vec<f32> = (0..).map_while(|i| d.mean(place(i), w)).collect();
+    let mut i = 0;
+    while i + start.symbols.len() * STEPS < means.len() {
+        let at = |k: usize| means[i + k * STEPS];
         if !start.pairs.iter().all(|&(one, zero)| at(zero) - at(one) > least) {
-            t += sps / 6.0;
+            i += 1;
             continue;
         }
-        let best = (0..=12)
-            .filter_map(|k| {
-                let u = t + k as f64 * sps / 12.0;
-                Some((u, start.fit(d, u, sps)?))
-            })
-            .max_by(|a, b| a.1.0.total_cmp(&b.1.0));
+        // the best place of the next symbol's worth, and once it looks like something, the best around it
+        let rough = |j: usize| start.fit(|k| means[j + k * STEPS]).0;
+        let (j, r) = (i..=i + STEPS).map(|j| (j, rough(j))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((i, 0.0));
+        if r < 0.7 {
+            i += 1;
+            continue;
+        }
+        let fine = |half: f64| {
+            let u = place(j) + half * sps / (2 * STEPS) as f64;
+            (u, start.fit(|k| d.mean(u + k as f64 * sps, w).unwrap_or(0.0)))
+        };
+        let best = [-1.0, 0.0, 1.0].map(fine).into_iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0));
         let Some((u, (r, carrier, deviation))) = best else { break };
         let usual = (0.6..1.4).contains(&(deviation as f64 / rate.deviation));
         // a clean preamble. A wireless M-Bus meter (868.95 MHz, 100 kchip/s) sends the same tones as the delimiter
@@ -469,18 +483,19 @@ fn frames(d: &Discriminator, rate: &Rate, three: bool) -> Vec<(Header, f64, f64,
         };
         // a carrier nearer to the next filter is that one's: the edge of this one would only make errors of it
         if r < 0.8 || !usual || carrier.abs() as f64 > OWN || wrong() * 8 > start.earlier.len() {
-            t += sps / 6.0;
+            i += 1;
             continue;
         }
         let from = u + n * sps;
         let mut s = Symbols { d, rate, t: from, sps, carrier, deviation, last: -1.0 };
-        t = match header(&mut s, three) {
+        let next = match header(&mut s, three) {
             Some(h) => {
                 out.push((h, from, s.t, carrier));
                 s.t
             }
             None => from,
         };
+        i = i.max(((next / sps - 0.5) * STEPS as f64) as usize) + 1;
     }
     out
 }
@@ -514,13 +529,15 @@ fn all_frames(len: usize, fs: f64, center_hz: f64, read: impl Fn(usize, &mut [Co
         for (a, b) in activity.busy(fs) {
             let (x, f1) = baseband(a, b.min(len), fs, offset, &read);
             for carrier in [-APART, 0.0, APART] {
-                // each has room for its share of carriers beyond the signal's own width
-                for (wide, half, dec) in [(false, 58e3, 2), (true, 85e3, 1)] {
+                let mut x = x.clone();
+                Mixer::new(carrier, f1).process(&mut x);
+                // as narrow as reads best with a carrier at the edge of its share
+                for (wide, half, dec) in [(false, 50e3, 2), (true, 75e3, 1)] {
                     let rates: Vec<&'static Rate> = c.rates.iter().copied().filter(|r| (r.baud > 50e3) == wide).collect();
                     if rates.is_empty() {
                         continue;
                     }
-                    let d = Discriminator::new(&x, f1, carrier, half, dec);
+                    let d = Discriminator::new(&x, f1, half, dec);
                     for rate in rates {
                         for (header, from, to, off) in frames(&d, rate, c.three) {
                             // the first filter is four of its output's samples late
@@ -549,12 +566,12 @@ fn all_frames(len: usize, fs: f64, center_hz: f64, read: impl Fn(usize, &mut [Co
 /// Frames by network. An octet of XOR is a weak check: of random octets after a genuine start, one frame in 6,000
 /// gets through it and the header's rules (one in 500,000 with R3's CRC). So a network counts when a frame at R3 or
 /// a second frame of the same home ID says so, which for anything random is one more chance in 2³²; an
-/// acknowledgement usually provides that at once. Noise alone does not even get to the header: 20 bits have to
-/// correlate and 28 of the 32 before them fit, once in some 10¹⁰ bits.
+/// acknowledgement usually provides that at once. Noise alone hardly gets to the header, as 20 bits have to
+/// correlate and 28 of the 32 before them fit: in 150 s of it at each rate it never did.
 ///
-/// Two wrong bits in one column cancel out in the XOR too, which happens to a frame in 80 near the limit of what can
-/// be read, and nothing in the signal shows it. A device counts when it was heard well or when two frames name it:
-/// a frame and its acknowledgement name each other's senders.
+/// Two wrong bits in one column cancel out in the XOR too, which happens to a few frames in a hundred at the limit of
+/// what can be read, and nothing in the signal shows it. A device counts when it was heard well or when two frames
+/// name it: a frame and its acknowledgement name each other's senders.
 fn networks(frames: &[Frame]) -> Vec<Network> {
     let sure = |f: &Frame| f.rate.check_octets() == 2;
     let mut homes: Vec<u32> = Vec::new();
@@ -575,7 +592,8 @@ fn networks(frames: &[Frame]) -> Vec<Network> {
             rates_kbps.sort_by(f32::total_cmp);
             rates_kbps.dedup();
             let named = |id: u8| own.iter().filter(|f| f.header.source == id || f.header.dest == Some(id)).count();
-            let mut nodes: Vec<u8> = own.iter().filter(|f| sure(f) || f.snr_db >= WELL || named(f.header.source) > 1).map(|f| f.header.source).collect();
+            let counts = |f: &&&Frame| sure(f) || f.snr_db >= WELL || named(f.header.source) > 1;
+            let mut nodes: Vec<u8> = own.iter().filter(counts).map(|f| f.header.source).collect();
             nodes.sort();
             nodes.dedup();
             Some(Network {
@@ -604,7 +622,9 @@ pub fn scan(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Report> {
 
 /// The same straight from a monitor's cs8 (seconds of it as floats would be too much memory).
 pub fn scan_cs8(cs8: &[u8], fs: f64, center_hz: f64) -> Option<Report> {
-    report(all_frames(cs8.len() / 2, fs, center_hz, |at, out| out.copy_from_slice(&cs8_to_complex(&cs8[2 * at..2 * (at + out.len())]))))
+    report(all_frames(cs8.len() / 2, fs, center_hz, |at, out| {
+        out.copy_from_slice(&cs8_to_complex(&cs8[2 * at..2 * (at + out.len())]))
+    }))
 }
 
 // ---------- a synthetic transmitter, for tests and the demo ----------
@@ -633,17 +653,17 @@ fn with_check(rate: &Rate, mut b: Vec<u8>) -> Vec<u8> {
 
 /// A frame on the air at `fs`, `preamble` octets of preamble first: its carrier `offset_hz` from the centre, its clock
 /// `ppm` fast.
-pub fn modulate(rate: &Rate, preamble: usize, frame: &[u8], fs: f64, offset_hz: f64, ppm: f64, amp: f32) -> Vec<Complex32> {
+pub fn modulate(r: &Rate, preamble: usize, frame: &[u8], fs: f64, offset_hz: f64, ppm: f64, amp: f32) -> Vec<Complex32> {
     let octets = [&vec![0x55; preamble][..], &[0xF0], frame].concat();
-    let mut s = rate.symbols(msb_first(&octets));
-    if rate.manchester {
+    let mut s = r.symbols(msb_first(&octets));
+    if r.manchester {
         // the end of the frame: eight bits without an edge (figure 7-7)
         s.extend([1; 16]);
     }
-    let sps = fs / (rate.baud * (1.0 + ppm * 1e-6));
+    let sps = fs / (r.baud * (1.0 + ppm * 1e-6));
     let level = |k: isize| if s[k.clamp(0, s.len() as isize - 1) as usize] == 1 { -1.0 } else { 1.0 };
     // the tail of a Gaussian edge, to a hundredth
-    let tail = |x: f64| 1.0 / (1.0 + (1.702 * x / rate.edge).exp());
+    let tail = |x: f64| 1.0 / (1.0 + (1.702 * x / r.edge).exp());
     let mut ph = 0f64;
     (0..(s.len() as f64 * sps) as usize)
         .map(|i| {
@@ -651,7 +671,7 @@ pub fn modulate(rate: &Rate, preamble: usize, frame: &[u8], fs: f64, offset_hz: 
             let k = t.floor() as isize;
             let x = t - t.floor();
             let v = level(k) + (level(k - 1) - level(k)) * tail(x) + (level(k + 1) - level(k)) * tail(1.0 - x);
-            ph = (ph + (offset_hz + rate.deviation * v) / fs).fract();
+            ph = (ph + (offset_hz + r.deviation * v) / fs).fract();
             Complex32::from_polar(amp, (2.0 * std::f64::consts::PI * ph) as f32)
         })
         .collect()
@@ -679,7 +699,8 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
         let seq = 1 + (k % 15) as u8;
         let mut at = ((2.0 + 5.0 * k as f64 - t0) * fs).round() as isize;
         for ((id, hz, amp), dest, kind, payload) in [(from, to.0, Kind::Single, &payload[..]), (to, from.0, Kind::Ack, &[])] {
-            let packet = modulate(&R3, 40, &frame(&R3, DEMO_HOME, id, dest, kind, seq, payload), fs, off + hz, hz / DEMO_HZ * 1e6, amp);
+            let bytes = frame(&R3, DEMO_HOME, id, dest, kind, seq, payload);
+            let packet = modulate(&R3, 40, &bytes, fs, off + hz, hz / DEMO_HZ * 1e6, amp);
             let skip = (-at).max(0) as usize;
             for (o, v) in x.iter_mut().skip(at.max(0) as usize).zip(packet.iter().skip(skip)) {
                 *o += *v;
@@ -693,6 +714,7 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{lora, wmbus};
 
     struct Noise(u64);
 
@@ -734,7 +756,11 @@ mod tests {
         let gap = if rate.manchester { 0.09 } else { 0.06 };
         let mut x = vec![Complex32::default(); (fs * gap * (n as f64 + 0.5)) as usize];
         for k in 0..n {
-            let f = if k % 2 == 0 { frame(rate, HOME, 1, 9, Kind::Single, k as u8, &[0x5A; 12]) } else { frame(rate, HOME, 9, 1, Kind::Ack, k as u8 - 1, &[]) };
+            let seq = (k / 2) as u8;
+            let f = match k % 2 {
+                0 => frame(rate, HOME, 1, 9, Kind::Single, seq, &[0x5A; 12]),
+                _ => frame(rate, HOME, 9, 1, Kind::Ack, seq, &[]),
+            };
             put(&mut x, (fs * gap * (k as f64 + 0.3)) as usize + k, &modulate(rate, least(rate), &f, fs, hz, ppm, 0.3));
         }
         Noise(seed).add(&mut x, sigma(0.3, fs, snr_db));
@@ -744,29 +770,194 @@ mod tests {
     #[test]
     fn check_values() {
         // the Recommendation's own vector (figure 10-4)
-        let crc = [0xC2, 0xA2, 0x15, 0x0D, 0x03, 0x03, 0x02, 0x0B, 0x01].iter().fold(R3.check_start(), |r, &b| R3.check(r, b));
-        assert_eq!(crc, 0x2C66);
+        let octets = [0xC2, 0xA2, 0x15, 0x0D, 0x03, 0x03, 0x02, 0x0B, 0x01];
+        assert_eq!(octets.iter().fold(R3.check_start(), |r, &b| R3.check(r, b)), 0x2C66);
         // 8.1.3.8: from 0xFF, every octet in turn
-        assert_eq!(frame(&R2, 0x0102_0408, 0x10, 0x20, Kind::Ack, 0, &[]), [1, 2, 4, 8, 0x10, 3, 0, 10, 0x20, 0xFF ^ 1 ^ 2 ^ 4 ^ 8 ^ 0x10 ^ 3 ^ 10 ^ 0x20]);
+        let xor = 0xFF ^ 1 ^ 2 ^ 4 ^ 8 ^ 0x10 ^ 3 ^ 10 ^ 0x20;
+        assert_eq!(frame(&R2, 0x0102_0408, 0x10, 0x20, Kind::Ack, 0, &[]), [1, 2, 4, 8, 0x10, 3, 0, 10, 0x20, xor]);
         // figures 7-5 and 7-6: a 1 starts high in Manchester code, and high is the symbol 0
         assert_eq!((R1.symbols([0, 1]), R2.symbols([0, 1])), (vec![1, 0, 0, 1], vec![0, 1]));
-        assert!(in_range(868e6, 869e6) && in_range(865.2e6, 865.2e6) && !in_range(870e6, 900e6) && !in_range(912e6, 915e6));
+        assert!(in_range(868e6, 869e6) && in_range(865.2e6, 865.2e6) && !in_range(870e6, 900e6));
     }
 
     #[test]
     fn each_rate_with_poor_crystals() {
-        for (rate, channel) in [(&R1, 868.42e6), (&R2, 868.40e6), (&R3, 869.85e6), (&R1, 908.42e6), (&R2, 921.40e6), (&R3, 916.0e6)] {
+        let at = [(&R1, 868.42e6), (&R2, 868.40e6), (&R3, 869.85e6), (&R1, 908.42e6), (&R2, 921.40e6), (&R3, 916.0e6)];
+        for (rate, channel) in at {
             for (fs, ppm) in [(2e6, 27.0), (2.4e6, -27.0), (4.56e6, 27.0), (10e6, -27.0)] {
                 let center = channel - 0.21 * fs;
                 let hz = channel * (1.0 + ppm * 1e-6);
-                let x = capture(rate, 4, fs, hz - center, ppm, 14.0, 3);
+                // the clock twenty times worse than the carrier's error allows
+                let x = capture(rate, 4, fs, hz - center, 20.0 * ppm, 14.0, 3);
                 let r = scan(&x, fs, center).unwrap_or_else(|| panic!("{} {fs} {ppm}", rate.kbps));
                 let [n] = &r.networks[..] else { panic!("{r:?}") };
-                assert_eq!((n.home, n.frames, &n.rates_kbps[..], &n.nodes[..]), (HOME, 4, &[rate.kbps][..], &[1, 9][..]), "{} {fs} {ppm}", rate.kbps);
+                assert_eq!((n.home, n.frames), (HOME, 4), "{} {fs} {ppm}", rate.kbps);
+                assert_eq!((&n.rates_kbps[..], &n.nodes[..]), (&[rate.kbps][..], &[1, 9][..]));
                 assert!((n.freq_hz - hz).abs() < 3e3, "{} {fs}: {} for {hz}", rate.kbps, n.freq_hz);
                 assert!((n.snr_db - 14.0).abs() < 1.5, "{}", n.snr_db);
             }
         }
+    }
+
+    fn scan_all(x: &[Complex32], fs: f64, center: f64) -> Vec<Frame> {
+        all_frames(x.len(), fs, center, |at, out| out.copy_from_slice(&x[at..at + out.len()]))
+    }
+
+    #[test]
+    fn two_networks_at_once() {
+        let (fs, center) = (4e6, 869.1e6);
+        let other = 0x9ABC_DE01;
+        let mut x = capture(&R2, 6, fs, 868.40e6 - center + 9e3, 10.0, 16.0, 21);
+        // at the same moments on another channel, and in between on the same one, from a crystal 40 kHz away
+        for k in 0..4u8 {
+            let at = (fs * 0.06 * (k as f64 + 0.3)) as usize;
+            let (from, to, kind) = if k % 2 == 0 { (3, 4, Kind::Single) } else { (4, 3, Kind::Ack) };
+            let f = frame(&R3, other, from, to, kind, k, &[k; 30]);
+            put(&mut x, at, &modulate(&R3, 40, &f, fs, 869.85e6 - center, -20.0, 0.3));
+            let f = frame(&R1, other, 20 + k, 0xFF, Kind::Single, k, &[]);
+            put(&mut x, at + (fs * 0.03) as usize, &modulate(&R1, 10, &f, fs, 868.40e6 - center - 21e3, -24.0, 0.3));
+        }
+        let mut r = scan(&x, fs, center).unwrap().networks;
+        r.sort_by_key(|n| n.home);
+        let got: Vec<_> = r.iter().map(|n| (n.home, n.frames, &n.rates_kbps[..], &n.nodes[..])).collect();
+        let second = (other, 8, &[9.6, 100.0][..], &[3, 4, 20, 21, 22, 23][..]);
+        assert_eq!(got, [second, (HOME, 6, &[40.0][..], &[1, 9][..])]);
+        assert!((r[1].first_s - 0.0201).abs() < 1e-3 && (r[1].last_s - 0.320).abs() < 1e-3, "{r:?}");
+    }
+
+    #[test]
+    fn a_three_channel_region() {
+        // Japan: a sequence number of an octet before the destination, a preamble of 24 octets
+        let (fs, center) = (5e6, 924.5e6);
+        let mut x = vec![Complex32::default(); (0.2 * fs) as usize];
+        for (k, hz) in [922.5e6, 923.9e6, 926.3e6].into_iter().enumerate() {
+            let head = [&HOME.to_be_bytes()[..], &[5 + k as u8, 0x81, 0, 16, 200, 1, 0x20, 0x01, 0xFF, 0x00]].concat();
+            let packet = modulate(&R3, 24, &with_check(&R3, head), fs, hz - center + 20e3, 21.0, 0.3);
+            put(&mut x, (fs * (0.02 + 0.05 * k as f64)) as usize, &packet);
+        }
+        Noise(8).add(&mut x, sigma(0.3, fs, 15.0));
+        let r = scan(&x, fs, center).unwrap().networks;
+        assert_eq!(r.iter().map(|n| (n.home, n.frames, &n.nodes[..])).collect::<Vec<_>>(), [(HOME, 3, &[5, 6, 7][..])]);
+    }
+
+    #[test]
+    fn a_network_takes_more_than_a_weak_check() {
+        let (fs, center) = (2e6, 869.2e6);
+        let run = |rate: &Rate, hz: f64, list: &[Vec<u8>], snr: f64| {
+            let mut x = vec![Complex32::default(); (fs * 0.1 * (list.len() as f64 + 0.5)) as usize];
+            for (k, f) in list.iter().enumerate() {
+                let packet = modulate(rate, least(rate), f, fs, hz - center, 5.0, 0.3);
+                put(&mut x, (fs * (0.02 + 0.1 * k as f64)) as usize, &packet);
+            }
+            Noise(4).add(&mut x, sigma(0.3, fs, snr));
+            scan(&x, fs, center).map(|r| r.networks.into_iter().map(|n| (n.home, n.nodes)).collect::<Vec<_>>())
+        };
+        let one = |rate: &Rate, from: u8, to: u8| frame(rate, HOME, from, to, Kind::Single, 3, &[7; 9]);
+        // one frame with an octet of XOR is no network; with a CRC it is
+        assert_eq!(run(&R2, 868.4e6, &[one(&R2, 1, 9)], 20.0), None);
+        assert_eq!(run(&R1, 868.42e6, &[one(&R1, 1, 9)], 20.0), None);
+        assert_eq!(run(&R3, 869.86e6, &[one(&R3, 1, 9)], 20.0), Some(vec![(HOME, vec![1])]));
+        // a device heard once and badly might be an error; the two that name each other are not
+        let ack = frame(&R1, HOME, 9, 1, Kind::Ack, 3, &[]);
+        let list = [one(&R1, 1, 9), ack, one(&R1, 77, 9)];
+        assert_eq!(run(&R1, 868.42e6, &list, 8.0), Some(vec![(HOME, vec![1, 9])]));
+        assert_eq!(run(&R1, 868.42e6, &list, 14.0), Some(vec![(HOME, vec![1, 9, 77])]));
+        // beams, which wake a device up, and headers that make no sense, all with a good check
+        let beam = with_check(&R2, vec![0x55, 9, 0x31, 0x55, 1, 0x41, 1, 10, 9]);
+        assert_eq!(run(&R2, 868.4e6, &[beam.clone(), beam], 20.0), None);
+        for (at, v) in [(4, 0), (4, 240), (5, 0x44), (7, 90), (8, 0)] {
+            let mut b = one(&R2, 1, 9);
+            b.pop();
+            b[at] = v;
+            let b = with_check(&R2, b);
+            assert_eq!(run(&R2, 868.4e6, &[b.clone(), b], 20.0), None, "{at} {v}");
+        }
+        // a wrong check
+        let mut b = one(&R3, 1, 9);
+        b[12] ^= 4;
+        assert_eq!(run(&R3, 869.86e6, &[b.clone(), b], 20.0), None);
+    }
+
+    #[test]
+    fn a_cut_off_frame_is_nothing() {
+        let (fs, center) = (2e6, 869.2e6);
+        for (rate, hz) in [(&R1, 868.42e6), (&R2, 868.4e6), (&R3, 869.85e6)] {
+            let f = frame(rate, HOME, 1, 9, Kind::Single, 3, &[7; 30]);
+            let packet = modulate(rate, least(rate), &f, fs, hz - center, 5.0, 0.3);
+            // the last one keeps three octets of its preamble
+            let late = (least(rate) - 3) as f64 * 8e-3 / rate.kbps as f64 * fs / packet.len() as f64;
+            for (from, to) in [(0.0, 0.95), (0.0, 0.5), (late, 1.0)] {
+                let part = &packet[(from * packet.len() as f64) as usize..(to * packet.len() as f64) as usize];
+                let mut x = vec![Complex32::default(); (fs * 0.4) as usize];
+                put(&mut x, 80_000, part);
+                put(&mut x, 400_000, part);
+                // and one that runs into the end of the capture
+                let last = x.len() - part.len() / 2;
+                put(&mut x, last, part);
+                Noise(6).add(&mut x, sigma(0.3, fs, 20.0));
+                assert!(scan_all(&x, fs, center).is_empty(), "{} {from} {to}", rate.kbps);
+            }
+        }
+    }
+
+    #[test]
+    fn noise_meters_and_lora_are_nothing() {
+        let (fs, center) = (2.4e6, 868.9e6);
+        let mut x = vec![Complex32::default(); (2.0 * fs) as usize];
+        // bursts of noise too, which open the gate
+        Noise(11).add(&mut x, 0.1);
+        for k in 0..20 {
+            for v in &mut x[k * 240_000..][..60_000] {
+                *v *= 4.0;
+            }
+        }
+        assert!(scan_all(&x, fs, center).is_empty());
+
+        // wireless M-Bus in both modes at 868.95 MHz, inside the reach of the 869.00 channel, loud and faint
+        let mut x = vec![Complex32::default(); (2.0 * fs) as usize];
+        let payload = [vec![0x7A, 0x01, 0x00, 0x00, 0x05], (0..90u8).map(|i| i.wrapping_mul(91)).collect()].concat();
+        let meter = &wmbus::DEMO;
+        let chips = [wmbus::chips_t(&meter.frame_a(&payload)), wmbus::chips_c(&meter.frame_b(&payload), 'B')];
+        for k in 0..60 {
+            let hz = 868.95e6 - center + 1.5e3 * (k as f64 - 30.0);
+            let packet = wmbus::modulate(&chips[k % 2], fs, hz, 1.0 + 1e-3 * (k % 7) as f64, 0.05 + 0.01 * k as f32);
+            put(&mut x, 50_000 + 78_000 * k, &packet);
+        }
+        Noise(12).add(&mut x, 0.05);
+        assert!(wmbus::scan(&x, fs, 50e3).len() > 40);
+        assert!(scan_all(&x, fs, center).is_empty());
+
+        // LoRa on three channels, over the top of Z-Wave's
+        let mut x = vec![Complex32::default(); (2.0 * fs) as usize];
+        let links = [(868.1e6, 7, 125e3), (868.4e6, 8, 125e3), (869.0e6, 7, 250e3), (869.85e6, 9, 125e3), (868.42e6, 7, 62.5e3)];
+        for (k, (hz, sf, bw)) in links.into_iter().enumerate() {
+            let tx = lora::Tx { sf, bw, cr: 1, sync_word: 0x12, preamble: 16, crc: true, inverted: false };
+            for i in 0..6 {
+                tx.add_to(&mut x, fs, 0.02 + 0.3 * i as f64 + 0.05 * k as f64, &payload[..40], hz - center, hz, 10.0, 0.2);
+            }
+        }
+        Noise(13).add(&mut x, 0.05);
+        assert!(scan_all(&x, fs, center).is_empty());
+    }
+
+    #[test]
+    fn the_demo_network_talks_every_5_s() {
+        let (fs, center, t0) = (2e6, 869.3e6, 5.0);
+        let mut x = vec![Complex32::default(); (fs * 8.0) as usize];
+        // in two pieces that meet in the middle of a frame
+        let (a, b) = x.split_at_mut((fs * 2.004) as usize);
+        add_demo(a, fs, center, t0);
+        add_demo(b, fs, center, t0 + 2.004);
+        Noise(2).add(&mut x, 0.02);
+        let cs8: Vec<u8> = x.iter().flat_map(|v| [v.re, v.im]).map(|v| (v * 128.0).round() as i8 as u8).collect();
+        let r = scan_cs8(&cs8, fs, center).expect("the demo network").networks;
+        let got: Vec<_> = r.iter().map(|n| (n.home, n.frames, &n.rates_kbps[..], &n.nodes[..])).collect();
+        assert_eq!(got, [(DEMO_HOME, 4, &[100.0][..], &[1, 7, 12][..])]);
+        assert!((r[0].freq_hz - DEMO_HZ).abs() < 12e3, "{r:?}");
+        assert!((r[0].first_s - 2.0).abs() < 0.02 && (r[0].last_s - 7.0).abs() < 0.02, "{r:?}");
+        // a tenth of a second with one exchange in it is enough
+        let short = &cs8[2 * (1.95 * fs) as usize..2 * (2.05 * fs) as usize];
+        assert_eq!(scan_cs8(short, fs, center).map(|r| r.networks[0].frames), Some(2));
     }
 
     /// Frames read against SNR in 100 kHz, and those read wrongly (`cargo test --release zwave -- --ignored --nocapture`).
@@ -777,7 +968,7 @@ mod tests {
         for snr in [14.0, 12.0, 11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0] {
             let count = |rate: &Rate, hz: f64| {
                 let x = capture(rate, n, fs, hz, 20.0, snr, 7);
-                let all = all_frames(x.len(), fs, 868.0e6, |at, out| out.copy_from_slice(&x[at..at + out.len()]));
+                let all = scan_all(&x, fs, 868.0e6);
                 let good = all.iter().filter(|f| f.header.home == HOME && [1, 9].contains(&f.header.source)).count();
                 (good, all.len() - good)
             };

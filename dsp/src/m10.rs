@@ -72,7 +72,7 @@ fn parse(f: &[u8]) -> Option<Frame> {
         if sn == 0 {
             return None;
         }
-        // as printed on the sonde: year and month, a digit, five digits
+        // as printed on the sonde: the year's last digit and the month, a digit, five digits
         let ym = sn & 0x7F;
         out.serial = format!("{}{:02}-{}-{}{:04}", ym / 12, ym % 12 + 1, ((sn >> 7) & 7) + 1, sn >> 23, (sn >> 10) & 0x1FFF);
         out.frame = f[0x15] as u16;
@@ -278,4 +278,103 @@ pub fn synth(who: &Sender, lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, o
         }
     }
     fsk(&freq, fs / who.baud, 5000.0, fs, offset_hz, noise, seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sonde::Listener;
+
+    const FS: f64 = 100_000.0;
+    /// 803-2-11234 as an M10 packs it.
+    const SERIAL: [u8; 5] = [0x02, 0x01, 0x83, 0xD2, 0x24];
+
+    fn fix() -> Fix {
+        Fix { counter: 77, lat: -33.25, lon: 151.5, alt: 21_345.5, v_enu: (10.0, -5.0, -8.0), unix_ms: 1.8e12 + 5000.0 }
+    }
+
+    #[test]
+    fn every_type_reads_back() {
+        for (kind, len, serial, name, model) in [
+            (M10, 0x64, &SERIAL[..], "803-2-11234", None),
+            (M10, 0x76, &SERIAL[..], "803-2-11234", None),
+            (M10_PLUS, 0x64, &SERIAL[..], "803-2-11234", Some("M10+")),
+            // March of a year that ends in 2, 4, 1 and 0321
+            (M20, 0x45, &[0x9A, 0x05, 0x85][..], "203-4-10321", None),
+            (M20, 0x43, &[0x9A, 0x05, 0x85][..], "203-4-10321", None),
+        ] {
+            let f = build_frame(kind, len, serial, &fix());
+            let p = parse(&f).unwrap();
+            assert_eq!((p.serial.as_str(), p.model, p.frame), (name, model, 77), "type {kind:x}");
+            assert_eq!(p.kind, if kind == M20 { "M20" } else { "M10" });
+            assert!((p.lat.unwrap() + 33.25).abs() < 1e-6 && (p.lon.unwrap() - 151.5).abs() < 1e-6, "{p:?}");
+            assert!((p.alt_m.unwrap() - 21_345.5).abs() < 0.01 && (p.climb_ms.unwrap() + 8.0).abs() < 1e-9, "{p:?}");
+            assert!((p.speed_kmh.unwrap() - 125f64.sqrt() * 3.6).abs() < 1e-6, "{p:?}");
+            assert!((p.heading.unwrap() - 116.565).abs() < 0.01, "{p:?}");
+            assert_eq!(p.gps_time_ms, Some(1.8e12 + 5000.0), "type {kind:x}");
+            // any single wrong bit fails the checksum
+            for i in 0..8 * f.len() {
+                let mut g = f.clone();
+                g[i / 8] ^= 1 << (i % 8);
+                assert_eq!(parse(&g), None, "bit {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn weeks_that_rolled_over() {
+        let now = gps_ms(2450, 1000.0, 18.0);
+        assert_eq!([gps_ms(2450 - 1024, 1000.0, 18.0), gps_ms(2450 - 2048, 1000.0, 18.0)], [now, now]);
+        assert_eq!([gps_ms(0, 1000.0, 18.0), gps_ms(4001, 1000.0, 18.0), gps_ms(2450, 604_800.0, 18.0)], [None; 3]);
+    }
+
+    #[test]
+    fn no_position_without_a_fix() {
+        for (kind, len, serial) in [(M10, 0x64, &SERIAL[..]), (M10_PLUS, 0x64, &SERIAL[..]), (M20, 0x45, &SERIAL[..3])] {
+            let p = parse(&build_frame(kind, len, serial, &Fix { lat: 0.0, lon: 0.0, alt: 0.0, ..fix() })).unwrap();
+            assert_eq!((p.lat, p.lon, p.alt_m, p.speed_kmh, p.climb_ms), (None, None, None, None, None));
+            let p = parse(&build_frame(kind, len, serial, &Fix { alt: 60_000.0, ..fix() })).unwrap();
+            assert_eq!(p.lat, None, "higher than any balloon");
+            // nothing to call it by
+            assert_eq!(parse(&build_frame(kind, len, &[0; 5][..serial.len()], &fix())), None);
+        }
+    }
+
+    /// In noise, off the frequency, at the rates these sondes have been seen at, upside down, and with the carrier
+    /// off between the frames.
+    #[test]
+    fn frames_in_noise() {
+        let m10 = Sender { kind: M10, len: 0x64, serial: SERIAL, baud: 9616.0, inverted: false };
+        for (i, (who, off, bursts)) in [
+            (m10, 1500.0, false),
+            (Sender { inverted: true, baud: 9600.0, ..m10 }, -1500.0, true),
+            (Sender { kind: M10_PLUS, len: 0x70, baud: 9614.0, ..m10 }, 0.0, true),
+            (Sender { kind: M20, len: 0x45, baud: 9604.0, ..m10 }, -1000.0, false),
+            (Sender { kind: M20, len: 0x43, baud: 9595.0, inverted: true, ..m10 }, 1000.0, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut x = synth(&who, 50.1, 18.5, 600.3, 10.0, FS, 20_000.0 + off, 0.0, 1);
+            if bursts {
+                // a frame starts at each whole second: 0.7 s into the capture, and so on
+                let on = (symbols(&vec![0; who.len + 1]).len() as f64 / who.baud + 0.002) * FS;
+                for (k, v) in x.iter_mut().enumerate() {
+                    if (k as f64 + 0.3 * FS) % FS > on {
+                        *v = Complex32::default();
+                    }
+                }
+            }
+            let hiss = fsk(&vec![0.0; x.len()], 50.0, 0.0, FS, 0.0, 0.45, i as u64);
+            let quiet = fsk(&vec![0.0; x.len()], 50.0, 0.0, FS, 0.0, 0.0, i as u64);
+            x.iter_mut().zip(hiss.iter().zip(&quiet)).for_each(|(v, (a, b))| *v += a - b);
+            let mut l = Listener::new(FS, 20_000.0);
+            x.chunks(1 << 16).for_each(|c| {
+                l.push(c);
+            });
+            assert_eq!((l.sondes.len(), l.frames), (1, 10), "{who:?}: {:?}", l.sondes);
+            let f = &l.sondes[0].last;
+            assert!((f.alt_m.unwrap() - (150.0 + 5.0 * 610.0)).abs() < 0.01 && f.gps_time_ms == Some(1.8e12 + 610_000.0), "{f:?}");
+        }
+    }
 }

@@ -8,13 +8,14 @@
 //! voice frames of modes 1 and 2 repeat them in turn, by frame number. The DCH has the same code, a CRC, and is
 //! whitened with a PN9 sequence.
 //!
-//! Modelled on the facts in Yaesu's "Amateur Radio Digital Standards" as MMDVMHost uses them (YSFFICH.cpp,
-//! YSFPayload.cpp, YSFConvolution.cpp), checked with dsd-fme's ysf.c. The code is our own.
+//! Modelled on G4KLX's MMDVMHost (YSFFICH.cpp, YSFPayload.cpp, YSFConvolution.cpp, YSFDefines.h) and checked with
+//! dsd-fme's ysf.c. The code is our own.
 
 use rustfft::num_complex::Complex32;
 
 use crate::dmr::{bits_of, bytes_of, crc_ccitt, rrc, symbol_of};
-use crate::voice::{Air, Fit, Lcg, PULSE_SPS, SYMBOL_RATE, Sign, Track, bits_msb, conv_encode, golay24, modulate, name, number, viterbi};
+use crate::voice::{Air, Fit, Lcg, PULSE_SPS, SYMBOL_RATE, Sign, Track};
+use crate::voice::{bits_msb, conv_encode, golay24, modulate, name, number, viterbi};
 
 pub const MODE: &str = "YSF";
 const SYNC: u64 = 0xD4_71C9_634D;
@@ -48,7 +49,8 @@ pub struct Fich {
 
 impl Fich {
     fn parse(b: &[u8]) -> Option<Fich> {
-        let f = Fich { frame: b[0] >> 6, call: (b[0] >> 2) & 3, block: b[0] & 3, number: (b[1] >> 3) & 7, total: b[1] & 7, data: b[2] & 3 };
+        let (number, total) = ((b[1] >> 3) & 7, b[1] & 7);
+        let f = Fich { frame: b[0] >> 6, call: (b[0] >> 2) & 3, block: b[0] & 3, number, total, data: b[2] & 3 };
         let crc = u16::from_be_bytes([b[4], b[5]]);
         (!crc_ccitt(&b[..4], 0) == crc && f.number <= f.total).then_some(f)
     }
@@ -267,7 +269,10 @@ fn frame_bits(fich: Fich, who: &Names, g: &mut Lcg) -> Vec<u8> {
         (_, 0, 0) => put(0, csd(who.dest, who.source)),
         (_, 0, 1) => put(0, csd(who.downlink, who.uplink)),
         (_, 0, _) => put(0, csd("", "")),
-        (_, 2, n) => put(0, write_dch(&format!("{:<10}", [who.dest, who.source, who.downlink, who.uplink].get(n as usize).unwrap_or(&"")))),
+        (_, 2, n) => {
+            let fields = [who.dest, who.source, who.downlink, who.uplink];
+            put(0, write_dch(&format!("{:<10}", fields.get(n as usize).unwrap_or(&""))));
+        }
         _ => {}
     }
     bits.extend(parts.concat());

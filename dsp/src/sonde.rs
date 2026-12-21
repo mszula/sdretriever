@@ -2,9 +2,9 @@
 //! and M20 (m10.rs). The listener runs all their decoders on one channel, because nothing but the frames themselves
 //! says which sonde flies there.
 //!
-//! The channel is FM-demodulated twice: 15 kHz wide for the RS41 and the DFM, 24 kHz for the M10 and M20, whose
-//! 9600 baud at ±5 kHz would lose its edges in the narrow one. Also here: the search for Manchester-coded frames the
-//! DFM and the M10 share, and the sondes' state over time.
+//! The channel is FM-demodulated twice: 15 kHz wide for the RS41 and the DFM, 20 kHz for the M10 and M20, whose
+//! 9600 baud at ±5 kHz would lose its edges in the narrow one and in its audio at 24 kS/s. Also here: the search for
+//! Manchester-coded frames the DFM and the M10 share, and the sondes' state over time.
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
@@ -13,8 +13,10 @@ use crate::filter::{ComplexDecimator, lowpass};
 use crate::receiver::{Mode, Receiver, Squelch};
 use crate::{dfm, m10, rs41};
 
-/// Channel width for the M10 and M20, Hz (as rs1729's decoders filter them).
-const WIDE_HZ: f64 = 21_000.0;
+/// Channel width for the M10 and M20, Hz. rs1729's decoders take 24 kHz; in noise 18 to 20 gives the most frames.
+const WIDE_HZ: f64 = 20_000.0;
+/// What an RS41 frame with extra sensors takes beyond a plain one, and a little more, s.
+const TAIL_S: f64 = 0.4;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Frame {
@@ -115,8 +117,18 @@ impl Listener {
     pub fn new(fs: f64, offset_hz: f64) -> Self {
         let rx = Receiver::new(fs, offset_hz, Mode::Nfm, 15_000.0, Squelch::Off);
         let wide = ComplexDecimator::new(lowpass(127, WIDE_HZ / 2.0, rx.if_rate), 1);
-        let (rs41, dfm, m10) = (rs41::Decoder::new(rx.audio_rate), dfm::Decoder::new(rx.audio_rate), m10::Decoder::new(rx.if_rate));
-        Self { rx, wide, prev: Complex32::new(1.0, 0.0), rs41, dfm, m10, fs, samples: 0, sondes: Vec::new(), frames: 0 }
+        Self {
+            rs41: rs41::Decoder::new(rx.audio_rate),
+            dfm: dfm::Decoder::new(rx.audio_rate),
+            m10: m10::Decoder::new(rx.if_rate),
+            rx,
+            wide,
+            prev: Complex32::new(1.0, 0.0),
+            fs,
+            samples: 0,
+            sondes: Vec::new(),
+            frames: 0,
+        }
     }
 
     pub fn push(&mut self, iq: &[Complex32]) -> usize {
@@ -168,7 +180,7 @@ impl Listener {
     }
 
     /// The kind of a sonde that is heard but has not said its serial number yet, so it is not in `sondes`: a DFM
-    /// spells it out over half a minute.
+    /// spells it out over half a minute, but shows itself within a second.
     pub fn unnamed(&self) -> Option<&'static str> {
         self.dfm.unnamed().then_some("DFM")
     }
@@ -178,13 +190,20 @@ impl Listener {
     }
 }
 
-/// One capture: a sonde `offset_hz` from the centre. None when no frame came through.
-pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Sonde> {
+/// Everything heard `offset_hz` from the centre of one capture. The RS41's decoder waits for as much as its longest
+/// frame takes, so some silence after the end lets through a short one that came whole.
+pub fn heard(iq: &[Complex32], fs: f64, offset_hz: f64) -> Listener {
     let mut l = Listener::new(fs, offset_hz);
     for chunk in iq.chunks(1 << 18) {
         l.push(chunk);
     }
-    l.sondes.into_iter().next()
+    l.push(&vec![Complex32::default(); (TAIL_S * fs) as usize]);
+    l
+}
+
+/// One capture: a sonde `offset_hz` from the centre. None when no frame came through.
+pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Sonde> {
+    heard(iq, fs, offset_hz).sondes.into_iter().next()
 }
 
 /// ms since the Unix epoch of a UTC date's midnight (days from civil, proleptic Gregorian). None for a date that
@@ -408,5 +427,81 @@ pub(crate) fn demo_flight(lat: f64, lon: f64, t: f64) -> Fix {
         alt: 150.0 + 5.0 * t,
         v_enu: (ve, vn, 5.0),
         unix_ms: 1.8e12 + t * 1000.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FS: f64 = 100_000.0;
+
+    fn listen(x: &[Complex32], offset_hz: f64) -> Listener {
+        let mut l = Listener::new(FS, offset_hz);
+        for c in x.chunks(1 << 16) {
+            l.push(c);
+        }
+        l
+    }
+
+    /// Whichever flies there, the one listener names it, and none of the other decoders finds anything in it.
+    #[test]
+    fn one_listener_hears_them_all_and_mistakes_none() {
+        let (lat, lon, t0, off) = (50.1, 18.5, 600.3, 20_000.0);
+        let m10 = m10::Sender { kind: 0x9F, len: 0x64, serial: [0x02, 0x01, 0x83, 0xD2, 0x24], baud: 9600.0, inverted: false };
+        let m20 = m10::Sender { kind: 0x20, len: 0x45, serial: [0x01, 0x01, 0x81, 0, 0], ..m10 };
+        let flights = [
+            ("RS41", "T1234567", 6.0, 5, rs41::synth_capture(lat, lon, t0, 6.0, FS, off, 0.35, 1)),
+            ("DFM", "19012345", 32.0, 28, dfm::synth_capture(lat, lon, t0, 32.0, FS, off, 0.35, 2)),
+            ("M10", "803-2-11234", 6.0, 6, m10::synth(&m10, lat, lon, t0, 6.0, FS, off, 0.35, 3)),
+            ("M20", "002-3-10064", 6.0, 6, m10::synth(&m20, lat, lon, t0, 6.0, FS, off, 0.35, 4)),
+        ];
+        for (kind, serial, secs, least, x) in flights {
+            let l = listen(&x, off);
+            assert_eq!(l.sondes.iter().map(|s| (s.kind, s.serial.as_str())).collect::<Vec<_>>(), [(kind, serial)]);
+            let s = &l.sondes[0];
+            assert!(s.frames >= least && s.frames == l.frames && l.unnamed().is_none(), "{kind}: {} frames", s.frames);
+            assert!((s.max_alt_m - (150.0 + 5.0 * (t0 + secs))).abs() < 10.0 && s.landing.is_none(), "{s:?}");
+            assert!((l.seconds() - secs).abs() < 0.01 && s.last_s < secs);
+        }
+    }
+
+    #[test]
+    fn a_short_capture_names_an_rs41_whenever_it_starts() {
+        // a frame a second, 0.53 s long: 1.5 s hold a whole one except for a few percent of the starts
+        let capture = |i: u64| rs41::synth_capture(50.1, 18.5, 600.0 + i as f64 / 30.0, 1.5, FS, 20_000.0, 0.3, i);
+        let named = (0..30).filter(|&i| report(&capture(i), FS, 20_000.0).is_some_and(|s| s.serial == "T1234567")).count();
+        assert!(named >= 27, "{named} of 30");
+    }
+
+    #[test]
+    fn noise_and_other_radio_are_no_sondes() {
+        // noise alone, a bare carrier in it, and DMR
+        let silent = vec![0f32; (40.0 * FS) as usize];
+        let mut carrier = fsk(&silent, 50.0, 0.0, FS, 0.0, 0.3, 7);
+        let noise: Vec<Complex32> = fsk(&silent, 50.0, 0.0, FS, 0.0, 1.0, 8).iter().map(|v| v - 0.3).collect();
+        carrier.truncate((5.0 * FS) as usize);
+        let dmr = crate::dmr::synth_capture(5.0, FS, 0.0, 0.05, 9);
+        for (what, x) in [("noise", noise), ("a carrier", carrier), ("DMR", dmr)] {
+            let l = listen(&x, 0.0);
+            assert!(l.sondes.is_empty() && l.frames == 0 && l.unnamed().is_none(), "{what}: {:?}", l.sondes);
+        }
+    }
+
+    #[test]
+    fn landing_ahead_while_falling() {
+        let mut f = Frame { lat: Some(50.0), lon: Some(18.0), alt_m: Some(5250.0), climb_ms: Some(-10.0), speed_kmh: Some(36.0), heading: Some(90.0), ..Default::default() };
+        let (la, lo) = landing(&f, 250.0).unwrap();
+        // 500 s at 10 m/s eastwards: 5 km east
+        assert!((la - 50.0).abs() < 1e-6 && ((lo - 18.0) * 111_320.0 * 50f64.to_radians().cos() - 5000.0).abs() < 1.0);
+        f.climb_ms = Some(5.0);
+        assert!(landing(&f, 250.0).is_none());
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(date_ms(2027, 1, 15), Some(20_833.0 * 86_400_000.0));
+        assert_eq!(date_ms(2024, 2, 29).map(|a| date_ms(2024, 3, 1).unwrap() - a), Some(86_400_000.0));
+        assert_eq!([date_ms(2026, 2, 29), date_ms(2026, 13, 1), date_ms(2026, 0, 1), date_ms(1980, 1, 6)], [None; 4]);
     }
 }

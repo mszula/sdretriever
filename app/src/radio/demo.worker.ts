@@ -56,7 +56,7 @@ const SCENE: Emitter[] = [
   { mhz: 868.3, widthKhz: 200, db: 24, duty: 0.06 },
   { mhz: 868.95, widthKhz: 180, db: 20, duty: 0.05 }, // water meter, Wireless M-Bus mode T
   { mhz: 869.525, widthKhz: 250, db: 22, duty: 0.04 }, // Meshtastic nodes, LongFast
-  { mhz: 869.85, widthKhz: 130, db: 20, duty: 0.03 }, // Z-Wave, 100 kbit/s
+  { mhz: 869.85, widthKhz: 60, db: 22, duty: 0.08 }, // Z-Wave, 100 kbit/s (its middle: the edges would join the nodes above)
   { mhz: 921.6, widthKhz: 200, db: 24, duty: 1 }, // the railway's GSM-R, ARFCN 957
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
   { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
@@ -161,7 +161,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     return;
   }
   // a radiosonde on 403.0 MHz, ten minutes into its flight
-  if (Math.abs(403e6 - centerHz) < fs / 2 - 50e3) {
+  if (Math.abs(403e6 - centerHz) < Math.min(fs / 2 - 50e3, Math.abs(DFM_HZ - centerHz))) {
     const cs8 = synth_rs41(fs, 403e6 - centerHz, 600.7, seconds, sky.lat, sky.lon, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
@@ -274,9 +274,10 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  // AIS on its two channels: a message a second, on each in turn
+  // AIS on its two channels: a message a second, on each in turn. The capture starts just before one on the upper
+  // channel, which is the one in the scene
   if (Math.abs(162e6 - centerHz) < fs / 2 - 100e3) {
-    const cs8 = synth_ais(fs, centerHz, (performance.now() / 1000) % 1200, seconds, sky.lat, sky.lon, id);
+    const cs8 = synth_ais(fs, centerHz, 2 * Math.floor((performance.now() / 2000) % 600) + 0.6, seconds, sky.lat, sky.lon, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }

@@ -538,15 +538,29 @@ impl Listener {
     }
 }
 
-/// Ships in one capture around `center_hz`, on the AIS channel within 10 kHz of `offset_hz`.
-pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Option<Summary> {
-    let hz = CHANNELS_HZ.into_iter().find(|hz| (hz - center_hz - offset_hz).abs() < 10e3)?;
-    let mut c = Channel::new(fs, hz - center_hz);
-    let mut got = c.push(iq);
-    got.extend(c.finish());
+/// Ships in one capture around `center_hz`, on the AIS channels in a target `width_hz` wide at `offset_hz`, and the
+/// nearest channel that had any. A sweep sees both channels as one signal, with its peak on either or between them.
+pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, width_hz: f64) -> Option<(Summary, f64)> {
     let mut s = Summary::default();
-    got.iter().filter_map(|(t, d)| Some((*t, parse(d)?))).for_each(|(t, m)| s.add(m, t));
-    (s.messages > 0).then_some(s)
+    let mut heard: Option<f64> = None;
+    let mut got = Vec::new();
+    for hz in CHANNELS_HZ {
+        let away = |hz: f64| (hz - center_hz - offset_hz).abs();
+        if away(hz) > (width_hz / 2.0).max(10e3) || (hz - center_hz).abs() > 0.45 * fs {
+            continue;
+        }
+        let mut c = Channel::new(fs, hz - center_hz);
+        let mut found = c.push(iq);
+        found.extend(c.finish());
+        let before = got.len();
+        got.extend(found.iter().filter_map(|(t, d)| Some((*t, parse(d)?))));
+        if got.len() > before && heard.is_none_or(|h| away(hz) < away(h)) {
+            heard = Some(hz);
+        }
+    }
+    got.sort_by(|a, b| a.0.total_cmp(&b.0));
+    got.into_iter().for_each(|(t, m)| s.add(m, t));
+    heard.filter(|_| s.messages > 0).map(|hz| (s, hz))
 }
 
 // ---------- synthesis (tests and the demo) ----------
@@ -745,9 +759,20 @@ mod tests {
         let sent = [(0.2, CHANNELS_HZ[0], mark(992_619_999, 14, "DEMO BUOY", 1.5, 2.5))];
         let x = synth_capture(&sent, 0.25, fs, center, -900.0, 0.3, 5);
         // the burst ends with the capture, and the detector puts the channel a little off
-        let s = report(&x, fs, center, 177e3).unwrap();
+        let (s, hz) = report(&x, fs, center, 177e3, 20e3).unwrap();
+        assert_eq!(hz, CHANNELS_HZ[0]);
         assert_eq!((s.ships[0].last.kind, s.ships[0].last.name.as_deref()), (Some("aton"), Some("DEMO BUOY")));
-        assert!(report(&x, fs, center, 226e3).is_none());
+        assert!(report(&x, fs, center, 226e3, 20e3).is_none());
+        // a sweep's target: wide, and with its peak beside the channel or by the other one
+        for (off, w) in [(131e3, 250e3), (229e3, 250e3)] {
+            assert_eq!(report(&x, fs, center, off, w).map(|(r, hz)| (r.messages, hz)), Some((s.messages, CHANNELS_HZ[0])));
+        }
+        // ships on both: the nearest channel names the frequency, and every message counts
+        let both = synth_capture(&demo_messages(52.0, 21.0, 300.6, 2.5), 2.5, fs, center, 0.0, 0.05, 4);
+        for (off, hz) in [(150e3, CHANNELS_HZ[0]), (240e3, CHANNELS_HZ[1])] {
+            assert_eq!(report(&both, fs, center, off, 250e3).map(|(r, hz)| (r.messages, hz)), Some((3, hz)));
+        }
+        assert!(report(&both, fs, center, 600e3, 250e3).is_none());
     }
 
     #[test]
