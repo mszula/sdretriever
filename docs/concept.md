@@ -155,11 +155,12 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | Amateur radio, PMR446, CB | 27, 144-146, 430-440, 446 | active channels, repeaters, CTCSS, audio | our own FM/AM demodulator | R H | easy |
 | POCSAG/FLEX pagers | various | detection and parameters | multimon-ng (C) | R | easy |
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
-| LoRa, Meshtastic, MeshCore | 868 (Meshtastic 869.525) | chirp detection, SF/BW; Meshtastic on the public channel: nodes, positions, telemetry | gr-lora_sdr, meshtastic-sniffer (C) | R H | medium |
-| wM-Bus | 868.95, 169.4 | meter ID and manufacturer | rtl_433 | R | easy |
+| LoRa, LoRaWAN, Meshtastic, MeshCore | 433, 868, 915 (Meshtastic 869.525 in Europe) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates) | our own (`lora.rs`, `lora_mac.rs`) | R H | exists |
+| wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95, rtl_433 for mode S | R H | exists, without 169 MHz |
+| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-2600 | PCI; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 700, 3400-3800 | PCI from the SSB block | our own | H | medium |
-| GSM | 900, 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
+| GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
 | TETRA | 380-395, 410-430 | network, colour, LA | our own (`tetra.rs`) | H R | exists |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | our own (`dmr.rs`), modelled on dsd and MMDVM | H | exists |
 | dPMR, NXDN | 146-174, 410-470 | colour code, groups, radio IDs | dsd-fme (C) | R | medium |

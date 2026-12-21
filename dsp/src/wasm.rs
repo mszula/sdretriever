@@ -184,7 +184,10 @@ fn am_candidate(c: &classify::Classification, f: &features::Features) -> bool {
 /// to ~100 kHz): the channel with the most synchronisation bursts, if any had one.
 fn gsm_report(iq: &[Complex32], fs: f64, center_hz: f64, off: f64, width: f64, f: &features::Features) -> Option<crate::gsm::Report> {
     let hz = center_hz + off;
-    let in_band = [(869e6, 894e6), (925e6, 960e6), (1805e6, 1880e6), (1930e6, 1990e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz));
+    let in_band = [(869e6, 894e6), (925e6, 960e6), (1805e6, 1880e6), (1930e6, 1990e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))
+        // the railways' channels are open to short-range devices elsewhere: only a carrier that never stops, as a
+        // broadcast carrier does not, is worth the search
+        || ((918e6..925e6).contains(&hz) && f.envelope.duty > 0.9);
     // a GSM carrier is ~200 kHz; wider is LTE or UMTS sharing the band
     if !in_band || fs < 1e6 || (iq.len() as f64) < 0.5 * fs || f.width_hz as f64 > 1.2e6 {
         return None;
@@ -304,6 +307,7 @@ struct Identified {
     sonde: Option<crate::rs41::Sonde>,
     vdl2: Option<crate::vdl2::Summary>,
     lora: Option<crate::lora::Report>,
+    meters: Option<crate::wmbus::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -333,6 +337,7 @@ impl Identified {
             sonde: None,
             vdl2: None,
             lora: None,
+            meters: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -494,9 +499,14 @@ impl Identifier {
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
             }
+            // utility meters on their one channel, wherever the target covers it
+            let meters = if (hz - crate::wmbus::CHANNEL_HZ).abs() < w / 2.0 + 150e3 { crate::wmbus::report(&iq, fs, center_hz) } else { None };
+            if let Some(r) = &meters {
+                classify::confirm_meters(&mut classification, r);
+            }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || sonde.is_some() || gsm.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || sonde.is_some() || gsm.is_some() || meters.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -557,7 +567,13 @@ impl Identifier {
                     // crystals' error
                     let best = lora.as_ref().and_then(|r| r.packets.iter().max_by_key(|p| (p.crc_ok == Some(true), p.header)));
                     let f0 = best.map(|p| center_hz + p.offset_hz);
-                    (f0, f0.and_then(|v| snap(v, 0.0, 100e3, 15e3).or_else(|| snap(v, 0.0, 25e3, 6e3))))
+                    // MeshCore's narrow channels follow no raster (869.618 MHz)
+                    let raster = f0.filter(|_| best.is_some_and(|p| p.bw_hz >= 125e3));
+                    (f0, raster.and_then(|v| snap(v, 0.0, 100e3, 15e3).or_else(|| snap(v, 0.0, 25e3, 6e3))))
+                }
+                "wmbus" => {
+                    let f0 = meters.as_ref().map(|r| center_hz + r.telegrams[0].offset_hz);
+                    (f0, Some(crate::wmbus::CHANNEL_HZ))
                 }
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
@@ -565,7 +581,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, sonde, vdl2, lora, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, sonde, vdl2, lora, meters, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -781,10 +797,13 @@ pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
 }
 
 /// The demo's access points (802.11b beacons) on 2.4 GHz `channel` as a cs8 capture at 20 MS/s, the channel
-/// `offset_hz` from the centre, `t0` seconds into their schedule.
+/// `offset_hz` from the centre, `t0` seconds into their schedule; on channel 6 also a drone near `lat`, `lon`.
 #[wasm_bindgen]
-pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    let aps = if channel == 6 { crate::wifi::demo_aps(channel) } else { crate::wifi::demo_cafe(channel) };
+pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    let mut aps = if channel == 6 { crate::wifi::demo_aps(channel) } else { crate::wifi::demo_cafe(channel) };
+    if channel == 6 {
+        aps.push(crate::wifi::demo_drone(channel, lat, lon));
+    }
     crate::wifi::synth_capture(&aps, crate::wifi::FS, offset_hz, t0, seconds, seed as u64)
 }
 
@@ -882,6 +901,13 @@ pub fn ism_cu8(cs8: &[u8], fs: f64, offset_hz: f64) -> Vec<u8> {
     crate::ism::cs8_to_cu8(cs8, fs, offset_hz)
 }
 
+/// Wireless M-Bus meters in a cs8 stretch centred on `center_hz` (the device monitor): telegrams, whole in it.
+#[wasm_bindgen]
+pub fn meter_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let telegrams = crate::wmbus::scan_cs8(cs8, fs, crate::wmbus::CHANNEL_HZ - center_hz);
+    telegrams.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// LoRa packets between `lo_hz` and `hi_hz` from the centre of a cs8 stretch (the device monitor), read from the
 /// bytes as needed.
 #[wasm_bindgen]
@@ -908,6 +934,18 @@ pub fn synth_lora(fs: f64, center_hz: f64, t0: f64, seconds: f64, seed: u32) -> 
 pub fn add_lora(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
     let mut x = cs8_to_complex(cs8);
     crate::lora::add_demo(&mut x, fs, center_hz, t0);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
+/// The demo's water meter (wireless M-Bus), added onto a cs8 buffer centred on `center_hz` that already holds the
+/// scene's other signals, `t0` seconds into its schedule.
+#[wasm_bindgen]
+pub fn add_meter(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::wmbus::add_demo(&mut x, fs, crate::wmbus::CHANNEL_HZ - center_hz, t0);
     for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
@@ -1081,11 +1119,13 @@ pub fn synth_vor(fs: f64, offset_hz: f64, seconds: f64, radial_deg: f64, ddm: f3
         .collect()
 }
 
-/// The demo's GSM cell (ARFCN 89, 952.8 MHz) as cs8 at `fs`, `offset_hz` from the centre.
+/// The demo's GSM cells as cs8 at `fs`, `offset_hz` from the centre: a public one (ARFCN 89, 952.8 MHz) or the
+/// railway's (ARFCN 957, 921.6 MHz).
 #[wasm_bindgen]
-pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, railway: bool, seed: u32) -> Vec<u8> {
     let fn0 = 51 * (1000 + seed % 1000) - 3;
-    crate::gsm::synth_capture(&crate::gsm::demo_cell(), fn0, seconds, fs, offset_hz, 0.0, 0.05, seed as u64)
+    let cell = if railway { crate::gsm::demo_railway_cell() } else { crate::gsm::demo_cell() };
+    crate::gsm::synth_capture(&cell, fn0, seconds, fs, offset_hz, 0.0, 0.05, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

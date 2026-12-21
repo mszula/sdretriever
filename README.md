@@ -59,11 +59,11 @@ station while the HackRF keeps scanning.
 |---|---|---|
 | Radio | FM with RDS, DAB and DAB+ | station names, what is playing, live audio |
 | TV | DVB-T2 | channel and transmission parameters |
-| Cellular | LTE, GSM | operator, area and cell from what the tower broadcasts |
+| Cellular | LTE, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements | networks, channels, security, device makers |
-| Aviation | ADS-B, VDL2 and ACARS, VOR, ILS, RS41 radiosondes, AM voice | aircraft and sondes on a map, messages, bearings, live audio |
+| Aviation | ADS-B, VDL2 and ACARS, VOR, ILS, RS41 radiosondes, drones' Remote ID, AM voice | aircraft and sondes on a map, drones, messages, bearings, live audio |
 | Radio comms | TETRA, DMR, DECT, APRS | networks, talkgroups and radio IDs, stations on a map |
-| Devices | over 200 protocols through rtl_433, LoRaWAN, Meshtastic | weather sensors, remotes, meters, mesh nodes |
+| Devices | over 200 protocols through rtl_433, wireless M-Bus, LoRaWAN, Meshtastic, MeshCore | weather sensors, remotes, meters, mesh nodes |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
@@ -73,10 +73,11 @@ USB, LSB or CW, or recorded to [SigMF](https://sigmf.org).
 
 ## Receive only
 
-SDRetriever does not transmit. From systems that are not meant for the public (LTE, GSM, TETRA, DMR, DECT, LoRaWAN)
-it reads only the open signalling a network uses to introduce itself. It does not decode calls or message contents,
-break encryption or track subscribers. From the public Meshtastic channel it shows what a node says about itself, but
-not text messages or coordinates.
+SDRetriever does not transmit. From systems that are not meant for the public (LTE, GSM, TETRA, DMR, DECT, LoRaWAN) it
+reads only the open signalling a network uses to introduce itself. It does not decode calls or message contents, break
+encryption or track subscribers. From the public Meshtastic channel and from MeshCore adverts it shows what a node
+says about itself, but not text messages or coordinates. It shows which meter is on the air, but not its readings, and
+where a drone flies, but not where its operator stands.
 
 What you may receive, record and share depends on where you live, so check the rules in your country.
 

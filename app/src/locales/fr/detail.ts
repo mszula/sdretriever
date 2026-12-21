@@ -93,6 +93,7 @@ export const detail: Dict = {
   "pulse analysis, {n} packet": { one: "analyse d’impulsions, {n} paquet", other: "analyse d’impulsions, {n} paquets" },
   "LoRa, {n} device": { one: "LoRa, {n} appareil", other: "LoRa, {n} appareils" },
   "{n} LoRa packet": { one: "{n} paquet LoRa", other: "{n} paquets LoRa" },
+  "{n} Wireless M-Bus telegram, mode {mode}": { one: "{n} télégramme Wireless M-Bus, mode {mode}", other: "{n} télégrammes Wireless M-Bus, mode {mode}" },
   "rtl_433, {n} message": { one: "rtl_433, {n} message", other: "rtl_433, {n} messages" },
   "{n} DECT sync field": { one: "{n} champ de synchro DECT", other: "{n} champs de synchro DECT" },
   "{n} DECT sync field, {ok} error-free": { one: "{n} champ de synchro DECT, {ok} sans erreur", other: "{n} champs de synchro DECT, {ok} sans erreur" },
@@ -307,7 +308,9 @@ export const detail: Dict = {
   "{n} message": { one: "{n} message", other: "{n} messages" },
   "Scan paused.": "Scan en pause.",
   "Read from LoRa packets.": "Lu dans des paquets LoRa.",
-  "Decoded by rtl_433 and from LoRa packets.": "Décodé par rtl_433 et lu dans des paquets LoRa.",
+  "The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.": "Le réseau propre au chemin de fer : conducteurs et régulateurs s’y parlent, et il transporte les données de contrôle des trains.",
+  "Read from Wireless M-Bus telegrams. SDRetriever leaves the readings out.": "Lu dans des télégrammes Wireless M-Bus. SDRetriever laisse les relevés de côté.",
+  "Decoded by SDRetriever and rtl_433.": "Décodé par SDRetriever et rtl_433.",
   "Decoded by rtl_433.": "Décodé par rtl_433.",
   "No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.":
     "Aucun décodeur rtl_433 ne le connaît. L’analyse d’impulsions montre comment il émet.",

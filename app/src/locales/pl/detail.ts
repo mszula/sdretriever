@@ -133,6 +133,7 @@ export const detail: Dict = {
   },
   "LoRa, {n} device": { one: "LoRa, {n} urządzenie", few: "LoRa, {n} urządzenia", many: "LoRa, {n} urządzeń", other: "LoRa, {n} urządzenia" },
   "{n} LoRa packet": { one: "{n} pakiet LoRa", few: "{n} pakiety LoRa", many: "{n} pakietów LoRa", other: "{n} pakietu LoRa" },
+  "{n} Wireless M-Bus telegram, mode {mode}": { one: "{n} telegram Wireless M-Bus, tryb {mode}", few: "{n} telegramy Wireless M-Bus, tryb {mode}", many: "{n} telegramów Wireless M-Bus, tryb {mode}", other: "{n} telegramu Wireless M-Bus, tryb {mode}" },
   "rtl_433, {n} message": {
     one: "rtl_433, {n} wiadomość",
     few: "rtl_433, {n} wiadomości",
@@ -407,7 +408,9 @@ export const detail: Dict = {
   "{n} message": { one: "{n} wiadomość", few: "{n} wiadomości", many: "{n} wiadomości", other: "{n} wiadomości" },
   "Scan paused.": "Skan wstrzymany.",
   "Read from LoRa packets.": "Odczytane z pakietów LoRa.",
-  "Decoded by rtl_433 and from LoRa packets.": "Odczytane przez rtl_433 i z pakietów LoRa.",
+  "The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.": "Własna sieć kolei: rozmawiają w niej maszyniści i dyżurni ruchu, idą nią też dane sterowania ruchem pociągów.",
+  "Read from Wireless M-Bus telegrams. SDRetriever leaves the readings out.": "Odczytane z telegramów Wireless M-Bus. SDRetriever pomija stany liczników.",
+  "Decoded by SDRetriever and rtl_433.": "Odczytane przez SDRetriever i rtl_433.",
   "Decoded by rtl_433.": "Odczytane przez rtl_433.",
   "No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.":
     "Nie zna go żaden dekoder rtl_433. Analiza impulsów pokazuje, jak nadaje.",

@@ -47,11 +47,14 @@ DAB audio is decoded by the browser through WebCodecs. The crate only delivers t
 |---|---|---|
 | LTE carriers and cell IDs from PSS and SSS | `lte.rs` | `lte` |
 | LTE MIB and SIB1: bandwidth, operator, TAC, cell, band | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
-| GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours | `gsm.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
+| GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours; GSM-R (the railways' network) the same way | `gsm.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
 
 LTE follows the path a phone takes: PSS and SSS, the PBCH, the PCFICH, the common PDCCH search space for SI-RNTI and the
 PDSCH with a max-log-MAP turbo decoder. It handles 1, 2 and 4 antenna ports. When SIB1 does not fit in a capture, the
 app records the carrier again, centred.
+
+GSM-R is GSM on channels 940-974 (918.2-925 MHz), which the standard sets aside for railways in every country, so the
+channel alone tells the two apart once a cell has been read.
 
 Operator, area and cell together can be looked up in public databases and show where a recording was made. Please don't
 put real ones in issues or tests.
@@ -63,6 +66,11 @@ put real ones in issues or tests.
 | 802.11b beacons (DSSS, 1 and 2 Mb/s) | `wifi.rs` | `wifi -- FILE.cs8 2437` (20 MS/s) |
 | 802.11a/g beacons (OFDM, 6-54 Mb/s) | `wifi_ofdm.rs` | the same |
 | Bluetooth LE advertisements | `ble.rs` | `ble -- FILE.cs8 2404 8e6 2402` |
+| Drones' Remote ID (ASTM F3411): serial number, type, position, height, speed | `remote_id.rs` | the two above |
+
+Drones put Remote ID in Wi-Fi beacons and in Bluetooth advertisements, and the app shows them with the aircraft. The
+decoder skips the messages that say who the operator is and where they stand. It does not hear Remote ID sent as Wi-Fi
+NAN or Bluetooth long range.
 
 ## Aviation
 
@@ -92,8 +100,12 @@ fly.
 - 433/868 MHz sensors, remotes and meters go through [rtl_433](https://github.com/merbanan/rtl_433), built to WebAssembly
   by `app/scripts/build-rtl433.sh`. `ism.rs` prepares its input. Bursts that no decoder knows are described by
   rtl_433's pulse analyser.
-- LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 125, 250 and 500 kHz, and `lora_mac.rs` reads LoRaWAN
-  and Meshtastic headers and the public Meshtastic channel. To measure its sensitivity:
+- Utility meters on wireless M-Bus (EN 13757-4), modes T and C on 868.95 MHz: `wmbus.rs`, tried with
+  `wmbus -- FILE.cs8 868.7 4.56e6`. It reads who the meter is (maker, number, what it measures) and whether it encrypts,
+  and leaves the readings out. Mode S comes from rtl_433, and the app drops the readings there too.
+- LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
+  LoRaWAN, Meshtastic and MeshCore headers, the public Meshtastic channel and MeshCore's adverts (a node's name and
+  type, not its coordinates). Try a recording with `lora -- FILE.cs8 869.5 4.56e6`. To measure its sensitivity:
   `cargo test --release lora::tests::sensitivity -- --ignored --nocapture`.
 
 ## Drivers without a browser

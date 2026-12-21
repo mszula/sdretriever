@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AdsbTracker, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora, add_meter } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -36,6 +36,7 @@ const SCENE: Emitter[] = [
   { mhz: 425.5, widthKhz: 25, db: 26, duty: 1 },
   { mhz: 425.0125, widthKhz: 25, db: 28, duty: 1 },
   { mhz: 433.92, widthKhz: 150, db: 30, duty: 0.12 },
+  { mhz: 433.65, widthKhz: 60, db: 22, duty: 0.08 }, // MeshCore repeater, 62.5 kHz
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 },
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
   { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
@@ -46,7 +47,9 @@ const SCENE: Emitter[] = [
   { mhz: 811, widthKhz: 9000, db: 26, duty: 1 },
   { mhz: 868.1, widthKhz: 125, db: 20, duty: 0.03 }, // LoRaWAN sensor, SF7
   { mhz: 868.3, widthKhz: 200, db: 24, duty: 0.06 },
+  { mhz: 868.95, widthKhz: 180, db: 20, duty: 0.05 }, // water meter, Wireless M-Bus mode T
   { mhz: 869.525, widthKhz: 250, db: 22, duty: 0.04 }, // Meshtastic nodes, LongFast
+  { mhz: 921.6, widthKhz: 200, db: 24, duty: 1 }, // the railway's GSM-R, ARFCN 957
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
   { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
   { mhz: 1090, widthKhz: 1200, db: 18, duty: 0.3 },
@@ -124,6 +127,8 @@ const fmStations = () => SCENE.map((e, i) => ({ e, i })).filter(({ e }) => e.wid
 /** Where the demo's aircraft fly when the browser gives no position: Warsaw. */
 /** The demo gate remote (fixed-code OOK, pressed every 9 s): rtl_433 has no decoder for it, its analyser describes it. */
 const REMOTE_HZ = 433.92e6;
+/** Just before the demo meter calls (every 8 s, from the third second on). */
+const METER_T0 = 2.8;
 const DEMO_SKY = { lat: 52.23, lon: 21.01 };
 let sky = DEMO_SKY;
 const flightStart = performance.now();
@@ -154,9 +159,10 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  // GSM: the demo cell on 952.8 MHz in a capture at GSM's own rate
-  if (Math.abs(fs - 13e6 / 6) < 1 && Math.abs(952.8e6 - centerHz) < fs / 2 - 150e3) {
-    const cs8 = synth_gsm(fs, 952.8e6 - centerHz, seconds, id);
+  // GSM: the demo's public cell on 952.8 MHz or the railway's on 921.6 MHz, in a capture at GSM's own rate
+  const gsm = [952.8e6, 921.6e6].find((hz) => Math.abs(hz - centerHz) < fs / 2 - 150e3);
+  if (Math.abs(fs - 13e6 / 6) < 1 && gsm !== undefined) {
+    const cs8 = synth_gsm(fs, gsm - centerHz, seconds, gsm < 925e6, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -175,17 +181,20 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     // half a second before the station's next packet, so the capture catches one
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
     add_lora(cs8, fs, centerHz, loraT0);
+    add_meter(cs8, fs, centerHz, METER_T0);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
   if (Math.abs(869.525e6 - centerHz) < fs / 2 - 150e3 || Math.abs(868.1e6 - centerHz) < fs / 2 - 150e3) {
     const cs8 = synth_lora(fs, centerHz, loraT0, seconds, id);
+    add_meter(cs8, fs, centerHz, METER_T0);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  // a gate remote rtl_433 has no decoder for, pressed just after the capture starts
+  // a gate remote rtl_433 has no decoder for, pressed just after the capture starts, and the MeshCore repeater
   if (Math.abs(REMOTE_HZ - centerHz) < fs / 2 - 200e3) {
     const cs8 = synth_remote(fs, REMOTE_HZ - centerHz, 8.8, seconds, id);
+    add_lora(cs8, fs, centerHz, 4.4);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -213,7 +222,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   // 2.4 GHz Wi-Fi: the scene's access points on channels 6 and 11 (802.11b beacons)
   const wifi = [6, 11].find((ch) => Math.abs(2407e6 + 5e6 * ch - centerHz) <= 6e6);
   if (wifi !== undefined && fs === 20e6) {
-    const cs8 = synth_wifi(wifi, 2407e6 + 5e6 * wifi - centerHz, (performance.now() / 1000) % 100, seconds, id);
+    const cs8 = synth_wifi(wifi, 2407e6 + 5e6 * wifi - centerHz, (performance.now() / 1000) % 100, seconds, sky.lat, sky.lon, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -329,8 +338,8 @@ let ismClient: IsmClient | null = null;
 const SENSE_FS = 4e6;
 const SENSE_OFFSET = 300e3;
 
-/** Listens for devices: the demo's weather station (every 16 s), gate remote (every 9 s) and LoRa transmitters in
- *  0.25 s pieces at real-time pace. */
+/** Listens for devices: the demo's weather station (every 16 s), gate remote (every 9 s), LoRa transmitters and
+ *  water meter in 0.25 s pieces at real-time pace. */
 function sense(freqHz: number) {
   stopListen(false);
   stopTrack(false);
@@ -352,6 +361,7 @@ function sense(freqHz: number) {
         ? synth_remote(SENSE_FS, SENSE_OFFSET + (REMOTE_HZ - freqHz), t, 0.25, seed++)
         : synth_ism(SENSE_FS, Math.abs(freqHz - 868.3e6) < 1.5e6 ? SENSE_OFFSET + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
     add_lora(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
+    add_meter(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     ismClient!.push(chunk);
     t += 0.25;
   }, 250);

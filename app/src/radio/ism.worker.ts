@@ -1,10 +1,12 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
-// message on the seam is not lost), through rtl_433 at the frequency asked for, and LoRa across the whole stretch.
+// message on the seam is not lost), through rtl_433 at the frequency asked for, LoRa across the whole stretch, and
+// Wireless M-Bus meters when their channel is in it.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { ism_cu8, lora_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { ism_cu8, lora_scan, meter_scan } from "../dsp/pkg/sdretriever_dsp.js";
 import { loraEvents, loraSpan } from "../lora.ts";
+import { meterEvents } from "../meters.ts";
 import { PULSES } from "../pulses.ts";
-import type { LoraPacket } from "./protocol.ts";
+import type { IsmEvent, LoraPacket, MeterTelegram } from "./protocol.ts";
 import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.ts";
 
 export type ToIsm =
@@ -17,6 +19,9 @@ export type FromIsm = { events: (Rtl433Event & { at_s: number })[]; seconds: num
 const PIECE_S = 6;
 /** Longer than a long LoRa packet (Meshtastic's LongFast: up to 1.6 s), so each is whole in one piece. */
 const OVERLAP_S = 2;
+/** Meters in modes T and C: one channel, 868.95 MHz, and about 100 kHz each side of it. */
+const METERS_HZ = 868.95e6;
+const METERS_HALF_HZ = 150e3;
 const ready = init();
 let cfg: { sampleRate: number; offsetHz: number; freqHz: number } | null = null;
 let pending: Uint8Array[] = [];
@@ -47,16 +52,24 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   // the radio's timestamps tell.)
   const behind = (Date.now() - handedAt) / 1000;
   const packets = behind > PIECE_S - OVERLAP_S ? [] : (lora_scan(data, c.sampleRate, -0.45 * c.sampleRate, 0.45 * c.sampleRate) as LoraPacket[]);
-  const spans = packets.map(loraSpan);
-  for (const ev of loraEvents(packets, c.freqHz - c.offsetHz, startS)) {
-    const key = `lora|${deviceKey(ev)}`;
-    const at = Number(ev.at_s);
-    if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 0.05)) continue;
-    recent.push({ key, at });
-    fresh.push({ ...ev, at_s: at });
-  }
+  const centerHz = c.freqHz - c.offsetHz;
+  const hearsMeters = Math.abs(METERS_HZ - centerHz) + METERS_HALF_HZ < 0.5 * c.sampleRate;
+  const meters = hearsMeters ? (meter_scan(data, c.sampleRate, centerHz) as MeterTelegram[]) : [];
+  // a telegram is a few milliseconds long
+  const spans = [...packets.map(loraSpan), ...meters.map((t): [number, number] => [t.at_s, t.at_s])];
+  const own = (evs: IsmEvent[], from: string) => {
+    for (const ev of evs as Rtl433Event[]) {
+      const key = `${from}|${deviceKey(ev)}`;
+      const at = Number(ev.at_s);
+      if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 0.05)) continue;
+      recent.push({ key, at });
+      fresh.push({ ...ev, at_s: at });
+    }
+  };
+  own(loraEvents(packets, centerHz, startS), "lora");
+  own(meterEvents(meters, centerHz, startS), "meter");
   for (const ev of events) {
-    // the pulse analyser sees LoRa's chirps as an unknown transmitter
+    // the pulse analyser sees LoRa's chirps and the meters' telegrams as an unknown transmitter
     if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a - 0.1 && eventSeconds(ev) <= b + 0.1)) continue;
     const at = startS + eventSeconds(ev);
     const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });

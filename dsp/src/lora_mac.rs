@@ -1,4 +1,4 @@
-//! What rides on LoRa: LoRaWAN frames and Meshtastic packets, read only as far as they are public.
+//! What rides on LoRa: LoRaWAN frames, Meshtastic and MeshCore packets, read only as far as they are public.
 //!
 //! LoRaWAN: the MAC header, device address, frame counter and port go in the clear (the payload is encrypted with
 //! the device's keys); a join request names the device (DevEUI) and its join server. Downlinks from gateways have
@@ -9,6 +9,11 @@
 //! anyone with the app reads it, and public maps show it. Only that channel is opened, and of it only what a node
 //! says about itself: its names and hardware (NODEINFO), that it reports a position, its battery and sensor
 //! readings. Text messages stay unread; packets on other channels give their header only.
+//!
+//! MeshCore (docs/packet_format.md and payloads.md in its repository): a header with the packet's type and route,
+//! the repeaters it went through, and the payload. A node's advert is signed, not encrypted: its public key, name
+//! and role, and that it reports a position (which is not read). Messages are encrypted, and those on the public
+//! channel, whose key everybody knows, are left alone as well.
 
 use serde::Serialize;
 
@@ -478,12 +483,150 @@ pub fn battery_payload(level: u32, volts: f32) -> Vec<u8> {
     t
 }
 
+// ---------- MeshCore ----------
+
+/// A node as its advert introduces it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CoreNode {
+    /// The first four octets of its public key.
+    pub id: String,
+    /// "companion", "repeater", "room" or "sensor".
+    pub role: Option<&'static str>,
+    pub name: Option<String>,
+    pub position: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MeshCore {
+    pub kind: &'static str,
+    /// Repeaters the packet went through; a packet sent along a known route does not say.
+    pub hops: Option<u8>,
+    /// From an advert.
+    pub node: Option<CoreNode>,
+}
+
+/// A MeshCore packet. Nothing in it says "MeshCore" (the sync word is LoRa's plain private one), so everything
+/// that can be checked is: the version, the path's length, and each type's own length, which the 16-octet cipher
+/// blocks fix; types that could be any bytes are not taken.
+pub fn meshcore(p: &[u8]) -> Option<MeshCore> {
+    let (&h, rest) = p.split_first()?;
+    if h >> 6 != 0 {
+        return None;
+    }
+    // routes 0 and 3 carry transport codes
+    let flood = h & 3 < 2;
+    let rest = if matches!(h & 3, 0 | 3) { rest.get(4..)? } else { rest };
+    let (&path, rest) = rest.split_first()?;
+    let (hash, count) = ((path >> 6) as usize + 1, path & 63);
+    if hash == 4 || hash * count as usize > 64 {
+        return None;
+    }
+    let b = rest.get(hash * count as usize..).filter(|b| b.len() <= 184)?;
+    // so many octets in front, then whole cipher blocks
+    let blocks = |front: usize| b.len() > front && (b.len() - front) % 16 == 0;
+    let (kind, fits) = match h >> 2 & 15 {
+        0 => ("request", blocks(4)),
+        1 => ("response", blocks(4)),
+        2 => ("message", blocks(4)),
+        3 => ("ack", b.len() == 4),
+        4 => ("advert", true),
+        5 => ("channel_message", blocks(3)),
+        6 => ("channel_data", blocks(3)),
+        7 => ("login", blocks(35)),
+        8 => ("path", blocks(4)),
+        _ => return None,
+    };
+    let node = if kind == "advert" { Some(core_node(b)?) } else { None };
+    (fits && (flood || kind != "advert" || count == 0)).then_some(MeshCore { kind, hops: flood.then_some(count), node })
+}
+
+/// Public key (32), time (4), signature (64), then what the node says of itself, up to 32 octets.
+fn core_node(b: &[u8]) -> Option<CoreNode> {
+    if !(100..=132).contains(&b.len()) {
+        return None;
+    }
+    let mut node = CoreNode { id: b[..4].iter().map(|v| format!("{v:02x}")).collect(), role: None, name: None, position: false };
+    let Some((&flags, more)) = b[100..].split_first() else { return Some(node) };
+    node.role = match flags & 15 {
+        0 => None,
+        1 => Some("companion"),
+        2 => Some("repeater"),
+        3 => Some("room"),
+        4 => Some("sensor"),
+        _ => return None,
+    };
+    node.position = flags & 0x10 != 0;
+    let skip = [(0x10, 8), (0x20, 2), (0x40, 2)].iter().filter(|(bit, _)| flags & bit != 0).map(|(_, n)| n).sum::<usize>();
+    let name = more.get(skip..)?;
+    if flags & 0x80 != 0 {
+        // a name of 32 octets may end inside a character
+        let cut = std::str::from_utf8(name).map_or_else(|e| e.valid_up_to(), |s| s.len());
+        let s = std::str::from_utf8(&name[..cut]).ok().filter(|_| name.len() - cut < 4)?;
+        let s = s.trim_end_matches('\0').trim();
+        if s.chars().any(char::is_control) {
+            return None;
+        }
+        node.name = Some(s.to_string()).filter(|s| !s.is_empty());
+    } else if !name.is_empty() {
+        return None;
+    }
+    Some(node)
+}
+
+/// A node's advert (tests and the demo), sent `hops` repeaters ago; its key and signature are made up.
+pub fn core_advert(key: u32, role: u8, name: &str, hops: u8) -> Vec<u8> {
+    // flood route, type 4
+    let mut p = vec![4 << 2 | 1, hops];
+    p.extend((0..hops).map(|i| 0x31 + 17 * i));
+    p.extend(key.to_be_bytes());
+    p.extend((0..28u8).map(|i| i.wrapping_mul(73) ^ key as u8));
+    p.extend(1_790_000_000u32.to_le_bytes());
+    p.extend((0..64u8).map(|i| i.wrapping_mul(151).wrapping_add(29)));
+    // a role, a position (zeros here) and a name
+    p.push(0x90 | role);
+    p.extend([0; 8]);
+    p.extend(name.as_bytes());
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn meshcore_nodes_and_traffic() {
+        let m = meshcore(&core_advert(0xA1B2_C3D4, 2, "Hilltop", 3)).expect("advert");
+        assert_eq!((m.kind, m.hops), ("advert", Some(3)));
+        assert_eq!(m.node, Some(CoreNode { id: "a1b2c3d4".into(), role: Some("repeater"), name: Some("Hilltop".into()), position: true }));
+        // a message along a known route: two hashes of two octets left to go, then addresses, MAC and two blocks
+        let msg = [&[2 << 2 | 2, 1 << 6 | 2, 1, 2, 3, 4, 0xAA, 0xBB, 5, 6][..], &[0x77; 32]].concat();
+        assert_eq!(meshcore(&msg), Some(MeshCore { kind: "message", hops: None, node: None }));
+        // with transport codes; an acknowledgement
+        assert_eq!(meshcore(&[3 << 2, 9, 9, 9, 9, 0, 1, 2, 3, 4]).map(|m| (m.kind, m.hops)), Some(("ack", Some(0))));
+    }
+
+    #[test]
+    fn other_private_lora_is_not_meshcore() {
+        assert_eq!(meshcore(&[]), None);
+        assert_eq!(meshcore(b"T=21.5;H=48;B=3.91"), None);
+        // a message whose cipher blocks do not add up, another version, a path longer than any
+        assert_eq!(meshcore(&[&[2 << 2 | 1, 0][..], &[0x77; 21]].concat()), None);
+        assert_eq!(meshcore(&[&[0x40 | 3 << 2 | 1, 0][..], &[1; 4]].concat()), None);
+        assert_eq!(meshcore(&[&[2 << 2 | 1, 2 << 6 | 30][..], &[1; 110]].concat()), None);
+        // Meshtastic's packets with somebody's private sync word
+        assert_eq!(meshcore(&mesh_packet(0xa1b2c3d4, 7, 3, "LongFast", 67, &battery_payload(87, 4.02))), None);
+        // random packets of every length: next to none pass
+        let mut s = 5u64;
+        let mut byte = || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 40) as u8
+        };
+        let passed = (0..20_000).filter(|i| meshcore(&(0..5 + i % 80).map(|_| byte()).collect::<Vec<u8>>()).is_some()).count();
+        assert!(passed < 300, "{passed}");
     }
 
     #[test]

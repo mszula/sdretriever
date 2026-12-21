@@ -3,6 +3,7 @@
 import { getLang, num, tr, trn } from "./i18n.ts";
 import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
+import { isMeter } from "./meters.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
 
@@ -45,6 +46,7 @@ const CLASS_LABELS: Record<string, string> = {
   get dect() { return tr("DECT phone base"); },
   get ism_device() { return tr("Sensor or remote"); },
   lora: "LoRa",
+  wmbus: "Wireless M-Bus",
   gsm: "GSM",
   dmr: "DMR",
   get radiosonde() { return tr("RS41 radiosonde"); },
@@ -83,6 +85,12 @@ export function classLabel(
     const ds = c.ism.devices;
     return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].filter(Boolean).join(" ") : trn(ds.length, "LoRa, {n} device", "LoRa, {n} devices");
   }
+  if (c.class === "wmbus" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    if (ds.length === 1) return [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ");
+    // LoRa nodes share the band, and one saved signal may have heard both
+    return ds.every((d) => isMeter(d.message)) ? trn(ds.length, "{n} meter", "{n} meters") : trn(ds.length, "{n} device", "{n} devices");
+  }
   if (c.class === "tetra" && c.tetra) return `TETRA ${c.tetra.mcc}/${c.tetra.mnc}`;
   if (c.class === "adsb" && c.adsb?.aircraft.length) return trn(c.adsb.aircraft.length, "{n} aircraft (ADS-B)", "{n} aircraft (ADS-B)");
   if (c.evidence.some((e) => e.key === "image_suspect")) {
@@ -102,9 +110,10 @@ export function classLabel(
     return n ? trn(n, "{name}, {n} station", "{name}, {n} stations", { name }) : name;
   }
   if (c.class === "wifi" && c.wifi?.networks.length) {
-    const others = c.wifi.networks.length - 1;
     const main = mainNetwork(c.wifi.networks)!;
-    const name = main.ssid !== null ? `Wi-Fi ${ssidLabel(main)}` : tr("Hidden Wi-Fi network");
+    // a drone's beacon beside networks has its own place on the card
+    const others = c.wifi.networks.filter((n) => !!n.drone === !!main.drone).length - 1;
+    const name = main.drone ? ssidLabel(main) : main.ssid !== null ? `Wi-Fi ${ssidLabel(main)}` : tr("Hidden Wi-Fi network");
     return others > 0 ? trn(others, "{name} and {n} other", "{name} and {n} others", { name }) : name;
   }
   return CLASS_LABELS[c.class] ?? c.class;
@@ -204,6 +213,8 @@ export function evidenceText(e: Evidence): string | null {
       const n = trn(e.value, "{n} LoRa packet", "{n} LoRa packets");
       return e.detail ? `${n} (${e.detail})` : n;
     }
+    case "wmbus_telegrams":
+      return trn(e.value, "{n} Wireless M-Bus telegram, mode {mode}", "{n} Wireless M-Bus telegrams, mode {mode}", { mode: e.detail ?? "" });
     case "lora_sync":
       return tr("sync word {word}", { word: e.detail ?? "" });
     case "dect_sync":

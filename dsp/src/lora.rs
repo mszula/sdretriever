@@ -24,15 +24,18 @@ use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
-use crate::lora_mac::{self, LoRaWan, Mesh};
+use crate::lora_mac::{self, LoRaWan, Mesh, MeshCore};
 
 /// Samples per chip the channel is brought to: enough to interpolate a symbol's samples anywhere in time.
 const OS: usize = 4;
-pub const BANDWIDTHS: [f64; 3] = [125e3, 250e3, 500e3];
+/// 62.5 kHz is MeshCore's in most countries; LoRaWAN and Meshtastic use the rest.
+pub const BANDWIDTHS: [f64; 4] = [62.5e3, 125e3, 250e3, 500e3];
 /// Plain upchirps needed to call it a preamble (LoRaWAN sends 8, Meshtastic 16).
 const MIN_RUN: usize = 4;
 pub const SYNC_LORAWAN: u8 = 0x34;
 pub const SYNC_MESHTASTIC: u8 = 0x2b;
+/// Any private network's; MeshCore's too.
+pub const SYNC_PRIVATE: u8 = 0x12;
 
 /// Where LoRa works anywhere in the world, MHz: EU433, CN470, CN779, EU868/IN865/RU864, and 902–928 (US915,
 /// AU915, AS923, KR920).
@@ -71,6 +74,7 @@ pub struct Packet {
     pub symbols: Vec<u32>,
     pub lorawan: Option<LoRaWan>,
     pub mesh: Option<Mesh>,
+    pub core: Option<MeshCore>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -684,6 +688,7 @@ fn decode(
         symbols: Vec::new(),
         lorawan: None,
         mesh: None,
+        core: None,
     };
     let mut symbols = 8;
     if let Some(h) = h {
@@ -726,12 +731,19 @@ fn decode(
 }
 
 /// What the payload is: LoRaWAN by its public sync word, Meshtastic by its own (or, with any other, when the
-/// public channel's key opens it).
+/// public channel's key opens it), MeshCore by how its packets are built.
 fn interpret(pk: &mut Packet, bytes: &[u8]) {
     match pk.sync_word {
         Some(SYNC_LORAWAN) => pk.lorawan = lora_mac::lorawan(bytes, pk.inverted),
         Some(SYNC_MESHTASTIC) if !pk.inverted => pk.mesh = lora_mac::meshtastic(bytes, false),
-        _ if !pk.inverted => pk.mesh = lora_mac::meshtastic(bytes, true),
+        _ if !pk.inverted => {
+            pk.mesh = lora_mac::meshtastic(bytes, true);
+            if pk.mesh.is_none() && pk.sync_word == Some(SYNC_PRIVATE) {
+                // an advert says enough by itself; the rest only on the bandwidths nearly every MeshCore network uses,
+                // away from home-made links at LoRa's usual 125 kHz
+                pk.core = lora_mac::meshcore(bytes).filter(|c| c.node.is_some() || matches!(pk.bw_hz as u32, 62_500 | 250_000));
+            }
+        }
         _ => {}
     }
 }
@@ -801,6 +813,8 @@ struct Burst {
     end: usize,
     offset_hz: f64,
     width_hz: f64,
+    /// Its width at a quarter of its own peak: next to a strong transmitter `width_hz` takes in that one's skirt.
+    core_hz: f64,
 }
 
 fn percentile(v: &mut [f32], p: f64) -> f32 {
@@ -918,9 +932,9 @@ fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: &impl Fn(usize, &mu
                 if r1 - r0 < 1 {
                     continue;
                 }
-                for (f_lo, f_hi) in bands(&e, cols, (r0, r1), (c0, c1), bin) {
+                for (f_lo, f_hi, core) in bands(&e, cols, (r0, r1), (c0, c1), bin) {
                     let (f_lo, f_hi) = ((k_lo as f64 + f_lo) * bin, (k_lo as f64 + f_hi) * bin);
-                    out.push(Burst { start: r0 * row, end: (r1 + 1) * row, offset_hz: (f_lo + f_hi) / 2.0, width_hz: f_hi - f_lo });
+                    out.push(Burst { start: r0 * row, end: (r1 + 1) * row, offset_hz: (f_lo + f_hi) / 2.0, width_hz: f_hi - f_lo, core_hz: core * bin });
                 }
             }
         }
@@ -929,8 +943,9 @@ fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: &impl Fn(usize, &mu
 }
 
 /// The bands that the bursts in columns `c0..=c1` and rows `r0..=r1` fill, in bins (edges at half a bin): around
-/// the strongest bin while above half its level, then again in what is left (channels on air at the same time).
-fn bands(e: &[f32], cols: usize, (r0, r1): (usize, usize), (c0, c1): (usize, usize), bin: f64) -> Vec<(f64, f64)> {
+/// the strongest bin while above half its level, then again in what is left (channels on air at the same time). With
+/// each, how many bins around its peak stand above a quarter of it.
+fn bands(e: &[f32], cols: usize, (r0, r1): (usize, usize), (c0, c1): (usize, usize), bin: f64) -> Vec<(f64, f64, f64)> {
     let pad = (100e3 / bin) as usize;
     let (a, b) = (c0.saturating_sub(pad), (c1 + pad).min(cols - 1));
     let spec: Vec<f32> = (a..=b).map(|c| (r0..=r1).map(|r| e[r * cols + c]).sum::<f32>() / (r1 - r0 + 1) as f32).collect();
@@ -960,7 +975,9 @@ fn bands(e: &[f32], cols: usize, (r0, r1): (usize, usize), (c0, c1): (usize, usi
         }
         // the first may be faint and narrow; another one must look like a whole channel
         if (hi - lo + 1) as f64 * bin >= if out.is_empty() { 30e3 } else { 90e3 } {
-            out.push(((a + lo) as f64 - 0.5, (a + hi) as f64 + 0.5));
+            let core = |v: &&f32| **v > peak / 4.0;
+            let core = spec[lo..=top].iter().rev().take_while(core).count() + spec[top + 1..=hi].iter().take_while(core).count();
+            out.push(((a + lo) as f64 - 0.5, (a + hi) as f64 + 0.5, core as f64));
         }
         spec[lo..=hi].iter_mut().for_each(|v| *v = f32::MIN);
     }
@@ -987,6 +1004,7 @@ pub fn scan_by(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: impl Fn(usize,
                 if b.width_hz > o.width_hz {
                     (o.offset_hz, o.width_hz) = (b.offset_hz, b.width_hz);
                 }
+                o.core_hz = o.core_hz.min(b.core_hz);
                 (o.start, o.end) = (o.start.min(b.start), o.end.max(b.end));
             }
             None => found.push(b),
@@ -1004,8 +1022,13 @@ pub fn scan_by(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: impl Fn(usize,
             if b.offset_hz.abs() + 0.6 * bw > fs / 2.0 {
                 continue;
             }
+            // only what looks narrow, and only with a header read: a piece of a wider chirp passes for a preamble here
+            let narrow = bw < 125e3;
+            if narrow && b.core_hz > 1.6 * bw {
+                continue;
+            }
             let found = channel(&seg, fs, b.offset_hz, bw, s as f64 / fs);
-            if found.is_empty() {
+            if found.is_empty() || narrow && !found.iter().any(|p| p.header) {
                 continue;
             }
             for p in found {
@@ -1056,12 +1079,14 @@ struct Demo {
     amp: f32,
 }
 
-const DEMO: [Demo; 3] = [
+const DEMO: [Demo; 4] = [
     // two Meshtastic nodes on Europe's public channel (869.525 MHz, LongFast), one heard through a relay
     Demo { hz: 869.525e6, every: 12.0, phase: 0.0, ppm: 6.0, amp: 0.3 },
     Demo { hz: 869.525e6, every: 12.0, phase: 6.0, ppm: -9.0, amp: 0.12 },
     // a LoRaWAN sensor on 868.1 MHz, SF7
     Demo { hz: 868.1e6, every: 10.0, phase: 2.0, ppm: 11.0, amp: 0.2 },
+    // a MeshCore repeater on 433.65 MHz with the community's narrow settings for the band
+    Demo { hz: 433.65e6, every: 9.0, phase: 4.5, ppm: 4.0, amp: 0.2 },
 ];
 
 fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
@@ -1079,6 +1104,10 @@ fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
             // relayed once on the way here
             p[12] = 3 << 5 | 2;
             (mesh, p)
+        }
+        3 => {
+            let tx = Tx { sf: 8, bw: 62.5e3, cr: 4, sync_word: SYNC_PRIVATE, preamble: 32, crc: true, inverted: false };
+            (tx, lora_mac::core_advert(0x5D3E_0A71, 2, "Demo repeater", 1))
         }
         _ => {
             // unconfirmed uplink from a TTN address, frame counter k, port 2, 6 bytes, MIC
@@ -1223,6 +1252,21 @@ mod tests {
     }
 
     #[test]
+    fn meshcore_repeater_on_a_narrow_channel() {
+        // the EU/UK settings: 869.618 MHz, 62.5 kHz, SF8, 4/8; 15 ppm is a fifth of the channel here
+        let tx = Tx { sf: 8, bw: 62.5e3, cr: 4, sync_word: SYNC_PRIVATE, preamble: 32, crc: true, inverted: false };
+        let p = lora_mac::core_advert(0x0102_0304, 2, "Hilltop", 2);
+        for (ppm, sigma) in [(15.0, 0.05), (-12.0, 0.4)] {
+            let x = capture(&tx, &p, 2.4e6, 768e3, 869.618e6, ppm, 0.1, sigma);
+            let got = scan(&x, 2.4e6, 300e3, 1.05e6);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert_eq!((got[0].sf, got[0].bw_hz, got[0].crc_ok), (8, 62.5e3, Some(true)));
+            let node = got[0].core.as_ref().and_then(|c| c.node.as_ref()).expect("node");
+            assert_eq!((&node.id[..], node.name.as_deref()), ("01020304", Some("Hilltop")));
+        }
+    }
+
+    #[test]
     fn sf12_with_low_data_rate_optimisation() {
         let tx = Tx { sf: 12, bw: 125e3, cr: 4, sync_word: 0x12, preamble: 8, crc: true, inverted: false };
         let p = bytes(24, 3);
@@ -1286,6 +1330,17 @@ mod tests {
         let got = scan(&x, 4.56e6, -300e3, 300e3);
         let names: Vec<&str> = got.iter().filter_map(|p| p.mesh.as_ref()?.user.as_ref()?.long_name.as_deref()).collect();
         assert_eq!(names, ["SDRetriever demo"], "{got:?}");
+    }
+
+    #[test]
+    fn demo_repeater_beside_a_remote() {
+        // the capture the app makes of the gate remote on 433.92 MHz, with the repeater's advert in it
+        let (fs, centre) = (4.56e6, 433.8e6);
+        let mut x = crate::filter::cs8_to_complex(&crate::ism::synth_remote(fs, 433.92e6 - centre, 8.8, 1.5, 3));
+        add_demo(&mut x, fs, centre, 4.4);
+        let got = scan(&x, fs, -350e3, 480e3);
+        let names: Vec<&str> = got.iter().filter_map(|p| p.core.as_ref()?.node.as_ref()?.name.as_deref()).collect();
+        assert_eq!((names.as_slice(), got.len()), (&["Demo repeater"][..], 1), "{got:?}");
     }
 
     /// Decoding against SNR in the channel, clock error and coding rate (`cargo test --release -- --ignored`).

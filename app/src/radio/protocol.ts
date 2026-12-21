@@ -292,6 +292,25 @@ export type BleDevice = {
   level_db: number;
   freq_offset_hz: number;
   radio: number;
+  /** Absent from results saved before Remote ID was read. */
+  drone?: Drone | null;
+};
+
+/** What a drone broadcasts about itself (`remote_id::Drone`). */
+export type Drone = {
+  id: string | null;
+  id_kind: "serial" | "registration" | "utm" | "session" | null;
+  /** ASTM F3411's aircraft type: 1 aeroplane, 2 helicopter or multirotor…, 0 not said. */
+  kind: number;
+  status: "ground" | "airborne" | "emergency" | "failure" | null;
+  lat: number | null;
+  lon: number | null;
+  altitude_m: number | null;
+  height_m: number | null;
+  height_over: "takeoff" | "ground" | null;
+  speed_ms: number | null;
+  climb_ms: number | null;
+  heading_deg: number | null;
 };
 
 /** One aircraft from Mode S / ADS-B (`adsb::Aircraft`). */
@@ -387,6 +406,8 @@ export type WifiNetwork = {
   local: boolean;
   /** Channel width the access point uses, MHz. */
   width_mhz: number;
+  /** A drone's Remote ID beacon, not a network. */
+  drone?: Drone | null;
 };
 
 /** What one capture of a 2.4 GHz Wi-Fi channel showed (`wifi::Report`). */
@@ -506,6 +527,13 @@ export type Mesh = {
   pressure: number | null;
 };
 
+/** dsp/src/lora_mac.rs: MeshCore (a packet's type and route; a node, when it is that node's advert). */
+export type MeshCorePacket = {
+  kind: string;
+  hops: number | null;
+  node: { id: string; role: "companion" | "repeater" | "room" | "sensor" | null; name: string | null; position: boolean } | null;
+};
+
 /** dsp/src/lora.rs: Packet. */
 export type LoraPacket = {
   at_s: number;
@@ -523,9 +551,24 @@ export type LoraPacket = {
   snr_db: number;
   lorawan: LoRaWan | null;
   mesh: Mesh | null;
+  core: MeshCorePacket | null;
 };
 
 export type LoraReport = { packets: LoraPacket[]; seconds: number };
+
+/** dsp/src/wmbus.rs: Telegram (a Wireless M-Bus meter introducing itself). */
+export type MeterTelegram = {
+  at_s: number;
+  offset_hz: number;
+  mode: "T" | "C";
+  maker: string;
+  number: string;
+  version: number;
+  kind: number;
+  /** null: the telegram does not say. */
+  encrypted: boolean | null;
+  snr_db: number;
+};
 
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
@@ -548,13 +591,15 @@ export type Identified = {
   sonde: Sonde | null;
   vdl2: Vdl2Summary | null;
   lora: LoraReport | null;
+  meters: { telegrams: MeterTelegram[]; seconds: number } | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages (and LoRa's, as the same kind of device message), added by the analysis worker. */
+  /** rtl_433's messages (LoRa's and the meters' too, as the same kind of device message), added by the analysis
+   *  worker. */
   ism?: IsmEvent[] | null;
 };
 
@@ -663,7 +708,7 @@ export type GsmReport = {
   mnc: string | null;
   lac: number | null;
   cell_id: number | null;
-  /** Neighbours' channels (SI2) and the cell's own (SI1), as ARFCNs, when listed as a bitmap. */
+  /** Neighbours' channels (SI2, SI2bis, SI2ter) and the cell's own (SI1), as ARFCNs. */
   neighbours: number[];
   cell_channels: number[];
   system_info: string[];

@@ -633,12 +633,72 @@ fn plmn(b: &[u8]) -> (String, String) {
     (mcc, mnc)
 }
 
-/// Channels from a 16-octet neighbour/cell channel description in the bit map 0 format (ARFCN 1–124); other
-/// formats (ranges, used in 1800 MHz) give none.
-fn bitmap0(b: &[u8]) -> Vec<u16> {
-    if b.len() < 16 || b[0] & 0xC0 != 0 {
+/// Channels from a 16-octet cell channel or neighbour cell description, in any of its formats (3GPP TS 44.018,
+/// 10.5.2.1b and 10.5.2.13): a bit map of channels 1–124, a bit map from any first channel, or one of the range
+/// formats, which networks on 1800 MHz and the railways' channels (955–974) have to use.
+fn channel_list(b: &[u8]) -> Vec<u16> {
+    if b.len() < 16 {
         return Vec::new();
     }
+    let bits = |at: usize, n: usize| (at..at + n).fold(0i32, |v, i| v << 1 | (b[i / 8] >> (7 - i % 8) & 1) as i32);
+    let mut out: Vec<u16> = match (b[0] >> 6, b[0] >> 1 & 7) {
+        (0, _) => bitmap0(b),
+        (2, f) => match f {
+            0..=3 => {
+                let mut v = range(&bits, 6, 1024, 16);
+                if b[0] & 4 != 0 {
+                    v.push(0);
+                }
+                v
+            }
+            7 => {
+                let first = bits(7, 10);
+                (0..=111).filter(|&n| n == 0 || bits(16 + n as usize, 1) == 1).map(|n| ((first + n) % 1024) as u16).collect()
+            }
+            _ => {
+                let first = bits(7, 10);
+                let (r, n) = [(512, 17), (256, 21), (128, 28)][f as usize - 4];
+                let mut v: Vec<u16> = range(&bits, 17, r, n).into_iter().map(|k| ((first + k as i32) % 1024) as u16).collect();
+                v.push(first as u16);
+                v
+            }
+        },
+        _ => Vec::new(),
+    };
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The numbers of a range format: a binary tree stored as differences W(1), W(2)…, each level one bit shorter than
+/// the one above. A number is its own W plus its parents', the left branch half a range lower (TS 44.018 annex J).
+/// The list ends at the first zero.
+fn range(bits: &dyn Fn(usize, usize) -> i32, mut at: usize, r: i32, count: usize) -> Vec<u16> {
+    // a mod n, with n in the place of 0
+    let smod = |a: i32, n: i32| (a - 1).rem_euclid(n) + 1;
+    let mut w = vec![0i32; count + 1];
+    for (i, v) in w.iter_mut().enumerate().skip(1) {
+        let len = (r.ilog2() - i.ilog2()) as usize;
+        *v = bits(at, len);
+        at += len;
+    }
+    (1..=count)
+        .take_while(|&i| w[i] != 0)
+        .map(|i| {
+            let (mut i, mut n) = (i, w[i]);
+            while i > 1 {
+                let g = 1usize << i.ilog2();
+                let left = 2 * i < 3 * g;
+                i -= if left { g / 2 } else { g };
+                n = smod(n + w[i] - if left { r / g as i32 } else { 0 }, 2 * r / g as i32 - 1);
+            }
+            n as u16
+        })
+        .collect()
+}
+
+/// Channels 1–124 from the bit map 0 format.
+fn bitmap0(b: &[u8]) -> Vec<u16> {
     let mut out = Vec::new();
     for bit in 0..4 {
         if b[0] >> bit & 1 != 0 {
@@ -685,13 +745,19 @@ fn read_system_info(l2: &[u8; 23], r: &mut Report) {
             (r.mcc, r.mnc) = (Some(mcc), Some(mnc));
             r.lac = Some(u16::from_be_bytes([l2[6], l2[7]]));
         }
-        0x1A => r.neighbours = bitmap0(&l2[3..19]),
-        0x19 => r.cell_channels = bitmap0(&l2[3..19]),
+        // SI2bis and 2ter carry the neighbours that did not fit in SI2
+        0x1A | 0x02 | 0x03 => {
+            r.neighbours.extend(channel_list(&l2[3..19]));
+            r.neighbours.sort_unstable();
+            r.neighbours.dedup();
+        }
+        0x19 => r.cell_channels = channel_list(&l2[3..19]),
         _ => {}
     }
 }
 
-/// The GSM channel number (ARFCN) of a downlink frequency, in the 900, 1800, 850 and 1900 MHz bands.
+/// The GSM channel number (ARFCN) of a downlink frequency, in the 900 (with the railways' extension below it), 1800,
+/// 850 and 1900 MHz bands (3GPP TS 45.005, 2).
 pub fn arfcn(freq_hz: f64) -> Option<u16> {
     let f = freq_hz / 1e6;
     let ch = |base: f64, first: i32| {
@@ -702,6 +768,8 @@ pub fn arfcn(freq_hz: f64) -> Option<u16> {
         _ if (935.2..=959.8).contains(&f) => ch(935.2, 1),
         // E-GSM 975–1023 (925.2–934.8 MHz) and channel 0 at 935.0
         _ if (925.2..=934.8).contains(&f) => ch(925.2, 975),
+        // R-GSM and ER-GSM 940–974 (918.2–925.0 MHz): the railways' own, GSM-R
+        _ if (918.2..925.1).contains(&f) => ch(918.2, 940),
         _ if (934.9..935.1).contains(&f) => Some(0),
         _ if (1805.2..=1879.8).contains(&f) => ch(1805.2, 512),
         _ if (869.2..=893.8).contains(&f) => ch(869.2, 128),
@@ -728,6 +796,11 @@ pub fn demo_cell() -> SynthCell {
     SynthCell { ncc: 2, bcc: 5, mcc: "260", mnc: "03", lac: 0x1F4A, cell_id: 0x2B67, arfcn: 89, neighbours: vec![3, 17, 42, 89, 101] }
 }
 
+/// A railway's cell (GSM-R): a channel below the public band, its neighbours a bit map from the first of them.
+pub fn demo_railway_cell() -> SynthCell {
+    SynthCell { ncc: 1, bcc: 3, mcc: "260", mnc: "35", lac: 0x0A11, cell_id: 0x0C35, arfcn: 957, neighbours: vec![955, 957, 961, 966, 971] }
+}
+
 fn plmn_octets(mcc: &str, mnc: &str) -> [u8; 3] {
     let d: Vec<u8> = mcc.bytes().map(|c| c - b'0').collect();
     let n: Vec<u8> = mnc.bytes().map(|c| c - b'0').collect();
@@ -750,6 +823,23 @@ fn bitmap0_octets(chs: &[u16]) -> [u8; 16] {
     b
 }
 
+/// The variable bit map: the first channel, then a bit for each of the 111 after it.
+fn variable_bitmap_octets(chs: &[u16]) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    let first = *chs.iter().min().expect("a channel");
+    b[0] = 0x8E | (first >> 9) as u8;
+    b[1] = (first >> 1) as u8;
+    b[2] = ((first & 1) << 7) as u8;
+    for n in chs.iter().map(|c| c - first).filter(|&n| n > 0) {
+        b[(16 + n as usize) / 8] |= 0x80 >> (n % 8);
+    }
+    b
+}
+
+fn channel_octets(chs: &[u16]) -> [u8; 16] {
+    if chs.iter().all(|c| (1..=124).contains(c)) { bitmap0_octets(chs) } else { variable_bitmap_octets(chs) }
+}
+
 /// The cell's SI1–SI4 as L2 frames (unused octets padded with 0x2B).
 fn system_info(cell: &SynthCell) -> [[u8; 23]; 4] {
     let mut out = [[0x2Bu8; 23]; 4];
@@ -759,10 +849,10 @@ fn system_info(cell: &SynthCell) -> [[u8; 23]; 4] {
     };
     // SI1: cell channel description
     out[0][..3].copy_from_slice(&[0x55, 0x06, 0x19]);
-    out[0][3..19].copy_from_slice(&bitmap0_octets(&[cell.arfcn]));
+    out[0][3..19].copy_from_slice(&channel_octets(&[cell.arfcn]));
     // SI2: neighbour cell description, NCC permitted
     out[1][..3].copy_from_slice(&[0x59, 0x06, 0x1A]);
-    out[1][3..19].copy_from_slice(&bitmap0_octets(&cell.neighbours));
+    out[1][3..19].copy_from_slice(&channel_octets(&cell.neighbours));
     out[1][19] = 0xFF;
     // SI3: cell identity, location area
     out[2][..3].copy_from_slice(&[0x49, 0x06, 0x1B]);
@@ -911,12 +1001,83 @@ mod tests {
         assert_eq!(arfcn(925.2e6), Some(975));
         assert_eq!(arfcn(1805.2e6), Some(512));
         assert_eq!(arfcn(1000e6), None);
+        // the railways' extension meets E-GSM at 925.2 MHz
+        assert_eq!((arfcn(921.2e6), arfcn(925.0e6), arfcn(918.2e6), arfcn(917.8e6)), (Some(955), Some(974), Some(940), None));
         let p = plmn_octets("260", "03");
         assert_eq!(plmn(&p), ("260".to_string(), "03".to_string()));
         let p = plmn_octets("310", "260");
         assert_eq!(plmn(&p), ("310".to_string(), "260".to_string()));
         let chs = vec![1, 8, 9, 64, 120, 121, 124];
         assert_eq!(bitmap0(&bitmap0_octets(&chs)), chs);
+    }
+
+    #[test]
+    fn channel_lists_in_every_format() {
+        let chs = vec![955, 957, 961, 966, 971, 1023, 40];
+        // the variable bit map wraps from 1023 to 0
+        let mut b = variable_bitmap_octets(&chs[..6]);
+        let n = (1024 + 40 - 955) as usize;
+        b[(16 + n) / 8] |= 0x80 >> (n % 8);
+        assert_eq!(channel_list(&b), vec![40, 955, 957, 961, 966, 971, 1023]);
+
+        // the range formats against the formulas written out in TS 44.018 (10.5.2.13.3 and 10.5.2.13.6)
+        let smod = |a: i32, n: i32| (a - 1).rem_euclid(n) + 1;
+        let put = |b: &mut [u8; 16], at: &mut usize, v: i32, n: usize| {
+            for k in (0..n).rev() {
+                b[*at / 8] |= ((v >> k & 1) as u8) << (7 - *at % 8);
+                *at += 1;
+            }
+        };
+        let mut g = Lcg(5);
+        for _ in 0..200 {
+            let mut any = |n: usize| 1 + ((g.next() + 0.5) * ((1 << n) - 1) as f32) as i32 % ((1 << n) - 1);
+            let w: Vec<i32> = [10, 9, 9, 8, 8, 8].iter().map(|&n| any(n)).collect();
+            let mut b = [0u8; 16];
+            b[0] = 0x84; // range 1024, channel 0 in the list
+            let mut at = 6;
+            for (v, n) in w.iter().zip([10, 9, 9, 8, 8, 8]) {
+                put(&mut b, &mut at, *v, n);
+            }
+            let mut want = vec![
+                0,
+                w[0],
+                smod(w[0] - 512 + w[1], 1023),
+                smod(w[0] + w[2], 1023),
+                smod(w[0] - 512 + smod(w[1] - 256 + w[3], 511), 1023),
+                smod(w[0] + smod(w[2] - 256 + w[4], 511), 1023),
+                smod(w[0] - 512 + smod(w[1] + w[5], 511), 1023),
+            ];
+            want.sort_unstable();
+            want.dedup();
+            assert_eq!(channel_list(&b).into_iter().map(i32::from).collect::<Vec<_>>(), want);
+
+            let first = 950;
+            let w: Vec<i32> = [7, 6, 6, 5].iter().map(|&n| any(n)).collect();
+            let mut b = [0u8; 16];
+            b[0] = 0x8C; // range 128
+            let mut at = 7;
+            put(&mut b, &mut at, first, 10);
+            for (v, n) in w.iter().zip([7, 6, 6, 5]) {
+                put(&mut b, &mut at, *v, n);
+            }
+            let mut want: Vec<i32> = [0, w[0], smod(w[0] - 64 + w[1], 127), smod(w[0] + w[2], 127), smod(w[0] - 64 + smod(w[1] - 32 + w[3], 63), 127)]
+                .iter()
+                .map(|n| (first + n) % 1024)
+                .collect();
+            want.sort_unstable();
+            want.dedup();
+            assert_eq!(channel_list(&b).into_iter().map(i32::from).collect::<Vec<_>>(), want);
+        }
+    }
+
+    #[test]
+    fn a_railway_cell_names_its_neighbours() {
+        let cell = demo_railway_cell();
+        let fs = 13e6 / 6.0;
+        let x = synth_capture(&cell, 1_234_567 - 1_234_567 % 51 - 3, 2.0, fs, -300e3, 5.0, 0.1, 3);
+        let r = report(&x, fs, -300e3).expect("FCCH");
+        assert_eq!((r.mcc.as_deref(), r.mnc.as_deref()), (Some("260"), Some("35")));
+        assert_eq!((r.neighbours, r.cell_channels), (cell.neighbours, vec![957]));
     }
 
     #[test]

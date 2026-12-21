@@ -58,6 +58,8 @@ pub struct Network {
     pub local: bool,
     /// Channel width the access point uses (20, 40, 80, 160 MHz), from its HT/VHT operation elements.
     pub width_mhz: u16,
+    /// Remote ID: this is a drone, not a network.
+    pub drone: Option<crate::remote_id::Drone>,
 }
 
 /// What a capture of a Wi-Fi channel showed.
@@ -431,7 +433,7 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
     let capability = u16::from_le_bytes([b[34], b[35]]);
     let (mut ssid, mut channel, mut country, mut rsn, mut wpa) = (None, None, None, None, false);
     let (mut ht_primary, mut width_mhz) = (None, 20u16);
-    let mut rates: Vec<u8> = Vec::new();
+    let (mut rates, mut drone): (Vec<u8>, _) = (Vec::new(), None);
     let (mut ht, mut vht, mut he, mut eht) = (false, false, false, false);
     let mut i = 36;
     while i + 2 <= b.len() {
@@ -461,6 +463,7 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
             48 => rsn = Some(v),
             191 => vht = true,
             221 if len >= 4 && v[..4] == [0x00, 0x50, 0xF2, 0x01] => wpa = true,
+            221 => drone = drone.or_else(|| crate::remote_id::Drone::from_wifi(v)),
             255 if !v.is_empty() => match v[0] {
                 35 => he = true,
                 108 => eht = true,
@@ -496,6 +499,7 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
         level_db: frame.level_db,
         local: bssid[0] & 0x02 != 0,
         width_mhz,
+        drone,
     })
 }
 
@@ -517,6 +521,8 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
                 if m.ssid.is_none() {
                     m.ssid = n.ssid;
                 }
+                // a drone flies on: the later beacon knows better
+                m.drone = n.drone.or(m.drone.take());
             }
             None => {
                 by_bssid.insert(n.bssid.clone(), n);
@@ -551,6 +557,8 @@ pub struct SynthAp {
     pub level: f32,
     /// Where in its 102.4 ms period the beacons go, ms.
     pub phase_ms: f64,
+    /// More information elements for the end of the beacon, as they go on the air.
+    pub elements: Vec<u8>,
 }
 
 /// A beacon frame with its FCS.
@@ -590,6 +598,7 @@ pub fn beacon(ap: &SynthAp, seq: u16, tsf_us: u64) -> Vec<u8> {
     }
     ie(50, &[0x30, 0x48, 0x60, 0x6C]);
     ie(45, &[0x2C, 0x01, 0x1B, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    f.extend_from_slice(&ap.elements);
     let fcs = crc32(&f);
     f.extend(fcs.to_le_bytes());
     f
@@ -632,15 +641,22 @@ pub fn modulate(raw: &[u8]) -> Vec<Complex32> {
 /// Access points of the demo: a home network, a hidden one and a guest network on a virtual BSSID.
 pub fn demo_aps(channel: u8) -> Vec<SynthAp> {
     vec![
-        SynthAp { bssid: [0x50, 0xC7, 0xBF, 0x12, 0x34, 0x56], ssid: "Dom pod lipą".into(), channel, security: "wpa2/wpa3", level: 0.35, phase_ms: 13.0 },
-        SynthAp { bssid: [0x52, 0xC7, 0xBF, 0x12, 0x34, 0x57], ssid: "Dom pod lipą — goście".into(), channel, security: "open", level: 0.35, phase_ms: 41.0 },
-        SynthAp { bssid: [0xD8, 0x07, 0xB6, 0xAA, 0xBB, 0xCC], ssid: String::new(), channel, security: "wpa2", level: 0.08, phase_ms: 77.0 },
+        SynthAp { bssid: [0x50, 0xC7, 0xBF, 0x12, 0x34, 0x56], ssid: "Dom pod lipą".into(), channel, security: "wpa2/wpa3", level: 0.35, phase_ms: 13.0, elements: Vec::new() },
+        SynthAp { bssid: [0x52, 0xC7, 0xBF, 0x12, 0x34, 0x57], ssid: "Dom pod lipą — goście".into(), channel, security: "open", level: 0.35, phase_ms: 41.0, elements: Vec::new() },
+        SynthAp { bssid: [0xD8, 0x07, 0xB6, 0xAA, 0xBB, 0xCC], ssid: String::new(), channel, security: "wpa2", level: 0.08, phase_ms: 77.0, elements: Vec::new() },
     ]
 }
 
 /// The demo's other channel: one café network, WPA3 only.
 pub fn demo_cafe(channel: u8) -> Vec<SynthAp> {
-    vec![SynthAp { bssid: [0x9C, 0x53, 0x22, 0x0F, 0xE1, 0x70], ssid: "Kawiarnia Retriever".into(), channel, security: "wpa3", level: 0.2, phase_ms: 55.0 }]
+    vec![SynthAp { bssid: [0x9C, 0x53, 0x22, 0x0F, 0xE1, 0x70], ssid: "Kawiarnia Retriever".into(), channel, security: "wpa3", level: 0.2, phase_ms: 55.0, elements: Vec::new() }]
+}
+
+/// A drone's Remote ID beacon on the demo's channel, 600 m north-east of a place and coming back.
+pub fn demo_drone(channel: u8, lat: f64, lon: f64) -> SynthAp {
+    use crate::remote_id::{DEMO_SERIAL, basic_id, location, wifi_element};
+    let elements = wifi_element(0, &[basic_id(2, DEMO_SERIAL), location(lat + 0.004, lon + 0.006, 62.0, 215.0, 8.5)]);
+    SynthAp { bssid: [0x62, 0x60, 0x1F, 0x00, 0x00, 0x01], ssid: "RID-DEMO0001".into(), channel, security: "open", level: 0.12, phase_ms: 90.0, elements }
 }
 
 /// cs8 at `fs` (20 MS/s) with the APs' beacons, the channel `offset_hz` from the centre, `t0` seconds into their
@@ -761,6 +777,16 @@ mod tests {
         let r = report(&y, FS, 1.5e6).expect("report");
         assert_eq!(r.networks.len(), 1, "{r:?}");
         assert_eq!(r.networks[0].ssid.as_deref(), Some("Dom pod lipą"));
+    }
+
+    #[test]
+    fn a_drone_among_the_networks() {
+        let aps = [demo_aps(6).remove(0), demo_drone(6, 10.0, 20.0)];
+        let x = cs8_to_complex(&synth_capture(&aps, FS, 0.0, 0.0, 0.12, 4));
+        let r = report(&x, FS, 0.0).expect("report");
+        let drones: Vec<_> = r.networks.iter().filter_map(|n| n.drone.as_ref()).collect();
+        assert_eq!((r.networks.len(), drones.len()), (2, 1), "{r:?}");
+        assert_eq!((drones[0].id.as_deref(), drones[0].status, drones[0].height_m), (Some("0000DEMO0001"), Some("airborne"), Some(62.0)));
     }
 
     #[test]

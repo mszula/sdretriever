@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { GATEWAY, LORAWAN, MESHTASTIC, hwName, loraEvents, loraFacts, loraIdentity, loraSpan, mergeMessage } from "./lora.ts";
+import { GATEWAY, LORAWAN, MESHCORE, MESHTASTIC, hwName, loraEvents, loraFacts, loraIdentity, loraSpan, mergeMessage } from "./lora.ts";
 import type { LoraPacket, Mesh } from "./radio/protocol.ts";
 
 const base: LoraPacket = {
@@ -22,6 +22,7 @@ const base: LoraPacket = {
   snr_db: 12.34,
   lorawan: null,
   mesh: null,
+  core: null,
 };
 
 const mesh = (m: Partial<Mesh>): Mesh => ({
@@ -110,4 +111,19 @@ test("a packet's time on the air covers its preamble and payload", () => {
   const [a, b] = loraSpan(base);
   assert.ok(Math.abs(b - 0.25 - 58 * 0.008192) < 1e-9, String(b));
   assert.ok(a < 0.25 - 16 * 0.008192);
+});
+
+test("a MeshCore node by its advert, and the traffic of a network nobody signs", () => {
+  const node = { id: "a1b2c3d4", role: "repeater" as const, name: "Hilltop", position: true };
+  const [ev, other] = loraEvents(
+    [
+      { ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core: { kind: "advert", hops: 2, node } },
+      { ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core: { kind: "message", hops: null, node: null } },
+    ],
+    869.6e6,
+  );
+  assert.deepEqual([ev.model, ev.id, loraIdentity(ev)], [MESHCORE, "a1b2c3d4", "Hilltop, a1b2c3d4"]);
+  assert.deepEqual(loraFacts(ev), ["repeater", "2 hops away", "shares its position", "SF8, 62.5 kHz"]);
+  assert.deepEqual([other.model, other.id, loraIdentity(other)], [MESHCORE, undefined, ""]);
+  assert.deepEqual(loraFacts(other), ["traffic between nodes", "SF8, 62.5 kHz"]);
 });

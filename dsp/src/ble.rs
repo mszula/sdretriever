@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
+use crate::remote_id::{self, Drone};
 
 const SPB: usize = 4;
 const AA: u32 = 0x8E89_BED6;
@@ -233,6 +234,8 @@ pub struct Device {
     /// Eddystone frame type (0x40/0x41: Google Find Hub).
     pub eddystone: Option<u8>,
     pub ibeacon: Option<(String, u16, u16)>,
+    /// Remote ID, gathered from its messages.
+    pub drone: Option<Drone>,
     pub level_db: f32,
     pub freq_offset_hz: f32,
     /// Devices with the same index are probably one radio behind several (rotating) addresses: same level and
@@ -366,6 +369,7 @@ fn read_ad(data: &[u8], d: &mut Device) {
                 match u {
                     0xFE2C => d.fast_pair = Some(if body.len() == 3 { (body[0] as u32) << 16 | (body[1] as u32) << 8 | body[2] as u32 } else { 0 }),
                     0xFEAA if !body.is_empty() => d.eddystone = Some(body[0]),
+                    remote_id::BLE_UUID => d.drone = Drone::from_ble(d.drone.take(), body),
                     _ => {}
                 }
             }
@@ -426,6 +430,9 @@ fn category(d: &Device) -> &'static str {
     let svc = |u: &[u16]| u.iter().any(|x| d.service_data.contains(x));
     if d.pdu_types.keys().all(|t| *t == "SCAN_REQ" || *t == "CONNECT_IND") {
         return "scanner";
+    }
+    if d.drone.is_some() {
+        return "drone";
     }
     if d.apple.contains(&0x07) {
         return "apple_headphones";
@@ -624,6 +631,24 @@ mod tests {
         assert_eq!(d.address_kind, "static");
         assert!(d.companies.contains(&0x004C) && d.apple.contains(&0x12));
         assert_eq!((d.find_my, d.category), (Some("near"), "find_my"));
+    }
+
+    #[test]
+    fn a_drone_introduces_itself() {
+        // Remote ID over legacy advertising: one message a packet, alternating
+        let packet = |i: u8, m: &[u8; 25]| {
+            let mut pl = vec![0x11u8, 0x22, 0x33, 0x44, 0x55, 0xC6];
+            let body = remote_id::ble_body(i, m);
+            pl.extend([body.len() as u8 + 3, 0x16, 0xFA, 0xFF]);
+            pl.extend(body);
+            let pdu = [&[0x42u8, pl.len() as u8], &pl[..]].concat();
+            modulate(38, &pdu, 8e6, 3000)
+        };
+        let x = [packet(0, &remote_id::basic_id(2, remote_id::DEMO_SERIAL)), packet(1, &remote_id::location(10.5, -20.25, 60.0, 200.0, 12.0))].concat();
+        let ds = devices(&decode(&x, 8e6, 0.0));
+        assert_eq!((ds.len(), ds[0].category), (1, "drone"));
+        let d = ds[0].drone.as_ref().unwrap();
+        assert_eq!((d.id.as_deref(), d.height_m, d.heading_deg), (Some(remote_id::DEMO_SERIAL), Some(60.0), Some(200.0)));
     }
 
     #[test]

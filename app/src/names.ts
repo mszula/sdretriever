@@ -5,13 +5,13 @@ import { classLabel } from "./classes.ts";
 import { ago, tr, trn } from "./i18n.ts";
 import { inkOf, signatureOf, type Ink, type SignatureKind } from "./inks.ts";
 import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
-import { operatorName } from "./plmn.ts";
+import { gsmName, operatorName } from "./plmn.ts";
 import type { BleReport } from "./radio/protocol.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
 import { kindShort, shownFreq, type Entry } from "./signals.ts";
 import { radioLabel, store, type Unchecked } from "./store.ts";
 import { country } from "./tetra.ts";
-import { mainNetwork } from "./wifi.ts";
+import { mainNetwork, ssidLabel } from "./wifi.ts";
 
 /** 104.500 MHz, 2.4370 GHz. */
 export const freqText = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
@@ -43,8 +43,11 @@ export function flagName(e: Entry): string | null {
     const p = i.lte.cell?.sib1?.plmns[0];
     return p ? `${brand(p.mcc, p.mnc)} LTE` : "LTE";
   }
-  if (i.gsm) return i.gsm.mcc && i.gsm.mnc ? `${brand(i.gsm.mcc, i.gsm.mnc)} GSM` : "GSM";
-  if (i.wifi?.networks.length) return mainNetwork(i.wifi.networks)!.ssid ?? tr("Wi-Fi");
+  if (i.gsm) return [i.gsm.mcc && i.gsm.mnc && brand(i.gsm.mcc, i.gsm.mnc), gsmName(shownFreq(e))].filter(Boolean).join(" ");
+  if (i.wifi?.networks.length) {
+    const n = mainNetwork(i.wifi.networks)!;
+    return n.drone ? ssidLabel(n) : (n.ssid ?? tr("Wi-Fi"));
+  }
   if (i.vor) return `${i.vor.kind === "ils" ? "ILS" : "VOR"} ${i.vor.ident ?? ""}`.trim();
   if (i.sonde) return i.sonde.serial;
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
@@ -52,7 +55,7 @@ export function flagName(e: Entry): string | null {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(i.ism.devices.length, "{n} device", "{n} devices");
   }
-  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", vdl2: "VDL2", lora: "LoRa", wifi_beacons: tr("Wi-Fi") };
+  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", vdl2: "VDL2", lora: "LoRa", wmbus: "Wireless M-Bus", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
   if (i.class === "am_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
@@ -92,7 +95,8 @@ function readings(e: Entry): string {
   if (i.ism?.devices.length) {
     const ds = i.ism.devices;
     return ds.length === 1
-      ? [ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
+      ? // the names of LoRa nodes and meters have the identity in them (classLabel)
+        [i.class !== "lora" && i.class !== "wmbus" && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
       : ds.map((d) => [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" ")).join(", ");
   }
   if (i.dect) return i.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ");

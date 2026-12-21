@@ -73,6 +73,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   fsk_packets: "sensor",
   fsk_continuous: "sensor",
   lora: "lora",
+  wmbus: "sensor",
   dmr: "dmr",
   radiosonde: "sonde",
   vdl2: "vdl2",

@@ -9,17 +9,19 @@ import { confidenceLabel, evidenceText, ptyName } from "../classes.ts";
 import { audioServices, dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
 import type { Segment } from "../dial.ts";
+import { droneFacts, droneName, dronesOf, type HeardDrone } from "../drones.ts";
 import { ago, clock, locale, num, tr, trn } from "../i18n.ts";
 import type { SeenNetwork, Sighting } from "../inventory.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { dabSettings, guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
 import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
 import { isLora, mergeMessage } from "../lora.ts";
+import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
-import { arfcnHz, lteWidthMhz, operatorName } from "../plmn.ts";
+import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { PULSES } from "../pulses.ts";
-import type { AdsbReport, Aircraft, BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, ListenMode, LteCarrier, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import type { AdsbReport, Aircraft, BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
 import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
@@ -39,10 +41,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "lora"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "lora", "wmbus"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -59,18 +61,19 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
   const canSense =
     store.canDo("sense", freq) &&
-    (identity?.class === "ism_device" || identity?.class === "lora" || (width < 1e6 && s.kind !== "continuous" && !trackingHere && identity?.class !== "adsb"));
+    (identity?.class === "ism_device" || identity?.class === "lora" || identity?.class === "wmbus" || (width < 1e6 && s.kind !== "continuous" && !trackingHere && identity?.class !== "adsb"));
   // narrow professional-radio channels: DMR is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     dmrRange(freq) &&
     !sondeRange(freq) &&
-    !["tetra", "ism_device", "gsm"].includes(identity?.class ?? "") &&
+    !["tetra", "ism_device", "wmbus", "gsm"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq);
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
   const named = !!(emitter?.label || emitter?.note);
+  const drones = dronesOf([entry]);
   // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
   const dab = useDab(dabHz, emitter?.id);
@@ -118,7 +121,8 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
       {identity?.lte && <LteBlock lte={identity.lte} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
-      {identity?.wifi && <WifiBlock wifi={identity.wifi} />}
+      {drones.length > 0 && <DroneBlock drones={drones} home={home} />}
+      {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
@@ -509,6 +513,19 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
   );
 }
 
+function DroneBlock({ drones, home }: { drones: HeardDrone[]; home: Point | null }) {
+  return (
+    <Reads title={tr("Drones (Remote ID)")}>
+      <ul className="rows">
+        {drones.map((d) => (
+          <Item key={d.key} name={droneName(d.drone)} facts={droneFacts(d.drone, home).join("; ")} small={ago(d.at)} />
+        ))}
+      </ul>
+      <p className="t-small muted">{tr("A drone also says where its operator stands. SDRetriever doesn't show that.")}</p>
+    </Reads>
+  );
+}
+
 /** Where it was heard, once there is more than one spot, and from that roughly where it transmits from. */
 function PlacesBlock({ places, home }: { places: Sighting[]; home: Point | null }) {
   const last = places.at(-1)!;
@@ -570,7 +587,8 @@ function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number
   const ch = arfcnOf(freq);
   const neighbours = gsm.neighbours.filter((n) => n !== ch);
   return (
-    <Reads title={gsm.mcc && gsm.mnc ? `${operatorName(gsm.mcc, gsm.mnc)}, GSM` : "GSM"}>
+    <Reads title={joined(gsm.mcc && gsm.mnc && operatorName(gsm.mcc, gsm.mnc), gsmName(freq))}>
+      {gsmName(freq) === "GSM-R" && <p>{tr("The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.")}</p>}
       <Facts
         rows={[
           gsm.lac !== null && ["LAC", gsm.lac],
@@ -588,9 +606,9 @@ function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number
   );
 }
 
-/** The GSM channel of a frequency on the 200 kHz raster (900 and 1800 MHz). */
+/** The GSM channel of a frequency on the 200 kHz raster (900 and 1800 MHz, the railways' channels included). */
 function arfcnOf(hz: number): number | null {
-  for (const n of [...Array(125).keys(), ...Array.from({ length: 49 }, (_, i) => 975 + i), ...Array.from({ length: 374 }, (_, i) => 512 + i)]) {
+  for (const n of [...Array(125).keys(), ...Array.from({ length: 84 }, (_, i) => 940 + i), ...Array.from({ length: 374 }, (_, i) => 512 + i)]) {
     const f = arfcnHz(n);
     if (f !== null && Math.abs(f - hz) < 60e3) return n;
   }
@@ -662,6 +680,14 @@ function withSaved(saved: IsmDevice[], live: IsmDevice[]): IsmDevice[] {
   return [...by.values()].sort((a, b) => b.last - a.last);
 }
 
+/** Where the devices on the card come from. */
+function sourceOf(messages: IsmEvent[]): string {
+  if (messages.every(isLora)) return tr("Read from LoRa packets.");
+  if (messages.every(isMeter)) return tr("Read from Wireless M-Bus telegrams. SDRetriever leaves the readings out.");
+  if (messages.every((m) => m.model === PULSES)) return tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.");
+  return messages.some((m) => isLora(m) || isMeter(m)) ? tr("Decoded by SDRetriever and rtl_433.") : tr("Decoded by rtl_433.");
+}
+
 type IsmProps = { sensing: Sensing | null; saved: { devices: IsmDevice[]; at: number } | null; canSense: boolean; emitterId?: number; freq: number };
 
 function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
@@ -679,13 +705,7 @@ function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
               })} ${tr("Scan paused.")}`
             : tr("Tuning…")
           : devices.length
-            ? devices.every((d) => isLora(d.message))
-              ? tr("Read from LoRa packets.")
-              : devices.every((d) => d.model === PULSES)
-                ? tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.")
-                : devices.some((d) => isLora(d.message))
-                  ? tr("Decoded by rtl_433 and from LoRa packets.")
-                  : tr("Decoded by rtl_433.")
+            ? sourceOf(devices.map((d) => d.message))
             : tr("Sensors transmit every minute or so, so only listening for a while will catch them.")}
       </p>
       {devices.length > 0 && (

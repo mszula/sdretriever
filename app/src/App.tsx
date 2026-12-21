@@ -11,6 +11,7 @@ import { SignalDetail } from "./components/SignalDetail.tsx";
 import { SignalList } from "./components/SignalList.tsx";
 import { More, PageHead, Switch } from "./components/ui.tsx";
 import { Waterfall } from "./components/Waterfall.tsx";
+import { dronesOf } from "./drones.ts";
 import { tr, trn } from "./i18n.ts";
 import { go, select, useRoute, type Page } from "./router.ts";
 import { SCREENS, screenOf } from "./screens.ts";
@@ -99,7 +100,7 @@ export function App() {
     content = (
       <>
         <ScreenHeader id={page} />
-        <ScreenSummary id={page} entries={mine} selected={selected} />
+        <ScreenSummary id={page} entries={mine} drones={dronesOf(entries)} selected={selected} />
         {mine.length > 0 && <More title={tr("All signals ({n})", { n: mine.length })}>{list(mine, false)}</More>}
       </>
     );

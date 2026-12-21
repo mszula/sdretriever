@@ -29,6 +29,13 @@ const OPERATORS: Record<string, string> = {
   "260-15": "Aero2",
   "260-16": "Aero2",
   "260-17": "Aero2",
+  // the railways' own networks (GSM-R)
+  "202-04": "OSE", "204-21": "ProRail", "206-02": "Infrabel", "208-14": "SNCF Réseau", "214-51": "Adif", "216-99": "MÁV",
+  "220-21": "Infrastruktura železnice Srbije", "222-30": "RFI", "226-19": "CFR", "228-06": "SBB", "230-98": "Správa železnic",
+  "231-99": "ŽSR", "232-91": "ÖBB", "234-12": "Network Rail", "234-13": "Network Rail", "235-95": "Network Rail",
+  "238-23": "Banedanmark", "240-21": "Trafikverket", "242-20": "Bane NOR", "242-21": "Bane NOR", "244-17": "Finnish Transport Agency",
+  "246-05": "LTG Infra", "260-35": "PKP PLK", "262-10": "DB InfraGO", "262-60": "DB InfraGO", "268-12": "Infraestruturas de Portugal",
+  "270-71": "CFL", "284-07": "NRIC", "293-10": "SŽ-Infrastruktura",
   get "260-34"() { return tr("NetWorkS! (shared T-Mobile and Orange network)"); },
 };
 
@@ -38,10 +45,15 @@ export function operatorName(mcc: string, mnc: string): string {
   return name ? `${name} (${mcc}-${mnc})` : tr("network {mcc}-{mnc}, {country}", { mcc, mnc, country: country(Number(mcc)) });
 }
 
-/** Downlink frequency of a GSM channel (ARFCN) in the 900 and 1800 MHz bands. */
+/** GSM's channels 940–974, 918.2–925 MHz, are the railways' (3GPP TS 45.005, "R-GSM 900" and "ER-GSM 900"): a cell
+ *  read there is GSM-R whatever the country. */
+export const gsmName = (hz: number): string => (hz >= 918.1e6 && hz <= 925.1e6 ? "GSM-R" : "GSM");
+
+/** Downlink frequency of a GSM channel (ARFCN) in the 900 (railways' included) and 1800 MHz bands. */
 export function arfcnHz(n: number): number | null {
   if (n >= 1 && n <= 124) return 935.2e6 + 0.2e6 * (n - 1);
   if (n === 0) return 935e6;
+  if (n >= 940 && n <= 974) return 918.2e6 + 0.2e6 * (n - 940);
   if (n >= 975 && n <= 1023) return 925.2e6 + 0.2e6 * (n - 975);
   if (n >= 512 && n <= 885) return 1805.2e6 + 0.2e6 * (n - 512);
   return null;

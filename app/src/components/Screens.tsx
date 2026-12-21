@@ -6,15 +6,17 @@ import { categoryLabel } from "../ble.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
+import { droneFacts, droneName, type HeardDrone } from "../drones.ts";
 import { ago, clock, num, tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, mergeMessage } from "../lora.ts";
+import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entrySignature, freqText, tvName } from "../names.ts";
-import { lteWidthMhz, operatorName } from "../plmn.ts";
+import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import type { IsmDevice } from "../radio/protocol.ts";
 import { region } from "../region.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
@@ -50,7 +52,11 @@ export function ScreenHeader({ id }: { id: ScreenId }) {
 
 type Props = { entries: Entry[]; selected?: Entry };
 
-export function ScreenSummary({ id, ...props }: Props & { id: ScreenId }) {
+/** "14:05" today, "2 days ago" before. */
+const when = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? clock(at) : ago(at));
+
+/** `drones`: heard on Wi-Fi and Bluetooth, shown with the aircraft. */
+export function ScreenSummary({ id, drones, ...props }: Props & { id: ScreenId; drones: HeardDrone[] }) {
   switch (id) {
     case "radio":
       return <RadioSummary {...props} />;
@@ -61,7 +67,7 @@ export function ScreenSummary({ id, ...props }: Props & { id: ScreenId }) {
     case "wireless":
       return <WirelessSummary {...props} />;
     case "aviation":
-      return <AviationSummary {...props} />;
+      return <AviationSummary {...props} drones={drones} />;
     case "voice":
       return <VoiceSummary {...props} />;
     case "devices":
@@ -228,6 +234,7 @@ function CellularSummary({ entries }: Props) {
     .filter((e) => e.identity?.lte)
     .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort(byFreq);
+  const systems = ["GSM", "GSM-R"].map((name) => ({ name, cells: gsm.filter((e) => gsmName(shownFreq(e)) === name) })).filter((x) => x.cells.length > 0);
   const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.gsm);
   if (!lte.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
   // one row per carrier: pieces of one carrier point at the same EARFCN
@@ -266,17 +273,17 @@ function CellularSummary({ entries }: Props) {
           {unread}
         </Part>
       )}
-      {gsm.length > 0 && (
-        <Part wide title="GSM" note={trn(gsm.length, "{n} carrier", "{n} carriers")}>
+      {systems.map(({ name, cells }) => (
+        <Part key={name} wide title={name === "GSM-R" ? tr("GSM-R, the railway's network") : name} note={trn(cells.length, "{n} carrier", "{n} carriers")}>
           <Table
             head={[tr("Network"), "LAC", tr("Cell"), tr("Frequency")]}
-            rows={gsm.map((e) => {
+            rows={cells.map((e) => {
               const g = e.identity!.gsm!;
               return { key: e.key, cells: [network(e, operatorName(g.mcc!, g.mnc!)), g.lac ?? "–", g.cell_id ?? "–", freqText(shownFreq(e))] };
             })}
           />
         </Part>
-      )}
+      ))}
       {!carriers.length && other.length > 0 && <Part title="LTE / 5G">{unread}</Part>}
     </>
   );
@@ -287,7 +294,7 @@ function WirelessSummary({ entries, selected }: Props) {
   // every network once, with the signal it was last heard on
   const networks = new Map<string, { n: SeenNetwork; e: Entry }>();
   for (const e of wifi)
-    for (const n of e.identity?.wifi?.networks ?? []) {
+    for (const n of e.identity?.wifi?.networks.filter((x) => !x.drone) ?? []) {
       const had = networks.get(n.bssid);
       if (!had || n.last > had.n.last) networks.set(n.bssid, { n, e });
     }
@@ -348,7 +355,7 @@ function WirelessSummary({ entries, selected }: Props) {
   );
 }
 
-function AviationSummary({ entries, selected }: Props) {
+function AviationSummary({ entries, selected, drones }: Props & { drones: HeardDrone[] }) {
   const snap = useStore();
   const channel = useChannelRow();
   const adsb = entries.find((e) => e.identity?.class === "adsb");
@@ -382,6 +389,23 @@ function AviationSummary({ entries, selected }: Props) {
         {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
         {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
       </Part>
+      {drones.length > 0 && (
+        <Part title={tr("Drones (Remote ID)")} note={trn(drones.length, "{n} drone", "{n} drones")}>
+          <Rows
+            selected={selected}
+            items={drones.map((d) => ({
+              key: d.key,
+              kind: entrySignature(d.entry),
+              ink: "air" as const,
+              name: droneName(d.drone),
+              sub: droneFacts(d.drone, home).join(", "),
+              side: when(d.at),
+              entry: d.entry,
+            }))}
+          />
+          <p className="t-small muted">{tr("A drone also says where its operator stands. SDRetriever doesn't show that.")}</p>
+        </Part>
+      )}
       <Vdl2Section />
       {navaids.length > 0 && (
         <Part title={tr("Navigation beacons")}>
@@ -493,7 +517,8 @@ function DevicesSummary({ entries, selected }: Props) {
   }
   const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
   const lora = devices.filter((x) => isLora(x.d.message));
-  const sensors = devices.filter((x) => !isLora(x.d.message));
+  const meters = devices.filter((x) => isMeter(x.d.message));
+  const sensors = devices.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message));
   const r = region();
   const canSense = Object.keys(snap.radios).length > 0 && r.ism.some((hz) => store.canDo("sense", hz));
   // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…; and where its LoRa
@@ -509,7 +534,7 @@ function DevicesSummary({ entries, selected }: Props) {
       ink: "data",
       name: [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" "),
       sub: ismFacts(d.message).join(", ") || tr("no readings"),
-      side: new Date(d.last).toDateString() === new Date().toDateString() ? clock(d.last) : ago(d.last),
+      side: when(d.last),
       entry: e,
     }));
   return (
@@ -533,8 +558,13 @@ function DevicesSummary({ entries, selected }: Props) {
         {!sensing && blocked && <p className="t-small muted">{blocked}</p>}
       </Part>
       {lora.length > 0 && (
-        <Part title={tr("LoRa: Meshtastic and LoRaWAN")} note={trn(lora.length, "{n} device", "{n} devices")}>
+        <Part title={tr("LoRa: Meshtastic, MeshCore and LoRaWAN")} note={trn(lora.length, "{n} device", "{n} devices")}>
           <Rows selected={selected} items={rows(lora)} />
+        </Part>
+      )}
+      {meters.length > 0 && (
+        <Part title={tr("Utility meters")} note={trn(meters.length, "{n} meter", "{n} meters")}>
+          <Rows selected={selected} items={rows(meters)} />
         </Part>
       )}
       {sensors.length > 0 && (

@@ -1,6 +1,7 @@
 // Words for what the Bluetooth LE decoder (dsp/src/ble.rs) returns as numbers and keys.
 // Apple's Continuity codes come from reverse engineering. Nearby Info's activity codes
 // are left out: on current iPhones the old tables read nonsense ("driving" for a phone on a desk).
+import { droneName } from "./drones.ts";
 import { tr } from "./i18n.ts";
 import type { BleDevice } from "./radio/protocol.ts";
 
@@ -22,7 +23,7 @@ const UUID16: Record<number, string> = {
   0x1853: "Common Audio", 0xfcf1: "Google", 0xfd5a: "Samsung SmartTag", 0xfd69: "Samsung",
   0xfd6f: "Exposure Notification", 0xfe03: "Amazon", 0xfe07: "Sonos", 0xfe0f: "Philips Hue",
   0xfe2c: "Google Fast Pair", 0xfe59: "Nordic DFU", 0xfe78: "HP", 0xfe95: "Xiaomi MiBeacon", 0xfe9f: "Google",
-  0xfeaa: "Eddystone", 0xfeec: "Tile", 0xfeed: "Tile", 0xfef3: "Google", 0xfef5: "Dialog",
+  0xfeaa: "Eddystone", 0xfeec: "Tile", 0xfeed: "Tile", 0xfef3: "Google", 0xfef5: "Dialog", 0xfffa: "Remote ID",
 };
 
 const APPLE: Record<number, string> = {
@@ -86,6 +87,7 @@ const EDDYSTONE: Record<number, string> = {
 };
 
 export const BLE_CATEGORIES: Record<string, string> = {
+  get drone() { return tr("Drone"); },
   get scanner() { return tr("Device scanner"); },
   get apple_headphones() { return tr("Apple or Beats headphones"); },
   get airplay_receiver() { return tr("AirPlay receiver"); },
@@ -130,6 +132,7 @@ export function addressKind(kind: string): string {
 /** What one advertiser's packets say, one short phrase each. */
 export function bleFacts(d: BleDevice): string[] {
   const out: string[] = [];
+  if (d.drone) out.push(droneName(d.drone));
   for (const n of d.names) out.push(tr("name “{name}”", { name: n }));
   for (const c of d.companies) if (c !== 0x004c || !d.apple.length) out.push(COMPANIES[c] ?? tr("manufacturer {id}", { id: hex(c, 4) }));
   for (const t of d.apple) {

@@ -10,6 +10,7 @@ import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
+import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
 import { CALM_MS, keysOf, lookProgress, MIN_SWEEPS, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate, type Look } from "./recognition.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
@@ -2434,7 +2435,7 @@ export function skyOf(snap: Snapshot, saved: { aircraft: Aircraft[]; at: number 
 }
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }
@@ -2453,7 +2454,9 @@ function notify(title: string, body: string, tag: string) {
  *  (LTE and UMTS there are megahertz wide). */
 const isGsm = (s: DetectedSignal) =>
   s.freq_hi - s.freq_lo <= 600e3 &&
-  [[869e6, 894e6], [925e6, 960e6], [1805e6, 1880e6], [1930e6, 1990e6]].some(([lo, hi]) => s.freq >= lo && s.freq <= hi);
+  ([[869e6, 894e6], [925e6, 960e6], [1805e6, 1880e6], [1930e6, 1990e6]].some(([lo, hi]) => s.freq >= lo && s.freq <= hi) ||
+    // GSM-R, the railways' own; in other regions sensors and LoRa share these megahertz, but those come and go
+    (s.kind === "continuous" && s.freq >= 918e6 && s.freq < 925e6));
 
 /** A carrier in the VOR/ILS band, narrow enough to be one beacon (the sweep's ~100 kHz bins may merge two). */
 const isNavaid = (s: DetectedSignal) => s.freq >= 107.95e6 && s.freq <= 118e6 && s.freq_hi - s.freq_lo <= 400e3;

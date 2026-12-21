@@ -152,8 +152,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ofdm_dab" | "dab" => &[(170.0, 242.0), (1450.0, 1495.0)],
         // aeronautical radionavigation: VOR across 108–117.975, localizers on the odd tenths of 108–111.975
         "vor" => &[(107.9, 118.1)],
-        // base station transmit bands: 850, 900 (with E-GSM), 1800, 1900
-        "gsm" => &[(869.0, 894.0), (925.0, 960.0), (1805.0, 1880.0), (1930.0, 1990.0)],
+        // base station transmit bands: 850, 900 (with E-GSM and the railways' GSM-R from 918), 1800, 1900
+        "gsm" => &[(869.0, 894.0), (918.0, 960.0), (1805.0, 1880.0), (1930.0, 1990.0)],
         // professional radio: VHF, UHF and the 800/900 MHz bands
         "dmr" => &[(66.0, 88.0), (136.0, 174.0), (400.0, 480.0), (806.0, 941.0)],
         // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes)
@@ -173,13 +173,14 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
         "dect" => &[(1875.0, 1935.0)],
         "lora" => &crate::lora::BANDS,
+        "wmbus" => &[(863.0, 870.0)],
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -280,6 +281,14 @@ pub fn confirm_lora(c: &mut Classification, r: &crate::lora::Report) {
     if let Some(sw) = best.sync_word {
         c.evidence.push(ev_d("lora_sync", sw as f32, format!("0x{sw:02X}")));
     }
+}
+
+/// Utility meters: wireless M-Bus telegrams whose address passed its CRC.
+pub fn confirm_meters(c: &mut Classification, r: &crate::wmbus::Report) {
+    c.class = "wmbus";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("wmbus_telegrams", r.telegrams.len() as f32, r.telegrams[0].mode.to_string()));
 }
 
 /// An RS41 radiosonde: frames with a good CRC, its serial number and (with GPS) where it is.

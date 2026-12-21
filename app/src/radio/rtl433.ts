@@ -4,6 +4,7 @@
 // decoder knew; those come back as unrecognised transmitters (pulses.ts).
 import createRtl433 from "../rtl433/rtl_433.mjs";
 import wasmUrl from "../rtl433/rtl_433.wasm?url";
+import { METER, withoutReadings } from "../meters.ts";
 import { parseAnalyser, unknownTransmitters } from "../pulses.ts";
 
 /** One message as rtl_433 prints it: always a model, usually an id, the rest depends on the device. */
@@ -41,7 +42,9 @@ export async function decode433(cu8: Uint8Array, centerHz: number): Promise<Rtl4
   for (const l of lines) {
     if (!l.startsWith("{")) continue;
     try {
-      out.push(JSON.parse(l) as Rtl433Event);
+      const ev = JSON.parse(l) as Rtl433Event;
+      const kept = ev.model === METER ? withoutReadings(ev) : ev;
+      if (kept) out.push(kept);
     } catch {
       // a line cut short: skip it
     }

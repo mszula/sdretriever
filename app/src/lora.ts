@@ -1,11 +1,12 @@
-// LoRa transmitters as the device list, the signal card and the journal show them: Meshtastic nodes, LoRaWAN
-// devices and gateways, other LoRa links. dsp/src/lora.rs decodes the packets; here they become device messages
+// LoRa transmitters as the device list, the signal card and the journal show them: Meshtastic and MeshCore nodes,
+// LoRaWAN devices and gateways, other LoRa links. dsp/src/lora.rs decodes the packets; here they become device messages
 // of the same shape rtl_433's have (so they share the device list, the inventory and the journal), and words.
 import { num, tr, trn } from "./i18n.ts";
 import type { IsmEvent, LoraPacket } from "./radio/protocol.ts";
 
 /** Model names: the systems' own names, the same in every language (a gateway's is translated where shown). */
 export const MESHTASTIC = "Meshtastic";
+export const MESHCORE = "MeshCore";
 export const LORAWAN = "LoRaWAN";
 export const GATEWAY = "LoRaWAN gateway";
 export const LORA = "LoRa";
@@ -33,7 +34,18 @@ export function loraEvents(packets: LoraPacket[], centerHz: number, at = 0): Ism
     if (p.sync_word !== null) ev.sync = hex2(p.sync_word);
     const m = p.mesh;
     const w = p.lorawan;
-    if (m) {
+    const c = p.core;
+    if (c) {
+      ev.model = MESHCORE;
+      if (c.hops !== null) ev.hops = c.hops;
+      // only adverts say who sends; the rest is the network's traffic, all in one line
+      if (c.node) {
+        ev.id = c.node.id;
+        if (c.node.name) ev.name = c.node.name;
+        if (c.node.role) ev.role = c.node.role;
+        if (c.node.position) ev.position = true;
+      }
+    } else if (m) {
       Object.assign(ev, { model: MESHTASTIC, id: m.from });
       if (m.hop_start > 0) ev.hops = m.hop_start - m.hop_limit;
       if (m.via_mqtt) ev.mqtt = true;
@@ -94,6 +106,8 @@ export function loraIdentity(ev: IsmEvent): string {
   switch (ev.model) {
     case MESHTASTIC:
       return [ev.name ? (ev.short ? `${ev.name} (${ev.short})` : String(ev.name)) : null, ev.id].filter(Boolean).join(", ");
+    case MESHCORE:
+      return [ev.name, ev.id].filter(Boolean).join(", ");
     case LORAWAN:
       return ev.type === "join_request" ? `DevEUI ${ev.id}` : `DevAddr ${ev.id}`;
     case GATEWAY:
@@ -175,6 +189,26 @@ function roleName(n: number): string | null {
   }
 }
 
+/** What a MeshCore node is, from its advert. */
+function coreRole(r: string): string | null {
+  switch (r) {
+    case "companion":
+      return tr("companion radio");
+    case "repeater":
+      return tr("repeater");
+    case "room":
+      return tr("room server");
+    case "sensor":
+      return tr("sensor");
+    default:
+      return null;
+  }
+}
+
+function hopsText(hops: number): string {
+  return hops === 0 ? tr("heard directly") : trn(hops, "{n} hop away", "{n} hops away");
+}
+
 function lorawanType(t: string): string | null {
   switch (t) {
     case "join_request":
@@ -198,8 +232,7 @@ export function loraFacts(ev: IsmEvent): string[] {
     case MESHTASTIC: {
       if (ev.hw !== undefined) out.push(hwName(Number(ev.hw)));
       if (ev.role !== undefined) out.push(roleName(Number(ev.role)));
-      const hops = ev.hops === undefined ? null : Number(ev.hops);
-      if (hops !== null) out.push(hops === 0 ? tr("heard directly") : trn(hops, "{n} hop away", "{n} hops away"));
+      if (ev.hops !== undefined) out.push(hopsText(Number(ev.hops)));
       if (ev.mqtt) out.push(tr("through the internet (MQTT)"));
       if (ev.battery !== undefined) out.push(Number(ev.battery) > 100 ? tr("on external power") : tr("battery {value}%", { value: num(Number(ev.battery)) }));
       if (ev.temperature_C !== undefined) out.push(tr("temperature {value} °C", { value: num(Number(ev.temperature_C), 1) }));
@@ -209,6 +242,15 @@ export function loraFacts(ev: IsmEvent): string[] {
       out.push(ev.private ? tr("private channel") : ev.channel_name ? tr("public channel {name}", { name: String(ev.channel_name) }) : null);
       break;
     }
+    case MESHCORE:
+      if (ev.id === undefined) out.push(tr("traffic between nodes"));
+      else {
+        if (ev.role !== undefined) out.push(coreRole(String(ev.role)));
+        if (ev.hops !== undefined) out.push(hopsText(Number(ev.hops)));
+        if (ev.position) out.push(tr("shares its position"));
+      }
+      out.push(radio(ev));
+      break;
     case LORAWAN:
       out.push(ev.network === "ttn" ? "The Things Network" : ev.network === "private" ? tr("private network") : null);
       out.push(lorawanType(String(ev.type)));
