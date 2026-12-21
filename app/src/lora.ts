@@ -1,7 +1,10 @@
 // LoRa transmitters as the device list, the signal card and the journal show them: Meshtastic and MeshCore nodes,
-// LoRaWAN devices and gateways, radio amateurs' APRS stations, other LoRa links. dsp/src/lora.rs decodes the packets; here they become device messages
-// of the same shape rtl_433's have (so they share the device list, the inventory and the journal), and words.
+// LoRaWAN devices and gateways, radio amateurs' APRS stations, paragliders (gliders.ts has the words for these), other
+// LoRa links. dsp/src/lora.rs decodes the packets; here they become device messages of the same shape rtl_433's have
+// (so they share the device list, the inventory and the journal), and words.
 import { symbolName, weatherText } from "./aprs.ts";
+import { isBtc, mergeBtc } from "./btc.ts";
+import { FANET, fanetFields, isGlider, mergeGlider } from "./gliders.ts";
 import { num, tr, trn } from "./i18n.ts";
 import type { AprsWeather, IsmEvent, LoraPacket } from "./radio/protocol.ts";
 import { isWpan, mergeWpan } from "./zigbee.ts";
@@ -18,7 +21,8 @@ export const GATEWAY = "LoRaWAN gateway";
 export const LORA_APRS = "LoRa APRS";
 export const LORA = "LoRa";
 
-export const isLora = (ev: IsmEvent) => ev.lora === true;
+/** One of the systems below: what flies on FANET is LoRa too, but has its own place and words. */
+export const isLora = (ev: IsmEvent) => ev.lora === true && ev.model !== FANET;
 
 const hex2 = (v: number) => `0x${v.toString(16).toUpperCase().padStart(2, "0")}`;
 
@@ -43,7 +47,9 @@ export function loraEvents(packets: LoraPacket[], centerHz: number, at = 0): Ism
     const w = p.lorawan;
     const c = p.core;
     const a = p.aprs;
-    if (a) {
+    if (p.fanet) {
+      Object.assign(ev, fanetFields(p.fanet));
+    } else if (a) {
       // what the station says about itself; its messages to others and its position stay out
       Object.assign(ev, { model: LORA_APRS, id: a.call, hops: a.hops });
       if (a.symbol) ev.symbol = a.symbol;
@@ -112,6 +118,8 @@ export function loraSpan(p: LoraPacket): [number, number] {
 export function mergeMessage(old: IsmEvent, ev: IsmEvent): IsmEvent {
   if (isWpan(old) && isWpan(ev)) return mergeWpan(old, ev);
   if (isZwave(old) && isZwave(ev)) return mergeZwave(old, ev);
+  if (isBtc(old) && isBtc(ev)) return mergeBtc(old, ev);
+  if (isGlider(old) && isGlider(ev)) return mergeGlider(old, ev);
   return isLora(old) && isLora(ev) ? { ...old, ...ev } : ev;
 }
 

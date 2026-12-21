@@ -24,6 +24,7 @@ const base: LoraPacket = {
   mesh: null,
   core: null,
   aprs: null,
+  fanet: null,
 };
 
 const mesh = (m: Partial<Mesh>): Mesh => ({

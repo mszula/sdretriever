@@ -49,7 +49,7 @@ export const inkOfCategory = (c: Category): Ink | undefined => CATEGORY_INK[c];
 /** The ink of a recognised signal. AM voice in the airband counts as aviation, as on the pages (screenOf). */
 export function inkOf(family: Family, cls?: string, mhz?: number): Ink | undefined {
   if (cls === "adsb" || (cls === "am_voice" && mhz !== undefined && mhz >= 108 && mhz <= 137)) return "air";
-  if (cls === "ble") return "wifi";
+  if (cls === "ble" || cls === "btc") return "wifi";
   return FAMILY_INK[family];
 }
 
@@ -65,9 +65,12 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   ofdm_lte_nr: "lte",
   lte: "lte",
   nr: "lte",
+  nbiot: "lte",
   gsm: "gsm",
   ble: "ble",
+  btc: "ble",
   adsb: "adsb",
+  adsl: "adsb",
   tetra: "tetra",
   dect: "dect",
   ism_device: "sensor",
@@ -81,6 +84,9 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   dstar: "dmr",
   ysf: "dmr",
   p25: "dmr",
+  nxdn: "dmr",
+  dpmr: "dmr",
+  m17: "dmr",
   radiosonde: "sonde",
   vdl2: "vdl2",
   acars: "vdl2",

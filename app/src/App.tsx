@@ -13,10 +13,11 @@ import { More, PageHead, Switch } from "./components/ui.tsx";
 import { Waterfall } from "./components/Waterfall.tsx";
 import { dronesOf } from "./drones.ts";
 import { tr, trn } from "./i18n.ts";
+import { heardDevices } from "./ism.ts";
 import { go, select, useRoute, type Page } from "./router.ts";
 import { SCREENS, screenOf } from "./screens.ts";
 import { currentEntries, findEntry, type Entry } from "./signals.ts";
-import { useStore } from "./store.ts";
+import { store, useStore } from "./store.ts";
 
 function title(page: Page): string {
   if (page === "overview") return tr("Around you");
@@ -97,10 +98,11 @@ export function App() {
     );
   } else {
     const mine = entries.filter((e) => screenOf(e) === page);
+    const devices = heardDevices(entries, store.devicesBeside());
     content = (
       <>
         <ScreenHeader id={page} />
-        <ScreenSummary id={page} entries={mine} drones={dronesOf(entries)} selected={selected} />
+        <ScreenSummary id={page} entries={mine} drones={dronesOf(entries)} devices={devices} selected={selected} />
         {mine.length > 0 && <More title={tr("All signals ({n})", { n: mine.length })}>{list(mine, false)}</More>}
       </>
     );

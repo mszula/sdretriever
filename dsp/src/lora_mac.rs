@@ -1,4 +1,4 @@
-//! What rides on LoRa: LoRaWAN frames, Meshtastic and MeshCore packets, read only as far as they are public.
+//! What rides on LoRa: LoRaWAN frames, Meshtastic, MeshCore and FANET packets, read only as far as they are public.
 //!
 //! LoRaWAN: the MAC header, device address, frame counter and port go in the clear (the payload is encrypted with
 //! the device's keys); a join request names the device (DevEUI) and its join server. Downlinks from gateways have
@@ -18,6 +18,11 @@
 //! LoRa APRS: radio amateurs' packets as text ("SP0ABC-7>APLRT1,WIDE1-1:!…") after three octets `<`, FF, 01, a
 //! convention of the first trackers that the others kept. Of those only who sends, as what and the weather is
 //! passed on: aprs.rs shows the network itself on its own frequency.
+//!
+//! FANET (protocol.md and fmac.cpp in the repository 3s1d/fanet-stm32): paragliders and hang gliders tell each other
+//! where they are, and weather stations on the hills tell them the wind; all of it in the clear, for everybody
+//! around. Read: tracking, the name a device gives itself, weather stations and thermals. Of a message only that one
+//! was sent, and of somebody on the ground only the state (walking, landed, needs help), not where.
 
 use serde::Serialize;
 
@@ -641,6 +646,226 @@ pub fn aprs_payload(text: &str) -> Vec<u8> {
     [&APRS_MARK, text.as_bytes()].concat()
 }
 
+// ---------- FANET ----------
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fanet {
+    /// Manufacturer and device number, "11:2A3B".
+    pub address: String,
+    /// "tracking", "name", "service", "ground", "thermal", "message" or "other".
+    pub kind: &'static str,
+    /// The same words as in adsl.rs.
+    pub category: Option<&'static str>,
+    /// What the device calls itself; many pilots put their own name there.
+    pub name: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    /// As the instrument has it, m; the protocol does not say above what.
+    pub alt_m: Option<f32>,
+    pub speed_ms: Option<f32>,
+    /// A thermal's is its average.
+    pub climb_ms: Option<f32>,
+    pub track_deg: Option<f32>,
+    /// Weather stations.
+    pub temp_c: Option<f32>,
+    pub humidity: Option<f32>,
+    pub pressure_hpa: Option<f32>,
+    /// Weather stations and thermals; the wind comes from `wind_deg`.
+    pub wind_ms: Option<f32>,
+    pub gust_ms: Option<f32>,
+    pub wind_deg: Option<f32>,
+    /// On the ground: "walking", "vehicle", "bike", "boat", "needs_ride", "landed", "needs_help" (technical support),
+    /// "needs_medical_help", "distress" or "other".
+    pub state: Option<&'static str>,
+}
+
+/// Units a degree of latitude and of longitude; ADS-L took them over.
+const FANET_DEGREE: (f64, f64) = (93206.0, 46603.0);
+
+/// The low seven bits, five times as much when the eighth is set.
+fn fanet_scaled(b: u8) -> f32 {
+    (b & 0x7F) as f32 * if b & 0x80 != 0 { 5.0 } else { 1.0 }
+}
+
+/// The whole circle in an octet.
+fn fanet_heading(b: u8) -> f32 {
+    b as f32 * 360.0 / 256.0
+}
+
+fn fanet_place(b: &[u8]) -> (Option<f64>, Option<f64>) {
+    let at = |i: usize| (i32::from_le_bytes([0, b[i], b[i + 1], b[i + 2]]) >> 8) as f64;
+    (Some(at(0) / FANET_DEGREE.0), Some(at(3) / FANET_DEGREE.1))
+}
+
+/// Metres in eleven bits, four times as much when the twelfth is set.
+fn fanet_altitude(v: u16) -> f32 {
+    (v & 0x7FF) as f32 * if v & 0x800 != 0 { 4.0 } else { 1.0 }
+}
+
+/// 0.1 m/s in seven bits with a sign, five times as much when the eighth is set.
+fn fanet_climb(b: u8) -> f32 {
+    ((b << 1) as i8 >> 1) as f32 * if b & 0x80 != 0 { 0.5 } else { 0.1 }
+}
+
+/// Reads a packet that came with FANET's sync word and a good CRC.
+pub fn fanet(p: &[u8]) -> Option<Fanet> {
+    let (&[head, maker, lo, hi], mut b) = p.split_first_chunk::<4>()?;
+    let id = u16::from_le_bytes([lo, hi]);
+    // nobody has these numbers
+    if matches!(maker, 0 | 0xFF) || matches!(id, 0 | 0xFFFF) {
+        return None;
+    }
+    if head & 0x80 != 0 {
+        // an extended header: for one receiver, and signed
+        let (&ext, rest) = b.split_first()?;
+        b = rest.get(if ext & 0x20 != 0 { 3 } else { 0 } + if ext & 0x10 != 0 { 4 } else { 0 }..)?;
+    }
+    let mut f = Fanet {
+        address: format!("{maker:02X}:{id:04X}"),
+        kind: "other",
+        category: None,
+        name: None,
+        lat: None,
+        lon: None,
+        alt_m: None,
+        speed_ms: None,
+        climb_ms: None,
+        track_deg: None,
+        temp_c: None,
+        humidity: None,
+        pressure_hpa: None,
+        wind_ms: None,
+        gust_ms: None,
+        wind_deg: None,
+        state: None,
+    };
+    let kmh = |v: f32| Some(v / 3.6);
+    match head & 0x3F {
+        1 => {
+            let b = b.get(..11)?;
+            f.kind = "tracking";
+            (f.lat, f.lon) = fanet_place(b);
+            let v = u16::from_le_bytes([b[6], b[7]]);
+            let crafts = ["other", "paraglider", "hang_glider", "balloon", "glider", "light", "helicopter", "drone"];
+            f.category = Some(crafts[(v >> 12 & 7) as usize]);
+            f.alt_m = Some(fanet_altitude(v));
+            f.speed_ms = kmh(fanet_scaled(b[8]) * 0.5);
+            f.climb_ms = Some(fanet_climb(b[9]));
+            f.track_deg = Some(fanet_heading(b[10]));
+        }
+        2 => {
+            f.kind = "name";
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            let name: String = String::from_utf8_lossy(&b[..end]).chars().filter(|c| !c.is_control()).collect();
+            f.name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
+        }
+        3 => f.kind = "message",
+        4 => fanet_service(b, &mut f)?,
+        7 => {
+            f.kind = "ground";
+            f.state = Some(match b.get(6)? >> 4 {
+                1 => "walking",
+                2 => "vehicle",
+                3 => "bike",
+                4 => "boat",
+                8 => "needs_ride",
+                9 => "landed",
+                12 => "needs_help",
+                13 => "needs_medical_help",
+                // called for by hand, or by the device itself
+                14 | 15 => "distress",
+                _ => "other",
+            });
+        }
+        9 => {
+            let b = b.get(..11)?;
+            f.kind = "thermal";
+            (f.lat, f.lon) = fanet_place(b);
+            f.alt_m = Some(fanet_altitude(u16::from_le_bytes([b[6], b[7]])));
+            f.climb_ms = Some(fanet_climb(b[8]));
+            f.wind_ms = kmh(fanet_scaled(b[9]) * 0.5);
+            f.wind_deg = Some(fanet_heading(b[10]));
+        }
+        // acknowledgements, landmarks, settings, what the device is made of
+        0 | 5 | 6 | 8 | 10 => {}
+        _ => return None,
+    }
+    Some(f)
+}
+
+/// A service packet: a gateway to the internet, a weather station, or both. Its first octet says what follows.
+fn fanet_service(b: &[u8], f: &mut Fanet) -> Option<()> {
+    let has = |bit: u8| b[0] >> bit & 1 == 1;
+    let head = 1 + (*b.first()? & 1) as usize;
+    let data = [(6, 1), (5, 3), (4, 1), (3, 2), (1, 1)].iter().map(|&(bit, len)| if has(bit) { len } else { 0 }).sum::<usize>();
+    let mut b = b.get(head..)?;
+    // the place is always there with weather; whether a gateway without any may leave it out, the text leaves open
+    if b.len() >= 6 + data {
+        (f.lat, f.lon) = fanet_place(b);
+        b = &b[6..];
+    } else if b.len() != data {
+        return None;
+    }
+    f.kind = "service";
+    let mut next = || {
+        let (&v, rest) = b.split_first().unwrap_or((&0, &[]));
+        b = rest;
+        v
+    };
+    if has(6) {
+        f.temp_c = Some(next() as i8 as f32 * 0.5);
+    }
+    if has(5) {
+        f.wind_deg = Some(fanet_heading(next()));
+        f.wind_ms = Some(fanet_scaled(next()) * 0.2 / 3.6);
+        f.gust_ms = Some(fanet_scaled(next()) * 0.2 / 3.6);
+    }
+    if has(4) {
+        f.humidity = Some(next() as f32 * 0.4).filter(|h| *h <= 100.0);
+    }
+    if has(3) {
+        f.pressure_hpa = Some(430.0 + u16::from_le_bytes([next(), next()]) as f32 / 10.0);
+    }
+    Some(())
+}
+
+/// A FANET packet of a kind (its number in the protocol) from a made-up device, for tests and the demo.
+pub fn fanet_payload(maker: u8, id: u16, kind: u8, body: &[u8]) -> Vec<u8> {
+    [&[kind, maker], &id.to_le_bytes()[..], body].concat()
+}
+
+fn fanet_put_place(lat: f64, lon: f64) -> Vec<u8> {
+    let of = |v: f64, per_degree: f64| (v * per_degree).round() as i32;
+    [&of(lat, FANET_DEGREE.0).to_le_bytes()[..3], &of(lon, FANET_DEGREE.1).to_le_bytes()[..3]].concat()
+}
+
+/// A value in seven bits, in fives with the eighth set when it takes that.
+fn fanet_put_scaled(v: f64) -> u8 {
+    let v = v.round();
+    if v.abs() > 63.0 { 0x80 | ((v / 5.0).round() as i8 as u8 & 0x7F) } else { v as i8 as u8 & 0x7F }
+}
+
+/// The body of a tracking packet (type 1); `craft`: 1 paraglider, 2 hang glider, 4 glider…
+pub fn fanet_tracking(craft: u8, lat: f64, lon: f64, alt_m: f64, speed_ms: f64, climb_ms: f64, track_deg: f64) -> Vec<u8> {
+    let alt = if alt_m > 2047.0 { 0x800 | (alt_m / 4.0).round() as u16 & 0x7FF } else { alt_m.round() as u16 };
+    let mut b = fanet_put_place(lat, lon);
+    // the top bit: it may be shown on the internet
+    b.extend((0x8000 | (craft as u16) << 12 | alt).to_le_bytes());
+    b.extend([fanet_put_scaled(speed_ms * 3.6 / 0.5), fanet_put_scaled(climb_ms / 0.1), (track_deg * 256.0 / 360.0).round() as i32 as u8]);
+    b
+}
+
+/// The body of a weather station's service packet (type 4); wind as the mean, gusts and where it comes from.
+pub fn fanet_weather(lat: f64, lon: f64, temp_c: f64, wind: (f64, f64, f64), humidity: f64, pressure_hpa: f64) -> Vec<u8> {
+    let mut b = vec![0b0111_1000];
+    b.extend(fanet_put_place(lat, lon));
+    b.push((temp_c * 2.0).round() as i8 as u8);
+    b.extend([(wind.2 * 256.0 / 360.0).round() as i32 as u8, fanet_put_scaled(wind.0 * 3.6 / 0.2), fanet_put_scaled(wind.1 * 3.6 / 0.2)]);
+    b.push((humidity / 0.4).round() as u8);
+    b.extend((((pressure_hpa - 430.0) * 10.0).round() as u16).to_le_bytes());
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,6 +884,77 @@ mod tests {
         assert_eq!(meshcore(&msg), Some(MeshCore { kind: "message", hops: None, node: None }));
         // with transport codes; an acknowledgement
         assert_eq!(meshcore(&[3 << 2, 9, 9, 9, 9, 0, 1, 2, 3, 4]).map(|m| (m.kind, m.hops)), Some(("ack", Some(0))));
+    }
+
+    #[test]
+    fn fanet_tracking_by_the_protocol() {
+        // an octet at a time as protocol.md lays them out: 10° N 20° E, a hang glider (2) at 4 · 600 m, 5 · 0.5 · 20
+        // km/h, −0.1 · 12 m/s, east, with a turn rate and the pressure's correction at the end
+        let (lat, lon) = (932_060i32.to_le_bytes(), 932_060i32.to_le_bytes());
+        let v = (1u16 << 15 | 2 << 12 | 1 << 11 | 600).to_le_bytes();
+        let p = [&[0x41, 0xDE, 0x3B, 0x2A][..], &lat[..3], &lon[..3], &v, &[0x80 | 20, 0x7F & -12i8 as u8, 64, 0, 0]].concat();
+        let f = fanet(&p).expect("tracking");
+        assert_eq!((&f.address[..], f.kind, f.category), ("DE:2A3B", "tracking", Some("hang_glider")));
+        assert_eq!((f.lat, f.lon, f.alt_m, f.track_deg), (Some(10.0), Some(20.0), Some(2400.0), Some(90.0)));
+        assert!((f.speed_ms.unwrap() - 50.0 / 3.6).abs() < 1e-4 && (f.climb_ms.unwrap() + 1.2).abs() < 1e-4);
+        // 24 bits with a sign just hold the globe
+        assert!(90.0 * FANET_DEGREE.0 < 8_388_608.0 && 180.0 * FANET_DEGREE.1 < 8_388_608.0 && 90.01 * FANET_DEGREE.0 > 8_388_608.0);
+        // for one receiver and signed: the payload comes nine octets later
+        let long = [&[0x81, 0xDE, 0x3B, 0x2A, 0x70, 1, 2, 3, 9, 9, 9, 9][..], &p[4..]].concat();
+        assert_eq!(fanet(&long), Some(f));
+        // and back through the builder
+        let f = fanet(&fanet_payload(0xDE, 7, 1, &fanet_tracking(1, -33.25, -70.5, 1234.0, 10.0, 7.5, 200.0))).unwrap();
+        assert!((f.lat.unwrap() + 33.25).abs() < 1e-5 && (f.lon.unwrap() + 70.5).abs() < 2e-5);
+        assert_eq!((f.alt_m, f.climb_ms, f.category), (Some(1234.0), Some(7.5), Some("paraglider")));
+        assert!((f.speed_ms.unwrap() - 10.0).abs() < 0.4 && (f.track_deg.unwrap() - 200.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn fanet_weather_names_and_people() {
+        let read = |kind: u8, body: &[u8]| fanet(&fanet_payload(0xDE, 0x2A3B, kind, body));
+        let w = read(4, &fanet_weather(1.5, -2.5, -3.5, (5.0, 9.0, 270.0), 64.0, 931.2)).unwrap();
+        assert_eq!((w.kind, w.temp_c, w.humidity), ("service", Some(-3.5), Some(64.0)));
+        assert_eq!((w.pressure_hpa, w.wind_deg), (Some(931.2), Some(270.0)));
+        assert!((w.wind_ms.unwrap() - 5.0).abs() < 0.15 && (w.gust_ms.unwrap() - 9.0).abs() < 0.15 && (w.lat.unwrap() - 1.5).abs() < 1e-5);
+        // a gateway with and without its place, one with an octet more in front and its battery at the end
+        let place = fanet_put_place(1.5, -2.5);
+        assert_eq!(read(4, &[0x80]).map(|f| (f.kind, f.lat)), Some(("service", None)));
+        assert!(read(4, &[&[0x80][..], &place].concat()).unwrap().lat.is_some());
+        let f = read(4, &[&[0x43, 0][..], &place, &[43, 9]].concat()).unwrap();
+        assert_eq!((f.temp_c, f.humidity, f.lat.is_some()), (Some(21.5), None, true));
+        assert_eq!(read(4, &[0x78, 1, 2, 3]), None);
+
+        assert_eq!(read(2, b"Demo\0rest").unwrap().name.as_deref(), Some("Demo"));
+        assert_eq!(read(2, b"").unwrap().name, None);
+        // a message is only counted
+        let f = read(3, b"\0meet me at the bar").unwrap();
+        assert_eq!((f.kind, f.name.is_none()), ("message", true));
+        assert!(!serde_json::to_string(&f).unwrap().contains("meet"));
+        // somebody on the ground: how, not where
+        let states = ["other", "walking", "vehicle", "bike", "boat", "other", "other", "other", "needs_ride", "landed"];
+        let calls = ["other", "other", "needs_help", "needs_medical_help", "distress", "distress"];
+        for (n, state) in states.into_iter().chain(calls).enumerate().map(|(n, s)| (n as u8, s)) {
+            let f = read(7, &[&place[..], &[n << 4 | 1]].concat()).unwrap();
+            assert_eq!((f.kind, f.state, f.lat, f.lon), ("ground", Some(state), None, None));
+        }
+        let t = read(9, &[&place[..], &[0x20, 0x33, 25, 40, 128]].concat()).unwrap();
+        assert_eq!((t.kind, t.alt_m, t.climb_ms, t.wind_deg), ("thermal", Some(800.0), Some(2.5), Some(180.0)));
+        assert_eq!(read(10, &[1, 2, 3]).unwrap().kind, "other");
+        // no device has these numbers, and there are no such types
+        let nobody = [(0, 1), (0xFF, 1), (0xDE, 0), (0xDE, 0xFFFF)];
+        assert!(nobody.iter().all(|&(maker, id)| fanet(&fanet_payload(maker, id, 2, b"x")).is_none()));
+        assert!((11..64).all(|kind| read(kind, &[1; 20]).is_none()));
+        // cut short anywhere, and with anything in it
+        let whole = fanet_payload(0xDE, 7, 1, &fanet_tracking(1, 1.0, 1.0, 100.0, 1.0, 1.0, 1.0));
+        assert!((0..whole.len()).all(|n| fanet(&whole[..n]).is_none()));
+        let mut s = 7u64;
+        for i in 0..20_000 {
+            let mut next = || {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (s >> 40) as u8
+            };
+            fanet(&(0..i % 40).map(|_| next()).collect::<Vec<u8>>());
+        }
     }
 
     #[test]

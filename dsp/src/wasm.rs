@@ -304,7 +304,7 @@ struct Identified {
     vor: Option<crate::vor::Report>,
     gsm: Option<crate::gsm::Report>,
     dmr: Option<crate::dmr::Summary>,
-    /// D-STAR, YSF or P25.
+    /// D-STAR, YSF, P25, NXDN, dPMR or M17.
     voice: Option<crate::voice::Summary>,
     sonde: Option<crate::sonde::Sonde>,
     vdl2: Option<crate::vdl2::Summary>,
@@ -318,6 +318,11 @@ struct Identified {
     wpan: Option<crate::wpan::Report>,
     /// Z-Wave networks nearer to this target than to any other in the capture.
     zwave: Option<crate::zwave::Report>,
+    nbiot: Option<crate::nbiot::Cell>,
+    /// Bluetooth Classic connections nearer to this target than to any other in the capture.
+    btc: Option<crate::btc::Report>,
+    /// Aircraft on ADS-L nearer to this target than to any other in the capture.
+    adsl: Option<crate::adsl::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -354,6 +359,9 @@ impl Identified {
             ais: None,
             wpan: None,
             zwave: None,
+            nbiot: None,
+            btc: None,
+            adsl: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -403,6 +411,44 @@ fn zwave_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], wid
     out
 }
 
+/// Bluetooth Classic connections in a capture from the 2.4 GHz band, each with the target nearest to one of the
+/// channels it was heard on: they hop over the whole band, so a connection has no place of its own.
+fn btc_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::btc::Report>> {
+    let mut out = vec![None; offsets.len()];
+    if fs < 4e6 || !(2395e6..=2490e6).contains(&center_hz) {
+        return out;
+    }
+    let Some(r) = crate::btc::report(iq, fs, center_hz) else { return out };
+    for p in r.piconets {
+        let gap = |i: usize, ch: u8| ((offsets[i] - (2402e6 + 1e6 * ch as f64 - center_hz)).abs() - widths[i] / 2.0).max(0.0);
+        let nearest = |i: usize| p.channels.iter().map(|&ch| gap(i, ch)).fold(f64::INFINITY, f64::min);
+        let Some(i) = (0..offsets.len()).min_by(|&a, &b| nearest(a).total_cmp(&nearest(b))) else { continue };
+        let own = out[i].get_or_insert(crate::btc::Report { piconets: Vec::new(), packets: 0, inquiry: r.inquiry, channels_heard: r.channels_heard, seconds: r.seconds });
+        own.packets += p.packets;
+        own.piconets.push(p);
+    }
+    out
+}
+
+/// Aircraft on ADS-L in a capture, each with the target it is on.
+fn adsl_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::adsl::Report>> {
+    let mut out = vec![None; offsets.len()];
+    let near = |i: usize, at: f64| ((offsets[i] - at).abs() - widths[i] / 2.0).max(0.0);
+    let could = |(off, w): (&f64, &f64)| *w < 600e3 && crate::adsl::in_range(center_hz + off - w / 2.0 - 60e3, center_hz + off + w / 2.0 + 60e3);
+    if !offsets.iter().zip(widths).any(could) {
+        return out;
+    }
+    let Some(r) = crate::adsl::scan(iq, fs, center_hz) else { return out };
+    for a in r.aircraft {
+        let at = a.freq_hz - center_hz;
+        let Some(i) = (0..offsets.len()).min_by(|&x, &y| near(x, at).total_cmp(&near(y, at))).filter(|&i| near(i, at) < 100e3) else { continue };
+        let own = out[i].get_or_insert(crate::adsl::Report { aircraft: Vec::new(), packets: 0, times: Vec::new(), other: 0, seconds: r.seconds });
+        own.packets += a.packets;
+        own.aircraft.push(a);
+    }
+    out
+}
+
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
 /// over several captures.
 #[wasm_bindgen]
@@ -437,6 +483,8 @@ impl Identifier {
         let tv = multiplex(&iq, fs, center_hz);
         let mut wpans = wpan_reports(&iq, fs, center_hz, offsets, widths);
         let mut zwaves = zwave_reports(&iq, fs, center_hz, offsets, widths);
+        let mut btcs = btc_reports(&iq, fs, center_hz, offsets, widths);
+        let mut adsls = adsl_reports(&iq, fs, center_hz, offsets, widths);
         for (i, ((off, w), key)) in offsets.iter().zip(widths).zip(keys).enumerate() {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
@@ -526,24 +574,27 @@ impl Identifier {
             }
             // narrow channels where professional radio works: DMR's sync patterns
             let hz = center_hz + off;
-            let dmr = if f.width_hz < 40e3 && [(136e6, 174e6), (400e6, 480e6), (806e6, 941e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
+            let mut dmr = if f.width_hz < 40e3 && [(136e6, 174e6), (400e6, 480e6), (806e6, 941e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
                 // the sweep knows the channel only to its bin: the strongest line nearby is inside it
                 let at = crate::am::carrier_offset(&iq, fs, *off);
                 crate::dmr::report(&iq, fs, at).filter(|s| s.bursts >= 3)
             } else {
                 None
             };
-            if let Some(s) = &dmr {
-                classify::confirm_dmr(&mut classification, s);
-            }
-            // the amateurs' digital voice and P25, on the same kind of channels
-            let voice = if dmr.is_none() && f.width_hz < 40e3 && [(136e6, 174e6), (380e6, 512e6), (746e6, 941e6), (1240e6, 1300e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
+            // The amateurs' digital voice, P25, NXDN and dPMR, on the same kind of channels. DMR's sync turns up in M17
+            // and YSF now and then, so without a call or a colour code they are asked too, and win
+            let sure = dmr.as_ref().is_some_and(|s| !s.calls.is_empty() || !s.colour_codes.is_empty());
+            let voice = if !sure && f.width_hz < 40e3 && [(66e6, 88e6), (136e6, 174e6), (380e6, 512e6), (746e6, 941e6), (1240e6, 1300e6)].iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
                 crate::voice::report(&iq, fs, crate::am::carrier_offset(&iq, fs, *off))
             } else {
                 None
             };
             if let Some(s) = &voice {
+                dmr = None;
                 classify::confirm_voice(&mut classification, s);
+            }
+            if let Some(s) = &dmr {
+                classify::confirm_dmr(&mut classification, s);
             }
             // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
             let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) {
@@ -590,6 +641,16 @@ impl Identifier {
             if let Some(r) = &gsm {
                 classify::confirm_gsm(&mut classification, r);
             }
+            // NB-IoT: a cellular carrier one resource block wide, on its own or beside an LTE carrier
+            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
+                let half = w.max(180e3) / 2.0 + 60e3;
+                crate::nbiot::carrier(&iq, fs, center_hz, off - half, off + half)
+            } else {
+                None
+            };
+            if let Some(cell) = &nbiot {
+                classify::confirm_nbiot(&mut classification, cell);
+            }
             // utility meters on their one channel, wherever the target covers it
             let meters = if (hz - crate::wmbus::CHANNEL_HZ).abs() < w / 2.0 + 150e3 { crate::wmbus::report(&iq, fs, center_hz) } else { None };
             if let Some(r) = &meters {
@@ -599,9 +660,13 @@ impl Identifier {
             if let Some(r) = &zwave {
                 classify::confirm_zwave(&mut classification, r);
             }
+            let adsl = adsls[i].take().filter(|_| meters.is_none() && zwave.is_none());
+            if let Some(r) = &adsl {
+                classify::confirm_adsl(&mut classification, r);
+            }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || !nr.is_empty();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -615,6 +680,11 @@ impl Identifier {
             let wpan = wpans[i].take();
             if let Some(r) = wpan.as_ref().filter(|_| wifi.is_none() && ble.is_none() && !classification.class.contains("wifi")) {
                 classify::confirm_wpan(&mut classification, r);
+            }
+            // what is wider than a few of its channels is something else, with a connection hopping through it
+            let btc = btcs[i].take();
+            if let Some(r) = btc.as_ref().filter(|_| *w < 4e6 && wifi.is_none() && ble.is_none() && wpan.is_none() && !classification.class.contains("wifi")) {
+                classify::confirm_btc(&mut classification, r);
             }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
@@ -694,13 +764,21 @@ impl Identifier {
                     let best = zwave.as_ref().and_then(|r| r.networks.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
                     (best.map(|n| n.freq_hz), None)
                 }
+                "nbiot" => {
+                    let f0 = nbiot.as_ref().map(|c| c.freq_hz);
+                    (f0, f0)
+                }
+                "adsl" => {
+                    let best = adsl.as_ref().and_then(|r| r.aircraft.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
+                    (best.map(|a| a.freq_hz), best.and_then(|a| [868.2e6, 868.4e6, 869.525e6].into_iter().find(|c| (a.freq_hz - c).abs() < 20e3)))
+                }
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -1034,6 +1112,13 @@ pub fn zwave_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValu
     report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Aircraft on ADS-L in a cs8 stretch centred on `center_hz` (the device monitor); null when none.
+#[wasm_bindgen]
+pub fn adsl_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let report = crate::adsl::scan_cs8(cs8, fs, center_hz);
+    report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// LoRa packets between `lo_hz` and `hi_hz` from the centre of a cs8 stretch (the device monitor), read from the
 /// bytes as needed.
 #[wasm_bindgen]
@@ -1055,6 +1140,51 @@ pub fn wpan_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue
     let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
     iq.iter_mut().for_each(|v| *v -= mean);
     crate::wpan::report(&iq, fs, center_hz).serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Bluetooth Classic connections in a cs8 stretch from the 2.4 GHz band (the device monitor); null when none.
+#[wasm_bindgen]
+pub fn btc_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let mut iq = cs8_to_complex(cs8);
+    let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
+    iq.iter_mut().for_each(|v| *v -= mean);
+    crate::btc::report(&iq, fs, center_hz).serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Adds what `add` puts into a complex buffer onto a cs8 one.
+fn onto_cs8(cs8: &mut [u8], add: impl FnOnce(&mut [Complex32])) {
+    let mut x = cs8_to_complex(cs8);
+    add(&mut x);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
+/// The demo's Bluetooth Classic connections (a headset call and music), added onto a cs8 buffer centred on `center_hz`, `t0`
+/// seconds into their hopping.
+#[wasm_bindgen]
+pub fn add_btc(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    onto_cs8(cs8, |x| crate::btc::add_demo(x, fs, center_hz, t0));
+}
+
+/// The demo's glider (ADS-L) and paraglider (FANET) near `lat`, `lon`, added onto a cs8 buffer centred on
+/// `center_hz`, `t0` seconds into their schedule.
+#[wasm_bindgen]
+pub fn add_gliders(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64, lat: f64, lon: f64) {
+    onto_cs8(cs8, |x| {
+        crate::adsl::add_demo(x, fs, center_hz, t0, lat, lon);
+        crate::lora::add_fanet_demo(x, fs, center_hz, t0, lat, lon);
+    });
+}
+
+/// The demo's NB-IoT carrier as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into its frames.
+#[wasm_bindgen]
+pub fn synth_nbiot(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::nbiot::synth::downlink(fs, offset_hz, t0, seconds, 0.02, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
 }
 
 /// The demo's Zigbee and Thread networks, added onto a cs8 buffer centred on `center_hz`, `t0` seconds into their
@@ -1411,7 +1541,7 @@ pub fn synth_dmr(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
         .collect()
 }
 
-/// The other digital voice modes on one channel (D-STAR, YSF, P25): IQ in, who talks to whom out.
+/// The other digital voice modes on one channel (D-STAR, YSF, P25, NXDN, dPMR, M17): IQ in, who talks to whom out.
 #[wasm_bindgen]
 pub struct VoiceListener {
     inner: crate::voice::Listener,
@@ -1434,10 +1564,10 @@ impl VoiceListener {
     }
 }
 
-/// The demo's D-STAR repeater as cs8 at `fs`, `offset_hz` from the centre: one transmission.
+/// One transmission in a digital voice mode ("NXDN", "dPMR", "M17", "P25"…) as cs8 at `fs`, `offset_hz` from the centre.
 #[wasm_bindgen]
-pub fn synth_dstar(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    crate::voice::synth_capture(seconds, fs, offset_hz, 0.03, seed as u64)
+pub fn synth_voice(mode: &str, fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::voice::synth_capture_of(mode, seconds, fs, offset_hz, 0.03, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

@@ -8,7 +8,9 @@ import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
-import { ismIdentity, ismModel } from "./ism.ts";
+import { isBtc } from "./btc.ts";
+import { isGlider } from "./gliders.ts";
+import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
@@ -32,7 +34,7 @@ import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import { RTL_USB_FILTERS } from "./radio/rtlsdr-ids.ts";
 import { carriersAt, nrCentres, nrNames } from "./carriers.ts";
 import { sondeName } from "./sonde.ts";
-import { dmrCallText, voiceCallText } from "./voice.ts";
+import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
 import { isZwave } from "./zwave.ts";
 import type {
@@ -372,7 +374,7 @@ export type DmrSession = {
   emitterId?: number;
   summary: DmrSummary | null;
   recent: DmrBurst[];
-  /** D-STAR, YSF and P25, looked for at the same time. */
+  /** D-STAR, YSF, M17, P25, NXDN and dPMR, looked for at the same time. */
   voice: VoiceReport | null;
   seconds: number;
   live: boolean;
@@ -1181,7 +1183,7 @@ class Store {
         for (const c of m.voice.calls.slice(d.voice?.calls.length ?? 0)) {
           void this.log({ at: Date.now(), kind: "call", emitterId: d.emitterId, freq: d.freqHz, name: [c.mode, voiceCallText(c)].filter(Boolean).join(", "), family: "voice" });
         }
-        this.set({ dmr: { ...d, summary: m.summary, recent: m.recent, voice: m.voice, seconds: m.seconds } });
+        this.set({ dmr: { ...d, summary: dmrPart(m.summary, m.voice), recent: m.recent, voice: m.voice, seconds: m.seconds } });
         break;
       }
       case "aprsListening":
@@ -1225,8 +1227,7 @@ class Store {
             const known =
               this.devicesBase.has(key) ||
               (sn.emitterId !== undefined && this.inventory.emitters.get(sn.emitterId)?.identity?.ism?.devices.some((d) => d.key === key));
-            const freq = isWpan(ev) ? Number(ev.freq) * 1e6 : sn.freqHz;
-            if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq, name: deviceName(ev), family: "data" });
+            if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq: heardHz(ev, sn), name: deviceName(ev), family: deviceFamily(ev) });
           }
         }
         devices.sort((a, b) => b.last - a.last);
@@ -1709,9 +1710,8 @@ class Store {
         }
         if (id === undefined) continue;
         const at = carriersAt(r, this.inventory.emitters.get(id)?.freq);
-        // Zigbee caught beside Wi-Fi or Bluetooth goes on the Devices page, not on their card
-        const ism = r.wpan && r.classification.class !== "wpan" ? null : (r.ism ?? null);
-        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice);
+        const ism = cardAndBeside(r.ism, r.classification.class).card;
+        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice, r.nbiot);
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -1723,7 +1723,8 @@ class Store {
       }
     }
     for (const r of results) {
-      if (r.wpan && r.classification.class !== "wpan" && r.ism?.length) await this.addDevices(r.ism);
+      const { beside } = cardAndBeside(r.ism, r.classification.class);
+      if (beside.length) await this.addDevices(beside);
       if (r.ais) await this.addShips(r.ais, Date.now() - HEARD_AGO_MS);
       if (r.acars?.messages.length) await this.keepAcars(r.acars.messages, Date.now() - HEARD_AGO_MS);
     }
@@ -1826,6 +1827,7 @@ class Store {
         if (i.gsm?.mcc) mccs.push(Number(i.gsm.mcc));
         for (const p of i.lte?.cell?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
         for (const p of i.nr?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
+        for (const p of i.nbiot?.plmns ?? []) mccs.push(Number(p.mcc));
         if (i.tetra) mccs.push(i.tetra.mcc);
       }
       const g = guessFromNetworks(mccs) ?? guessFromTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -2014,6 +2016,11 @@ class Store {
     this.freed(sn.radio);
   }
 
+  /** Devices heard by monitoring, which has no signal's card to put them on: saved ones, and what is heard right now. */
+  devicesBeside(): IsmDevice[] {
+    return [...this.inventory.devices.values(), ...(this.snap.sensing?.devices ?? [])];
+  }
+
   /** Devices as saved before this monitoring session, to add its counts to. */
   private devicesBase = new Map<string, SavedDevice>();
   private devicesSavedAt = 0;
@@ -2022,13 +2029,12 @@ class Store {
   private mergedDevices(sn: Sensing): SavedDevice[] {
     return sn.devices.map((d) => {
       const b = this.devicesBase.get(d.key);
-      // Zigbee's monitor goes over the whole of 2.4 GHz
-      const freqHz = isWpan(d.message) ? Number(d.message.freq) * 1e6 : sn.freqHz;
+      const freqHz = heardHz(d.message, sn);
       return b ? { ...d, count: b.count + d.count, first: Math.min(b.first, d.first), message: mergeMessage(b.message, d.message), freqHz } : { ...d, freqHz };
     });
   }
 
-  /** Devices heard outside a monitoring session, on the Devices page. */
+  /** Devices heard outside a monitoring session, for the pages that list them. */
   private async addDevices(events: IsmEvent[]) {
     const now = Date.now();
     const out = new Map<string, SavedDevice>();
@@ -2037,7 +2043,7 @@ class Store {
       const o = out.get(key) ?? this.inventory.devices.get(key);
       const freqHz = Number(ev.freq) * 1e6;
       out.set(key, o ? { ...o, count: o.count + 1, last: now, message: mergeMessage(o.message, ev), freqHz } : { key, model: ev.model, count: 1, first: now, last: now, message: ev, freqHz });
-      if (!o) void this.log({ at: now, kind: "device", freq: freqHz, name: deviceName(ev), family: "data" });
+      if (!o) void this.log({ at: now, kind: "device", freq: freqHz, name: deviceName(ev), family: deviceFamily(ev) });
     }
     await this.inventory.saveDevices([...out.values()]);
   }
@@ -2214,7 +2220,7 @@ class Store {
     return best?.id;
   }
 
-  // ---------- digital voice: DMR, D-STAR, YSF, P25 ----------
+  // ---------- digital voice: DMR, P25, NXDN, dPMR, D-STAR, YSF, M17 ----------
 
   /** Decodes digital voice on the channel at `freqHz`; the sweep pauses meanwhile. */
   listenDmr(freqHz: number, emitterId?: number) {
@@ -2677,8 +2683,14 @@ export function skyOf(snap: Snapshot, saved: { aircraft: Aircraft[]; at: number 
   return saved?.aircraft ?? [];
 }
 
+/** Where a device was heard: the monitor in 2.4 GHz goes over the whole band, so its messages say. */
+const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) ? Number(ev.freq) * 1e6 : sn.freqHz);
+
+/** The group a device belongs to, which gives its line in the journal the ink. */
+const deviceFamily = (ev: IsmEvent) => (isGlider(ev) ? "aviation" : isBtc(ev) ? "wifi" : "data");
+
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }

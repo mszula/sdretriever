@@ -160,6 +160,19 @@ pub fn confirm_nr(c: &mut Classification, cells: &[crate::nr::Cell]) {
     }
 }
 
+/// NB-IoT: a cell's synchronisation signals, and its system information when the capture was long enough for it.
+pub fn confirm_nbiot(c: &mut Classification, cell: &crate::nbiot::Cell) {
+    c.class = "nbiot";
+    c.family = "cellular";
+    c.confidence = if cell.mib { 0.99 } else { 0.9 };
+    let pcis: Vec<String> = std::iter::once(&cell.pci).chain(&cell.others).map(|p| p.to_string()).collect();
+    c.evidence.push(ev_d("nbiot_cell", cell.snr_db, pcis.join(", ")));
+    if let (Some(p), Some(tac)) = (cell.plmns.first(), cell.tac) {
+        let id = cell.cell_id.map_or(String::new(), |id| format!(" ECI {id}"));
+        c.evidence.push(ev_d("nbiot_sib1", tac as f32, format!("{}-{} TAC {tac}{id}", p.mcc, p.mnc)));
+    }
+}
+
 /// Where each service exists anywhere in the world, MHz (ITU allocations across all regions; generous).
 fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
     Some(match class {
@@ -174,8 +187,9 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // professional radio: VHF, UHF and the 800/900 MHz bands
         "dmr" => &[(66.0, 88.0), (136.0, 174.0), (400.0, 480.0), (806.0, 941.0)],
         // amateur bands from 50 MHz up
-        "dstar" | "ysf" => &[(50.0, 54.0), (144.0, 148.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
+        "dstar" | "ysf" | "m17" => &[(50.0, 54.0), (144.0, 148.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "p25" => &[(136.0, 174.0), (380.0, 512.0), (746.0, 941.0)],
+        "nxdn" | "dpmr" => &[(66.0, 88.0), (136.0, 174.0), (380.0, 520.0), (806.0, 941.0)],
         // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes)
         "radiosonde" => &[(400.0, 406.1), (1668.0, 1700.0)],
         // aeronautical VHF data links: 136.0–137 MHz in Europe, the airband elsewhere
@@ -186,16 +200,16 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
-        "ofdm_lte_nr" | "lte" | "nr" => &[(410.0, 7125.0)],
+        "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 7125.0)],
         "adsb" => &[(1085.0, 1095.0)],
-        "ble" => &[(2398.0, 2485.0)],
+        "ble" | "btc" => &[(2398.0, 2485.0)],
         // 802.11b DSSS exists only in 2.4 GHz
         "wifi_dsss" => &[(2398.0, 2500.0)],
         "wifi" => &[(2398.0, 2500.0), (4900.0, 7125.0)],
         "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
         "dect" => &[(1875.0, 1935.0)],
         "lora" => &crate::lora::BANDS,
-        "wmbus" => &[(863.0, 870.0)],
+        "wmbus" | "adsl" => &[(863.0, 870.0)],
         "wpan" => &[(2400.0, 2485.0)],
         // India and Europe; the Americas, Australia and East Asia
         "zwave" => &[(865.0, 870.0), (908.0, 927.0)],
@@ -205,7 +219,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -292,6 +306,9 @@ pub fn confirm_voice(c: &mut Classification, s: &crate::voice::Summary) {
     c.class = match *mode {
         "D-STAR" => "dstar",
         "YSF" => "ysf",
+        "NXDN" => "nxdn",
+        "dPMR" => "dpmr",
+        "M17" => "m17",
         _ => "p25",
     };
     c.family = "voice";
@@ -333,6 +350,22 @@ pub fn confirm_wpan(c: &mut Classification, r: &crate::wpan::Report) {
     c.family = "data";
     c.confidence = 0.99;
     c.evidence.push(ev_d("wpan_frames", r.packets as f32, r.networks.len().to_string()));
+}
+
+/// Bluetooth Classic: packets that begin with the same connection's access code.
+pub fn confirm_btc(c: &mut Classification, r: &crate::btc::Report) {
+    c.class = "btc";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("btc_packets", r.packets as f32, r.piconets.len().to_string()));
+}
+
+/// ADS-L: packets whose CRC held, from aircraft that say where they are.
+pub fn confirm_adsl(c: &mut Classification, r: &crate::adsl::Report) {
+    c.class = "adsl";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("adsl_packets", r.packets as f32, r.aircraft.len().to_string()));
 }
 
 /// Z-Wave: frames whose check held, from the networks named in their headers.

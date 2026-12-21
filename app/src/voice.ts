@@ -1,5 +1,5 @@
-// Digital voice in words: DMR, and D-STAR, YSF and P25 (dsp/src/dmr.rs, voice.rs). Only the open signalling: who
-// talks to whom, never the voice.
+// Digital voice in words: DMR, P25, NXDN and dPMR of the professionals, D-STAR, YSF and M17 of the amateurs
+// (dsp/src/dmr.rs, voice.rs). Only the open signalling: who talks to whom, never the voice.
 import { tr, trn } from "./i18n.ts";
 import type { DmrHeard, VoiceHeard } from "./inventory.ts";
 import type { DmrCall, DmrSummary, VoiceCall, VoiceReport } from "./radio/protocol.ts";
@@ -42,20 +42,23 @@ export function dmrCallText(c: Untimed<DmrCall>): string {
     .join(", ");
 }
 
-/** "everyone ← N0CALL, via N0RPT B" for the amateur modes, P25 the way DMR is. */
+/** Modes with numbers for names, as in DMR. */
+const NUMBERED = new Set(["P25", "NXDN", "dPMR"]);
+
+/** "everyone ← N0CALL, via N0RPT B" for the amateur modes, the professional ones the way DMR is. */
 export function voiceCallText(c: Untimed<VoiceCall>): string {
-  const p25 = c.mode === "P25";
+  const numbered = NUMBERED.has(c.mode);
   const to =
     c.to === null
       ? null
-      : p25
+      : numbered
         ? c.group === false
           ? tr("to radio {id}", { id: c.to })
           : tr("group {id}", { id: c.to })
         : ["CQCQCQ", "ALL"].includes(c.to)
           ? tr("everyone")
           : c.to;
-  const from = c.from === null ? null : p25 ? tr("radio {id}", { id: c.from }) : c.from;
+  const from = c.from === null ? null : numbered ? tr("radio {id}", { id: c.from }) : c.from;
   return [
     from === null && to === null ? tr("a call, nobody named yet") : to === null ? from : from === null ? to : `${to} ← ${from}`,
     c.via.length > 0 && tr("via {digi}", { digi: c.via.join(", ") }),
@@ -81,6 +84,11 @@ export function callLines(dmr: DmrHeard | null, voice: VoiceHeard | null, live: 
     ...(live?.voice?.calls ?? []).map((c) => ({ mode: c.mode, text: voiceCallText(c), first: at(c.first_s), last: at(c.last_s), ended: c.ended })),
   ].sort((a, b) => a.first - b.first);
 }
+
+/** DMR's part of a session, or null when it is only chance: its sync turns up in M17 and YSF now and then, though
+ *  never with a call or a colour code. */
+export const dmrPart = (summary: DmrSummary, voice: VoiceReport): DmrSummary | null =>
+  voice.frames && !summary.calls.length && !summary.colour_codes.length ? null : summary;
 
 /** What was heard since monitoring began, or null: nothing yet. */
 export function heardText(summary: DmrSummary | null, voice: VoiceReport | null, seconds: number): string | null {

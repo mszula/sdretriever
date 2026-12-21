@@ -49,6 +49,7 @@ DAB audio is decoded by the browser through WebCodecs. The crate only delivers t
 | LTE MIB and SIB1: bandwidth, operator, TAC, cell, band | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
 | 5G NR: cell ID and beam from the synchronisation block, then MIB and SIB1: operator, TAC, cell, band, width | `nr.rs`, `polar.rs`, `ldpc.rs` | `nr -- FILE.cs8 3650 20e6` |
 | GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours; GSM-R (the railways' network) the same way | `gsm.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
+| NB-IoT: cell ID, where the carrier sits, then operator, TAC and cell | `nbiot.rs` | `nbiot -- FILE.cs8 820.6 4.56e6` |
 
 LTE follows the path a phone takes: PSS and SSS, the PBCH, the PCFICH, the common PDCCH search space for SI-RNTI and the
 PDSCH with a max-log-MAP turbo decoder. It handles 1, 2 and 4 antenna ports. When SIB1 does not fit in a capture, the
@@ -60,6 +61,13 @@ SIB1 is, and SIB1 goes through an LDPC decoder. The app covers a wide block (up 
 records the cell once more, centred. Many carriers work only beside an LTE cell and broadcast no SIB1: of those you see
 the cell ID and the band. The decoder covers the bands below 7 GHz. So far it has run on synthetic cells only, not on a
 real one.
+
+NB-IoT is LTE squeezed into 180 kHz, for meters, trackers and sensors. `nbiot.rs` finds it by its own synchronisation
+signals (NPSS and NSSS), then reads the MIB, which takes 640 ms, and SIB1, which comes round in 2.56 s. Repetitions add
+up, so a cell is read well below the noise of its channel. It has read a real carrier at the edge of an LTE one, with two
+sectors of the same site on it. Carriers inside LTE and on a channel of their own have been checked on synthetic signals
+only. The app looks for NB-IoT where the sweep found a narrow signal, so it does not see one inside a wide LTE carrier.
+TDD carriers are not read.
 
 GSM-R is GSM on channels 940-974 (918.2-925 MHz), which the standard sets aside for railways in every country, so the
 channel alone tells the two apart once a cell has been read.
@@ -74,7 +82,15 @@ put real ones in issues or tests.
 | 802.11b beacons (DSSS, 1 and 2 Mb/s) | `wifi.rs` | `wifi -- FILE.cs8 2437` (20 MS/s) |
 | 802.11a/g beacons (OFDM, 6-54 Mb/s) | `wifi_ofdm.rs` | the same |
 | Bluetooth LE advertisements | `ble.rs` | `ble -- FILE.cs8 2404 8e6 2402` |
+| Bluetooth Classic: connections and what kind they are | `btc.rs` | `btc -- FILE.cs8 2422` (20 MS/s) |
 | Drones' Remote ID (ASTM F3411): serial number, type, position, height, speed | `remote_id.rs` | the two above |
+
+Bluetooth Classic hops over 79 channels, so a capture hears a share of a connection's packets. `btc.rs` reads their
+access code and header and never the payload: which part of the address the device in charge shows, on how many
+channels it was heard, and from the types and lengths of its packets whether it is a call, long packets (music or a
+file), other data or nothing at the moment. The address byte that the headers only imply (UAP) is given when a single
+clock fits them all. It has read connections in recordings of the real band, though not calls. The example numbers the
+connections instead of printing addresses.
 
 Drones put Remote ID in Wi-Fi beacons and in Bluetooth advertisements, and the app shows them with the aircraft. The
 decoder skips the messages that say who the operator is and where they stand. It does not hear Remote ID sent as Wi-Fi
@@ -89,6 +105,8 @@ NAN or Bluetooth long range.
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
+| ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
+| FANET on 868.2 MHz: paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
 | AM voice: finds active carriers and tells speech from ATIS | `am.rs` | `am` |
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
@@ -98,6 +116,13 @@ within 1 MHz of 131.5 MHz, and only messages with a good CRC count. It has been 
 A sonde's channel goes to all three decoders at once, because only the frames say who made it. What comes out is the same
 for each: number, position, height, climb, drift and a rough landing spot. A DFM spells its serial number over half a
 minute, so until then the app says only that a DFM is there. All four have been checked on synthetic frames only.
+
+ADS-L is how light aircraft in Europe tell everybody around where they are (EASA's ADS-L 4 SRD-860, Issue 2). `adsl.rs`
+reads its three ways of sending, all of them FSK, and counts only packets whose check held. An aircraft in privacy mode
+is counted without its address and place. FLARM shares the channels, but it is proprietary, so nothing in its frames is
+read. FANET does the same for paragliders over LoRa, and its weather stations tell the wind at launch sites. Of a FANET
+message the app says only that it was sent, and of a pilot on the ground how they are, not where. The device monitor
+hears both. They have been checked on synthetic packets only: none of the recordings here has a real one.
 
 VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
 fly.
@@ -109,15 +134,18 @@ fly.
 | TETRA base stations: network, colour code, location area, carrier | `tetra.rs` | `tetra` |
 | DECT base stations: RFPI and manufacturer | `dect.rs` | `dect` |
 | DMR signalling: colour code, talkgroups, radio IDs, no audio | `dmr.rs` | `dmr -- --scan FILE.cs8 435 10e6` searches every busy channel |
-| D-STAR, System Fusion (YSF) and P25 Phase 1: who talks to whom, no audio | `voice.rs` with `dstar.rs`, `ysf.rs`, `p25.rs` | `voice -- --scan FILE.cs8 435 10e6` searches every busy channel |
+| D-STAR, System Fusion (YSF), M17, P25 Phase 1, NXDN and dPMR: who talks to whom, no audio | `voice.rs` with `dstar.rs`, `ysf.rs`, `m17.rs`, `p25.rs`, `nxdn.rs`, `dpmr.rs` | `voice -- --scan FILE.cs8 435 10e6` searches every busy channel |
 | APRS: positions (plain, compressed, Mic-E), objects, messages, weather | `aprs.rs` | `aprs -- FILE.cs8 144.5 2e6` |
 | AIS: ships, shore stations and buoys on 161.975 and 162.025 MHz | `ais.rs` | `ais -- FILE.cs8 161.7 2e6` |
 
-Digital voice has one monitor in the app, which looks for DMR, D-STAR, YSF and P25 at the same time: a card cannot tell
-beforehand which of them a narrow channel carries. A mode counts only when its own check held (D-STAR's header CRC,
-YSF's FICH, P25's network identifier, for DMR a checksum or bursts that keep its 30 ms rhythm), never by a sync pattern
-alone. Of D-STAR and YSF, which only radio amateurs use, it shows call signs and repeaters. Of P25 it shows the open
-signalling: network access code, talkgroup, radio ID and whether the call is encrypted. D-STAR, YSF and P25 have been
+Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
+beforehand which of them a narrow channel carries. A mode counts only when its own check held (the CRC of D-STAR's
+header or M17's link setup, YSF's FICH, P25's network identifier, for NXDN and dPMR a CRC or several short ones that
+agree, for DMR a checksum or bursts that keep its 30 ms rhythm), never by a sync pattern alone. DMR's bursts turn up by
+chance in M17 and YSF, so without a call or a colour code DMR gives way to another mode. Of D-STAR, YSF and M17, which
+only radio amateurs use, the app shows call signs and repeaters. Of P25, NXDN and dPMR it shows the open signalling:
+the code that keeps users of a channel apart (NAC, RAN or colour code), talkgroup, radio ID and, except for dPMR,
+whether the call is encrypted. Of NXDN the control channels of trunked networks are not read. All but DMR have been
 checked on synthetic signals only.
 
 AIS is GMSK at 9600 bit/s in packets of 27 ms. `ais.rs` finds the start of a packet in the FM discriminator, then reads
@@ -137,7 +165,8 @@ a real recording.
 - Zigbee and Thread in 2.4 GHz (IEEE 802.15.4): `wpan.rs`, tried with `wpan -- FILE.cs8 2472.5 20e6`. It reads the MAC
   headers and beacons, which go out in the clear: the network's number and name, its channel and how many devices talk.
   What the devices say is encrypted. The app searches Wi-Fi captures for it, and its monitor goes over the whole band
-  20 MHz at a time. It has been checked on synthetic networks, and on real Wi-Fi and Bluetooth for false finds.
+  20 MHz at a time, for Bluetooth Classic as well. It has been checked on synthetic networks, and on real Wi-Fi and
+  Bluetooth for false finds.
 - Z-Wave below 1 GHz (ITU-T G.9959): `zwave.rs`, tried with `zwave -- FILE.cs8 868.7 4e6`. It knows the channels from
   published lists of the world's regions and all three data rates (9.6, 40 and 100 kbit/s), and reads the header of a
   frame, which goes out in the clear: the network's number (home ID) and which of its devices talk. The rest of the

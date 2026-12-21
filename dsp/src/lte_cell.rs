@@ -19,7 +19,7 @@ use crate::lte::{find_pss, pss, sss, to_lte_rate};
 use crate::turbo::{block_size, conv_decode, conv_positions, crc16, crc24a, gather, turbo_decode, turbo_positions, value_of};
 
 const N_RB_MAX: usize = 110;
-const SI_RNTI: u32 = 0xFFFF;
+pub(crate) const SI_RNTI: u32 = 0xFFFF;
 const FS_1: f64 = 1.92e6;
 
 /// Length-31 Gold sequence c(n) (§7.2).
@@ -125,7 +125,7 @@ impl Demod {
 }
 
 /// The 2·110 values of the cell-specific reference signal in slot `ns`, symbol `l` (§6.10.1.1).
-fn crs_seq(pci: u16, ns: usize, l: usize) -> Vec<Complex32> {
+pub(crate) fn crs_seq(pci: u16, ns: usize, l: usize) -> Vec<Complex32> {
     let id = pci as u32;
     let c_init = (1u32 << 10) * (7 * (ns as u32 + 1) + l as u32 + 1) * (2 * id + 1) + 2 * id + 1;
     let c = gold(c_init, 4 * N_RB_MAX);
@@ -232,7 +232,7 @@ fn estimate(grid: &Grid, lay: Layout, pci: u16, sf: usize, ports: usize) -> Vec<
 /// Single-port or transmit-diversity (SFBC) combining of REs in their mapping order; `h` holds each RE's
 /// channel per port. The output is scaled by the channel power (maximum-ratio weighting), which is what the
 /// soft decoders want.
-fn combine(y: &[Complex32], h: &[[Complex32; 4]], ports: usize) -> Vec<Complex32> {
+pub(crate) fn combine(y: &[Complex32], h: &[[Complex32; 4]], ports: usize) -> Vec<Complex32> {
     let mut out = Vec::with_capacity(y.len());
     match ports {
         1 => out.extend(y.iter().zip(h).map(|(r, h)| h[0].conj() * r)),
@@ -258,11 +258,11 @@ fn combine(y: &[Complex32], h: &[[Complex32; 4]], ports: usize) -> Vec<Complex32
     out
 }
 
-fn qpsk_llr(z: &[Complex32]) -> Vec<f32> {
+pub(crate) fn qpsk_llr(z: &[Complex32]) -> Vec<f32> {
     z.iter().flat_map(|v| [v.re, v.im]).collect()
 }
 
-fn descramble(llr: &mut [f32], c: &[u8]) {
+pub(crate) fn descramble(llr: &mut [f32], c: &[u8]) {
     for (v, &b) in llr.iter_mut().zip(c) {
         if b == 1 {
             *v = -*v;
@@ -774,13 +774,13 @@ pub struct Sib1 {
     pub value_tag: Option<u8>,
 }
 
-struct Bits<'a> {
-    b: &'a [u8],
-    i: usize,
+pub(crate) struct Bits<'a> {
+    pub(crate) b: &'a [u8],
+    pub(crate) i: usize,
 }
 
 impl Bits<'_> {
-    fn take(&mut self, n: usize) -> Option<u32> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<u32> {
         if self.i + n > self.b.len() {
             return None;
         }
@@ -1136,13 +1136,13 @@ pub mod synth {
         b
     }
 
-    fn qpsk(bits: &[u8]) -> Vec<Complex32> {
+    pub(crate) fn qpsk(bits: &[u8]) -> Vec<Complex32> {
         let a = std::f32::consts::FRAC_1_SQRT_2;
         bits.chunks(2).map(|p| Complex32::new(a * (1.0 - 2.0 * p[0] as f32), a * (1.0 - 2.0 * p[1] as f32))).collect()
     }
 
     /// Transmit-diversity precoding: per-port symbols for the same RE order.
-    fn precode(d: &[Complex32], ports: usize) -> Vec<Vec<Complex32>> {
+    pub(crate) fn precode(d: &[Complex32], ports: usize) -> Vec<Vec<Complex32>> {
         let a = std::f32::consts::FRAC_1_SQRT_2;
         let mut y = vec![vec![Complex32::default(); d.len()]; ports];
         match ports {
@@ -1182,16 +1182,16 @@ pub mod synth {
         }
     }
 
-    struct Rng(u64);
+    pub(crate) struct Rng(pub(crate) u64);
     impl Rng {
-        fn next(&mut self) -> f64 {
+        pub(crate) fn next(&mut self) -> f64 {
             self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             ((self.0 >> 11) as f64 + 0.5) / (1u64 << 53) as f64
         }
-        fn bit(&mut self) -> u8 {
+        pub(crate) fn bit(&mut self) -> u8 {
             (self.next() < 0.5) as u8
         }
-        fn gauss(&mut self) -> f32 {
+        pub(crate) fn gauss(&mut self) -> f32 {
             ((-2.0 * self.next().ln()).sqrt() * (2.0 * std::f64::consts::PI * self.next()).cos()) as f32
         }
     }

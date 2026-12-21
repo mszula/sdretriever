@@ -146,6 +146,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | AM, shortwave | 0.5-30 | stations, audio, FT8/WSPR | our own (`am.rs`), ft8_lib (C) | R (V4) | hard because of hardware |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
 | ADS-B | 1090 | callsign, altitude, position → map | our own (`adsb.rs`) | R H | exists |
+| ADS-L, FANET | 868.2, 868.4, 869.525 (FANET also 915-928 outside Europe) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
@@ -160,16 +161,18 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-2600 | PCI; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |
+| NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | our own (`nbiot.rs`) | R H | exists |
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
 | TETRA | 380-395, 410-430 | network, colour, LA | our own (`tetra.rs`) | H R | exists |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | our own (`dmr.rs`), modelled on dsd and MMDVM | H | exists |
-| D-STAR, YSF | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom (no audio) | our own (`dstar.rs`, `ysf.rs`) | R H | exists, checked on synthetic signals |
+| D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom (no audio) | our own (`dstar.rs`, `ysf.rs`, `m17.rs`) | R H | exists, checked on synthetic signals |
 | P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | our own (`p25.rs`) | R H | exists, checked on synthetic signals |
-| dPMR, NXDN | 146-174, 410-470 | colour code, groups, radio IDs | dsd-fme (C) | R | medium |
+| dPMR, NXDN | 146-174, 410-470 | colour code or RAN, groups, radio IDs, encryption for NXDN (no audio) | our own (`dpmr.rs`, `nxdn.rs`), after ETSI's and the NXDN Forum's specifications | R H | exists, checked on synthetic signals |
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | our own (`dect.rs`) | H | exists |
 | BLE | 2402-2480 | devices, manufacturer, Find My | our own (`ble.rs`) | H | exists |
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
 | Z-Wave | 865-869, 908-926 | networks (home ID), number of devices | our own (`zwave.rs`) | R H | exists, checked on synthetic signals |
+| Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | pictures of the Earth | SatDump (too big for WASM, our own decoder) + pass prediction | R H | hard, QFH antenna |
 | NOAA APT | 137 | nothing: the last one, NOAA-15, was switched off on 19.08.2025 | - | - | - |
@@ -239,13 +242,13 @@ Chrome, localhost (Vite)
 ## Legal scope
 
 The rule: we fully decode public and broadcast systems (radio, TV, ADS-B, AIS, APRS, amateur radio, radiosondes,
-weather satellites). Non-public systems (5G, LTE, GSM, TETRA, DMR, P25, pagers, LoRaWAN, wM-Bus, Zigbee, Thread, Z-Wave) only to
-the level of open broadcast metadata, without content, because the secrecy of communications under the Polish
-Electronic Communications Law (Prawo komunikacji elektronicznej) applies. This is not legal advice, only a safe
-default. A grey area that needs a deliberate decision: content from the public Meshtastic channel (the default key is
-public by design). Decision from 2026-12-06: from the public channel we read what a node says about itself (name,
-board, role, battery, sensor readings and the fact that it shares its position), but without the content of text
-messages and without coordinates. For private channels we stay with the open header.
+weather satellites). Non-public systems (5G, LTE, NB-IoT, GSM, TETRA, DMR, P25, NXDN, dPMR, pagers, LoRaWAN, wM-Bus,
+Bluetooth, Zigbee, Thread, Z-Wave) only to the level of open broadcast metadata, without content, because the secrecy
+of communications under the Polish Electronic Communications Law (Prawo komunikacji elektronicznej) applies. This is
+not legal advice, only a safe default. A grey area that needs a deliberate decision: content from the public Meshtastic
+channel (the default key is public by design). Decision from 2026-12-06: from the public channel we read what a node
+says about itself (name, board, role, battery, sensor readings and the fact that it shares its position), but without
+the content of text messages and without coordinates. For private channels we stay with the open header.
 
 ## Sources
 

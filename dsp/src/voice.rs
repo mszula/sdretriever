@@ -1,10 +1,13 @@
-//! Digital voice besides DMR: D-STAR (dstar.rs) and Yaesu System Fusion (ysf.rs), which radio amateurs use, and
-//! P25 Phase 1 (p25.rs), used by emergency services and others in North America, Australia and elsewhere. What comes
-//! out is who talks to whom. Voice is never decoded, nor is anything encrypted.
+//! Digital voice besides DMR: D-STAR (dstar.rs), Yaesu System Fusion (ysf.rs) and M17 (m17.rs), which radio amateurs
+//! use, P25 Phase 1 (p25.rs), used by emergency services and others in North America, Australia and elsewhere, and
+//! NXDN (nxdn.rs) and dPMR (dpmr.rs), the narrow modes of businesses. What comes out is who talks to whom. Voice is
+//! never decoded, nor is anything encrypted.
 //!
-//! All three send 4800 symbols a second in a 12.5 kHz channel, so one FM receiver feeds three decoders, and each
-//! looks for its own frames. A mode counts only when its own check passed (D-STAR: the header's CRC; YSF: the FICH's
-//! Golay code and CRC; P25: the NID's BCH code), never because of a sync pattern alone.
+//! Most of them send 4800 symbols a second in a 12.5 kHz channel, so one FM receiver feeds their decoders, and each
+//! looks for its own frames. dPMR and the slower NXDN send 2400 in 6.25 kHz: a second receiver with a narrower filter
+//! takes the first one's samples. A mode counts only when its own check passed (D-STAR: the header's CRC; YSF: the
+//! FICH's Golay code and CRC; P25: the NID's BCH code; M17: the link setup's CRC, or voice frames whose Golay words count
+//! in order; NXDN and dPMR: a message's CRC, or several short ones that agree), never because of a sync pattern alone.
 //!
 //! This file has what they share: the matched filter with the search for a sync pattern, the Viterbi decoder, the
 //! Golay code, the list of calls and the synthetic signals.
@@ -12,28 +15,32 @@
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::filter::{ComplexDecimator, lowpass};
 use crate::receiver::{Mode, Receiver, Squelch};
-use crate::{dstar, p25, ysf};
+use crate::{dpmr, dstar, m17, nxdn, p25, ysf};
 
 pub const SYMBOL_RATE: f64 = 4800.0;
 /// Silence after which the same people talking again is another call.
 const CALL_GAP_S: f64 = 10.0;
+/// The filter for 6.25 kHz channels: they are 4 to 5 kHz wide, and the tuning may be a little off.
+const NARROW_HZ: f64 = 7_000.0;
 
 // ---------- what was heard ----------
 
 /// A call heard: who to whom, from the first to the last sign of it.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Call {
-    /// "D-STAR", "YSF" or "P25"
+    /// "D-STAR", "YSF", "P25", "NXDN", "dPMR" or "M17"
     pub mode: &'static str,
-    /// Call sign (D-STAR with its suffix, as in "N0CALL/ABCD") or P25 radio ID.
+    /// Call sign (D-STAR with its suffix, as in "N0CALL/ABCD") or the radio's number (P25, NXDN, dPMR).
     pub from: Option<String>,
-    /// Call sign, "CQCQCQ" or "ALL" for everybody, a D-STAR gateway command, or a P25 talkgroup or radio ID.
+    /// Call sign, "CQCQCQ" or "ALL" for everybody, a D-STAR gateway command, or the number of a talkgroup or a radio.
+    /// dPMR writes a talkgroup with asterisks for the digits that may be any.
     pub to: Option<String>,
     /// Repeaters, reflectors or gateways named on air.
     pub via: Vec<String>,
     pub group: Option<bool>,
-    /// Only P25 says; the amateur modes have no such field.
+    /// Only P25, NXDN and M17 say; the others have no such field.
     pub encrypted: Option<bool>,
     pub emergency: bool,
     pub first_s: f64,
@@ -52,6 +59,10 @@ pub struct Summary {
     per_mode: Vec<(&'static str, u32)>,
     /// P25 network access codes, most common first.
     pub nacs: Vec<u16>,
+    /// NXDN radio access numbers, most common first. 0 is the one that every radio lets through.
+    pub rans: Vec<u8>,
+    /// dPMR colour codes (0 to 63), most common first.
+    pub colours: Vec<u8>,
     pub calls: Vec<Call>,
     pub seconds: f64,
 }
@@ -122,16 +133,68 @@ impl Summary {
     }
 }
 
+/// How often each value came.
+#[derive(Default)]
+struct Counts<T>(Vec<(T, u32)>);
+
+impl<T: Copy + PartialEq> Counts<T> {
+    fn add(&mut self, v: T) {
+        match self.0.iter_mut().find(|(n, _)| *n == v) {
+            Some((_, count)) => *count += 1,
+            None => self.0.push((v, 1)),
+        }
+    }
+
+    /// The most common first.
+    fn ranked(&mut self) -> Vec<T> {
+        self.0.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        self.0.iter().map(|&(v, _)| v).collect()
+    }
+}
+
+/// An FM receiver for a 6.25 kHz channel in the middle of the samples that the wider one has at 48 kHz. So little is
+/// left of the band that a quarter of that rate is enough, for the demodulator and for 2400 symbols a second.
+struct Narrow {
+    channel: ComplexDecimator,
+    rate: f64,
+    prev: Complex32,
+    scale: f32,
+    buf: Vec<Complex32>,
+}
+
+impl Narrow {
+    fn new(if_rate: f64) -> Self {
+        let rate = if_rate / 4.0;
+        // ±1 is as far as the frequency may swing, a little more than the outer symbols with a tuning error
+        let scale = (rate / (2.0 * std::f64::consts::PI * 0.4 * NARROW_HZ)) as f32;
+        let channel = ComplexDecimator::new(lowpass(127, NARROW_HZ / 2.0, if_rate), 4);
+        Self { channel, rate, prev: Complex32::new(1.0, 0.0), scale, buf: Vec::new() }
+    }
+
+    fn process(&mut self, x: &[Complex32]) -> Vec<f32> {
+        self.buf.clear();
+        self.channel.process(x, &mut self.buf);
+        self.buf.iter().map(|&v| ((v * std::mem::replace(&mut self.prev, v).conj()).arg() * self.scale).clamp(-1.0, 1.0)).collect()
+    }
+}
+
 /// The whole chain: IQ around a channel in, calls out.
 pub struct Listener {
+    /// The 12.5 kHz channel, and the 6.25 kHz one in the middle of it.
     rx: Receiver,
+    narrow: Narrow,
     dstar: dstar::Decoder,
     ysf: ysf::Decoder,
     p25: p25::Decoder,
+    m17: m17::Decoder,
+    nxdn96: nxdn::Decoder,
+    nxdn48: nxdn::Decoder,
+    dpmr: dpmr::Decoder,
     fs: f64,
     samples: u64,
-    /// How often each NAC came.
-    nacs: Vec<(u16, u32)>,
+    nacs: Counts<u16>,
+    rans: Counts<u8>,
+    colours: Counts<u8>,
     pub summary: Summary,
 }
 
@@ -139,14 +202,22 @@ impl Listener {
     pub fn new(fs: f64, offset_hz: f64) -> Self {
         let rx = Receiver::new(fs, offset_hz, Mode::Nfm, 12_500.0, Squelch::Off);
         let rate = rx.audio_rate;
+        let narrow = Narrow::new(rx.if_rate);
         Self {
             rx,
             dstar: dstar::Decoder::new(rate),
             ysf: ysf::Decoder::new(rate),
             p25: p25::Decoder::new(rate),
+            m17: m17::Decoder::new(rate),
+            nxdn96: nxdn::Decoder::new(rate, nxdn::FAST),
+            nxdn48: nxdn::Decoder::new(narrow.rate, nxdn::SLOW),
+            dpmr: dpmr::Decoder::new(narrow.rate),
+            narrow,
             fs,
             samples: 0,
-            nacs: Vec::new(),
+            nacs: Counts::default(),
+            rans: Counts::default(),
+            colours: Counts::default(),
             summary: Summary::default(),
         }
     }
@@ -163,14 +234,28 @@ impl Listener {
             self.summary.add(f.sign());
         }
         for f in self.p25.push(&audio) {
-            match self.nacs.iter_mut().find(|(n, _)| *n == f.nac) {
-                Some((_, count)) => *count += 1,
-                None => self.nacs.push((f.nac, 1)),
+            self.nacs.add(f.nac);
+            self.summary.add(f.sign());
+        }
+        for f in self.m17.push(&audio) {
+            self.summary.add(f.sign());
+        }
+        let narrow = self.narrow.process(self.rx.if_samples());
+        for f in self.nxdn96.push(&audio).into_iter().chain(self.nxdn48.push(&narrow)) {
+            if let Some(ran) = f.ran {
+                self.rans.add(ran);
             }
             self.summary.add(f.sign());
         }
-        self.nacs.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
-        self.summary.nacs = self.nacs.iter().map(|&(n, _)| n).collect();
+        for f in self.dpmr.push(&narrow) {
+            if let Some(colour) = f.colour {
+                self.colours.add(colour);
+            }
+            self.summary.add(f.sign());
+        }
+        self.summary.nacs = self.nacs.ranked();
+        self.summary.rans = self.rans.ranked();
+        self.summary.colours = self.colours.ranked();
         self.summary.seconds = self.seconds();
         (self.summary.frames - before) as usize
     }
@@ -200,6 +285,29 @@ pub(crate) fn name(b: &[u8]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// What a transmission repeats about itself. A short CRC lets a wrong one through now and then, which would look like
+/// another call, so one that was read with difficulty counts only when it comes twice.
+pub(crate) struct Steady<T> {
+    said: Option<T>,
+    doubt: Option<T>,
+}
+
+impl<T: Copy + PartialEq> Steady<T> {
+    pub fn new() -> Self {
+        Self { said: None, doubt: None }
+    }
+
+    /// The same back, when it can be relied on.
+    pub fn hear(&mut self, v: T, sure: bool) -> Option<T> {
+        if sure || self.said == Some(v) || self.doubt == Some(v) {
+            *self = Self { said: Some(v), doubt: None };
+            return self.said;
+        }
+        self.doubt = Some(v);
+        None
+    }
+}
+
 // ---------- the signal ----------
 
 /// How a pattern lies on the signal: the match (1 is perfect, −1 perfect upside down) and the levels it gives.
@@ -225,7 +333,11 @@ pub(crate) struct Track {
 
 impl Track {
     pub fn new(rate: f64, filter: Vec<f32>) -> Self {
-        Self { rate, sps: rate / SYMBOL_RATE, hist: vec![0.0; filter.len()], filter, buf: Vec::new(), base: 0 }
+        Self::with_symbols(rate, SYMBOL_RATE, filter)
+    }
+
+    pub fn with_symbols(rate: f64, symbol_rate: f64, filter: Vec<f32>) -> Self {
+        Self { rate, sps: rate / symbol_rate, hist: vec![0.0; filter.len()], filter, buf: Vec::new(), base: 0 }
     }
 
     pub fn push(&mut self, audio: &[f32]) {
@@ -314,6 +426,23 @@ impl Track {
         None
     }
 
+    /// The levels again, from the `n` symbols at `pos`, each taken for the nearest of the four: a sync of 8 or 10
+    /// symbols alone gives them too roughly.
+    pub fn refine(&self, pos: f64, n: usize, fit: &Fit) -> Fit {
+        let nearest = |v: f32| if v.abs() > 2.0 { 3f32 } else { 1.0 }.copysign(v);
+        let taken: Vec<f32> = (0..n).map(|k| nearest(self.symbol(pos + k as f64 * self.sps, fit))).collect();
+        let again = self.fit(pos, &taken);
+        if again.unit == 0.0 { *fit } else { Fit { score: fit.score, ..again } }
+    }
+
+    /// How many steps of `symbols` lie between two positions, when it is a whole number of them and at most `most`.
+    /// Frames of one transmission follow each other so; what fits a sync by chance does not.
+    pub fn steps(&self, from: f64, to: f64, symbols: usize, most: i64) -> Option<i64> {
+        let step = symbols as f64 * self.sps;
+        let n = ((to - from) / step).round();
+        ((1..=most).contains(&(n as i64)) && (to - from - n * step).abs() < self.sps).then_some(n as i64)
+    }
+
     /// A symbol's value in the pattern's units.
     pub fn symbol(&self, pos: f64, fit: &Fit) -> f32 {
         (self.at(pos) - fit.dc) / fit.unit
@@ -353,6 +482,32 @@ pub(crate) fn nearest(soft: &[f32], words: impl Iterator<Item = u32>) -> usize {
 }
 
 // ---------- coding ----------
+
+/// The remainder that `width` CRC bits carry, over single bits: `poly` without its top term.
+pub(crate) fn crc_bits(bits: &[u8], width: usize, poly: u32, init: u32) -> u32 {
+    bits.iter().fold(init, |r, &b| {
+        let feed = ((r >> (width - 1)) ^ b as u32) & 1 == 1;
+        ((r << 1) & ((1 << width) - 1)) ^ if feed { poly } else { 0 }
+    })
+}
+
+/// The frequency response of a root raised cosine, at `f` symbol rates.
+pub(crate) fn root_raised_cosine(f: f64, rolloff: f64) -> f64 {
+    let over = (f - (1.0 - rolloff) / 2.0) / rolloff;
+    if over >= 1.0 { 0.0 } else { (std::f64::consts::FRAC_PI_2 * over.max(0.0)).cos() }
+}
+
+/// A filter made from its frequency response (at `f` symbol rates, nothing over `band`), `reach` symbols to each
+/// side. Its sum is one.
+pub(crate) fn shaped(sps: f64, reach: f64, band: f64, response: impl Fn(f64) -> f64) -> Vec<f32> {
+    const STEPS: usize = 500;
+    let half = (reach * sps).round() as i64;
+    let steps: Vec<(f64, f64)> = (0..STEPS).map(|k| (k as f64 + 0.5) / STEPS as f64 * band).map(|f| (f, response(f))).collect();
+    let at = |t: f64| steps.iter().map(|(f, r)| r * (2.0 * std::f64::consts::PI * f * t).cos()).sum::<f64>();
+    let h: Vec<f64> = (-half..=half).map(|n| at(n as f64 / sps)).collect();
+    let sum: f64 = h.iter().sum();
+    h.iter().map(|v| (v / sum) as f32).collect()
+}
 
 /// The extended Golay code (24,12) in the form YSF, P25 and DMR use: 12 data bits, 11 of the remainder by
 /// x¹¹+x¹⁰+x⁶+x⁵+x⁴+x²+1, and one of even parity.
@@ -444,6 +599,10 @@ pub(crate) const PULSE_SPS: usize = 10;
 
 /// Symbols as pulses (whose sum is one), as FM of `unit_hz` a unit. The carrier is on only while they last.
 pub(crate) fn modulate(symbols: &[f32], pulse: &[f32], unit_hz: f64, air: &Air, g: &mut Lcg) -> Vec<Complex32> {
+    modulate_at(SYMBOL_RATE, symbols, pulse, unit_hz, air, g)
+}
+
+pub(crate) fn modulate_at(symbol_rate: f64, symbols: &[f32], pulse: &[f32], unit_hz: f64, air: &Air, g: &mut Lcg) -> Vec<Complex32> {
     let half = pulse.len() / 2;
     let mut freq = vec![0f32; symbols.len() * PULSE_SPS + pulse.len()];
     for (k, &s) in symbols.iter().enumerate() {
@@ -451,7 +610,7 @@ pub(crate) fn modulate(symbols: &[f32], pulse: &[f32], unit_hz: f64, air: &Air, 
             freq[k * PULSE_SPS + j] += s * p * PULSE_SPS as f32;
         }
     }
-    let rate = SYMBOL_RATE * PULSE_SPS as f64 * (1.0 + air.drift_ppm * 1e-6);
+    let rate = symbol_rate * PULSE_SPS as f64 * (1.0 + air.drift_ppm * 1e-6);
     let mut phase = 0f64;
     (0..(air.seconds * air.fs) as usize)
         .map(|i| {
@@ -467,9 +626,19 @@ pub(crate) fn modulate(symbols: &[f32], pulse: &[f32], unit_hz: f64, air: &Air, 
         .collect()
 }
 
-/// The demo channel: a D-STAR transmission through a repeater, from a call sign that belongs to nobody.
-pub fn synth_capture(seconds: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
-    dstar::synth_capture(seconds, fs, offset_hz, noise, seed)
+/// The demo's channels: one transmission in a mode, as `Call::mode` names it (D-STAR when it is none of them), from call
+/// signs and numbers that belong to nobody. Every call starts at 0.15 s and ends just before the capture does. NXDN is
+/// the slow one, for 6.25 kHz.
+pub fn synth_capture_of(mode: &str, seconds: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+    let synth = match mode {
+        ysf::MODE => ysf::synth_capture,
+        p25::MODE => p25::synth_capture,
+        nxdn::MODE => nxdn::synth_capture,
+        dpmr::MODE => dpmr::synth_capture,
+        m17::MODE => m17::synth_capture,
+        _ => dstar::synth_capture,
+    };
+    synth(seconds, fs, offset_hz, noise, seed)
 }
 
 #[cfg(test)]
@@ -504,12 +673,89 @@ mod tests {
     #[test]
     fn the_demo_channel() {
         let fs = 2_000_000.0;
-        let x = synth_capture(1.5, fs, 300e3, 0.05, 5);
+        let x = synth_capture_of(dstar::MODE, 1.5, fs, 300e3, 0.05, 5);
         let s = report(&x, fs, 300e3).expect("a header");
         assert_eq!((s.modes.as_slice(), s.calls.len()), (["D-STAR"].as_slice(), 1), "{s:?}");
         assert_eq!(s.calls[0].from.as_deref(), Some("N0CALL/DEMO"));
         assert!(s.calls[0].ended && s.calls[0].last_s < 1.5);
         assert!((s.seconds - 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_demo_of_every_mode() {
+        for (mode, seconds) in [("D-STAR", 1.5), ("YSF", 1.5), ("P25", 1.5), ("NXDN", 2.0), ("dPMR", 2.0), ("M17", 1.5)] {
+            let s = report(&synth_capture_of(mode, seconds, FS, 30e3, 0.05, 5), FS, 30e3).expect(mode);
+            assert_eq!((s.modes.as_slice(), s.calls.len()), ([mode].as_slice(), 1), "{s:?}");
+            let c = &s.calls[0];
+            assert!(c.ended && c.from.is_some() && c.to.is_some() && c.first_s > 0.1 && c.last_s < seconds, "{c:?}");
+            assert_eq!((s.nacs.is_empty(), s.rans.is_empty(), s.colours.is_empty()), (mode != "P25", mode != "NXDN", mode != "dPMR"));
+        }
+    }
+
+    #[test]
+    fn sample_rates_that_are_no_multiple_of_the_symbols() {
+        for (mode, fs) in [("NXDN", 2.28e6), ("dPMR", 4.56e6), ("M17", 2.28e6), ("M17", 20e6)] {
+            let offset = -0.2 * fs;
+            let s = report(&synth_capture_of(mode, 1.3, fs, offset, 0.1, 5), fs, offset + 300.0).expect(mode);
+            assert_eq!((s.modes.as_slice(), s.calls.len()), ([mode].as_slice(), 1), "{fs} {s:?}");
+            assert!(s.calls[0].ended && s.calls[0].from.is_some() && s.calls[0].to.is_some(), "{fs} {s:?}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_channel_beside_a_stronger_one() {
+        // 6.25 kHz apart, the other one 10 dB stronger and of the other mode
+        for (mode, beside) in [("NXDN", "dPMR"), ("dPMR", "NXDN")] {
+            let mut x = synth_capture_of(mode, 2.0, FS, 30e3, 0.05, 5);
+            let other = synth_capture_of(beside, 2.0, FS, 36_250.0, 0.0, 6);
+            x.iter_mut().zip(&other).for_each(|(a, b)| *a += b * 3.16);
+            let s = report(&x, FS, 30e3).expect(mode);
+            assert_eq!((s.modes.as_slice(), s.calls.len(), s.calls[0].ended), ([mode].as_slice(), 1, true), "{s:?}");
+        }
+    }
+
+    /// A minute of a mode on a channel of its own, and what every decoder makes of it, DMR's included.
+    fn a_minute_of(mode: &str) -> (Summary, Option<crate::dmr::Summary>) {
+        let (fs, offset) = (96_000.0, 12e3);
+        let x = match mode {
+            "DMR" => crate::dmr::synth_capture(60.0, fs, offset, 0.1, 4),
+            // the fast NXDN, which has no demo
+            "NXDN96" => {
+                let air = Air { seconds: 60.0, fs, offset_hz: offset, noise: 0.1, drift_ppm: 0.0, start_s: 0.15 };
+                nxdn::synth(&nxdn::DEMO, nxdn::FAST, 370, &air, &mut Lcg(4))
+            }
+            m => synth_capture_of(m, 60.0, fs, offset, 0.1, 4),
+        };
+        (report(&x, fs, offset).unwrap_or_default(), crate::dmr::report(&x, fs, offset))
+    }
+
+    #[test]
+    fn look_alikes_with_4800_symbols() {
+        for mode in ["D-STAR", "YSF", "P25", "M17"] {
+            let (s, dmr) = a_minute_of(mode);
+            assert_eq!((s.modes.as_slice(), s.calls.len()), ([mode].as_slice(), 1), "{s:?}");
+            // DMR's sync fits M17 and YSF now and then (2.5 and 0.6 bursts a minute), but never with a call or a
+            // colour code: without either the app lets the other mode win
+            assert!(dmr.is_none_or(|d| d.calls.is_empty() && d.colour_codes.is_empty()), "{mode}");
+        }
+        let (s, dmr) = a_minute_of("DMR");
+        assert!(s.frames == 0 && dmr.is_some_and(|d| d.calls.len() == 2), "{s:?}");
+    }
+
+    #[test]
+    fn look_alikes_among_the_narrow_modes() {
+        for (mode, named) in [("NXDN", "NXDN"), ("NXDN96", "NXDN"), ("dPMR", "dPMR")] {
+            let (s, dmr) = a_minute_of(mode);
+            assert_eq!((s.modes.as_slice(), s.calls.len()), ([named].as_slice(), 1), "{s:?}");
+            assert!(dmr.is_none(), "{mode}");
+        }
+    }
+
+    #[test]
+    fn what_a_transmission_repeats_settles() {
+        let mut s = Steady::new();
+        assert_eq!([s.hear(5, false), s.hear(5, false), s.hear(6, false), s.hear(5, false)], [None, Some(5), None, Some(5)]);
+        assert_eq!([s.hear(7, true), s.hear(7, false)], [Some(7), Some(7)]);
     }
 
     #[test]
@@ -537,10 +783,13 @@ mod tests {
         let mut x = crate::dstar::synth_capture(1.5, FS, 30e3, 0.05, 1);
         x.extend(crate::ysf::synth_capture(1.5, FS, 30e3, 0.05, 2));
         x.extend(crate::p25::synth_capture(1.5, FS, 30e3, 0.05, 3));
+        x.extend(crate::m17::synth_capture(1.5, FS, 30e3, 0.05, 4));
+        x.extend(crate::nxdn::synth_capture(1.5, FS, 30e3, 0.05, 5));
+        x.extend(crate::dpmr::synth_capture(1.5, FS, 30e3, 0.05, 6));
         let s = report(&x, FS, 30e3).expect("frames");
         // the one with the most frames comes first
-        assert_eq!(s.modes, ["YSF", "P25", "D-STAR"]);
-        assert_eq!(s.calls.len(), 3, "{s:?}");
+        assert_eq!(s.modes, ["M17", "YSF", "NXDN", "P25", "dPMR", "D-STAR"]);
+        assert_eq!(s.calls.len(), 6, "{s:?}");
         assert!(s.calls.iter().all(|c| c.ended && c.from.is_some() && c.to.is_some()), "{s:?}");
         assert!(s.calls.windows(2).all(|w| w[0].last_s < w[1].first_s));
         // in pieces of any length the result is the same

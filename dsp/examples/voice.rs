@@ -1,9 +1,9 @@
-//! D-STAR, System Fusion and P25 on a cs8 recording. One channel:
+//! D-STAR, System Fusion, P25, NXDN, dPMR and M17 on a cs8 recording. One channel:
 //!   cargo run --release --example voice -- capture.cs8 FC_MHz FS CHANNEL_MHz
-//! or every busy 12.5 kHz channel of a wide recording (power over the floor first, then the three decoders):
+//! or every busy 12.5 kHz channel of a wide recording (power over the floor first, then the decoders):
 //!   cargo run --release --example voice -- --scan capture.cs8 FC_MHz FS
 use sdretriever_dsp::filter::cs8_to_complex;
-use sdretriever_dsp::voice::{Call, report};
+use sdretriever_dsp::voice::{Call, Summary, report};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 
@@ -20,6 +20,21 @@ fn line(c: &Call) -> String {
         s += ", EMERGENCY";
     }
     s + &format!(", {:.1}-{:.1} s{}", c.first_s, c.last_s, if c.ended { "" } else { " (no end)" })
+}
+
+/// The codes that keep users of a channel apart, of those modes that were heard.
+fn codes(s: &Summary) -> String {
+    let mut out = String::new();
+    if !s.nacs.is_empty() {
+        out += &format!(", NAC {:03X?}", s.nacs);
+    }
+    if !s.rans.is_empty() {
+        out += &format!(", RAN {:?}", s.rans);
+    }
+    if !s.colours.is_empty() {
+        out += &format!(", colour code {:?}", s.colours);
+    }
+    out
 }
 
 fn main() {
@@ -54,10 +69,10 @@ fn main() {
             let db = 10.0 * (acc[k] / floor).log10();
             match report(&iq, fs, off) {
                 Some(s) => {
-                    println!("{:.4} MHz +{db:.0} dB: {} {} frames, NAC {:03X?}", fc + off / 1e6, s.modes.join(" "), s.frames, s.nacs);
+                    println!("{:.4} MHz +{db:.0} dB: {} {} frames{}", fc + off / 1e6, s.modes.join(" "), s.frames, codes(&s));
                     s.calls.iter().for_each(|c| println!("    {}", line(c)));
                 }
-                None => println!("{:.4} MHz +{db:.0} dB: none of the three", fc + off / 1e6),
+                None => println!("{:.4} MHz +{db:.0} dB: none of them", fc + off / 1e6),
             }
         }
         return;

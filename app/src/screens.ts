@@ -40,7 +40,7 @@ export const SCREENS: Screen[] = [
   {
     id: "cellular",
     label: msg("Cellular"),
-    about: msg("GSM, LTE and 5G base stations with operator and cell number."),
+    about: msg("GSM, LTE, 5G and NB-IoT base stations with operator and cell number."),
     bands: [
       [617, 652], // 5G's n71
       [700, 960],
@@ -64,9 +64,10 @@ export const SCREENS: Screen[] = [
   {
     id: "aviation",
     label: msg("Aviation"),
-    about: msg("Aircraft, air traffic radio and navigation beacons."),
+    about: msg("Aircraft, gliders and paragliders, air traffic radio and navigation beacons."),
     bands: [
       [108, 137],
+      [868, 870],
       [1080, 1100],
     ],
   },
@@ -137,7 +138,7 @@ export function screenOf(e: Entry): ScreenId {
   const c = e.identity?.class;
   const mhz = shownFreq(e) / 1e6;
   if (c === "adsb" || (c === "am_voice" && mhz >= 108 && mhz <= 137)) return "aviation";
-  if (c === "ble") return "wireless";
+  if (c === "ble" || c === "btc") return "wireless";
   switch (e.family) {
     case "broadcast":
       return "radio";

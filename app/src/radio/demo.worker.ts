@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_dstar, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_acars, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_voice, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -43,7 +43,10 @@ const SCENE: Emitter[] = [
   { mhz: 433.775, widthKhz: 125, db: 20, duty: 0.05 }, // a radio amateur's weather station, LoRa APRS
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 },
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
+  { mhz: 458.1, widthKhz: 8, db: 23, duty: 0.4 }, // a company's NXDN repeater
+  { mhz: 466.2, widthKhz: 6, db: 21, duty: 0.4 }, // dPMR handhelds
   { mhz: 438.55, widthKhz: 8, db: 22, duty: 0.4 }, // a radio amateurs' D-STAR repeater
+  { mhz: 439.7, widthKhz: 9, db: 21, duty: 0.4 }, // and their M17 one
   { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
   { mhz: 405.3, widthKhz: 12, db: 18, duty: 1 }, // DFM-09 radiosonde
   { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
@@ -59,11 +62,13 @@ const SCENE: Emitter[] = [
   { mhz: 869.85, widthKhz: 60, db: 22, duty: 0.08 }, // Z-Wave, 100 kbit/s (its middle: the edges would join the nodes above)
   { mhz: 921.6, widthKhz: 200, db: 24, duty: 1 }, // the railway's GSM-R, ARFCN 957
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
+  { mhz: 949.4, widthKhz: 180, db: 24, duty: 1 }, // NB-IoT on a channel of its own
   { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
   { mhz: 1090, widthKhz: 1200, db: 18, duty: 0.3 },
   { mhz: 1200, widthKhz: 1, db: 20, duty: 1 }, // HackRF clock harmonic
   { mhz: 1842.5, widthKhz: 14000, db: 26, duty: 1 },
   { mhz: 1899.4, widthKhz: 1100, db: 24, duty: 0.8 },
+  { mhz: 2406, widthKhz: 1000, db: 22, duty: 0.1 }, // one of the channels the demo's Bluetooth headphones hop over
   { mhz: 2437, widthKhz: 18000, db: 36, duty: 0.6 },
   { mhz: 2462, widthKhz: 18000, db: 28, duty: 0.4 },
   { mhz: 2475, widthKhz: 2000, db: 20, duty: 0.05 }, // Zigbee and Thread, channel 25
@@ -136,7 +141,15 @@ const fmStations = () => SCENE.map((e, i) => ({ e, i })).filter(({ e }) => e.wid
 /** Where the demo's aircraft fly when the browser gives no position: Warsaw. */
 /** The demo gate remote (fixed-code OOK, pressed every 9 s): rtl_433 has no decoder for it, its analyser describes it. */
 const REMOTE_HZ = 433.92e6;
-const DSTAR_HZ = 438.55e6;
+const NBIOT_HZ = 949.4e6;
+/** The scene's digital voice channels and what they send. */
+const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: number, seed: number) => Uint8Array }[] = [
+  { hz: 456.3e6, synth: synth_dmr },
+  ...([[438.55e6, "D-STAR"], [439.7e6, "M17"], [458.1e6, "NXDN"], [466.2e6, "dPMR"]] as const).map(([hz, mode]) => ({
+    hz,
+    synth: (fs: number, offsetHz: number, seconds: number, seed: number) => synth_voice(mode, fs, offsetHz, seconds, seed),
+  })),
+];
 const DFM_HZ = 405.3e6;
 /** Just before the demo meter calls (every 8 s, from the third second on). */
 const METER_T0 = 2.8;
@@ -172,15 +185,21 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  // DMR: the demo repeater on 456.3 MHz
-  if (Math.abs(456.3e6 - centerHz) < fs / 2 - 50e3) {
-    const cs8 = synth_dmr(fs, 456.3e6 - centerHz, seconds, id);
+  // digital voice: every channel of the scene in the capture, each with a transmission that begins in it
+  const voices = VOICES.filter((v) => Math.abs(v.hz - centerHz) < fs / 2 - 50e3);
+  if (voices.length) {
+    const [cs8, ...more] = voices.map((v, i) => v.synth(fs, v.hz - centerHz, seconds, id + i));
+    const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
+    for (const m of more) {
+      const other = new Int8Array(m.buffer, m.byteOffset, m.length);
+      for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
+    }
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  // D-STAR: the amateur repeater on 438.55 MHz, a transmission that begins in the capture
-  if (Math.abs(DSTAR_HZ - centerHz) < fs / 2 - 50e3) {
-    const cs8 = synth_dstar(fs, DSTAR_HZ - centerHz, seconds, id);
+  // NB-IoT: a carrier on a channel of its own among the base stations of 900 MHz
+  if (Math.abs(NBIOT_HZ - centerHz) < fs / 2 - 150e3 && Math.abs(NBIOT_HZ - centerHz) < Math.abs(952.8e6 - centerHz)) {
+    const cs8 = synth_nbiot(fs, NBIOT_HZ - centerHz, (performance.now() / 1000) % 40, seconds, id);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -257,14 +276,18 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   // 2.4 GHz Wi-Fi: the scene's access points on channels 6 and 11 (802.11b beacons)
   const wifi = [6, 11].find((ch) => Math.abs(2407e6 + 5e6 * ch - centerHz) <= 6e6);
   if (wifi !== undefined && fs === 20e6) {
-    const cs8 = synth_wifi(wifi, 2407e6 + 5e6 * wifi - centerHz, (performance.now() / 1000) % 100, seconds, sky.lat, sky.lon, id);
+    const t = (performance.now() / 1000) % 100;
+    const cs8 = synth_wifi(wifi, 2407e6 + 5e6 * wifi - centerHz, t, seconds, sky.lat, sky.lon, id);
+    add_btc(cs8, fs, centerHz, t);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
-  // Zigbee and Thread on channel 25, where the app captures for Wi-Fi's channel 13
+  // Zigbee and Thread on channel 25, where the app captures for Wi-Fi's channel 13, and Bluetooth headphones all over
+  // the band
   if (wpanRange(centerHz) && fs === 20e6) {
     const cs8 = synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id);
     add_wpan(cs8, fs, centerHz, (performance.now() / 1000) % 100);
+    add_btc(cs8, fs, centerHz, (performance.now() / 1000) % 100);
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
     return;
   }
@@ -395,8 +418,8 @@ let ismClient: IsmClient | null = null;
 const SENSE_FS = 4e6;
 const SENSE_OFFSET = 300e3;
 
-/** Listens for devices: the demo's weather station (every 16 s), gate remote (every 9 s), LoRa transmitters and
- *  water meter in 0.25 s pieces at real-time pace. */
+/** Listens for devices: the demo's weather station (every 16 s), gate remote (every 9 s), LoRa transmitters, water
+ *  meter, glider and paraglider in 0.25 s pieces at real-time pace. */
 function sense(freqHz: number) {
   stopListen(false);
   stopTrack(false);
@@ -426,6 +449,7 @@ function sense(freqHz: number) {
     add_lora(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_meter(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_zwave(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
+    add_gliders(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t, sky.lat, sky.lon);
     ismClient!.push(chunk);
     t += 0.25;
   }, 250);
@@ -434,7 +458,7 @@ function sense(freqHz: number) {
 /** The monitor over 2.4 GHz is on. */
 let hopping: object | null = null;
 
-/** The Zigbee monitor, as on the HackRF: a stretch of 20 MHz, its search, the next one. */
+/** The Zigbee and Bluetooth monitor, as on the HackRF: a stretch of 20 MHz, its search, the next one. */
 async function hop(freqHz: number) {
   const token = (hopping = {});
   const fs = 20e6;
@@ -448,6 +472,7 @@ async function hop(freqHz: number) {
     const atS = (performance.now() - t0) / 1000;
     const cs8 = synth_fm(fs, WPAN_STRETCH_S, new Float64Array(), new Uint32Array(), i + 1);
     add_wpan(cs8, fs, center, atS);
+    add_btc(cs8, fs, center, atS);
     const events = await ismClient!.wpan(cs8, fs, center, atS);
     if (hopping !== token) return;
     post({ type: "ismEvents", events, seconds: atS });
@@ -540,7 +565,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
 let dmrTimer: ReturnType<typeof setInterval> | null = null;
 let dmr: { bursts: DmrListener; voice: VoiceListener } | null = null;
 
-/** The demo repeater: 12 s of synthetic DMR at 250 kS/s, played in a loop at real-time pace. */
+/** The demo's voice channel: 12 s of synthetic DMR (or what the channel sends) at 250 kS/s, played in a loop at real-time pace. */
 function startDmr(freqHz: number) {
   stopListen(false);
   stopTrack(false);
@@ -554,7 +579,7 @@ function startDmr(freqHz: number) {
   if (timer) clearInterval(timer);
   timer = null;
   const fs = 250e3;
-  const tape = Math.abs(freqHz - DSTAR_HZ) < 10e3 ? synth_dstar(fs, 50e3, 12, 7) : synth_dmr(fs, 50e3, 12, 7);
+  const tape = (VOICES.find((v) => Math.abs(v.hz - freqHz) < 10e3)?.synth ?? synth_dmr)(fs, 50e3, 12, 7);
   const d = { bursts: new DmrListener(fs, 50e3), voice: new VoiceListener(fs, 50e3) };
   dmr = d;
   const chunk = Math.round(fs * 0.5) * 2;

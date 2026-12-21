@@ -24,7 +24,7 @@ use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
-use crate::lora_mac::{self, LoRaWan, LoraAprs, Mesh, MeshCore};
+use crate::lora_mac::{self, Fanet, LoRaWan, LoraAprs, Mesh, MeshCore};
 
 /// Samples per chip the channel is brought to: enough to interpolate a symbol's samples anywhere in time.
 const OS: usize = 4;
@@ -36,6 +36,8 @@ pub const SYNC_LORAWAN: u8 = 0x34;
 pub const SYNC_MESHTASTIC: u8 = 0x2b;
 /// Any private network's; MeshCore's too.
 pub const SYNC_PRIVATE: u8 = 0x12;
+/// FANET's: SF7 at 868.2 MHz, 250 kHz wide, in Europe, and 500 kHz wide elsewhere.
+pub const SYNC_FANET: u8 = 0xF1;
 
 /// Where LoRa works anywhere in the world, MHz: EU433, CN470, CN779, EU868/IN865/RU864, and 902–928 (US915,
 /// AU915, AS923, KR920).
@@ -76,6 +78,7 @@ pub struct Packet {
     pub mesh: Option<Mesh>,
     pub core: Option<MeshCore>,
     pub aprs: Option<LoraAprs>,
+    pub fanet: Option<Fanet>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -691,6 +694,7 @@ fn decode(
         mesh: None,
         core: None,
         aprs: None,
+        fanet: None,
     };
     let mut symbols = 8;
     if let Some(h) = h {
@@ -732,13 +736,18 @@ fn decode(
     Some((pk, (end / nf).ceil().max(0.0) as usize))
 }
 
-/// What the payload is: LoRaWAN by its public sync word, Meshtastic by its own (or, with any other, when the
-/// public channel's key opens it), LoRa APRS by its mark, MeshCore by how its packets are built.
+/// What the payload is: LoRaWAN and FANET by their public sync words, Meshtastic by its own (or, with any other, when
+/// the public channel's key opens it), LoRa APRS by its mark, MeshCore by how its packets are built.
 fn interpret(pk: &mut Packet, bytes: &[u8]) {
     match pk.sync_word {
         Some(SYNC_LORAWAN) => pk.lorawan = lora_mac::lorawan(bytes, pk.inverted),
         Some(SYNC_MESHTASTIC) if !pk.inverted => pk.mesh = lora_mac::meshtastic(bytes, false),
         _ if !pk.inverted => {
+            // neither the mark of LoRa APRS nor a broadcast on a mesh starts like a type of FANET's
+            pk.fanet = Some(SYNC_FANET).filter(|&s| pk.sync_word == Some(s)).and_then(|_| lora_mac::fanet(bytes));
+            if pk.fanet.is_some() {
+                return;
+            }
             pk.aprs = lora_mac::lora_aprs(bytes);
             if pk.aprs.is_some() {
                 return;
@@ -756,13 +765,13 @@ fn interpret(pk: &mut Packet, bytes: &[u8]) {
 
 /// Packets of spreading factor `sf` in one channel.
 fn find(x1: &[Complex32], x4: &[Complex32], sf: u8, bw: f64, inverted: bool) -> Vec<Packet> {
-    let mut dc = Dechirper::new(sf);
-    let n = dc.n;
+    let n = 1usize << sf;
     let wins = x1.len() / n;
     let mut out = Vec::new();
     if wins < MIN_RUN + 4 {
         return out;
     }
+    let mut dc = Dechirper::new(sf);
     // noise alone tops ln N times its mean; a preamble chirp stands far above that
     let thr = 4.0 * (n as f32).ln();
     let looks: Vec<(usize, f32)> = (0..wins).map(|k| peak(dc.spectrum(&x1[k * n..(k + 1) * n], false))).collect();
@@ -821,6 +830,8 @@ struct Burst {
     width_hz: f64,
     /// Its width at a quarter of its own peak: next to a strong transmitter `width_hz` takes in that one's skirt.
     core_hz: f64,
+    /// Strong from its first moment to its last with only noise around it, so all of it lies between `start` and `end`.
+    whole: bool,
 }
 
 fn percentile(v: &mut [f32], p: f64) -> f32 {
@@ -939,13 +950,35 @@ fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: &impl Fn(usize, &mu
                     continue;
                 }
                 for (f_lo, f_hi, core) in bands(&e, cols, (r0, r1), (c0, c1), bin) {
+                    let strong = strong_part(&e, cols, (r0, r1), (f_lo.ceil() as usize, f_hi.floor() as usize), per_row);
+                    let (a, b) = strong.unwrap_or((r0, r1));
                     let (f_lo, f_hi) = ((k_lo as f64 + f_lo) * bin, (k_lo as f64 + f_hi) * bin);
-                    out.push(Burst { start: r0 * row, end: (r1 + 1) * row, offset_hz: (f_lo + f_hi) / 2.0, width_hz: f_hi - f_lo, core_hz: core * bin });
+                    out.push(Burst {
+                        start: a * row,
+                        end: (b + 1) * row,
+                        offset_hz: (f_lo + f_hi) / 2.0,
+                        width_hz: f_hi - f_lo,
+                        core_hz: core * bin,
+                        whole: strong.is_some(),
+                    });
                 }
             }
         }
     }
     out
+}
+
+/// The rows of a burst (rows `r0..=r1`, columns `c0..=c1`) that a strong transmitter fills, when the rest of it is only
+/// noise: smoothing in time stretches a short burst, and a weak packet around a strong burst is not noise.
+fn strong_part(e: &[f32], cols: usize, (r0, r1): (usize, usize), (c0, c1): (usize, usize), per_row: usize) -> Option<(usize, usize)> {
+    let wide = c1 + 1 - c0;
+    let level: Vec<f32> = (r0..=r1).map(|r| e[r * cols + c0..=r * cols + c1].iter().sum::<f32>() / wide as f32).collect();
+    // 5 dB over the noise shows in every row
+    let (a, b) = (level.iter().position(|&v| v > 3.0)?, level.iter().rposition(|&v| v > 3.0)?);
+    // the rows next to it hold its edges
+    let rest: Vec<f32> = level.iter().enumerate().filter(|&(i, _)| i + 1 < a || i > b + 1).map(|(_, &v)| v).collect();
+    let noise = 1.5 / ((per_row * wide * rest.len().max(1)) as f32).sqrt();
+    (rest.iter().sum::<f32>() <= (0.03 + 3.0 * noise) * rest.len() as f32).then_some((r0 + a.saturating_sub(1), (r0 + b + 1).min(r1)))
 }
 
 /// The bands that the bursts in columns `c0..=c1` and rows `r0..=r1` fill, in bins (edges at half a bin): around
@@ -998,10 +1031,12 @@ pub fn scan(iq: &[Complex32], fs: f64, lo_hz: f64, hi_hz: f64) -> Vec<Packet> {
 /// The same over `len` samples that `read` hands out on request (a long monitor stretch stays in cs8 that way).
 pub fn scan_by(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: impl Fn(usize, &mut [Complex32])) -> Vec<Packet> {
     // a weak packet may show only in pieces, and its preamble (a quarter of a second at SF12) may be among the
-    // faint parts: widen each stretch, and join the pieces of one channel
-    let (before, after) = ((0.3 * fs) as usize, (0.06 * fs) as usize);
+    // faint parts: widen each stretch, and join the pieces of one channel. A strong burst needs none of that, and
+    // other systems send plenty of them (four aircraft on ADS-L made the whole search ten times slower)
     let mut found: Vec<Burst> = Vec::new();
     for mut b in bursts(len, fs, lo_hz, hi_hz, &read) {
+        let (before, after) = if b.whole { (0.005, 0.005) } else { (0.3, 0.06) };
+        let (before, after) = ((before * fs) as usize, (after * fs) as usize);
         b.start = b.start.saturating_sub(before);
         b.end = (b.end + after).min(len);
         match found.iter_mut().find(|o| (o.offset_hz - b.offset_hz).abs() < 60e3 && b.start <= o.end && o.start <= b.end) {
@@ -1011,6 +1046,7 @@ pub fn scan_by(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: impl Fn(usize,
                     (o.offset_hz, o.width_hz) = (b.offset_hz, b.width_hz);
                 }
                 o.core_hz = o.core_hz.min(b.core_hz);
+                o.whole &= b.whole;
                 (o.start, o.end) = (o.start.min(b.start), o.end.max(b.end));
             }
             None => found.push(b),
@@ -1146,6 +1182,44 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
             let start = d.phase + k as f64 * d.every - t0;
             tx.add_to(x, fs, start, &payload, d.hz - center_hz, d.hz, d.ppm, d.amp);
             k += 1;
+        }
+    }
+}
+
+/// Adds a paraglider in a thermal and a weather station near `lat`, `lon`, both made up, to a capture `t0` seconds into
+/// the demo: FANET on Europe's channel, between what else the demo sends there.
+pub fn add_fanet_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64, lat: f64, lon: f64) {
+    let hz = 868.2e6;
+    if (hz - center_hz).abs() > fs / 2.0 - 150e3 {
+        return;
+    }
+    let east = lon + 1.0 / (111.32 * lat.to_radians().cos());
+    let tx = Tx { sf: 7, bw: 250e3, cr: 1, sync_word: SYNC_FANET, preamble: 8, crc: true, inverted: false };
+    // the paraglider every 5 s, its name and the station every 10 s
+    for (what, every, phase, ppm, amp) in [(0, 5.0, 2.55, 5.0, 0.12), (1, 10.0, 4.8, 5.0, 0.12), (2, 10.0, 7.8, -7.0, 0.2)] {
+        let mut k = ((t0 - 1.0 - phase) / every).ceil().max(0.0);
+        while phase + k * every < t0 + x.len() as f64 / fs {
+            let t = phase + k * every;
+            let payload = match what {
+                0 => {
+                    // rounds of 40 m at 9.5 m/s, 1.6 m/s up, for ten minutes at a time
+                    let (radius, speed, climb) = (40.0, 9.5, 1.6);
+                    let turn = speed * t / radius;
+                    let (n, e) = (3.0 + radius * turn.cos() / 1e3, -2.0 + radius * turn.sin() / 1e3);
+                    let track = (turn.to_degrees() + 90.0).rem_euclid(360.0);
+                    let (lat, lon, alt) = (lat + n / 111.32, lon + e * (east - lon), 700.0 + climb * (t % 600.0));
+                    let body = lora_mac::fanet_tracking(1, lat, lon, alt, speed, climb, track);
+                    lora_mac::fanet_payload(0xDE, 0x0FA1, 1, &body)
+                }
+                1 => lora_mac::fanet_payload(0xDE, 0x0FA1, 2, b"Demo paraglider"),
+                _ => {
+                    let gust = 6.0 + (k % 4.0) * 0.5;
+                    let body = lora_mac::fanet_weather(lat + 0.02, lon - 1.5 * (east - lon), 11.5, (4.5, gust, 240.0), 58.0, 931.0);
+                    lora_mac::fanet_payload(0xDE, 0x0FA2, 4, &body)
+                }
+            };
+            tx.add_to(x, fs, t - t0, &payload, hz - center_hz, hz, ppm, amp);
+            k += 1.0;
         }
     }
 }
@@ -1325,6 +1399,85 @@ mod tests {
         let got = scan(&x, 4e6, 0.0, 1.5e6);
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!((got[0].bw_hz, got[0].crc_ok), (500e3, Some(true)));
+    }
+
+    #[test]
+    fn fanet_in_europe_and_elsewhere() {
+        let body = lora_mac::fanet_tracking(1, 10.0, 20.0, 1500.0, 10.0, -1.0, 90.0);
+        let p = lora_mac::fanet_payload(0xDE, 0x2A3B, 1, &body);
+        let europe = [(250e3, 868.2e6, 2.28e6, 18.0, 1, 0.1), (250e3, 868.2e6, 4.56e6, -20.0, 4, 0.05)];
+        for (bw, hz, fs, ppm, cr, sigma) in europe.into_iter().chain([(500e3, 920.8e6, 20e6, 15.0, 1, 0.1)]) {
+            let tx = Tx { sf: 7, bw, cr, sync_word: SYNC_FANET, preamble: 8, crc: true, inverted: false };
+            let x = capture(&tx, &p, fs, 0.2 * fs, hz, ppm, 0.01, sigma);
+            let got = scan(&x, fs, 0.2 * fs - 400e3, 0.2 * fs + 400e3);
+            assert_eq!(got.len(), 1, "{got:?}");
+            let q = &got[0];
+            assert_eq!((q.sync_word, q.bw_hz, q.crc_ok), (Some(SYNC_FANET), bw, Some(true)));
+            let f = q.fanet.as_ref().expect("fanet");
+            assert_eq!((&f.address[..], f.kind, f.category, f.alt_m), ("DE:2A3B", "tracking", Some("paraglider"), Some(1500.0)));
+            assert!(q.lorawan.is_none() && q.mesh.is_none() && q.core.is_none() && q.aprs.is_none());
+        }
+    }
+
+    #[test]
+    fn only_its_sync_word_makes_it_fanet() {
+        let kinds = |sync_word: u8, inverted: bool, p: &[u8]| {
+            let tx = Tx { sf: 7, bw: 250e3, cr: 1, sync_word, preamble: 8, crc: true, inverted };
+            let got = scan(&capture(&tx, p, 2e6, 200e3, 868.2e6, 5.0, 0.01, 0.03), 2e6, -200e3, 600e3);
+            assert_eq!(got.len(), 1);
+            [got[0].fanet.is_some(), got[0].lorawan.is_some(), got[0].mesh.is_some(), got[0].core.is_some(), got[0].aprs.is_some()]
+        };
+        let fanet = lora_mac::fanet_payload(0xDE, 0x2A3B, 1, &lora_mac::fanet_tracking(1, 10.0, 20.0, 1500.0, 10.0, -1.0, 90.0));
+        assert_eq!(kinds(SYNC_FANET, false, &fanet), [true, false, false, false, false]);
+        assert_eq!(kinds(SYNC_FANET, true, &fanet), [false; 5]);
+        assert_eq!(kinds(SYNC_PRIVATE, false, &fanet), [false; 5]);
+        assert!(!kinds(SYNC_MESHTASTIC, false, &fanet)[0] && !kinds(SYNC_LORAWAN, false, &fanet)[0]);
+        // what the others send with it stays theirs
+        let mesh = lora_mac::mesh_packet(0xa1b2c3d4, 7, 3, "LongFast", 67, &lora_mac::battery_payload(87, 4.02));
+        assert_eq!(kinds(SYNC_FANET, false, &mesh), [false, false, true, false, false]);
+        assert_eq!(kinds(SYNC_FANET, false, &lora_mac::aprs_payload("N0CALL-7>APLRT1:>hello")), [false, false, false, false, true]);
+        assert_eq!(kinds(SYNC_FANET, false, &bytes(30, 9))[1..], [false; 4]);
+    }
+
+    #[test]
+    fn demo_paraglider_and_its_neighbours() {
+        // the app's captures of the demo, and a piece of its monitor, with ADS-L and LoRa's others in them
+        let (fs, centre) = (2.4e6, 868.9e6);
+        for (t0, seconds, tracks, others) in [(21.9, 1.5, 1, 0), (23.9, 1.5, 0, 1), (30.0, 6.0, 1, 1)] {
+            let mut x = vec![Complex32::default(); (fs * seconds) as usize];
+            Noise(Lcg(4)).add(&mut x, 0.02);
+            add_demo(&mut x, fs, centre, t0);
+            add_fanet_demo(&mut x, fs, centre, t0, 10.0, 20.0);
+            crate::adsl::add_demo(&mut x, fs, centre, t0, 10.0, 20.0);
+            let got = scan(&x, fs, -1.1e6, 1.1e6);
+            let fanet: Vec<&Fanet> = got.iter().filter_map(|p| p.fanet.as_ref()).collect();
+            let of = |kind: &str| fanet.iter().filter(|f| f.kind == kind).count();
+            assert_eq!((of("tracking"), of("name") + of("service")), (tracks, others), "{t0}: {fanet:?}");
+            assert!(fanet.iter().filter_map(|f| f.lat.zip(f.lon)).all(|(a, o)| (a - 10.0).abs() < 0.1 && (o - 20.0).abs() < 0.1));
+            // and it does not get in the way of ADS-L
+            let r = crate::adsl::scan(&x, fs, centre).unwrap();
+            assert_eq!((r.aircraft.len(), r.packets, r.other), (4, (4.0 * seconds) as u32, 0), "{t0}");
+        }
+    }
+
+    #[test]
+    fn strong_bursts_are_cut_out_and_a_weak_packet_among_them_is_not() {
+        let (fs, center, hz) = (2e6, 868.5e6, 868.2e6);
+        // four aircraft on ADS-L for 3 s, twelve bursts of 5 ms
+        let mut x = vec![Complex32::default(); (3.0 * fs) as usize];
+        crate::adsl::add_demo(&mut x, fs, center, 0.0, 10.0, 20.0);
+        Noise(Lcg(31)).add(&mut x, 0.02);
+        let look = |x: &[Complex32]| bursts(x.len(), fs, -0.45 * fs, 0.45 * fs, &|at, out: &mut [Complex32]| out.copy_from_slice(&x[at..at + out.len()]));
+        let found = look(&x);
+        assert!(!found.is_empty() && found.iter().all(|b| b.whole && b.end - b.start < (0.05 * fs) as usize), "{found:?}");
+        // a packet 5 dB under the noise on the aircraft's channel, right after a burst of theirs
+        let tx = Tx { sf: 10, bw: 125e3, cr: 1, sync_word: 0x12, preamble: 8, crc: true, inverted: false };
+        let payload = bytes(12, 32);
+        tx.add_to(&mut x, fs, 0.72, &payload, hz - center, hz, 4.0, 0.02 * (2.0 * 0.32 * 125e3 / fs).sqrt() as f32);
+        let on_it = |b: &Burst| (b.offset_hz - (hz - center)).abs() < 60e3 && b.start < (0.72 * fs) as usize && b.end > (0.8 * fs) as usize;
+        assert!(look(&x).iter().any(|b| on_it(b) && !b.whole));
+        let p = scan(&x, fs, -0.45 * fs, 0.45 * fs);
+        assert!(p.iter().any(|p| p.crc_ok == Some(true) && p.payload == payload), "{p:?}");
     }
 
     #[test]

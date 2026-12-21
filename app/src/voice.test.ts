@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { DmrCall, VoiceCall } from "./radio/protocol.ts";
+import type { DmrCall, DmrSummary, VoiceCall, VoiceReport } from "./radio/protocol.ts";
 import { sondeName } from "./sonde.ts";
-import { callLines, digitalVoiceRange, dmrCallText, heardText, voiceCallText } from "./voice.ts";
+import { callLines, digitalVoiceRange, dmrCallText, dmrPart, heardText, voiceCallText } from "./voice.ts";
 
 const call = (o: Partial<VoiceCall> = {}): VoiceCall => ({
   mode: "D-STAR",
@@ -28,6 +28,8 @@ test("a call says who talks to whom, in each mode's terms", () => {
   assert.equal(voiceCallText(call({ mode: "YSF", to: "ALL" })), "everyone ← N0CALL");
   assert.equal(voiceCallText(call({ mode: "P25", from: "4711", to: "815", group: true, encrypted: true })), "group 815 ← radio 4711, encrypted");
   assert.equal(voiceCallText(call({ mode: "P25", from: "4711", to: "4712", group: false, emergency: true })), "to radio 4712 ← radio 4711, EMERGENCY");
+  assert.equal(voiceCallText(call({ mode: "NXDN", from: "1201", to: "77", group: true })), "group 77 ← radio 1201");
+  assert.equal(voiceCallText(call({ mode: "M17", to: "ALL" })), "everyone ← N0CALL");
   assert.equal(dmrCallText(dmr), "group 100 ← radio 1234567, slot 1, encrypted");
 });
 
@@ -42,7 +44,7 @@ test("saved calls and this session's of both decoders make one list in time orde
   const live = {
     startedAt: 100_000,
     summary: { bursts: 9, voice: 4, data: 0, idle: 0, sources: ["bs"], colour_codes: [1], calls: [dmr], csbk: [], seconds: 9 },
-    voice: { frames: 3, modes: ["D-STAR"], nacs: [], calls: [call()], seconds: 9 },
+    voice: { frames: 3, modes: ["D-STAR"], nacs: [], rans: [], colours: [], calls: [call()], seconds: 9 },
   };
   const lines = callLines(null, { modes: ["D-STAR"], nacs: [], calls: [{ ...saved, first: 5_000, last: 6_000 }], at: 6_000 }, live);
   assert.deepEqual(lines.map((l) => [l.mode, l.first]), [["D-STAR", 5_000], ["DMR", 101_000], ["D-STAR", 102_000]]);
@@ -50,7 +52,24 @@ test("saved calls and this session's of both decoders make one list in time orde
 
 test("what was heard names the mode", () => {
   assert.equal(heardText(null, null, 5), null);
-  assert.equal(heardText(null, { frames: 1, modes: ["P25"], nacs: [0x293], calls: [], seconds: 5 }, 5.2), "1 P25 frame in 5 s. Scan paused.");
+  assert.equal(heardText(null, { frames: 1, modes: ["P25"], nacs: [0x293], rans: [], colours: [], calls: [], seconds: 5 }, 5.2), "1 P25 frame in 5 s. Scan paused.");
+});
+
+test("DMR's sync by chance in another mode does not name the channel", () => {
+  const chance: DmrSummary = { bursts: 1, voice: 0, data: 1, idle: 0, sources: ["bs"], colour_codes: [], calls: [], csbk: [], seconds: 30 };
+  const m17: VoiceReport = { frames: 700, modes: ["M17"], nacs: [], rans: [], colours: [], calls: [], seconds: 30 };
+  const silent: VoiceReport = { ...m17, frames: 0, modes: [] };
+  assert.equal(dmrPart(chance, m17), null);
+  assert.equal(heardText(dmrPart(chance, m17), m17, 30), "700 M17 frames in 30 s. Scan paused.");
+  // with nothing else on the channel, or with what only DMR has, it is DMR
+  assert.equal(dmrPart(chance, silent), chance);
+  assert.ok(dmrPart({ ...chance, colour_codes: [1] }, m17));
+  assert.ok(dmrPart({ ...chance, calls: [dmr] }, m17));
+});
+
+test("a dPMR talkgroup has asterisks for the digits that may be any", () => {
+  const c: VoiceCall = { mode: "dPMR", from: "1230021", to: "12300**", via: [], group: true, encrypted: null, emergency: false, first_s: 0, last_s: 1, ended: true };
+  assert.equal(voiceCallText(c), "group 12300** ← radio 1230021");
 });
 
 test("digital voice is looked for on narrow-band radio only", () => {

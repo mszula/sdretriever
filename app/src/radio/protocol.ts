@@ -323,6 +323,23 @@ export type NrCell = {
   others: number[];
 };
 
+/** Mirrors `nbiot::Cell`: a narrowband IoT carrier, from its synchronisation signals and broadcast channel. */
+export type NbiotCell = {
+  pci: number;
+  freq_hz: number;
+  snr_db: number;
+  /** Alone, beside an LTE carrier or inside one; null: no MIB said. */
+  mode: "standalone" | "guard" | "inband" | null;
+  mib: boolean;
+  plmns: { mcc: string; mnc: string }[];
+  tac: number | null;
+  cell_id: number | null;
+  enb_id: number | null;
+  barred: boolean | null;
+  /** PCIs of weaker cells on the same carrier, usually the site's other sectors. */
+  others: number[];
+};
+
 /** One Bluetooth LE advertiser (`ble::Device`); names for the numbers are in ble.ts. */
 export type BleDevice = {
   address: string;
@@ -612,6 +629,33 @@ export type LoraPacket = {
   mesh: Mesh | null;
   core: MeshCorePacket | null;
   aprs: LoraAprs | null;
+  fanet: Fanet | null;
+};
+
+/** What a light aircraft is, in FANET's and ADS-L's words together. */
+export type AircraftKind =
+  | "glider" | "paraglider" | "hang_glider" | "light" | "heavy" | "helicopter" | "balloon" | "drone" | "parachutist" | "other";
+
+/** dsp/src/lora_mac.rs: Fanet (paragliders and hang gliders, and the weather stations at their launches). */
+export type Fanet = {
+  address: string;
+  kind: "tracking" | "name" | "service" | "ground" | "thermal" | "message" | "other";
+  category: AircraftKind | null;
+  name: string | null;
+  lat: number | null;
+  lon: number | null;
+  alt_m: number | null;
+  speed_ms: number | null;
+  climb_ms: number | null;
+  track_deg: number | null;
+  temp_c: number | null;
+  humidity: number | null;
+  pressure_hpa: number | null;
+  wind_ms: number | null;
+  gust_ms: number | null;
+  wind_deg: number | null;
+  /** On the ground: what the pilot's device says ("walking", "needs_ride", "distress"…). */
+  state: string | null;
 };
 
 /** dsp/src/lora_mac.rs: LoraAprs (a radio amateur's station). */
@@ -677,6 +721,63 @@ export type ZwaveNetwork = {
 
 export type ZwaveReport = { networks: ZwaveNetwork[] };
 
+/** dsp/src/btc.rs: Piconet (a Bluetooth Classic connection, by the access code its packets begin with). */
+export type BtcPiconet = {
+  /** The lower half of the address of the device that runs it. */
+  lap: number;
+  /** The next byte of the address, once enough packet headers agreed on it. */
+  uap: number | null;
+  packets: number;
+  /** Channels heard, 0–78: 2402 MHz and up, 1 MHz apart. */
+  channels: number[];
+  kind: "call" | "stream" | "data" | "idle" | null;
+  first_s: number;
+  last_s: number;
+  snr_db: number;
+};
+
+export type BtcReport = {
+  piconets: BtcPiconet[];
+  packets: number;
+  /** A device was looking for others around it. */
+  inquiry: boolean;
+  /** How many different channels carried any of this. */
+  channels_heard: number;
+  seconds: number;
+};
+
+/** dsp/src/adsl.rs: Aircraft (one that reports itself over ADS-L). */
+export type AdslAircraft = {
+  /** Empty in privacy mode, where the device makes one up each time it is switched on. */
+  address: string;
+  address_kind: "icao" | "flarm" | "ogn" | "fanet" | "random" | "other";
+  category: AircraftKind | null;
+  emergency: boolean;
+  airborne: boolean | null;
+  lat: number | null;
+  lon: number | null;
+  alt_m: number | null;
+  speed_ms: number | null;
+  climb_ms: number | null;
+  track_deg: number | null;
+  packets: number;
+  first_s: number;
+  last_s: number;
+  snr_db: number;
+  freq_hz: number;
+};
+
+/** `other`: packets that held but carry no position (or are encrypted). */
+export type AdslReport = {
+  aircraft: AdslAircraft[];
+  packets: number;
+  /** When each packet was sent (s): the pulse analyser must not take it for an unknown transmitter. */
+  times: number[];
+  /** Frames of other systems on the same channels, like FLARM. */
+  other: number;
+  seconds: number;
+};
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -686,6 +787,8 @@ export type Identified = {
   lte: LteCarrier[];
   /** 5G cells inside the target, the strongest on each frequency. */
   nr: NrCell[];
+  /** The strongest NB-IoT cell inside the target. */
+  nbiot: NbiotCell | null;
   ble: BleReport | null;
   adsb: AdsbReport | null;
   tetra: TetraCell | null;
@@ -706,15 +809,18 @@ export type Identified = {
   meters: { telegrams: MeterTelegram[]; seconds: number } | null;
   /** Also on Wi-Fi and Bluetooth targets: their frames share the channels. */
   wpan: WpanReport | null;
+  /** The same: Bluetooth Classic hops over the whole band. */
+  btc: BtcReport | null;
   zwave: ZwaveReport | null;
+  adsl: AdslReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages (LoRa's, the meters', Zigbee's and Z-Wave's too, as the same kind of device message), added by the
-   *  analysis worker. */
+  /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's and Bluetooth Classic's too, as the same kind
+   *  of device message), added by the analysis worker. */
   ism?: IsmEvent[] | null;
 };
 
@@ -840,17 +946,17 @@ export type DmrSummary = {
   seconds: number;
 };
 
-/** dsp/src/voice.rs: Call, in D-STAR, YSF or P25. Times in seconds of stream. */
+/** dsp/src/voice.rs: Call, in D-STAR, YSF, M17, P25, NXDN or dPMR. Times in seconds of stream. */
 export type VoiceCall = {
   mode: string;
-  /** Call sign, or P25 radio ID. */
+  /** Call sign, or a P25, NXDN or dPMR radio ID. */
   from: string | null;
-  /** Call sign, "CQCQCQ" or "ALL" for everybody, or a P25 talkgroup or radio ID. */
+  /** Call sign, "CQCQCQ" or "ALL" for everybody, or a talkgroup or radio ID of the professional modes. */
   to: string | null;
   /** Repeaters and gateways named on air. */
   via: string[];
   group: boolean | null;
-  /** Only P25 says. */
+  /** null: this mode doesn't say, or its header was missed. */
   encrypted: boolean | null;
   emergency: boolean;
   first_s: number;
@@ -864,6 +970,10 @@ export type VoiceReport = {
   modes: string[];
   /** P25 network access codes, the most common first. */
   nacs: number[];
+  /** NXDN radio access numbers. */
+  rans: number[];
+  /** dPMR colour codes. */
+  colours: number[];
   calls: VoiceCall[];
   seconds: number;
 };

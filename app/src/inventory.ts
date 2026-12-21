@@ -8,11 +8,12 @@ import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import type { AisHeard } from "./ais.ts";
+import { mergeNbiot } from "./carriers.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
-import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -20,7 +21,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 21;
+export const RECOGNITION_VERSION = 22;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -30,6 +31,8 @@ export type Identity = Classification & {
   lte?: LteCarrier;
   /** The 5G cell on this carrier. */
   nr?: NrCell;
+  /** The narrowband IoT carrier. */
+  nbiot?: NbiotCell;
   ble?: BleReport & { at: number };
   adsb?: AdsbReport & { at: number };
   tetra?: TetraCell;
@@ -47,7 +50,7 @@ export type Identity = Classification & {
   sonde?: Sonde & { at: number };
   /** DMR heard here: colour codes, sources, calls (newest last), over recognition and listening. */
   dmr?: DmrHeard;
-  /** The other digital voice modes heard here: D-STAR, YSF, P25. */
+  /** The other digital voice modes heard here: D-STAR, YSF, M17, P25, NXDN, dPMR. */
   voice?: VoiceHeard;
   /** A GSM cell's identity, the latest capture that named it on top of what earlier ones read. */
   gsm?: GsmReport & { at: number };
@@ -198,10 +201,13 @@ export function mergeDmr(old: DmrHeard | undefined, s: DmrSummary, startedAt: nu
   };
 }
 
-/** D-STAR, YSF or P25 on a channel over time: calls with times in ms since the epoch. */
+/** Digital voice other than DMR on a channel over time: calls with times in ms since the epoch. */
 export type VoiceHeard = {
   modes: string[];
   nacs: number[];
+  /** NXDN access numbers and dPMR colour codes; what was saved before those modes has none. */
+  rans?: number[];
+  colours?: number[];
   calls: (Omit<VoiceCall, "first_s" | "last_s"> & { first: number; last: number })[];
   at: number;
 };
@@ -212,13 +218,15 @@ export function mergeVoice(old: VoiceHeard | undefined, s: VoiceReport, startedA
   return {
     modes: [...new Set([...(old?.modes ?? []), ...s.modes])],
     nacs: [...new Set([...(old?.nacs ?? []), ...s.nacs])],
+    rans: [...new Set([...(old?.rans ?? []), ...s.rans])],
+    colours: [...new Set([...(old?.colours ?? []), ...s.colours])],
     calls: [...(old?.calls ?? []), ...calls].slice(-50),
     at: now,
   };
 }
 
 /** The class of a signal that turned out to be one of them. */
-export const VOICE_CLASS: Record<string, string> = { "D-STAR": "dstar", YSF: "ysf", P25: "p25" };
+export const VOICE_CLASS: Record<string, string> = { "D-STAR": "dstar", YSF: "ysf", M17: "m17", P25: "p25", NXDN: "nxdn", dPMR: "dpmr" };
 
 export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: number; last: number };
 
@@ -580,6 +588,7 @@ export class Inventory {
     sonde: Sonde | null = null,
     nr: NrCell | null = null,
     voice: VoiceReport | null = null,
+    nbiot: NbiotCell | null = null,
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -618,6 +627,9 @@ export class Inventory {
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
     if (nr) e.identity.nr = nr;
+    if (nbiot) {
+      e.identity.nbiot = mergeNbiot(old?.nbiot, nbiot);
+    }
     if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
     if (dvbt2) e.identity.dvbt2 = dvbt2;
     // a reading without the name keeps the name an earlier one heard
@@ -651,7 +663,7 @@ export class Inventory {
     const cur = e.identity;
     const changed = cur.family !== "unknown" && cur.confidence >= 0.6 && (!old || old.class !== cur.class);
     // a cell that named its operator for the first time
-    const named = (!!cur.lte?.cell?.sib1 && !oldCell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1);
+    const named = (!!cur.lte?.cell?.sib1 && !oldCell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1) || (!!cur.nbiot?.plmns.length && !old?.nbiot?.plmns.length);
     return changed || named || (!hadName && !!e.rds?.ps_complete);
   }
 

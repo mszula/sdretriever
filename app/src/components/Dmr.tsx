@@ -1,4 +1,4 @@
-// Digital voice (DMR, D-STAR, YSF, P25): listening on a channel and what was heard there (who transmits, colour codes,
+// Digital voice (DMR, P25, NXDN, dPMR, D-STAR, YSF, M17): listening on a channel and what was heard there (who transmits, colour codes,
 // calls). Only the open signalling, from the headers of calls, no voice.
 import { ago, tr } from "../i18n.ts";
 import type { DmrHeard, VoiceHeard } from "../inventory.ts";
@@ -15,15 +15,18 @@ export function DmrBlock({ freq, emitterId, saved, savedVoice, canListen }: Prop
   const d = snap.dmr && Math.abs(snap.dmr.freqHz - freq) < 6.25e3 ? snap.dmr : null;
   const union = <T,>(a: T[] = [], b: T[] = []) => [...new Set([...a, ...b])];
   const sources = union(saved?.sources, d?.summary?.sources);
-  const ccs = union(saved?.colour_codes, d?.summary?.colour_codes);
+  const dmrCodes = union(saved?.colour_codes, d?.summary?.colour_codes);
+  const ccs = union(dmrCodes, union(savedVoice?.colours, d?.voice?.colours));
   const nacs = union(savedVoice?.nacs, d?.voice?.nacs);
-  const modes = [...(sources.length || ccs.length ? ["DMR"] : []), ...union(savedVoice?.modes, d?.voice?.modes)];
+  const rans = union(savedVoice?.rans, d?.voice?.rans);
+  const modes = [...(sources.length || dmrCodes.length ? ["DMR"] : []), ...union(savedVoice?.modes, d?.voice?.modes)];
   // this session's calls on top of the saved ones
   const calls = callLines(saved, savedVoice, d).slice(-12).reverse();
   const facts = [
     sources.length > 0 && sourcesText(sources),
     ccs.length > 0 && tr("colour code {cc}", { cc: ccs.join(", ") }),
     nacs.length > 0 && `NAC ${nacs.map((n) => n.toString(16).toUpperCase().padStart(3, "0")).join(", ")}`,
+    rans.length > 0 && `RAN ${rans.join(", ")}`,
   ].filter(Boolean);
   return (
     <Reads title={d ? tr("Digital voice monitoring") : modes.join(", ") || tr("Digital voice")}>
@@ -35,7 +38,7 @@ export function DmrBlock({ freq, emitterId, saved, savedVoice, canListen }: Prop
             : tr("Tuning…")
           : modes.length
             ? tr("Shows who transmits and to which group. No audio.")
-            : tr("Could be a business, public service or amateur radio. Monitoring will tell if it's DMR, D-STAR, YSF or P25.")}
+            : tr("Could be a business, public service or amateur radio. Monitoring will tell which digital voice it uses, if any: DMR, P25, NXDN, dPMR, D-STAR, YSF or M17.")}
       </p>
       {calls.length > 0 && (
         <ul className="rows">

@@ -48,6 +48,10 @@ export function flagName(e: Entry): string | null {
     const p = i.nr.sib1?.plmns[0];
     return p ? `${brand(p.mcc, p.mnc)} 5G` : "5G";
   }
+  if (i.nbiot) {
+    const p = i.nbiot.plmns[0];
+    return p ? `${brand(p.mcc, p.mnc)} NB-IoT` : "NB-IoT";
+  }
   if (i.gsm) return [i.gsm.mcc && i.gsm.mnc && brand(i.gsm.mcc, i.gsm.mnc), gsmName(shownFreq(e))].filter(Boolean).join(" ");
   if (i.wifi?.networks.length) {
     const n = mainNetwork(i.wifi.networks)!;
@@ -56,11 +60,12 @@ export function flagName(e: Entry): string | null {
   if (i.vor) return `${i.vor.kind === "ils" ? "ILS" : "VOR"} ${i.vor.ident ?? ""}`.trim();
   if (i.sonde) return sondeName(i.sonde);
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
+  if (i.class === "btc") return "Bluetooth";
   if (i.ism?.devices.length) {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(i.ism.devices.length, "{n} device", "{n} devices");
   }
-  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", vdl2: "VDL2", acars: "ACARS", ais: "AIS", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
+  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", nxdn: "NXDN", dpmr: "dPMR", m17: "M17", nbiot: "NB-IoT", adsl: "ADS-L", vdl2: "VDL2", acars: "ACARS", ais: "AIS", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
   if (i.class === "am_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
@@ -100,8 +105,8 @@ function readings(e: Entry): string {
   if (i.ism?.devices.length) {
     const ds = i.ism.devices;
     return ds.length === 1
-      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks have the identity in them (classLabel)
-        [i.class !== "lora" && i.class !== "wmbus" && i.class !== "wpan" && i.class !== "zwave" && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
+      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks and aircraft have the identity in them (classLabel)
+        [!["lora", "wmbus", "wpan", "zwave", "adsl"].includes(i.class) && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
       : ds.map((d) => [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" ")).join(", ");
   }
   if (i.dect) return i.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ");
@@ -114,6 +119,10 @@ function readings(e: Entry): string {
   if (i.nr) {
     const s = i.nr.sib1;
     return [s?.tac != null && `TAC ${s.tac}`, s && `NCI ${s.cell_id}`, `PCI ${[i.nr.pci, ...i.nr.others].join(", ")}`].filter(Boolean).join(", ");
+  }
+  if (i.nbiot) {
+    const c = i.nbiot;
+    return [c.tac !== null && `TAC ${c.tac}`, c.enb_id !== null && c.cell_id !== null && `eNodeB ${c.enb_id}-${c.cell_id % 256}`, `PCI ${[c.pci, ...c.others].join(", ")}`].filter(Boolean).join(", ");
   }
   if (i.lte?.cells.length) return `PCI ${i.lte.cells.map((c) => c.pci).join(", ")}${i.lte.earfcn !== null ? `, EARFCN ${i.lte.earfcn}` : ""}`;
   return "";

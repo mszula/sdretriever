@@ -7,19 +7,22 @@ import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
+import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
 import { droneFacts, droneName, type HeardDrone } from "../drones.ts";
+import { gliderFacts, gliderHz, gliderIdentity, gliderMark, isGlider } from "../gliders.ts";
 import { ago, clock, num, tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { SeenNetwork } from "../inventory.ts";
-import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
+import { ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
 import { dabSettings, guessMode, settingsFor } from "../listen.ts";
-import { isLora, mergeMessage } from "../lora.ts";
+import { isLora } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entrySignature, freqText, tvName } from "../names.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
-import type { IsmDevice } from "../radio/protocol.ts";
+import type { Aircraft, IsmEvent } from "../radio/protocol.ts";
 import { region } from "../region.ts";
+import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
 import { skyOf, store, useStore } from "../store.ts";
@@ -58,11 +61,21 @@ export function ScreenHeader({ id }: { id: ScreenId }) {
 
 type Props = { entries: Entry[]; selected?: Entry };
 
+/** The way to another page, by its name. */
+function PageLink({ id }: { id: Exclude<ScreenId, "unknown"> }) {
+  return (
+    <a className="link" href={href(id)} onClick={linkTo(id)}>
+      {tr(SCREENS.find((s) => s.id === id)!.label)}
+    </a>
+  );
+}
+
 /** "14:05" today, "2 days ago" before. */
 const when = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? clock(at) : ago(at));
 
-/** `drones`: heard on Wi-Fi and Bluetooth, shown with the aircraft. */
-export function ScreenSummary({ id, drones, ...props }: Props & { id: ScreenId; drones: HeardDrone[] }) {
+/** `drones`: heard on Wi-Fi and Bluetooth, shown with the aircraft. `devices`: everything the device monitors heard,
+ *  which goes to three pages: aircraft on FANET and ADS-L, Bluetooth connections, and the rest. */
+export function ScreenSummary({ id, drones, devices, ...props }: Props & { id: ScreenId; drones: HeardDrone[]; devices: HeardDevice[] }) {
   switch (id) {
     case "radio":
       return <RadioSummary {...props} />;
@@ -71,13 +84,13 @@ export function ScreenSummary({ id, drones, ...props }: Props & { id: ScreenId; 
     case "cellular":
       return <CellularSummary {...props} />;
     case "wireless":
-      return <WirelessSummary {...props} />;
+      return <WirelessSummary {...props} links={devices.filter((x) => isBtc(x.d.message))} />;
     case "aviation":
-      return <AviationSummary {...props} drones={drones} />;
+      return <AviationSummary {...props} drones={drones} gliders={devices.filter((x) => isGlider(x.d.message))} />;
     case "voice":
       return <VoiceSummary {...props} />;
     case "devices":
-      return <DevicesSummary {...props} />;
+      return <DevicesSummary {...props} all={devices} />;
     default:
       return null;
   }
@@ -241,11 +254,12 @@ function CellularSummary({ entries }: Props) {
     .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort(byFreq);
   const systems = ["GSM", "GSM-R"].map((name) => ({ name, cells: gsm.filter((e) => gsmName(shownFreq(e)) === name) })).filter((x) => x.cells.length > 0);
-  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.gsm);
+  const nbiot = entries.filter((e) => e.identity?.nbiot).sort((a, b) => a.identity!.nbiot!.freq_hz - b.identity!.nbiot!.freq_hz || Number(!!b.identity!.nbiot!.plmns.length) - Number(!!a.identity!.nbiot!.plmns.length));
+  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.nbiot && !e.identity.gsm);
   const nr = entries
     .filter((e) => e.identity?.nr)
     .sort((a, b) => a.identity!.nr!.freq_hz - b.identity!.nr!.freq_hz || Number(!!b.identity!.nr!.sib1) - Number(!!a.identity!.nr!.sib1));
-  if (!lte.length && !nr.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
+  if (!lte.length && !nr.length && !nbiot.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
   // one row per carrier: pieces of one carrier point at the same EARFCN, or the same 5G synchronisation block
   const once = (list: Entry[], hz: (e: Entry) => number) => {
     const seen = new Set<number>();
@@ -258,6 +272,7 @@ function CellularSummary({ entries }: Props) {
   };
   const carriers = once(lte, (e) => e.identity!.lte!.freq_hz);
   const cells5g = once(nr, (e) => e.identity!.nr!.freq_hz);
+  const cellsIot = once(nbiot, (e) => e.identity!.nbiot!.freq_hz);
   const network = (e: Entry, name: string) => <LinkButton onClick={() => openCard(e)}>{name}</LinkButton>;
   const unread = other.length > 0 && <p className="muted">{trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}</p>;
   return (
@@ -310,6 +325,26 @@ function CellularSummary({ entries }: Props) {
           {unread}
         </Part>
       )}
+      {cellsIot.length > 0 && (
+        <Part wide title={tr("NB-IoT, for meters and trackers")} note={trn(cellsIot.length, "{n} carrier", "{n} carriers")}>
+          <Table
+            head={[tr("Network"), "TAC", tr("eNodeB-cell"), "PCI", tr("Frequency")]}
+            rows={cellsIot.map((e) => {
+              const c = e.identity!.nbiot!;
+              return {
+                key: e.key,
+                cells: [
+                  network(e, c.plmns.length ? c.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ") : tr("unknown network")),
+                  c.tac ?? "–",
+                  c.enb_id !== null && c.cell_id !== null ? `${c.enb_id}-${c.cell_id % 256}` : "–",
+                  [c.pci, ...c.others].join(", "),
+                  freqText(c.freq_hz),
+                ],
+              };
+            })}
+          />
+        </Part>
+      )}
       {systems.map(({ name, cells }) => (
         <Part key={name} wide title={name === "GSM-R" ? tr("GSM-R, the railway's network") : name} note={trn(cells.length, "{n} carrier", "{n} carriers")}>
           <Table
@@ -326,7 +361,9 @@ function CellularSummary({ entries }: Props) {
   );
 }
 
-function WirelessSummary({ entries, selected }: Props) {
+/** `links`: Bluetooth Classic connections, heard in captures or by monitoring. */
+function WirelessSummary({ entries, selected, links }: Props & { links: HeardDevice[] }) {
+  const { sensing } = useStore();
   const wifi = entries.filter((e) => e.family === "wifi" && e.identity);
   // every network once, with the signal it was last heard on
   const networks = new Map<string, { n: SeenNetwork; e: Entry }>();
@@ -344,7 +381,7 @@ function WirelessSummary({ entries, selected }: Props) {
   const devices = ble.flatMap((e) => e.identity!.ble!.devices);
   const kinds = new Map<string, number>();
   for (const d of devices) kinds.set(d.category, (kinds.get(d.category) ?? 0) + 1);
-  if (!wifi.length && !ble.length) return <Nothing idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />;
+  const monitoring = sensing?.freqHz === WPAN_HZ;
   return (
     <>
       {(named.length > 0 || unnamed.length > 0) && (
@@ -380,7 +417,7 @@ function WirelessSummary({ entries, selected }: Props) {
         </Part>
       )}
       {ble.length > 0 && (
-        <Part title="Bluetooth" note={trn(devices.length, "{n} device", "{n} devices")}>
+        <Part title="Bluetooth LE" note={trn(devices.length, "{n} device", "{n} devices")}>
           <Rows
             items={[...kinds]
               .sort((a, b) => b[1] - a[1])
@@ -388,11 +425,41 @@ function WirelessSummary({ entries, selected }: Props) {
           />
         </Part>
       )}
+      <Part title="Bluetooth Classic" note={links.length ? trn(links.length, "{n} connection", "{n} connections") : undefined}>
+        <Tool
+          text={
+            monitoring && !links.length
+              ? tr("Nothing yet. A connection is heard only while something uses it.")
+              : tr("Headphones, cars, keyboards and what they are connected to. They hop over the whole band, so listening for a while finds more.")
+          }
+          running={monitoring}
+          start={tr("Monitor {band}", { band: `${num(2.4, 1)} GHz` })}
+          end={tr("End monitoring")}
+          blocked={store.whyNot("sense", WPAN_HZ)}
+          onStart={() => store.sense(WPAN_HZ)}
+          onEnd={() => store.endSensing()}
+        />
+        {links.length > 0 && (
+          <Rows
+            selected={selected}
+            items={links.map(({ entry, d }) => ({
+              key: d.key,
+              kind: "ble" as const,
+              ink: "wifi" as const,
+              name: btcIdentity(d.message),
+              sub: btcFacts(d.message).join(", "),
+              side: when(d.last),
+              entry,
+            }))}
+          />
+        )}
+      </Part>
+      {!wifi.length && !ble.length && !links.length && <Nothing idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />}
     </>
   );
 }
 
-function AviationSummary({ entries, selected, drones }: Props & { drones: HeardDrone[] }) {
+function AviationSummary({ entries, selected, drones, gliders }: Props & { drones: HeardDrone[]; gliders: HeardDevice[] }) {
   const snap = useStore();
   const channel = useChannelRow();
   const adsb = entries.find((e) => e.identity?.class === "adsb");
@@ -401,6 +468,8 @@ function AviationSummary({ entries, selected, drones }: Props & { drones: HeardD
   const sondes = entries.filter((e) => e.identity?.sonde);
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  // on the same map: what flies low and slow says where it is on 868 MHz
+  const marks = gliders.map(gliderMark).filter((a): a is Aircraft => !!a);
   const live = snap.sonde?.sondes ?? [];
   const saved = sondes.filter((e) => !live.some((s) => sondeName(s) === sondeName(e.identity!.sonde!)));
   return (
@@ -423,8 +492,33 @@ function AviationSummary({ entries, selected, drones }: Props & { drones: HeardD
           onStart={() => store.track(1090e6, adsb?.emitter?.id)}
           onEnd={() => store.endTracking()}
         />
-        {(snap.tracking || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={sky} home={home} />}
+        {(snap.tracking || marks.length > 0 || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={[...sky, ...marks]} home={home} />}
         {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+      </Part>
+      <Part title={tr("Gliders and paragliders (FANET, ADS-L)")} note={gliders.length ? trn(gliders.length, "{n} device", "{n} devices") : undefined}>
+        <Tool
+          text={tr("They say where they are on {freq}, a few times a minute or more. Weather stations at launch sites use it too.", { freq: freqText(gliderHz()) })}
+          running={!!snap.sensing && Math.abs(snap.sensing.freqHz - gliderHz()) < 150e3}
+          start={tr("Monitor {band}", { band: freqText(gliderHz()) })}
+          end={tr("End monitoring")}
+          blocked={store.whyNot("sense", gliderHz())}
+          onStart={() => store.sense(gliderHz())}
+          onEnd={() => store.endSensing()}
+        />
+        {gliders.length > 0 && (
+          <Rows
+            selected={selected}
+            items={gliders.map(({ entry, d }) => ({
+              key: d.key,
+              kind: "adsb" as const,
+              ink: "air" as const,
+              name: `${ismModel(d.message)} ${gliderIdentity(d.message)}`,
+              sub: gliderFacts(d.message, home).join(", ") || tr("no readings"),
+              side: when(d.last),
+              entry,
+            }))}
+          />
+        )}
       </Part>
       {drones.length > 0 && (
         <Part title={tr("Drones (Remote ID)")} note={trn(drones.length, "{n} drone", "{n} drones")}>
@@ -544,23 +638,11 @@ function VoiceSummary({ entries, selected }: Props) {
   );
 }
 
-function DevicesSummary({ entries, selected }: Props) {
+function DevicesSummary({ selected, all }: Props & { all: HeardDevice[] }) {
   const snap = useStore();
-  // on signals' cards, saved from earlier monitoring (also the ones started here, with no card), heard right now
-  const all: { e?: Entry; d: IsmDevice }[] = [
-    ...entries.flatMap((e) => (e.identity?.ism?.devices ?? []).map((d) => ({ e, d }))),
-    ...[...store.inventory.devices.values()].map((d) => ({ d })),
-    ...(snap.sensing?.devices ?? []).map((d) => ({ d })),
-  ];
-  const by = new Map<string, { e?: Entry; d: IsmDevice }>();
-  for (const x of all) {
-    const o = by.get(x.d.key);
-    // a node's name may be in an older message than its latest reading; a card to open comes from either
-    if (!o) by.set(x.d.key, x);
-    else if (o.d.last < x.d.last) by.set(x.d.key, { e: x.e ?? o.e, d: { ...x.d, message: mergeMessage(o.d.message, x.d.message) } });
-    else by.set(x.d.key, { e: o.e ?? x.e, d: { ...o.d, message: mergeMessage(x.d.message, o.d.message) } });
-  }
-  const devices = [...by.values()].sort((a, b) => b.d.last - a.d.last);
+  // the same monitors hear aircraft and Bluetooth connections, which have their own pages
+  const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
+  const devices = all.filter((x) => !elsewhere(x.d.message));
   const lora = devices.filter((x) => isLora(x.d.message));
   const meters = devices.filter((x) => isMeter(x.d.message));
   const networks = devices.filter((x) => isWpan(x.d.message) || isZwave(x.d.message));
@@ -575,17 +657,20 @@ function DevicesSummary({ entries, selected }: Props) {
     { hz: WPAN_HZ, name: `Zigbee ${num(2.4, 1)} GHz` },
   ].map((b) => ({ ...b, whyNot: store.whyNot("sense", b.hz) }));
   const sensing = snap.sensing;
+  const here = sensing?.devices.filter((d) => !elsewhere(d.message)) ?? [];
+  const links = sensing?.devices.filter((d) => isBtc(d.message)).length ?? 0;
+  const flying = sensing?.devices.filter((d) => isGlider(d.message)).length ?? 0;
   // one reason for every key, or the reason of the ones that are off
   const blocked = [...new Set(bands.map((b) => b.whyNot).filter((x) => x !== null))];
   const rows = (list: typeof devices): Row[] =>
-    list.map(({ e, d }) => ({
+    list.map(({ entry, d }) => ({
       key: d.key,
       kind: isLora(d.message) ? "lora" : "sensor",
       ink: "data",
       name: [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" "),
       sub: ismFacts(d.message).join(", ") || tr("no readings"),
       side: when(d.last),
-      entry: e,
+      entry,
     }));
   return (
     <>
@@ -593,15 +678,25 @@ function DevicesSummary({ entries, selected }: Props) {
         <p>
           {sensing
             ? sensing.freqHz === WPAN_HZ
-              ? trn(sensing.devices.length, "{n} Zigbee or Thread network heard.", "{n} Zigbee or Thread networks heard.")
-              : trn(sensing.devices.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: freqText(sensing.freqHz) })
+              ? trn(here.length, "{n} Zigbee or Thread network heard.", "{n} Zigbee or Thread networks heard.")
+              : trn(here.length, "{n} device heard on {freq}.", "{n} devices heard on {freq}.", { freq: freqText(sensing.freqHz) })
             : tr("Sensors and LoRa nodes transmit rarely, so it's best to listen longer on one frequency.")}
         </p>
+        {links > 0 && (
+          <p>
+            {trn(links, "And {n} Bluetooth connection:", "And {n} Bluetooth connections:")} <PageLink id="wireless" />
+          </p>
+        )}
+        {flying > 0 && (
+          <p>
+            {tr("And {n} on FANET or ADS-L:", { n: flying })} <PageLink id="aviation" />
+          </p>
+        )}
         <div className="line">
           {bands.map(({ hz, name, whyNot }) => {
-            const here = !!sensing && Math.abs(sensing.freqHz - hz) < 150e3;
+            const on = !!sensing && Math.abs(sensing.freqHz - hz) < 150e3;
             return (
-              <Key key={hz} light on={here} icon={here ? "stop" : "play"} aria-pressed={here} disabled={!!whyNot && !here} onClick={() => (here ? store.endSensing() : store.sense(hz))}>
+              <Key key={hz} light on={on} icon={on ? "stop" : "play"} aria-pressed={on} disabled={!!whyNot && !on} onClick={() => (on ? store.endSensing() : store.sense(hz))}>
                 {name}
               </Key>
             );

@@ -29,7 +29,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
     return { phase: "listen", text: l.live ? tr("playing {freq}", { freq: f(l.freqHz) }) : tr("tuning to {freq}…", { freq: f(l.freqHz) }) };
   }
   if (snap.tracking?.radio === r.id) return { phase: "decode", text: tr("following aircraft on {freq}", { freq: f(snap.tracking.freqHz) }) };
-  if (snap.sensing?.radio === r.id && snap.sensing.freqHz === WPAN_HZ) return { phase: "decode", text: tr("listening for Zigbee and Thread in 2.4 GHz") };
+  if (snap.sensing?.radio === r.id && snap.sensing.freqHz === WPAN_HZ) return { phase: "decode", text: tr("listening for Zigbee, Thread and Bluetooth in 2.4 GHz") };
   if (snap.sensing?.radio === r.id) return { phase: "decode", text: tr("listening for devices on {freq}", { freq: f(snap.sensing.freqHz) }) };
   if (snap.aprs?.radio === r.id) return { phase: "decode", text: tr("decoding APRS on {freq}", { freq: f(snap.aprs.freqHz) }) };
   if (snap.dmr?.radio === r.id) return { phase: "decode", text: tr("decoding digital voice on {freq}", { freq: f(snap.dmr.freqHz) }) };

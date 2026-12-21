@@ -45,6 +45,14 @@ test("what captures could not make out is retried more and more rarely", () => {
   assert.deepEqual([1, 2, 3, 4, 5, 9].map(due), [30, 60, 120, 240, 480, 480]);
 });
 
+test("a narrowband cell without a name is asked again, more and more rarely; one that gave it is left alone", () => {
+  const cell = (cell_id: number | null) => ({ class: "nbiot", confidence: 0.99, nbiot: { pci: 7, cell_id } }) as Partial<Emitter["identity"]>;
+  assert.ok(!needsCapture(emitter(cell(null)), 9 * MIN, V));
+  assert.ok(needsCapture(emitter(cell(null)), 11 * MIN, V));
+  assert.ok(!needsCapture(emitter(cell(null), { tries: 3 }), 11 * MIN, V));
+  assert.ok(!needsCapture(emitter(cell(0x1234567)), 600 * MIN, V));
+});
+
 test("a transmitter on the edge of steady is not captured every time it changes its mind", () => {
   const e = emitter({}, { recheck: true });
   assert.ok(!needsCapture(e, 9 * MIN, V));

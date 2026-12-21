@@ -1,14 +1,17 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
 // message on the seam is not lost), through rtl_433 at the frequency asked for, LoRa across the whole stretch, and
-// Wireless M-Bus meters and Z-Wave networks when their channels are in it. In 2.4 GHz: Zigbee and Thread in whole stretches, one at a time.
+// Wireless M-Bus meters, Z-Wave networks and aircraft on ADS-L when their channels are in it. In 2.4 GHz: Zigbee,
+// Thread and Bluetooth Classic in whole stretches, one at a time.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { ism_cu8, lora_scan, meter_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { adsl_scan, btc_scan, ism_cu8, lora_scan, meter_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import { btcEvents } from "../btc.ts";
+import { adslEvents } from "../gliders.ts";
 import { cutShort, loraEvents, loraSpan } from "../lora.ts";
 import { meterEvents } from "../meters.ts";
 import { PULSES } from "../pulses.ts";
 import { wpanEvents } from "../zigbee.ts";
 import { zwaveEvents } from "../zwave.ts";
-import type { IsmEvent, LoraPacket, MeterTelegram, WpanReport, ZwaveReport } from "./protocol.ts";
+import type { AdslReport, BtcReport, IsmEvent, LoraPacket, MeterTelegram, WpanReport, ZwaveReport } from "./protocol.ts";
 import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.ts";
 
 export type ToIsm =
@@ -89,8 +92,16 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   const hearsMeters = Math.abs(METERS_HZ - centerHz) + METERS_HALF_HZ < 0.5 * c.sampleRate;
   const meters = hearsMeters ? (meter_scan(data, c.sampleRate, centerHz) as MeterTelegram[]) : [];
   const zwave = zwave_scan(data, c.sampleRate, centerHz) as ZwaveReport | null;
-  // a telegram is a few milliseconds long
-  const spans = [...packets.map(loraSpan), ...meters.map((t): [number, number] => [t.at_s, t.at_s]), ...(zwave?.networks ?? []).map((n): [number, number] => [n.first_s, n.first_s])];
+  const adsl = adsl_scan(data, c.sampleRate, centerHz) as AdslReport | null;
+  // when the decoders heard something, with some room: a telegram is a few milliseconds long. Aircraft get less room,
+  // as each sends every second and would hide the rest
+  const around = (at: number, room = 0.1): [number, number] => [at - room, at + room];
+  const spans = [
+    ...packets.map(loraSpan).map(([a, b]): [number, number] => [a - 0.1, b + 0.1]),
+    ...meters.map((t) => around(t.at_s)),
+    ...(zwave?.networks ?? []).map((n) => around(n.first_s)),
+    ...(adsl?.times ?? []).map((at) => around(at, 0.02)),
+  ];
   const own = (evs: IsmEvent[], from: string) => {
     for (const ev of evs as Rtl433Event[]) {
       const key = `${from}|${deviceKey(ev)}`;
@@ -104,9 +115,10 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   own(loraEvents(packets, centerHz, startS), "lora");
   own(meterEvents(meters, centerHz, startS), "meter");
   if (zwave) own(zwaveEvents(zwave, startS), "zwave");
+  if (adsl) own(adslEvents(adsl, startS), "adsl");
   for (const ev of events) {
-    // the pulse analyser sees LoRa's chirps, the meters' telegrams and Z-Wave as an unknown transmitter
-    if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a - 0.1 && eventSeconds(ev) <= b + 0.1)) continue;
+    // the pulse analyser sees LoRa's chirps, the meters' telegrams, Z-Wave and ADS-L as an unknown transmitter
+    if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a && eventSeconds(ev) <= b)) continue;
     const at = startS + eventSeconds(ev);
     const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });
     if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 1)) continue;
@@ -123,9 +135,11 @@ async function searchWpan(m: Extract<ToIsm, { type: "wpan" }>) {
   try {
     const r = wpan_scan(m.data, m.sampleRate, m.centerHz) as WpanReport | null;
     if (r) events = wpanEvents(r, m.centerHz, m.atS);
+    const b = btc_scan(m.data, m.sampleRate, m.centerHz) as BtcReport | null;
+    if (b) events = [...events, ...btcEvents(b, m.atS)];
   } catch (e) {
     // the monitor waits for an answer before it goes on
-    console.error("Zigbee search failed", e);
+    console.error("Zigbee and Bluetooth search failed", e);
   }
   (postMessage as (m: FromIsm) => void)({ events, seconds: m.atS + m.data.length / 2 / m.sampleRate, ask: m.ask });
 }

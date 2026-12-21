@@ -62,8 +62,10 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > 600_000;
   // the same for a 5G cell, if it broadcasts one
   if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return age > 600_000;
+  // and a narrowband one, whose SIB1 comes round slowly
+  if (id.class === "nbiot" && id.nbiot?.cell_id === null) return age > wait(600_000);
   // what is around changes (phones, watches): their channels are worth a look now and then
-  if (id.class === "ble") return age > 900_000;
+  if (id.class === "ble" || id.class === "btc") return age > 900_000;
   if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
   // known only by its beacon rhythm: in 2.4 GHz the beacons can still give the network's name
   if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return age > 600_000;

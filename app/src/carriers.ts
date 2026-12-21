@@ -1,7 +1,7 @@
 // Which of the LTE and 5G carriers found in a capture a detected piece of spectrum belongs to, and what a 5G cell says
 // about where it is. A capture often holds several operators' carriers, and the sweep breaks one carrier into pieces.
 import { lteWidthMhz } from "./plmn.ts";
-import type { Classification, Identified, LteCarrier, NrCell } from "./radio/protocol.ts";
+import type { Classification, Identified, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const lteWidth = (c: LteCarrier) =>
   // the width the cell gave in its MIB, else the occupied block it was found in
@@ -48,6 +48,15 @@ export function carriersAt(r: Pick<Identified, "classification" | "lte" | "nr">,
 /** This carrier broadcasts SIB1 (operator, cell identity): k_SSB below 24 (TS 38.213, 4.1). The others work only
  *  beside an LTE cell, which tells the phones all they need. */
 export const nrNames = (c: NrCell) => !c.mib || c.mib.k_ssb < 24;
+
+/** An NB-IoT carrier over several captures: SIB1 takes a couple of seconds to come round, so an earlier one may have read
+ *  what this one missed, and which of a site's sectors is the strongest changes. */
+export function mergeNbiot(old: NbiotCell | undefined, c: NbiotCell): NbiotCell {
+  const pcis = [c.pci, ...c.others];
+  if (!old || ![old.pci, ...old.others].some((p) => pcis.includes(p))) return c;
+  const main = c.cell_id === null && old.cell_id !== null ? { ...old, freq_hz: c.freq_hz, snr_db: c.snr_db } : { ...c, mode: c.mode ?? old.mode };
+  return { ...main, others: [...new Set([...pcis, old.pci, ...old.others])].filter((p) => p !== main.pci) };
+}
 
 /** 5G carriers of 20–100 MHz live here (n41, n77/n78, n79), with the synchronisation block anywhere in them. */
 const WIDE_NR: [number, number][] = [

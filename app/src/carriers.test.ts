@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { carriersAt, nrBand, nrCentres, nrNames } from "./carriers.ts";
-import type { Classification, LteCarrier, NrCell } from "./radio/protocol.ts";
+import { carriersAt, mergeNbiot, nrBand, nrCentres, nrNames } from "./carriers.ts";
+import type { Classification, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const cls = (c: string): Classification => ({ class: c, family: "cellular", confidence: 0.95, evidence: [] }) as Classification;
 
@@ -90,4 +90,18 @@ test("a block of 100 MHz is captured in overlapping pieces that miss no synchron
   // one capture is enough for 20 MHz carriers, and wide blocks elsewhere are not 5G
   assert.equal(nrCentres(3.65e9, 18e6), null);
   assert.equal(nrCentres(5.5e9, 80e6), null);
+});
+
+test("an NB-IoT carrier keeps what earlier captures read, whichever of its sectors is the strongest now", () => {
+  const cell = (o: Partial<NbiotCell>): NbiotCell => ({ pci: 217, freq_hz: 791.6e6, snr_db: 11, mode: null, mib: false, plmns: [], tac: null, cell_id: null, enb_id: null, barred: null, others: [], ...o });
+  const read = cell({ mode: "guard", mib: true, plmns: [{ mcc: "001", mnc: "01" }], tac: 7, cell_id: 0xabc21, enb_id: 0xabc, others: [218] });
+  // only the other sector, and nothing but its number
+  const later = mergeNbiot(read, cell({ pci: 218, snr_db: 9, freq_hz: 791.60002e6 }));
+  assert.deepEqual([later.pci, later.others, later.cell_id, later.snr_db], [217, [218], 0xabc21, 9]);
+  // the other sector names itself: the latest answer leads
+  const other = mergeNbiot(later, cell({ pci: 218, mib: true, cell_id: 0xabc22, enb_id: 0xabc }));
+  assert.deepEqual([other.pci, other.others, other.cell_id, other.mode], [218, [217], 0xabc22, "guard"]);
+  // another cell altogether (another place): nothing carries over
+  const elsewhere = cell({ pci: 5 });
+  assert.equal(mergeNbiot(read, elsewhere), elsewhere);
 });
