@@ -1,7 +1,7 @@
 //! Development: preamble candidates on one VDL2 channel of a recording.
 //!   cargo run --release --example vdl2_diag -- capture.cs8 FC_MHz FS CHANNEL_MHz [MIN_SCORE]
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::vdl2::diagnose;
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::vdl2::diagnose;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

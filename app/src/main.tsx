@@ -1,3 +1,5 @@
+import "./old-name.ts"; // first: it moves the settings the others read as they load
+
 import "@fontsource/barlow/400.css";
 import "@fontsource/barlow/500.css";
 import "@fontsource/barlow/600.css";

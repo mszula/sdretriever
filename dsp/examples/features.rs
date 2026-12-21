@@ -1,7 +1,7 @@
 //! Features of a signal in a cs8 capture, as JSON:
 //!   cargo run --release --example features -- capture.cs8 FS OFFSET_HZ WIDTH_HZ [SECONDS]
-use eter_dsp::features::analyze;
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::features::analyze;
+use sdretriever_dsp::filter::cs8_to_complex;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

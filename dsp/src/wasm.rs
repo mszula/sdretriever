@@ -643,7 +643,7 @@ impl FmListener {
 pub fn synth_fm(fs: f64, seconds: f64, offsets: &[f64], ids: &[u32], seed: u32) -> Vec<u8> {
     const NAMES: [(&str, &str, u16, u8); 6] = [
         ("RADIO 1 ", "Wiadomosci o pelnej godzinie", 0x3201, 1),
-        ("POP FM  ", "Teraz gra: Zespol Testowy - Eter", 0x3202, 10),
+        ("POP FM  ", "Teraz gra: Zespol Testowy - Demo", 0x3202, 10),
         ("ROCK 99 ", "Rockowy wieczor do polnocy", 0x3203, 11),
         ("KLASYKA ", "Chopin - Nokturn Es-dur op. 9", 0x3204, 14),
         ("MIASTO  ", "Korki na obwodnicy, objazd przez centrum", 0x3205, 3),

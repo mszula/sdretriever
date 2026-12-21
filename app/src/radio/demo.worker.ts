@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AdsbTracker, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz, synth_adsb, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_rs41, synth_vdl2, synth_lte, synth_lora, add_lora } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";

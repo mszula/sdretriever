@@ -4,7 +4,7 @@
 // others and carries on from the same step afterwards.
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
-import init, { AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener } from "../dsp/pkg/sdretriever_dsp.js";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";

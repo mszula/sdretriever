@@ -11,7 +11,7 @@ export type GeoState =
   | { status: "denied" }
   | { status: "error"; message: string };
 
-const PREF_KEY = "eter.geo";
+const PREF_KEY = "sdretriever.geo";
 
 type Listener = (s: GeoState) => void;
 

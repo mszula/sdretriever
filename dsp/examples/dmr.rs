@@ -2,8 +2,8 @@
 //!   cargo run --release --example dmr -- capture.cs8 FC_MHz FS CHANNEL_MHz
 //! or every busy 12.5 kHz channel of a wide recording (power over the floor first, then the sync search):
 //!   cargo run --release --example dmr -- --scan capture.cs8 FC_MHz FS
-use eter_dsp::dmr::report;
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::dmr::report;
+use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 

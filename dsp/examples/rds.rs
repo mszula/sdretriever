@@ -1,8 +1,8 @@
 //! RDS from a cs8 capture, as JSON per station:
 //!   cargo run --release --example rds -- capture.cs8 FC_MHz FS STATION_MHz [STATION_MHz ...]
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::fm::mpx_of;
-use eter_dsp::rds::{Accumulator, decode_mpx};
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::fm::mpx_of;
+use sdretriever_dsp::rds::{Accumulator, decode_mpx};
 
 fn main() {
     let mut a = std::env::args().skip(1);

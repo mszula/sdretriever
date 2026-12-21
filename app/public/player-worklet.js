@@ -49,4 +49,4 @@ class Player extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("eter-player", Player);
+registerProcessor("sdretriever-player", Player);

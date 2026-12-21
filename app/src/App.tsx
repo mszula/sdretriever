@@ -174,9 +174,9 @@ function Spectrum({
   list: React.ReactNode;
 }) {
   const { selection } = useRoute();
-  const [waterfall, setWaterfall] = useState(() => localStorage.getItem("eter.waterfall") === "on");
+  const [waterfall, setWaterfall] = useState(() => localStorage.getItem("sdretriever.waterfall") === "on");
   const toggle = () => {
-    localStorage.setItem("eter.waterfall", waterfall ? "off" : "on");
+    localStorage.setItem("sdretriever.waterfall", waterfall ? "off" : "on");
     setWaterfall(!waterfall);
   };
   const real = entries.filter((e) => !e.spur);

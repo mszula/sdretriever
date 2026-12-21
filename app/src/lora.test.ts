@@ -48,16 +48,16 @@ const mesh = (m: Partial<Mesh>): Mesh => ({
 });
 
 test("a Meshtastic node: its name from node info, its battery from telemetry", () => {
-  const info = loraEvents([{ ...base, mesh: mesh({ user: { id: "!2f6a91c4", long_name: "eter demo", short_name: "ETER", hw_model: 43, role: 0 } }) }], 869.52e6)[0];
+  const info = loraEvents([{ ...base, mesh: mesh({ user: { id: "!2f6a91c4", long_name: "SDRetriever demo", short_name: "SDRT", hw_model: 43, role: 0 } }) }], 869.52e6)[0];
   assert.equal(info.model, MESHTASTIC);
   assert.equal(info.id, "!2f6a91c4");
   assert.equal(info.freq, 869.525);
-  assert.equal(loraIdentity(info), "eter demo (ETER) · !2f6a91c4");
+  assert.equal(loraIdentity(info), "SDRetriever demo (SDRT) · !2f6a91c4");
   const later = loraEvents([{ ...base, mesh: mesh({ port: 67, battery: 87, hop_limit: 2 }) }], 869.52e6, 30)[0];
   assert.equal(later.at_s, 30.25);
   // no name in the telemetry message: the merged one keeps the earlier
   const merged = mergeMessage(info, later);
-  assert.equal(merged.name, "eter demo");
+  assert.equal(merged.name, "SDRetriever demo");
   assert.equal(merged.battery, 87);
   const facts = loraFacts(merged);
   assert.ok(facts.includes("Heltec V3"), facts.join("; "));

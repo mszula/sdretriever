@@ -1,7 +1,7 @@
 //! The detector on sweep rows dumped from the app (dev: header f64 bins, start Hz, bin Hz, rows, sweep ms; then
 //! rows of f32 dB), printing what it finds between two frequencies and the per-bin statistics behind it:
 //!   cargo run --release --example rows -- rows.bin LO_MHZ HI_MHZ [bins]
-use eter_dsp::detector::Detector;
+use sdretriever_dsp::detector::Detector;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

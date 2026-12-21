@@ -1,6 +1,6 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
-import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/eter_dsp.js";
+import init, { AdsbTracker, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, fft_size, sweep_range_mhz } from "../dsp/pkg/sdretriever_dsp.js";
 import { HackRF, SWEEP, type Gains } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";

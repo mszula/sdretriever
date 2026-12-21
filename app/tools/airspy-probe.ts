@@ -8,12 +8,12 @@ import { readFileSync } from "node:fs";
 import { WebUSB } from "usb";
 
 import { bandAt, formatFreq } from "../src/bands.ts";
-import init, { Detector, RtlSweep } from "../src/dsp/pkg/eter_dsp.js";
+import init, { Detector, RtlSweep } from "../src/dsp/pkg/sdretriever_dsp.js";
 import type { DetectedSignal } from "../src/radio/protocol.ts";
 import { AIRSPY_GAIN_STEPS, AIRSPY_USB_FILTERS, Airspy } from "../src/radio/airspy.ts";
 import { AIRSPYHF_RANGE, AIRSPYHF_USB_FILTERS, AirspyHf } from "../src/radio/airspyhf.ts";
 
-await init({ module_or_path: readFileSync(new URL("../src/dsp/pkg/eter_dsp_bg.wasm", import.meta.url)) });
+await init({ module_or_path: readFileSync(new URL("../src/dsp/pkg/sdretriever_dsp_bg.wasm", import.meta.url)) });
 
 const usb = new WebUSB({ allowAllDevices: true });
 const devices = await usb.getDevices();

@@ -435,11 +435,11 @@ export type Snapshot = {
   focus: ScreenId | null;
 };
 
-const BAND_PLAN_KEY = "eter.bandPlan";
-const REGION_KEY = "eter.region";
-const RECOGNITION_KEY = "eter.recognition";
-const SKIP_KNOWN_KEY = "eter.skipKnown";
-const VOLUME_KEY = "eter.volume";
+const BAND_PLAN_KEY = "sdretriever.bandPlan";
+const REGION_KEY = "sdretriever.region";
+const RECOGNITION_KEY = "sdretriever.recognition";
+const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
+const VOLUME_KEY = "sdretriever.volume";
 
 class Store {
   readonly inventory = new Inventory();
@@ -616,7 +616,7 @@ class Store {
     });
   }
 
-  /** Shows Chrome's device chooser (one kind, or every radio eter knows); needs a click. Any number of radios of
+  /** Shows Chrome's device chooser (one kind, or every radio SDRetriever knows); needs a click. Any number of radios of
    *  any kind can be connected. */
   async connect(kind?: RadioKind) {
     const d = await navigator.usb.requestDevice({ filters: kind ? FILTERS[kind] : Object.values(FILTERS).flat() });
@@ -2089,7 +2089,7 @@ class Store {
     }
     for (const e of r.reappeared) {
       await this.log({ at: now, kind: "appeared", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
-      notify(tr("Back on air: {name}", { name: nameOf(e) }), freqText(e.freq), `eter-${e.id}`);
+      notify(tr("Back on air: {name}", { name: nameOf(e) }), freqText(e.freq), `sdretriever-${e.id}`);
     }
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
@@ -2100,7 +2100,7 @@ class Store {
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
     for (const e of gone) {
       await this.log({ at: now, kind: "gone", emitterId: e.id, freq: e.freq, name: nameOf(e), family: e.identity?.family });
-      notify(tr("Gone quiet: {name}", { name: nameOf(e) }), tr("{freq}, silent for {minutes} min", { freq: freqText(e.freq), minutes: Math.round(ABSENT_MS / 60_000) }), `eter-${e.id}`);
+      notify(tr("Gone quiet: {name}", { name: nameOf(e) }), tr("{freq}, silent for {minutes} min", { freq: freqText(e.freq), minutes: Math.round(ABSENT_MS / 60_000) }), `sdretriever-${e.id}`);
     }
   }
 
@@ -2550,7 +2550,7 @@ function kindOf(d: USBDevice): RadioKind | null {
 export const store = new Store();
 
 // handy for poking at live data from the console during development
-if (import.meta.env.DEV) (globalThis as { eter?: Store }).eter = store;
+if (import.meta.env.DEV) (globalThis as { sdretriever?: Store }).sdretriever = store;
 
 export function useStore(): Snapshot {
   return useSyncExternalStore(store.subscribe, () => store.snap);

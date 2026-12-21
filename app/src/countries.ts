@@ -1,5 +1,5 @@
 // Countries by mobile country code (MCC, ITU-T E.212), as GSM, LTE and TETRA cells announce them, and the region
-// each one belongs to for eter's purposes (which APRS channel, TV raster and band plan apply).
+// each one belongs to for SDRetriever's purposes (which APRS channel, TV raster and band plan apply).
 import { locale, tr } from "./i18n.ts";
 import type { RegionId } from "./region.ts";
 

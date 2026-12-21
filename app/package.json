@@ -1,10 +1,10 @@
 {
-  "name": "eter-app",
+  "name": "sdretriever-app",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dsp": "cd ../dsp && cargo build --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ../app/src/dsp/pkg target/wasm32-unknown-unknown/release/eter_dsp.wasm",
+    "dsp": "cd ../dsp && cargo build --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ../app/src/dsp/pkg target/wasm32-unknown-unknown/release/sdretriever_dsp.wasm",
     "rtl433": "grep -qs \"stack 1M\" src/rtl433/build.txt || scripts/build-rtl433.sh",
     "dev": "npm run dsp && npm run rtl433 && vite",
     "build": "npm run dsp && npm run rtl433 && npm run typecheck && vite build",

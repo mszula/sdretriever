@@ -1,8 +1,8 @@
 //! VDL Mode 2 from a cs8 recording: every European VDL2 channel inside it (136.725, 136.775, 136.875, 136.975 MHz),
 //! or the ones given:
 //!   cargo run --release --example vdl2 -- capture.cs8 FC_MHz FS [CHANNEL_MHz…]
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::vdl2::Listener;
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::vdl2::Listener;
 use rustfft::num_complex::Complex32;
 
 fn main() {

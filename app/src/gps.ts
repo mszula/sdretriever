@@ -25,7 +25,7 @@ export type GpsState =
   | { status: "error"; message: string };
 
 const BAUDS = [9600, 4800, 38400, 115200];
-const PREF_KEY = "eter.gps";
+const PREF_KEY = "sdretriever.gps";
 
 function serial(): SerialLike | null {
   return (navigator as unknown as { serial?: SerialLike }).serial ?? null;

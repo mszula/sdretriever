@@ -1069,7 +1069,7 @@ fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
     match i {
         0 => {
             let (from, id) = (0x2f6a_91c4u32, 0x5100_0000 + k as u32);
-            let body = if k % 2 == 0 { (4, lora_mac::user_payload(from, "eter demo", "ETER", 43)) } else { (67, lora_mac::battery_payload(87, 4.02)) };
+            let body = if k % 2 == 0 { (4, lora_mac::user_payload(from, "SDRetriever demo", "SDRT", 43)) } else { (67, lora_mac::battery_payload(87, 4.02)) };
             (mesh, lora_mac::mesh_packet(from, id, 3, "LongFast", body.0, &body.1))
         }
         1 => {
@@ -1285,7 +1285,7 @@ mod tests {
         let x = crate::filter::cs8_to_complex(&cs8);
         let got = scan(&x, 4.56e6, -300e3, 300e3);
         let names: Vec<&str> = got.iter().filter_map(|p| p.mesh.as_ref()?.user.as_ref()?.long_name.as_deref()).collect();
-        assert_eq!(names, ["eter demo"], "{got:?}");
+        assert_eq!(names, ["SDRetriever demo"], "{got:?}");
     }
 
     /// Decoding against SNR in the channel, clock error and coding rate (`cargo test --release -- --ignored`).

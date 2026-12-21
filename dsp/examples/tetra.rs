@@ -2,8 +2,8 @@
 //!   cargo run --release --example tetra -- capture.cs8 FC_MHz FS CARRIER_MHz
 //! or a synthetic downlink (the demo's cell) to check the decoders against each other:
 //!   cargo run --release --example tetra -- --synth out.cs8 FC_MHz FS CARRIER_MHz SECONDS
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::tetra::{analyse, demo_cell, synth_capture, to_tetra_rate};
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::tetra::{analyse, demo_cell, synth_capture, to_tetra_rate};
 use rustfft::num_complex::Complex32;
 
 fn main() {

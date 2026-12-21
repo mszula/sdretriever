@@ -25,7 +25,7 @@ const PATHS: Record<Page, string> = {
 };
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
-const CHANGE = "eter:navigate";
+const CHANGE = "sdretriever:navigate";
 
 function subscribe(onChange: () => void) {
   window.addEventListener("popstate", onChange);

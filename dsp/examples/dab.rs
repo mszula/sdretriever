@@ -1,9 +1,9 @@
 //! DAB ensemble and stations from a cs8 capture at 2.048 MS/s centred on the ensemble:
 //!   cargo run --release --example dab -- capture.cs8
-//! The demo's ensemble to a file (Mux Próba eter, 1 s, 3.3 kHz off):
+//! The demo's ensemble to a file (Mux Próba demo, 1 s, 3.3 kHz off):
 //!   cargo run --release --example dab -- --synth out.cs8
-use eter_dsp::dab::{FS, demo_ensemble, report, synth_capture};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::dab::{FS, demo_ensemble, report, synth_capture};
+use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::num_complex::Complex32;
 
 fn main() {

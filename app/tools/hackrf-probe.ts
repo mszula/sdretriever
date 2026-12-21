@@ -7,13 +7,13 @@ import { createWriteStream, readFileSync } from "node:fs";
 import { WebUSB } from "usb";
 
 import { bandAt, formatFreq } from "../src/bands.ts";
-import init, { Detector, HackrfSweep, fft_size, sweep_range_mhz } from "../src/dsp/pkg/eter_dsp.js";
+import init, { Detector, HackrfSweep, fft_size, sweep_range_mhz } from "../src/dsp/pkg/sdretriever_dsp.js";
 import type { DetectedSignal } from "../src/radio/protocol.ts";
 import { HACKRF_USB_FILTERS, HackRF, SWEEP } from "../src/radio/hackrf.ts";
 
 const seconds = Number(process.argv[2] ?? 10);
 const csv = process.argv[3] ? createWriteStream(process.argv[3]) : null;
-await init({ module_or_path: readFileSync(new URL("../src/dsp/pkg/eter_dsp_bg.wasm", import.meta.url)) });
+await init({ module_or_path: readFileSync(new URL("../src/dsp/pkg/sdretriever_dsp_bg.wasm", import.meta.url)) });
 
 const usb = new WebUSB({ allowAllDevices: true });
 const dev = (await usb.getDevices()).find((d) =>

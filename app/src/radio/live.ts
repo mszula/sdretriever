@@ -1,7 +1,7 @@
 // The spectrum of what a radio receives while it does something other than sweep (a capture for recognition,
 // listening, a decoder), laid on the grid of its sweep, so the map and the waterfall go on whatever the radio does.
 // For the radio workers, after the WASM module is initialised.
-import { RtlSweep } from "../dsp/pkg/eter_dsp.js";
+import { RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
 import type { FromRadio, Grid } from "./protocol.ts";
 
 /** How often a spectrum goes out, and from how many samples (128 FFTs of 256, as a step of the RTL sweep). */

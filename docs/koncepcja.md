@@ -79,7 +79,7 @@ Ekrany zamiast trybów demodulacji:
   niesie: "Radio Demo 100,0 MHz, gra: ...", "Multipleks DAB+ 12A, 12 stacji", "Maszt LTE Play, B20, PCI 250",
   "Czujnik pogody Nexus 433,92 MHz, 4,2°C", "Samolot LOT3AB, FL350". Do tego siła sygnału w czasie, pierwsze i
   ostatnie wystąpienie, pewność rozpoznania.
-- **Mapa eteru.** Pas 1-6000 MHz w skali logarytmicznej z kolorowymi blokami zamiast surowego wodospadu.
+- **Mapa pasma.** Pas 1-6000 MHz w skali logarytmicznej z kolorowymi blokami zamiast surowego wodospadu.
   Klik w blok przenosi do karty.
 - **Mapa.** Samoloty, radiosondy, statki, przeloty satelitów, nadajniki stacjonarne z baz (maszty LTE,
   nadajniki FM i DVB-T) i **ślady z wycieczek**: gdzie dany sygnał było słychać i jak mocno. Z kilku punktów
@@ -174,7 +174,7 @@ Wszystko w jednej karcie Chrome, ciężka praca w Web Workerach:
 
 ```
 Chrome, localhost (Vite)
- ├─ wątek UI: React + TS, WebGL (widmo, mapa eteru), MapLibre (mapa), Web Audio (dźwięk)
+ ├─ wątek UI: React + TS, WebGL (widmo, mapa pasma), MapLibre (mapa), Web Audio (dźwięk)
  ├─ worker radia HackRF: WebUSB, tryb sweep i odbiór IQ
  ├─ worker radia RTL-SDR: WebUSB (@jtarrio/webrtlsdr), odbiór IQ
  ├─ worker radia Airspy (R2, Mini, HF+): WebUSB, własne sterowniki według libairspy i libairspyhf

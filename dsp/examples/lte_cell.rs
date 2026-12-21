@@ -1,7 +1,7 @@
 //! MIB and SIB1 of the strongest cell (or a given PCI) on an LTE carrier in a cs8 capture:
 //!   cargo run --release --example lte_cell -- capture.cs8 FC_MHz FS CARRIER_MHz [PCI]
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::lte_cell::read;
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::lte_cell::read;
 use rustfft::num_complex::Complex32;
 
 fn main() {

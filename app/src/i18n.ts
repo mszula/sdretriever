@@ -20,7 +20,7 @@ export const LANGS: { id: Lang; label: string }[] = [
 ];
 
 const DICTS: Record<Lang, Dict | null> = { en: null, pl };
-const KEY = "eter.lang";
+const KEY = "sdretriever.lang";
 
 function detect(): Lang {
   const stored = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;

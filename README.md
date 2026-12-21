@@ -4,7 +4,7 @@ Kierunek projektu opisuje [docs/koncepcja.md](docs/koncepcja.md): aplikacja w pr
 pasmo, rozpoznaje sygnały i buduje inwentarz tego, co nadaje wokół. Bez backendu: radia przez WebUSB (tylko Chrome
 i Edge), DSP w Ruście kompilowanym do WASM, interfejs w React.
 
-Stan (etap 1): mapa eteru na żywo z HackRF (sprzętowy tryb sweep) i RTL-SDR (przemiatanie programowe), detektor
+Stan (etap 1): mapa pasma na żywo z HackRF (sprzętowy tryb sweep) i RTL-SDR (przemiatanie programowe), detektor
 sygnałów, lista "Wokół Ciebie" z opisem pasm, inwentarz w IndexedDB z pozycją GPS
 (w sesjach: każde miejsce osobno, `app/src/visits.ts`),
 nazwy i notatki do sygnałów, odcisk radia (jego własne kreski nagrane bez anteny). Każda grupa usług ma własną

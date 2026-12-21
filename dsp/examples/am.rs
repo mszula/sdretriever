@@ -2,8 +2,8 @@
 //!   cargo run --release --example am -- capture.cs8 FC_MHz FS CHANNEL_MHz...
 //! or a synthetic keyed voice channel:
 //!   cargo run --release --example am -- --synth out.cs8 FC_MHz FS CHANNEL_MHz SECONDS
-use eter_dsp::am::{analyse, synth_capture};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::am::{analyse, synth_capture};
+use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::num_complex::Complex32;
 
 fn main() {

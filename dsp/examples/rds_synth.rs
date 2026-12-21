@@ -1,7 +1,7 @@
 //! Writes a synthetic FM capture with RDS stations as cs8:
 //!   cargo run --release --example rds_synth -- out.cs8 [fs] [seconds] [noise]
 //! Stations sit at -600, +300 and +700 kHz from the centre.
-use eter_dsp::rds_synth::{SynthStation, synth_cs8};
+use sdretriever_dsp::rds_synth::{SynthStation, synth_cs8};
 
 fn main() {
     let mut a = std::env::args().skip(1);

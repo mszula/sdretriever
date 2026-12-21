@@ -2,7 +2,7 @@
 // sub-channel), its encoded audio to the browser's own decoder (WebCodecs: HE-AAC with 960-sample frames for
 // DAB+, MPEG Layer II through the "mp3" decoder for DAB), PCM out to the main thread like the other listeners.
 // A frame lost to reception errors plays as silence of its length, so the player keeps time.
-import { DabListener } from "../dsp/pkg/eter_dsp.js";
+import { DabListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { DabCodec, DabStatus, FromRadio, ListenSettings } from "./protocol.ts";
 
 const STATUS_MS = 500;

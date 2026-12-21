@@ -1682,7 +1682,7 @@ pub fn demo_sources(e: &SynthEnsemble, aac: &[u8], mp2: &[u8]) -> Vec<Box<dyn Ci
         .map(|(i, s)| -> Box<dyn CifSource> {
             let bytes = s.bitrate_kbps as usize * 3;
             if s.dab_plus {
-                let label = format!("{}: Eter – Melodia testowa", s.label);
+                let label = format!("{}: Demo – Melodia testowa", s.label);
                 Box::new(SuperframeSource::new(s.bitrate_kbps, lc, Box::new(ClipAus::new(aac, &label))))
             } else if !mp2.is_empty() && mp2.len() % bytes == 0 && mp2_header(mp2).is_some_and(|h| h.0 == bytes) {
                 let frames = mp2
@@ -1913,7 +1913,7 @@ mod tests {
                 let c = st.codec.unwrap();
                 assert_eq!((c.codec, c.sample_rate, c.channels, c.description), ("mp4a.40.2", 32_000, 1, vec![0x12, 0x8C]));
                 let name = st.services.iter().find(|s| s.sid == sid).and_then(|s| s.label.clone()).unwrap();
-                assert_eq!(st.label, Some(format!("{name}: Eter – Melodia testowa")));
+                assert_eq!(st.label, Some(format!("{name}: Demo – Melodia testowa")));
                 // the clip's AUs come through whole (PAD in front, filler only in the last of a super frame)
                 assert!(got.iter().filter(|a| a.len() > 60).count() * 10 >= got.len() * 9);
             } else {

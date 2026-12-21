@@ -1,5 +1,5 @@
 import { Maximize2 } from "lucide-react";
-// The ether map: the band plan drawn like an allocation chart, the live sweep over it, detected signals marked,
+// The spectrum map: the band plan drawn like an allocation chart, the live sweep over it, detected signals marked,
 // and an activity strip coloured by service. Log frequency axis; wheel zooms, drag pans, double-click resets.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 

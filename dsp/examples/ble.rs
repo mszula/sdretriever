@@ -1,7 +1,7 @@
 //! BLE advertising packets in a cs8 capture:
 //!   cargo run --release --example ble -- capture.cs8 FC_MHz FS [CHANNEL_MHz]
-use eter_dsp::ble::{decode, devices};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::ble::{decode, devices};
+use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::num_complex::Complex32;
 
 fn main() {

@@ -4,7 +4,7 @@
 //!   cargo run --release --example csv -- sweeps.csv [no_antenna.csv]
 use std::io::{BufRead, BufReader};
 
-use eter_dsp::detector::Detector;
+use sdretriever_dsp::detector::Detector;
 
 struct Recording {
     start_hz: f64,

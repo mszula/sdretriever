@@ -1,7 +1,7 @@
 //! VOR or ILS localizer from a narrow cs8 recording (a long capture around the beacon):
 //!   cargo run --release --example vor -- capture.cs8 FS
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::vor::report;
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::vor::report;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

@@ -14,7 +14,7 @@ const isolation = {
 
 // Dev only: the app's recent IQ captures to ../skany/dumps (store.dumpCaptures()), for looking at them natively
 const dumps: Plugin = {
-  name: "eter-dumps",
+  name: "sdretriever-dumps",
   configureServer(server) {
     const dir = resolve(__dirname, "../skany/dumps");
     server.middlewares.use("/__dump", (req, res) => {

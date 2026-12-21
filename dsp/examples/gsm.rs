@@ -2,8 +2,8 @@
 //!   cargo run --release --example gsm -- capture.cs8 FC_MHz FS CARRIER_MHz
 //! or the demo cell, to try the chain end to end:
 //!   cargo run --release --example gsm -- --synth out.cs8 FS
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::gsm::{arfcn, demo_cell, report, synth_capture};
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::gsm::{arfcn, demo_cell, report, synth_capture};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

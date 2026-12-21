@@ -1,7 +1,7 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
 // message on the seam is not lost), through rtl_433 at the frequency asked for, and LoRa across the whole stretch.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { ism_cu8, lora_scan } from "../dsp/pkg/eter_dsp.js";
+import init, { ism_cu8, lora_scan } from "../dsp/pkg/sdretriever_dsp.js";
 import { loraEvents, loraSpan } from "../lora.ts";
 import { PULSES } from "../pulses.ts";
 import type { LoraPacket } from "./protocol.ts";

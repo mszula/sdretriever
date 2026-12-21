@@ -1,8 +1,8 @@
 [package]
-name = "eter-dsp"
+name = "sdretriever-dsp"
 version = "0.1.0"
 edition = "2024"
-description = "DSP i dekodery eteru: Rust kompilowany do WASM (przeglądarka) i natywnie (testy)"
+description = "DSP i dekodery SDRetrievera: Rust kompilowany do WASM (przeglądarka) i natywnie (testy)"
 publish = false
 
 [lib]

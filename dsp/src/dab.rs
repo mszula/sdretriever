@@ -712,7 +712,7 @@ pub fn demo_ensemble() -> SynthEnsemble {
     let svc = |sid, label, subchannel, bitrate_kbps| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps, protection: EEP_3A };
     SynthEnsemble {
         eid: 0x3201,
-        label: "Mux Próba eter",
+        label: "Mux Próba demo",
         services: vec![
             svc(0x3211, "Radio Łąka", 1, 64),
             svc(0x3212, "Jazz Żółw", 2, 48),
@@ -832,7 +832,7 @@ mod tests {
         assert!(r.frames >= 9, "{r:?}");
         assert!(r.fibs_ok * 10 >= r.fibs * 9, "{r:?}");
         assert!((r.freq_offset_hz - 3_300.0).abs() < 50.0, "{}", r.freq_offset_hz);
-        assert_eq!(r.ensemble.as_deref(), Some("Mux Próba eter"));
+        assert_eq!(r.ensemble.as_deref(), Some("Mux Próba demo"));
         assert_eq!(r.ensemble_id.as_deref(), Some("3201"));
         let lapka = r.services.iter().find(|s| s.sid == "3211").unwrap();
         assert_eq!(lapka.label.as_deref(), Some("Radio Łąka"));

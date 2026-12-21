@@ -1,9 +1,9 @@
 //! The app's recognition path (features → class → decoder confirmation) on a cs8 capture, natively:
 //!   cargo run --release --example identify -- capture.cs8 FS CENTER_HZ TARGET_HZ WIDTH_HZ [SECONDS]
-use eter_dsp::classify::{classify, confirm_adsb, confirm_am, confirm_ble, confirm_dect, confirm_lte, confirm_tetra, confirm_wifi};
-use eter_dsp::features::analyze;
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::lte::carriers_in;
+use sdretriever_dsp::classify::{classify, confirm_adsb, confirm_am, confirm_ble, confirm_dect, confirm_lte, confirm_tetra, confirm_wifi};
+use sdretriever_dsp::features::analyze;
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::lte::carriers_in;
 use rustfft::num_complex::Complex32;
 
 fn main() {
@@ -31,7 +31,7 @@ fn main() {
         confirm_lte(&mut c, &lte);
     }
     let adsb = if fs >= 2.0e6 && f.envelope.duty < 0.5 && f.envelope.burst_ms <= 0.5 && f.width_hz >= 0.5e6 {
-        eter_dsp::adsb::report(&iq, fs, target - center)
+        sdretriever_dsp::adsb::report(&iq, fs, target - center)
     } else {
         None
     };
@@ -39,19 +39,19 @@ fn main() {
         confirm_adsb(&mut c, r);
     }
     let ble = if adsb.is_none() && fs >= 2.0e6 && f.envelope.duty < 0.9 && (0.3e6..=3.0e6).contains(&(f.width_hz as f64)) {
-        eter_dsp::ble::report(&iq, fs, target - center)
+        sdretriever_dsp::ble::report(&iq, fs, target - center)
     } else {
         None
     };
     if let Some(r) = &ble {
         confirm_ble(&mut c, r);
     }
-    let tetra = if (10e3..=40e3).contains(&(f.width_hz as f64)) { eter_dsp::tetra::cell(&iq, fs, target - center) } else { None };
+    let tetra = if (10e3..=40e3).contains(&(f.width_hz as f64)) { sdretriever_dsp::tetra::cell(&iq, fs, target - center) } else { None };
     if let Some(cell) = &tetra {
         confirm_tetra(&mut c, cell);
     }
     let dect = if adsb.is_none() && ble.is_none() && fs >= 3.0e6 && f.envelope.duty < 0.9 && (0.5e6..=2.5e6).contains(&(f.width_hz as f64)) {
-        eter_dsp::dect::report(&iq, fs, target - center).filter(|r| r.crc_ok > 0 || !r.bases.is_empty())
+        sdretriever_dsp::dect::report(&iq, fs, target - center).filter(|r| r.crc_ok > 0 || !r.bases.is_empty())
     } else {
         None
     };
@@ -59,7 +59,7 @@ fn main() {
         confirm_dect(&mut c, r);
     }
     let am = if tetra.is_none() && f.width_hz < 30e3 && !c.class.starts_with("fm_broadcast") {
-        eter_dsp::am::analyse(&iq, fs, eter_dsp::am::carrier_offset(&iq, fs, target - center))
+        sdretriever_dsp::am::analyse(&iq, fs, sdretriever_dsp::am::carrier_offset(&iq, fs, target - center))
     } else {
         None
     };
@@ -68,8 +68,8 @@ fn main() {
     }
     // as wasm.rs: the 2.4 GHz channel nearest the target (the app tries its neighbours too)
     let wifi = if adsb.is_none() && ble.is_none() && (fs - 20e6).abs() < 1.0 && (2400e6..2500e6).contains(&target) {
-        let ch = eter_dsp::wifi::channel_of(target);
-        eter_dsp::wifi::report(&iq, fs, eter_dsp::wifi::channel_hz(ch) - center)
+        let ch = sdretriever_dsp::wifi::channel_of(target);
+        sdretriever_dsp::wifi::report(&iq, fs, sdretriever_dsp::wifi::channel_hz(ch) - center)
     } else {
         None
     };

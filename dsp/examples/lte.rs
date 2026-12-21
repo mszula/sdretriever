@@ -1,7 +1,7 @@
 //! LTE carriers and cell IDs in a cs8 capture:
 //!   cargo run --release --example lte -- capture.cs8 FC_MHz [FS]
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::lte::{cells, earfcn, pss_strength, to_lte_rate};
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::lte::{cells, earfcn, pss_strength, to_lte_rate};
 use rustfft::num_complex::Complex32;
 
 fn main() {

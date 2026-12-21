@@ -2,8 +2,8 @@
 //!   cargo run --release --example aprs -- capture.cs8 FC_MHz FS [CHANNEL_MHz]
 //! or the demo's stations, to try the chain end to end:
 //!   cargo run --release --example aprs -- --synth out.cs8 FC_MHz FS SECONDS
-use eter_dsp::aprs::{FREQ_HZ, Listener, synth_capture};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::aprs::{FREQ_HZ, Listener, synth_capture};
+use sdretriever_dsp::filter::cs8_to_complex;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

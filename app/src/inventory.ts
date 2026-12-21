@@ -1,7 +1,7 @@
 // The inventory of emitters heard so far, kept in IndexedDB so it survives reloads and builds up over time. Each
 // visit (visits.ts) has a shelf of its own: emitters, APRS stations, devices. The rest of the app sees the current
 // one.
-import { openDB, type IDBPDatabase } from "idb";
+import { openDB, type IDBPDatabase, type IDBPTransaction, type StoreNames } from "idb";
 
 import { bandAt, type Category } from "./bands.ts";
 import { keepNamedDab } from "./dab-identity.ts";
@@ -9,6 +9,7 @@ import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
+import { rowsUnderOldName } from "./old-name.ts";
 import type { AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
@@ -164,7 +165,7 @@ export type Shelf = {
 const newShelf = (): Shelf => ({ emitters: new Map(), aprs: new Map(), devices: new Map() });
 
 /** The visit the app was in when it closed. */
-const VISIT_KEY = "eter.visit";
+const VISIT_KEY = "sdretriever.visit";
 
 /** An APRS station over all listening sessions: the newest of each field, times in ms since the epoch. */
 /** DMR on a channel over time: calls with times in ms since the epoch. */
@@ -196,6 +197,50 @@ export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: numbe
 /** A 433/868 MHz device or LoRa node over all monitoring sessions, with the frequency it was last heard on. Kept
  *  apart from the signals' cards: a monitor started from the Devices page has no signal to put it on. */
 export type SavedDevice = IsmDevice & { freqHz: number };
+
+const VERSION = 6;
+
+async function upgrade(
+  db: IDBPDatabase<Schema>,
+  from: number,
+  _to: number | null,
+  tx: IDBPTransaction<Schema, StoreNames<Schema>[], "versionchange">,
+) {
+  if (from < 1) {
+    const e = db.createObjectStore("emitters", { keyPath: "id", autoIncrement: true });
+    e.createIndex("freq", "freq");
+    db.createObjectStore("sessions", { keyPath: "id", autoIncrement: true });
+  }
+  if (from < 2) db.createObjectStore("fingerprints", { keyPath: "key" });
+  if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
+  if (from < 4) db.createObjectStore("aprs", { keyPath: "call" });
+  if (from < 5) db.createObjectStore("devices", { keyPath: "key" });
+  if (from < 6) {
+    db.createObjectStore("visits", { keyPath: "id" });
+    const emitters = await tx.objectStore("emitters").getAll();
+    const events = await tx.objectStore("events").getAll();
+    const aprs = await tx.objectStore("aprs").getAll();
+    const devices = await tx.objectStore("devices").getAll();
+    // a station or device may come up in several visits
+    db.deleteObjectStore("aprs");
+    db.deleteObjectStore("devices");
+    db.createObjectStore("aprs", { keyPath: ["visit", "call"] });
+    db.createObjectStore("devices", { keyPath: ["visit", "key"] });
+    // what was heard before visits were told apart makes one
+    const times = [
+      ...emitters.flatMap((e) => [e.firstSeen, e.lastSeen]),
+      ...aprs.flatMap((a) => [a.first, a.last]),
+      ...devices.flatMap((d) => [d.first, d.last]),
+    ];
+    if (!times.length) return;
+    const id = times.reduce((a, b) => Math.min(a, b));
+    void tx.objectStore("visits").put({ id, start: id, last: times.reduce((a, b) => Math.max(a, b)) });
+    for (const e of emitters) void tx.objectStore("emitters").put({ ...e, visit: id });
+    for (const ev of events) void tx.objectStore("events").put({ ...ev, visit: id });
+    for (const a of aprs) void tx.objectStore("aprs").put({ ...a, visit: id });
+    for (const d of devices) void tx.objectStore("devices").put({ ...d, visit: id });
+  }
+}
 
 export class Inventory {
   private db!: IDBPDatabase<Schema>;
@@ -233,42 +278,12 @@ export class Inventory {
   }
 
   async open() {
-    this.db = await openDB<Schema>("eter", 6, {
-      async upgrade(db, from, _to, tx) {
-        if (from < 1) {
-          const e = db.createObjectStore("emitters", { keyPath: "id", autoIncrement: true });
-          e.createIndex("freq", "freq");
-          db.createObjectStore("sessions", { keyPath: "id", autoIncrement: true });
-        }
-        if (from < 2) db.createObjectStore("fingerprints", { keyPath: "key" });
-        if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
-        if (from < 4) db.createObjectStore("aprs", { keyPath: "call" });
-        if (from < 5) db.createObjectStore("devices", { keyPath: "key" });
-        if (from < 6) {
-          db.createObjectStore("visits", { keyPath: "id" });
-          const emitters = await tx.objectStore("emitters").getAll();
-          const events = await tx.objectStore("events").getAll();
-          const aprs = await tx.objectStore("aprs").getAll();
-          const devices = await tx.objectStore("devices").getAll();
-          // a station or device may come up in several visits
-          db.deleteObjectStore("aprs");
-          db.deleteObjectStore("devices");
-          db.createObjectStore("aprs", { keyPath: ["visit", "call"] });
-          db.createObjectStore("devices", { keyPath: ["visit", "key"] });
-          // what was heard before visits were told apart makes one
-          const times = [
-            ...emitters.flatMap((e) => [e.firstSeen, e.lastSeen]),
-            ...aprs.flatMap((a) => [a.first, a.last]),
-            ...devices.flatMap((d) => [d.first, d.last]),
-          ];
-          if (!times.length) return;
-          const id = times.reduce((a, b) => Math.min(a, b));
-          void tx.objectStore("visits").put({ id, start: id, last: times.reduce((a, b) => Math.max(a, b)) });
-          for (const e of emitters) void tx.objectStore("emitters").put({ ...e, visit: id });
-          for (const ev of events) void tx.objectStore("events").put({ ...ev, visit: id });
-          for (const a of aprs) void tx.objectStore("aprs").put({ ...a, visit: id });
-          for (const d of devices) void tx.objectStore("devices").put({ ...d, visit: id });
-        }
+    const old = await rowsUnderOldName<Schema>(VERSION, upgrade);
+    this.db = await openDB<Schema>("sdretriever", VERSION, {
+      async upgrade(db, from, to, tx) {
+        await upgrade(db, from, to, tx);
+        // within the upgrade: the new database appears with everything in it, or not at all
+        if (from < 1) for (const [name, rows] of old) for (const row of rows) void tx.objectStore(name).put(row);
       },
     });
     for (const v of await this.db.getAll("visits")) this.visits.set(v.id, v);
@@ -689,7 +704,7 @@ export class Inventory {
       this.db.getAll("aprs"),
       this.db.getAll("devices"),
     ]);
-    return JSON.stringify({ format: "eter-inventory/5", exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices });
+    return JSON.stringify({ format: "sdretriever-inventory/5", exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices });
   }
 }
 

@@ -1,6 +1,6 @@
 // Owns an Airspy R2 / Mini or an Airspy HF+. Like the RTL-SDR they have no hardware sweep: we retune step by step
 // and build rows in Rust/WASM, from float samples (both radios have more than the RTL-SDR's 8 bits).
-import init, { RtlSweep } from "../dsp/pkg/eter_dsp.js";
+import init, { RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRSPY_GAIN_STEPS, AIRSPY_USB_FILTERS, Airspy } from "./airspy.ts";
 import { AIRSPYHF_RANGE, AirspyHf } from "./airspyhf.ts";
 import { scope } from "./scope.ts";

@@ -85,7 +85,7 @@ export function region(): Region {
   return active;
 }
 
-const APRS_KEY = "eter.aprsHz";
+const APRS_KEY = "sdretriever.aprsHz";
 
 /** The APRS channel of the user's region and country. */
 export function regionAprsHz(): number {

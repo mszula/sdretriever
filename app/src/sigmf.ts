@@ -105,8 +105,8 @@ export function sigmfArchive(info: RecordingInfo, cs8: ArrayBuffer): { file: str
   return { file: `${info.name}.sigmf`, blob, meta };
 }
 
-/** "eter_433.920MHz_20261203T184512Z": frequency and UTC time, safe as a file name. */
+/** "sdretriever_433.920MHz_20261203T184512Z": frequency and UTC time, safe as a file name. */
 export function recordingName(centerHz: number, start: Date): string {
   const t = start.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  return `eter_${(centerHz / 1e6).toFixed(3)}MHz_${t}`;
+  return `sdretriever_${(centerHz / 1e6).toFixed(3)}MHz_${t}`;
 }

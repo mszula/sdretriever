@@ -1,8 +1,8 @@
 //! DVB-T2 P1 symbols in a cs8 capture at a channel's elementary rate (64/7 MS/s for 8 MHz, 8 MS/s for 7 MHz),
 //! centred on the channel:
 //!   cargo run --release --example dvbt2 -- capture.cs8 [7]
-use eter_dsp::dvbt2::{FS_7MHZ, FS_8MHZ, report};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::dvbt2::{FS_7MHZ, FS_8MHZ, report};
+use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::num_complex::Complex32;
 
 fn main() {

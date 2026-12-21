@@ -16,7 +16,7 @@ export class AudioPlayer {
     this.rate = rate;
     const ctx = new AudioContext({ sampleRate: rate });
     await ctx.audioWorklet.addModule("/player-worklet.js");
-    const node = new AudioWorkletNode(ctx, "eter-player", { outputChannelCount: [2] });
+    const node = new AudioWorkletNode(ctx, "sdretriever-player", { outputChannelCount: [2] });
     const gain = ctx.createGain();
     gain.gain.value = this.volume;
     node.connect(gain).connect(ctx.destination);

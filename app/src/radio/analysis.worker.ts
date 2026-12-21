@@ -1,6 +1,6 @@
 // Runs the detector (Rust/WASM) for one radio, and in a second copy of this worker its recognition. Separate from
 // the radio worker so a slow analysis never stalls USB reads.
-import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/eter_dsp.js";
+import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/sdretriever_dsp.js";
 import { loraEvents } from "../lora.ts";
 import { PULSES } from "../pulses.ts";
 import { decode433 } from "./rtl433.ts";

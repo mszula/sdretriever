@@ -2,9 +2,9 @@
 //!   cargo run --release --example wifi -- capture.cs8 FC_MHz [CHANNEL]
 //! Without a channel, every 2.4 GHz channel within the capture is tried. The demo's access points to a file:
 //!   cargo run --release --example wifi -- --synth out.cs8 CHANNEL SECONDS
-use eter_dsp::filter::cs8_to_complex;
-use eter_dsp::wifi::{FS, channel_hz, decode, explain, network_of, report};
-use eter_dsp::wifi_ofdm;
+use sdretriever_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::wifi::{FS, channel_hz, decode, explain, network_of, report};
+use sdretriever_dsp::wifi_ofdm;
 use rustfft::num_complex::Complex32;
 
 fn main() {
@@ -12,10 +12,10 @@ fn main() {
     if a[0] == "--synth" {
         let ch: u8 = a[2].parse().unwrap();
         let secs: f64 = a[3].parse().unwrap();
-        let aps = eter_dsp::wifi::demo_aps(ch);
+        let aps = sdretriever_dsp::wifi::demo_aps(ch);
         std::fs::write(
             &a[1],
-            eter_dsp::wifi::synth_capture(&aps, FS, 0.0, 0.0, secs, 1),
+            sdretriever_dsp::wifi::synth_capture(&aps, FS, 0.0, 0.0, secs, 1),
         )
         .unwrap();
         return;

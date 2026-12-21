@@ -22,7 +22,7 @@ impl SynthStation {
         Self {
             offset_hz,
             pi: 0x3201,
-            ps: "ETER RDS".into(),
+            ps: "DEMO RDS".into(),
             rt: "Syntetyczna stacja do testow dekodera".into(),
             pty: 10,
             level: 0.5,

@@ -2,8 +2,8 @@
 //!   cargo run --release --example dect -- capture.cs8 FC_MHz CARRIER_MHz FS
 //! or a synthetic base (the demo's) to check the decoders against each other:
 //!   cargo run --release --example dect -- --synth out.cs8 FC_MHz CARRIER_MHz FS SECONDS
-use eter_dsp::dect::{demo_base, report, synth_capture};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::dect::{demo_base, report, synth_capture};
+use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::num_complex::Complex32;
 
 fn main() {

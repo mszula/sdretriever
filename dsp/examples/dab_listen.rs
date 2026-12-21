@@ -3,9 +3,9 @@
 //!   cargo run --release --example dab_listen -- capture.cs8 SID out
 //! or from the demo ensemble playing the demo clips (seconds of it):
 //!   cargo run --release --example dab_listen -- --demo 10 3211 out
-use eter_dsp::dab::{FS, demo_ensemble};
-use eter_dsp::dab_audio::{DemoStream, Receiver};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::dab::{FS, demo_ensemble};
+use sdretriever_dsp::dab_audio::{DemoStream, Receiver};
+use sdretriever_dsp::filter::cs8_to_complex;
 
 /// One AU as a LOAS frame carrying `asc` (StreamMuxConfig in every frame).
 fn loas(au: &[u8], asc: &[u8]) -> Vec<u8> {

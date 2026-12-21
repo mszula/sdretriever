@@ -462,7 +462,7 @@ pub struct Report {
 }
 
 /// To complex baseband at 4 samples a symbol: the carrier to zero, ±120 kHz, then to FS_G (a plain decimating
-/// filter when the rate is a whole multiple, as eter's GSM captures are, else linear interpolation).
+/// filter when the rate is a whole multiple, as SDRetriever's GSM captures are, else linear interpolation).
 fn to_gsm_rate(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex32> {
     let mut x = iq.to_vec();
     Mixer::new(offset_hz, fs).process(&mut x);

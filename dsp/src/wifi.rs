@@ -640,7 +640,7 @@ pub fn demo_aps(channel: u8) -> Vec<SynthAp> {
 
 /// The demo's other channel: one café network, WPA3 only.
 pub fn demo_cafe(channel: u8) -> Vec<SynthAp> {
-    vec![SynthAp { bssid: [0x9C, 0x53, 0x22, 0x0F, 0xE1, 0x70], ssid: "Kawiarnia Eter".into(), channel, security: "wpa3", level: 0.2, phase_ms: 55.0 }]
+    vec![SynthAp { bssid: [0x9C, 0x53, 0x22, 0x0F, 0xE1, 0x70], ssid: "Kawiarnia Retriever".into(), channel, security: "wpa3", level: 0.2, phase_ms: 55.0 }]
 }
 
 /// cs8 at `fs` (20 MS/s) with the APs' beacons, the channel `offset_hz` from the centre, `t0` seconds into their

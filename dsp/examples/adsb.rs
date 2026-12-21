@@ -2,8 +2,8 @@
 //!   cargo run --release --example adsb -- capture.cs8
 //! or a synthetic recording (three aircraft over real noise from another file, or Gaussian noise):
 //!   cargo run --release --example adsb -- --synth out.cs8 SECONDS [noise.cs8]
-use eter_dsp::adsb::{Demodulator, FS, SynthAircraft, Tracker, synth_cs8};
-use eter_dsp::filter::cs8_to_complex;
+use sdretriever_dsp::adsb::{Demodulator, FS, SynthAircraft, Tracker, synth_cs8};
+use sdretriever_dsp::filter::cs8_to_complex;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
