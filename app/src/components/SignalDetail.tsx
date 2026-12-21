@@ -488,7 +488,7 @@ function WifiBlock({ wifi }: { wifi: { networks: SeenNetwork[]; at: number } }) 
   const time = clock(wifi.at);
   const channels = [...new Set(wifi.networks.map((n) => n.channel).filter((c): c is number => c !== null))].sort((a, b) => a - b);
   return (
-    <Reads title={channels.length ? trn(channels.length, "Wi-Fi, channel {ch}", "Wi-Fi, channels {ch}", { ch: channels.join(", ") }) : "Wi-Fi"}>
+    <Reads title={channels.length ? trn(channels.length, "Wi-Fi, channel {ch}", "Wi-Fi, channels {ch}", { ch: channels.join(", ") }) : tr("Wi-Fi")}>
       <p className="muted">{trn(wifi.networks.length, "{n} network, at {time}.", "{n} networks, at {time}.", { time })}</p>
       <ul className="rows">
         {wifi.networks.map((n) => (

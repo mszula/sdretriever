@@ -1,6 +1,6 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
-import { num, tr, trn } from "./i18n.ts";
+import { getLang, num, tr, trn } from "./i18n.ts";
 import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
@@ -51,9 +51,9 @@ const CLASS_LABELS: Record<string, string> = {
   vdl2: "VDL2 (ACARS)",
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
-  ofdm_wifi: "Wi-Fi",
+  get ofdm_wifi() { return tr("Wi-Fi"); },
   get wifi_beacons() { return tr("Wi-Fi access point"); },
-  wifi: "Wi-Fi",
+  get wifi() { return tr("Wi-Fi"); },
   wifi_dsss: "Wi-Fi 802.11b",
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
   get dab() { return tr("DAB+ multiplex"); },
@@ -131,8 +131,8 @@ function inSeconds(text: string, detail?: string): string {
 const ms = (v: number) => num(v, v < 10 ? 1 : 0);
 
 /** A label inside a sentence: a capitalised first word goes lower case ("Radio FM" to "radio FM"), acronyms and
- *  names like "Wi-Fi" stay. */
-const midSentence = (s: string) => (/^\p{Lu}\p{Ll}*(\s|$)/u.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+ *  names like "Wi-Fi" stay. German keeps it, since its nouns are always capitalised. */
+const midSentence = (s: string) => (getLang() !== "de" && /^\p{Lu}\p{Ll}*(\s|$)/u.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
 /** One short fact per piece of evidence; null for ones not worth showing. */
 export function evidenceText(e: Evidence): string | null {

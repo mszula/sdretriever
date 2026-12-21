@@ -6,12 +6,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App.tsx";
-import { getLang } from "./i18n.ts";
+import { getLang, loadLang } from "./i18n.ts";
 import { store } from "./store.ts";
 import { watchTheme } from "./theme.ts";
 
 document.documentElement.lang = getLang();
 watchTheme();
+await loadLang().catch((e) => console.error("the translation did not load, the interface stays in English", e));
 void store.init();
 
 createRoot(document.getElementById("root")!).render(

@@ -51,10 +51,12 @@ cd app && npm test && npm run typecheck
 ### Text in the interface
 
 The source strings are English and sit in the code, wrapped in `tr("...")`, `trn(n, "...", "...")` or `msg("...")`
-from `app/src/i18n.ts`. Each needs a Polish translation in `app/src/locales/pl/`, and a test fails if one is missing. If
-you don't speak Polish, say so in the pull request and someone will add it.
+from `app/src/i18n.ts`. Each needs a translation in every folder of `app/src/locales/`, and a test fails if one is
+missing. Translate it into the languages you speak, name the others in the pull request, and someone will add them.
 
-To add a language, copy `app/src/locales/pl/`, translate it, and register it in `app/src/i18n.ts`.
+To add a language, copy one of the folders, translate it, and register it in `app/src/i18n.ts`. The font has only the
+Latin script, so other scripts show in the system's font. If a translation sounds wrong to you, fix it: apart from
+English and Polish, native speakers have not read them yet.
 
 ### Anywhere in the world
 

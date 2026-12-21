@@ -1651,9 +1651,9 @@ class Store {
   }
 
   /** The interface language; everything re-renders in it. */
-  setLang(l: Lang) {
-    applyLang(l);
-    this.set({ lang: l });
+  async setLang(l: Lang) {
+    await applyLang(l);
+    this.set({ lang: getLang() });
   }
 
   /** Another APRS channel than the region's (null: the region's). */

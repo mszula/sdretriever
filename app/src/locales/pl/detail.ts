@@ -14,6 +14,7 @@ export const detail: Dict = {
   "The scan stops and the radio stays on {freq}.": "Skan stanie, a radio zostanie na {freq}.",
   "TV": "Telewizja",
   "Cellular networks": "Sieci komórkowe",
+  "Wi-Fi": "Wi-Fi",
   "Wi-Fi and Bluetooth": "Wi-Fi i Bluetooth",
   "Aviation": "Lotnictwo",
   "Data and sensors": "Dane i czujniki",

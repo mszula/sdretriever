@@ -44,7 +44,7 @@ export function flagName(e: Entry): string | null {
     return p ? `${brand(p.mcc, p.mnc)} LTE` : "LTE";
   }
   if (i.gsm) return i.gsm.mcc && i.gsm.mnc ? `${brand(i.gsm.mcc, i.gsm.mnc)} GSM` : "GSM";
-  if (i.wifi?.networks.length) return mainNetwork(i.wifi.networks)!.ssid ?? "Wi-Fi";
+  if (i.wifi?.networks.length) return mainNetwork(i.wifi.networks)!.ssid ?? tr("Wi-Fi");
   if (i.vor) return `${i.vor.kind === "ils" ? "ILS" : "VOR"} ${i.vor.ident ?? ""}`.trim();
   if (i.sonde) return i.sonde.serial;
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
@@ -52,7 +52,7 @@ export function flagName(e: Entry): string | null {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(i.ism.devices.length, "{n} device", "{n} devices");
   }
-  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", vdl2: "VDL2", lora: "LoRa", wifi_beacons: "Wi-Fi" };
+  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", vdl2: "VDL2", lora: "LoRa", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
   if (i.class === "am_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");

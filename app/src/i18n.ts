@@ -1,43 +1,76 @@
 // The interface language. Source strings are English and stay in the code: tr("Scan"), trn(n, "{n} signal",
 // "{n} signals"), msg("FM radio") for strings kept in tables and translated where they are shown. Other
 // languages map the English source to their text in src/locales/<lang>/; a missing one shows the English
-// source, and src/i18n.test.ts fails on it.
+// source, and src/i18n.test.ts fails on it. A dictionary loads when its language is in use, so the page carries
+// only one: main.tsx waits for loadLang() before the first render, and setLang() before it switches.
 //
 // Numbers, frequencies, times and plurals follow the language too (Intl), so Polish gets "104,500 MHz" and
 // "5 sygnałów", English "104.500 MHz" and "5 signals".
-import { pl } from "./locales/pl/index.ts";
-
-export type Lang = "en" | "pl";
+export type Lang = "en" | "de" | "es" | "fr" | "it" | "pl" | "pt-BR";
 
 /** A translation: the text, or one text per plural category the language has (Intl.PluralRules). */
 export type Entry = string | Partial<Record<Intl.LDMLPluralRule, string>>;
 export type Dict = Record<string, Entry>;
 
-/** The languages to choose from, each named in itself. */
-export const LANGS: { id: Lang; label: string }[] = [
-  { id: "en", label: "English" },
-  { id: "pl", label: "Polski" },
+/** The languages to choose from, each named in itself, with the locale for Intl formatting. English uses British
+ *  conventions: a 24-hour clock and day before month. */
+export const LANGS: { id: Lang; label: string; locale: string }[] = [
+  { id: "en", label: "English", locale: "en-GB" },
+  { id: "de", label: "Deutsch", locale: "de-DE" },
+  { id: "es", label: "Español", locale: "es-ES" },
+  { id: "fr", label: "Français", locale: "fr-FR" },
+  { id: "it", label: "Italiano", locale: "it-IT" },
+  { id: "pl", label: "Polski", locale: "pl-PL" },
+  { id: "pt-BR", label: "Português (Brasil)", locale: "pt-BR" },
 ];
 
-const DICTS: Record<Lang, Dict | null> = { en: null, pl };
+const LOADERS: Record<Exclude<Lang, "en">, () => Promise<{ dict: Dict }>> = {
+  de: () => import("./locales/de/index.ts"),
+  es: () => import("./locales/es/index.ts"),
+  fr: () => import("./locales/fr/index.ts"),
+  it: () => import("./locales/it/index.ts"),
+  pl: () => import("./locales/pl/index.ts"),
+  "pt-BR": () => import("./locales/pt-BR/index.ts"),
+};
+const DICTS: Partial<Record<Lang, Dict>> = {};
 const KEY = "sdretriever.lang";
+
+/** The first of the user's languages that the interface has, whatever the country ("de-AT" is German). */
+export function pickLang(wanted: readonly string[]): Lang {
+  const primary = (l: string) => l.toLowerCase().split("-")[0];
+  for (const w of wanted) {
+    const found = LANGS.find((l) => primary(l.id) === primary(w));
+    if (found) return found.id;
+  }
+  return "en";
+}
 
 function detect(): Lang {
   const stored = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
-  if (stored === "en" || stored === "pl") return stored;
-  const nav = typeof navigator !== "undefined" ? navigator.languages ?? [navigator.language] : [];
-  return nav.some((l) => l?.toLowerCase().startsWith("pl")) ? "pl" : "en";
+  const known = LANGS.find((l) => l.id === stored);
+  if (known) return known.id;
+  return pickLang(typeof navigator !== "undefined" ? (navigator.languages ?? [navigator.language]).filter(Boolean) : []);
 }
 
 let lang: Lang = detect();
+/** The language asked for last, while its dictionary loads. */
+let wanted: Lang = lang;
 let rules = new Intl.PluralRules(lang);
 
 export function getLang(): Lang {
   return lang;
 }
 
-/** Switches the language (the store re-renders the page). */
-export function setLang(l: Lang) {
+/** Loads the dictionary of a language, by default the current one. Until then its strings show in English. */
+export async function loadLang(l: Lang = lang): Promise<void> {
+  if (l !== "en" && !DICTS[l]) DICTS[l] = (await LOADERS[l]()).dict;
+}
+
+/** Switches the language once its dictionary is here (the store re-renders the page). */
+export async function setLang(l: Lang): Promise<void> {
+  wanted = l;
+  await loadLang(l);
+  if (wanted !== l) return; // another one was picked meanwhile
   lang = l;
   rules = new Intl.PluralRules(l);
   formats.clear();
@@ -45,9 +78,9 @@ export function setLang(l: Lang) {
   if (typeof document !== "undefined") document.documentElement.lang = l;
 }
 
-/** The locale for Intl formatting. English uses British conventions: a 24-hour clock and day before month. */
+/** The locale for Intl formatting. */
 export function locale(): string {
-  return lang === "pl" ? "pl-PL" : "en-GB";
+  return LANGS.find((l) => l.id === lang)!.locale;
 }
 
 /** Marks a string kept in a table for translation where it is shown (tr(label)); returns it as is. */

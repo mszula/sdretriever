@@ -8,4 +8,5 @@ import { misc } from "./misc.ts";
 /** The parts, for the test that checks they do not disagree on a string. */
 export const PARTS: Record<string, Dict> = { core, detail, decoders, misc };
 
-export const pl: Dict = { ...core, ...detail, ...decoders, ...misc };
+/** The whole dictionary. */
+export const dict: Dict = { ...core, ...detail, ...decoders, ...misc };

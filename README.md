@@ -106,7 +106,8 @@ The build contains rtl_433 and other open source packages. If you publish it, ke
 ## Contributing
 
 Bug reports, recordings of signals it gets wrong and new decoders are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says
-how to start. The interface is in English and Polish, and adding a language takes one folder of translations.
+how to start. The interface is in English, French, German, Italian, Polish, Portuguese and Spanish, and adding a language
+takes one folder of translations.
 
 ## Licence
 

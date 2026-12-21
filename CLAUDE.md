@@ -45,7 +45,7 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 
 - Never run `cargo fmt` in `dsp/`. The crate is formatted by hand (about 120 characters a line).
 - Code, comments, docs and commits are in English. Text for the interface goes through `tr`, `trn` or `msg` and needs a
-  Polish translation in `app/src/locales/pl/`. `i18n.test.ts` checks that none is missing or left over.
+  translation in every language of `app/src/locales/`. `i18n.test.ts` checks that none is missing or left over.
 - Identify a signal by its features and by a decoder that confirmed it. Frequency may only rule out what exists
   nowhere in the world. The national band plan is a hint, never the source of a name.
 - Assume no country. What depends on the region goes to `region.ts`.
