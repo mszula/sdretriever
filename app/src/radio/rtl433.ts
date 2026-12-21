@@ -1,4 +1,4 @@
-// rtl_433 (C, GPL-2.0, built to WebAssembly by scripts/build-rtl433.sh) decodes 433/868 MHz devices: weather
+// rtl_433 (C, GPL-2.0-or-later, built to WebAssembly by scripts/build-rtl433.sh) decodes 433/868 MHz devices: weather
 // stations, remotes, tyre sensors, meters. It runs as a program: the capture goes into its virtual file system and
 // main() reads it with "-r", printing one JSON line per message. Its pulse analyser (-A) describes the packets no
 // decoder knew; those come back as unrecognised transmitters (pulses.ts).

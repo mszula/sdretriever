@@ -2,6 +2,8 @@
   "name": "sdretriever-app",
   "private": true,
   "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "engines": { "node": ">=22" },
   "type": "module",
   "scripts": {
     "dsp": "cd ../dsp && cargo build --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ../app/src/dsp/pkg target/wasm32-unknown-unknown/release/sdretriever_dsp.wasm",

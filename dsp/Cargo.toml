@@ -2,7 +2,8 @@
 name = "sdretriever-dsp"
 version = "0.1.0"
 edition = "2024"
-description = "DSP i dekodery SDRetrievera: Rust kompilowany do WASM (przeglądarka) i natywnie (testy)"
+description = "SDRetriever's DSP and decoders: Rust compiled to WASM for the browser and natively for tests"
+license = "GPL-3.0-or-later"
 publish = false
 
 [lib]

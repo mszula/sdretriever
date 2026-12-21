@@ -44,8 +44,8 @@ export default defineConfig({
       manifest: {
         name: "SDRetriever",
         short_name: "SDRetriever",
-        description: "Co nadaje wokół Ciebie: HackRF i RTL-SDR w przeglądarce",
-        lang: "pl",
+        description: "See what transmits around you, with a HackRF, RTL-SDR or Airspy in the browser",
+        lang: "en",
         display: "standalone",
         background_color: "#e9edf1",
         theme_color: "#18222f",
@@ -64,5 +64,6 @@ export default defineConfig({
   server: { port: 5180, headers: isolation },
   preview: { port: 5180, headers: isolation },
   worker: { format: "es" },
-  build: { target: "es2022" },
+  // .vite/license.md: the licences of everything bundled, to publish along with the app
+  build: { target: "es2022", license: true },
 });

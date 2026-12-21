@@ -1,0 +1,184 @@
+# Third-party notices
+
+SDRetriever is licensed under [GPL-3.0-or-later](LICENSE). It also contains or is built with work by other people,
+listed here with its licences.
+
+## In this repository
+
+### libairspy (BSD-3-Clause)
+
+`app/src/radio/airspy.ts` speaks the USB protocol of the Airspy R2 and Mini. The request numbers and the gain tables
+come from [airspyone_host](https://github.com/airspy/airspyone_host), `libairspy/src/airspy.c` and
+`airspy_commands.h`.
+
+```text
+Copyright (c) 2013, Michael Ossmann <mike@ossmann.com>
+Copyright (c) 2012, Jared Boone <jared@sharebrained.com>
+Copyright (c) 2014, Youssef Touil <youssef@airspy.com>
+Copyright (c) 2014, Benjamin Vernoux <bvernoux@airspy.com>
+Copyright (c) 2015, Ian Gilmour <ian@sdrsharp.com>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and
+  the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions
+  and the following disclaimer in the documentation and/or other materials provided with the
+  distribution.
+* Neither the name of AirSpy nor the names of its contributors may be used to endorse or promote
+  products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### libairspy's IQ converter (MIT)
+
+`IqConverter` in the same file is a port of `libairspy/src/iqconverter_float.c`, with the filter from `filters.h`. It
+follows the version of the file from 2018 (commit `871fcdc`), which is under the MIT licence. Later versions carry
+other terms, so please don't update the port from them.
+
+```text
+Copyright (C) 2014, Youssef Touil <youssef@airspy.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### libairspyhf (BSD-3-Clause)
+
+`app/src/radio/airspyhf.ts` speaks the USB protocol of the Airspy HF+. The request numbers and the tuning steps come
+from [airspyhf](https://github.com/airspy/airspyhf), `libairspyhf/src/airspyhf.c`.
+
+```text
+Copyright (c) 2013-2023, Youssef Touil <youssef@airspy.com>
+Copyright (c) 2013-2017, Ian Gilmour <ian@sdrsharp.com>
+Copyright (c) 2013-2017, Benjamin Vernoux <bvernoux@airspy.com>
+Copyright (c) 2013, Michael Ossmann <mike@ossmann.com>
+Copyright (c) 2012, Jared Boone <jared@sharebrained.com>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and
+  the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions
+  and the following disclaimer in the documentation and/or other materials provided with the
+  distribution.
+* Neither the name of Airspy HF+ nor the names of its contributors may be used to endorse or promote
+  products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### librtlsdr (GPL-2.0-or-later)
+
+The list of USB devices in `app/src/radio/rtlsdr-ids.ts` comes from `known_devices` in
+[librtlsdr](https://gitea.osmocom.org/sdr/rtl-sdr), (c) 2012-2014 Steve Markgraf, (c) 2012 Dimitri Stolnikov. It is
+used here under the GPL, version 3 or later.
+
+### dump1090 (BSD-2-Clause)
+
+The preamble test and the phase correction in `dsp/src/adsb.rs` follow `detectModeS`, `detectOutOfPhase` and
+`applyPhaseCorrection` in [dump1090](https://github.com/antirez/dump1090).
+
+```text
+Copyright (C) 2012 by Salvatore Sanfilippo <antirez@gmail.com>
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and
+  the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions
+  and the following disclaimer in the documentation and/or other materials provided with the
+  distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
+THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Downloaded and built
+
+### rtl_433 (GPL-2.0-or-later)
+
+`app/scripts/build-rtl433.sh` downloads [rtl_433](https://github.com/merbanan/rtl_433), release 25.12, by Benjamin
+Larsson and contributors, and compiles it to WebAssembly without changes to its source. It is not stored in this
+repository, but it is a part of the built app. Whoever publishes the app has to offer the source of rtl_433 too: the
+release is at <https://github.com/merbanan/rtl_433/tree/25.12> and the script holds the exact build steps.
+
+### Packages
+
+| Package | Licence |
+|---|---|
+| [webrtlsdr](https://github.com/jtarrio/webrtlsdr) (`@jtarrio/webrtlsdr`), the RTL-SDR driver, (c) 2024-2026 Jacobo Tarrio Barreiro, (c) 2013 Google Inc. | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| [React](https://react.dev) | MIT |
+| [Leaflet](https://leafletjs.com) | BSD-2-Clause |
+| [idb](https://github.com/jakearchibald/idb) | ISC |
+| [Lucide](https://lucide.dev) icons | ISC |
+| [Barlow](https://github.com/jpt/barlow) and Barlow Condensed, through Fontsource | OFL-1.1 |
+| [RustFFT](https://github.com/ejmahler/RustFFT), [Serde](https://serde.rs), [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) and their dependencies | MIT or Apache-2.0 |
+
+`npm run build` writes the licence texts of the packages in the main bundle to `app/dist/.vite/license.md`. webrtlsdr is
+missing there, because it runs in a worker with a bundle of its own, so its licence is in `LICENSES/`. The Rust crates
+are pinned in `dsp/Cargo.lock`, and each carries its licence in its source.
+
+### Maps
+
+The map background comes from [OpenStreetMap](https://www.openstreetmap.org/copyright), (c) OpenStreetMap
+contributors, under the ODbL. It is loaded while the app runs and is not stored here.
+
+## Protocols
+
+The decoders are implementations of their own, written from the public specifications. These projects showed how the
+protocols work in practice, and constants, bit orders and code tables were checked against them:
+
+- HackRF's USB protocol: [libhackrf](https://github.com/greatscottgadgets/hackrf)
+- LTE: [srsRAN](https://github.com/srsran/srsRAN_4G)
+- TETRA: [osmo-tetra](https://gitea.osmocom.org/tetra/osmo-tetra)
+- GSM: [gr-gsm](https://github.com/ptrkrysik/gr-gsm) and libosmocore
+- DECT: [gr-dect2](https://github.com/pavelyazev/gr-dect2)
+- LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)
+- VDL2 and ACARS: [dumpvdl2](https://github.com/szpajder/dumpvdl2) and [libacars](https://github.com/szpajder/libacars)
+- APRS: [Dire Wolf](https://github.com/wb2osz/direwolf)
+- RS41: [rs1729's decoders](https://github.com/rs1729/RS)
+
+The names of radios, services and networks belong to their owners. This project is not affiliated with any of them.

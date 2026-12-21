@@ -2,6 +2,7 @@
 // share the demodulator; the driver (@jtarrio/webrtlsdr) handles the R820T, R820T2, R860 and R828D tuners, which
 // covers the RTL-SDR Blog sticks and most dongles sold since 2013. Older ones with an E4000 or Fitipower tuner open
 // and then report an unsupported tuner chip.
+// librtlsdr is GPL-2.0-or-later, (c) 2012-2014 Steve Markgraf, (c) 2012 Dimitri Stolnikov.
 
 const IDS: [vendorId: number, productId: number, name: string][] = [
   [0x0bda, 0x2832, "Generic RTL2832U"],

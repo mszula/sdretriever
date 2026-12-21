@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds rtl_433 (GPL-2.0, https://github.com/merbanan/rtl_433) to WebAssembly for the 433/868 MHz decoders.
+# Builds rtl_433 (GPL-2.0-or-later, https://github.com/merbanan/rtl_433) to WebAssembly for the 433/868 MHz decoders.
 # The result (src/rtl433/) is generated, like src/dsp/pkg/, and not versioned. rtl_433 runs as a program: the
 # worker writes a capture into its virtual file system and calls main() with "-r file", reading JSON lines.
 set -euo pipefail

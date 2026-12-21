@@ -1,8 +1,10 @@
 // Airspy R2 and Airspy Mini over WebUSB: the vendor requests of libairspy (airspyone_host), bulk IN from endpoint 1.
 // The radio sends real 12-bit samples at twice the IQ rate; IqConverter turns them into IQ the way libairspy does
 // (DC removal, a shift by fs/4 and a half-band filter). Works in a window, a worker and Node, hence no imports.
-// Request numbers, gain tables and filter after libairspy: BSD-3-Clause, (c) 2012 Jared Boone, (c) 2014 Youssef
-// Touil, Benjamin Vernoux, (c) 2015 Ian Gilmour.
+// Request numbers and gain tables after libairspy: BSD-3-Clause, (c) 2013 Michael Ossmann, (c) 2012 Jared Boone,
+// (c) 2014 Youssef Touil, Benjamin Vernoux, (c) 2015 Ian Gilmour. The IQ converter and its filter are MIT, (c) 2014
+// Youssef Touil: ported from the 2018 version of iqconverter_float.c (commit 871fcdc), because later ones are
+// licensed for use with Airspy software only. Do not update them from upstream. Full texts: THIRD-PARTY-NOTICES.md.
 
 export const AIRSPY_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x60a1 }, // Airspy R2, Airspy Mini

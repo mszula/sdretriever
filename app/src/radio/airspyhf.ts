@@ -3,7 +3,7 @@
 // an adaptive filter; we leave that out and prefer a low-IF rate where the firmware has one.
 // Works in a window, a worker and Node, hence no imports.
 // Request numbers and tuning after libairspyhf: BSD-3-Clause, (c) 2013-2023 Youssef Touil, (c) 2013-2017 Ian
-// Gilmour, Benjamin Vernoux, (c) 2013 Michael Ossmann, (c) 2012 Jared Boone.
+// Gilmour, Benjamin Vernoux, (c) 2013 Michael Ossmann, (c) 2012 Jared Boone. Full text: THIRD-PARTY-NOTICES.md.
 
 export const AIRSPYHF_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x03eb, productId: 0x800c }, // Airspy HF+ Dual Port, HF+ Discovery
