@@ -36,7 +36,9 @@ And analysis starts after 20 HackRF sweeps: with 8, about 130 of 61,000 bins of 
 `constellation.rs` measures what a decoder's symbols look like once the decoder has demodulated and read the signal.
 It takes the points where the receiver decides on them, on the decoder's own carrier and clock, finds the best gain
 and the nearest ideal point for each one, and gives the modulation error ratio (ETSI TR 101 290, 9.11) plus up to 640
-points for the card. Only a decoder that read something hands its points over, so the picture is never a guess.
+points for the card. Only a decoder that read something hands its points over, so that picture is never a guess. A
+signal no decoder named gets the picture of the blind analysis instead (below), and the card calls its modulation
+an estimate.
 
 | Decoder | What the card shows |
 | --- | --- |
@@ -67,6 +69,29 @@ MER is the signal-to-noise ratio at the decisions, but a decoder's loops can set
 discriminator and its filters reach about 22 dB on a clean signal, and Iridium's fast carrier loop about 18 dB. The
 pagers' filter, which sums one symbol while the transmitter's raised cosine spreads it into the next, stops at about
 16 to 19 dB, so their picture tells a weak signal from a strong one only below that.
+
+### Blind analysis
+
+`blind.rs` reads the modulation of a signal from the signal alone, for the ones no decoder knows. The symbol rate is
+the line the symbols leave in the spectrum of the signal's power (the filter of phase shift keying makes the envelope
+dip between symbols) or of how fast its phase turns (frequency shift keying). For phase shift keying, the power of
+the symbols that wipes the data off tells the order: the square for BPSK, the fourth power for QPSK and for 16-QAM
+(whose amplitude varies), the eighth for 8PSK. π/4-DQPSK turns by an odd number of eighths each symbol, so the fourth
+power of the turn is −1. The receiving filter is a root raised cosine with a roll-off of 0.3, whatever the
+transmitter used. Frequency shift keying keeps the levels the features found, read at each symbol, and the index
+(neighbouring levels apart over the rate): two levels about half the rate apart are GMSK or GFSK, which get no
+picture, as above. Filtered phase shift keying can pass for levels of frequency, so levels that read poorly at the
+symbols give way to phase shift keying when that reads.
+
+The sweep sees a signal through bins tens of kHz wide: its frequency can be off the signal's middle and its width
+many times the signal's (a TETRA carrier's target lands 40 kHz off it, 400 kHz wide). A narrow signal is first found
+again within twice its width, where a channel as wide as it measured holds the most power, and gets a channel of its
+own there.
+
+The class says only "PSK" or "FSK", with the modulation and the symbol rate as evidence, never a service, and a
+decoder's name replaces both. On synthetic signals with noise, a 700 Hz offset and 40 ppm of clock drift the rate
+comes within 0.3%, and the name holds down to a signal-to-noise ratio in the symbol rate's band of about 8 dB for
+BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice and a carrier get none.
 
 ## Broadcast
 

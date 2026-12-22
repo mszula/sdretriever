@@ -8,6 +8,7 @@ pub mod ais;
 pub mod am;
 pub mod aprs;
 pub mod atsc;
+pub mod blind;
 pub mod ble;
 pub mod btc;
 pub mod classify;

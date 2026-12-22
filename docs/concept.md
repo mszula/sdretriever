@@ -113,7 +113,8 @@ should in the end work for everyone. Decision from 2026-12-03.
 3. **Features** (`dsp/src/features.rs`): occupied bandwidth (99% of the power), spectral flatness, a carrier in the
    centre, the envelope (constant as in FM/FSK or varying as in OFDM/AM), bursts and their rhythm, OFDM from the
    cyclic prefix (the symbol time points straight at the standard: Wi-Fi 3.2 µs, LTE/NR 66.7 µs, DAB 1 ms, DVB-T/T2
-   112–3584 µs, ISDB-T), the 19 kHz stereo pilot and RDS, FSK levels and rate.
+   112–3584 µs, ISDB-T), the 19 kHz stereo pilot and RDS, FSK levels and rate. Read blind (`dsp/src/blind.rs`): the
+   symbol rate and the modulation (BPSK, QPSK, π/4-DQPSK, 8PSK, 16-QAM, 2FSK, 4FSK, GMSK), with the constellation.
 4. **Class with evidence** (`dsp/src/classify.rs`): class, family, confidence and a list of evidence as keys with
    numbers. The words for them are in `app/src/classes.ts`, so another language is a second table.
 5. **Confirmation by a decoder.** A correct CRC or synchronisation is a certain recognition (RDS → a specific FM

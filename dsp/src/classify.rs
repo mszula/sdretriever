@@ -98,13 +98,25 @@ pub fn classify(f: &Features) -> Classification {
     }
 
     if let Some(k) = &f.fsk {
-        evidence.push(ev_d("fsk_levels", k.levels as f32, format!("{}-FSK", k.levels)));
+        // read blind (blind.rs): the symbol rate from its spectral line, sharper than the run lengths, and GMSK by its
+        // modulation index
+        let blind = f.symbols.as_ref().filter(|s| s.index.is_some());
+        let levels = if blind.is_some_and(|s| s.modulation == "gmsk") { "GMSK".to_string() } else { format!("{}-FSK", k.levels) };
+        evidence.push(ev_d("fsk_levels", k.levels as f32, levels));
         evidence.push(ev("fsk_deviation_hz", k.deviation_hz));
-        if let Some(r) = k.symbol_rate {
+        if let Some(r) = blind.map(|s| s.symbol_rate).or(k.symbol_rate) {
             evidence.push(ev("symbol_rate", r));
         }
         let class = if bursty { "fsk_packets" } else { "fsk_continuous" };
         return Classification { class, family: "data", confidence: 0.75, evidence };
+    }
+
+    // phase shift keying read blind: the order of its constellation and its symbol rate, not what it is
+    if let Some(s) = f.symbols.as_ref().filter(|s| s.index.is_none()) {
+        evidence.push(ev_d("modulation", s.line_db, crate::blind::shown(s.modulation).to_string()));
+        evidence.push(ev("symbol_rate", s.symbol_rate));
+        let class = if bursty { "psk_packets" } else { "psk_continuous" };
+        return Classification { class, family: "data", confidence: 0.7, evidence };
     }
 
     if f.carrier_db > 10.0 {
@@ -127,6 +139,14 @@ pub fn classify(f: &Features) -> Classification {
         return Classification { class: "tdma_bursts", family: "unknown", confidence: 0.4, evidence };
     }
     Classification { class: "unknown", family: "unknown", confidence: 0.2, evidence }
+}
+
+/// Named from the features alone, with no decoder's word: what blind analysis read may stand beside the name.
+pub fn by_features(class: &str) -> bool {
+    matches!(
+        class,
+        "fsk_packets" | "fsk_continuous" | "psk_packets" | "psk_continuous" | "narrow_constant" | "narrow_constant_bursts" | "tdma_bursts" | "unknown"
+    )
 }
 
 /// The LTE decoder found PSS and SSS: the class is now certain, and the cells go into the evidence.

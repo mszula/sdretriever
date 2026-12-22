@@ -456,6 +456,8 @@ impl Identified {
             .or_else(|| own(self.nbiot.as_ref().and_then(|c| c.constellation.as_ref())))
             .or_else(|| self.voice.as_ref().and_then(|r| r.constellation()))
             .or_else(|| self.pager.as_ref().and_then(|r| r.constellation()))
+            // what the signal alone suggested, while no decoder has named it
+            .or_else(|| self.features.symbols.as_ref().filter(|_| classify::by_features(self.classification.class))?.constellation.clone())
     }
 
     /// LTE and 5G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
@@ -1035,6 +1037,10 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
+            // the modulation read blind gives way to a decoder's name
+            if !classify::by_features(classification.class) {
+                classification.evidence.retain(|e| e.key != "modulation");
+            }
             out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, dsc, packet, freq_hz, channel_hz });
         }
         out

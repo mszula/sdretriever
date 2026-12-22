@@ -77,6 +77,8 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   ism_device: "sensor",
   fsk_packets: "sensor",
   fsk_continuous: "sensor",
+  psk_packets: "sensor",
+  psk_continuous: "sensor",
   lora: "lora",
   wmbus: "sensor",
   wpan: "sensor",

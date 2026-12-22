@@ -75,6 +75,8 @@ pub struct Features {
     pub ofdm: Option<Ofdm>,
     pub fm: Option<FmBroadcast>,
     pub fsk: Option<Fsk>,
+    /// The modulation and symbol rate, read blind (blind.rs).
+    pub symbols: Option<crate::blind::Symbols>,
 }
 
 /// Symbol durations of OFDM standards (µs) and their guard intervals as fractions of Tu.
@@ -156,7 +158,99 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
         None
     };
     let fsk = if envelope.cv < 0.35 && ofdm.is_none() { fsk(&x, fs_c, &bursts) } else { None };
-    Features { width_hz: width as f32, snr_db, flatness, carrier_db: carrier, envelope, ofdm, fm, fsk }
+    // not for OFDM, a carrier (AM's phase stands still) or a station with a stereo pilot
+    let broadcast = fm.as_ref().is_some_and(|f| f.pilot_snr_db > 10.0 || f.rds_groups > 0);
+    let (symbols, fsk) = if ofdm.is_none() && carrier <= 10.0 && !broadcast {
+        let here = Channel { x: &x, fs: fs_c, width, bursts: &bursts };
+        blind(iq, fs, offset_hz, width_hz, here, fsk)
+    } else {
+        (None, fsk)
+    };
+    Features { width_hz: width as f32, snr_db, flatness, carrier_db: carrier, envelope, ofdm, fm, fsk, symbols }
+}
+
+/// A channel cut for a signal, with what was measured on it.
+struct Channel<'a> {
+    x: &'a [Complex32],
+    fs: f64,
+    width: f64,
+    bursts: &'a [u32],
+}
+
+/// The modulation read blind (blind.rs), and the frequency levels that go with it (none when it found phase shift
+/// keying: those levels were the steps of its phase). The sweep sees a signal through bins tens of kHz wide: its width
+/// can be many times the signal's, and its frequency off the signal's middle. A narrow signal then gets a channel cut
+/// afresh, as wide as it measured and around its own centre.
+fn blind(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64, here: Channel, levels: Option<Fsk>) -> (Option<crate::blind::Symbols>, Option<Fsk>) {
+    let own = if here.width > 0.0 { here.width.min(width_hz) } else { width_hz };
+    // the first channel, and the wider one cut to look for the signal around it if that one was too narrow: a channel
+    // lying inside either is cut from it, with far fewer samples than the capture
+    let first = (width_hz * 1.25).max(25e3);
+    let mut wider: Option<(Vec<Complex32>, f64, f64)> = None;
+    let shift = if own < 100e3 {
+        let reach = (width_hz / 2.0).max(2.0 * own).max(50e3).min(0.3 * fs);
+        if reach + own <= 0.5 * first {
+            centre_of(here.x, here.fs, own, reach)
+        } else {
+            let (z, fs_z) = channelize(iq, fs, offset_hz, 2.0 * reach);
+            let s = centre_of(&z, fs_z, own, reach);
+            wider = Some((z, fs_z, (2.5 * reach).max(25e3)));
+            s
+        }
+    } else {
+        0.0
+    };
+    let cut = |shift: f64, w: f64| {
+        let need = shift.abs() + 0.5 * (w * 1.25).max(25e3);
+        match &wider {
+            _ if need <= 0.5 * first => channelize(here.x, here.fs, shift, w),
+            Some((z, fs_z, pass)) if need <= 0.5 * pass => channelize(z, *fs_z, shift, w),
+            _ => channelize(iq, fs, offset_hz + shift, w),
+        }
+    };
+    let fresh = (shift.abs() > own / 16.0 || width_hz > 2.0 * own).then(|| {
+        let (y, fs_y) = cut(shift, own);
+        let (w, _, _, _) = spectrum_shape(&y, fs_y, (own * 1.25).max(25e3) * 0.5);
+        let (e, b) = envelope(&y, fs_y);
+        (y, fs_y, w, e, b)
+    });
+    let (c, levels) = match &fresh {
+        Some((y, fs_y, w, e, b)) => {
+            let k = if e.cv < 0.35 { fsk(y, *fs_y, b) } else { None };
+            (Channel { x: y, fs: *fs_y, width: *w, bursts: b }, k.or(levels))
+        }
+        None => (here, levels),
+    };
+    // bursts a millisecond long at least; noise breaks a weak continuous signal into scraps, and then all of it
+    let mut parts: Vec<(usize, usize)> = active(c.bursts).into_iter().filter(|(a, b)| (b - a) as f64 >= c.fs * 1e-3).collect();
+    if parts.iter().map(|(a, b)| b - a).sum::<usize>() < 4096 {
+        parts = vec![(0, c.x.len())];
+    }
+    let symbols = crate::blind::analyze(c.x, c.fs, c.width, &parts, levels.as_ref().map(|k| (k.levels, k.deviation_hz, k.symbol_rate)));
+    let levels = levels.filter(|_| symbols.as_ref().is_none_or(|s| s.index.is_some()));
+    (symbols, levels)
+}
+
+/// Where in `x` (at `fs_w`) the signal `width_hz` wide really is, from zero: the place within `reach` where a channel as
+/// wide as it holds the most power (the detector's peak was the strongest thing near it), then the middle of what
+/// stands over the floor there.
+fn centre_of(x: &[Complex32], fs_w: f64, width_hz: f64, reach: f64) -> f64 {
+    let n = 2048.min(x.len().next_power_of_two() / 2).max(64);
+    let p = psd(&x, n);
+    let mut sorted = p.clone();
+    sorted.sort_by(f64::total_cmp);
+    let floor = sorted[n / 2];
+    let over: Vec<f64> = p.iter().map(|v| (v - floor).max(0.0)).collect();
+    let bin = fs_w / n as f64;
+    let freq = |k: usize| (k as f64 - (n / 2) as f64) * bin;
+    let half = ((width_hz / 2.0 / bin).round() as usize).max(1);
+    let held = |k: usize| over[k.saturating_sub(half)..(k + half + 1).min(n)].iter().sum::<f64>();
+    let Some(best) = (0..n).filter(|&k| freq(k).abs() <= reach).max_by(|&a, &b| held(a).total_cmp(&held(b))) else { return 0.0 };
+    let (mut w, mut s) = (0.0, 0.0);
+    for k in best.saturating_sub(half + half / 2)..(best + half + half / 2 + 1).min(n) {
+        (w, s) = (w + over[k], s + over[k] * freq(k));
+    }
+    if w > 0.0 { s / w } else { 0.0 }
 }
 
 /// Averaged power spectrum (Hann, 1024 bins), centred.
@@ -312,6 +406,24 @@ fn envelope(x: &[Complex32], fs: f64) -> (Envelope, Vec<u32>) {
     };
     let snr_db = if always_on { 0.0 } else { (10.0 * (act_pw / quiet).log10()) as f32 };
     (Envelope { duty, burst_ms, period_ms, cv, papr_db, snr_db }, burst)
+}
+
+/// The stretches (start, end) of samples in one burst each.
+fn active(burst: &[u32]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < burst.len() {
+        if burst[i] == QUIET {
+            i += 1;
+            continue;
+        }
+        let a = i;
+        while i < burst.len() && burst[i] == burst[a] {
+            i += 1;
+        }
+        out.push((a, i));
+    }
+    out
 }
 
 /// Lag (in windows) of the strongest repetition of an on/off pattern, if clearly periodic.

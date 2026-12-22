@@ -41,6 +41,8 @@ export const detail: Dict = {
   "Unknown OFDM": "OFDM desconocido",
   "FSK bursts": "Ráfagas FSK",
   "Continuous FSK": "FSK continua",
+  "PSK bursts": "Ráfagas PSK",
+  "Continuous PSK": "PSK continua",
   "AM voice": "Voz en AM",
   "Unmodulated carrier": "Portadora sin modular",
   "Narrow FM (voice or data)": "FM estrecha (voz o datos)",
@@ -354,5 +356,6 @@ export const detail: Dict = {
   // ---------- Constellation.tsx ----------
   "Constellation": "Constelación",
   "Symbol levels": "Niveles de símbolo",
+  "Estimated modulation": "Modulación estimada",
   "Modulation error ratio over {n} symbols: the higher, the cleaner the signal.": "Relación de error de modulación sobre {n} símbolos: cuanto más alta, más limpia la señal.",
 };

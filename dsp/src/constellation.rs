@@ -39,6 +39,9 @@ pub struct Constellation {
     /// The carrier it was read on, where one capture holds several (LTE, 5G).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub freq_hz: Option<f64>,
+    /// Measured on a modulation the signal alone suggested (blind.rs), not on a decoder's word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blind: bool,
 }
 
 /// `m` phases a turn, the first at `first` radians.
@@ -106,7 +109,7 @@ pub fn measure(modulation: &'static str, dims: u8, points: &[Complex32], ideal: 
         }
     }
     let ideal = ideal.iter().flat_map(|v| if dims == 2 { vec![to_i8(v.re), to_i8(v.im)] } else { vec![to_i8(v.re)] }).collect();
-    Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32, freq_hz: None })
+    Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32, freq_hz: None, blind: false })
 }
 
 /// Levels of frequency shift keying, in any unit, measured against `m` levels. What a tuning error adds, and the

@@ -1,6 +1,7 @@
 // Where the symbols of a decoder that read the signal landed: the points of its constellation around the ideal ones,
 // or for frequency shift keying the level of each symbol, time going down as on the waterfall. The colour is the
-// signal's family; the tighter the clouds, the cleaner the signal.
+// signal's family; the tighter the clouds, the cleaner the signal. With no decoder, the modulation is the one the
+// signal itself suggested (blind.rs), and the card says it is an estimate.
 import type { Ink } from "../inks.ts";
 import { num, tr } from "../i18n.ts";
 import type { Constellation } from "../radio/protocol.ts";
@@ -16,6 +17,7 @@ const NAMES: Record<Constellation["modulation"], string> = {
   dqpsk: "DQPSK",
   d8psk: "D8PSK",
   sdpsk: "SDPSK",
+  psk8: "8PSK",
   qam16: "16-QAM",
   qam64: "64-QAM",
   fsk2: "2FSK",
@@ -34,7 +36,7 @@ export function ConstellationBlock({ c, ink }: { c: Constellation; ink?: Ink }) 
         <Plot c={c} ink={ink} label={`${name}, MER ${mer}`} />
         <Facts
           rows={[
-            [tr("Modulation"), name],
+            [c.blind ? tr("Estimated modulation") : tr("Modulation"), name],
             ["MER", <span key="m" title={tr("Modulation error ratio over {n} symbols: the higher, the cleaner the signal.", { n: num(c.symbols) })}>{mer}</span>],
           ]}
         />

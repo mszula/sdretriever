@@ -101,6 +101,8 @@ const CLASS_LABELS: Record<string, string> = {
   get ofdm() { return tr("Unknown OFDM"); },
   get fsk_packets() { return tr("FSK bursts"); },
   get fsk_continuous() { return tr("Continuous FSK"); },
+  get psk_packets() { return tr("PSK bursts"); },
+  get psk_continuous() { return tr("Continuous PSK"); },
   am: "AM",
   get am_voice() { return tr("AM voice"); },
   get carrier() { return tr("Unmodulated carrier"); },
@@ -455,6 +457,8 @@ export function evidenceText(e: Evidence): string | null {
       return null;
     case "fsk_levels":
       return e.detail ?? `${e.value}-FSK`;
+    case "modulation":
+      return e.detail ?? null;
     case "fsk_deviation_hz":
       return tr("±{width} deviation", { width: width(e.value) });
     case "symbol_rate":
