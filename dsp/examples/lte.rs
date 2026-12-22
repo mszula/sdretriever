@@ -35,12 +35,13 @@ fn main() {
     println!("carriers with PSS over 18 dB: {chosen:.1?} ({} ms)", t.elapsed().as_millis());
     for f in chosen {
         let y = to_lte_rate(&iq, fs, (f - fc) * 1e6);
-        let band = earfcn(f * 1e6);
+        let band = (earfcn(f * 1e6, false), earfcn(f * 1e6, true));
         println!("== {f:.1} MHz {band:?}");
         let mut cs = cells(&y);
         cs.sort_by(|x, y| y.above_db.total_cmp(&x.above_db));
         for c in cs {
-            println!("   PCI {:3}  (N1 {}, N2 {})  {:4.1} dB over the floor, SSS {}/{}", c.pci, c.n1, c.n2, c.above_db, c.sss_votes, c.sss_total);
+            let duplex = if c.tdd { "TDD" } else { "FDD" };
+            println!("   PCI {:3}  (N1 {}, N2 {})  {:4.1} dB over the floor, SSS {}/{} {duplex}", c.pci, c.n1, c.n2, c.above_db, c.sss_votes, c.sss_total);
         }
     }
 }

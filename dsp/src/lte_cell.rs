@@ -4,8 +4,10 @@
 //! central 72 subcarriers at 1.92 MS/s, then the whole carrier is resampled and SIB1 is found the way a phone
 //! finds it: PCFICH (size of the control region), the common search space of the PDCCH for a DCI addressed to
 //! SI-RNTI, and the turbo-coded transport block it points to, soft-combined over its redundancy versions.
-//! TS 36.211 (physical channels), 36.212 (coding), 36.213 (procedures), 36.331 (the RRC messages), FDD with
-//! normal cyclic prefix only.
+//! TS 36.211 (physical channels), 36.212 (coding), 36.213 (procedures), 36.331 (the RRC messages), FDD and TDD
+//! with normal cyclic prefix. TDD moves the PSS into the special subframes 1 and 6, the SSS to the last symbol of
+//! subframes 0 and 5, lengthens DCI format 1A, and gives subframe 5 m_i = 0, 1 or 2 times the PHICH groups,
+//! depending on an uplink–downlink configuration known only from SIB1: all three are tried, the CRC decides.
 
 use std::sync::Arc;
 
@@ -81,9 +83,10 @@ impl Layout {
         let half = 6 * self.n_rb;
         if k < half { self.n - half + k } else { k - half + 1 }
     }
-    /// Where the PSS (without its prefix) starts in subframes 0 and 5.
-    fn pss_offset(&self) -> usize {
-        self.sym_start(6) + self.cp(6)
+    /// Where the PSS (without its prefix) starts from the start of subframe 0 (or 5): its last symbol in FDD, the
+    /// third symbol of the next subframe in TDD.
+    fn pss_offset(&self, tdd: bool) -> usize {
+        if tdd { self.subframe_len() + self.sym_start(2) + self.cp(2) } else { self.sym_start(6) + self.cp(6) }
     }
 }
 
@@ -406,9 +409,10 @@ fn decode_pcfich(grid: &Grid, est: &[Grid], lay: Layout, pci: u16, sf: usize, po
     (best as u8 + 1, scores[best] / total)
 }
 
-/// k0 of the REGs the PHICH groups take (§6.9.3), as (symbol, k0).
-fn phich_regs(lay: Layout, pci: u16, ports: usize, mib: &Mib) -> Vec<(usize, usize)> {
-    let groups = (mib.phich_ng6 as usize * lay.n_rb).div_ceil(48);
+/// k0 of the REGs the PHICH groups take (§6.9.3), as (symbol, k0). `mi` multiplies the groups: 1 in FDD, the
+/// subframe's m_i in TDD (Table 6.9-1).
+fn phich_regs(lay: Layout, pci: u16, ports: usize, mib: &Mib, mi: usize) -> Vec<(usize, usize)> {
+    let groups = mi * (mib.phich_ng6 as usize * lay.n_rb).div_ceil(48);
     let pc = pcfich_k0(lay, pci);
     let free: Vec<Vec<usize>> = (0..3)
         .map(|l| regs_in(lay, pci, ports, l).iter().map(|r| r.k0).filter(|k| l != 0 || !pc.contains(k)).collect())
@@ -428,9 +432,9 @@ fn phich_regs(lay: Layout, pci: u16, ports: usize, mib: &Mib) -> Vec<(usize, usi
 
 /// The control region as quadruplets in PDCCH order: undoing the cyclic shift and the sub-block interleaver
 /// (§6.8.5) gives, for each quadruplet of the multiplexed PDCCHs, the four REs it went to.
-fn pdcch_quads(lay: Layout, pci: u16, ports: usize, cfi: usize, mib: &Mib) -> Vec<[(usize, usize); 4]> {
+fn pdcch_quads(lay: Layout, pci: u16, ports: usize, cfi: usize, mib: &Mib, mi: usize) -> Vec<[(usize, usize); 4]> {
     let pc = pcfich_k0(lay, pci);
-    let ph = phich_regs(lay, pci, ports, mib);
+    let ph = phich_regs(lay, pci, ports, mib, mi);
     let symbols = if lay.n_rb <= 10 { cfi + 1 } else { cfi };
     let per_l: Vec<Vec<Reg>> = (0..symbols).map(|l| regs_in(lay, pci, ports, l)).collect();
     let mut by_k: Vec<&Reg> = per_l.iter().flatten().collect();
@@ -481,11 +485,12 @@ fn ceil_log2(x: usize) -> usize {
     b
 }
 
-/// DCI format 1A size for FDD (§5.3.3.1.3), padded to format 0 and away from the ambiguous sizes.
-fn size_1a(n_rb: usize) -> usize {
+/// DCI format 1A size (§5.3.3.1.3), padded to format 0 and away from the ambiguous sizes. TDD adds a bit to the
+/// HARQ process number and the downlink assignment index (2 bits) to 1A, the UL index or DAI (2 bits) to 0.
+fn size_1a(n_rb: usize, tdd: bool) -> usize {
     let rb = ceil_log2(n_rb * (n_rb + 1) / 2);
-    let f1a = 1 + 1 + rb + 5 + 3 + 1 + 2 + 2;
-    let f0 = 1 + 1 + rb + 5 + 1 + 2 + 3 + 1;
+    let f1a = 1 + 1 + rb + 5 + 3 + 1 + 2 + 2 + 3 * tdd as usize;
+    let f0 = 1 + 1 + rb + 5 + 1 + 2 + 3 + 1 + 2 * tdd as usize;
     let s = f1a.max(f0);
     if [12, 14, 16, 20, 24, 26, 32, 40, 44, 56].contains(&s) { s + 1 } else { s }
 }
@@ -579,7 +584,7 @@ const TBS_3: [u16; 27] = [56, 88, 144, 176, 208, 224, 256, 328, 392, 456, 504, 5
 /// TBS of DCI format 1C (Table 7.1.7.2.3-1).
 const TBS_1C: [u16; 32] = [40, 56, 72, 120, 136, 144, 176, 208, 224, 256, 280, 296, 328, 336, 392, 488, 552, 600, 632, 696, 776, 840, 904, 1000, 1064, 1128, 1224, 1288, 1384, 1480, 1608, 1736];
 
-fn parse_1a(b: &[u8], n_rb: usize) -> Option<Dci> {
+fn parse_1a(b: &[u8], n_rb: usize, tdd: bool) -> Option<Dci> {
     if b[0] != 1 {
         return None; // format 0
     }
@@ -589,7 +594,7 @@ fn parse_1a(b: &[u8], n_rb: usize) -> Option<Dci> {
     let v = value_of(&b[i..i + nb]) as usize;
     i += nb;
     let mcs = value_of(&b[i..i + 5]) as usize;
-    i += 5 + 3;
+    i += 5 + if tdd { 4 } else { 3 }; // HARQ process number
     let ndi = b[i];
     i += 1;
     let rv = value_of(&b[i..i + 2]) as usize;
@@ -640,9 +645,9 @@ fn parse_1c(b: &[u8], n_rb: usize) -> Option<Dci> {
 }
 
 /// Blind decoding of the common search space (CCEs 0…15, aggregation 4 and 8) for SI-RNTI.
-fn find_si_dci(llr: &[f32], n_rb: usize) -> Option<Dci> {
+fn find_si_dci(llr: &[f32], n_rb: usize, tdd: bool) -> Option<Dci> {
     let n_cce = llr.len() / 72;
-    let sizes = [(size_1a(n_rb), true), (size_1c(n_rb), false)];
+    let sizes = [(size_1a(n_rb, tdd), true), (size_1c(n_rb), false)];
     for (l, cands) in [(4usize, 4usize), (8, 2)] {
         for c in 0..cands.min(n_cce / l) {
             let bits = &llr[72 * l * c..72 * l * (c + 1)];
@@ -654,7 +659,7 @@ fn find_si_dci(llr: &[f32], n_rb: usize) -> Option<Dci> {
                 if crc16(&out[..size]) ^ value_of(&out[size..]) != SI_RNTI {
                     continue;
                 }
-                let dci = if is_1a { parse_1a(&out[..size], n_rb) } else { parse_1c(&out[..size], n_rb) };
+                let dci = if is_1a { parse_1a(&out[..size], n_rb, tdd) } else { parse_1c(&out[..size], n_rb) };
                 if dci.is_some() {
                     return dci;
                 }
@@ -665,13 +670,18 @@ fn find_si_dci(llr: &[f32], n_rb: usize) -> Option<Dci> {
 }
 
 /// PDSCH resource elements of an allocation in subframe `sf`, in mapping order (§6.4): frequency first, from
-/// the first symbol after the control region, around the reference signals and, in subframes 0 and 5, the
-/// synchronisation signals (and the PBCH in subframe 0).
-fn pdsch_res(lay: Layout, pci: u16, ports: usize, sf: usize, cfi: usize, prbs: &[Vec<usize>; 2]) -> Vec<(usize, usize)> {
+/// the first symbol after the control region, around the reference signals, the synchronisation signals (symbols
+/// 5 and 6 of subframes 0 and 5 in FDD; symbol 13 of subframes 0 and 5 and symbol 2 of 1 and 6 in TDD) and the
+/// PBCH in subframe 0.
+fn pdsch_res(lay: Layout, pci: u16, ports: usize, sf: usize, cfi: usize, prbs: &[Vec<usize>; 2], tdd: bool) -> Vec<(usize, usize)> {
     let centre = 6 * lay.n_rb - 36..6 * lay.n_rb + 36;
     let mut out = Vec::new();
     for l in cfi..14 {
-        let sync = (sf == 0 || sf == 5) && (l == 5 || l == 6);
+        let sync = if tdd {
+            ((sf == 0 || sf == 5) && l == 13) || ((sf == 1 || sf == 6) && l == 2)
+        } else {
+            (sf == 0 || sf == 5) && (l == 5 || l == 6)
+        };
         let pbch = sf == 0 && (7..11).contains(&l);
         for &prb in &prbs[l / 7] {
             for k in 12 * prb..12 * prb + 12 {
@@ -692,31 +702,35 @@ struct Transmission {
     llr: Vec<f32>,
 }
 
-/// Decodes the control region and, if there is an SI-RNTI assignment, picks up the PDSCH soft bits.
-fn read_si(grid: &Grid, lay: Layout, pci: u16, sf: usize, mib: &Mib, sfn: u16) -> (Option<u8>, Option<Transmission>) {
+/// Decodes the control region and, if there is an SI-RNTI assignment, picks up the PDSCH soft bits. In TDD the
+/// PHICH may take none, one or two times its groups (m_i), which moves every PDCCH quadruplet: each is tried.
+fn read_si(grid: &Grid, lay: Layout, pci: u16, sf: usize, mib: &Mib, sfn: u16, tdd: bool) -> (Option<u8>, Option<Transmission>) {
     let ports = mib.ports as usize;
     let est = estimate(grid, lay, pci, sf, ports);
     let (cfi, conf) = decode_pcfich(grid, &est, lay, pci, sf, ports);
     if conf < 0.3 {
         return (None, None);
     }
-    let quads = pdcch_quads(lay, pci, ports, cfi as usize, mib);
-    let res: Vec<(usize, usize)> = quads.iter().flatten().copied().collect();
-    let y: Vec<Complex32> = res.iter().map(|&(l, k)| grid[l][k]).collect();
-    let h = channels_at(&est, &res);
-    // combining works quadruplet by quadruplet (the pairs never cross one)
-    let mut z = Vec::with_capacity(y.len());
-    for (yq, hq) in y.chunks(4).zip(h.chunks(4)) {
-        z.extend(combine(yq, hq, ports));
-    }
-    let mut llr = qpsk_llr(&z);
-    let n = llr.len();
-    descramble(&mut llr, &gold(((2 * sf as u32) / 2) * (1 << 9) + pci as u32, n));
-    let Some(dci) = find_si_dci(&llr, lay.n_rb) else {
+    let found = (if tdd { 0..3 } else { 1..2 }).find_map(|mi| {
+        let quads = pdcch_quads(lay, pci, ports, cfi as usize, mib, mi);
+        let res: Vec<(usize, usize)> = quads.iter().flatten().copied().collect();
+        let y: Vec<Complex32> = res.iter().map(|&(l, k)| grid[l][k]).collect();
+        let h = channels_at(&est, &res);
+        // combining works quadruplet by quadruplet (the pairs never cross one)
+        let mut z = Vec::with_capacity(y.len());
+        for (yq, hq) in y.chunks(4).zip(h.chunks(4)) {
+            z.extend(combine(yq, hq, ports));
+        }
+        let mut llr = qpsk_llr(&z);
+        let n = llr.len();
+        descramble(&mut llr, &gold(((2 * sf as u32) / 2) * (1 << 9) + pci as u32, n));
+        find_si_dci(&llr, lay.n_rb, tdd)
+    });
+    let Some(dci) = found else {
         return (Some(cfi), None);
     };
     let symbols = if lay.n_rb <= 10 { cfi as usize + 1 } else { cfi as usize };
-    let pres = pdsch_res(lay, pci, ports, sf, symbols, &dci.prbs);
+    let pres = pdsch_res(lay, pci, ports, sf, symbols, &dci.prbs, tdd);
     let y: Vec<Complex32> = pres.iter().map(|&(l, k)| grid[l][k]).collect();
     let mut llr = qpsk_llr(&combine(&y, &channels_at(&est, &pres), ports));
     let ns = 2 * sf as u32;
@@ -772,7 +786,31 @@ pub struct Sib1 {
     pub sibs: Vec<u8>,
     pub si_window_ms: Option<u16>,
     pub value_tag: Option<u8>,
+    /// TDD only: uplink–downlink configuration (0…6) and special subframe pattern (0…8).
+    pub tdd: Option<TddConfig>,
 }
+
+/// How a TDD cell splits its frame (TS 36.211 Tables 4.2-1 and 4.2-2).
+#[derive(Clone, Copy, Debug, Serialize, PartialEq)]
+pub struct TddConfig {
+    pub subframe_assignment: u8,
+    pub special_subframe_pattern: u8,
+    /// The configuration's frame, one letter a subframe: D downlink, S special, U uplink.
+    pub frame: &'static str,
+}
+
+/// Subframes of each uplink–downlink configuration (Table 4.2-2).
+pub const TDD_FRAMES: [&str; 7] = ["DSUUUDSUUU", "DSUUDDSUUD", "DSUDDDSUDD", "DSUUUDDDDD", "DSUUDDDDDD", "DSUDDDDDDD", "DSUUUDSUUD"];
+/// m_i of Table 6.9-1 per configuration and subframe (0 where the subframe is uplink).
+const TDD_MI: [[u8; 10]; 7] = [
+    [2, 1, 0, 0, 0, 2, 1, 0, 0, 0],
+    [0, 1, 0, 0, 1, 0, 1, 0, 0, 1],
+    [0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+    [1, 1, 0, 0, 0, 1, 1, 0, 0, 1],
+];
 
 pub(crate) struct Bits<'a> {
     pub(crate) b: &'a [u8],
@@ -854,7 +892,11 @@ fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
         }
     }
     if opt & 0b010 != 0 {
-        r.take(7)?;
+        let sa = r.take(3)? as u8;
+        let ssp = r.take(4)? as u8;
+        if (sa as usize) < TDD_FRAMES.len() && ssp <= 8 {
+            s.tdd = Some(TddConfig { subframe_assignment: sa, special_subframe_pattern: ssp, frame: TDD_FRAMES[sa as usize] });
+        }
     }
     s.si_window_ms = Some([1, 2, 5, 10, 15, 20, 40][(r.take(3)? as usize).min(6)]);
     s.value_tag = Some(r.take(5)? as u8);
@@ -865,6 +907,7 @@ fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
 #[derive(Clone, Debug, Serialize)]
 pub struct CellInfo {
     pub pci: u16,
+    pub tdd: bool,
     /// Frequency error of the receiver against the cell, Hz.
     pub cfo_hz: f32,
     pub frames: u32,
@@ -898,8 +941,9 @@ fn best_pss(y: &[Complex32], t: &[Complex32], around: usize, span: usize) -> Opt
         .map(|x| x.0)
 }
 
-/// Frequency error from the cyclic prefixes of all whole subframes from `start` on.
-fn cfo_cp(y: &[Complex32], lay: Layout, start: usize) -> f64 {
+/// Frequency error from the cyclic prefixes of whole subframes from `start` on, every `stride`-th (5 in TDD:
+/// subframes 0 and 5 are downlink in every configuration, the others may be silent or a phone's).
+fn cfo_cp(y: &[Complex32], lay: Layout, start: usize, stride: usize) -> f64 {
     let mut acc = Complex32::default();
     let mut s = start;
     while s + lay.subframe_len() + lay.n <= y.len() {
@@ -910,7 +954,7 @@ fn cfo_cp(y: &[Complex32], lay: Layout, start: usize) -> f64 {
                 acc += y[p + i] * y[p + i + lay.n].conj();
             }
         }
-        s += lay.subframe_len();
+        s += lay.subframe_len() * stride;
     }
     -(acc.arg() as f64) * lay.fs() / (2.0 * std::f64::consts::PI * lay.n as f64)
 }
@@ -922,22 +966,30 @@ fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, fs_out: f64) -> Vec<Comple
     resample_poly(&x, fs_out.round() as usize, fs.round() as usize)
 }
 
-/// Absolute position of a subframe-0 PSS, from a PSS position folded into 5 ms (1.92 MS/s, frequency
-/// corrected): the SSS of every half-frame votes on whether even periods are subframe 0 or 5.
-fn subframe0_parity(y: &[Complex32], pos: usize, pci: u16) -> Option<usize> {
+/// The 62 subcarriers of the SSS and of the PSS of the half-frame whose subframe 0 (or 5) starts at `start`
+/// (1.92 MS/s).
+fn sync_pair(demod: &Demod, y: &[Complex32], start: usize, tdd: bool) -> Option<(Vec<Complex32>, Vec<Complex32>)> {
+    let g = demod.subframe(y, start)?;
+    let (ss, ps) = if tdd { (g[13].clone(), demod.subframe(y, start + 1920)?[2].clone()) } else { (g[5].clone(), g[6].clone()) };
+    Some((ss[5..67].to_vec(), ps[5..67].to_vec()))
+}
+
+/// Absolute position of the PSS of a first half-frame (in subframe 0 in FDD, 1 in TDD), from a PSS position
+/// folded into 5 ms (1.92 MS/s, frequency corrected): the SSS of every half-frame votes on which periods those are.
+fn subframe0_parity(y: &[Complex32], pos: usize, pci: u16, tdd: bool) -> Option<usize> {
     let lay = Layout { n_rb: 6, n: 128 };
     let demod = Demod::new(lay);
     let (n1, n2) = (pci / 3, (pci % 3) as u8);
     let (a, b) = (sss(n1, n2, true), sss(n1, n2, false));
     let p = pss(n2);
-    let first = if pos >= lay.pss_offset() { pos } else { pos + 9600 };
+    let off = lay.pss_offset(tdd);
+    let first = if pos >= off { pos } else { pos + 9600 };
     let mut score = 0f32;
     let mut r = 0;
-    while let Some(g) = demod.subframe(y, first + 9600 * r - lay.pss_offset()) {
+    while let Some((ss, ps)) = sync_pair(&demod, y, first + 9600 * r - off, tdd) {
         let (mut ca, mut cb) = (0f32, 0f32);
         for i in 0..62 {
-            let k = 5 + i;
-            let z = (g[5][k] * (g[6][k] / p[i]).conj()).re;
+            let z = (ss[i] * (ps[i] / p[i]).conj()).re;
             ca += z * a[i];
             cb += z * b[i];
         }
@@ -950,16 +1002,23 @@ fn subframe0_parity(y: &[Complex32], pos: usize, pci: u16) -> Option<usize> {
     Some(if score >= 0.0 { first } else { first + 9600 })
 }
 
-/// Reads the MIB and SIB1 of cell `pci` (or of the strongest cell) on the carrier at `offset_hz`.
-pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>) -> Option<CellInfo> {
+/// Reads the MIB and SIB1 of cell `pci` (or of the strongest cell) on the carrier at `offset_hz`, in FDD or TDD
+/// (as `tdd` says, or as the cell's SSS does).
+pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Option<bool>) -> Option<CellInfo> {
     let mut y1 = to_lte_rate(iq, fs, offset_hz);
-    let pci = match pci {
-        Some(p) => p,
-        None => {
+    let (pci, tdd) = match (pci, tdd) {
+        (Some(p), Some(t)) => (p, t),
+        _ => {
             let mut cs = crate::lte::cells(&y1);
             cs.retain(|c| c.sss_votes * 5 >= c.sss_total * 2);
             cs.sort_by(|a, b| b.above_db.total_cmp(&a.above_db));
-            cs.first()?.pci
+            match pci {
+                Some(p) => (p, tdd.or(cs.iter().find(|c| c.pci == p).map(|c| c.tdd)).unwrap_or(false)),
+                None => {
+                    let c = cs.first()?;
+                    (c.pci, tdd.unwrap_or(c.tdd))
+                }
+            }
         }
     };
     let n2 = (pci % 3) as u8;
@@ -970,21 +1029,25 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>) -> Opti
     let demod1 = Demod::new(lay1);
     let p_t = pss(n2);
     let n1 = pci / 3;
+    let off1 = lay1.pss_offset(tdd);
     let pos = cands.into_iter().max_by(|&a, &b| {
         let fit = |pos: usize| -> f32 {
-            let start = (pos + 9600 - lay1.pss_offset()) % 9600;
-            let Some(g) = demod1.subframe(&y1, start) else { return 0.0 };
-            let z: Vec<f32> = (0..62).map(|i| (g[5][5 + i] * (g[6][5 + i] / p_t[i]).conj()).re).collect();
-            [true, false].iter().map(|&f| sss(n1, n2, f).iter().zip(&z).map(|(a, b)| a * b).sum::<f32>().abs()).fold(0.0, f32::max)
+            let start = (pos + 9600 - off1) % 9600;
+            let Some((ss, ps)) = sync_pair(&demod1, &y1, start, tdd) else { return 0.0 };
+            // complex, as in `lte::cells`: the frequency error is not taken out yet
+            let z: Vec<Complex32> = (0..62).map(|i| ss[i] * (ps[i] / p_t[i]).conj()).collect();
+            [true, false].iter().map(|&f| sss(n1, n2, f).iter().zip(&z).map(|(a, b)| b * *a).sum::<Complex32>().norm()).fold(0.0, f32::max)
         };
         fit(a).total_cmp(&fit(b))
     })?;
-    let sf_start = (pos + 9600 - lay1.pss_offset()) % 1920;
-    let cfo1 = cfo_cp(&y1, lay1, sf_start);
+    // subframes 0 and 5 only in TDD: they are downlink whatever the configuration
+    let stride = if tdd { 5 } else { 1 };
+    let sf_start = (pos + 9600 - off1) % (1920 * stride);
+    let cfo1 = cfo_cp(&y1, lay1, sf_start, stride);
     Mixer::new(cfo1, FS_1).process(&mut y1);
-    let p0 = subframe0_parity(&y1, pos, pci)?;
+    let p0 = subframe0_parity(&y1, pos, pci, tdd)?;
     let t1 = pss_time(lay1, n2);
-    let mut info = CellInfo { pci, cfo_hz: cfo1 as f32, frames: 0, mib_ok: 0, mib: None, si_tries: 0, si_found: 0, sib1: None };
+    let mut info = CellInfo { pci, tdd, cfo_hz: cfo1 as f32, frames: 0, mib_ok: 0, mib: None, si_tries: 0, si_found: 0, sib1: None };
     // MIB of every whole frame
     let mut mibs: Vec<(usize, Mib)> = Vec::new();
     let mut frame = 0;
@@ -993,8 +1056,8 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>) -> Opti
         if expect + 2000 > y1.len() {
             break;
         }
-        let at = best_pss(&y1, &t1, expect, 3).unwrap_or(expect);
-        let start = at - lay1.pss_offset();
+        let at = best_pss(&y1, &t1, expect, 3).unwrap_or(expect).max(off1);
+        let start = at - off1;
         if let Some(g) = demod1.subframe(&y1, start) {
             info.frames += 1;
             let est = estimate(&g, lay1, pci, 0, 4);
@@ -1022,8 +1085,9 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>) -> Opti
     let t = pss_time(lay, n2);
     // where the first subframe-0 PSS landed (the 1.92 MS/s path has its own filter delay)
     let first = best_pss(&y, &t, p0 * m, 40 * m)?;
-    let sf_start_n = (first - lay.pss_offset()) % lay.subframe_len();
-    let cfo2 = cfo_cp(&y, lay, sf_start_n);
+    let off = lay.pss_offset(tdd);
+    let sf_start_n = (first + 10 * lay.subframe_len() - off) % (lay.subframe_len() * stride);
+    let cfo2 = cfo_cp(&y, lay, sf_start_n, stride);
     Mixer::new(cfo2, lay.fs()).process(&mut y);
     info.cfo_hz += cfo2 as f32;
     let demod = Demod::new(lay);
@@ -1038,9 +1102,9 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>) -> Opti
             continue;
         }
         let at = best_pss(&y, &t, expect5, 3 * m).unwrap_or(expect5);
-        let Some(g) = demod.subframe(&y, at - lay.pss_offset()) else { break };
+        let Some(g) = demod.subframe(&y, at - off) else { break };
         info.si_tries += 1;
-        let (_, found) = read_si(&g, lay, pci, 5, &mib, sfn);
+        let (_, found) = read_si(&g, lay, pci, 5, &mib, sfn, tdd);
         let Some(found) = found else { continue };
         info.si_found += 1;
         // alone first, then combined with the earlier transmissions of the same block
@@ -1078,6 +1142,8 @@ pub mod synth {
         pub sib1: Vec<u8>,
         /// SIB1 sent with DCI format 1A (I_TBS from the table with 3 PRBs) or 1C.
         pub use_1c: bool,
+        /// TDD with this uplink–downlink configuration (and special subframe pattern 7: 10 symbols of DwPTS).
+        pub tdd: Option<u8>,
     }
 
     struct W<'a>(&'a mut Vec<u8>);
@@ -1089,11 +1155,16 @@ pub mod synth {
 
     /// A SIB1 message as unaligned PER bits.
     pub fn sib1_bits(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u8) -> Vec<u8> {
+        sib1_bits_tdd(plmns, tac, cell_id, band, None)
+    }
+
+    /// The same, of a TDD cell when `tdd` holds its (subframe assignment, special subframe pattern).
+    pub fn sib1_bits_tdd(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u8, tdd: Option<(u8, u8)>) -> Vec<u8> {
         let mut b = Vec::new();
         let mut w = W(&mut b);
         w.put(0, 1); // c1
         w.put(1, 1); // systemInformationBlockType1
-        w.put(0b100, 3); // p-Max present
+        w.put(0b100 | (tdd.is_some() as u32) << 1, 3); // p-Max present, tdd-Config if TDD
         w.put(0, 1); // no csg-Identity
         w.put(plmns.len() as u32 - 1, 3);
         for (mcc, mnc) in plmns {
@@ -1127,6 +1198,10 @@ pub mod synth {
         w.put(1, 4); // SIB4
         w.put(0, 1);
         w.put(2, 4); // SIB5
+        if let Some((sa, ssp)) = tdd {
+            w.put(sa as u32, 3);
+            w.put(ssp as u32, 4);
+        }
         w.put(4, 3); // si-WindowLength 15 ms
         w.put(7, 5); // value tag
         w.put(0, 1); // padding
@@ -1196,10 +1271,27 @@ pub mod synth {
         }
     }
 
-    /// Per-port grids of one subframe.
+    /// PSS or SSS on the central subcarriers of symbol `l`, port 0, the other ports silent there.
+    fn put_sync(g: &mut [Grid], n_rb: usize, l: usize, v: &[Complex32]) {
+        for p_ in g.iter_mut() {
+            for k in 6 * n_rb - 36..6 * n_rb + 36 {
+                p_[l][k] = Complex32::default();
+            }
+        }
+        let k0 = 6 * n_rb - 31;
+        g[0][l][k0..k0 + 62].copy_from_slice(v);
+    }
+
+    /// Per-port grids of one subframe (silent in an uplink subframe of TDD).
     fn subframe(c: &Cell, lay: Layout, sfn: u16, sf: usize, rng: &mut Rng) -> Vec<Grid> {
         let sc = lay.sc();
         let mut g = vec![vec![vec![Complex32::default(); sc]; 14]; c.ports];
+        let kind = c.tdd.map_or(b'D', |cfg| TDD_FRAMES[cfg as usize].as_bytes()[sf]);
+        if kind == b'U' {
+            return g;
+        }
+        let tdd = c.tdd.is_some();
+        let mi = c.tdd.map_or(1, |cfg| TDD_MI[cfg as usize][sf] as usize);
         let mib = Mib { n_rb: c.n_rb as u16, ports: c.ports as u8, phich_ng6: 6, phich_extended: false, sfn };
         // data-like filler on every RE of port 0 at the reference signals' power, as a loaded cell sends it
         // (overwritten below where something real goes)
@@ -1209,21 +1301,18 @@ pub mod synth {
                 g[0][l][k] = qpsk(&b)[0];
             }
         }
-        if sf == 0 || sf == 5 {
-            let (n1, n2) = (c.pci / 3, (c.pci % 3) as u8);
-            let k0 = 6 * c.n_rb - 31;
-            let p = pss(n2);
-            let s = sss(n1, n2, sf == 0);
-            for p_ in g.iter_mut() {
-                for k in 6 * c.n_rb - 36..6 * c.n_rb + 36 {
-                    p_[5][k] = Complex32::default();
-                    p_[6][k] = Complex32::default();
-                }
+        let (n1, n2) = (c.pci / 3, (c.pci % 3) as u8);
+        let p: Vec<Complex32> = pss(n2);
+        let half = sf % 5;
+        let s: Vec<Complex32> = sss(n1, n2, sf < 5).iter().map(|&v| Complex32::new(v, 0.0)).collect();
+        match (tdd, half) {
+            (false, 0) => {
+                put_sync(&mut g, c.n_rb, 5, &s);
+                put_sync(&mut g, c.n_rb, 6, &p);
             }
-            for i in 0..62 {
-                g[0][6][k0 + i] = p[i];
-                g[0][5][k0 + i] = Complex32::new(s[i], 0.0);
-            }
+            (true, 0) => put_sync(&mut g, c.n_rb, 13, &s),
+            (true, 1) => put_sync(&mut g, c.n_rb, 2, &p),
+            _ => {}
         }
         if sf == 0 {
             let mut a = bits_of(c.n_rb_index() as u32, 3);
@@ -1268,7 +1357,7 @@ pub mod synth {
         let b: Vec<u8> = cw.iter().zip(&sc_bits).map(|(a, b)| a ^ b).collect();
         place(&mut g, &res, &qpsk(&b), c.ports);
         // PDCCH: an SI-RNTI assignment in CCEs 0…3 of subframe 5 in even frames, filler elsewhere
-        let quads = pdcch_quads(lay, c.pci, c.ports, cfi, &mib);
+        let quads = pdcch_quads(lay, c.pci, c.ports, cfi, &mib, mi);
         let mut bits: Vec<u8> = (0..8 * quads.len()).map(|_| rng.bit()).collect();
         let si = sf == 5 && sfn % 2 == 0;
         let tbs;
@@ -1298,11 +1387,11 @@ pub mod synth {
             tbs = TBS_3[i_tbs] as usize;
             let (start, len) = (c.n_rb / 2 - 3, 4usize);
             let riv_v = c.n_rb * (len - 1) + start;
-            let size = size_1a(c.n_rb);
+            let size = size_1a(c.n_rb, tdd);
             let mut a = vec![1u8, 0];
             a.extend(bits_of(riv_v as u32, ceil_log2(c.n_rb * (c.n_rb + 1) / 2)));
             a.extend(bits_of(i_tbs as u32, 5));
-            a.extend([0, 0, 0, 0]);
+            a.extend(vec![0; if tdd { 5 } else { 4 }]); // HARQ process number, NDI
             a.extend(bits_of(rv as u32, 2));
             a.extend([0, 1]);
             a.resize(size, 0);
@@ -1331,7 +1420,7 @@ pub mod synth {
             let mut cb = vec![0u8; f];
             cb.extend(&a);
             let d = turbo_encode(&cb);
-            let pres = pdsch_res(lay, c.pci, c.ports, sf, cfi, &prbs);
+            let pres = pdsch_res(lay, c.pci, c.ports, sf, cfi, &prbs, tdd);
             let e = turbo_rate_match(&d, f, 2 * pres.len(), rv);
             let scr = gold(SI_RNTI * (1 << 14) + ((2 * sf as u32) / 2) * (1 << 9) + c.pci as u32, e.len());
             let b: Vec<u8> = e.iter().zip(&scr).map(|(a, b)| a ^ b).collect();
@@ -1345,6 +1434,14 @@ pub mod synth {
                         q[l][k] = Complex32::default();
                     }
                     g[p][l][k] = v;
+                }
+            }
+        }
+        // a special subframe sends its DwPTS only, then guard period and UpPTS
+        if kind == b'S' {
+            for p_ in g.iter_mut() {
+                for l in 10..14 {
+                    p_[l].iter_mut().for_each(|v| *v = Complex32::default());
                 }
             }
         }
@@ -1406,9 +1503,11 @@ mod tests {
 
     #[test]
     fn dci_sizes_match_the_usual_values() {
-        assert_eq!(size_1a(50), 27);
-        assert_eq!(size_1a(25), 25);
-        assert_eq!(size_1a(100), 28);
+        assert_eq!(size_1a(50, false), 27);
+        assert_eq!(size_1a(25, false), 25);
+        assert_eq!(size_1a(100, false), 28);
+        assert_eq!(size_1a(100, true), 31);
+        assert_eq!(size_1a(50, true), 29);
         assert_eq!(size_1c(50), 13);
         assert_eq!(size_1c(25), 12);
         assert_eq!(size_1c(100), 15);
@@ -1462,7 +1561,57 @@ mod tests {
             sfn0: 509,
             sib1: synth::sib1_bits(&[("260", "02")], 0x2B4D, 0x01E_2A33, 20),
             use_1c,
+            tdd: None,
         }
+    }
+
+    fn tdd_cell(config: u8, ports: usize, n_rb: usize, use_1c: bool) -> synth::Cell {
+        synth::Cell {
+            pci: 77,
+            n_rb,
+            ports,
+            sfn0: 311,
+            sib1: synth::sib1_bits_tdd(&[("001", "01")], 0x0C1A, 0x09B_3F02, 38, Some((config, 7))),
+            use_1c,
+            tdd: Some(config),
+        }
+    }
+
+    #[test]
+    fn sib1_carries_the_tdd_configuration() {
+        let b = synth::sib1_bits_tdd(&[("001", "01")], 7, 9, 38, Some((2, 7)));
+        let s = parse_sib1(&b).unwrap();
+        assert_eq!(s.tdd, Some(TddConfig { subframe_assignment: 2, special_subframe_pattern: 7, frame: "DSUDDDSUDD" }));
+        assert_eq!((s.band, s.si_window_ms, s.value_tag), (Some(38), Some(15), Some(7)));
+        assert_eq!(parse_sib1(&synth::sib1_bits(&[("001", "01")], 7, 9, 3)).unwrap().tdd, None);
+    }
+
+    #[test]
+    fn mib_and_sib1_of_tdd_cells() {
+        // m_i of subframe 5 is 0 in configuration 2, 2 in 0 and 1 in 6
+        for (config, ports, n_rb, use_1c) in [(2u8, 2usize, 50usize, false), (0, 1, 25, false), (6, 2, 25, true), (1, 4, 50, false)] {
+            let c = tdd_cell(config, ports, n_rb, use_1c);
+            let (x, fs) = synth::downlink(&c, 60, 0.05, 7 + config as u64);
+            let info = read(&x, fs, 0.0, None, None).expect("a cell");
+            assert!(info.tdd, "configuration {config}: {info:?}");
+            let mib = info.mib.clone().unwrap_or_else(|| panic!("no MIB (configuration {config}): {info:?}"));
+            assert_eq!((mib.n_rb, mib.ports), (n_rb as u16, ports as u8));
+            let sib1 = info.sib1.clone().unwrap_or_else(|| panic!("no SIB1 (configuration {config}): {info:?}"));
+            assert_eq!((sib1.tac, sib1.cell_id, sib1.band), (0x0C1A, 0x09B_3F02, Some(38)));
+            assert_eq!(sib1.tdd.map(|t| t.subframe_assignment), Some(config));
+        }
+    }
+
+    #[test]
+    fn a_tdd_cell_through_20_msps_with_an_offset_and_frequency_error() {
+        let c = tdd_cell(2, 2, 50, false);
+        let (x, _) = synth::downlink(&c, 60, 0.05, 21);
+        let mut up = resample_poly(&x, 125, 96);
+        Mixer::new(3.1e6 + 2370.0, 20e6).process(&mut up);
+        let info = read(&up, 20e6, -3.1e6, None, None).expect("a cell");
+        assert_eq!((info.pci, info.tdd), (77, true));
+        assert!((info.cfo_hz + 2370.0).abs() < 100.0, "{}", info.cfo_hz);
+        assert_eq!(info.sib1.and_then(|s| s.tdd).map(|t| t.frame), Some("DSUDDDSUDD"));
     }
 
     #[test]
@@ -1470,7 +1619,7 @@ mod tests {
         for (ports, n_rb, use_1c) in [(1, 25, false), (2, 50, false), (4, 25, true), (2, 50, true)] {
             let c = cell(ports, n_rb, use_1c);
             let (x, fs) = synth::downlink(&c, 50, 0.05, 3);
-            let info = read(&x, fs, 0.0, Some(c.pci)).expect("a cell");
+            let info = read(&x, fs, 0.0, Some(c.pci), None).expect("a cell");
             let mib = info.mib.clone().unwrap_or_else(|| panic!("no MIB ({ports} ports, {n_rb} RB): {info:?}"));
             assert_eq!((mib.n_rb, mib.ports), (n_rb as u16, ports as u8));
             let sib1 = info.sib1.clone().unwrap_or_else(|| panic!("no SIB1 ({ports} ports, {n_rb} RB, 1C {use_1c}): {info:?}"));
@@ -1486,7 +1635,7 @@ mod tests {
         let (x, fs) = synth::downlink(&c, 40, 0.05, 11);
         assert_eq!(fs, 23.04e6);
         let down = resample_poly(&x, 125, 144);
-        let info = read(&down, 20e6, 0.0, None).expect("a cell");
+        let info = read(&down, 20e6, 0.0, None, None).expect("a cell");
         assert_eq!(info.mib.map(|m| m.n_rb), Some(100));
         assert_eq!(info.sib1.map(|s| s.tac), Some(0x2B4D));
     }
@@ -1497,7 +1646,7 @@ mod tests {
         let (x, fs) = synth::downlink(&c, 60, 0.05, 5);
         let mut up = resample_poly(&x, 125, 96);
         Mixer::new(-2.5e6 - 1830.0, 20e6).process(&mut up);
-        let info = read(&up, 20e6, 2.5e6, None).expect("a cell");
+        let info = read(&up, 20e6, 2.5e6, None, None).expect("a cell");
         assert_eq!(info.pci, 405);
         assert!((info.cfo_hz - 1830.0).abs() < 100.0, "{}", info.cfo_hz);
         let sib1 = info.sib1.expect("SIB1");

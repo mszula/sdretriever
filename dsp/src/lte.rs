@@ -2,8 +2,9 @@
 //! Only these open synchronisation signals are read; PCI = 3·N1 + N2.
 //!
 //! The carrier is shifted to zero and resampled to 1.92 MS/s (a 128-point FFT covers the central 62 subcarriers),
-//! correlated with the three PSS (Zadoff–Chu roots 25/29/34) summed every 5 ms, then the SSS (one symbol earlier,
-//! normal CP, FDD) is equalised with the PSS channel and voted over 168 × 2 sequences.
+//! correlated with the three PSS (Zadoff–Chu roots 25/29/34) summed every 5 ms, then the SSS is equalised with the
+//! PSS channel and voted over 168 × 2 sequences. Where the SSS sits says the duplex mode: one symbol before the
+//! PSS in FDD, three in TDD (the PSS opens the special subframe there), normal CP in both.
 
 use std::collections::HashMap;
 
@@ -17,7 +18,9 @@ use crate::fm::Mixer;
 pub const FS_L: f64 = 1.92e6;
 const N: usize = 128;
 const PERIOD: usize = 9600; // 5 ms at 1.92 MS/s
-const SSS_BEFORE: usize = 137; // one symbol (128) plus a normal cyclic prefix (9) earlier
+const SSS_BEFORE: usize = 137; // FDD: one symbol (128) plus a normal cyclic prefix (9) earlier
+/// TDD: the SSS ends subframe 0 (or 5), the PSS is the third symbol of subframe 1 (or 6): 137 + 138 + 137.
+const SSS_BEFORE_TDD: usize = 412;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Cell {
@@ -29,6 +32,8 @@ pub struct Cell {
     /// SSS votes agreeing with the chosen N1 (subframes 0 and 5 together), out of all PSS periods.
     pub sss_votes: u32,
     pub sss_total: u32,
+    /// The SSS sat where TDD puts it.
+    pub tdd: bool,
 }
 
 /// 62 values onto 128 FFT bins: −31…−1 and +1…+31 (DC empty). Returns the bins' indices too.
@@ -170,30 +175,32 @@ pub fn find_pss(y: &[Complex32]) -> Vec<(u8, Vec<(usize, f32, f32)>)> {
     out
 }
 
-/// SSS votes at every PSS position: (N1, subframe 0 or 5) → count.
-fn read_sss(y: &[Complex32], n2: u8, pos: usize) -> HashMap<(u16, u8), u32> {
+/// SSS votes at every PSS position, the SSS `before` samples earlier: (N1, subframe 0 or 5) → count.
+fn read_sss(y: &[Complex32], n2: u8, pos: usize, before: usize) -> HashMap<(u16, u8), u32> {
     let mut votes = HashMap::new();
     let fft = FftPlanner::<f32>::new().plan_fft_forward(N);
     let (x_pss, idx) = bins_of(&pss(n2));
     let table: Vec<[f32; 62]> = [true, false].iter().flat_map(|&first| (0..168).map(move |n1| sss(n1, n2, first))).collect();
     let mut p = pos;
     while p + N <= y.len() {
-        if p >= SSS_BEFORE {
+        if p >= before {
             let mut yp = y[p..p + N].to_vec();
-            let mut ys = y[p - SSS_BEFORE..p - SSS_BEFORE + N].to_vec();
+            let mut ys = y[p - before..p - before + N].to_vec();
             fft.process(&mut yp);
             fft.process(&mut ys);
-            let z: Vec<f32> = idx
+            // complex: a frequency error turns the SSS against the PSS channel by 2π·f·Δt (Δt of 3 symbols in
+            // TDD makes 1 kHz half a turn); no SSS is the negative of another, so the magnitude decides
+            let z: Vec<Complex32> = idx
                 .iter()
                 .map(|&i| {
                     let h = yp[i] / x_pss[i];
-                    (ys[i] * h.conj()).re
+                    ys[i] * h.conj()
                 })
                 .collect();
             let (best, _) = table
                 .iter()
                 .enumerate()
-                .map(|(j, s)| (j, s.iter().zip(&z).map(|(a, b)| a * b).sum::<f32>()))
+                .map(|(j, s)| (j, s.iter().zip(&z).map(|(a, b)| b * *a).sum::<Complex32>().norm_sqr()))
                 .fold((0, f32::NEG_INFINITY), |m, x| if x.1 > m.1 { x } else { m });
             *votes.entry(((best % 168) as u16, if best < 168 { 0 } else { 5 })).or_default() += 1;
         }
@@ -202,26 +209,30 @@ fn read_sss(y: &[Complex32], n2: u8, pos: usize) -> HashMap<(u16, u8), u32> {
     votes
 }
 
-/// Cells on one carrier (already at 1.92 MS/s and centred).
+/// Cells on one carrier (already at 1.92 MS/s and centred). The SSS is read where FDD and where TDD put it; the
+/// place where the periods agree on one N1 wins (elsewhere sits data, whose votes scatter), FDD on a tie.
 pub fn cells(y: &[Complex32]) -> Vec<Cell> {
     let mut out = Vec::new();
     for (n2, peaks) in find_pss(y) {
         for (pos, _power, ratio) in peaks {
-            let votes = read_sss(y, n2, pos);
-            let total: u32 = votes.values().sum();
-            let mut per_n1: HashMap<u16, u32> = HashMap::new();
-            for (&(n1, _), &n) in &votes {
-                *per_n1.entry(n1).or_default() += n;
+            let mut best: Option<(u16, u32, u32, bool)> = None;
+            for (tdd, before) in [(false, SSS_BEFORE), (true, SSS_BEFORE_TDD)] {
+                let votes = read_sss(y, n2, pos, before);
+                let total: u32 = votes.values().sum();
+                let mut per_n1: HashMap<u16, u32> = HashMap::new();
+                for (&(n1, _), &n) in &votes {
+                    *per_n1.entry(n1).or_default() += n;
+                }
+                // the lowest N1 among equal counts, so the choice does not depend on the hash order
+                let top = per_n1.iter().map(|(&n1, &n)| (n, std::cmp::Reverse(n1))).max();
+                if let Some((n, std::cmp::Reverse(n1))) = top {
+                    if best.is_none_or(|b| n > b.1) {
+                        best = Some((n1, n, total, tdd));
+                    }
+                }
             }
-            if let Some((&n1, &n)) = per_n1.iter().max_by_key(|(_, n)| **n) {
-                out.push(Cell {
-                    pci: 3 * n1 + n2 as u16,
-                    n1,
-                    n2,
-                    above_db: 10.0 * ratio.log10(),
-                    sss_votes: n,
-                    sss_total: total,
-                });
+            if let Some((n1, n, total, tdd)) = best {
+                out.push(Cell { pci: 3 * n1 + n2 as u16, n1, n2, above_db: 10.0 * ratio.log10(), sss_votes: n, sss_total: total, tdd });
             }
         }
     }
@@ -235,19 +246,34 @@ pub fn pss_strength(iq: &[Complex32], fs: f64, offset_hz: f64, seconds: f64) -> 
     find_pss(&y).iter().flat_map(|(_, p)| p.iter().map(|x| x.2)).fold(0.0, f32::max)
 }
 
-/// Downlink band and EARFCN (3GPP TS 36.101) for a frequency in Hz, for the bands seen in Europe so far.
-pub fn earfcn(freq_hz: f64) -> Option<(&'static str, u32)> {
-    const BANDS: [(&str, f64, f64, u32); 7] = [
+/// Downlink band and EARFCN (3GPP TS 36.101) for a frequency in Hz: of the FDD bands seen in Europe so far, or of
+/// the TDD bands. Where bands overlap the first listed is taken: a guess, which the band SIB1 names overrides.
+pub fn earfcn(freq_hz: f64, tdd: bool) -> Option<(&'static str, u32)> {
+    const FDD: [(&str, f64, f64, u32); 6] = [
         ("B20", 791.0, 821.0, 6150),
         ("B28", 758.0, 788.0, 9210),
         ("B8", 925.0, 960.0, 3450),
         ("B3", 1805.0, 1880.0, 1200),
         ("B1", 2110.0, 2170.0, 0),
         ("B7", 2620.0, 2690.0, 2750),
+    ];
+    const TDD: [(&str, f64, f64, u32); 12] = [
         ("B38", 2570.0, 2620.0, 37750),
+        ("B40", 2300.0, 2400.0, 38650),
+        ("B41", 2496.0, 2690.0, 39650),
+        ("B39", 1880.0, 1920.0, 38250),
+        ("B34", 2010.0, 2025.0, 36200),
+        ("B42", 3400.0, 3600.0, 41590),
+        ("B43", 3600.0, 3800.0, 43590),
+        ("B48", 3550.0, 3700.0, 55240),
+        ("B33", 1900.0, 1920.0, 36000),
+        ("B37", 1910.0, 1930.0, 37550),
+        ("B35", 1850.0, 1910.0, 36350),
+        ("B36", 1930.0, 1990.0, 36950),
     ];
     let f = freq_hz / 1e6;
-    BANDS.iter().find(|(_, lo, hi, _)| (*lo..=*hi).contains(&f)).map(|(n, lo, _, off)| (*n, (off + ((f - lo) * 10.0).round() as u32)))
+    let bands: &[(&str, f64, f64, u32)] = if tdd { &TDD } else { &FDD };
+    bands.iter().find(|(_, lo, hi, _)| (*lo..=*hi).contains(&f)).map(|(n, lo, _, off)| (*n, (off + ((f - lo) * 10.0).round() as u32)))
 }
 
 /// Blocks of occupied spectrum between `lo_off` and `hi_off` (offsets from the capture centre, Hz): runs at most
@@ -397,6 +423,13 @@ pub mod tests {
     /// A downlink at 1.92 MS/s: 14 symbols per ms with normal CP (10 + 9 × 6 samples per slot), random QPSK on
     /// 72 central carriers, PSS and SSS in the last two symbols of slots 0 and 10 (subframes 0 and 5).
     pub fn synth_downlink(pci: u16, ms: usize, noise: f32, seed: u64) -> Vec<Complex32> {
+        synth_downlink_duplex(pci, ms, noise, seed, false)
+    }
+
+    /// The same in FDD or TDD. TDD is uplink–downlink configuration 2 (D S U D D D S U D D): the SSS ends
+    /// subframes 0 and 5, the PSS is the third symbol of subframes 1 and 6, only the first 10 symbols of those two
+    /// special subframes are sent (DwPTS) and the uplink subframes are silent.
+    pub fn synth_downlink_duplex(pci: u16, ms: usize, noise: f32, seed: u64, tdd: bool) -> Vec<Complex32> {
         let (n1, n2) = (pci / 3, (pci % 3) as u8);
         let mut rng = Rng(seed);
         let ifft = FftPlanner::<f32>::new().plan_fft_inverse(N);
@@ -406,11 +439,15 @@ pub mod tests {
                 let cp = if sym == 0 { 10 } else { 9 };
                 let mut x = vec![Complex32::default(); N];
                 let slot_in_frame = slot % 20;
-                let sync = slot_in_frame == 0 || slot_in_frame == 10;
-                if sync && sym == 6 {
+                let sf = slot_in_frame / 2;
+                let (sss_at, pss_at) = if tdd { ((1, 6), (2, 2)) } else { ((0, 5), (0, 6)) };
+                let half = |s: usize| s == slot_in_frame || s + 10 == slot_in_frame;
+                let silent = tdd && (sf == 2 || sf == 7 || ((sf == 1 || sf == 6) && (slot_in_frame % 2) * 7 + sym >= 10));
+                if silent {
+                } else if half(pss_at.0) && sym == pss_at.1 {
                     x = bins_of(&pss(n2)).0;
-                } else if sync && sym == 5 {
-                    let d: Vec<Complex32> = sss(n1, n2, slot_in_frame == 0).iter().map(|&v| Complex32::new(v, 0.0)).collect();
+                } else if half(sss_at.0) && sym == sss_at.1 {
+                    let d: Vec<Complex32> = sss(n1, n2, slot_in_frame < 10).iter().map(|&v| Complex32::new(v, 0.0)).collect();
                     x = bins_of(&d).0;
                 } else {
                     for k in (-36i32..0).chain(1..37) {
@@ -446,6 +483,18 @@ pub mod tests {
         let best = cells.iter().max_by(|a, b| a.above_db.total_cmp(&b.above_db)).expect("a cell");
         assert_eq!(best.pci, 370, "{cells:?}");
         assert!(best.sss_votes * 2 > best.sss_total, "{best:?}");
+        assert!(!best.tdd, "{best:?}");
+    }
+
+    #[test]
+    fn finds_the_pci_and_the_duplex_of_a_tdd_cell() {
+        for (pci, seed) in [(370u16, 4u64), (29, 5), (503, 6)] {
+            let y = synth_downlink_duplex(pci, 60, 0.3, seed, true);
+            let cells = cells(&y);
+            let best = cells.iter().max_by(|a, b| a.above_db.total_cmp(&b.above_db)).expect("a cell");
+            assert_eq!((best.pci, best.tdd), (pci, true), "{cells:?}");
+            assert!(best.sss_votes * 2 > best.sss_total, "{best:?}");
+        }
     }
 
     #[test]
@@ -466,9 +515,12 @@ pub mod tests {
 
     #[test]
     fn earfcn_matches_lte_py() {
-        assert_eq!(earfcn(803.5e6), Some(("B20", 6275)));
-        assert_eq!(earfcn(796.0e6), Some(("B20", 6200)));
-        assert_eq!(earfcn(100e6), None);
+        assert_eq!(earfcn(803.5e6, false), Some(("B20", 6275)));
+        assert_eq!(earfcn(796.0e6, false), Some(("B20", 6200)));
+        assert_eq!(earfcn(100e6, false), None);
+        assert_eq!(earfcn(2595e6, true), Some(("B38", 38000)));
+        assert_eq!(earfcn(2350e6, true), Some(("B40", 39150)));
+        assert_eq!(earfcn(2595e6, false), None);
     }
 }
 
@@ -480,6 +532,8 @@ pub struct Carrier {
     pub occupied_hz: f64,
     pub band: Option<&'static str>,
     pub earfcn: Option<u32>,
+    /// Time division duplex (the strongest cell's SSS said so).
+    pub tdd: bool,
     pub cells: Vec<Cell>,
     /// MIB and SIB1 of the strongest cell, when the capture held enough of the carrier to read them.
     pub cell: Option<crate::lte_cell::CellInfo>,
@@ -503,6 +557,7 @@ pub fn decode_near(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, sp
     let y = to_lte_rate(iq, fs, best - center_hz);
     let mut cs: Vec<Cell> = cells(&y).into_iter().filter(|c| c.sss_votes as f32 >= 0.4 * c.sss_total as f32).collect();
     cs.sort_by(|a, b| b.above_db.total_cmp(&a.above_db));
-    let e = earfcn(best);
-    Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0), earfcn: e.map(|x| x.1), cells: cs, cell: None })
+    let tdd = cs.first().is_some_and(|c| c.tdd);
+    let e = earfcn(best, tdd);
+    Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0), earfcn: e.map(|x| x.1), tdd, cells: cs, cell: None })
 }

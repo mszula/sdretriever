@@ -1438,7 +1438,7 @@ mod tests {
         use crate::lte_cell::synth as lte;
         // the middle of a 5 MHz carrier and its edge, one block repeated and with new traffic every frame
         for (n_rb, seed) in [(25usize, 3u64), (6, 4)] {
-            let cell = lte::Cell { pci: 405, n_rb, ports: 2, sfn0: 100, sib1: lte::sib1_bits(&[("001", "01")], 0x2B4D, 0x01E_2A33, 20), use_1c: false };
+            let cell = lte::Cell { pci: 405, n_rb, ports: 2, sfn0: 100, sib1: lte::sib1_bits(&[("001", "01")], 0x2B4D, 0x01E_2A33, 20), use_1c: false, tdd: None };
             let (x, fs) = lte::downlink(&cell, 600, 0.03, seed);
             assert!(cells(&x, fs, 806e6, -fs / 2.0, fs / 2.0).is_empty(), "{n_rb} RB");
             let frame = (fs / 100.0) as usize;
@@ -1450,7 +1450,7 @@ mod tests {
     #[test]
     fn a_guard_band_carrier_beside_a_stronger_lte_carrier() {
         use crate::lte_cell::synth as lte;
-        let cell = lte::Cell { pci: 405, n_rb: 25, ports: 2, sfn0: 100, sib1: lte::sib1_bits(&[("001", "01")], 0x2B4D, 0x01E_2A33, 20), use_1c: false };
+        let cell = lte::Cell { pci: 405, n_rb: 25, ports: 2, sfn0: 100, sib1: lte::sib1_bits(&[("001", "01")], 0x2B4D, 0x01E_2A33, 20), use_1c: false, tdd: None };
         let (mut x, fs) = lte::downlink(&cell, 600, 0.01, 9);
         let tx = Tx { schedule: 5, ..Tx::default() };
         // LTE has 1/512 of its power on a subcarrier, this one 1/12: 10 dB under it on each

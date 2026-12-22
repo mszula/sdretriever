@@ -1,0 +1,350 @@
+//! DVB-T confirmed and described by its TPS (ETSI EN 300 744 V1.6.1, clause 4.6): 17 (2K), 34 (4K) or 68 (8K)
+//! carriers that all send the same bit every symbol by differential BPSK, 68 bits a frame: a sync word (inverted in
+//! every other frame), the frame number in the superframe, constellation, hierarchy, code rates, guard interval,
+//! mode and a byte of the cell ID, protected by a BCH (67,53) code shortened from (127,113). The carriers are found
+//! as `ofdm` finds them, so a whole number of carrier spacings of frequency error does not matter; a frame counts
+//! when its sync word and BCH check agree.
+//!
+//! Works at the elementary rate of the channel, 8/7 of its width: 64/7 MS/s for 8 MHz, 8 MS/s for 7, 48/7 for 6.
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+use crate::ofdm::{binary_carriers, demodulate, find_word, groups, remainder, timing};
+
+/// Generator of the BCH code without its x^14: x^9 + x^8 + x^6 + x^5 + x^4 + x^2 + x + 1.
+const BCH_LOW: u128 = 0x377;
+/// s1…s16 of frames 1 and 3; frames 2 and 4 send it inverted.
+pub(crate) const SYNC: [u8; 16] = [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0];
+const RATES: [&str; 5] = ["1/2", "2/3", "3/4", "5/6", "7/8"];
+const GUARDS: [&str; 4] = ["1/32", "1/16", "1/8", "1/4"];
+
+/// What the TPS of a multiplex says.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Report {
+    /// "2K", "4K" or "8K".
+    pub mode: String,
+    pub guard: String,
+    /// "QPSK", "16-QAM" or "64-QAM".
+    pub constellation: String,
+    /// Hierarchical modulation's α (1, 2 or 4), none when not hierarchical.
+    pub alpha: Option<u8>,
+    pub code_rate: String,
+    /// Of the low-priority stream, when hierarchical.
+    pub code_rate_lp: Option<String>,
+    pub cell_id: Option<u16>,
+    /// Useful bit rate of the transport stream(s), Mbit/s.
+    pub bitrate_mbps: Option<f32>,
+    /// TPS frames whose sync word and BCH check agreed.
+    pub frames: u32,
+    pub bandwidth_mhz: f32,
+    pub seconds: f32,
+}
+
+/// The 68 bits of a TPS frame (s0 first) from its fields; `cell_byte` is the byte of the cell ID it carries.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tps_bits(frame: u8, constellation: u8, hierarchy: u8, cr_hp: u8, cr_lp: u8, guard: u8, mode: u8, cell_byte: Option<u8>) -> Vec<u8> {
+    let mut s = vec![0u8];
+    let inv = frame % 2 == 1;
+    s.extend(SYNC.iter().map(|&b| b ^ inv as u8));
+    let put = |s: &mut Vec<u8>, v: u32, n: usize| s.extend((0..n).rev().map(|i| (v >> i & 1) as u8));
+    put(&mut s, if cell_byte.is_some() { 31 } else { 23 }, 6);
+    put(&mut s, frame as u32, 2);
+    put(&mut s, constellation as u32, 2);
+    put(&mut s, hierarchy as u32, 3);
+    put(&mut s, cr_hp as u32, 3);
+    put(&mut s, cr_lp as u32, 3);
+    put(&mut s, guard as u32, 2);
+    put(&mut s, mode as u32, 2);
+    put(&mut s, cell_byte.unwrap_or(0) as u32, 8);
+    put(&mut s, 0, 6);
+    let p = crate::ofdm::parity(&s[1..54], BCH_LOW, 14);
+    s.extend(p);
+    s
+}
+
+/// A good TPS frame: s1…s67.
+struct Frame {
+    bits: Vec<u8>,
+}
+
+impl Frame {
+    fn field(&self, from: usize, n: usize) -> u32 {
+        // s_k is bits[k - 1]
+        self.bits[from - 1..from - 1 + n].iter().fold(0, |v, &b| v << 1 | b as u32)
+    }
+}
+
+/// Frames in a stream of differential bits (1: the phase turned over), either sign.
+fn frames(bits: &[u8]) -> Vec<Frame> {
+    let mut out = Vec::new();
+    for flip in [0u8, 1] {
+        let b: Vec<u8> = bits.iter().map(|v| v ^ flip).collect();
+        for (i, _) in find_word(&b, &SYNC, 1) {
+            if i + 67 > b.len() {
+                continue;
+            }
+            let word = &b[i..i + 67];
+            if remainder(word, BCH_LOW, 14) == 0 {
+                out.push(Frame { bits: word.to_vec() });
+            }
+        }
+    }
+    out
+}
+
+/// Useful bit rate: data carriers × bits × code rate × 188/204 over the symbol's length.
+fn bitrate(n: usize, bits: u32, rate: f64, alpha_lp: Option<f64>, tu_s: f64, guard: f64) -> f64 {
+    let data = match n {
+        2048 => 1512.0,
+        4096 => 3024.0,
+        _ => 6048.0,
+    };
+    let ts = tu_s * (1.0 + guard);
+    let one = |b: f64, r: f64| data * b * r * 188.0 / 204.0 / ts / 1e6;
+    match alpha_lp {
+        // hierarchical: 2 bits to the high-priority stream, the rest to the low
+        Some(r_lp) => one(2.0, rate) + one(bits as f64 - 2.0, r_lp),
+        None => one(bits as f64, rate),
+    }
+}
+
+/// TPS of the DVB-T multiplex at the centre of a capture at the channel's elementary rate `fs`. `tu_us`, when the
+/// features measured the symbol, narrows the modes tried.
+pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
+    let bandwidth_mhz = [6.0, 7.0, 8.0f64].into_iter().find(|w| (fs - w * 8e6 / 7.0).abs() < 10.0)? as f32;
+    let sizes: Vec<usize> = [2048usize, 4096, 8192]
+        .into_iter()
+        .filter(|&n| tu_us.is_none_or(|t| ((n as f64 / fs * 1e6) / t as f64 - 1.0).abs() < 0.03))
+        .collect();
+    if sizes.is_empty() {
+        return None;
+    }
+    let t = timing(iq, &sizes, &[4, 8, 16, 32], (0.2 * fs) as usize)?;
+    if t.quality < 0.2 {
+        return None;
+    }
+    let sym = demodulate(iq, &t);
+    let cs = binary_carriers(&sym);
+    // the TPS carriers (17 in 2K, 68 in 8K) all send the same bits: the first group whose bits hold good frames
+    let good = groups(&cs).into_iter().filter(|g| g.0 >= 4).find_map(|(_, z)| {
+        let bits: Vec<u8> = z.iter().map(|&v| (v < 0.0) as u8).collect();
+        let f = frames(&bits);
+        (!f.is_empty()).then_some(f)
+    })?;
+    let first = &good[0];
+    let constellation = first.field(25, 2);
+    let hierarchy = first.field(27, 3);
+    let (cr_hp, cr_lp) = (first.field(30, 3), first.field(33, 3));
+    let guard = first.field(36, 2) as usize;
+    let mode = first.field(38, 2);
+    let n = match mode {
+        0 => 2048,
+        1 => 8192,
+        2 => 4096,
+        _ => return None,
+    };
+    let alpha = match hierarchy & 3 {
+        0 => None,
+        a => Some([1u8, 2, 4][a as usize - 1]),
+    };
+    // the cell ID's high byte comes in frames 1 and 3, the low in 2 and 4
+    let byte = |odd: bool| good.iter().find(|f| f.field(17, 6) >= 31 && (f.field(23, 2) % 2 == 1) == odd).map(|f| f.field(40, 8) as u16);
+    let cell_id = match (byte(false), byte(true)) {
+        (Some(hi), Some(lo)) => Some(hi << 8 | lo),
+        _ => None,
+    };
+    let rate = |c: u32| RATES.get(c as usize).map(|s| s.to_string());
+    let frac = |s: &str| {
+        let (a, b) = s.split_once('/').unwrap();
+        a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
+    };
+    let code_rate = rate(cr_hp)?;
+    let code_rate_lp = if alpha.is_some() { rate(cr_lp) } else { None };
+    let bits = [2u32, 4, 6].get(constellation as usize).copied();
+    let guard_s = GUARDS[guard];
+    let bitrate_mbps = bits.map(|b| {
+        let tu = n as f64 / fs;
+        bitrate(n, b, frac(&code_rate), code_rate_lp.as_deref().map(frac), tu, frac(guard_s)) as f32
+    });
+    Some(Report {
+        mode: ["2K", "8K", "4K"][mode as usize].into(),
+        guard: guard_s.into(),
+        constellation: ["QPSK", "16-QAM", "64-QAM"].get(constellation as usize)?.to_string(),
+        alpha,
+        code_rate,
+        code_rate_lp,
+        cell_id,
+        bitrate_mbps,
+        frames: good.len() as u32,
+        bandwidth_mhz,
+        seconds: (iq.len() as f64 / fs) as f32,
+    })
+}
+
+/// A DVB-T signal at the elementary rate of a `bw_mhz` channel: TPS, continual and scattered pilots where the
+/// standard puts them (boosted, signs from its PRBS), random QAM on the rest, superframe from frame 0.
+pub mod synth {
+    use super::*;
+    use rustfft::FftPlanner;
+
+    pub struct Params {
+        /// 0: 2K, 1: 8K, 2: 4K.
+        pub mode: u8,
+        /// 0: QPSK, 1: 16-QAM, 2: 64-QAM.
+        pub constellation: u8,
+        pub hierarchy: u8,
+        pub cr_hp: u8,
+        pub cr_lp: u8,
+        /// 0: 1/32 … 3: 1/4.
+        pub guard: u8,
+        pub cell_id: Option<u16>,
+    }
+
+    /// TPS and continual pilot carriers of 2K (EN 300 744 tables 6 and 7); 4K and 8K repeat them every 1704.
+    const TPS_2K: [usize; 17] = [34, 50, 209, 346, 413, 569, 595, 688, 790, 901, 1073, 1219, 1262, 1286, 1469, 1594, 1687];
+    const CP_2K: [usize; 45] = [
+        0, 48, 54, 87, 141, 156, 192, 201, 255, 279, 282, 333, 432, 450, 483, 525, 531, 618, 636, 714, 759, 765, 780, 804,
+        873, 888, 918, 939, 942, 969, 984, 1050, 1101, 1107, 1110, 1137, 1140, 1146, 1206, 1269, 1323, 1377, 1491, 1683,
+        1704,
+    ];
+
+    /// The reference PRBS w_k (x^11 + x^2 + 1, all ones at the start).
+    fn prbs(len: usize) -> Vec<u8> {
+        let mut reg = [1u8; 11];
+        (0..len)
+            .map(|_| {
+                let out = reg[10];
+                let fb = reg[10] ^ reg[8];
+                reg.rotate_right(1);
+                reg[0] = fb;
+                out
+            })
+            .collect()
+    }
+
+    pub fn signal(p: &Params, bw_mhz: f64, seconds: f64, seed: u64) -> Vec<Complex32> {
+        let n = [2048usize, 8192, 4096][p.mode as usize];
+        let kmax = [1704usize, 6816, 3408][p.mode as usize];
+        let g = n / [32usize, 16, 8, 4][p.guard as usize];
+        let fs = bw_mhz * 8e6 / 7.0;
+        let total = (seconds * fs) as usize;
+        let w = prbs(kmax + 1);
+        let reps = kmax / 1704;
+        // 1: TPS, 2: continual pilot
+        let mut kind = vec![0u8; kmax + 1];
+        for r in 0..reps {
+            CP_2K.iter().for_each(|k| kind[k + 1704 * r] = 2);
+            TPS_2K.iter().for_each(|k| kind[k + 1704 * r] = 1);
+        }
+        let bits_per = [2usize, 4, 6][p.constellation as usize];
+        let levels = 1usize << (bits_per / 2);
+        let norm = [2.0f32.sqrt(), 10.0f32.sqrt(), 42.0f32.sqrt()][p.constellation as usize];
+        let mut rng = crate::ofdm::synth::Rng(seed);
+        let ifft = FftPlanner::<f32>::new().plan_fft_inverse(n);
+        let mut tps_state: Vec<f32> = vec![1.0; kmax + 1];
+        let mut out = Vec::with_capacity(total + n + g);
+        let mut frame_bits = Vec::new();
+        let mut idx = 0usize;
+        while out.len() < total {
+            let (frame, l) = (idx / 68, idx % 68);
+            if l == 0 {
+                let f = (frame % 4) as u8;
+                let byte = p.cell_id.map(|c| if f % 2 == 0 { (c >> 8) as u8 } else { c as u8 });
+                frame_bits = tps_bits(f, p.constellation, p.hierarchy, p.cr_hp, p.cr_lp, p.guard, p.mode, byte);
+            }
+            let mut x = vec![Complex32::default(); n];
+            for k in 0..=kmax {
+                let ref_sign = 1.0 - 2.0 * w[k] as f32;
+                let v = if kind[k] == 1 {
+                    let s = if l == 0 { ref_sign } else { tps_state[k] * (1.0 - 2.0 * frame_bits[l] as f32) };
+                    tps_state[k] = s;
+                    Complex32::new(s, 0.0)
+                } else if kind[k] == 2 || (k % 12 == 3 * (l % 4)) {
+                    Complex32::new(4.0 / 3.0 * ref_sign, 0.0)
+                } else {
+                    let lv = |r: f64| (2.0 * (r * levels as f64).floor() - (levels as f64 - 1.0)) as f32;
+                    Complex32::new(lv(rng.next()), lv(rng.next())) / norm
+                };
+                let bin = (k as i64 - (kmax / 2) as i64).rem_euclid(n as i64) as usize;
+                x[bin] = v;
+            }
+            ifft.process(&mut x);
+            let scale = 1.0 / (n as f32).sqrt();
+            out.extend(x[n - g..].iter().map(|v| v * scale));
+            out.extend(x.iter().map(|v| v * scale));
+            idx += 1;
+        }
+        out.truncate(total);
+        out
+    }
+
+    /// The signal through a receiver: `cfo_hz` off, its clock `ppm` fast, noise of `noise` RMS per component.
+    pub fn received(x: &[Complex32], fs: f64, cfo_hz: f64, ppm: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+        let mut y = if ppm != 0.0 { crate::ofdm::synth::drift(x, ppm) } else { x.to_vec() };
+        crate::fm::Mixer::new(-cfo_hz, fs).process(&mut y);
+        let mut rng = crate::ofdm::synth::Rng(seed ^ 0x5eed);
+        for v in &mut y {
+            *v += Complex32::new(noise * rng.gauss(), noise * rng.gauss());
+        }
+        y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synth::*;
+    use super::*;
+
+    #[test]
+    fn the_bch_generator_divides_x127_plus_1() {
+        let mut p = vec![0u8; 128];
+        p[0] = 1;
+        p[127] = 1;
+        assert_eq!(remainder(&p, BCH_LOW, 14), 0);
+    }
+
+    #[test]
+    fn tps_frames_check() {
+        let b = tps_bits(2, 2, 0, 1, 0, 3, 1, Some(0x5C));
+        assert_eq!(b.len(), 68);
+        assert_eq!(remainder(&b[1..], BCH_LOW, 14), 0);
+        assert_eq!(&b[1..17], &SYNC);
+        let odd = tps_bits(1, 2, 0, 1, 0, 3, 1, Some(0x5C));
+        assert!(odd[1..17].iter().zip(&SYNC).all(|(a, b)| a != b));
+    }
+
+    #[test]
+    fn an_8k_multiplex_with_frequency_error_drift_and_noise() {
+        let p = Params { mode: 1, constellation: 2, hierarchy: 0, cr_hp: 1, cr_lp: 0, guard: 3, cell_id: Some(0x2A5C) };
+        let fs = 64e6 / 7.0;
+        let x = signal(&p, 8.0, 0.5, 1);
+        // 3.4 carrier spacings off, 15 ppm fast, about 15 dB SNR
+        let y = received(&x, fs, 3.4 * fs / 8192.0, 15.0, 0.18, 2);
+        let r = report(&y, fs, None).expect("TPS");
+        assert_eq!((r.mode.as_str(), r.guard.as_str(), r.constellation.as_str()), ("8K", "1/4", "64-QAM"));
+        assert_eq!((r.code_rate.as_str(), r.alpha, r.cell_id), ("2/3", None, Some(0x2A5C)));
+        assert!(r.frames >= 4, "{r:?}");
+        let mbps = r.bitrate_mbps.unwrap();
+        assert!((mbps - 19.91).abs() < 0.02, "{mbps}");
+    }
+
+    #[test]
+    fn a_hierarchical_2k_multiplex_in_7_mhz() {
+        let p = Params { mode: 0, constellation: 1, hierarchy: 2, cr_hp: 0, cr_lp: 2, guard: 0, cell_id: None };
+        let fs = 8e6;
+        let x = signal(&p, 7.0, 0.3, 3);
+        let y = received(&x, fs, -1.7 * fs / 2048.0 + 230.0, -12.0, 0.15, 4);
+        let r = report(&y, fs, Some(256.0)).expect("TPS");
+        assert_eq!((r.mode.as_str(), r.guard.as_str(), r.constellation.as_str()), ("2K", "1/32", "16-QAM"));
+        assert_eq!((r.alpha, r.code_rate.as_str(), r.code_rate_lp.as_deref(), r.cell_id), (Some(2), "1/2", Some("3/4"), None));
+    }
+
+    #[test]
+    fn noise_and_other_ofdm_give_nothing() {
+        let fs = 64e6 / 7.0;
+        let mut rng = crate::ofdm::synth::Rng(9);
+        let noise: Vec<Complex32> = (0..(0.3 * fs) as usize).map(|_| Complex32::new(rng.gauss(), rng.gauss())).collect();
+        assert!(report(&noise, fs, None).is_none());
+    }
+}

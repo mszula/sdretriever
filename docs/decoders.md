@@ -38,15 +38,29 @@ And analysis starts after 20 HackRF sweeps: with 8, about 130 of 61,000 bins of 
 | FM and RDS: name, RadioText, PI, alternative frequencies | `fm.rs`, `rds.rs` | `rds` |
 | DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames | `dab.rs`, `dab_audio.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size, guard interval group and frame length | `dvbt2.rs` | `dvbt2` (64/7 MS/s, centred on the channel) |
+| DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate | `dvbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
+| ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
+| ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
 
 DAB audio is decoded by the browser through WebCodecs. The crate only delivers the access units and Layer II frames.
+
+The app records a TV channel whole, at 8/7 of its width, and tries DVB-T2's P1 first. Without one, an OFDM symbol
+goes to DVB-T and then ISDB-T, and a 6 MHz channel with no OFDM to ATSC. DVB-T and ISDB-T send their signalling one
+bit per symbol by differential BPSK on a few carriers. `ofdm.rs` finds those carriers without the standards' tables:
+it times the symbols by their cyclic prefix, follows the receiver's clock drift, and keeps the carriers whose product
+with the previous symbol stays on one axis and changes sign together. So a frequency error of whole carrier spacings
+does not matter. A TPS frame counts when its sync word and BCH code agree. A TMCC frame counts when its parity checks.
+A TMCC frame lasts a quarter of a second, so one cut off by the end of a capture is completed from the bits before its
+sync word, which the frame before sent the same. ATSC is found by its field sync, which comes back every 24.2 ms while
+the data between never repeats. ATSC 3.0 is not recognised. All three have been checked on synthetic signals only:
+the multiplexes heard so far were DVB-T2, and the new decoders find nothing in them.
 
 ## Cellular
 
 | Signal | Source | Example |
 |---|---|---|
-| LTE carriers and cell IDs from PSS and SSS | `lte.rs` | `lte` |
-| LTE MIB and SIB1: bandwidth, operator, TAC, cell, band | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
+| LTE carriers, cell IDs, FDD or TDD from PSS and SSS | `lte.rs` | `lte` |
+| LTE MIB and SIB1: bandwidth, operator, TAC, cell, band, a TDD cell's frame | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
 | 5G NR: cell ID and beam from the synchronisation block, then MIB and SIB1: operator, TAC, cell, band, width | `nr.rs`, `polar.rs`, `ldpc.rs` | `nr -- FILE.cs8 3650 20e6` |
 | GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours; GSM-R (the railways' network) the same way | `gsm.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
 | NB-IoT: cell ID, where the carrier sits, then operator, TAC and cell | `nbiot.rs` | `nbiot -- FILE.cs8 820.6 4.56e6` |
@@ -54,6 +68,11 @@ DAB audio is decoded by the browser through WebCodecs. The crate only delivers t
 LTE follows the path a phone takes: PSS and SSS, the PBCH, the PCFICH, the common PDCCH search space for SI-RNTI and the
 PDSCH with a max-log-MAP turbo decoder. It handles 1, 2 and 4 antenna ports. When SIB1 does not fit in a capture, the
 app records the carrier again, centred.
+
+A TDD cell (bands 33-48) puts its SSS three symbols before the PSS instead of one, and `lte.rs` tries both. The cell
+reader then skips the uplink subframes, finds the PHICH and the control region as the frame's configuration has them,
+and reads DCI with TDD's extra fields. SIB1 says which of the seven configurations the cell uses. TDD has been checked on
+synthetic cells only.
 
 5G hides its synchronisation block anywhere in the carrier, on a raster of its own, so `nr.rs` searches the raster over
 the whole capture: PSS, SSS, then the PBCH with a polar decoder. The MIB says where CORESET 0 is, a DCI there says where

@@ -243,7 +243,9 @@ export type LteCarrier = {
   occupied_hz: number;
   band: string | null;
   earfcn: number | null;
-  cells: { pci: number; n1: number; n2: number; above_db: number; sss_votes: number; sss_total: number }[];
+  /** Time division duplex (absent in identities stored before it was told apart). */
+  tdd?: boolean;
+  cells: { pci: number; n1: number; n2: number; above_db: number; sss_votes: number; sss_total: number; tdd?: boolean }[];
   /** MIB and SIB1 of the strongest cell (absent in identities stored before they were read). */
   cell?: LteCellInfo | null;
 };
@@ -265,11 +267,14 @@ export type LteSib1 = {
   sibs: number[];
   si_window_ms: number | null;
   value_tag: number | null;
+  /** A TDD cell's frame: its configuration (0–6), the special subframe's pattern, and the frame as D, S and U. */
+  tdd?: { subframe_assignment: number; special_subframe_pattern: number; frame: string } | null;
 };
 
 /** Mirrors `lte_cell::CellInfo`. */
 export type LteCellInfo = {
   pci: number;
+  tdd?: boolean;
   cfo_hz: number;
   frames: number;
   mib_ok: number;
@@ -565,6 +570,43 @@ export type Dvbt2Report = {
   bandwidth_mhz: number;
   seconds: number;
 };
+
+/** DVB-T from its TPS (`dvbt::Report`). */
+export type DvbtReport = {
+  /** "2K", "4K" or "8K". */
+  mode: string;
+  guard: string;
+  constellation: string;
+  /** Hierarchical modulation's α; null when not hierarchical. */
+  alpha: number | null;
+  code_rate: string;
+  code_rate_lp: string | null;
+  cell_id: number | null;
+  bitrate_mbps: number | null;
+  frames: number;
+  bandwidth_mhz: number;
+  seconds: number;
+};
+
+/** ISDB-T from its TMCC (`isdbt::Report`). */
+export type IsdbtReport = {
+  /** 1, 2 or 3. */
+  mode: number;
+  guard: string;
+  /** The centre segment can be received alone (one-seg). */
+  partial_reception: boolean;
+  layers: { name: string; modulation: string; code_rate: string; interleave: number; segments: number; bitrate_mbps: number }[];
+  /** The emergency warning broadcast's start flag. */
+  emergency: boolean;
+  /** ISDB-TSB (sound) rather than television. */
+  sound: boolean;
+  frames: number;
+  bandwidth_mhz: number;
+  seconds: number;
+};
+
+/** ATSC 1.0 from its field syncs and pilot (`atsc::Report`). */
+export type AtscReport = { fields: number; sync_quality: number; pilot_db: number; pilot_offset_hz: number; seconds: number };
 
 /** dsp/src/lora_mac.rs: LoRaWan. */
 export type LoRaWan = {
@@ -921,6 +963,9 @@ export type Identified = {
   wifi: WifiReport | null;
   dab: DabReport | null;
   dvbt2: Dvbt2Report | null;
+  dvbt: DvbtReport | null;
+  isdbt: IsdbtReport | null;
+  atsc: AtscReport | null;
   vor: VorReport | null;
   gsm: GsmReport | null;
   dmr: DmrSummary | null;

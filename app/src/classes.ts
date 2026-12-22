@@ -1,7 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { getLang, num, tr, trn } from "./i18n.ts";
-import type { AdsbReport, BleReport, Classification, DabReport, Dvbt2Report, Evidence, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
 import { nrBand } from "./carriers.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isMeter } from "./meters.ts";
@@ -92,6 +92,9 @@ const CLASS_LABELS: Record<string, string> = {
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
   get dab() { return tr("DAB+ multiplex"); },
   dvbt2: "DVB-T2",
+  dvbt: "DVB-T",
+  isdbt: "ISDB-T",
+  atsc: "ATSC 1.0",
   get ofdm_dvbt() { return tr("OFDM like DVB-T"); },
   get ofdm() { return tr("Unknown OFDM"); },
   get fsk_packets() { return tr("FSK bursts"); },
@@ -106,7 +109,7 @@ const CLASS_LABELS: Record<string, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report },
+  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -159,6 +162,9 @@ export function classLabel(
     return plmn ? `NB-IoT ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "NB-IoT";
   }
   if (c.class === "dvbt2" && c.dvbt2) return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}`;
+  if (c.class === "dvbt" && c.dvbt) return `DVB-T, ${c.dvbt.mode}, ${c.dvbt.constellation}`;
+  if (c.class === "isdbt" && c.isdbt) return `${c.isdbt.sound ? "ISDB-TSB" : "ISDB-T"}, ${c.isdbt.layers.map((l) => l.modulation).join(" + ")}`;
+  if (c.class === "atsc") return "ATSC 1.0, 8VSB";
   if (c.class === "dab" && c.dab) {
     const n = c.dab.services.filter((s) => s.label).length;
     const name = c.dab.ensemble ? `${c.dab.ensemble} (DAB+)` : tr("DAB+ multiplex");
@@ -233,6 +239,15 @@ export function evidenceText(e: Evidence): string | null {
       const p1 = trn(e.value, "{n} DVB-T2 P1 symbol", "{n} DVB-T2 P1 symbols");
       return e.detail ? `${p1}, ${e.detail}` : p1;
     }
+    case "dvbt_tps":
+    case "isdbt_tmcc": {
+      const n = e.key === "dvbt_tps" ? trn(e.value, "{n} TPS frame", "{n} TPS frames") : trn(e.value, "{n} TMCC frame", "{n} TMCC frames");
+      return e.detail ? `${n}, ${e.detail}` : n;
+    }
+    case "atsc_fields":
+      return trn(e.value, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart");
+    case "atsc_pilot_db":
+      return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_frame_ms":
       return tr("T2 frame every {ms} ms", { ms: num(e.value, 1) });
     case "dab_frames":

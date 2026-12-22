@@ -107,6 +107,8 @@ const DAB = { sampleRate: 2_048_000, seconds: 1.0 };
  *  symbols (a T2-frame lasts up to 250 ms). */
 /** DVB-T's elementary rate is 8/7 of the channel width (64/7 MS/s in 8 MHz, 8 MS/s in 7, 48/7 in 6). */
 const TV = { ratePerHz: 8 / 7, seconds: 0.5 };
+/** Classes of a whole TV channel: a capture of the channel answers for every piece the sweep broke it into. */
+const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc"]);
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
@@ -1822,6 +1824,9 @@ class Store {
           iridium: r.iridium,
           radar: r.radar,
           v2x: r.v2x,
+          dvbt: r.dvbt,
+          isdbt: r.isdbt,
+          atsc: r.atsc,
         });
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
@@ -2888,10 +2893,9 @@ export function recordingPlan(e: Entry): { sampleRate: number; centerHz: number;
 }
 
 /** A TV multiplex or a piece of one: anything in UHF TV up to where the region gave the band to mobile networks
- *  (694 MHz in Europe, 608 in the USA), or a signal already recognised as DVB-T/T2, on a TV channel. */
+ *  (694 MHz in Europe, 608 in the USA), or a signal already recognised as digital TV, on a TV channel. */
 const isTv = (s: DetectedSignal, e?: Emitter) =>
-  tvChannelCentre(s.freq) !== null &&
-  ((s.freq >= 470e6 && s.freq <= region().tvTopHz) || e?.identity?.class === "ofdm_dvbt" || e?.identity?.class === "dvbt2");
+  tvChannelCentre(s.freq) !== null && ((s.freq >= 470e6 && s.freq <= region().tvTopHz) || TV_CLASSES.has(e?.identity?.class ?? ""));
 
 /** An LTE carrier confirmed earlier but still without SIB1: it gets a capture centred on it. */
 const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length && !e.identity.lte.cell?.sib1;

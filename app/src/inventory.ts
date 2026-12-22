@@ -20,7 +20,7 @@ import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -28,7 +28,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 26;
+export const RECOGNITION_VERSION = 27;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -56,6 +56,10 @@ export type Identity = Classification & {
   dab?: DabReport & { at: number };
   /** DVB-T2 parameters from the latest P1 symbols. */
   dvbt2?: Dvbt2Report;
+  /** DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs: from the latest capture of the channel. */
+  dvbt?: DvbtReport;
+  isdbt?: IsdbtReport;
+  atsc?: AtscReport;
   /** A radiosonde's latest state and trail, from recognition or following it. */
   sonde?: Sonde & { at: number };
   /** DMR heard here: colour codes, sources, calls (newest last), over recognition and listening. */
@@ -89,7 +93,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -658,6 +662,10 @@ export class Inventory {
     }
     if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
     if (dvbt2) e.identity.dvbt2 = dvbt2;
+    // the cell ID takes TPS frames of both parities, which a short capture may not hold
+    if (more.dvbt) e.identity.dvbt = { ...more.dvbt, cell_id: more.dvbt.cell_id ?? old?.dvbt?.cell_id ?? null };
+    if (more.isdbt) e.identity.isdbt = more.isdbt;
+    if (more.atsc) e.identity.atsc = more.atsc;
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
     if (dmr) e.identity.dmr = mergeDmr(old?.dmr, dmr, now, now);

@@ -47,7 +47,7 @@ WinUSB driver (Zadig installs it).
 | Radio | Range | What works |
 |---|---|---|
 | HackRF One | 1-6000 MHz, a full sweep in under a second | everything |
-| RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or DVB-T2 decoding |
+| RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or digital TV decoding |
 | Airspy R2, Mini and HF+ | depends on the model | sweeping only, not tested on hardware yet |
 
 You can connect several radios at once. A task goes to whichever one is free and can do it, so an RTL-SDR can play a
@@ -58,7 +58,7 @@ station while the HackRF keeps scanning.
 | Group | Signals | What you see |
 |---|---|---|
 | Radio | FM with RDS, DAB and DAB+ | station names, what is playing, live audio |
-| TV | DVB-T2 | channel and transmission parameters |
+| TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0 | channel and transmission parameters |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, connections nearby |
 | Aviation | ADS-B, UAT, ACARS on VHF and VDL2, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |

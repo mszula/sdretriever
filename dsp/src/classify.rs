@@ -71,11 +71,13 @@ pub fn classify(f: &Features) -> Classification {
         }
         evidence.push(ev("ofdm_score", o.score));
         let has = |s: &str| o.matches.iter().any(|m| m.contains(s));
+        // ISDB-T's mode 3 symbol is within a percent of DAB's mode I: a DAB block is 1.5 MHz wide, TV over 5
+        let tv = (has("DVB-T") || has("ISDB-T")) && f.width_hz > 3e6;
         let (class, family) = if has("LTE") || has("5G") {
             ("ofdm_lte_nr", "cellular")
         } else if has("Wi-Fi") {
             ("ofdm_wifi", "wifi")
-        } else if has("DAB") {
+        } else if has("DAB") && !tv {
             ("ofdm_dab", "broadcast")
         } else if has("DVB-T") || has("ISDB-T") {
             ("ofdm_dvbt", "tv")
@@ -198,7 +200,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ais" => &[(161.9, 162.1)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
-        "ofdm_dvbt" | "dvbt2" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
+        "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
         "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 7125.0)],
         "adsb" => &[(1085.0, 1095.0)],
@@ -239,7 +241,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -641,6 +643,34 @@ pub fn confirm_dvbt2(c: &mut Classification, r: &crate::dvbt2::Report) {
     if let Some(ms) = r.frame_ms {
         c.evidence.push(ev("dvbt2_frame_ms", ms));
     }
+}
+
+/// DVB-T's TPS: frames whose sync word and BCH check agree, and what they say about the multiplex.
+pub fn confirm_dvbt(c: &mut Classification, r: &crate::dvbt::Report) {
+    c.class = "dvbt";
+    c.family = "tv";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("dvbt_tps", r.frames as f32, format!("{}, {}, {}", r.mode, r.constellation, r.code_rate)));
+}
+
+/// ISDB-T's TMCC: frames whose parity checks, and the layers they describe.
+pub fn confirm_isdbt(c: &mut Classification, r: &crate::isdbt::Report) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_"));
+    c.class = "isdbt";
+    c.family = "tv";
+    c.confidence = 0.99;
+    let fft = ["2K", "4K", "8K"].get((r.mode as usize).saturating_sub(1)).copied().unwrap_or("?");
+    c.evidence.push(ev_d("isdbt_tmcc", r.frames as f32, format!("{fft}, {}", r.guard)));
+}
+
+/// ATSC 1.0: field syncs a field apart and the pilot at the channel's lower edge. Nothing else repeats like that.
+pub fn confirm_atsc(c: &mut Classification, r: &crate::atsc::Report) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_"));
+    c.class = "atsc";
+    c.family = "tv";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("atsc_fields", r.fields as f32, format!("{:.2}", r.sync_quality)));
+    c.evidence.push(ev("atsc_pilot_db", r.pilot_db));
 }
 
 /// Wi-Fi beacons with a good FCS: the access points have named themselves. DSSS bursts without one still say

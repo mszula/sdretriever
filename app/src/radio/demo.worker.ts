@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -58,6 +58,7 @@ const SCENE: Emitter[] = [
   { mhz: 153.35, widthKhz: 16, db: 22, duty: 0.6 }, // and FLEX at 1600 symbols/s
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
+  { mhz: 666, widthKhz: 7600, db: 20, duty: 1 }, // an older DVB-T multiplex
   { mhz: 777.76, widthKhz: 9000, db: 26, duty: 1 }, // 5G, band n28
   { mhz: 801, widthKhz: 9000, db: 30, duty: 1 },
   { mhz: 811, widthKhz: 9000, db: 26, duty: 1 },
@@ -80,6 +81,7 @@ const SCENE: Emitter[] = [
   { mhz: 2437, widthKhz: 18000, db: 29, duty: 0.6 }, // more would not fit in 8 bits, and clipping puts false signals beside it
   { mhz: 2462, widthKhz: 18000, db: 28, duty: 0.4 },
   { mhz: 2475, widthKhz: 2000, db: 20, duty: 0.05 }, // Zigbee and Thread, channel 25
+  { mhz: 2595, widthKhz: 9000, db: 22, duty: 0.6 }, // LTE TDD, band 38: the uplink subframes are quiet here
   { mhz: 2654, widthKhz: 18000, db: 22, duty: 1 },
   { mhz: 2800, widthKhz: 2000, db: 24, duty: 0.25 }, // the airport's surveillance radar, its beam here every 4.8 s
   { mhz: 3050, widthKhz: 3000, db: 22, duty: 0.4 }, // a harbour's radar, every 2.5 s
@@ -347,8 +349,9 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     captured(id, cs8, fs, centerHz, 20);
     return;
   }
-  // LTE: the scene's carriers on 801, 811 and 1842.5 MHz (synthetic cells with MIB and SIB1) in wide captures
-  const lte = [801e6, 811e6, 1842.5e6].map((hz, i) => ({ hz, i })).filter(({ hz }) => Math.abs(hz - centerHz) < fs / 2 - 1e6);
+  // LTE: the scene's carriers on 801, 811 and 1842.5 MHz, and a TDD one on 2595 MHz (synthetic cells with MIB and
+  // SIB1) in wide captures
+  const lte = [801e6, 811e6, 1842.5e6, 2595e6].map((hz, i) => ({ hz, i })).filter(({ hz }) => Math.abs(hz - centerHz) < fs / 2 - 1e6);
   if (lte.length && fs >= 10e6) {
     const cs8 = synth_lte(fs, Float64Array.from(lte, ({ hz }) => hz - centerHz), Uint32Array.from(lte, ({ i }) => i), (performance.now() / 1000) % 100, seconds, id);
     captured(id, cs8, fs, centerHz, 20);
@@ -394,6 +397,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   if (t2 !== undefined && Math.abs(fs - 64e6 / 7) < 10) {
     const cs8 = synth_dvbt2(t2 - centerHz, (performance.now() / 1000) % 10, seconds, id);
     captured(id, cs8, fs, centerHz, 20);
+    return;
+  }
+  // DVB-T: the scene's older multiplex on channel 45, with its TPS
+  if (Math.abs(666e6 - centerHz) < 4e6 && Math.abs(fs - 64e6 / 7) < 10) {
+    captured(id, synth_dvbt(666e6 - centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
   // DAB: the scene's two ensembles (blocks 12A and 12D) when the capture is at DAB's rate

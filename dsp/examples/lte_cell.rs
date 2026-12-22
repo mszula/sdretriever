@@ -24,6 +24,6 @@ fn main() {
         *v -= mean;
     }
     let t = std::time::Instant::now();
-    let info = read(&iq, fs, (carrier - fc) * 1e6, pci);
+    let info = read(&iq, fs, (carrier - fc) * 1e6, pci, None);
     println!("{info:#?}\n({} ms)", t.elapsed().as_millis());
 }

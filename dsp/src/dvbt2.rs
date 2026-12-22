@@ -169,16 +169,17 @@ fn describe(s1: u8, s2: u8) -> (Option<String>, Option<String>, Option<String>) 
     if !matches!(s1, 0 | 1 | 3 | 4) {
         return (pre.map(String::from), None, None);
     }
+    // the guard intervals S2 leaves open, one of which is used; "any" is every one the FFT size allows
     let (fft, gi) = match (s2 >> 1, lite) {
-        (0, _) => ("2K", "dowolny"),
-        (1, _) => ("8K", "1/32, 1/16, 1/8 lub 1/4"),
-        (2, _) => ("4K", "dowolny"),
-        (3, false) => ("1K", "dowolny"),
-        (3, true) => ("16K", "1/128, 19/256 lub 19/128"),
-        (4, _) => ("16K", "1/32, 1/16, 1/8 lub 1/4"),
-        (5, false) => ("32K", "1/32, 1/16 lub 1/8"),
-        (6, _) => ("8K", "1/128, 19/256 lub 19/128"),
-        (7, false) => ("32K", "1/128, 19/256 lub 19/128"),
+        (0, _) => ("2K", "1/32, 1/16, 1/8, 1/4"),
+        (1, _) => ("8K", "1/32, 1/16, 1/8, 1/4"),
+        (2, _) => ("4K", "1/32, 1/16, 1/8, 1/4"),
+        (3, false) => ("1K", "1/16, 1/8, 1/4"),
+        (3, true) => ("16K", "1/128, 19/256, 19/128"),
+        (4, _) => ("16K", "1/32, 1/16, 1/8, 1/4"),
+        (5, false) => ("32K", "1/32, 1/16, 1/8"),
+        (6, _) => ("8K", "1/128, 19/256, 19/128"),
+        (7, false) => ("32K", "1/128, 19/256, 19/128"),
         _ => return (pre.map(String::from), None, None),
     };
     (pre.map(String::from), Some(fft.into()), Some(gi.into()))

@@ -1,0 +1,56 @@
+//! DVB-T's TPS, ISDB-T's TMCC and ATSC 1.0's field syncs in a cs8 capture at a TV channel's elementary rate
+//! (8/7 of its width: 64/7 MS/s for 8 MHz, 8 for 7, 48/7 for 6), centred on the channel:
+//!   cargo run --release --example tv -- capture.cs8 [6|7|8]
+//! With `--synth dvbt|isdbt|atsc` instead of a file it makes the signal itself (with noise, a frequency error and a
+//! drifting clock), to time the decoders.
+use rustfft::num_complex::Complex32;
+use sdretriever_dsp::filter::{cs8_to_complex, resample_poly};
+use sdretriever_dsp::{atsc, dvbt, isdbt};
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let (mut iq, fs) = if a[0] == "--synth" {
+        match a[1].as_str() {
+            "dvbt" => {
+                let p = dvbt::synth::Params { mode: 1, constellation: 2, hierarchy: 0, cr_hp: 1, cr_lp: 0, guard: 3, cell_id: Some(0x0E21) };
+                let fs = 64e6 / 7.0;
+                (dvbt::synth::received(&dvbt::synth::signal(&p, 8.0, 0.5, 1), fs, 3_100.0, 9.0, 0.05, 1), fs)
+            }
+            "isdbt" => {
+                let p = isdbt::synth::Params { mode: 3, den: 8, partial: true, emergency: false, layers: vec![(1, 1, 3, 1), (3, 2, 2, 12)] };
+                let (x, own) = isdbt::synth::signal(&p, 0.5, 1);
+                (resample_poly(&dvbt::synth::received(&x, own, 1_900.0, 9.0, 0.05, 1), 27, 32), 48e6 / 7.0)
+            }
+            _ => (atsc::synth::signal(48e6 / 7.0, 0.5, 2_500.0, 0.05, 1), 48e6 / 7.0),
+        }
+    } else {
+        let mhz: f64 = a.get(1).and_then(|s| s.parse().ok()).unwrap_or(8.0);
+        (cs8_to_complex(&std::fs::read(&a[0]).unwrap()), mhz * 8e6 / 7.0)
+    };
+    let mean = iq.iter().sum::<Complex32>() / iq.len() as f32;
+    for v in &mut iq {
+        *v -= mean;
+    }
+    // the symbol length the features measured, as the app passes it
+    let width = (fs * 7.0 / 8.0) * 0.95;
+    let tu = sdretriever_dsp::features::analyze(&iq, fs, 0.0, width).ofdm.map(|o| o.tu_us);
+    println!("OFDM symbol from the features: {tu:?} µs");
+    let t = std::time::Instant::now();
+    match dvbt::report(&iq, fs, tu) {
+        Some(r) => println!("DVB-T {r:?}"),
+        None => println!("no TPS"),
+    }
+    println!("  {} ms", t.elapsed().as_millis());
+    let t = std::time::Instant::now();
+    match isdbt::report(&iq, fs, tu) {
+        Some(r) => println!("ISDB-T {r:?}"),
+        None => println!("no TMCC"),
+    }
+    println!("  {} ms", t.elapsed().as_millis());
+    let t = std::time::Instant::now();
+    match atsc::report(&iq, fs) {
+        Some(r) => println!("ATSC {r:?}"),
+        None => println!("no ATSC field syncs"),
+    }
+    println!("  {} ms", t.elapsed().as_millis());
+}

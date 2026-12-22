@@ -263,11 +263,15 @@ fn dab_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Opti
     Some(crate::dab::report(iq, fs, 0.0))
 }
 
-/// A TV multiplex: what the whole channel looks like, and its P1 symbols when it is DVB-T2.
+/// A TV multiplex: what the whole channel looks like, and what its signalling said: P1 symbols when it is DVB-T2,
+/// TPS when DVB-T, TMCC when ISDB-T, field syncs when ATSC 1.0.
 struct Multiplex {
     features: features::Features,
     classification: classify::Classification,
     dvbt2: Option<crate::dvbt2::Report>,
+    dvbt: Option<crate::dvbt::Report>,
+    isdbt: Option<crate::isdbt::Report>,
+    atsc: Option<crate::atsc::Report>,
 }
 
 /// The TV multiplex in a capture at a TV channel's elementary rate (8/7 of the channel's width), centred on the
@@ -277,11 +281,30 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
     let dvbt2 = crate::dvbt2::report(iq, fs, 0.0);
     let features = features::analyze(iq, fs, 0.0, width * 0.95);
     let mut classification = classify::classify(&features);
+    let (mut dvbt, mut isdbt, mut atsc) = (None, None, None);
     if let Some(r) = &dvbt2 {
         classify::confirm_dvbt2(&mut classification, r);
+    } else if classification.class == "ofdm_dvbt" {
+        let tu = features.ofdm.as_ref().map(|o| o.tu_us);
+        dvbt = crate::dvbt::report(iq, fs, tu);
+        if let Some(r) = &dvbt {
+            classify::confirm_dvbt(&mut classification, r);
+        } else {
+            isdbt = crate::isdbt::report(iq, fs, tu);
+            if let Some(r) = &isdbt {
+                classify::confirm_isdbt(&mut classification, r);
+            }
+        }
+    } else if width == 6e6 {
+        // 8VSB is a single carrier: the looks name it nothing in particular
+        atsc = crate::atsc::report(iq, fs);
+        if let Some(r) = &atsc {
+            classify::confirm_atsc(&mut classification, r);
+        }
     }
     classify::realistic(&mut classification, center_hz);
-    matches!(classification.class, "dvbt2" | "ofdm_dvbt").then_some(Multiplex { features, classification, dvbt2 })
+    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc")
+        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc })
 }
 
 /// One target's result from an IQ capture.
@@ -301,6 +324,10 @@ struct Identified {
     wifi: Option<crate::wifi::Report>,
     dab: Option<crate::dab::Report>,
     dvbt2: Option<crate::dvbt2::Report>,
+    /// DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs: the multiplex that fills the channel.
+    dvbt: Option<crate::dvbt::Report>,
+    isdbt: Option<crate::isdbt::Report>,
+    atsc: Option<crate::atsc::Report>,
     vor: Option<crate::vor::Report>,
     gsm: Option<crate::gsm::Report>,
     dmr: Option<crate::dmr::Summary>,
@@ -362,6 +389,9 @@ impl Identified {
             wifi: None,
             dab: None,
             dvbt2: None,
+            dvbt: None,
+            isdbt: None,
+            atsc: None,
             vor: None,
             gsm: None,
             dmr: None,
@@ -515,8 +545,11 @@ impl Identifier {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
                     freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz),
-                    channel_hz: m.dvbt2.is_some().then_some(center_hz),
+                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some()).then_some(center_hz),
                     dvbt2: m.dvbt2.clone(),
+                    dvbt: m.dvbt.clone(),
+                    isdbt: m.isdbt.clone(),
+                    atsc: m.atsc.clone(),
                     ..Identified::new(key, m.features.clone(), m.classification.clone())
                 });
                 continue;
@@ -539,7 +572,7 @@ impl Identifier {
             for c in lte.iter_mut() {
                 let at = c.freq_hz - center_hz;
                 if let Some(best) = c.cells.first().filter(|_| at.abs() < fs * 0.375 - 0.6e6) {
-                    c.cell = crate::lte_cell::read(&iq, fs, at, Some(best.pci));
+                    c.cell = crate::lte_cell::read(&iq, fs, at, Some(best.pci), Some(best.tdd));
                 }
             }
             if lte.iter().any(|c| !c.cells.is_empty()) {
@@ -903,7 +936,7 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -1154,6 +1187,17 @@ pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, lat: f64, 
 #[wasm_bindgen]
 pub fn synth_dvbt2(offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::dvbt2::synth_capture(0, 0b1110, crate::dvbt2::FS_8MHZ, 210.0, offset_hz, 3_500.0, t0, seconds, seed as u64)
+}
+
+/// A DVB-T multiplex (8K, 64-QAM, rate 2/3, guard 1/4, a made-up cell ID) as a cs8 capture at 64/7 MS/s,
+/// `offset_hz` from the centre, with a few kilohertz of tuning error and a receiver clock 8 ppm fast (the demo).
+#[wasm_bindgen]
+pub fn synth_dvbt(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let p = crate::dvbt::synth::Params { mode: 1, constellation: 2, hierarchy: 0, cr_hp: 1, cr_lp: 0, guard: 3, cell_id: Some(0x0E21) };
+    let fs = 64e6 / 7.0;
+    let x = crate::dvbt::synth::signal(&p, 8.0, seconds + 0.01, seed as u64);
+    let y = crate::dvbt::synth::received(&x, fs, offset_hz + 2_900.0, 8.0, 0.04, seed as u64);
+    to_cs8(&y.iter().map(|v| v * 0.18).collect::<Vec<_>>())
 }
 
 /// The demo's DAB ensembles (`which` 0 or 1) as a 2.048 MS/s cs8 capture, `offset_hz` from the centre, with a
@@ -1666,23 +1710,25 @@ pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, railway: bool, seed: u32
         .collect()
 }
 
-/// The demo's LTE cells (0: 801 MHz, 10 MHz; 1: 811 MHz, 10 MHz; 2: 1842.5 MHz, 15 MHz) as cs8 at `fs`, each
-/// `offsets[i]` from the centre, starting at frame number `t0 · 100`.
+/// The demo's LTE cells (0: 801 MHz, 10 MHz; 1: 811 MHz, 10 MHz; 2: 1842.5 MHz, 15 MHz; 3: 2595 MHz, 10 MHz,
+/// TDD) as cs8 at `fs`, each `offsets[i]` from the centre, starting at frame number `t0 · 100`.
 #[wasm_bindgen]
 pub fn synth_lte(fs: f64, offsets: &[f64], which: &[u32], t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    use crate::lte_cell::synth::{Cell, downlink, sib1_bits};
+    use crate::lte_cell::synth::{Cell, downlink, sib1_bits_tdd};
     let n = (seconds * fs) as usize;
     let mut sum = vec![Complex32::default(); n];
     let ms = (seconds * 1e3).ceil() as usize + 1;
     let sfn0 = ((t0 * 100.0) as u64 % 1024) as u16;
     for (&off, &w) in offsets.iter().zip(which) {
-        let (pci, n_rb, ports, plmn, tac, cell_id, band) = match w {
-            // made-up identities (eNodeB 4660, 74565, 11259)
-            0 => (405u16, 50usize, 2usize, ("260", "03"), 1111u16, (4660u32 << 8) | 1, 20u8),
-            1 => (406, 50, 2, ("260", "02"), 2222, (74565 << 8) | 2, 20),
-            _ => (204, 75, 4, ("260", "06"), 3333, (11259 << 8) | 3, 3),
+        let (pci, n_rb, ports, plmn, tac, cell_id, band, tdd) = match w {
+            // made-up identities (eNodeB 4660, 74565, 11259, 30583); the TDD cell in configuration 2
+            0 => (405u16, 50usize, 2usize, ("260", "03"), 1111u16, (4660u32 << 8) | 1, 20u8, None),
+            1 => (406, 50, 2, ("260", "02"), 2222, (74565 << 8) | 2, 20, None),
+            3 => (77, 50, 2, ("260", "06"), 4444, (30583 << 8) | 4, 38, Some(2u8)),
+            _ => (204, 75, 4, ("260", "06"), 3333, (11259 << 8) | 3, 3, None),
         };
-        let c = Cell { pci, n_rb, ports, sfn0, sib1: sib1_bits(&[plmn], tac, cell_id, band), use_1c: w == 1 };
+        let sib1 = sib1_bits_tdd(&[plmn], tac, cell_id, band, tdd.map(|t| (t, 7)));
+        let c = Cell { pci, n_rb, ports, sfn0, sib1, use_1c: w == 1, tdd };
         let (x, fs_c) = downlink(&c, ms, 0.0, seed as u64 + w as u64);
         let g = crate::filter::resample_poly(&x, fs.round() as usize, fs_c.round() as usize);
         let mut g = g[..n.min(g.len())].to_vec();
@@ -2011,12 +2057,56 @@ mod lte_demo_tests {
         let mut found = Vec::new();
         for c in &carriers {
             let Some(best) = c.cells.first() else { continue };
-            let info = crate::lte_cell::read(&iq, 20e6, c.freq_hz - 806e6, Some(best.pci)).expect("cell");
+            let info = crate::lte_cell::read(&iq, 20e6, c.freq_hz - 806e6, Some(best.pci), Some(best.tdd)).expect("cell");
             found.push((info.pci, info.sib1.map(|s| s.plmns[0].mnc.clone())));
         }
         found.sort();
         assert_eq!(found, vec![(405, Some("03".into())), (406, Some("02".into()))], "{carriers:?}");
         let pcis: Vec<u16> = carriers.iter().flat_map(|c| c.cells.iter().map(|x| x.pci)).collect();
         assert_eq!(pcis.len(), 2, "no ghost cells from the other PSS roots: {pcis:?}");
+    }
+
+    #[test]
+    fn the_demo_tdd_cell_is_read_from_a_wide_capture() {
+        let cs8 = synth_lte(20e6, &[1.2e6], &[3], 3.0, 0.08, 9);
+        let iq = cs8_to_complex(&cs8);
+        let carriers = crate::lte::carriers_in(&iq, 20e6, 2595e6, -10e6, 10e6);
+        let c = carriers.first().expect("carrier");
+        assert!(c.tdd, "{carriers:?}");
+        let best = c.cells.first().expect("cell");
+        let info = crate::lte_cell::read(&iq, 20e6, c.freq_hz - 2595e6, Some(best.pci), Some(best.tdd)).expect("cell");
+        let sib1 = info.sib1.expect("SIB1");
+        assert_eq!((info.pci, sib1.tdd.map(|t| t.subframe_assignment)), (77, Some(2)));
+    }
+}
+
+#[cfg(test)]
+mod tv_tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_dvbt_multiplex_is_read_from_its_tps() {
+        let iq = cs8_to_complex(&synth_dvbt(0.0, 0.5, 7));
+        let m = multiplex(&iq, 64e6 / 7.0, 666e6).expect("multiplex");
+        assert_eq!(m.classification.class, "dvbt", "{:?}", m.classification);
+        let r = m.dvbt.expect("TPS");
+        assert_eq!((r.mode.as_str(), r.constellation.as_str(), r.cell_id), ("8K", "64-QAM", Some(0x0E21)), "{r:?}");
+    }
+
+    #[test]
+    fn isdbt_and_atsc_in_6_mhz_channels() {
+        let fs = 48e6 / 7.0;
+        let p = crate::isdbt::synth::Params { mode: 3, den: 8, partial: true, emergency: false, layers: vec![(1, 1, 3, 1), (3, 2, 2, 12)] };
+        let (x, own) = crate::isdbt::synth::signal(&p, 0.6, 3);
+        let y = crate::dvbt::synth::received(&x, own, 1_700.0, 6.0, 0.06, 4);
+        let iq = crate::filter::resample_poly(&y, 27, 32);
+        let m = multiplex(&iq, fs, 593e6).expect("ISDB-T");
+        assert_eq!(m.classification.class, "isdbt", "{:?}", m.classification);
+        assert_eq!(m.isdbt.expect("TMCC").layers.len(), 2);
+
+        let iq = crate::atsc::synth::signal(fs, 0.5, -2_300.0, 0.08, 5);
+        let m = multiplex(&iq, fs, 575e6).expect("ATSC");
+        assert_eq!(m.classification.class, "atsc", "{:?}", m.classification);
+        assert!(m.atsc.expect("field syncs").fields >= 15);
     }
 }

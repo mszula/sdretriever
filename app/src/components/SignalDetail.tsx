@@ -24,7 +24,7 @@ import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
-import type { BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
 import { recent, type AdsbHeard, type SeenAircraft } from "../aircraft.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
 import type { IridiumHeard, MeteorHeard, OrbcommHeard } from "../satellites.ts";
@@ -56,10 +56,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -145,6 +145,9 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} />}
+      {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} />}
+      {identity?.isdbt && <IsdbtBlock r={identity.isdbt} freq={freq} />}
+      {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
       {identity?.class === "ais" && <AisBlock />}
@@ -379,11 +382,13 @@ function LteBlock({ lte }: { lte: LteCarrier }) {
             tr("Band"),
             joined(
               lte.band ?? tr("unlisted band"),
+              lte.tdd && "TDD",
               mib && `${num(width, Number.isInteger(width) ? 0 : 1)} MHz`,
               mib && trn(mib.ports, "{n} antenna", "{n} antennas"),
             ),
           ],
           lte.earfcn !== null && ["EARFCN", lte.earfcn],
+          sib?.tdd && ["TDD", joined(sib.tdd.frame, tr("configuration {n}", { n: sib.tdd.subframe_assignment }))],
           sib && ["TAC", sib.tac],
           sib && [tr("eNodeB-cell"), joined(`${sib.enb_id}-${sib.local_cell}`, sib.barred && tr("barred"))],
           sib && ["ECI", sib.cell_id],
@@ -639,6 +644,61 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
           />
         ))}
       </ul>
+    </Reads>
+  );
+}
+
+/** What every digital TV block ends with: the channel's width and the frames checked. */
+function TvFooter({ bw, frames }: { bw: number; frames: string }) {
+  return (
+    <p className="t-small muted">
+      {joined(tr("{bw} MHz channel", { bw }), frames)}. {tr("Programme names aren't decoded yet.")}
+    </p>
+  );
+}
+
+function DvbtBlock({ r, freq }: { r: DvbtReport; freq: number }) {
+  const ch = tvChannel(freq);
+  return (
+    <Reads title={ch ? tr("{system}, channel {ch}", { system: "DVB-T", ch }) : "DVB-T"}>
+      <Facts
+        rows={[
+          [tr("Modulation"), joined(r.mode, r.constellation, r.alpha !== null && `α = ${r.alpha}`)],
+          [tr("Code rate"), r.code_rate_lp ? `HP ${r.code_rate}, LP ${r.code_rate_lp}` : r.code_rate],
+          [tr("Guard interval"), r.guard],
+          r.bitrate_mbps !== null && [tr("Bit rate"), `${num(r.bitrate_mbps, 1)} Mbit/s`],
+          r.cell_id !== null && [tr("Cell ID"), r.cell_id],
+        ]}
+      />
+      <TvFooter bw={r.bandwidth_mhz} frames={trn(r.frames, "{n} TPS frame", "{n} TPS frames")} />
+    </Reads>
+  );
+}
+
+function IsdbtBlock({ r, freq }: { r: IsdbtReport; freq: number }) {
+  const ch = tvChannel(freq);
+  const system = r.sound ? "ISDB-TSB" : "ISDB-T";
+  return (
+    <Reads title={ch ? tr("{system}, channel {ch}", { system, ch }) : system}>
+      <p>{joined(`FFT ${["2K", "4K", "8K"][r.mode - 1]}`, tr("guard interval {guards}", { guards: r.guard }), r.partial_reception && "one-seg")}</p>
+      {r.emergency && <p>{tr("Emergency warning broadcast on.")}</p>}
+      <Facts
+        rows={r.layers.map((l) => [
+          tr("Layer {name}", { name: l.name }),
+          joined(trn(l.segments, "{n} segment", "{n} segments"), l.modulation, l.code_rate, `${num(l.bitrate_mbps, 1)} Mbit/s`),
+        ])}
+      />
+      <TvFooter bw={r.bandwidth_mhz} frames={trn(r.frames, "{n} TMCC frame", "{n} TMCC frames")} />
+    </Reads>
+  );
+}
+
+function AtscBlock({ r, freq }: { r: AtscReport; freq: number }) {
+  const ch = tvChannel(freq);
+  return (
+    <Reads title={ch ? tr("{system}, channel {ch}", { system: "ATSC 1.0", ch }) : "ATSC 1.0"}>
+      <p>{joined("8VSB", tr("pilot {db} dB above the signal", { db: num(r.pilot_db) }))}</p>
+      <TvFooter bw={6} frames={trn(r.fields, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart")} />
     </Reads>
   );
 }

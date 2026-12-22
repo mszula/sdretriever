@@ -146,6 +146,9 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, audio | our own (`rds.rs`) | H R | exists |
 | DAB+ | 174-240 | ensemble, stations, what is playing (DLS), slides, audio | welle.io (C++ → WASM) or our own; HE-AAC through WebCodecs to be checked | H | medium |
 | DVB-T2 | 470-694 | channel, parameters (FFT, GI, PLP), quality; channel names only from a full decode | our own recognition; full decode following gr-dvbs2rx | H | hard |
+| DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS | our own (`dvbt.rs`, `ofdm.rs`), after EN 300 744 | H | exists, checked on synthetic signals |
+| ISDB-T | 174-216, 470-806 | layers (segments, modulation, code rate, interleaving), one-seg, emergency warning flag from the TMCC | our own (`isdbt.rs`, `ofdm.rs`), after ARIB STD-B31 | H | exists, checked on synthetic signals |
+| ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot | our own (`atsc.rs`), after A/53 | H | exists, checked on synthetic signals |
 | AM, shortwave | 0.5-30 | stations, audio, FT8/WSPR | our own (`am.rs`), ft8_lib (C) | R (V4) | hard because of hardware |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
 | ADS-B | 1090 | callsign, altitude, position → map | our own (`adsb.rs`) | R H | exists |
@@ -168,7 +171,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95, rtl_433 for mode S | R H | exists, without 169 MHz |
 | V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings; no positions or identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
-| LTE | 700-2600 | PCI; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
+| LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |
 | NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | our own (`nbiot.rs`) | R H | exists |
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
