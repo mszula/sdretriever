@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::filter::kaiser;
 use crate::fm::Mixer;
-use crate::lte_cell::{Bits, Plmn, SI_RNTI, combine, crs_seq, descramble, gold, qpsk_llr};
+use crate::lte_cell::{Bits, Plmn, SI_RNTI, combine, crs_seq, descramble, equalised, gold, qpsk_llr};
 use crate::turbo::{conv_decode, conv_encode, conv_positions, crc16, crc24a, gather, value_of};
 
 /// Working rate: 32 samples a symbol. Prefixes are not whole samples here, so symbols are cut at the nearest one and
@@ -69,6 +69,9 @@ pub struct Cell {
     pub barred: Option<bool>,
     /// PCIs of weaker cells on the same carrier, usually the site's other sectors (`carrier` fills it).
     pub others: Vec<u16>,
+    /// The broadcast channel (NPBCH) on the ports the MIB was read with.
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
 
 /// How a cell was read, for the diagnostics.
@@ -533,10 +536,16 @@ fn estimate(g: &Grid, pilots: &[(usize, usize, Complex32)]) -> [Complex32; 12] {
     std::array::from_fn(|k| level + slope / var * (k as f32 - mk))
 }
 
-/// Soft bits of the elements `res`, each turned back by `turns` first (NPBCH only).
-fn soft_bits(g: &Grid, h: &[[Complex32; 12]; 2], res: &[(usize, usize)], ports: usize, turns: Option<&[Complex32]>) -> Vec<f32> {
+/// The elements `res`, each turned back by `turns` first (NPBCH only), and the channel of each.
+fn elements(g: &Grid, h: &[[Complex32; 12]; 2], res: &[(usize, usize)], turns: Option<&[Complex32]>) -> (Vec<Complex32>, Vec<[Complex32; 4]>) {
     let y: Vec<Complex32> = res.iter().enumerate().map(|(i, &(l, k))| g[l][k] * turns.map_or(Complex32::new(1.0, 0.0), |t| t[i].conj())).collect();
     let h: Vec<[Complex32; 4]> = res.iter().map(|&(_, k)| [h[0][k], h[1][k], Complex32::default(), Complex32::default()]).collect();
+    (y, h)
+}
+
+/// Soft bits of the elements `res`, each turned back by `turns` first (NPBCH only).
+fn soft_bits(g: &Grid, h: &[[Complex32; 12]; 2], res: &[(usize, usize)], ports: usize, turns: Option<&[Complex32]>) -> Vec<f32> {
+    let (y, h) = elements(g, h, res, turns);
     qpsk_llr(&combine(&y, &h, ports))
 }
 
@@ -858,7 +867,20 @@ fn read_carrier(y: &mut [Complex32], at: usize, npss: &Npss, demod: &Demod, base
 fn read_cell(y: &[Complex32], t: Timing, frames: usize, demod: &Demod, id: &Identity) -> Reading {
     let pci = id.pci;
     let mut out = Reading {
-        cell: Cell { pci, freq_hz: 0.0, snr_db: 0.0, mode: None, mib: false, plmns: Vec::new(), tac: None, cell_id: None, enb_id: None, barred: None, others: Vec::new() },
+        cell: Cell {
+            pci,
+            freq_hz: 0.0,
+            snr_db: 0.0,
+            mode: None,
+            mib: false,
+            plmns: Vec::new(),
+            tac: None,
+            cell_id: None,
+            enb_id: None,
+            barred: None,
+            others: Vec::new(),
+            constellation: None,
+        },
         npss_over: 0.0,
         nsss_match: id.matched,
         nsss_frames: id.frames,
@@ -872,15 +894,18 @@ fn read_cell(y: &[Complex32], t: Timing, frames: usize, demod: &Demod, id: &Iden
     let res = npbch_res(pci);
     let pilots = [nrs(pci, 0, 0), nrs(pci, 1, 0)];
     let turns: Vec<Vec<Complex32>> = (0..8).map(|nf| npbch_turns(pci, nf)).collect();
-    let soft: Vec<[Vec<f32>; 2]> = (0..frames)
+    // the soft bits of every frame for one and two ports, and where its symbols lay
+    let (soft, points): (Vec<[Vec<f32>; 2]>, Vec<[Vec<Complex32>; 2]>) = (0..frames)
         .map_while(|f| demod.subframe(y, t.subframe(f, 0)).map(|g| (f, g)))
         .map(|(f, g)| {
             let h = [estimate(&g, &pilots[0]), estimate(&g, &pilots[1])];
-            let turns = Some(&turns[(f + id.phase) % 8][..]);
-            [soft_bits(&g, &h, &res, 1, turns), soft_bits(&g, &h, &res, 2, turns)]
+            let (y, hs) = elements(&g, &h, &res, Some(&turns[(f + id.phase) % 8][..]));
+            ([qpsk_llr(&combine(&y, &hs, 1)), qpsk_llr(&combine(&y, &hs, 2))], [equalised(&y, &hs, 1), equalised(&y, &hs, 2)])
         })
-        .collect();
+        .unzip();
     let Some(m) = read_mib(&soft, id) else { return out };
+    let all: Vec<Complex32> = points.iter().flat_map(|p| p[m.ports - 1].iter().copied()).collect();
+    out.cell.constellation = crate::constellation::measure("qpsk", 2, &all, &crate::constellation::square(4));
     out.cell.mib = true;
     out.cell.mode = Some(match m.mib.mode {
         Mode::Inband { .. } => "inband",
@@ -1405,6 +1430,25 @@ mod tests {
         let found = cells(&x, 2.28e6, 800e6, 0.0, 200e3);
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].pci, found[0].tac), (Tx::default().pci, Some(Tx::default().tac)));
+    }
+
+    #[test]
+    fn the_broadcast_channels_constellation() {
+        // one port and two, with a frequency offset and a receiver's clock error
+        let fs = 2.28e6;
+        for ports in [1, 2] {
+            let mer = |snr_db: f64| {
+                let tx = Tx { ports, ppm: 6.0, ..Tx::default() };
+                let mut x = tx.downlink(fs, 2.5e3 + 6e-6 * 791e6, 2.0, 0.8, 5);
+                add_noise(&mut x, noise_for(snr_db, fs), 6);
+                let found = read(&x, fs, 791e6, -100e3, 100e3);
+                let k = found.first().and_then(|r| r.cell.constellation.clone()).unwrap_or_else(|| panic!("{ports} ports, {snr_db} dB"));
+                assert_eq!(k.modulation, "qpsk");
+                k.mer_db
+            };
+            let (clean, noisy) = (mer(25.0), mer(6.0));
+            assert!(clean > 18.0 && noisy < clean - 8.0 && noisy > 3.0, "{ports} ports: {clean} {noisy}");
+        }
     }
 
     #[test]

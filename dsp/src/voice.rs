@@ -65,7 +65,13 @@ pub struct Summary {
     pub colours: Vec<u8>,
     pub calls: Vec<Call>,
     pub seconds: f64,
+    /// Each mode's symbols, in levels (±1, ±3), from the frames that passed their check.
+    #[serde(skip)]
+    levels: Vec<(&'static str, Vec<f32>)>,
 }
+
+/// Symbols kept of each mode for its picture.
+const MOST_LEVELS: usize = 20_000;
 
 /// What one frame says, in the terms the modes share.
 #[derive(Clone, Debug, Default)]
@@ -86,6 +92,29 @@ pub(crate) struct Sign {
 }
 
 impl Summary {
+    /// A frame, with its symbols in levels.
+    pub(crate) fn heard(&mut self, s: Sign, levels: &[f32]) {
+        let kept = match self.levels.iter_mut().find(|(m, _)| *m == s.mode) {
+            Some((_, v)) => v,
+            None => {
+                self.levels.push((s.mode, Vec::new()));
+                &mut self.levels.last_mut().unwrap().1
+            }
+        };
+        kept.extend_from_slice(levels);
+        if kept.len() > MOST_LEVELS {
+            kept.drain(..kept.len() - MOST_LEVELS);
+        }
+        self.add(s);
+    }
+
+    /// The four levels of the mode heard most (D-STAR's GMSK has none).
+    pub fn constellation(&self) -> Option<crate::constellation::Constellation> {
+        let (mode, v) = self.modes.iter().find_map(|m| self.levels.iter().find(|(l, v)| l == m && !v.is_empty()))?;
+        let modulation = if [p25::MODE, ysf::MODE].contains(mode) { "c4fm" } else { "fsk4" };
+        crate::constellation::fsk(modulation, v, 4)
+    }
+
     pub(crate) fn add(&mut self, s: Sign) {
         self.frames += 1;
         match self.per_mode.iter_mut().find(|(m, _)| *m == s.mode) {
@@ -231,27 +260,27 @@ impl Listener {
             self.summary.add(f.sign());
         }
         for f in self.ysf.push(&audio) {
-            self.summary.add(f.sign());
+            self.summary.heard(f.sign(), &f.levels);
         }
         for f in self.p25.push(&audio) {
             self.nacs.add(f.nac);
-            self.summary.add(f.sign());
+            self.summary.heard(f.sign(), &f.levels);
         }
         for f in self.m17.push(&audio) {
-            self.summary.add(f.sign());
+            self.summary.heard(f.sign(), &f.levels);
         }
         let narrow = self.narrow.process(self.rx.if_samples());
         for f in self.nxdn96.push(&audio).into_iter().chain(self.nxdn48.push(&narrow)) {
             if let Some(ran) = f.ran {
                 self.rans.add(ran);
             }
-            self.summary.add(f.sign());
+            self.summary.heard(f.sign(), &f.levels);
         }
         for f in self.dpmr.push(&narrow) {
             if let Some(colour) = f.colour {
                 self.colours.add(colour);
             }
-            self.summary.add(f.sign());
+            self.summary.heard(f.sign(), &f.levels);
         }
         self.summary.nacs = self.nacs.ranked();
         self.summary.rans = self.rans.ranked();
@@ -448,6 +477,11 @@ impl Track {
         (self.at(pos) - fit.dc) / fit.unit
     }
 
+    /// `n` symbols from `pos` in the pattern's units, for the picture of the levels.
+    pub fn levels(&self, pos: f64, n: usize, fit: &Fit) -> Vec<f32> {
+        (0..n).map(|k| self.symbol(pos + k as f64 * self.sps, fit)).collect()
+    }
+
     /// `n` four-level symbols from `pos` as soft bits (positive is 1): +3 is 01, +1 is 00, −1 is 10, −3 is 11 in all
     /// the four-level modes.
     pub fn soft_dibits(&self, pos: f64, n: usize, fit: &Fit) -> Vec<f32> {
@@ -600,6 +634,24 @@ pub(crate) fn noise_for(snr_db: f64, power: f64, band_hz: f64, fs: f64) -> f32 {
     let total = power / 10f64.powf(snr_db / 10.0) * fs / band_hz;
     // uniform from −½ to ½ in each part: a variance of 1/12
     (6.0 * total).sqrt() as f32
+}
+
+/// The levels of a mode in `synth`'s transmission: clean, with a tuning error and the transmitter's clock off, and
+/// through noise as well, MER falling with the noise only.
+#[cfg(test)]
+pub(crate) fn check_levels(modulation: &str, channel_hz: f64, seconds: f64, synth: impl Fn(&Air, &mut Lcg) -> Vec<Complex32>) {
+    const FS: f64 = 240_000.0;
+    let mer = |snr_db: f64, tuned: f64, drift_ppm: f64| {
+        let noise = noise_for(snr_db, 0.09, channel_hz, FS);
+        let air = Air { seconds, fs: FS, offset_hz: 30e3 + tuned, noise, drift_ppm, start_s: 0.2 };
+        let s = report(&synth(&air, &mut Lcg(7)), FS, 30e3).unwrap_or_else(|| panic!("{modulation}: nothing at {snr_db} dB"));
+        let k = s.constellation().unwrap_or_else(|| panic!("{modulation}: no levels at {snr_db} dB"));
+        assert_eq!((k.modulation, k.dims), (modulation, 1));
+        k.mer_db
+    };
+    // the signal to noise ratio in the channel
+    let (clean, off, noisy) = (mer(40.0, 0.0, 0.0), mer(40.0, 700.0, 40.0), mer(9.0, 700.0, 40.0));
+    assert!(clean > 18.0 && off > clean - 3.0 && noisy < clean - 6.0 && noisy > 3.0, "{modulation}: {clean} {off} {noisy}");
 }
 
 /// Samples a symbol that pulses are given at.

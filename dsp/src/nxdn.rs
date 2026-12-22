@@ -140,6 +140,8 @@ pub struct Frame {
     pub ran: Option<u8>,
     pub voice: bool,
     pub message: Option<Message>,
+    /// Its symbols in levels (±1, ±3), for the picture.
+    pub levels: Vec<f32>,
 }
 
 impl Frame {
@@ -348,7 +350,8 @@ impl Decoder {
         };
         // the cheap checks first
         read_lich(&soft(LICH_SYMBOLS, fit)).filter(|_| self.has_neighbour(at, fit))?;
-        let bits = soft(FRAME_SYMBOLS - SYNC_SYMBOLS, &self.track.refine(at, FRAME_SYMBOLS, fit));
+        let refined = self.track.refine(at, FRAME_SYMBOLS, fit);
+        let bits = soft(FRAME_SYMBOLS - SYNC_SYMBOLS, &refined);
         let (lich, rest) = bits.split_at(2 * LICH_SYMBOLS);
         let lich = read_lich(lich)?;
         let (sacch, halves) = rest.split_at(SACCH_BITS);
@@ -384,7 +387,8 @@ impl Decoder {
         }
         let until = self.track.seconds(at + FRAME_SYMBOLS as f64 * sps);
         let voice = !lich.idle && (lich.quarters || message.is_some());
-        let frame = Frame { t: self.track.seconds(at), until, ran: sacch.map(|s| s.1.ran), voice, message };
+        let levels = self.track.levels(at, FRAME_SYMBOLS, &refined);
+        let frame = Frame { t: self.track.seconds(at), until, ran: sacch.map(|s| s.1.ran), voice, message, levels };
         Some(Heard { at, frame, quarter, checked })
     }
 
@@ -602,5 +606,10 @@ mod tests {
         // three voice frames, without a whole message: the mode and the RAN, but no names
         let s = report(&x[(0.40 * FS) as usize..(0.88 * FS) as usize], FS, 30e3).expect("frames");
         assert_eq!((s.modes.as_slice(), s.rans.as_slice(), s.calls.len()), (["NXDN"].as_slice(), [7].as_slice(), 1), "{s:?}");
+    }
+
+    #[test]
+    fn the_symbol_levels() {
+        crate::voice::check_levels("fsk4", 6_250.0, 2.0, |air, g| synth(&DEMO, SLOW, 4, air, g));
     }
 }

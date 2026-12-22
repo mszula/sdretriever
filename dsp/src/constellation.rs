@@ -109,11 +109,35 @@ pub fn measure(modulation: &'static str, dims: u8, points: &[Complex32], ideal: 
     Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32, freq_hz: None })
 }
 
-/// Levels of frequency shift keying, in any unit: what a tuning error adds comes off (the symbols are taken to be
-/// spread evenly over the levels), then they are measured against `m` levels.
+/// Levels of frequency shift keying, in any unit, measured against `m` levels. What a tuning error adds, and the
+/// scale, are fitted to the nearest levels a few times: data that is not spread evenly over the levels (idle words,
+/// a preamble) would move a plain mean.
 pub fn fsk(modulation: &'static str, values: &[f32], m: usize) -> Option<Constellation> {
-    let mean = values.iter().sum::<f32>() / values.len().max(1) as f32;
-    let pts: Vec<Complex32> = values.iter().map(|v| Complex32::new(v - mean, 0.0)).collect();
+    let v: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    let n = v.len() as f32;
+    if v.len() < LEAST {
+        return None;
+    }
+    let ideal: Vec<f32> = levels(m).iter().map(|l| l.re).collect();
+    let nearest = |x: f32| *ideal.iter().min_by(|a, b| (x - **a).abs().total_cmp(&(x - **b).abs())).unwrap();
+    // to begin with, the levels spread evenly: the mean is the offset, and the spread the scale of unit power
+    let mut b = v.iter().sum::<f32>() / n;
+    let mut a = (v.iter().map(|x| (x - b) * (x - b)).sum::<f32>() / n).sqrt();
+    for _ in 0..4 {
+        if a <= 0.0 {
+            return None;
+        }
+        // least squares of v = a·d + b, d the nearest level of each
+        let d: Vec<f32> = v.iter().map(|x| nearest((x - b) / a)).collect();
+        let (sd, sdd) = (d.iter().sum::<f32>(), d.iter().map(|x| x * x).sum::<f32>());
+        let (sv, sdv) = (v.iter().sum::<f32>(), d.iter().zip(&v).map(|(d, x)| d * x).sum::<f32>());
+        let det = n * sdd - sd * sd;
+        if det.abs() > 1e-9 * n * n {
+            a = (n * sdv - sd * sv) / det;
+        }
+        b = (sv - a * sd) / n;
+    }
+    let pts: Vec<Complex32> = v.iter().map(|x| Complex32::new(x - b, 0.0)).collect();
     measure(modulation, 1, &pts, &levels(m))
 }
 
@@ -262,6 +286,20 @@ mod tests {
         assert!((c.mer_db - 27.0).abs() < 1.0, "{}", c.mer_db);
         assert_eq!(c.dims, 1);
         assert_eq!(c.ideal, [-54, -18, 18, 54]);
+    }
+
+    #[test]
+    fn fsk_whose_data_favours_one_level() {
+        // three of every four symbols on the upper level of two, as idle words and preambles leave them
+        let ideal = levels(2);
+        let (pts, picks) = noisy(&ideal, 4000, 24.0, 13);
+        let kept = pts.iter().zip(&picks).enumerate().filter(|(k, (_, p))| **p == 1 || k % 3 == 0);
+        let values: Vec<f32> = kept.map(|(_, (v, _))| 3.0 * v.re - 0.4).collect();
+        let c = fsk("fsk2", &values, 2).unwrap();
+        assert!((c.mer_db - 27.0).abs() < 1.0, "{}", c.mer_db);
+        // a plain mean would have taken a third of the way between the levels for the offset
+        let mean = values.iter().sum::<f32>() / values.len() as f32;
+        assert!(mean > 1.0, "{mean}");
     }
 
     #[test]

@@ -44,6 +44,8 @@ pub struct Frame {
     /// Words that passed their check.
     pub words: u32,
     pub pages: Vec<Page>,
+    /// The data symbols as read, in levels: ±1, and ±⅓ for the inner ones of four.
+    pub symbols: Vec<f32>,
 }
 
 /// The two ways a word's code may run: as POCSAG's in the order sent, or with the data bits as the high terms in their
@@ -217,14 +219,16 @@ pub fn frames(audio: &[f32], rate: f64) -> Vec<Frame> {
         let blocks = (room / per_block).min(WORDS / 8);
         let mut words = 1;
         let mut heard = Vec::new();
+        let symbols = if blocks > 0 { read(track, start + delay, blocks * per_block, sps, &fit) } else { Vec::new() };
         if blocks > 0 {
-            for phase in phases(&read(track, start + delay, blocks * per_block, sps, &fit), levels, speed == 3200, flip) {
+            for phase in phases(&symbols, levels, speed == 3200, flip) {
                 let data: Vec<Option<u32>> = phase.iter().enumerate().map(|(k, &w)| (k < blocks * 8).then(|| order.data(&code, w)).flatten()).collect();
                 words += data.iter().flatten().count() as u32;
                 heard.extend(pages(&data));
             }
         }
-        out.push(Frame { t: t1.seconds(m), speed, levels, cycle: (fiw >> 4 & 0xF) as u8, frame: (fiw >> 8 & 0x7F) as u8, words, pages: heard });
+        let (cycle, frame) = ((fiw >> 4 & 0xF) as u8, (fiw >> 8 & 0x7F) as u8);
+        out.push(Frame { t: t1.seconds(m), speed, levels, cycle, frame, words, pages: heard, symbols });
         from = m + 1.8 * rate;
     }
     out

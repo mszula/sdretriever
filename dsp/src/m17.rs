@@ -115,6 +115,8 @@ pub struct Frame {
     /// None while a late listener has not heard all of it.
     pub setup: Option<Setup>,
     pub end: bool,
+    /// Its symbols in levels (±1, ±3), for the picture.
+    pub levels: Vec<f32>,
 }
 
 impl Frame {
@@ -312,10 +314,17 @@ impl Decoder {
         fits(pattern(&self.end_pattern), LONG_MATCH) || (last && !fits(pattern(&self.stream_sync), SHORT_MATCH))
     }
 
+    /// A frame's symbols in levels, while the track still has them (a setup's sync is the stream's upside down).
+    fn levels(&self, at: f64) -> Vec<f32> {
+        let fit = self.track.refine(at, FRAME_SYMBOLS, &self.track.fit(at, &self.stream_sync));
+        self.track.levels(at, FRAME_SYMBOLS, &fit)
+    }
+
     fn judge(&mut self, at: f64, heard: Heard, out: &mut Vec<Frame>) {
         let sps = self.track.sps;
-        let frame = |p: f64, setup: Option<Setup>, end: bool| {
-            Frame { t: p / self.track.rate, until: (p + FRAME_SYMBOLS as f64 * sps) / self.track.rate, setup, end }
+        // frames that waited for this one have left the track, and go without their levels
+        let frame = |p: f64, setup: Option<Setup>, end: bool, levels: Vec<f32>| {
+            Frame { t: p / self.track.rate, until: (p + FRAME_SYMBOLS as f64 * sps) / self.track.rate, setup, end, levels }
         };
         let (part, last) = match heard {
             Heard::Setup(s) => {
@@ -323,7 +332,7 @@ impl Decoder {
                 self.parts = [None; 6];
                 // the first voice frame counts from zero, as if a sixth part had gone before it
                 self.known = Some((at, Part { index: 5, bits: 0 }, Some(s.clone())));
-                out.push(frame(at, Some(s), false));
+                out.push(frame(at, Some(s), false, self.levels(at)));
                 return;
             }
             Heard::Stream(s) => (s.part, s.last),
@@ -346,9 +355,9 @@ impl Decoder {
             return;
         }
         self.waiting.clear();
-        out.extend(before.into_iter().map(|(p, _)| frame(p, None, false)));
+        out.extend(before.into_iter().map(|(p, _)| frame(p, None, false, Vec::new())));
         let end = self.ends(at, last);
-        out.push(frame(at, setup.clone(), end));
+        out.push(frame(at, setup.clone(), end, self.levels(at)));
         self.known = (!end).then_some((at, part, setup));
         if end {
             self.parts = [None; 6];
@@ -524,5 +533,10 @@ mod tests {
         x.extend(synth_capture(1.0, FS, 30e3, 0.05, 2));
         let s = report(&x, FS, 30e3).expect("frames");
         assert_eq!((s.calls.len(), s.calls.iter().all(|c| c.ended)), (2, true), "{s:?}");
+    }
+
+    #[test]
+    fn the_symbol_levels() {
+        crate::voice::check_levels("fsk4", 12_500.0, 1.8, |air, g| synth(&DEMO, 35, air, g));
     }
 }

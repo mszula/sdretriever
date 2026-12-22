@@ -18,7 +18,9 @@ const NAMES: Record<Constellation["modulation"], string> = {
   sdpsk: "SDPSK",
   qam16: "16-QAM",
   qam64: "64-QAM",
+  fsk2: "2FSK",
   fsk4: "4FSK",
+  c4fm: "C4FM",
 };
 
 export const modulationName = (c: Pick<Constellation, "modulation">) => NAMES[c.modulation] ?? c.modulation;

@@ -78,6 +78,8 @@ pub struct Frame {
     pub from: Option<u32>,
     pub emergency: bool,
     pub end: bool,
+    /// Its symbols in levels (±1, ±3), for the picture.
+    pub levels: Vec<f32>,
 }
 
 impl Frame {
@@ -294,7 +296,7 @@ impl Decoder {
 
     fn frame(&self, at: f64, symbols: usize) -> Frame {
         let until = self.track.seconds(at + symbols as f64 * self.track.sps);
-        Frame { t: self.track.seconds(at), until, colour: None, voice: false, to: None, from: None, emergency: false, end: false }
+        Frame { t: self.track.seconds(at), until, colour: None, voice: false, to: None, from: None, emergency: false, end: false, levels: Vec::new() }
     }
 
     fn read_header(&self, at: f64, fit: &Fit) -> Option<(Frame, bool)> {
@@ -313,6 +315,7 @@ impl Decoder {
                 checked(bits, 8).filter(|_| wrong <= *most).map(|b| (b, wrong))
             })?;
             let mut f = self.frame(at, HEADER_SYMBOLS);
+            f.levels = self.track.levels(at, HEADER_SYMBOLS, &fit);
             f.colour = self.colour(at, colour, &fit);
             // type 0 opens a communication; the others are requests, answers and what a trunked network sends
             if number(&b[..4]) == 0 {
@@ -335,6 +338,8 @@ impl Decoder {
         let two = cch(second).filter(|c| c.number % 2 == 1);
         let any = one.or(two)?;
         let mut f = self.frame(at, PAIR_SYMBOLS);
+        // the first frame, and the second as far as it was read
+        f.levels = self.track.levels(at, READ_SYMBOLS, &fit);
         f.colour = Some(colour);
         f.voice = is_voice(any.mode);
         f.emergency = any.emergency;
@@ -560,5 +565,10 @@ mod tests {
             let s = report(&synth(&Talk { colour: 20, to: 5, from: 6, mode }, 3, &air, &mut Lcg(7)), FS, 30e3).expect("frames");
             assert_eq!((s.modes.as_slice(), s.frames, s.calls.len()), (["dPMR"].as_slice(), 8, 0), "{mode} {s:?}");
         }
+    }
+
+    #[test]
+    fn the_symbol_levels() {
+        crate::voice::check_levels("fsk4", 6_250.0, 2.0, |air, g| synth(&Talk { colour: 50, to: dial("12300**"), from: dial("1230021"), mode: 0 }, 4, air, g));
     }
 }

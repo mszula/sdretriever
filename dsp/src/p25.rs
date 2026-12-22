@@ -106,6 +106,8 @@ pub struct Frame {
     pub lc: Option<Lc>,
     /// From the last header or encryption sync of this transmission.
     pub algorithm: Option<u8>,
+    /// Its symbols in levels (±1, ±3), for the picture.
+    pub levels: Vec<f32>,
 }
 
 impl Frame {
@@ -401,7 +403,8 @@ impl Decoder {
             Unit::Terminator | Unit::Signalling | Unit::Data => {}
         }
         let end = at + length as f64 * self.track.sps;
-        let f = Frame { t: self.track.seconds(at), until: self.track.seconds(end), nac, unit, lc, algorithm: self.algorithm };
+        let levels = self.track.levels(at, length, &self.track.refine(at, length, fit));
+        let f = Frame { t: self.track.seconds(at), until: self.track.seconds(end), nac, unit, lc, algorithm: self.algorithm, levels };
         if matches!(unit, Unit::Terminator | Unit::TerminatorLc) {
             self.algorithm = None;
         }
@@ -630,5 +633,10 @@ mod tests {
             let s = report(&x, FS, 30e3 + tuned).expect("units");
             assert!(s.calls.len() == 1 && s.calls[0].from.as_deref() == Some("1234567") && s.calls[0].ended, "noise {noise}: {s:?}");
         }
+    }
+
+    #[test]
+    fn the_symbol_levels() {
+        crate::voice::check_levels("c4fm", 12_500.0, 1.6, |air, g| synth(&DEMO, 3, air, g));
     }
 }

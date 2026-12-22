@@ -73,6 +73,8 @@ pub struct Frame {
     pub source: Option<String>,
     pub downlink: Option<String>,
     pub uplink: Option<String>,
+    /// Its symbols in levels (±1, ±3), for the picture.
+    pub levels: Vec<f32>,
 }
 
 impl Frame {
@@ -197,7 +199,8 @@ impl Decoder {
             read_dch(&s)
         };
         let until = self.track.seconds(at + FRAME_SYMBOLS as f64 * sps);
-        let mut f = Frame { t: self.track.seconds(at), until, fich, dest: None, source: None, downlink: None, uplink: None };
+        let levels = self.track.levels(at, FRAME_SYMBOLS, &self.track.refine(at, FRAME_SYMBOLS, fit));
+        let mut f = Frame { t: self.track.seconds(at), until, fich, dest: None, source: None, downlink: None, uplink: None, levels };
         let two = |d: Option<Vec<u8>>| d.map_or((None, None), |d| (name(&d[..10]), name(&d[10..])));
         match (fich.frame, fich.data, fich.number) {
             (HEADER | TERMINATOR, ..) => {
@@ -348,5 +351,10 @@ mod tests {
         let c = &s.calls[0];
         assert_eq!((c.from.as_deref(), c.to.as_deref(), c.group), (Some("N0CALL"), Some("Q0TEST"), Some(false)));
         assert!(c.via.is_empty() && c.ended);
+    }
+
+    #[test]
+    fn the_symbol_levels() {
+        crate::voice::check_levels("c4fm", 12_500.0, 1.8, |air, g| synth(&DEMO, 2, 13, air, g));
     }
 }

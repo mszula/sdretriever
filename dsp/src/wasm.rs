@@ -447,6 +447,9 @@ impl Identified {
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.nbiot.as_ref().and_then(|c| c.constellation.as_ref())))
+            .or_else(|| self.voice.as_ref().and_then(|r| r.constellation()))
+            .or_else(|| self.pager.as_ref().and_then(|r| r.constellation()))
     }
 
     /// LTE and 5G read every carrier in the capture, so each constellation goes with its carrier's frequency: the

@@ -948,7 +948,7 @@ export type V2xReport = {
  *  `dims` numbers a point (I and Q, or for frequency shift keying the level alone), 40 to the unit of an ideal
  *  constellation with a mean power of one. MER as ETSI TR 101 290 measures it, over `symbols` symbols. */
 export type Constellation = {
-  modulation: "bpsk" | "qpsk" | "oqpsk" | "pi4_dqpsk" | "dqpsk" | "d8psk" | "sdpsk" | "qam16" | "qam64" | "fsk4";
+  modulation: "bpsk" | "qpsk" | "oqpsk" | "pi4_dqpsk" | "dqpsk" | "d8psk" | "sdpsk" | "qam16" | "qam64" | "fsk2" | "fsk4" | "c4fm";
   dims: 1 | 2;
   points: number[];
   ideal: number[];

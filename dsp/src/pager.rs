@@ -66,7 +66,13 @@ pub struct Summary {
     per_protocol: Vec<(&'static str, u32)>,
     #[serde(skip)]
     per_rate: Vec<(u32, u32)>,
+    /// Each protocol's symbols in levels, by how many levels they were sent in.
+    #[serde(skip)]
+    points: Vec<(&'static str, u8, Vec<f32>)>,
 }
+
+/// Symbols kept for the picture.
+const MOST_POINTS: usize = 20_000;
 
 fn count<T: Copy + PartialEq>(list: &mut Vec<(T, u32)>, v: T, n: u32) -> Vec<T> {
     match list.iter_mut().find(|(x, _)| *x == v) {
@@ -83,6 +89,27 @@ impl Summary {
         self.words += words;
         self.protocols = count(&mut self.per_protocol, protocol, words);
         self.rates = count(&mut self.per_rate, rate, words);
+    }
+
+    fn symbols(&mut self, protocol: &'static str, levels: u8, v: &[f32]) {
+        let kept = match self.points.iter().position(|(p, l, _)| *p == protocol && *l == levels) {
+            Some(i) => &mut self.points[i].2,
+            None => {
+                self.points.push((protocol, levels, Vec::new()));
+                &mut self.points.last_mut().unwrap().2
+            }
+        };
+        kept.extend_from_slice(v);
+        if kept.len() > MOST_POINTS {
+            kept.drain(..kept.len() - MOST_POINTS);
+        }
+    }
+
+    /// The levels of the protocol heard most: two for POCSAG, two or four for FLEX.
+    pub fn constellation(&self) -> Option<crate::constellation::Constellation> {
+        let protocol = self.protocols.first()?;
+        let (_, m, v) = self.points.iter().filter(|(p, _, _)| p == protocol).max_by_key(|(_, _, v)| v.len())?;
+        crate::constellation::fsk(if *m == 4 { "fsk4" } else { "fsk2" }, v, *m as usize)
     }
 
     fn page(&mut self, protocol: u64, p: &Page) {
@@ -112,6 +139,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Summary> {
         let batches = pocsag::batches(&audio, rate, baud);
         for b in &batches {
             s.heard(pocsag::MODE, baud as u32, b.words.iter().flatten().count() as u32);
+            s.symbols(pocsag::MODE, 2, &b.levels);
         }
         for p in pocsag::pages(&batches, baud) {
             s.page(0, &p);
@@ -119,6 +147,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Summary> {
     }
     for f in flex::frames(&audio, rate) {
         s.heard(flex::MODE, f.speed, f.words);
+        s.symbols(flex::MODE, f.levels, &f.symbols);
         s.levels = Some(f.levels);
         (s.cycle, s.frame) = (Some(f.cycle), Some(f.frame));
         for p in &f.pages {
@@ -243,6 +272,34 @@ mod tests {
             assert!(s.alpha > 0 && s.numeric + s.tone > 0 && s.other == 0, "{s:?}");
             let s = report(&synth_capture(flex::MODE, 1.5, fs, 200e3, 0.05, 9), fs, 200e3).expect("a frame");
             assert_eq!((s.protocols.as_slice(), s.batches, s.pages, s.receivers), ([flex::MODE].as_slice(), 1, 6, 6), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_symbol_levels() {
+        // POCSAG's two levels, and FLEX's two and four, off tune and with the clock off. Far over the noise the
+        // decoders' own filter sets the ceiling (it sums a symbol, which the transmitter's raised cosine spreads into
+        // its neighbours), and FM's gain at these rates keeps the noise under it down to a few dB
+        let fs = 2_280_000.0;
+        let mer = |protocol: &str, mode: usize, snr_db: f64| {
+            let start_s = if protocol == flex::MODE { 0.2 } else { -0.5 };
+            let noise = crate::voice::noise_for(snr_db, 0.09, 12.5e3, fs);
+            let air = Air { seconds: 2.5, fs, offset_hz: 900.0, noise, drift_ppm: 60.0, start_s };
+            let mut g = Lcg(5);
+            let x = if protocol == flex::MODE {
+                let pages: Vec<flex::Sent> = (0..9).map(|k| flex::Sent { capcode: 0x3_2000 + 7 * k, kind: [3, 5, 2][k as usize % 3], words: [2, 5, 0][k as usize % 3] }).collect();
+                flex::synth(mode, &[(3, 41, pages)], &air, &mut g)
+            } else {
+                let pages: Vec<pocsag::Sent> = (0..40).map(|k| pocsag::Sent { address: 0x1_0000 + 9 * k, function: [0, 0, 3, 3][k as usize % 4], words: [0, 2, 4, 2][k as usize % 4] }).collect();
+                pocsag::synth(&pages, 1200.0, &air, &mut g)
+            };
+            let k = report(&x, fs, 0.0).and_then(|s| s.constellation()).unwrap_or_else(|| panic!("{protocol} {mode} at {snr_db} dB"));
+            (k.modulation, k.mer_db)
+        };
+        for (protocol, mode, modulation) in [(pocsag::MODE, 0, "fsk2"), (flex::MODE, 0, "fsk2"), (flex::MODE, 3, "fsk4")] {
+            let ((m, clean), (_, noisy)) = (mer(protocol, mode, 40.0), mer(protocol, mode, 5.0));
+            assert_eq!(m, modulation);
+            assert!(clean > 14.0 && noisy < clean - 2.0 && noisy > 8.0, "{protocol} {mode}: {clean} {noisy}");
         }
     }
 

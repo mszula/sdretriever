@@ -48,13 +48,25 @@ points for the card. Only a decoder that read something hands its points over, s
 | DAB | the change of phase between symbols, each carrier against its own level |
 | 5G NR | the broadcast channel (PBCH) of the block whose MIB was read |
 | LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |
+| NB-IoT | the broadcast channel (NPBCH) on the ports the MIB was read with |
+| P25, YSF | the four levels of C4FM, from the frames that passed their checks |
+| NXDN, dPMR, M17 | the four levels of 4FSK, likewise |
+| POCSAG, FLEX | two levels, or FLEX's four, from batches and frames that passed their checks |
 
 One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
 signal shows only that of the carrier it is on.
 
+For frequency shift keying the levels come from the FM discriminator. What a tuning error adds and the scale are
+fitted to the nearest levels, not taken from the mean, since idle words and preambles leave the data unevenly spread.
+GMSK and GFSK (GSM, Bluetooth, DECT, D-STAR) have no picture: their Gaussian filter spreads each symbol into its
+neighbours on purpose, so a distance to the nearest level would call a clean signal poor. Those need the phase error
+against the ideal trajectory, as GSM measures it.
+
 A carrier that is off, a wrong clock or multipath shows as clouds that turn, smear or stretch. With a good receiver
 MER is the signal-to-noise ratio at the decisions, but a decoder's loops can set a ceiling of their own: the DMR
-discriminator and its filters reach about 22 dB on a clean signal, and Iridium's fast carrier loop about 18 dB.
+discriminator and its filters reach about 22 dB on a clean signal, and Iridium's fast carrier loop about 18 dB. The
+pagers' filter, which sums one symbol while the transmitter's raised cosine spreads it into the next, stops at about
+16 to 19 dB, so their picture tells a weak signal from a strong one only below that.
 
 ## Broadcast
 

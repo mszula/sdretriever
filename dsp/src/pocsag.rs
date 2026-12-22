@@ -30,6 +30,8 @@ const LEAST_GOOD: usize = 14;
 pub struct Batch {
     pub t: f64,
     pub words: Vec<Option<u32>>,
+    /// Its bits where they were read, in levels (±1), for the picture.
+    pub levels: Vec<f32>,
 }
 
 fn pattern(word: u32) -> Vec<f32> {
@@ -63,7 +65,7 @@ pub fn batches(audio: &[f32], rate: f64, baud: f64) -> Vec<Batch> {
             })
             .collect();
         if words.iter().flatten().count() >= LEAST_GOOD {
-            out.push(Batch { t: track.seconds(pos), words });
+            out.push(Batch { t: track.seconds(pos), words, levels: track.levels(pos, BATCH_BITS, &fit) });
             next = Some((pos + span, fit.score.signum()));
             from = pos + span - sps;
         } else {
