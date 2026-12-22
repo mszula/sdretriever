@@ -339,6 +339,8 @@ export const detail: Dict = {
   "Recording…": "Aufnahme läuft…",
   "Download recording": "Aufnahme herunterladen",
   "Recording failed: {error}": "Aufnahme fehlgeschlagen: {error}",
+  "the radio was disconnected": "der Empfänger wurde getrennt",
+  "The radio that would record it is busy with something else. Stop that first.": "Der Empfänger, der es aufnehmen würde, ist mit etwas anderem beschäftigt. Beende das zuerst.",
   "Your name for it": "Dein Name dafür",
   "e.g. the neighbour's weather station": "z. B. Wetterstation vom Nachbarn",
   "Note": "Notiz",

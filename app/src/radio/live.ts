@@ -29,6 +29,15 @@ export class LiveSpectrum {
     return this.grid !== null;
   }
 
+  /** Before any sweep there is no grid, and the map and the waterfall would stay empty: the one `make` gives, sent to
+   *  the UI as a sweep's would be. A sweep later moves the picture onto its own. */
+  needGrid(make: () => Grid) {
+    if (this.grid) return;
+    const g = make();
+    this.post({ type: "grid", grid: g }, []);
+    this.setGrid(g);
+  }
+
   /** A spectrum of `iq` (u8 around 127.5, as an RTL-SDR gives it) tuned to `centerHz` at `fs`, at most every
    *  LIVE_MS unless `now`. `offsetDb`: how much more gain it was received at than the sweep's rows are shown at. */
   push(iq: Uint8Array, centerHz: number, fs: number, offsetDb: number, now = false) {

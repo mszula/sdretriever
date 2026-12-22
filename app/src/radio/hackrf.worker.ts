@@ -19,6 +19,8 @@ let asmKey = "";
 let sweep = 0;
 /** The sweep to come back to after a capture or listening. */
 let lastScan: ScanSettings | null = null;
+/** A sweep was asked for while a session held the radio: it starts afresh (its grid to the UI) when the session ends. */
+let deferred = false;
 /** Recognition goes through its list: no sweeping between its captures. */
 let hold = false;
 let listener: ListenChain | DabChain | null = null;
@@ -48,11 +50,21 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
 const live = new LiveSpectrum(post);
 const totalDb = (g: Gains) => g.lna + g.vga + (g.amp ? AMP_DB : 0);
 
+/** The grid of a sweep over the whole range at the usual bins, for what the radio receives before it has swept. */
+function wholeRange() {
+  const [lo, hi] = sweep_range_mhz(1, 6000, 20);
+  const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, 100_000), SWEEP.sampleRate);
+  const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
+  asm.free();
+  return grid;
+}
+
 /** `r.startReceive` with what comes in also going to the map and the waterfall, on the sweep's scale. */
 function receiveLive(r: HackRF, centerHz: number, fs: number, g: Gains, onData: (d: DataView) => void, filterHz?: number) {
   const sw = lastScan?.hackrf;
   const scale = sw?.auto ? REF_GAIN : sw ? totalDb(sw) : totalDb(g);
   const offset = totalDb(g) - scale;
+  live.needGrid(wholeRange);
   return r.startReceive(
     centerHz,
     fs,
@@ -432,7 +444,7 @@ async function stopListen(resume = true, announce = true) {
   await radio?.stop();
   l.free();
   if (announce) post({ type: "listening", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 const TRACK_FS = 2_000_000; // Mode S at 2 MS/s, as dump1090
@@ -474,7 +486,7 @@ async function stopTrack(resume = true, announce = true) {
   await radio?.stop();
   t.free();
   if (announce) post({ type: "tracking", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 const SENSE_FS = 4_000_000; // 868.3 MHz monitor: 866–870 MHz, LoRaWAN's channels and Meshtastic's 869.525 too
@@ -504,7 +516,8 @@ async function sense(freqHz: number) {
     void hop(token, wpanStretches(freqHz)).catch((e) => {
       if (senseToken !== token || !radio) return;
       post({ type: "error", message: e instanceof Error ? e.message : String(e) });
-      queue = queue.then(() => stopSense());
+      // caught here: a rejected queue would drop every message after it
+      queue = queue.then(() => stopSense()).catch((err) => post({ type: "error", message: err instanceof Error ? err.message : String(err) }));
     });
     return;
   }
@@ -558,7 +571,7 @@ async function stopSense(resume = true, announce = true) {
   await radio?.stop();
   ismClient?.stop();
   if (announce) post({ type: "sensing", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 const APRS_FS = 2_000_000;
@@ -709,7 +722,7 @@ async function stopVdl2(resume = true, announce = true) {
   await radio?.stop();
   v.free();
   if (announce) post({ type: "vdl2Listening", on: false });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 const ACARS_FS = 2_000_000;
@@ -753,7 +766,7 @@ async function stopAcars(resume = true, announce = true) {
   await radio?.stop();
   a.free();
   if (announce) post({ type: "acarsListening", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 const AIS_FS = 2_000_000;
@@ -799,7 +812,7 @@ async function stopAis(resume = true, announce = true) {
   await radio?.stop();
   a.free();
   if (announce) post({ type: "aisListening", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 async function stopSonde(resume = true, announce = true) {
@@ -809,7 +822,7 @@ async function stopSonde(resume = true, announce = true) {
   await radio?.stop();
   s.free();
   if (announce) post({ type: "sondeListening", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 async function stopDmr(resume = true, announce = true) {
@@ -820,7 +833,7 @@ async function stopDmr(resume = true, announce = true) {
   d.bursts.free();
   d.voice.free();
   if (announce) post({ type: "dmrListening", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 async function stopAprs(resume = true, announce = true) {
@@ -830,7 +843,7 @@ async function stopAprs(resume = true, announce = true) {
   await radio?.stop();
   a.free();
   if (announce) post({ type: "aprsListening", freqHz: null });
-  if (resume && lastScan) await scan(lastScan, true);
+  if (resume) await backToSweep();
 }
 
 // messages are handled one at a time, so a capture never overlaps a restart of the sweep
@@ -844,20 +857,60 @@ function enqueue(job: () => Promise<void>) {
 /** Back to the sweep after the captures, if nothing else took the radio. */
 async function resumeSweep() {
   if (hold || assembler || !lastScan || !radio || inSession()) return;
-  await scan(lastScan, true).catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+  await backToSweep().catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+}
+
+/** The sweep again after a session: afresh if one was asked for meanwhile, else where it left off. */
+async function backToSweep() {
+  if (!lastScan) return;
+  const fresh = deferred;
+  deferred = false;
+  await scan(lastScan, !fresh);
 }
 
 /** The newest gains asked for: a slider being dragged sends many. */
 let newestGains: ToRadio | null = null;
 
+/** What ends each kind of session, and what tells the UI that it ended. */
+const SESSIONS: Partial<Record<ToRadio["type"], [(resume: boolean, announce: boolean) => Promise<void>, FromRadio]>> = {
+  listen: [stopListen, { type: "listening", freqHz: null }],
+  track: [stopTrack, { type: "tracking", freqHz: null }],
+  sense: [stopSense, { type: "sensing", freqHz: null }],
+  aprs: [stopAprs, { type: "aprsListening", freqHz: null }],
+  dmr: [stopDmr, { type: "dmrListening", freqHz: null }],
+  sonde: [stopSonde, { type: "sondeListening", freqHz: null }],
+  vdl2: [stopVdl2, { type: "vdl2Listening", on: false }],
+  acars: [stopAcars, { type: "acarsListening", freqHz: null }],
+  ais: [stopAis, { type: "aisListening", freqHz: null }],
+};
+
+/** The latest session asked for: one that failed to start says so only if no other was asked for after it. */
+let newestStart = 0;
+
+/** A session that failed to start (the gain search or the stream): what it took of the radio goes, the UI stops
+ *  waiting for it, and the sweep goes on. */
+async function failedStart(type: ToRadio["type"]) {
+  const s = SESSIONS[type];
+  if (!s) return;
+  await s[0](false, false).catch(() => {});
+  post(s[1]);
+  await backToSweep();
+}
+
 onmessage = (e: MessageEvent<ToRadio>) => {
   const m = e.data;
   if (m.type === "gains") newestGains = m;
+  const start = SESSIONS[m.type] ? ++newestStart : 0;
   queue = queue.then(async () => {
     try {
       if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
-      else if (m.type === "scan") await scan(m.settings);
-      else if (m.type === "gains") {
+      else if (m.type === "scan") {
+        // a session holds the radio: the sweep waits until it ends, as the UI says, rather than cut it off
+        if (inSession()) {
+          lastScan = m.settings;
+          deferred = true;
+        } else await scan(m.settings);
+      } else if (m.type === "gains") {
         // captures and listening set their own and come back to these
         if (lastScan) lastScan = { ...lastScan, hackrf: m.hackrf };
         if (assembler && lastScan && m === newestGains) await scan(lastScan, true);
@@ -868,6 +921,7 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         if (!hold) setTimeout(() => (queue = queue.then(resumeSweep)), 50);
       } else if (m.type === "stop") {
         lastScan = null;
+        deferred = false;
         hold = false;
         await stopListen(false);
         await stopTrack(false);
@@ -892,25 +946,28 @@ onmessage = (e: MessageEvent<ToRadio>) => {
           post({ type: "captureFailed", id: m.id, message: err instanceof Error ? err.message : String(err) });
         }
       } else if (m.type === "listen") await listen(m.freqHz, m.settings, m.deemphasisUs);
-      else if (m.type === "stopListen") await stopListen();
+      // a stop the store asked for goes unannounced: the store has ended the session already, and a late "ended" would
+      // end the next one of the same kind it may have started on this radio meanwhile
+      else if (m.type === "stopListen") await stopListen(true, false);
       else if (m.type === "track") await track(m.freqHz);
-      else if (m.type === "stopTrack") await stopTrack();
+      else if (m.type === "stopTrack") await stopTrack(true, false);
       else if (m.type === "sense") await sense(m.freqHz);
-      else if (m.type === "stopSense") await stopSense();
+      else if (m.type === "stopSense") await stopSense(true, false);
       else if (m.type === "aprs") await startAprs(m.freqHz);
-      else if (m.type === "stopAprs") await stopAprs();
+      else if (m.type === "stopAprs") await stopAprs(true, false);
       else if (m.type === "dmr") await startDmr(m.freqHz);
-      else if (m.type === "stopDmr") await stopDmr();
+      else if (m.type === "stopDmr") await stopDmr(true, false);
       else if (m.type === "sonde") await startSonde(m.freqHz);
-      else if (m.type === "stopSonde") await stopSonde();
+      else if (m.type === "stopSonde") await stopSonde(true, false);
       else if (m.type === "vdl2") await startVdl2(m.channels);
-      else if (m.type === "stopVdl2") await stopVdl2();
+      else if (m.type === "stopVdl2") await stopVdl2(true, false);
       else if (m.type === "acars") await startAcars(m.freqHz);
-      else if (m.type === "stopAcars") await stopAcars();
+      else if (m.type === "stopAcars") await stopAcars(true, false);
       else if (m.type === "ais") await startAis(m.freqHz);
-      else if (m.type === "stopAis") await stopAis();
+      else if (m.type === "stopAis") await stopAis(true, false);
     } catch (err) {
       post({ type: "error", message: err instanceof Error ? err.message : String(err) });
+      if (start && start === newestStart) await failedStart(m.type).catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
     }
   });
 };

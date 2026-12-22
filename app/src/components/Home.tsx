@@ -44,7 +44,8 @@ export function Home({ entries }: { entries: Entry[] }) {
   if (!radios.length) return <Welcome />;
 
   const real = entries.filter((e) => !e.spur && !e.emitter?.hidden);
-  const known = real.filter((e) => e.identity).length;
+  // with a name: a signal checked and found unidentified counts among those below, not here
+  const known = real.filter((e) => e.identity && screenOf(e) !== "unknown").length;
   // before the first sweeps of a session: what earlier scans recognised, as a reminder (not clickable: there is no
   // live signal behind it to open)
   const still = !real.length;

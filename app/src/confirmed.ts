@@ -30,3 +30,12 @@ export function outweighs(old: Earlier, c: Classification, now: number): boolean
   const at = confirmedAt(old);
   return at !== null && c.confidence < DECODED && now - at <= CONFIRMED_KEEP_MS;
 }
+
+/** Whether a new capture's answer takes the place of the earlier one. `version`: RECOGNITION_VERSION. A raised version
+ *  judges the looks again, not what a decoder read: a guess replaced every confirmed signal once, and its devices
+ *  and cells went with it. */
+export function replaces(old: (Earlier & { v?: number }) | undefined, c: Classification, now: number, version: number): boolean {
+  if (!old) return true;
+  if (outweighs(old, c, now)) return false;
+  return old.v !== version || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
+}

@@ -986,6 +986,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
       hold = false;
       listen = null;
       session = null;
+      // an IQ recording among them would wait for ever
+      for (const c of captures) post({ type: "captureFailed", id: c.id, message: "RTL-SDR: stopped before it began" });
       captures.length = 0;
       discard = true;
       poke();

@@ -926,6 +926,7 @@ function RecordBlock({ entry }: { entry: Entry }) {
   const { sampleRate, maxSeconds } = recordingPlan(entry);
   const rec = snap.recording?.key === entry.key ? snap.recording : null;
   const busy = snap.recording?.state === "recording";
+  const why = busy ? null : store.whyNotRecord(entry);
   const size = (s: number) => `${Math.round((2 * sampleRate * Math.min(s, maxSeconds)) / 1e6)} MB`;
   return (
     <div className="stack">
@@ -939,9 +940,11 @@ function RecordBlock({ entry }: { entry: Entry }) {
           onChange={(e) => setSeconds(Number(e.target.value))}
           options={DURATIONS.filter((d) => d <= maxSeconds || d === DURATIONS[0]).map((d) => [d, `${d} s (${size(d)})`])}
         />
-        <Key light on={!!(busy && rec)} icon="record" other={busy && rec ? tr("Record IQ") : tr("Recording…")} disabled={busy && !rec} onClick={() => !busy && store.recordIq(entry, seconds)}>
-          {busy && rec ? tr("Recording…") : tr("Record IQ")}
-        </Key>
+        <Why reason={why}>
+          <Key light on={!!(busy && rec)} icon="record" other={busy && rec ? tr("Record IQ") : tr("Recording…")} disabled={(busy && !rec) || !!why} onClick={() => !busy && !why && store.recordIq(entry, seconds)}>
+            {busy && rec ? tr("Recording…") : tr("Record IQ")}
+          </Key>
+        </Why>
       </div>
       {rec?.state === "ready" && rec.url && (
         <>

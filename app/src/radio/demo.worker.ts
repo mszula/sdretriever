@@ -6,6 +6,7 @@ import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
+import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
@@ -88,14 +89,10 @@ function post(msg: FromRadio, transfer: Transferable[] = []) {
   scope.postMessage(msg, transfer);
 }
 
-/** One RX_SWEEP block: header + n samples at the end (all the assembler reads). */
-function block(stepHz: number, n: number, on: Emitter[]): Uint8Array {
-  const b = new Uint8Array(SWEEP.bytesPerStep);
-  b[0] = 0x7f;
-  b[1] = 0x7f;
-  new DataView(b.buffer).setBigUint64(2, BigInt(stepHz), true);
-  const lo = stepHz + SWEEP.offsetHz;
-  const fs = SWEEP.sampleRate;
+/** `n` samples of the scene (int8 IQ) as the radio hears it tuned to `centerHz` at `fs`. The noise is as strong in
+ *  each sample whatever the rate, as the radio's gain makes it; each emitter stands `db` over it in each bin of an FFT
+ *  of `res` points. */
+function hear(centerHz: number, fs: number, n: number, res: number, on: Emitter[]): Uint8Array {
   const re = new Float32Array(n);
   const im = new Float32Array(n);
   for (let k = 0; k < n; k++) {
@@ -105,29 +102,104 @@ function block(stepHz: number, n: number, on: Emitter[]): Uint8Array {
   for (const e of on) {
     const f = e.mhz * 1e6;
     const w = Math.max(e.widthKhz * 1e3, 1);
-    if (Math.abs(f - lo) - w / 2 > fs / 2) continue;
+    if (Math.abs(f - centerHz) - w / 2 > fs / 2) continue;
     // band-limited noise as a comb of tones with random phases, about two per FFT bin; `db` is the level above
-    // the noise in each bin (Hann: coherent gain 0.5, noise gain 0.375 / n)
-    const tones = Math.max(1, Math.round(w / (fs / n / 2)));
-    const amp = 1.6 * Math.sqrt((0.75 * 10 ** (e.db / 10)) / n);
+    // the noise in each bin (Hann: coherent gain 0.5, noise gain 0.375 / res)
+    const tones = Math.max(1, Math.round(w / (fs / res / 2)));
+    const amp = 1.6 * Math.sqrt((0.75 * 10 ** (e.db / 10)) / res);
     for (let t = 0; t < tones; t++) {
-      const df = (f - w / 2 + (w * (t + 0.5)) / tones - lo) / fs;
+      const df = (f - w / 2 + (w * (t + 0.5)) / tones - centerHz) / fs;
       if (Math.abs(df) >= 0.5) continue;
+      // the tone turns by the same angle each sample
       const ph = rand() * 2 * Math.PI;
+      const [c, sn] = [Math.cos(2 * Math.PI * df), Math.sin(2 * Math.PI * df)];
+      let [x, y] = [amp * Math.cos(ph), amp * Math.sin(ph)];
       for (let k = 0; k < n; k++) {
-        const a = 2 * Math.PI * df * k + ph;
-        re[k] += amp * Math.cos(a);
-        im[k] += amp * Math.sin(a);
+        re[k] += x;
+        im[k] += y;
+        [x, y] = [x * c - y * sn, x * sn + y * c];
       }
     }
   }
-  const off = SWEEP.bytesPerStep - 2 * n;
+  const out = new Uint8Array(2 * n);
   const clip = (v: number) => (Math.max(-127, Math.min(127, Math.round(v))) + 256) % 256;
   for (let k = 0; k < n; k++) {
-    b[off + 2 * k] = clip(re[k]);
-    b[off + 2 * k + 1] = clip(im[k]);
+    out[2 * k] = clip(re[k]);
+    out[2 * k + 1] = clip(im[k]);
   }
+  return out;
+}
+
+/** One RX_SWEEP block: header + n samples at the end (all the assembler reads). */
+function block(stepHz: number, n: number, on: Emitter[]): Uint8Array {
+  const b = new Uint8Array(SWEEP.bytesPerStep);
+  b[0] = 0x7f;
+  b[1] = 0x7f;
+  new DataView(b.buffer).setBigUint64(2, BigInt(stepHz), true);
+  b.set(hear(stepHz + SWEEP.offsetHz, SWEEP.sampleRate, n, n, on), SWEEP.bytesPerStep - 2 * n);
   return b;
+}
+
+// ---------- the spectrum outside the sweep ----------
+// The sweep stops while the radio does something else; what it receives meanwhile goes to the map and the waterfall,
+// as on the HackRF. That is the scene rather than a session's synthetic IQ: each synthesiser has a noise of its own,
+// and the scene's is the sweep's.
+
+const live = new LiveSpectrum(post);
+const LIVE_MS = 250;
+const LIVE_SAMPLES = 4096;
+/** LiveSpectrum's FFT. */
+const LIVE_RES = 256;
+let liveTimer: ReturnType<typeof setInterval> | null = null;
+
+/** A spectrum of what the radio hears at `centerHz` at `fs`. The same noise in each sample spreads over a narrower
+ *  band at a lower rate, as more gain would make it: the sweep's rows are at SWEEP.sampleRate. */
+function hearLive(centerHz: number, fs: number) {
+  if (!live.hasGrid()) return;
+  const on = SCENE.filter((e) => rand() < e.duty);
+  live.pushCs8(hear(centerHz, fs, LIVE_SAMPLES, LIVE_RES, on), centerHz, fs, 10 * Math.log10(SWEEP.sampleRate / fs), true);
+}
+
+/** The grid of a sweep over the whole range at the usual bins, for what the radio hears before it has swept. */
+function wholeRange() {
+  const [lo, hi] = sweep_range_mhz(1, 6000, 20);
+  const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, 100_000), SWEEP.sampleRate);
+  const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
+  asm.free();
+  return grid;
+}
+
+/** The sweep pauses for a session tuned to `centerHz` at `fs`; what the radio hears there is shown meanwhile. */
+function tuneTo(centerHz: number, fs: number) {
+  if (timer) clearInterval(timer);
+  timer = null;
+  live.needGrid(wholeRange);
+  if (liveTimer) clearInterval(liveTimer);
+  hearLive(centerHz, fs);
+  liveTimer = setInterval(() => hearLive(centerHz, fs), LIVE_MS);
+}
+
+/** A session ended: its spectrum stops, and the sweep comes back if there is one (`resume`): afresh if it was asked
+ *  for meanwhile. */
+function untune(resume: boolean) {
+  if (liveTimer) clearInterval(liveTimer);
+  liveTimer = null;
+  // another session that takes over at once (`resume` false) leaves a sweep asked for meanwhile to its own end
+  if (!resume || !lastScan) return;
+  const fresh = deferred;
+  deferred = false;
+  void scan(lastScan, !fresh);
+}
+
+/** A session holds the radio (its spectrum is on). */
+const inSession = () => liveTimer !== null;
+/** A sweep was asked for during a session: it waits for its end, as on the HackRF. */
+let deferred = false;
+
+/** A capture to the app, and what the radio heard for it to the map and the waterfall. */
+function captured(id: number, cs8: Uint8Array, fs: number, centerHz: number, rms: number) {
+  hearLive(centerHz, fs);
+  post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms }, [cs8.buffer as ArrayBuffer]);
 }
 
 let lastScan: ScanSettings | null = null;
@@ -170,19 +242,19 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   ].find((n) => Math.abs(n.hz - centerHz) < fs / 2 - 15e3);
   if (navaid && fs === 125_000) {
     const cs8 = synth_vor(fs, navaid.hz - centerHz, seconds, navaid.radial, navaid.ddm, navaid.ident, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // a radiosonde on 403.0 MHz, ten minutes into its flight
   if (Math.abs(403e6 - centerHz) < Math.min(fs / 2 - 50e3, Math.abs(DFM_HZ - centerHz))) {
     const cs8 = synth_rs41(fs, 403e6 - centerHz, 600.7, seconds, sky.lat, sky.lon, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // another maker's on 405.3 MHz; it takes longer than a capture to say its serial number
   if (Math.abs(DFM_HZ - centerHz) < fs / 2 - 50e3) {
     const cs8 = synth_dfm(fs, DFM_HZ - centerHz, 900.2, seconds, sky.lat, sky.lon, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // digital voice: every channel of the scene in the capture, each with a transmission that begins in it
@@ -194,34 +266,34 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
       const other = new Int8Array(m.buffer, m.byteOffset, m.length);
       for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
     }
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // NB-IoT: a carrier on a channel of its own among the base stations of 900 MHz
   if (Math.abs(NBIOT_HZ - centerHz) < fs / 2 - 150e3 && Math.abs(NBIOT_HZ - centerHz) < Math.abs(952.8e6 - centerHz)) {
     const cs8 = synth_nbiot(fs, NBIOT_HZ - centerHz, (performance.now() / 1000) % 40, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // GSM: the demo's public cell on 952.8 MHz or the railway's on 921.6 MHz, in a capture at GSM's own rate
   const gsm = [952.8e6, 921.6e6].find((hz) => Math.abs(hz - centerHz) < fs / 2 - 150e3);
   if (Math.abs(fs - 13e6 / 6) < 1 && gsm !== undefined) {
     const cs8 = synth_gsm(fs, gsm - centerHz, seconds, gsm < 925e6, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // LTE: the scene's carriers on 801, 811 and 1842.5 MHz (synthetic cells with MIB and SIB1) in wide captures
   const lte = [801e6, 811e6, 1842.5e6].map((hz, i) => ({ hz, i })).filter(({ hz }) => Math.abs(hz - centerHz) < fs / 2 - 1e6);
   if (lte.length && fs >= 10e6) {
     const cs8 = synth_lte(fs, Float64Array.from(lte, ({ hz }) => hz - centerHz), Uint32Array.from(lte, ({ i }) => i), (performance.now() / 1000) % 100, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // 5G: the scene's carriers on 778 and 3650 MHz (synthetic cells with MIB and SIB1) in wide captures
   const nr = [777.76e6, 3649.56e6].findIndex((hz) => Math.abs(hz - centerHz) < fs / 2 - 1e6);
   if (nr >= 0 && fs >= 10e6) {
     const cs8 = synth_nr(fs, centerHz, nr, (performance.now() / 1000) % 10, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // LoRa: a Meshtastic node on 869.525 MHz (a capture starting just before it names itself) and a LoRaWAN sensor on
@@ -234,14 +306,14 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     add_lora(cs8, fs, centerHz, loraT0);
     add_meter(cs8, fs, centerHz, METER_T0);
     add_zwave(cs8, fs, centerHz, ZWAVE_T0);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 6);
     return;
   }
   if (Math.abs(869.85e6 - centerHz) < fs / 2 - 100e3 || Math.abs(869.525e6 - centerHz) < fs / 2 - 150e3 || Math.abs(868.1e6 - centerHz) < fs / 2 - 150e3) {
     const cs8 = synth_lora(fs, centerHz, loraT0, seconds, id);
     add_meter(cs8, fs, centerHz, METER_T0);
     add_zwave(cs8, fs, centerHz, ZWAVE_T0);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 6);
     return;
   }
   // a gate remote rtl_433 has no decoder for, pressed just after the capture starts, the MeshCore repeater and the
@@ -249,14 +321,14 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (Math.abs(REMOTE_HZ - centerHz) < fs / 2 - 200e3) {
     const cs8 = synth_remote(fs, REMOTE_HZ - centerHz, 8.8, seconds, id);
     add_lora(cs8, fs, centerHz, 13.4);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 6);
     return;
   }
   // DVB-T2: the scene's multiplexes on channels 31 and 39 when the capture is at the 8 MHz elementary rate
   const t2 = [554e6, 626e6].find((f) => Math.abs(f - centerHz) < 4e6);
   if (t2 !== undefined && Math.abs(fs - 64e6 / 7) < 10) {
     const cs8 = synth_dvbt2(t2 - centerHz, (performance.now() / 1000) % 10, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // DAB: the scene's two ensembles (blocks 12A and 12D) when the capture is at DAB's rate
@@ -264,13 +336,13 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   if (dab >= 0 && fs === 2_048_000) {
     const ens = [223.936e6, 229.072e6][dab];
     const cs8 = synth_dab(dab, ens - centerHz, (performance.now() / 1000) % 10, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // 5 GHz Wi-Fi: OFDM beacons on channel 36
   if (Math.abs(centerHz - 5180e6) <= 6e6 && fs === 20e6) {
     const cs8 = synth_wifi5(36, 5180e6 - centerHz, (performance.now() / 1000) % 100, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // 2.4 GHz Wi-Fi: the scene's access points on channels 6 and 11 (802.11b beacons)
@@ -279,7 +351,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     const t = (performance.now() / 1000) % 100;
     const cs8 = synth_wifi(wifi, 2407e6 + 5e6 * wifi - centerHz, t, seconds, sky.lat, sky.lon, id);
     add_btc(cs8, fs, centerHz, t);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // Zigbee and Thread on channel 25, where the app captures for Wi-Fi's channel 13, and Bluetooth headphones all over
@@ -288,43 +360,43 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     const cs8 = synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id);
     add_wpan(cs8, fs, centerHz, (performance.now() / 1000) % 100);
     add_btc(cs8, fs, centerHz, (performance.now() / 1000) % 100);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 6);
     return;
   }
   // ACARS on 131.725 MHz, a message just after the capture starts
   if (Math.abs(131.725e6 - centerHz) < fs / 2 - 100e3) {
     const cs8 = synth_acars(fs, centerHz, 1, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   // AIS on its two channels: a message a second, on each in turn. The capture starts just before one on the upper
   // channel, which is the one in the scene
   if (Math.abs(162e6 - centerHz) < fs / 2 - 100e3) {
     const cs8 = synth_ais(fs, centerHz, 2 * Math.floor((performance.now() / 2000) % 600) + 0.6, seconds, sky.lat, sky.lon, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   const am = SCENE.filter((e) => e.widthKhz === 10).find((e) => Math.abs(e.mhz * 1e6 - centerHz) < fs / 2 - 20e3);
   if (am) {
     const cs8 = synth_am(fs, am.mhz * 1e6 - centerHz, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   const dect = SCENE.find((e) => e.mhz === 1899.4)!;
   if (Math.abs(dect.mhz * 1e6 - centerHz) < fs / 2 - 1e6) {
     const cs8 = synth_dect(fs, dect.mhz * 1e6 - centerHz, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   const tetra = SCENE.find((e) => e.mhz === 425.0125)!;
   if (Math.abs(tetra.mhz * 1e6 - centerHz) < fs / 2 - 50e3) {
     const cs8 = synth_tetra(fs, tetra.mhz * 1e6 - centerHz, seconds, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 20);
     return;
   }
   if (Math.abs(centerHz - 1090e6) < fs / 2 - 1e6) {
     const cs8 = synth_adsb(fs, 1090e6 - centerHz, flightTime(), seconds, sky.lat, sky.lon, id);
-    post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 6 }, [cs8.buffer as ArrayBuffer]);
+    captured(id, cs8, fs, centerHz, 6);
     return;
   }
   const inBand = fmStations().filter(({ e }) => Math.abs(e.mhz * 1e6 - centerHz) < fs / 2 - 150e3);
@@ -335,7 +407,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
     Uint32Array.from(inBand, ({ i }) => i),
     id,
   );
-  post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms: 20 }, [cs8.buffer as ArrayBuffer]);
+  captured(id, cs8, fs, centerHz, 20);
 }
 
 let chain: ListenChain | DabChain | null = null;
@@ -385,8 +457,9 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
+  const dab = settings.mode === "dab";
+  tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
   if (settings.mode === "dab") {
     void listenDab(freqHz, settings);
     return;
@@ -430,8 +503,7 @@ function sense(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz - SENSE_OFFSET, SENSE_FS);
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
   if (wpanRange(freqHz)) {
     void hop(freqHz);
@@ -467,6 +539,7 @@ async function hop(freqHz: number) {
   post({ type: "sensing", freqHz });
   for (let i = 0; ; i++) {
     const center = centers[i % centers.length];
+    tuneTo(center, fs);
     await new Promise((r) => setTimeout(r, WPAN_STRETCH_S * 1000));
     if (hopping !== token) return;
     const atS = (performance.now() - t0) / 1000;
@@ -486,7 +559,7 @@ function stopSense(resume = true, announce = true) {
   hopping = null;
   ismClient?.stop();
   if (announce) post({ type: "sensing", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 let trackTimer: ReturnType<typeof setInterval> | null = null;
@@ -503,8 +576,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz, 2e6);
   sky = around ?? DEMO_SKY;
   const t = new AdsbTracker();
   tracker = t;
@@ -527,7 +599,7 @@ function stopTrack(resume = true, announce = true) {
   tracker?.free();
   tracker = null;
   if (announce) post({ type: "tracking", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 let aprsTimer: ReturnType<typeof setInterval> | null = null;
@@ -544,8 +616,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const a = new AprsListener(2e6, 300e3);
   aprs = a;
@@ -576,8 +647,7 @@ function startDmr(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz - 300e3, 2e6);
   const fs = 250e3;
   const tape = (VOICES.find((v) => Math.abs(v.hz - freqHz) < 10e3)?.synth ?? synth_dmr)(fs, 50e3, 12, 7);
   const d = { bursts: new DmrListener(fs, 50e3), voice: new VoiceListener(fs, 50e3) };
@@ -612,8 +682,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const fs = 250e3;
   const s = new SondeListener(fs, 50e3);
@@ -631,7 +700,7 @@ let vdl2Timer: ReturnType<typeof setInterval> | null = null;
 let vdl2Listener: Vdl2Listener | null = null;
 
 /** The demo's VDL2 traffic on 136.975 MHz: 0.7 s of synthetic 250 kS/s every 0.7 s (a burst in each). */
-function startVdl2() {
+function startVdl2(channels: number[]) {
   stopListen(false);
   stopTrack(false);
   stopSense(false);
@@ -641,8 +710,7 @@ function startVdl2() {
   stopVdl2(false, false);
   stopAcars(false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(Math.min(...channels) - 200e3, 2e6);
   const fs = 250e3;
   const v = new Vdl2Listener(fs, Float64Array.from([50e3]));
   vdl2Listener = v;
@@ -669,8 +737,7 @@ function startAcars(freqHz: number) {
   stopVdl2(false);
   stopAcars(false, false);
   stopAis(false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz, 2e6);
   const fs = 1e6;
   const a = new AcarsListener(fs, freqHz);
   acarsListener = a;
@@ -690,7 +757,7 @@ function stopAcars(resume = true, announce = true) {
   acarsListener?.free();
   acarsListener = null;
   if (announce) post({ type: "acarsListening", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 let aisTimer: ReturnType<typeof setInterval> | null = null;
@@ -707,8 +774,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false, false);
-  if (timer) clearInterval(timer);
-  timer = null;
+  tuneTo(freqHz - 300e3, 2e6);
   sky = around ?? DEMO_SKY;
   const fs = 1e6;
   const center = freqHz - 200e3;
@@ -730,7 +796,7 @@ function stopAis(resume = true, announce = true) {
   aisListener?.free();
   aisListener = null;
   if (announce) post({ type: "aisListening", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 function stopVdl2(resume = true, announce = true) {
@@ -740,7 +806,7 @@ function stopVdl2(resume = true, announce = true) {
   vdl2Listener?.free();
   vdl2Listener = null;
   if (announce) post({ type: "vdl2Listening", on: false });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 function stopSonde(resume = true, announce = true) {
@@ -750,7 +816,7 @@ function stopSonde(resume = true, announce = true) {
   sondeListener?.free();
   sondeListener = null;
   if (announce) post({ type: "sondeListening", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 function stopDmr(resume = true, announce = true) {
@@ -761,7 +827,7 @@ function stopDmr(resume = true, announce = true) {
   dmr?.voice.free();
   dmr = null;
   if (announce) post({ type: "dmrListening", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 function stopAprs(resume = true, announce = true) {
@@ -771,7 +837,7 @@ function stopAprs(resume = true, announce = true) {
   aprs?.free();
   aprs = null;
   if (announce) post({ type: "aprsListening", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 function stopListen(resume = true, announce = true) {
@@ -784,7 +850,7 @@ function stopListen(resume = true, announce = true) {
   dabTx?.free();
   dabTx = null;
   if (announce) post({ type: "listening", freqHz: null });
-  if (resume && lastScan) void scan(lastScan, true);
+  untune(resume);
 }
 
 async function scan(s: ScanSettings, resume = false) {
@@ -794,7 +860,9 @@ async function scan(s: ScanSettings, resume = false) {
   const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), 20);
   const n = fft_size(SWEEP.sampleRate, s.binHz);
   const asm = new HackrfSweep(lo, hi, n, SWEEP.sampleRate);
-  if (!resume) post({ type: "grid", grid: { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() } });
+  const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
+  if (!resume) post({ type: "grid", grid });
+  live.setGrid(grid);
   let sweep = 0;
   let last = performance.now();
   const steps: number[] = [];
@@ -818,27 +886,34 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   if (m.type === "open") {
     await ready;
     post({ type: "opened", name: "HackRF (demo)", detail: msg("synthetic data"), minHz: 1e6, maxHz: 6000e6 });
-  } else if (m.type === "scan") await scan(m.settings);
+  } else if (m.type === "scan") {
+    if (inSession()) {
+      lastScan = m.settings;
+      deferred = true;
+    } else await scan(m.settings);
+  }
   else if (m.type === "hold") hold = m.on;
   else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds);
   else if (m.type === "listen") listen(m.freqHz, m.settings, m.deemphasisUs);
-  else if (m.type === "stopListen") stopListen();
+  // a stop the store asked for goes unannounced: the store has ended the session already, and a late "ended" would
+  // end the next one of the same kind it may have started on this radio meanwhile
+  else if (m.type === "stopListen") stopListen(true, false);
   else if (m.type === "track") track(m.freqHz, m.around);
-  else if (m.type === "stopTrack") stopTrack();
+  else if (m.type === "stopTrack") stopTrack(true, false);
   else if (m.type === "sense") sense(m.freqHz);
-  else if (m.type === "stopSense") stopSense();
+  else if (m.type === "stopSense") stopSense(true, false);
   else if (m.type === "aprs") startAprs(m.freqHz, m.around);
-  else if (m.type === "stopAprs") stopAprs();
+  else if (m.type === "stopAprs") stopAprs(true, false);
   else if (m.type === "dmr") startDmr(m.freqHz);
-  else if (m.type === "stopDmr") stopDmr();
+  else if (m.type === "stopDmr") stopDmr(true, false);
   else if (m.type === "sonde") startSonde(m.freqHz, m.around);
-  else if (m.type === "stopSonde") stopSonde();
-  else if (m.type === "vdl2") startVdl2();
-  else if (m.type === "stopVdl2") stopVdl2();
+  else if (m.type === "stopSonde") stopSonde(true, false);
+  else if (m.type === "vdl2") startVdl2(m.channels);
+  else if (m.type === "stopVdl2") stopVdl2(true, false);
   else if (m.type === "acars") startAcars(m.freqHz);
-  else if (m.type === "stopAcars") stopAcars();
+  else if (m.type === "stopAcars") stopAcars(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
-  else if (m.type === "stopAis") stopAis();
+  else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);
@@ -850,6 +925,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopAcars(false);
     stopAis(false);
     lastScan = null;
+    deferred = false;
     hold = false;
     if (timer) clearInterval(timer);
     timer = null;

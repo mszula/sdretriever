@@ -119,7 +119,8 @@ should in the end work for everyone. Decision from 2026-12-03.
 5. **Confirmation by a decoder.** A correct CRC or synchronisation is a certain recognition (RDS → a specific FM
    station; then PSS → LTE, BSCH → TETRA and so on).
    What a decoder read outweighs later guesses from looks for a week (`app/src/confirmed.ts`): most transmitters are
-   silent for a while now and then, and others share their channel. Another decoder's answer replaces it at once.
+   silent for a while now and then, and others share their channel. Another decoder's answer replaces it at once. A
+   raised `RECOGNITION_VERSION` judges the looks again, and that too leaves alone what a decoder read.
 6. **The band plan as a hint.** Only in the details and for signals not checked yet, from the region chosen in the
    settings (for now Poland or off). We do not take the signal's name from it.
 7. **External databases** (later): radio licences, BTSearch, FMLIST, SatNOGS DB, Signal Identification Wiki, also

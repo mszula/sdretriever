@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CONFIRMED_KEEP_MS, confirmedAt, outweighs } from "./confirmed.ts";
+import { CONFIRMED_KEEP_MS, confirmedAt, outweighs, replaces } from "./confirmed.ts";
 import { PULSES } from "./pulses.ts";
 import type { Classification, IsmEvent } from "./radio/protocol.ts";
 
@@ -39,4 +39,14 @@ test("a transmitter that no decoder knows is not confirmed by its bursts", () =>
   const heard = (model: string) => ({ ...says("ism_device", 0.99), at: NOW, ism: { devices: [{ message: { model } as IsmEvent }] } });
   assert.equal(confirmedAt(heard(PULSES)), null);
   assert.equal(confirmedAt(heard("Demo-Sensor")), NOW);
+});
+
+test("a raised recognition version judges the looks again, not what a decoder read", () => {
+  const older = { ...lora, v: 22 };
+  assert.ok(!replaces(older, says("am_voice", 0.85), NOW, 23));
+  assert.ok(replaces(older, says("wmbus", 0.99), NOW, 23));
+  // a guess from the older version gives way to any answer of this one
+  assert.ok(replaces({ ...says("ofdm", 0.85), at: NOW - 60_000, v: 22 }, says("ofdm_dvbt", 0.5), NOW, 23));
+  assert.ok(!replaces({ ...says("ofdm", 0.85), at: NOW - 60_000, v: 23 }, says("ofdm_dvbt", 0.5), NOW, 23));
+  assert.ok(replaces(undefined, says("unknown", 0.2), NOW, 23));
 });

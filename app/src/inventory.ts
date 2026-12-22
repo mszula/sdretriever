@@ -9,7 +9,7 @@ import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import type { AisHeard } from "./ais.ts";
 import { mergeNbiot } from "./carriers.ts";
-import { confirmedAt, DECODED, outweighs } from "./confirmed.ts";
+import { confirmedAt, DECODED, replaces } from "./confirmed.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
@@ -607,11 +607,7 @@ export class Inventory {
     const refuted = c.evidence.some((e) => e.key === "dab_no_null");
     // and what a decoder read outweighs looks: a LoRa channel caught while a neighbour's sensor spoke, or a part of a
     // 5G block without the synchronisation block (one of up to 100 MHz takes several captures)
-    const fresh =
-      !old ||
-      old.v !== RECOGNITION_VERSION ||
-      refuted ||
-      (!outweighs(old, c, now) && (c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000));
+    const fresh = refuted || replaces(old, c, now, RECOGNITION_VERSION);
     const confirmed = c.confidence >= DECODED ? now : !fresh && old ? confirmedAt(old) : null;
     const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
     const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
@@ -625,7 +621,8 @@ export class Inventory {
     if (nr && sameNr && !nr.sib1 && oldNr.sib1) nr = { ...nr, mib: nr.mib ?? oldNr.mib, sib1: oldNr.sib1 };
     if (fresh)
       e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}), ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}), ...(old?.dmr ? { dmr: old.dmr } : {}), ...(old?.voice ? { voice: old.voice } : {}) };
-    else e.identity = { ...old, at: now, ...(confirmed !== null ? { confirmed } : {}) };
+    // checked by this version too, and kept: not one to capture again every round
+    else e.identity = { ...old!, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}) };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
     if (tetra) e.identity.tetra = tetra;
@@ -681,21 +678,22 @@ export class Inventory {
     await this.db.put("emitters", e);
   }
 
-  /** What a DMR listening session heard, on the signal it was started from (`startedAt`: the stream's start). */
-  async setDmr(id: number, s: DmrSummary, startedAt: number) {
+  /** What a DMR listening session heard, on the signal it was started from (`startedAt`: the stream's start).
+   *  `onto`: what the card held before the session, which a session saved again as it goes adds to once. */
+  async setDmr(id: number, s: DmrSummary, startedAt: number, onto?: { dmr?: DmrHeard }) {
     const e = this.emitters.get(id);
     if (!e) return;
     const now = Date.now();
-    e.identity = { ...decodedAs(e.identity, "dmr", "voice", now), dmr: mergeDmr(e.identity?.dmr, s, startedAt, now) };
+    e.identity = { ...decodedAs(e.identity, "dmr", "voice", now), dmr: mergeDmr(onto ? onto.dmr : e.identity?.dmr, s, startedAt, now) };
     await this.db.put("emitters", e);
   }
 
   /** The same for the other digital voice modes. */
-  async setVoice(id: number, s: VoiceReport, startedAt: number) {
+  async setVoice(id: number, s: VoiceReport, startedAt: number, onto?: { voice?: VoiceHeard }) {
     const e = this.emitters.get(id);
     if (!e) return;
     const now = Date.now();
-    e.identity = { ...decodedAs(e.identity, VOICE_CLASS[s.modes[0]], "voice", now), voice: mergeVoice(e.identity?.voice, s, startedAt, now) };
+    e.identity = { ...decodedAs(e.identity, VOICE_CLASS[s.modes[0]], "voice", now), voice: mergeVoice(onto ? onto.voice : e.identity?.voice, s, startedAt, now) };
     await this.db.put("emitters", e);
   }
 

@@ -20,7 +20,7 @@ import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { audioServices } from "./dab.ts";
-import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice } from "./inventory.ts";
+import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { stationWhat } from "./aprs.ts";
@@ -187,15 +187,17 @@ type Profile = {
   wide: boolean;
   /** Sweeps in software, retuning step by step. */
   software: boolean;
+  /** Takes a capture in the middle of a session, which goes on after it (an IQ recording while listening). */
+  capturesInSession: boolean;
 };
 
 const PROFILES: Record<RadioKind, Profile> = {
-  hackrf: { narrow: NARROW, gsmSpan: GSM.span, wide: true, software: false },
+  hackrf: { narrow: NARROW, gsmSpan: GSM.span, wide: true, software: false, capturesInSession: false },
   // 2.28 MS/s (5 × 456 kHz, so FM decimates evenly); the RTL2832U filter leaves about ±0.9 MHz of it usable
-  rtlsdr: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1.2e6 }, gsmSpan: 1.0e6, wide: false, software: true },
+  rtlsdr: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1.2e6 }, gsmSpan: 1.0e6, wide: false, software: true, capturesInSession: true },
   // without "capture" only `software` is read
-  airspy: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true },
-  airspyhf: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true },
+  airspy: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true, capturesInSession: false },
+  airspyhf: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true, capturesInSession: false },
 };
 
 /** A software sweep (retuning step by step): slow, so its progress is worth showing. */
@@ -528,10 +530,10 @@ class Store {
    *  over and over. */
   private lteTried = new Map<number, number>();
   /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
-  private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number }>();
+  private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number; radio: RadioId }>();
   private nextRecordingId = 1_000_000;
   /** Captures handed to a radio's recognition worker and not answered yet: their target keys, and since when. */
-  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number }>();
+  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number; visit?: number }>();
   private nextJobId = 1;
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
   /** Radios about to begin a round, once what they found is on record. */
@@ -736,6 +738,13 @@ class Store {
     w.identifier?.terminate();
     this.workers.delete(id);
     for (const [n, a] of this.analyzing) if (a.radio === id) this.analyzing.delete(n);
+    // a recording under way would say "Recording…" for ever, and no other could start
+    for (const [n, rec] of this.iqRecordings) {
+      if (rec.radio !== id) continue;
+      this.iqRecordings.delete(n);
+      const r = this.snap.recording;
+      if (r?.state === "recording" && r.key === rec.key) this.set({ recording: { ...r, state: "failed", error: tr("the radio was disconnected") } });
+    }
     this.looks.delete(id);
     this.dropJobs(id);
     const { [id]: _gone, ...rest } = this.snap.radios;
@@ -842,6 +851,8 @@ class Store {
   /** Clears what the radios show of the visit before. */
   private clearView() {
     this.dropJobs();
+    // captures on their way from the visit before are not analysed in this one
+    this.sent.clear();
     this.heard.clear();
     this.tried.clear();
     this.lteTried.clear();
@@ -1027,7 +1038,7 @@ class Store {
         const job = this.sent.get(m.id);
         this.sent.delete(m.id);
         if (job) {
-          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now() });
+          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id });
           this.identifierOf(id)?.postMessage(
             { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets } satisfies ToAnalysis,
             [m.cs8],
@@ -1159,7 +1170,13 @@ class Store {
           const alt = x.last.alt_m !== null ? `, ${num(Math.round(x.last.alt_m))} m` : "";
           void this.log({ at: Date.now(), kind: "sonde", emitterId: so.emitterId, freq: so.freqHz, name: `${sondeName(x)}${alt}`, family: "aviation" });
         }
-        this.set({ sonde: { ...so, sondes: m.sondes, unnamed: m.unnamed, frames: m.frames, seconds: m.seconds } });
+        const next = { ...so, sondes: m.sondes, unnamed: m.unnamed, frames: m.frames, seconds: m.seconds };
+        this.set({ sonde: next });
+        // the latest state replaces the one saved before: a reload in the middle keeps it
+        if (Date.now() - this.sondeSavedAt > 15_000) {
+          this.sondeSavedAt = Date.now();
+          void this.keepSonde(next);
+        }
         break;
       }
       case "dmrListening":
@@ -1183,7 +1200,12 @@ class Store {
         for (const c of m.voice.calls.slice(d.voice?.calls.length ?? 0)) {
           void this.log({ at: Date.now(), kind: "call", emitterId: d.emitterId, freq: d.freqHz, name: [c.mode, voiceCallText(c)].filter(Boolean).join(", "), family: "voice" });
         }
-        this.set({ dmr: { ...d, summary: dmrPart(m.summary, m.voice), recent: m.recent, voice: m.voice, seconds: m.seconds } });
+        const next = { ...d, summary: dmrPart(m.summary, m.voice), recent: m.recent, voice: m.voice, seconds: m.seconds };
+        this.set({ dmr: next });
+        if (Date.now() - this.dmrSavedAt > 15_000) {
+          this.dmrSavedAt = Date.now();
+          void this.keepDmr(next);
+        }
         break;
       }
       case "aprsListening":
@@ -1240,9 +1262,17 @@ class Store {
         }
         break;
       }
-      case "aircraft":
-        if (this.snap.tracking?.radio === id) this.set({ tracking: { ...this.snap.tracking, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds } });
+      case "aircraft": {
+        const t = this.snap.tracking;
+        if (t?.radio !== id) break;
+        const next = { ...t, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds };
+        this.set({ tracking: next });
+        if (Date.now() - this.skySavedAt > 15_000) {
+          this.skySavedAt = Date.now();
+          void this.keepSky(next, false);
+        }
         break;
+      }
       case "dabStatus": {
         const l = this.snap.listening;
         if (l?.radio !== id || l.settings.mode !== "dab") break;
@@ -1269,9 +1299,12 @@ class Store {
     if (m.type === "identified") {
       // the next one starts now
       for (const a of this.analyzing.values()) if (a.radio === id) a.at = Date.now();
+      // a capture from the visit before would put another place's stations on this one's cards
+      const a = this.analyzing.get(m.id);
+      const elsewhere = a !== undefined && a.visit !== this.inventory.visit?.id;
       if (m.failed) this.restartIdentifier(id, m.id);
       else this.analyzing.delete(m.id);
-      void this.applyIdentified(m.results);
+      if (!elsewhere) void this.applyIdentified(m.results);
       // the round may have been waiting for the analysis to catch up
       if (this.rounds.has(id)) this.runNextJob(id);
       return;
@@ -1892,16 +1925,29 @@ class Store {
   /** A radio that records this signal's IQ: one reaching it that samples as fast as its width needs. */
   private recorder(e: Entry): RadioId | undefined {
     const { sampleRate } = recordingPlan(e);
-    return this.radiosFor("record", e.s.freq).find((id) => MAX_RECORD_FS[this.snap.radios[id].kind] >= sampleRate);
+    const all = this.radiosFor("record", e.s.freq).filter((id) => MAX_RECORD_FS[this.snap.radios[id].kind] >= sampleRate);
+    return all.find((id) => this.recordsNow(id)) ?? all[0];
+  }
+
+  /** Free, or in a session that lets a capture in. */
+  private recordsNow(id: RadioId): boolean {
+    return this.busyWith(id) === null || PROFILES[this.snap.radios[id].kind].capturesInSession;
   }
 
   canRecord(e: Entry): boolean {
     return this.recorder(e) !== undefined;
   }
 
+  /** Why recording this signal can't start now (null: it can). */
+  whyNotRecord(e: Entry): string | null {
+    const id = this.recorder(e);
+    if (!id || this.recordsNow(id)) return null;
+    return tr("The radio that would record it is busy with something else. Stop that first.");
+  }
+
   recordIq(e: Entry, seconds: number) {
     const radio = this.recorder(e);
-    if (!radio || this.snap.recording?.state === "recording") return;
+    if (!radio || !this.recordsNow(radio) || this.snap.recording?.state === "recording") return;
     const { sampleRate, centerHz, signalHz, maxSeconds } = recordingPlan(e);
     const secs = Math.min(seconds, maxSeconds);
     const id = this.nextRecordingId++;
@@ -1912,6 +1958,7 @@ class Store {
     this.iqRecordings.set(id, {
       key: e.key,
       seconds: secs,
+      radio,
       name: recordingName(signalHz, start),
       sampleRate,
       centerHz,
@@ -1956,6 +2003,7 @@ class Store {
       void this.keepSky(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopTrack" });
     }
+    this.skySavedAt = Date.now();
     this.set({ tracking: { radio: id, freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
     const p = this.geo.position;
     this.toRadio(id, { type: "track", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
@@ -1970,17 +2018,22 @@ class Store {
     this.freed(t.radio);
   }
 
-  /** The last picture of the sky stays on the page and on the signal's card. */
-  private async keepSky(t: Tracking) {
+  private skySavedAt = 0;
+
+  /** The last picture of the sky stays on the page and on the signal's card; `ended`: the session is over, worth a
+   *  line in the journal (saved meanwhile too, which a reload would lose). */
+  private async keepSky(t: Tracking, ended = true) {
     if (!t.aircraft.length) return;
-    this.set({ skyHeard: { aircraft: t.aircraft, at: Date.now() } });
-    if (t.emitterId === undefined) return;
-    await this.inventory.setAdsb(t.emitterId, { frames: t.frames, seconds: t.seconds, aircraft: t.aircraft });
+    if (ended) this.set({ skyHeard: { aircraft: t.aircraft, at: Date.now() } });
+    const card = this.cardFor(t.emitterId, t.freqHz);
+    if (card === undefined) return;
+    await this.inventory.setAdsb(card, { frames: t.frames, seconds: t.seconds, aircraft: t.aircraft });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    if (!ended) return;
     void this.log({
       at: Date.now(),
       kind: "aircraft",
-      emitterId: t.emitterId,
+      emitterId: card,
       freq: t.freqHz,
       count: t.aircraft.length,
       detail: t.aircraft.map((a) => a.callsign || a.icao).join(", "),
@@ -2188,6 +2241,7 @@ class Store {
       void this.keepSonde(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSonde" });
     }
+    this.sondeSavedAt = Date.now();
     this.set({ sonde: { radio: id, freqHz, emitterId, sondes: [], unnamed: null, frames: 0, seconds: 0, live: false, startedAt: Date.now() } });
     const p = this.geo.position;
     this.toRadio(id, { type: "sonde", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
@@ -2201,6 +2255,8 @@ class Store {
     this.set({ sonde: null });
     this.freed(so.radio);
   }
+
+  private sondeSavedAt = 0;
 
   private async keepSonde(s: SondeSession) {
     const last = s.sondes.at(-1);
@@ -2231,6 +2287,8 @@ class Store {
       void this.keepDmr(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopDmr" });
     }
+    this.dmrBefore = null;
+    this.dmrSavedAt = Date.now();
     this.set({ dmr: { radio: id, freqHz, emitterId, summary: null, recent: [], voice: null, seconds: 0, live: false, startedAt: Date.now() } });
     this.toRadio(id, { type: "dmr", freqHz });
   }
@@ -2244,12 +2302,22 @@ class Store {
     this.freed(d.radio);
   }
 
-  /** What was heard stays on the signal's card. */
+  /** The card's DMR and voice before this session: saving the session again replaces its part instead of adding it
+   *  twice. */
+  private dmrBefore: { card: number; dmr?: DmrHeard; voice?: VoiceHeard } | null = null;
+  private dmrSavedAt = 0;
+
+  /** What was heard stays on the signal's card (now and then while listening too, which a reload would lose). */
   private async keepDmr(d: DmrSession) {
     const card = this.cardFor(d.emitterId, d.freqHz);
     if (card === undefined || (!d.summary?.bursts && !d.voice?.frames)) return;
-    if (d.summary?.bursts) await this.inventory.setDmr(card, d.summary, d.startedAt);
-    if (d.voice?.frames) await this.inventory.setVoice(card, d.voice, d.startedAt);
+    if (this.dmrBefore?.card !== card) {
+      const id = this.inventory.emitters.get(card)?.identity;
+      this.dmrBefore = { card, dmr: id?.dmr, voice: id?.voice };
+    }
+    const onto = this.dmrBefore;
+    if (d.summary?.bursts) await this.inventory.setDmr(card, d.summary, d.startedAt, onto);
+    if (d.voice?.frames) await this.inventory.setVoice(card, d.voice, d.startedAt, onto);
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
