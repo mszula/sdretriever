@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -42,7 +42,8 @@ const SCENE: Emitter[] = [
   { mhz: 433.92, widthKhz: 150, db: 30, duty: 0.12 },
   { mhz: 433.65, widthKhz: 60, db: 22, duty: 0.08 }, // MeshCore repeater, 62.5 kHz
   { mhz: 433.775, widthKhz: 125, db: 20, duty: 0.05 }, // a radio amateur's weather station, LoRa APRS
-  { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 },
+  { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 }, // PMR446 handhelds, analogue FM with DCS 023
+  { mhz: 145.6, widthKhz: 12, db: 24, duty: 0.3 }, // a radio amateurs' FM repeater, CTCSS 88.5 Hz
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
   { mhz: 458.1, widthKhz: 8, db: 23, duty: 0.4 }, // a company's NXDN repeater
   { mhz: 466.2, widthKhz: 6, db: 21, duty: 0.4 }, // dPMR handhelds
@@ -69,8 +70,10 @@ const SCENE: Emitter[] = [
   { mhz: 942.6, widthKhz: 4500, db: 28, duty: 1 },
   { mhz: 949.4, widthKhz: 180, db: 24, duty: 1 }, // NB-IoT on a channel of its own
   { mhz: 952.8, widthKhz: 200, db: 30, duty: 1 }, // GSM broadcast carrier, ARFCN 89
+  { mhz: 1045, widthKhz: 300, db: 20, duty: 1 }, // the DME beside VOR "DMO": channel 84Y, paired with 113.75 MHz
   { mhz: 1090, widthKhz: 1200, db: 18, duty: 0.3 },
   { mhz: 1200, widthKhz: 1, db: 20, duty: 1 }, // HackRF clock harmonic
+  { mhz: 1626.27, widthKhz: 40, db: 18, duty: 0.4 }, // Iridium's ring alert channel
   { mhz: 1842.5, widthKhz: 14000, db: 26, duty: 1 },
   { mhz: 1899.4, widthKhz: 1100, db: 24, duty: 0.8 },
   { mhz: 2406, widthKhz: 1000, db: 22, duty: 0.1 }, // one of the channels the demo's Bluetooth headphones hop over
@@ -290,6 +293,24 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
       for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
     }
     captured(id, cs8, fs, centerHz, 20);
+    return;
+  }
+  // analogue FM: the PMR446 handhelds and the radio amateurs' repeater, talking through the capture
+  const analogue = ([[446.09375e6, 0, 23], [145.6e6, 88.5, 0]] as const).find(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
+  if (analogue) {
+    const [hz, tone, dcs] = analogue;
+    captured(id, synth_fm_voice(fs, hz - centerHz, seconds, 0.1, seconds - 0.1, tone, dcs, id), fs, centerHz, 20);
+    return;
+  }
+  // the DME beside the VOR, its replies to aircraft and its squitter, 2700 pairs a second
+  if (Math.abs(1045e6 - centerHz) < fs / 2 - 300e3) {
+    captured(id, synth_dme(fs, 1045e6 - centerHz, seconds, 30, 2700, false, id), fs, centerHz, 20);
+    return;
+  }
+  // Iridium's ring alerts, a satellite passing over moving them by tens of kHz
+  if (Math.abs(1626.27e6 - centerHz) < fs / 2 - 100e3) {
+    const doppler = 25e3 * Math.sin(performance.now() / 1000 / 150);
+    captured(id, synth_iridium(fs, 1626.270833e6 - centerHz, seconds, doppler, id), fs, centerHz, 20);
     return;
   }
   // NB-IoT: a carrier on a channel of its own among the base stations of 900 MHz

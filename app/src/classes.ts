@@ -69,6 +69,10 @@ const CLASS_LABELS: Record<string, string> = {
   get uat() { return tr("Aircraft (UAT)"); },
   get meteor_lrpt() { return tr("Meteor weather satellite"); },
   get orbcomm() { return tr("Orbcomm satellite"); },
+  get iridium() { return tr("Iridium satellite"); },
+  get fm_voice() { return tr("FM voice"); },
+  dme: "DME",
+  tacan: "TACAN",
   vdl2: "VDL2 (ACARS)",
   acars: "ACARS",
   get ais() { return tr("Ships (AIS)"); },
@@ -317,6 +321,29 @@ export function evidenceText(e: Evidence): string | null {
       return e.detail
         ? trn(e.value, "{n} Orbcomm packet, satellite {sat}", "{n} Orbcomm packets, satellite {sat}", { sat: e.detail })
         : trn(e.value, "{n} Orbcomm packet", "{n} Orbcomm packets");
+    case "ctcss_hz":
+      return `CTCSS ${num(e.value, 1)} Hz`;
+    case "dcs_code": {
+      const code = `DCS ${(e.detail ?? "").replace(/I$/, "")}`;
+      return e.detail?.endsWith("I") ? tr("{code} inverted", { code }) : code;
+    }
+    case "fm_speech":
+      return tr("speech");
+    case "deviation_khz":
+      return tr("deviation {khz} kHz", { khz: num(e.value, 1) });
+    case "dme_pairs": {
+      // "84Y 30 µs"
+      const [channel] = (e.detail ?? "").split(" ");
+      return `${tr("{rate} pulse pairs/s", { rate: num(e.value) })}, ${tr("channel {ch}", { ch: channel })}`;
+    }
+    case "tacan_15hz":
+      return tr("TACAN bearing signal");
+    case "iridium_frames":
+      return e.detail
+        ? trn(e.value, "{n} ring alert, satellite {sat}", "{n} ring alerts, satellite {sat}", { sat: e.detail })
+        : trn(e.value, "{n} ring alert", "{n} ring alerts");
+    case "iridium_bursts":
+      return trn(e.value, "{n} Iridium burst", "{n} Iridium bursts");
     case "sonde_frames":
       return trn(e.value, "{n} frame, sonde {serial}", "{n} frames, sonde {serial}", { serial: e.detail ?? "" });
     case "sonde_unnamed":

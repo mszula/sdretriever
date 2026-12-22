@@ -1787,6 +1787,9 @@ class Store {
           uat: r.uat,
           meteor: r.meteor,
           orbcomm: r.orbcomm,
+          nfm: r.nfm,
+          dme: r.dme,
+          iridium: r.iridium,
         });
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {

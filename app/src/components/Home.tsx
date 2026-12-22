@@ -3,6 +3,7 @@
 // lately. The spectrum with every raw signal is a page of its own.
 import { useMemo, useState } from "react";
 
+import { dmeName } from "../analogue.ts";
 import { isBtc } from "../btc.ts";
 import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
@@ -426,8 +427,9 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
         const v = e.identity!.vor!;
         one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));
       }
+      for (const e of entries.filter((x) => x.identity?.dme)) one(e, dmeName(e.identity!.dme!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm || x.identity?.iridium)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {
         headline: sky.length + uatSky.length ? trn(sky.length + uatSky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),

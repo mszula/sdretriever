@@ -9,7 +9,8 @@ import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
-import { mergeMeteor, mergeOrbcomm, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { mergeIridium, mergeMeteor, mergeOrbcomm, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
 import { mergeNbiot } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
@@ -26,7 +27,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 24;
+export const RECOGNITION_VERSION = 25;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -74,10 +75,16 @@ export type Identity = Classification & {
   uat?: AdsbHeard & { uplinks: number; stations: number };
   meteor?: MeteorHeard;
   orbcomm?: OrbcommHeard;
+  /** Analogue FM voice: its squelch tone or code, and whether speech was heard. */
+  fmVoice?: FmVoiceHeard;
+  /** A DME or TACAN: its channel and the frequency it is paired with, from the latest capture. */
+  dme?: DmeHeard;
+  /** Iridium's satellites heard here, over all captures. */
+  iridium?: IridiumHeard;
 };
 
-/** What the decoders of paging, trains, UAT and satellites read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm">>;
+/** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -676,6 +683,9 @@ export class Inventory {
     }
     if (more.meteor) e.identity.meteor = mergeMeteor(old?.meteor, more.meteor, now);
     if (more.orbcomm) e.identity.orbcomm = mergeOrbcomm(old?.orbcomm, more.orbcomm, now);
+    if (more.nfm) e.identity.fmVoice = mergeFmVoice(old?.fmVoice, more.nfm, now);
+    if (more.dme) e.identity.dme = { ...more.dme, at: now };
+    if (more.iridium) e.identity.iridium = mergeIridium(old?.iridium, more.iridium, now);
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };

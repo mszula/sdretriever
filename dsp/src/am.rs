@@ -12,7 +12,7 @@ use crate::fm::Mixer;
 pub const AUDIO_RATE_TARGET: f64 = 24_000.0;
 
 /// Decimation factors (d1, d2) with d1·d2 ≈ fs / 24 kHz, d1 as close to √ as divisors allow.
-fn factors(fs: f64) -> (usize, usize) {
+pub(crate) fn factors(fs: f64) -> (usize, usize) {
     let d = (fs / AUDIO_RATE_TARGET).round().max(1.0) as usize;
     let root = (d as f64).sqrt();
     let d1 = (1..=d).filter(|k| d % k == 0).min_by(|a, b| ((*a as f64) - root).abs().total_cmp(&((*b as f64) - root).abs())).unwrap_or(1);
@@ -48,8 +48,8 @@ impl AmDemod {
         }
     }
 
-    /// The envelope of the channel at the audio rate (no levelling), for analysis.
-    pub fn envelope(&mut self, iq: &[Complex32]) -> Vec<f32> {
+    /// The channel at the audio rate, moved to zero (no levelling), for analysis.
+    pub fn channel(&mut self, iq: &[Complex32]) -> Vec<Complex32> {
         let mut x = iq.to_vec();
         self.mixer.process(&mut x);
         self.x1.clear();
@@ -58,7 +58,12 @@ impl AmDemod {
         self.dec2.process(&self.x1, &mut self.x2);
         self.x3.clear();
         self.channel.process(&self.x2, &mut self.x3);
-        self.x3.iter().map(|v| v.norm()).collect()
+        self.x3.clone()
+    }
+
+    /// The envelope of the channel at the audio rate (no levelling), for analysis.
+    pub fn envelope(&mut self, iq: &[Complex32]) -> Vec<f32> {
+        self.channel(iq).iter().map(|v| v.norm()).collect()
     }
 }
 
@@ -74,6 +79,11 @@ pub struct Report {
     /// Share of samples, while the carrier is up, where the envelope falls under a quarter of its mean: AM
     /// speech keeps its carrier (≈ 0), on-off keyed data keeps dropping to nothing (≈ 0.5).
     pub dropouts: f32,
+    /// Share of the power, while the carrier is up, in the carrier's own line, in the 100 ms that have the least
+    /// there (the tenth): AM keeps more than half there however loud it gets, while FM's syllables spread it over
+    /// their sidebands (a narrow channel filter turns FM's deviation into a ripple of the envelope that would pass
+    /// for AM; in its pauses the carrier is bare).
+    pub carrier_line: f32,
     pub speech: bool,
     pub seconds: f32,
 }
@@ -139,7 +149,8 @@ pub fn channel_centre(iq: &[Complex32], fs: f64, offset_hz: f64, half_hz: f64) -
 /// Looks at the AM signal at `offset_hz`; None for captures too short to judge (under 0.3 s).
 pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let mut d = AmDemod::new(fs, offset_hz);
-    let env = d.envelope(iq);
+    let z = d.channel(iq);
+    let env: Vec<f32> = z.iter().map(|v| v.norm()).collect();
     let rate = d.audio_rate;
     let skip = (rate * 0.02) as usize; // filter start-up
     let w100 = (rate * 0.1) as usize;
@@ -175,7 +186,7 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     }
     let seconds = (iq.len() as f64 / fs) as f32;
     if powers.len() < 10 {
-        return Some(Report { carrier_share, modulation: 0.0, rhythm: 0.0, dropouts: 0.0, speech: false, seconds });
+        return Some(Report { carrier_share, modulation: 0.0, rhythm: 0.0, dropouts: 0.0, carrier_line: 0.0, speech: false, seconds });
     }
     let (mut low, mut all) = (0usize, 0usize);
     for (i, c) in env.chunks_exact(w100).enumerate().filter(|(i, _)| up[*i]) {
@@ -192,8 +203,32 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     // and one packet over somebody's steady carrier is over after a moment, while syllables go on
     tenths.sort_by(|a, b| b.iter().sum::<f32>().total_cmp(&a.iter().sum()));
     let goes_on = keyed || spread(&tenths[2..].concat()) > 0.35;
-    let speech = rhythm > 0.7 && modulation > 0.08 && dropouts < 0.1 && pauses && goes_on;
-    Some(Report { carrier_share, modulation, rhythm, dropouts, speech, seconds })
+    let carrier_line = carrier_line(&z[skip..], w100, &up);
+    let speech = rhythm > 0.7 && modulation > 0.08 && dropouts < 0.1 && pauses && goes_on && carrier_line > 0.3;
+    Some(Report { carrier_share, modulation, rhythm, dropouts, carrier_line, speech, seconds })
+}
+
+/// The share of power in the strongest line (its bin and two either side) in the 100 ms windows of `z` where the
+/// carrier is up: the tenth from the lowest.
+fn carrier_line(z: &[Complex32], w100: usize, up: &[bool]) -> f32 {
+    let n = w100.next_power_of_two();
+    let fft = rustfft::FftPlanner::new().plan_fft_forward(n);
+    let mut shares: Vec<f32> = Vec::new();
+    for (c, _) in z.chunks_exact(w100).zip(up).filter(|(_, u)| **u) {
+        let mut buf = vec![Complex32::new(0.0, 0.0); n];
+        buf[..w100].copy_from_slice(c);
+        fft.process(&mut buf);
+        let p: Vec<f32> = buf.iter().map(|v| v.norm_sqr()).collect();
+        let total = p.iter().sum::<f32>().max(1e-12);
+        let k = (0..n).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap();
+        let line: f32 = (-2i64..=2).map(|d| p[(k as i64 + d).rem_euclid(n as i64) as usize]).sum();
+        shares.push(line / total);
+    }
+    if shares.is_empty() {
+        return 0.0;
+    }
+    shares.sort_by(f32::total_cmp);
+    shares[shares.len() / 10]
 }
 
 /// Coefficient of variation: the standard deviation over the mean.
@@ -318,6 +353,20 @@ mod tests {
         }
         let r = analyse(&cs8_to_complex(&flat), fs, 200e3).unwrap();
         assert!(!r.speech && r.modulation < 0.05, "{r:?}");
+    }
+
+    #[test]
+    fn fm_voice_through_the_narrow_filter_is_not_am_speech() {
+        use crate::nfm::{Dcs, Squelch, synth};
+        let fs = 2.28e6;
+        for (i, squelch) in [Squelch::None, Squelch::Tone(88.5), Squelch::Dcs(Dcs { code: 23, inverted: false })].into_iter().enumerate() {
+            let iq = synth(fs, 150e3, 1.5, 0.1, 1.4, true, squelch, 0.02, 20.0, 3 + i as u64);
+            let r = analyse(&iq, fs, 150e3).unwrap();
+            assert!(!r.speech && r.carrier_line < 0.3, "{squelch:?}: {r:?}");
+        }
+        // while AM keeps its carrier line however deep it goes
+        let r = analyse(&cs8_to_complex(&synth_capture(fs, 200e3, 1.5, 1.0, 0.0, 3.0, 1)), fs, 200e3).unwrap();
+        assert!(r.speech && r.carrier_line > 0.5, "{r:?}");
     }
 
     #[test]

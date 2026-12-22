@@ -107,10 +107,12 @@ NAN or Bluetooth long range.
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
-| AM voice: finds active carriers and tells speech from ATIS, empty carriers and single packets | `am.rs` | `am` |
+| AM voice: finds active carriers and tells speech from ATIS, empty carriers, single packets and FM | `am.rs` | `am -- --scan FILE.cs8 122 4.56e6` searches every busy channel |
 | UAT on 978 MHz (North America): aircraft, and how many uplinks the ground stations sent | `uat.rs` with `rs.rs` | `uat -- FILE.cs8 978 4.56e6` |
 | Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels, no pictures | `meteor.rs` with `psk.rs`, `rs.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
+| DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
+| Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
 CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel
@@ -145,6 +147,22 @@ synchronisation packet, with the satellite's number, and counts the packets behi
 have been checked on synthetic passes only, with noise, Doppler drift and clock error: none of the recordings here
 caught a pass.
 
+A DME beacon answers aircraft that ask how far away it is, and fills the gaps with pairs of its own, a few thousand
+pairs of 3.5 µs pulses a second: 12 µs apart on X channels, 30 µs on Y, 36 µs when an aircraft asks on Y. `dme.rs`
+takes the pulses more than 12 dB over the noise, pairs them by spacing and height, and needs most of them in pairs at
+one spacing. The frequency and the spacing give the channel, and ICAO pairs each channel with a VOR or ILS frequency,
+so when that VOR was heard too its name goes beside the DME. A TACAN's replies also swell and fade at 15 and 135 Hz as
+its antenna turns, which a capture of half a second or more shows. Pulse radars, which also live in this band, are not
+recognised: a beam sweeps past a few times a minute, and a capture as wide as their pulses lasts 80 ms.
+
+Iridium's satellites call phones with ring alerts on 1626.27 MHz: bursts of QPSK at 25,000 symbols/s behind a unique
+word, in BCH (31,21) blocks that correct two bits. `iridium.rs` finds the bursts in a spectrogram, takes out a Doppler
+shift of up to ±37 kHz from the fourth power, and counts alerts whose header blocks hold. What comes out is the
+satellite's number, the beams it was heard in, its height, and how many pages it sent. The pages carry the identity of
+the phone called, which is only counted, and the header the position of the beam, which would say where the listener
+is and is not shown. Both have been checked on synthetic signals only, with noise, a frequency offset and clock
+drift: no recording here has either.
+
 ## Voice networks and amateur radio
 
 | Signal | Source | Example |
@@ -157,6 +175,7 @@ caught a pass.
 | AIS: ships, shore stations and buoys on 161.975 and 162.025 MHz | `ais.rs` | `ais -- FILE.cs8 161.7 2e6` |
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
+| Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
 
 Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
 beforehand which of them a narrow channel carries. A mode counts only when its own check held (the CRC of D-STAR's
@@ -186,6 +205,15 @@ The box on the last car of a North American freight train tells the locomotive i
 train is moving, in 1200 bit/s FSK packets with a BCH check. `eot.rs` keeps the latest state of each device. A device
 speaks once a minute or when the pressure changes, so a capture rarely catches one. Both have been checked on synthetic
 signals only: the recordings scanned here had no pager or train.
+
+Most walkie-talkies, repeaters and business radios are still analogue FM, and many open their squelch only for a
+sub-audible tone (CTCSS, one of 50 from 67 to 254.1 Hz) or a code (DCS, a 23-bit Golay word sent over and over at
+134.4 bit/s). `nfm.rs` demodulates the channel and looks first for a DCS word whose code holds, in any of its
+rotations, then for a tone within 1.2 Hz of a standard one, and tells speech by its rhythm. Only channels that no
+digital mode, pager or train claimed are tried. A narrow channel filter turns FM's deviation into a ripple of the
+envelope, which once passed for AM speech, so `am.rs` now also needs more than half the power in the carrier's own
+line, as AM always has and FM with speech or a tone has not. Analogue FM has been checked on synthetic signals only:
+the recordings scanned here had none.
 
 ## Devices
 

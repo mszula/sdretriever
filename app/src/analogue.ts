@@ -1,0 +1,42 @@
+// Analogue FM voice (dsp/src/nfm.rs) and DME or TACAN beacons (dsp/src/dme.rs), as the cards and lists show them.
+import { num, tr } from "./i18n.ts";
+import type { DmeReport, FmVoiceReport } from "./radio/protocol.ts";
+
+/** What was heard on an analogue channel: the squelch tone or code the latest capture that had one read, and whether
+ *  speech was ever heard. */
+export type FmVoiceHeard = FmVoiceReport & { at: number };
+export type DmeHeard = DmeReport & { at: number };
+
+export function mergeFmVoice(old: FmVoiceHeard | undefined, r: FmVoiceReport, now: number): FmVoiceHeard {
+  const squelch = r.ctcss_hz !== null || r.dcs !== null ? { ctcss_hz: r.ctcss_hz, dcs: r.dcs } : { ctcss_hz: old?.ctcss_hz ?? null, dcs: old?.dcs ?? null };
+  return { ...r, ...squelch, speech: r.speech || !!old?.speech, at: now };
+}
+
+/** "CTCSS 88.5 Hz", "DCS 023", "DCS 023 inverted", or null with neither. */
+export function squelchText(r: Pick<FmVoiceReport, "ctcss_hz" | "dcs">): string | null {
+  if (r.ctcss_hz !== null) return `CTCSS ${num(r.ctcss_hz, 1)} Hz`;
+  if (r.dcs) {
+    const code = `DCS ${String(r.dcs.code).padStart(3, "0")}`;
+    return r.dcs.inverted ? tr("{code} inverted", { code }) : code;
+  }
+  return null;
+}
+
+export function fmVoiceFacts(r: FmVoiceHeard): string[] {
+  return [squelchText(r), r.speech ? tr("speech") : null].filter((x): x is string => x !== null);
+}
+
+/** "DME 84Y", "TACAN 41X". */
+export const dmeName = (d: DmeReport) => `${d.tacan ? "TACAN" : "DME"} ${d.channel}${d.mode}`;
+
+/** The paired VHF frequency in MHz, as charts print it: "113.75" (in the user's notation). */
+export const pairedMhz = (d: DmeReport) => (d.paired_hz === null ? null : num(d.paired_hz / 1e6, 2));
+
+export function dmeFacts(d: DmeReport): string[] {
+  const paired = pairedMhz(d);
+  return [
+    d.reply ? tr("beacon replies") : tr("aircraft asking"),
+    paired && tr("paired with {mhz} MHz", { mhz: paired }),
+    tr("{rate} pulse pairs/s", { rate: Math.round(d.rate) }),
+  ].filter((x): x is string => !!x);
+}

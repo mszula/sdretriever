@@ -30,6 +30,7 @@ import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
 import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
+import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz } from "../analogue.ts";
 import { recent } from "../aircraft.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
@@ -466,9 +467,9 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const channel = useChannelRow();
   const adsb = entries.find((e) => e.identity?.class === "adsb");
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort(byFreq);
-  const navaids = entries.filter((e) => e.identity?.vor).sort(byFreq);
+  const navaids = entries.filter((e) => e.identity?.vor || e.identity?.dme).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
-  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm).sort(byFreq);
+  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm || e.identity?.iridium).sort(byFreq);
   const uat = entries.find((e) => e.identity?.uat?.aircraft.length);
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const uatSky = uat ? recent(uat.identity!.uat!) : [];
@@ -558,6 +559,13 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           <Rows
             selected={selected}
             items={navaids.map((e) => {
+              const d = e.identity!.dme;
+              if (d) {
+                // the VOR or ILS it stands beside, when that one was heard and named
+                const paired = d.paired_hz === null ? undefined : navaids.find((n) => n.identity?.vor?.ident && Math.abs(shownFreq(n) - d.paired_hz!) < 10e3);
+                const ident = paired?.identity!.vor!.ident;
+                return { ...rowOf(e), name: dmeName(d), sub: ident ? [tr("with {navaid}", { navaid: `${paired!.identity!.vor!.kind === "ils" ? "ILS" : "VOR"} ${ident}` }), pairedMhz(d) && `${pairedMhz(d)} MHz`].filter(Boolean).join(", ") : dmeFacts(d).join(", ") };
+              }
               const v = e.identity!.vor!;
               return {
                 ...rowOf(e),
@@ -573,7 +581,15 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           <Rows
             selected={selected}
             items={satellites.map((e) => {
-              const { meteor, orbcomm } = e.identity!;
+              const { meteor, orbcomm, iridium } = e.identity!;
+              if (iridium) {
+                const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
+                return {
+                  ...rowOf(e),
+                  name: iridium.satellites.length ? `Iridium ${iridium.satellites.map((s) => s.id).join(", ")}` : "Iridium",
+                  sub: [alt && tr("altitude {km} km", { km: Math.round(alt) }), when(iridium.at)].filter(Boolean).join(", "),
+                };
+              }
               return {
                 ...rowOf(e),
                 name: meteor ? "Meteor-M LRPT" : orbcomm!.satellites.length ? `Orbcomm ${orbcomm!.satellites.join(", ")}` : "Orbcomm",
@@ -622,7 +638,9 @@ function VoiceSummary({ entries, selected }: Props) {
   const digital = entries.filter((e) => e.identity?.voice && !dmrLast(e.identity.dmr, e.identity.voice));
   const pagers = entries.filter((e) => e.identity?.pager);
   const trains = entries.filter((e) => e.identity?.eot);
-  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot);
+  const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
+  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice);
+  const channel = useChannelRow();
   const items: Row[] = [
     ...tetra.map((e) => {
       const t = e.identity!.tetra!;
@@ -669,9 +687,22 @@ function VoiceSummary({ entries, selected }: Props) {
           <Rows selected={selected} items={items} />
         </Part>
       )}
+      {analogue.length > 0 && (
+        <Part title={tr("Voice channels")}>
+          <CannotPlay entries={analogue} />
+          <Rows
+            selected={selected}
+            items={analogue.map((e) => ({
+              ...channel(e, "nfm", e.emitter?.label || freqText(shownFreq(e))),
+              sub: fmVoiceFacts(e.identity!.fmVoice!).join(", ") || tr("FM voice"),
+              side: e.emitter?.label ? freqText(shownFreq(e)) : undefined,
+            }))}
+          />
+        </Part>
+      )}
       <AprsSection />
       <AisSection />
-      {items.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
+      {items.length === 0 && analogue.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );
 }

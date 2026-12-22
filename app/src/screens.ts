@@ -71,9 +71,10 @@ export const SCREENS: Screen[] = [
       // FANET and ADS-L: 866.2 MHz in India, 868.2 and 868.4 in Europe, 920.8 and 923.2 elsewhere
       [866, 870],
       [920, 924],
-      // UAT
-      [977, 979],
-      [1080, 1100],
+      // DME and TACAN, with UAT and ADS-B among them
+      [960, 1215],
+      // Iridium
+      [1616, 1627],
     ],
   },
   {

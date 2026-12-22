@@ -329,6 +329,12 @@ struct Identified {
     uat: Option<crate::uat::Report>,
     meteor: Option<crate::meteor::Report>,
     orbcomm: Option<crate::orbcomm::Report>,
+    /// Analogue FM voice: speech, and the CTCSS tone or DCS code under it.
+    nfm: Option<crate::nfm::Report>,
+    /// DME or TACAN pulse pairs: a beacon's replies or an aircraft's interrogations.
+    dme: Option<crate::dme::Report>,
+    /// Iridium's ring alerts: satellites and beams, the pages only counted.
+    iridium: Option<crate::iridium::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -373,6 +379,9 @@ impl Identified {
             uat: None,
             meteor: None,
             orbcomm: None,
+            nfm: None,
+            dme: None,
+            iridium: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -548,6 +557,11 @@ impl Identifier {
             if let Some(r) = &ble {
                 classify::confirm_ble(&mut classification, r);
             }
+            // pulse pairs in the DME band: a beacon, a TACAN, or an aircraft asking
+            let dme = if adsb.is_none() && ble.is_none() && (961.5e6..=1213.5e6).contains(&(center_hz + off)) { crate::dme::report(&iq, fs, center_hz, *off) } else { None };
+            if let Some(r) = &dme {
+                classify::confirm_dme(&mut classification, r);
+            }
             let tetra = if tetra_candidate(&f) { crate::tetra::cell(&iq, fs, *off) } else { None };
             if let Some(t) = &tetra {
                 classify::confirm_tetra(&mut classification, t);
@@ -636,6 +650,18 @@ impl Identifier {
             } else if let Some(kind) = unnamed_sonde {
                 classify::confirm_unnamed_sonde(&mut classification, kind);
             }
+            // analogue FM voice where two-way radio works, in what no digital mode claimed: its squelch tone or code, or
+            // speech
+            let fm_bands = [(25e6, 88e6), (136e6, 174e6), (216e6, 225e6), (380e6, 512e6), (806e6, 960e6), (1240e6, 1300e6)];
+            let analogue = dmr.is_none() && voice.is_none() && pager.is_none() && eot.is_none() && sonde.is_none() && unnamed_sonde.is_none() && tetra.is_none() && !am.as_ref().is_some_and(|a| a.speech);
+            let nfm = if analogue && f.width_hz < 40e3 && long && fm_bands.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
+                crate::nfm::report(&iq, fs, pager_at.unwrap_or_else(narrow_centre))
+            } else {
+                None
+            };
+            if let Some(r) = &nfm {
+                classify::confirm_fm_voice(&mut classification, r);
+            }
             // VDL2 in the aeronautical data link band: Europe's channels the target covers
             let vdl2 = if (136.65e6..=137.05e6).contains(&hz) && iq.len() as f64 / fs >= 0.3 {
                 [136.725e6, 136.775e6, 136.875e6, 136.975e6]
@@ -677,6 +703,17 @@ impl Identifier {
             if let Some(r) = &uat {
                 classify::confirm_uat(&mut classification, r);
             }
+            // Iridium: the ring alerts' channel when the target is near it, else the bursts around the target
+            let ira_at = crate::iridium::CHANNEL_HZ - center_hz;
+            let iridium = if long && (1616e6..=1626.6e6).contains(&hz) {
+                let near = (hz - crate::iridium::CHANNEL_HZ).abs() < w / 2.0 + 300e3 && ira_at.abs() < fs / 2.0 - 130e3;
+                crate::iridium::report(&iq, fs, if near { ira_at } else { *off })
+            } else {
+                None
+            };
+            if let Some(r) = &iridium {
+                classify::confirm_iridium(&mut classification, r);
+            }
             // both channels together are 70 kHz wide
             let (ais, ais_hz) = if f.width_hz < 100e3 { crate::ais::report(&iq, fs, center_hz, *off, *w).unzip() } else { (None, None) };
             if let Some(s) = &ais {
@@ -687,7 +724,7 @@ impl Identifier {
                 classify::confirm_gsm(&mut classification, r);
             }
             // NB-IoT: a cellular carrier one resource block wide, on its own or beside an LTE carrier
-            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
+            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && nfm.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
                 let half = w.max(180e3) / 2.0 + 60e3;
                 crate::nbiot::carrier(&iq, fs, center_hz, off - half, off + half)
             } else {
@@ -711,7 +748,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -832,13 +869,20 @@ impl Identifier {
                     let f0 = orbcomm_at.map_or(hz, |a| center_hz + a);
                     (None, crate::orbcomm::CHANNELS.into_iter().find(|c| (f0 - c).abs() < 8e3))
                 }
+                // analogue radio's channels lie on 6.25 kHz (or CB's 5 kHz)
+                "fm_voice" => {
+                    let f0 = nfm.as_ref().map(|r| center_hz + r.carrier_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0).or_else(|| snap(v, 0.0, 5e3, 1000.0))))
+                }
+                "dme" | "tacan" => (None, Some((hz / 1e6).round() * 1e6)),
+                "iridium" => (None, iridium.as_ref().filter(|r| r.frames > 0).map(|_| crate::iridium::CHANNEL_HZ)),
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -1228,6 +1272,34 @@ pub fn synth_pager(protocol: &str, fs: f64, offset_hz: f64, seconds: f64, seed: 
 pub fn synth_satellite(which: &str, fs: f64, offset_hz: f64, doppler_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let pass = crate::psk::Pass { seconds, fs, offset_hz: offset_hz + doppler_hz, doppler_hz_s: -20.0, drift_ppm: 0.0, noise: 0.03, start_s: 0.0 };
     to_cs8(&if which == "meteor" { crate::meteor::synth(&pass, seed as u64) } else { crate::orbcomm::synth(31, &pass, seed as u64) })
+}
+
+/// The demo's analogue radio as cs8 at `fs`, `offset_hz` from the centre: speech keyed from `on_s` to `off_s`, over
+/// a CTCSS tone (`tone_hz` over 0) or a DCS code (`dcs` over 0, its three digits).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn synth_fm_voice(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f64, tone_hz: f32, dcs: u16, seed: u32) -> Vec<u8> {
+    let squelch = if tone_hz > 0.0 {
+        crate::nfm::Squelch::Tone(tone_hz)
+    } else if dcs > 0 {
+        crate::nfm::Squelch::Dcs(crate::nfm::Dcs { code: dcs, inverted: false })
+    } else {
+        crate::nfm::Squelch::None
+    };
+    to_cs8(&crate::nfm::synth(fs, offset_hz, seconds, on_s, off_s, true, squelch, 0.03, 0.0, seed as u64))
+}
+
+/// The demo's DME beacon (a TACAN with `tacan`) as cs8 at `fs`: pulse pairs `spacing_us` apart, `rate` a second, on a
+/// carrier `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f64, tacan: bool, seed: u32) -> Vec<u8> {
+    to_cs8(&crate::dme::synth(fs, offset_hz, seconds, spacing_us, 3.5, rate, tacan, 0.03, 0.0, seed as u64))
+}
+
+/// The demo's Iridium ring alerts as cs8 at `fs`, `offset_hz` from the centre, `doppler_hz` off it.
+#[wasm_bindgen]
+pub fn synth_iridium(fs: f64, offset_hz: f64, seconds: f64, doppler_hz: f64, seed: u32) -> Vec<u8> {
+    to_cs8(&crate::iridium::synth(fs, offset_hz, seconds, doppler_hz, 0.03, 0.0, seed as u64))
 }
 
 fn onto_cs8(cs8: &mut [u8], add: impl FnOnce(&mut [Complex32])) {

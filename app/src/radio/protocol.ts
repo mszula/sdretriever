@@ -453,6 +453,8 @@ export type IsmDevice = { key: string; model: string; count: number; first: numb
 /** An AM channel looked at for speech (`am::Report`). */
 export type AmReport = {
   carrier_share: number;
+  /** Share of the power in the carrier's own line: AM keeps more than half there, FM spreads it. */
+  carrier_line: number;
   modulation: number;
   rhythm: number;
   dropouts: number;
@@ -828,6 +830,43 @@ export type MeteorReport = { frames: number; corrected: number; spacecraft: numb
 /** dsp/src/orbcomm.rs: Report. */
 export type OrbcommReport = { satellites: number[]; packets: number; messages: number; ephemerides: number; seconds: number };
 
+/** dsp/src/nfm.rs: Report. Analogue FM voice: whether it was speech, and the squelch tone or code under it. */
+export type FmVoiceReport = {
+  carrier_share: number;
+  deviation_khz: number;
+  speech: boolean;
+  rhythm: number;
+  ctcss_hz: number | null;
+  /** `code`: the three octal digits as radios write them, read as a decimal number (23 is "023"). */
+  dcs: { code: number; inverted: boolean } | null;
+  /** From the capture's centre, Hz. */
+  carrier_hz: number;
+  seconds: number;
+};
+
+/** dsp/src/dme.rs: Report. DME or TACAN pulse pairs: a beacon's replies, or aircraft asking. */
+export type DmeReport = {
+  pairs: number;
+  /** Pairs a second. */
+  rate: number;
+  spacing_us: number;
+  mode: "X" | "Y";
+  reply: boolean;
+  channel: number;
+  /** The VHF frequency the channel is paired with (a VOR or ILS), Hz. */
+  paired_hz: number | null;
+  tacan: boolean;
+  depth15: number;
+  depth135: number;
+  seconds: number;
+};
+
+/** dsp/src/iridium.rs: Satellite. */
+export type IridiumSatellite = { id: number; beams: number[]; altitude_km: number | null; frames: number };
+
+/** dsp/src/iridium.rs: Report. Iridium's ring alerts; the pages are only counted. */
+export type IridiumReport = { bursts: number; frames: number; pages: number; satellites: IridiumSatellite[]; seconds: number };
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -868,6 +907,9 @@ export type Identified = {
   uat: UatReport | null;
   meteor: MeteorReport | null;
   orbcomm: OrbcommReport | null;
+  nfm: FmVoiceReport | null;
+  dme: DmeReport | null;
+  iridium: IridiumReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

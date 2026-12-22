@@ -7,6 +7,7 @@ import { inkOf, signatureOf, type Ink, type SignatureKind } from "./inks.ts";
 import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { gsmName, operatorName } from "./plmn.ts";
 import { eotFacts, pagerFacts, pagerName } from "./paging.ts";
+import { dmeFacts, dmeName, fmVoiceFacts } from "./analogue.ts";
 import type { BleReport } from "./radio/protocol.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
 import { kindShort, shownFreq, type Entry } from "./signals.ts";
@@ -63,16 +64,17 @@ export function flagName(e: Entry): string | null {
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
   if (i.uat?.aircraft.length) return trn(i.uat.aircraft.length, "{n} aircraft (UAT)", "{n} aircraft (UAT)");
   if (i.pager) return pagerName(i.pager);
+  if (i.dme) return dmeName(i.dme);
   if (i.eot?.units.length === 1) return tr("End of train {unit}", { unit: i.eot.units[0].unit });
   if (i.class === "btc") return "Bluetooth";
   if (i.ism?.devices.length) {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(i.ism.devices.length, "{n} device", "{n} devices");
   }
-  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", nxdn: "NXDN", dpmr: "dPMR", m17: "M17", nbiot: "NB-IoT", adsl: "ADS-L", uat: "UAT", pocsag: "POCSAG", flex: "FLEX", eot: "EOT", meteor_lrpt: "Meteor", orbcomm: "Orbcomm", vdl2: "VDL2", acars: "ACARS", ais: "AIS", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
+  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", nxdn: "NXDN", dpmr: "dPMR", m17: "M17", nbiot: "NB-IoT", adsl: "ADS-L", uat: "UAT", pocsag: "POCSAG", flex: "FLEX", eot: "EOT", meteor_lrpt: "Meteor", orbcomm: "Orbcomm", iridium: "Iridium", dme: "DME", tacan: "TACAN", vdl2: "VDL2", acars: "ACARS", ais: "AIS", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
-  if (i.class === "am_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
+  if (i.class === "am_voice" || i.class === "fm_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
   return classLabel(i, e.rds);
 }
 
@@ -122,6 +124,9 @@ function readings(e: Entry): string {
   if (i.eot) return i.eot.units.map((u) => `${u.unit} ${eotFacts(u)[0]}`).join(", ");
   if (i.meteor) return trn(i.meteor.apids.length, "{n} instrument channel", "{n} instrument channels");
   if (i.orbcomm) return trn(i.orbcomm.satellites.length, "satellite {list}", "satellites {list}", { list: i.orbcomm.satellites.join(", ") });
+  if (i.iridium?.satellites.length) return trn(i.iridium.satellites.length, "satellite {list}", "satellites {list}", { list: i.iridium.satellites.map((s) => s.id).join(", ") });
+  if (i.fmVoice) return fmVoiceFacts(i.fmVoice).join(", ");
+  if (i.dme) return dmeFacts(i.dme).join(", ");
   if (i.ble) return bleSummary(i.ble);
   const sib = i.lte?.cell?.sib1;
   if (sib) return `TAC ${sib.tac}, eNodeB ${sib.enb_id}-${sib.local_cell}, PCI ${i.lte!.cell!.pci}`;

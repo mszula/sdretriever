@@ -220,13 +220,18 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "uat" => &[(977.0, 979.0)],
         // the satellites' band of 137-138 MHz
         "meteor_lrpt" | "orbcomm" => &[(137.0, 138.0)],
+        // analogue two-way radio: CB and low VHF, VHF with marine, 1.25 m, UHF with PMR and FRS, 800/900 MHz, 23 cm
+        "fm_voice" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
+        // ICAO's DME band
+        "dme" | "tacan" => &[(960.0, 1215.0)],
+        "iridium" => &[(1616.0, 1626.5)],
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -442,6 +447,48 @@ pub fn confirm_orbcomm(c: &mut Classification, r: &crate::orbcomm::Report) {
     c.confidence = 0.99;
     let sats = r.satellites.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
     c.evidence.push(ev_d("orbcomm_packets", r.packets as f32, sats));
+}
+
+/// Analogue FM voice: a CTCSS tone or a DCS code under the audio (a radio's own squelch, so certain), or speech.
+pub fn confirm_fm_voice(c: &mut Classification, r: &crate::nfm::Report) {
+    c.class = "fm_voice";
+    c.family = "voice";
+    // a DCS word holds its Golay code, a CTCSS tone sits within a fraction of a hertz of a standard one
+    c.confidence = if r.dcs.is_some() { 0.98 } else if r.ctcss_hz.is_some() { 0.96 } else { 0.8 };
+    if let Some(t) = r.ctcss_hz {
+        c.evidence.push(ev("ctcss_hz", t));
+    }
+    if let Some(d) = r.dcs {
+        c.evidence.push(ev_d("dcs_code", d.code as f32, format!("{:03}{}", d.code, if d.inverted { "I" } else { "" })));
+    }
+    if r.speech {
+        c.evidence.push(ev("fm_speech", r.rhythm));
+    }
+    c.evidence.push(ev("deviation_khz", r.deviation_khz));
+}
+
+/// DME or TACAN: pulse pairs of the width and spacing ICAO gives, on a channel of the DME band.
+pub fn confirm_dme(c: &mut Classification, r: &crate::dme::Report) {
+    c.class = if r.tacan { "tacan" } else { "dme" };
+    c.family = "aviation";
+    c.confidence = 0.96;
+    c.evidence.push(ev_d("dme_pairs", r.rate, format!("{}{} {:.0} µs", r.channel, r.mode, r.spacing_us)));
+    if r.tacan {
+        c.evidence.push(ev("tacan_15hz", r.depth15));
+    }
+}
+
+/// Iridium: bursts with the downlink's unique word, and ring alerts whose header held.
+pub fn confirm_iridium(c: &mut Classification, r: &crate::iridium::Report) {
+    c.class = "iridium";
+    c.family = "aviation";
+    c.confidence = if r.frames > 0 { 0.99 } else { 0.9 };
+    if r.frames > 0 {
+        let sats = r.satellites.iter().map(|s| s.id.to_string()).collect::<Vec<_>>().join(", ");
+        c.evidence.push(ev_d("iridium_frames", r.frames as f32, sats));
+    } else {
+        c.evidence.push(ev("iridium_bursts", r.bursts as f32));
+    }
 }
 
 /// Utility meters: wireless M-Bus telegrams whose address passed its CRC.

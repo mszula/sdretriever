@@ -43,6 +43,8 @@ export function settingsFor(mode: ListenMode, prev?: ListenSettings): ListenSett
 }
 
 const FM_CLASSES = new Set(["fm_broadcast", "fm_broadcast_mono", "fm_wide"]);
+/** Analogue two-way radio, as decoders heard it. */
+const NFM_CLASSES = new Set(["fm_voice"]);
 const AM_CLASSES = new Set(["am", "am_voice", "carrier"]);
 
 /** A first guess at how to listen to a signal: what recognition says, else its width. */
@@ -50,6 +52,7 @@ export function guessMode(e: Entry): ListenMode {
   const c = e.identity?.class;
   if (c && FM_CLASSES.has(c)) return "wfm";
   if (c && AM_CLASSES.has(c)) return "am";
+  if (c && NFM_CLASSES.has(c)) return "nfm";
   const mhz = shownFreq(e) / 1e6;
   // the FM broadcast band (76–95 MHz in Japan): a crowded stretch of it can show up as one wide signal, still FM
   const [fmLo, fmHi] = region().id === "japan" ? [76, 95] : [87.5, 108];
