@@ -30,6 +30,7 @@ use serde::Serialize;
 use crate::adsb::crc24;
 use crate::filter::lowpass;
 use crate::fm::Mixer;
+use crate::rs::ReedSolomon;
 
 /// One way of sending (subpart C).
 struct Link {
@@ -234,119 +235,11 @@ const LOW_HEADER: [u8; 6] = [0, 0, 0, 0, 0x18, 0x71];
 
 /// The Reed–Solomon code of the longer payloads (E.3.2): GF(256) with 1 + x² + x³ + x⁴ + x⁸, 32 parity octets, roots
 /// β^121 on, where β = α^11. Shortened: the zeros in front of the data are not sent.
-struct ReedSolomon {
-    exp: [u8; 255],
-    log: [u8; 256],
+fn reed_solomon() -> ReedSolomon {
+    ReedSolomon::new(0x11D, 11, 121, PARITY)
 }
 
 const PARITY: usize = 32;
-const FIRST_ROOT: usize = 121;
-
-impl ReedSolomon {
-    /// Tables to the base of β, so that the roots follow one another.
-    fn new() -> Self {
-        let (mut exp, mut log) = ([0u8; 255], [0u8; 256]);
-        let mut x = 1u16;
-        for i in 0..255 {
-            exp[i] = x as u8;
-            log[x as usize] = i as u8;
-            for _ in 0..11 {
-                x = x << 1 ^ if x & 0x80 != 0 { 0x11D } else { 0 };
-            }
-        }
-        Self { exp, log }
-    }
-
-    fn mul(&self, a: u8, b: u8) -> u8 {
-        if a == 0 || b == 0 { 0 } else { self.pow(self.log[a as usize] as usize + self.log[b as usize] as usize) }
-    }
-
-    fn div(&self, a: u8, b: u8) -> u8 {
-        if a == 0 { 0 } else { self.pow(self.log[a as usize] as usize + 255 - self.log[b as usize] as usize) }
-    }
-
-    fn pow(&self, i: usize) -> u8 {
-        self.exp[i % 255]
-    }
-
-    /// The value of a polynomial, its lowest term first.
-    fn at(&self, p: &[u8], x: u8) -> u8 {
-        p.iter().rev().fold(0, |r, &c| self.mul(r, x) ^ c)
-    }
-
-    fn parity(&self, data: &[u8]) -> Vec<u8> {
-        // the generator, its highest term (1) left out
-        let mut g = vec![1u8];
-        for i in 0..PARITY {
-            let root = self.pow(FIRST_ROOT + i);
-            g.push(0);
-            for j in (1..g.len()).rev() {
-                g[j] ^= self.mul(g[j - 1], root);
-            }
-        }
-        let mut rem = vec![0u8; PARITY];
-        for &d in data {
-            let f = d ^ rem.remove(0);
-            rem.push(0);
-            for (r, &c) in rem.iter_mut().zip(&g[1..]) {
-                *r ^= self.mul(f, c);
-            }
-        }
-        rem
-    }
-
-    /// Puts up to 16 octets right; false when that does not make a word of the code.
-    fn correct(&self, word: &mut [u8]) -> bool {
-        let n = word.len();
-        let syndromes = |w: &[u8]| -> Vec<u8> {
-            (0..PARITY).map(|i| w.iter().fold(0, |r, &b| self.mul(r, self.pow(FIRST_ROOT + i)) ^ b)).collect()
-        };
-        let s = syndromes(word);
-        if s.iter().all(|&v| v == 0) {
-            return true;
-        }
-        // Berlekamp–Massey: the polynomial whose roots are the places of the errors
-        let (mut c, mut b) = (vec![0u8; PARITY + 1], vec![0u8; PARITY + 1]);
-        (c[0], b[0]) = (1, 1);
-        let (mut l, mut m, mut last) = (0usize, 1usize, 1u8);
-        for i in 0..PARITY {
-            let d = (1..=l).fold(s[i], |d, j| d ^ self.mul(c[j], s[i - j]));
-            if d == 0 {
-                m += 1;
-                continue;
-            }
-            let (old, k) = (c.clone(), self.div(d, last));
-            for j in m..=PARITY {
-                c[j] ^= self.mul(k, b[j - m]);
-            }
-            if 2 * l <= i {
-                (l, b, last, m) = (i + 1 - l, old, d, 1);
-            } else {
-                m += 1;
-            }
-        }
-        if l > PARITY / 2 {
-            return false;
-        }
-        let omega: Vec<u8> = (0..PARITY).map(|i| (0..=i.min(l)).fold(0, |r, j| r ^ self.mul(c[j], s[i - j]))).collect();
-        // the odd terms, each one lower: the derivative
-        let slope: Vec<u8> = (1..=l).map(|j| if j % 2 == 1 { c[j] } else { 0 }).collect();
-        for (at, v) in word.iter_mut().enumerate() {
-            let e = n - 1 - at;
-            let inv = self.pow(255 - e);
-            if self.at(&c[..=l], inv) == 0 {
-                let d = self.at(&slope, inv);
-                if d == 0 {
-                    return false;
-                }
-                // Forney, with the first root's place
-                let k = self.pow(e * (256 - FIRST_ROOT));
-                *v ^= self.mul(k, self.div(self.at(&omega, inv), d));
-            }
-        }
-        syndromes(word).iter().all(|&v| v == 0)
-    }
-}
 
 /// `len` bits from bit `at` on: the lowest bit of the first octet is bit 0 (B.3).
 fn field(b: &[u8], at: usize, len: usize) -> u32 {
@@ -359,7 +252,7 @@ fn network(b: &[u8], code: &ReedSolomon) -> Option<(u8, Option<Vec<u8>>)> {
     let mut b = b.to_vec();
     let check = if head & 0x80 == 0 { 3 } else { PARITY };
     let len = b.len().checked_sub(1 + check).filter(|n| *n >= 8 && n % 4 == 0)?;
-    let good = if check == 3 { crc24(&b) == 0 } else { b.len() <= 255 && code.correct(&mut b) };
+    let good = if check == 3 { crc24(&b) == 0 } else { b.len() <= 255 && code.correct(&mut b).is_some() };
     if !good {
         return None;
     }
@@ -1004,7 +897,7 @@ fn all_packets(len: usize, fs: f64, center_hz: f64, read: impl Fn(usize, &mut [C
     if links.is_empty() || (len as f64) < 5e-3 * fs {
         return Vec::new();
     }
-    let code = ReedSolomon::new();
+    let code = reed_solomon();
     let mut out = Vec::new();
     for (link, activity) in links.iter().zip(activity(len, fs, center_hz, &links, &read)) {
         for (a, b) in activity.busy(fs, link.gate) {
@@ -1141,7 +1034,7 @@ pub fn network_packet(data: &[u8], scrambled: bool, parity: bool) -> Vec<u8> {
     let head = 1 | if scrambled { 0 } else { 3 << 5 } | if parity { 0x80 } else { 0 };
     let mut b = vec![head];
     b.extend(if scrambled { on_words(data, xxtea_encrypt) } else { data.to_vec() });
-    let check = if parity { ReedSolomon::new().parity(&b) } else { crc24(&b).to_be_bytes()[1..].to_vec() };
+    let check = if parity { reed_solomon().parity(&b) } else { crc24(&b).to_be_bytes()[1..].to_vec() };
     [b, check].concat()
 }
 
@@ -1448,20 +1341,15 @@ mod tests {
     }
 
     #[test]
-    fn reed_solomon() {
-        let code = ReedSolomon::new();
-        // a primitive polynomial and element: every power another number
-        let mut seen = code.exp;
-        seen.sort();
-        assert!(seen.iter().enumerate().all(|(i, &v)| v as usize == i + 1));
-        // the field itself, by the book: carry-less multiplication modulo x⁸ + x⁴ + x³ + x² + 1
+    fn reed_solomon_puts_octets_right() {
+        let code = reed_solomon();
+        // the field by the book: carry-less multiplication modulo x⁸ + x⁴ + x³ + x² + 1
         let slow = |a: u8, b: u8| {
             (0..8).rev().fold(0u16, |r, i| {
                 let r = if r & 0x80 != 0 { r << 1 ^ 0x11D } else { r << 1 };
                 r ^ if b >> i & 1 == 1 { a as u16 } else { 0 }
             }) as u8
         };
-        assert!((0..=255u8).all(|a| [1, 2, 3, 29, 142, 255].iter().all(|&b| code.mul(a, b) == slow(a, b))));
         let mut rng = Noise(3);
         for len in [41, 100, 223] {
             let data: Vec<u8> = (0..len).map(|_| (rng.uniform() * 256.0) as u8).collect();
@@ -1474,7 +1362,7 @@ mod tests {
                 for k in 0..errors {
                     bad[k * (word.len() / 31) + k % 2] ^= 1 + (rng.uniform() * 255.0) as u8;
                 }
-                assert_eq!(code.correct(&mut bad), errors <= 16, "{len} {errors}");
+                assert_eq!(code.correct(&mut bad).is_some(), errors <= 16, "{len} {errors}");
                 assert_eq!(bad == word, errors <= 16);
             }
         }
@@ -1582,7 +1470,7 @@ mod tests {
         b.truncate(21);
         b[0] |= 1 << 5;
         b.extend(&crc24(&b).to_be_bytes()[1..]);
-        let (version, data) = network(&b, &ReedSolomon::new()).unwrap();
+        let (version, data) = network(&b, &reed_solomon()).unwrap();
         assert_eq!((presentation(version, data.as_deref()).kind, data), ("other", None));
     }
 

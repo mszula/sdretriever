@@ -415,6 +415,9 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       const adsb = entries.find((x) => x.identity?.class === "adsb");
       const sky = beside.sky(adsb?.identity?.adsb);
       for (const a of sky) items.push({ key: `a${a.icao}`, label: aircraftLabel(a), sub: "ADS-B", entry: adsb });
+      const uat = entries.find((x) => x.identity?.uat?.aircraft.length);
+      const uatSky = uat ? recent(uat.identity!.uat!) : [];
+      for (const a of uatSky) items.push({ key: `u${a.icao}`, label: aircraftLabel(a), sub: "UAT", entry: uat });
       // aircraft that hide their address are named by saying so
       for (const { entry, d } of beside.gliders) items.push({ key: `g${d.key}`, label: String(d.message.name ?? d.message.id ?? gliderFacts(d.message)[0]), sub: ismModel(d.message), entry });
       for (const d of beside.drones) items.push({ key: `d${d.key}`, label: droneName(d.drone), sub: "Remote ID", entry: d.entry });
@@ -424,9 +427,10 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
         one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));
       }
       for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {
-        headline: sky.length ? trn(sky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),
+        headline: sky.length + uatSky.length ? trn(sky.length + uatSky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),
         items,
       };
     }

@@ -355,6 +355,13 @@ pub struct Aircraft {
     cpr: [Option<(f64, u32, u32)>; 2],
 }
 
+impl Aircraft {
+    /// A new record, for the decoders of other links (UAT) that fill it themselves.
+    pub(crate) fn heard(icao: String, first_s: f64, level_db: f32) -> Self {
+        Self { icao, first_s, last_s: first_s, level_db, ..Default::default() }
+    }
+}
+
 /// Aircraft built from frames as they come.
 #[derive(Default)]
 pub struct Tracker {

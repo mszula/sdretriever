@@ -64,23 +64,28 @@ export const SCREENS: Screen[] = [
   {
     id: "aviation",
     label: msg("Aviation"),
-    about: msg("Aircraft, gliders and paragliders, air traffic radio and navigation beacons."),
+    about: msg("Aircraft, gliders and paragliders, air traffic radio, navigation beacons and satellites."),
     bands: [
-      [108, 137],
+      // the airband, and the satellites of 137-138 MHz
+      [108, 138],
       // FANET and ADS-L: 866.2 MHz in India, 868.2 and 868.4 in Europe, 920.8 and 923.2 elsewhere
       [866, 870],
       [920, 924],
+      // UAT
+      [977, 979],
       [1080, 1100],
     ],
   },
   {
     id: "voice",
     label: msg("Radio comms"),
-    about: msg("Radio amateurs, ships, emergency services, businesses and cordless phones."),
+    about: msg("Radio amateurs, ships, emergency services, businesses, pagers, trains and cordless phones."),
     bands: [
       [26, 28],
       [136, 175],
       [380, 470],
+      // pagers
+      [929, 932],
       [1880, 1930],
     ],
   },
@@ -125,7 +130,7 @@ export function dialOf(id: ScreenId): Segment[] {
     case "wireless":
       return [seg(2395, 2500, 1.6), seg(5150, 5900)];
     case "aviation":
-      return [seg(108, 137.5, 2), seg(1085, 1095, 0.6)];
+      return [seg(108, 138.2, 2), seg(1085, 1095, 0.6)];
     case "voice":
       return [seg(136, 175), seg(380, 470, 1.6), seg(1880, 1930, 0.6)];
     case "devices":

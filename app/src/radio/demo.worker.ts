@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_voice, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -51,6 +51,10 @@ const SCENE: Emitter[] = [
   { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
   { mhz: 405.3, widthKhz: 12, db: 18, duty: 1 }, // DFM-09 radiosonde
   { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
+  { mhz: 137.25, widthKhz: 8, db: 16, duty: 1 }, // an Orbcomm satellite passing over
+  { mhz: 137.9, widthKhz: 120, db: 18, duty: 1 }, // and a Meteor-M weather satellite
+  { mhz: 169.6125, widthKhz: 12, db: 24, duty: 0.6 }, // pagers, POCSAG at 1200 bit/s
+  { mhz: 153.35, widthKhz: 16, db: 22, duty: 0.6 }, // and FLEX at 1600 symbols/s
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
   { mhz: 777.76, widthKhz: 9000, db: 26, duty: 1 }, // 5G, band n28
@@ -261,6 +265,25 @@ function capture(id: number, centerHz: number, fs: number, seconds: number) {
   const voices = VOICES.filter((v) => Math.abs(v.hz - centerHz) < fs / 2 - 50e3);
   if (voices.length) {
     const [cs8, ...more] = voices.map((v, i) => v.synth(fs, v.hz - centerHz, seconds, id + i));
+    const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
+    for (const m of more) {
+      const other = new Int8Array(m.buffer, m.byteOffset, m.length);
+      for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
+    }
+    captured(id, cs8, fs, centerHz, 20);
+    return;
+  }
+  // the satellites of 137 MHz, the Doppler shift of a pass taking them a few kHz from their channels
+  const sats = ([[137.25e6, "orbcomm"], [137.9e6, "meteor"]] as const).filter(([hz, which]) => Math.abs(hz - centerHz) < fs / 2 - (which === "meteor" ? 150e3 : 50e3));
+  // pagers in Europe's old paging band
+  const pagers = ([[169.6125e6, "POCSAG"], [153.35e6, "FLEX"]] as const).filter(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
+  if (sats.length || pagers.length) {
+    const t = performance.now() / 1000;
+    const parts = [
+      ...sats.map(([hz, which], i) => synth_satellite(which, fs, hz - centerHz, 3000 * Math.sin(t / 200 + i), seconds, id + i)),
+      ...pagers.map(([hz, protocol], i) => synth_pager(protocol, fs, hz - centerHz, seconds, id + 10 + i)),
+    ];
+    const [cs8, ...more] = parts;
     const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
     for (const m of more) {
       const other = new Int8Array(m.buffer, m.byteOffset, m.length);

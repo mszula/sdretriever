@@ -108,6 +108,9 @@ NAN or Bluetooth long range.
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
 | AM voice: finds active carriers and tells speech from ATIS, empty carriers and single packets | `am.rs` | `am` |
+| UAT on 978 MHz (North America): aircraft, and how many uplinks the ground stations sent | `uat.rs` with `rs.rs` | `uat -- FILE.cs8 978 4.56e6` |
+| Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels, no pictures | `meteor.rs` with `psk.rs`, `rs.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
+| Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
 CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel
@@ -127,6 +130,21 @@ hears both. They have been checked on synthetic packets only: none of the record
 VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
 fly.
 
+UAT is the second way American aircraft below 18,000 ft report themselves: binary CPFSK at 1.04 Mbit/s on 978 MHz.
+`uat.rs` reads the short and long frames from aircraft, with Reed-Solomon (30,18) and (48,34), and the ground stations'
+uplinks, six interleaved blocks of (92,72). Aircraft go on the card like ADS-B's: address, callsign, position, height,
+speed. Of an uplink, which carries weather and traffic, only that it came through counts. `rs.rs` is the Reed-Solomon
+code that UAT, ADS-L and Meteor share.
+
+The satellites of 137-138 MHz are heard only while they pass, for ten minutes or so, a few kHz off their channel. Meteor-M
+sends LRPT: QPSK at 72,000 symbols/s, a convolutional code of rate 1/2, the CCSDS scrambler and four interleaved
+Reed-Solomon (255,223) words in each frame. `meteor.rs` finds the carrier from the fourth power, tries the four ways
+the bits can pair up, and counts frames whose four words held, and the instruments' channels (APIDs) in them. It does
+not make pictures, and its 80k mode is not read. Orbcomm sends SDPSK at 4800 symbols/s. `orbcomm.rs` finds its
+synchronisation packet, with the satellite's number, and counts the packets behind it whose Fletcher check holds. Both
+have been checked on synthetic passes only, with noise, Doppler drift and clock error: none of the recordings here
+caught a pass.
+
 ## Voice networks and amateur radio
 
 | Signal | Source | Example |
@@ -137,6 +155,8 @@ fly.
 | D-STAR, System Fusion (YSF), M17, P25 Phase 1, NXDN and dPMR: who talks to whom, no audio | `voice.rs` with `dstar.rs`, `ysf.rs`, `m17.rs`, `p25.rs`, `nxdn.rs`, `dpmr.rs` | `voice -- --scan FILE.cs8 435 10e6` searches every busy channel |
 | APRS: positions (plain, compressed, Mic-E), objects, messages, weather | `aprs.rs` | `aprs -- FILE.cs8 144.5 2e6` |
 | AIS: ships, shore stations and buoys on 161.975 and 162.025 MHz | `ais.rs` | `ais -- FILE.cs8 161.7 2e6` |
+| Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
+| End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 
 Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
 beforehand which of them a narrow channel carries. A mode counts only when its own check held (the CRC of D-STAR's
@@ -153,6 +173,19 @@ the bits coherently, which takes about 2 dB less signal, and keeps only messages
 channels at once and keeps a list of ships: name, kind, flag, size, destination, position, course and speed. The flag
 comes from the country digits of the MMSI. It has been checked on synthetic messages and on a published sentence, not on
 a real recording.
+
+Pagers still call hospital staff, firefighters and technicians. POCSAG sends batches of sixteen 32-bit words behind a
+sync word, FLEX frames of 1.875 s on a 4-minute cycle, and in both each word carries a BCH (31,21) code that corrects
+two bits. `pager.rs` demodulates the channel as FM and tries both. A word counts only when its code holds, and a
+steady tone, which passes the code too, does not. What comes out is the protocol, its speed, and how many pages went to
+how many receivers, as numbers, text or beeps. Addresses are used only to count the receivers, and messages are not
+read. A FLEX frame is longer than the app's 1.5 s capture, so the blocks that came whole are read. Which bit order
+FLEX puts its code in could not be checked against a real network, so both are tried.
+
+The box on the last car of a North American freight train tells the locomotive its brake pressure and whether the
+train is moving, in 1200 bit/s FSK packets with a BCH check. `eot.rs` keeps the latest state of each device. A device
+speaks once a minute or when the pressure changes, so a capture rarely catches one. Both have been checked on synthetic
+signals only: the recordings scanned here had no pager or train.
 
 ## Devices
 

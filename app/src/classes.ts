@@ -63,6 +63,12 @@ const CLASS_LABELS: Record<string, string> = {
   dpmr: "dPMR",
   m17: "M17",
   get radiosonde() { return tr("Radiosonde"); },
+  get pocsag() { return tr("Pagers (POCSAG)"); },
+  get flex() { return tr("Pagers (FLEX)"); },
+  get eot() { return tr("End-of-train device"); },
+  get uat() { return tr("Aircraft (UAT)"); },
+  get meteor_lrpt() { return tr("Meteor weather satellite"); },
+  get orbcomm() { return tr("Orbcomm satellite"); },
   vdl2: "VDL2 (ACARS)",
   acars: "ACARS",
   get ais() { return tr("Ships (AIS)"); },
@@ -287,6 +293,30 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} Bluetooth Classic packet", "{n} Bluetooth Classic packets");
     case "adsl_packets":
       return trn(e.value, "{n} ADS-L packet", "{n} ADS-L packets");
+    case "pager_batches": {
+      // "POCSAG 1200": a batch of POCSAG, a frame of FLEX
+      const [protocol, rate] = (e.detail ?? "").split(" ");
+      return protocol === "FLEX"
+        ? trn(e.value, "{n} FLEX frame, {rate} symbols/s", "{n} FLEX frames, {rate} symbols/s", { rate: rate ?? "" })
+        : trn(e.value, "{n} POCSAG batch, {rate} bit/s", "{n} POCSAG batches, {rate} bit/s", { rate: rate ?? "" });
+    }
+    case "pager_pages":
+      return trn(e.value, "{n} page", "{n} pages");
+    case "eot_packets":
+      return `${trn(e.value, "{n} end-of-train packet", "{n} end-of-train packets")}, ${trn(Number(e.detail), "{n} device", "{n} devices")}`;
+    case "uat_frames": {
+      const frames = trn(e.value, "{n} UAT frame", "{n} UAT frames");
+      const planes = Number(e.detail);
+      return planes ? `${frames}, ${trn(planes, "{n} aircraft", "{n} aircraft")}` : frames;
+    }
+    case "uat_uplinks":
+      return trn(e.value, "{n} ground station uplink", "{n} ground station uplinks");
+    case "lrpt_frames":
+      return trn(e.value, "{n} LRPT frame", "{n} LRPT frames");
+    case "orbcomm_packets":
+      return e.detail
+        ? trn(e.value, "{n} Orbcomm packet, satellite {sat}", "{n} Orbcomm packets, satellite {sat}", { sat: e.detail })
+        : trn(e.value, "{n} Orbcomm packet", "{n} Orbcomm packets");
     case "sonde_frames":
       return trn(e.value, "{n} frame, sonde {serial}", "{n} frames, sonde {serial}", { serial: e.detail ?? "" });
     case "sonde_unnamed":

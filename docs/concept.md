@@ -157,7 +157,10 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Amateur radio, PMR446, CB | 27, 144-146, 430-440, 446 | active channels, repeaters, CTCSS, audio | our own FM/AM demodulator | R H | easy |
-| POCSAG/FLEX pagers | various | detection and parameters | multimon-ng (C) | R | easy |
+| POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | our own (`pocsag.rs`, `flex.rs`, `pager.rs`) | R H | exists, checked on synthetic signals |
+| End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | our own (`eot.rs`) | R H | exists, checked on synthetic signals |
+| UAT | 978 (North America) | aircraft like ADS-B's; ground station uplinks counted | our own (`uat.rs`, `rs.rs`) | H R | exists, checked on synthetic signals |
+| Orbcomm | 137.2-137.8 | satellite number, packets | our own (`orbcomm.rs`, `psk.rs`) | R H | exists, checked on synthetic signals |
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
 | LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates); LoRa APRS: stations and their weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
 | wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95, rtl_433 for mode S | R H | exists, without 169 MHz |
@@ -177,7 +180,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | Z-Wave | 865-869, 908-926 | networks (home ID), number of devices | our own (`zwave.rs`) | R H | exists, checked on synthetic signals |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
-| Meteor-M LRPT | 137.1, 137.9 | pictures of the Earth | SatDump (too big for WASM, our own decoder) + pass prediction | R H | hard, QFH antenna |
+| Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |
 | NOAA APT | 137 | nothing: the last one, NOAA-15, was switched off on 19.08.2025 | - | - | - |
 | ISS, cubesats | 145.8, 435-438 | SSTV, APRS, telemetry | SatNOGS DB | R H | medium |
 | Iridium, Inmarsat | 1616-1626, 1525-1559 | Iridium frames, Inmarsat EGC maritime messages | gr-iridium, JAERO | H | medium, patch antenna |

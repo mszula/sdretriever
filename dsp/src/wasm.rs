@@ -323,6 +323,12 @@ struct Identified {
     btc: Option<crate::btc::Report>,
     /// Aircraft on ADS-L nearer to this target than to any other in the capture.
     adsl: Option<crate::adsl::Report>,
+    /// POCSAG or FLEX: what the network is, without addresses or messages.
+    pager: Option<crate::pager::Summary>,
+    eot: Option<crate::eot::Report>,
+    uat: Option<crate::uat::Report>,
+    meteor: Option<crate::meteor::Report>,
+    orbcomm: Option<crate::orbcomm::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -362,6 +368,11 @@ impl Identified {
             nbiot: None,
             btc: None,
             adsl: None,
+            pager: None,
+            eot: None,
+            uat: None,
+            meteor: None,
+            orbcomm: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -596,6 +607,22 @@ impl Identifier {
             if let Some(s) = &dmr {
                 classify::confirm_dmr(&mut classification, s);
             }
+            // the end-of-train devices of North America's freight trains on their channel
+            let narrow_centre = || crate::am::channel_centre(&iq, fs, *off, 9e3);
+            let long = iq.len() as f64 / fs >= 0.3;
+            let eot_at = (f.width_hz < 40e3 && long && (hz - crate::eot::CHANNEL_HZ).abs() < 30e3).then(narrow_centre);
+            let eot = eot_at.and_then(|at| crate::eot::report(&iq, fs, at));
+            if let Some(r) = &eot {
+                classify::confirm_eot(&mut classification, r);
+            }
+            // pagers where they work: POCSAG's and FLEX's words pass a BCH code
+            let paging = [(25e6, 54e6), (66e6, 88e6), (136e6, 175e6), (400e6, 512e6), (901e6, 902e6), (929e6, 932e6), (940e6, 941e6)];
+            let pager_at = (dmr.is_none() && voice.is_none() && eot.is_none() && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
+                .then(|| eot_at.unwrap_or_else(narrow_centre));
+            let pager = pager_at.and_then(|at| crate::pager::report(&iq, fs, at));
+            if let Some(s) = &pager {
+                classify::confirm_pager(&mut classification, s);
+            }
             // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
             let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) {
                 let l = crate::sonde::heard(&iq, fs, crate::am::carrier_offset(&iq, fs, *off));
@@ -632,6 +659,24 @@ impl Identifier {
             if let Some(s) = &acars {
                 classify::confirm_acars(&mut classification, s);
             }
+            // the satellites of 137-138 MHz: Meteor's LRPT is 120 kHz wide, Orbcomm's channels a few kHz
+            let sats = vdl2.is_none() && acars.is_none() && long && (137e6..=138e6).contains(&hz);
+            let meteor = if sats && f.width_hz > 50e3 { crate::meteor::report(&iq, fs, *off) } else { None };
+            if let Some(r) = &meteor {
+                classify::confirm_meteor(&mut classification, r);
+            }
+            // a sweep's bins are coarse beside a channel of a few kHz: the decoder starts from the carrier itself
+            let orbcomm_at = (sats && meteor.is_none() && f.width_hz < 25e3).then(narrow_centre);
+            let orbcomm = orbcomm_at.and_then(|at| crate::orbcomm::report(&iq, fs, at));
+            if let Some(r) = &orbcomm {
+                classify::confirm_orbcomm(&mut classification, r);
+            }
+            // UAT on its one channel, wherever the target covers it
+            let uat_at = crate::uat::CHANNEL_HZ - center_hz;
+            let uat = if (hz - crate::uat::CHANNEL_HZ).abs() < w / 2.0 + 700e3 && uat_at.abs() < fs / 2.0 - 650e3 { crate::uat::report(&iq, fs, uat_at) } else { None };
+            if let Some(r) = &uat {
+                classify::confirm_uat(&mut classification, r);
+            }
             // both channels together are 70 kHz wide
             let (ais, ais_hz) = if f.width_hz < 100e3 { crate::ais::report(&iq, fs, center_hz, *off, *w).unzip() } else { (None, None) };
             if let Some(s) = &ais {
@@ -642,7 +687,7 @@ impl Identifier {
                 classify::confirm_gsm(&mut classification, r);
             }
             // NB-IoT: a cellular carrier one resource block wide, on its own or beside an LTE carrier
-            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
+            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
                 let half = w.max(180e3) / 2.0 + 60e3;
                 crate::nbiot::carrier(&iq, fs, center_hz, off - half, off + half)
             } else {
@@ -666,7 +711,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -772,13 +817,28 @@ impl Identifier {
                     let best = adsl.as_ref().and_then(|r| r.aircraft.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
                     (best.map(|a| a.freq_hz), best.and_then(|a| [868.2e6, 868.4e6, 869.525e6].into_iter().find(|c| (a.freq_hz - c).abs() < 20e3)))
                 }
+                "pocsag" | "flex" => {
+                    let f0 = pager_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1500.0)))
+                }
+                "eot" => {
+                    let f0 = eot_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, crate::eot::CHANNEL_HZ, 1e9, 5e3)))
+                }
+                "uat" => (Some(crate::uat::CHANNEL_HZ), Some(crate::uat::CHANNEL_HZ)),
+                // the Doppler shift moves them by kHz during a pass: their channels only
+                "meteor_lrpt" => (None, [137.1e6, 137.9e6].into_iter().find(|c| (hz - c).abs() < 40e3)),
+                "orbcomm" => {
+                    let f0 = orbcomm_at.map_or(hz, |a| center_hz + a);
+                    (None, crate::orbcomm::CHANNELS.into_iter().find(|c| (f0 - c).abs() < 8e3))
+                }
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -1152,6 +1212,24 @@ pub fn btc_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue>
 }
 
 /// Adds what `add` puts into a complex buffer onto a cs8 one.
+fn to_cs8(x: &[Complex32]) -> Vec<u8> {
+    x.iter().flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]).collect()
+}
+
+/// The demo's pagers: a POCSAG network ("POCSAG") or a FLEX one ("FLEX") as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_pager(protocol: &str, fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    to_cs8(&crate::pager::synth_capture(protocol, seconds, fs, offset_hz, 0.03, seed as u64))
+}
+
+/// The demo's satellites as cs8 at `fs`, `offset_hz` from the centre: "meteor" (LRPT) or "orbcomm", `doppler_hz` off
+/// their channel.
+#[wasm_bindgen]
+pub fn synth_satellite(which: &str, fs: f64, offset_hz: f64, doppler_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let pass = crate::psk::Pass { seconds, fs, offset_hz: offset_hz + doppler_hz, doppler_hz_s: -20.0, drift_ppm: 0.0, noise: 0.03, start_s: 0.0 };
+    to_cs8(&if which == "meteor" { crate::meteor::synth(&pass, seed as u64) } else { crate::orbcomm::synth(31, &pass, seed as u64) })
+}
+
 fn onto_cs8(cs8: &mut [u8], add: impl FnOnce(&mut [Complex32])) {
     let mut x = cs8_to_complex(cs8);
     add(&mut x);

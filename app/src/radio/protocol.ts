@@ -778,6 +778,56 @@ export type AdslReport = {
   seconds: number;
 };
 
+/** dsp/src/pager.rs: Summary. What a POCSAG or FLEX network is like, without its addresses or messages. */
+export type PagerSummary = {
+  /** "POCSAG" or "FLEX", the one heard most first. */
+  protocols: string[];
+  /** POCSAG's bit rates and FLEX's symbol rates, the most heard first. */
+  rates: number[];
+  /** FLEX: two or four levels. */
+  levels: number | null;
+  words: number;
+  /** POCSAG batches and FLEX frames. */
+  batches: number;
+  pages: number;
+  /** Different receivers among them. */
+  receivers: number;
+  tone: number;
+  numeric: number;
+  alpha: number;
+  other: number;
+  /** FLEX: the cycle and frame of the last frame. */
+  cycle: number | null;
+  frame: number | null;
+  seconds: number;
+};
+
+/** dsp/src/eot.rs: Unit, an end-of-train device. */
+export type EotUnit = {
+  unit: number;
+  pressure_psi: number;
+  battery: "ok" | "low" | "very_low" | null;
+  charge_used_pct: number;
+  moving: boolean;
+  marker_light: boolean;
+  arming: "arming" | "armed" | null;
+  turbine: boolean;
+  packets: number;
+  first_s: number;
+  last_s: number;
+};
+
+export type EotReport = { units: EotUnit[]; packets: number; seconds: number };
+
+/** dsp/src/uat.rs: Report. Aircraft on 978 MHz, and the ground stations' uplinks (counted only). */
+export type UatReport = { frames: number; uplinks: number; stations: number; seconds: number; aircraft: Aircraft[] };
+
+/** dsp/src/meteor.rs: Report. A Meteor satellite's LRPT. */
+export type MeteorReport = { frames: number; corrected: number; spacecraft: number | null; channels: number[]; apids: number[]; seconds: number };
+
+/** dsp/src/orbcomm.rs: Report. */
+export type OrbcommReport = { satellites: number[]; packets: number; messages: number; ephemerides: number; seconds: number };
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -813,6 +863,11 @@ export type Identified = {
   btc: BtcReport | null;
   zwave: ZwaveReport | null;
   adsl: AdslReport | null;
+  pager: PagerSummary | null;
+  eot: EotReport | null;
+  uat: UatReport | null;
+  meteor: MeteorReport | null;
+  orbcomm: OrbcommReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

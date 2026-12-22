@@ -8,6 +8,8 @@ import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
+import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
+import { mergeMeteor, mergeOrbcomm, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import type { AisHeard } from "./ais.ts";
 import { mergeNbiot } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
@@ -16,7 +18,7 @@ import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
+import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -24,7 +26,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 23;
+export const RECOGNITION_VERSION = 24;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -64,7 +66,18 @@ export type Identity = Classification & {
   vor?: VorReport & { at: number };
   /** Wi-Fi networks whose beacons came through here, over all captures. */
   wifi?: { networks: SeenNetwork[]; at: number };
+  /** A pager network: how it works and how busy it is, never whom it pages or what. */
+  pager?: PagerHeard;
+  /** End-of-train devices heard on this channel. */
+  eot?: EotHeard;
+  /** Aircraft on 978 MHz over all captures, and the ground stations' uplinks of the latest that heard any. */
+  uat?: AdsbHeard & { uplinks: number; stations: number };
+  meteor?: MeteorHeard;
+  orbcomm?: OrbcommHeard;
 };
+
+/** What the decoders of paging, trains, UAT and satellites read in a capture. */
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -595,6 +608,7 @@ export class Inventory {
     nr: NrCell | null = null,
     voice: VoiceReport | null = null,
     nbiot: NbiotCell | null = null,
+    more: MoreReadings = {},
   ): Promise<boolean> {
     const e = this.emitters.get(id);
     if (!e) return false;
@@ -653,6 +667,15 @@ export class Inventory {
       };
     }
     if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
+    if (more.pager) e.identity.pager = mergePager(old?.pager, more.pager, now);
+    if (more.eot?.units.length) e.identity.eot = mergeEot(old?.eot, more.eot, now);
+    if (more.uat) {
+      const o = old?.uat;
+      const air = more.uat.aircraft.length || !o ? mergeAircraft(o, more.uat, now) : o;
+      e.identity.uat = more.uat.uplinks || !o ? { ...air, uplinks: more.uat.uplinks, stations: more.uat.stations } : { ...air, uplinks: o.uplinks, stations: o.stations };
+    }
+    if (more.meteor) e.identity.meteor = mergeMeteor(old?.meteor, more.meteor, now);
+    if (more.orbcomm) e.identity.orbcomm = mergeOrbcomm(old?.orbcomm, more.orbcomm, now);
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };

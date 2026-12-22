@@ -29,6 +29,8 @@ import { skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
+import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
+import { recent } from "../aircraft.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
@@ -466,7 +468,10 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort(byFreq);
   const navaids = entries.filter((e) => e.identity?.vor).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
+  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm).sort(byFreq);
+  const uat = entries.find((e) => e.identity?.uat?.aircraft.length);
   const sky = skyOf(snap, adsb?.identity?.adsb);
+  const uatSky = uat ? recent(uat.identity!.uat!) : [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
   // on the same map: what flies low and slow says where it is on 868 MHz
   const marks = gliders.map(gliderMark).filter((a): a is Aircraft => !!a);
@@ -495,6 +500,15 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
         {(snap.tracking || marks.length > 0 || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={[...sky, ...marks]} home={home} />}
         {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
       </Part>
+      {uat && (
+        <Part title={tr("Aircraft on 978 MHz (UAT)")} note={trn(uat.identity!.uat!.aircraft.length, "{n} aircraft", "{n} aircraft")}>
+          {uatSky.some((a) => a.lat !== null) && <AircraftMap aircraft={uatSky} home={home} />}
+          <AircraftTable aircraft={uat.identity!.uat!.aircraft} home={home} />
+          {uat.identity!.uat!.uplinks > 0 && (
+            <p className="t-small muted">{trn(uat.identity!.uat!.stations, "Weather and traffic from {n} ground station.", "Weather and traffic from {n} ground stations.")}</p>
+          )}
+        </Part>
+      )}
       <Part title={tr("Gliders and paragliders (FANET, ADS-L)")} note={gliders.length ? trn(gliders.length, "{n} device", "{n} devices") : undefined}>
         <Tool
           text={tr("They say where they are on {freq}, a few times a minute or more. Weather stations at launch sites use it too.", { freq: freqText(gliderHz()) })}
@@ -554,6 +568,23 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      {satellites.length > 0 && (
+        <Part title={tr("Satellites")}>
+          <Rows
+            selected={selected}
+            items={satellites.map((e) => {
+              const { meteor, orbcomm } = e.identity!;
+              return {
+                ...rowOf(e),
+                name: meteor ? "Meteor-M LRPT" : orbcomm!.satellites.length ? `Orbcomm ${orbcomm!.satellites.join(", ")}` : "Orbcomm",
+                sub: meteor
+                  ? `${trn(meteor.apids.length, "{n} instrument channel", "{n} instrument channels")}, ${when(meteor.at)}`
+                  : `${trn(orbcomm!.packets, "{n} packet", "{n} packets")}, ${when(orbcomm!.at)}`,
+              };
+            })}
+          />
+        </Part>
+      )}
       {(live.length > 0 || saved.length > 0) && (
         <Part title={tr("Radiosondes")}>
           <Rows
@@ -589,7 +620,9 @@ function VoiceSummary({ entries, selected }: Props) {
   // a channel goes under the mode heard there last, with the others after it
   const dmr = entries.filter((e) => dmrLast(e.identity?.dmr, e.identity?.voice));
   const digital = entries.filter((e) => e.identity?.voice && !dmrLast(e.identity.dmr, e.identity.voice));
-  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice);
+  const pagers = entries.filter((e) => e.identity?.pager);
+  const trains = entries.filter((e) => e.identity?.eot);
+  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot);
   const items: Row[] = [
     ...tetra.map((e) => {
       const t = e.identity!.tetra!;
@@ -623,6 +656,10 @@ function VoiceSummary({ entries, selected }: Props) {
       name: e.emitter?.label || tr("DECT base"),
       sub: e.identity!.dect!.bases.map((b) => `${dectMaker(b.ari_class, b.emc)} ${b.rfpi}`).join(", "),
     })),
+    ...pagers.map((e) => ({ ...rowOf(e), name: e.emitter?.label || pagerName(e.identity!.pager!), sub: pagerFacts(e.identity!.pager!).join(", ") })),
+    ...trains.flatMap((e) =>
+      e.identity!.eot!.units.map((u) => ({ ...rowOf(e), key: `${rowOf(e).key}-${u.unit}`, name: tr("End of train {unit}", { unit: u.unit }), sub: [...eotFacts(u), when(u.seen)].join(", ") })),
+    ),
     ...other.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds) })),
   ];
   return (
@@ -634,7 +671,7 @@ function VoiceSummary({ entries, selected }: Props) {
       )}
       <AprsSection />
       <AisSection />
-      {items.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
+      {items.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );
 }

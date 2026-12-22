@@ -100,6 +100,42 @@ pub fn carrier_offset(iq: &[Complex32], fs: f64, offset_hz: f64) -> f64 {
         .map_or(offset_hz, |(_, f)| f)
 }
 
+/// The middle of a narrow FSK channel near `offset_hz`: from its strongest line (one of the tones, as often as not),
+/// the centre of the power over the floor within `half_hz`, taken again from there until it stays.
+pub fn channel_centre(iq: &[Complex32], fs: f64, offset_hz: f64, half_hz: f64) -> f64 {
+    let m = ((fs / 150.0) as usize).next_power_of_two().clamp(1024, 1 << 16);
+    let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(m);
+    let win = crate::sweep::hann(m);
+    let mut psd = vec![0f32; m];
+    for b in iq.chunks_exact(m).take(40) {
+        let mut buf: Vec<Complex32> = b.iter().zip(&win).map(|(v, w)| v * *w).collect();
+        fft.process(&mut buf);
+        for (k, v) in buf.iter().enumerate() {
+            psd[(k + m / 2) % m] += v.norm_sqr();
+        }
+    }
+    let bin = fs / m as f64;
+    let freq = |k: usize| (k as f64 - (m / 2) as f64) * bin;
+    let near: Vec<usize> = (0..m).filter(|&k| (freq(k) - offset_hz).abs() <= 60e3).collect();
+    let Some(&peak) = near.iter().max_by(|&&a, &&b| psd[a].total_cmp(&psd[b])) else { return offset_hz };
+    let mut floor: Vec<f32> = near.iter().map(|&k| psd[k]).collect();
+    floor.sort_by(f32::total_cmp);
+    let floor = floor[floor.len() / 4];
+    let mut c = freq(peak);
+    for _ in 0..4 {
+        let (mut w, mut s) = (0f64, 0f64);
+        for &k in near.iter().filter(|&&k| (freq(k) - c).abs() <= half_hz) {
+            let e = (psd[k] - floor).max(0.0) as f64;
+            (w, s) = (w + e, s + e * freq(k));
+        }
+        if w <= 0.0 {
+            break;
+        }
+        c = s / w;
+    }
+    c
+}
+
 /// Looks at the AM signal at `offset_hz`; None for captures too short to judge (under 0.3 s).
 pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let mut d = AmDemod::new(fs, offset_hz);

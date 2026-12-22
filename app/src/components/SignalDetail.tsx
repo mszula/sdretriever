@@ -26,6 +26,8 @@ import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import type { BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
 import { recent, type AdsbHeard, type SeenAircraft } from "../aircraft.ts";
+import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
+import type { MeteorHeard, OrbcommHeard } from "../satellites.ts";
 import { radioError } from "../activity.ts";
 import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, type Entry } from "../signals.ts";
@@ -52,10 +54,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -74,14 +76,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "btc", "adsl"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee and Bluetooth Classic only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "ais", "vdl2", "nbiot"].includes(identity?.class ?? "")));
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["tetra", "ism_device", "wmbus", "zwave", "gsm", "nbiot", "adsl", "ais"].includes(identity?.class ?? "") &&
+    !["tetra", "ism_device", "wmbus", "zwave", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq);
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
@@ -152,6 +154,10 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
         <DmrBlock freq={freq} emitterId={emitter?.id} saved={identity?.dmr ?? null} savedVoice={identity?.voice ?? null} canListen={canDmr} />
       )}
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
+      {identity?.pager && <PagerBlock pager={identity.pager} />}
+      {identity?.eot && <EotBlock eot={identity.eot} />}
+      {identity?.uat && <UatBlock uat={identity.uat} home={home} />}
+      {(identity?.meteor || identity?.orbcomm) && <SatelliteBlock meteor={identity.meteor} orbcomm={identity.orbcomm} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
         <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
@@ -414,6 +420,68 @@ function NrBlock({ cell }: { cell: NrCell }) {
           : !nrNames(cell)
             ? tr("This carrier works only together with LTE, so it doesn't say whose it is.")
             : tr("Operator and cell ID will come with SIB1.")}
+      </p>
+    </Reads>
+  );
+}
+
+function PagerBlock({ pager }: { pager: PagerHeard }) {
+  return (
+    <Reads title={pagerName(pager)}>
+      <Facts
+        rows={[
+          [tr("Last capture"), pagerFacts(pager).join(", ")],
+          pager.total > pager.pages && [tr("Pages heard here"), num(pager.total)],
+          [tr("Last heard"), clock(pager.at)],
+        ]}
+      />
+      <p className="t-small muted">{tr("SDRetriever counts the pages and shows neither whom they are for nor what they say.")}</p>
+    </Reads>
+  );
+}
+
+function EotBlock({ eot }: { eot: EotHeard }) {
+  return (
+    <Reads title={tr("End of train")}>
+      <Facts rows={eot.units.slice(0, 8).map((u): [string, string] => [String(u.unit), [...eotFacts(u), ago(u.seen)].join(", ")])} />
+      <p className="t-small muted">{tr("The box on the last car of a freight train. It tells the locomotive the brake pressure.")}</p>
+    </Reads>
+  );
+}
+
+function UatBlock({ uat, home }: { uat: AdsbHeard & { uplinks: number; stations: number }; home: Point | null }) {
+  const onMap = recent(uat).filter((a) => a.lat !== null);
+  return (
+    <Reads title={tr("Aircraft on 978 MHz (UAT)")}>
+      <p className="muted">{trn(uat.aircraft.length, "{n} aircraft heard here, the last at {time}.", "{n} aircraft heard here, the last at {time}.", { time: clock(uat.at) })}</p>
+      {onMap.length > 0 && <AircraftMap aircraft={onMap} home={home} />}
+      {uat.aircraft.length > 0 && <AircraftTable aircraft={uat.aircraft} home={home} />}
+      {uat.uplinks > 0 && <p className="t-small muted">{trn(uat.stations, "Weather and traffic from {n} ground station.", "Weather and traffic from {n} ground stations.")}</p>}
+    </Reads>
+  );
+}
+
+function SatelliteBlock({ meteor, orbcomm }: { meteor?: MeteorHeard; orbcomm?: OrbcommHeard }) {
+  return (
+    <Reads title={meteor ? "Meteor-M LRPT" : "Orbcomm"}>
+      {meteor && (
+        <Facts
+          rows={[
+            meteor.apids.length > 0 && [tr("Instrument channels"), meteor.apids.join(", ")],
+            [tr("Last heard"), clock(meteor.at)],
+          ]}
+        />
+      )}
+      {orbcomm && (
+        <Facts
+          rows={[
+            orbcomm.satellites.length > 0 && [tr("Satellites"), orbcomm.satellites.join(", ")],
+            [tr("Last heard"), clock(orbcomm.at)],
+          ]}
+        />
+      )}
+      <p className="t-small muted">
+        {meteor ? tr("A Russian weather satellite. It sends pictures of the Earth as it passes over.") : tr("Satellites carrying short messages from trackers on ships, trucks and machines.")}
       </p>
     </Reads>
   );

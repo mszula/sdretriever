@@ -213,13 +213,20 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "wpan" => &[(2400.0, 2485.0)],
         // India and Europe; the Americas, Australia and East Asia
         "zwave" => &[(865.0, 870.0), (908.0, 927.0)],
+        // paging: low VHF, VHF, UHF, and the narrowband PCS and paging bands of 900 MHz
+        "pocsag" | "flex" => &[(25.0, 54.0), (66.0, 88.0), (136.0, 175.0), (400.0, 512.0), (901.0, 902.0), (929.0, 932.0), (940.0, 941.0)],
+        // North America's end-of-train channel (and the head's)
+        "eot" => &[(452.9, 453.0), (457.9, 458.0)],
+        "uat" => &[(977.0, 979.0)],
+        // the satellites' band of 137-138 MHz
+        "meteor_lrpt" | "orbcomm" => &[(137.0, 138.0)],
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -387,6 +394,54 @@ pub fn confirm_lora(c: &mut Classification, r: &crate::lora::Report) {
     if let Some(sw) = best.sync_word {
         c.evidence.push(ev_d("lora_sync", sw as f32, format!("0x{sw:02X}")));
     }
+}
+
+/// Pagers: POCSAG batches or FLEX frames whose words passed their BCH code, and how many pages they carried.
+pub fn confirm_pager(c: &mut Classification, s: &crate::pager::Summary) {
+    let Some(&protocol) = s.protocols.first() else { return };
+    c.class = if protocol == crate::flex::MODE { "flex" } else { "pocsag" };
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("pager_batches", s.batches as f32, format!("{protocol} {}", s.rates.first().copied().unwrap_or(0))));
+    if s.pages > 0 {
+        c.evidence.push(ev("pager_pages", s.pages as f32));
+    }
+}
+
+/// An end-of-train device: packets whose check held, and how many devices sent them.
+pub fn confirm_eot(c: &mut Classification, r: &crate::eot::Report) {
+    c.class = "eot";
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("eot_packets", r.packets as f32, r.units.len().to_string()));
+}
+
+/// UAT: aircraft frames and ground uplinks whose Reed–Solomon code held.
+pub fn confirm_uat(c: &mut Classification, r: &crate::uat::Report) {
+    c.class = "uat";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("uat_frames", r.frames as f32, r.aircraft.len().to_string()));
+    if r.uplinks > 0 {
+        c.evidence.push(ev("uat_uplinks", r.uplinks as f32));
+    }
+}
+
+/// A Meteor satellite's LRPT: frames whose four Reed–Solomon words held.
+pub fn confirm_meteor(c: &mut Classification, r: &crate::meteor::Report) {
+    c.class = "meteor_lrpt";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("lrpt_frames", r.frames as f32, r.apids.len().to_string()));
+}
+
+/// An Orbcomm satellite: packets whose check held, behind a synchronisation packet with the satellite's number.
+pub fn confirm_orbcomm(c: &mut Classification, r: &crate::orbcomm::Report) {
+    c.class = "orbcomm";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    let sats = r.satellites.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+    c.evidence.push(ev_d("orbcomm_packets", r.packets as f32, sats));
 }
 
 /// Utility meters: wireless M-Bus telegrams whose address passed its CRC.

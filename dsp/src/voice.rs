@@ -594,6 +594,14 @@ pub(crate) struct Air {
     pub start_s: f64,
 }
 
+/// The noise (as `Air::noise`) that leaves a signal of `power` (0.09 for FM at 0.3) `snr_db` over it within `band_hz`.
+#[cfg(test)]
+pub(crate) fn noise_for(snr_db: f64, power: f64, band_hz: f64, fs: f64) -> f32 {
+    let total = power / 10f64.powf(snr_db / 10.0) * fs / band_hz;
+    // uniform from −½ to ½ in each part: a variance of 1/12
+    (6.0 * total).sqrt() as f32
+}
+
 /// Samples a symbol that pulses are given at.
 pub(crate) const PULSE_SPS: usize = 10;
 
