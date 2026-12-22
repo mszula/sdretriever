@@ -430,6 +430,8 @@ struct Sent<'a> {
     #[serde(flatten)]
     identified: &'a Identified,
     constellation: Option<crate::constellation::Constellation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    carrier_constellations: Vec<crate::constellation::Constellation>,
 }
 
 impl Identified {
@@ -445,11 +447,23 @@ impl Identified {
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
-            .or_else(|| own(self.nr.iter().find_map(|c| c.constellation.as_ref())))
+    }
+
+    /// LTE and 5G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
+    /// app gives a signal the one of the carrier it is on.
+    fn carrier_constellations(&self) -> Vec<crate::constellation::Constellation> {
+        use crate::constellation::Constellation;
+        let on = |c: Option<&Constellation>, hz: f64| c.map(|c| Constellation { freq_hz: Some(hz), ..c.clone() });
+        self.lte
+            .iter()
+            .filter_map(|c| on(c.cell.as_ref()?.constellation.as_ref(), c.freq_hz))
+            .chain(self.nr.iter().filter_map(|c| on(c.constellation.as_ref(), c.freq_hz)))
+            .collect()
     }
 
     fn sent(&self) -> Sent<'_> {
-        Sent { identified: self, constellation: self.constellation() }
+        let carrier_constellations = self.carrier_constellations();
+        Sent { identified: self, constellation: self.constellation(), carrier_constellations }
     }
 }
 

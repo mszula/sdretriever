@@ -954,6 +954,8 @@ export type Constellation = {
   ideal: number[];
   mer_db: number;
   symbols: number;
+  /** The carrier it was read on, where one capture holds several (LTE, 5G). */
+  freq_hz?: number;
 };
 
 /** One target's result from a capture (`wasm::Identified`). */
@@ -1015,6 +1017,8 @@ export type Identified = {
   ism?: IsmEvent[] | null;
   /** From the decoder that read the target, when it demodulates (not from pulse captures). */
   constellation?: Constellation | null;
+  /** LTE and 5G: one for each carrier whose broadcast channel was read, with its `freq_hz`. */
+  carrier_constellations?: Constellation[];
 };
 
 /** dsp/src/acars.rs: Acars, a message as VHF ACARS and VDL2 carry it. */

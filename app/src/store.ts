@@ -34,7 +34,7 @@ import { AIRSPY_USB_FILTERS } from "./radio/airspy.ts";
 import { AIRSPYHF_USB_FILTERS } from "./radio/airspyhf.ts";
 import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
 import { RTL_USB_FILTERS } from "./radio/rtlsdr-ids.ts";
-import { carriersAt, nrCentres, nrNames } from "./carriers.ts";
+import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
@@ -1827,7 +1827,7 @@ class Store {
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,
-          constellation: r.constellation,
+          constellation: constellationAt(r, at),
         });
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {

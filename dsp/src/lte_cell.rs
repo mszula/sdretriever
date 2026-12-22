@@ -261,6 +261,26 @@ pub(crate) fn combine(y: &[Complex32], h: &[[Complex32; 4]], ports: usize) -> Ve
     out
 }
 
+/// The combined symbols divided by what the channel gave each one: points on the constellation that was sent.
+pub(crate) fn equalised(y: &[Complex32], h: &[[Complex32; 4]], ports: usize) -> Vec<Complex32> {
+    let pairs: &[(usize, usize)] = if ports == 2 { &[(0, 1)] } else { &[(0, 2), (1, 3)] };
+    let group = 2 * pairs.len();
+    // as `combine` weighs them: one port's channel, or the two of a pair averaged over its two elements
+    let gain = |i: usize| -> f32 {
+        if ports == 1 {
+            return h[i][0].norm_sqr();
+        }
+        let (at, j) = (i / group * group, i % group / 2);
+        let (pa, pb) = pairs[j];
+        match (h.get(at + 2 * j), h.get(at + 2 * j + 1)) {
+            (Some(h0), Some(h1)) => ((h0[pa] + h1[pa]) * 0.5).norm_sqr() + ((h0[pb] + h1[pb]) * 0.5).norm_sqr(),
+            _ => 0.0,
+        }
+    };
+    let z = combine(y, h, ports);
+    z.iter().enumerate().filter(|&(i, _)| gain(i) > 1e-12).map(|(i, v)| v / gain(i)).collect()
+}
+
 pub(crate) fn qpsk_llr(z: &[Complex32]) -> Vec<f32> {
     z.iter().flat_map(|v| [v.re, v.im]).collect()
 }
@@ -917,6 +937,9 @@ pub struct CellInfo {
     pub si_tries: u32,
     pub si_found: u32,
     pub sib1: Option<Sib1>,
+    /// The broadcast channel of the frames whose MIB agreed.
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
 
 /// Time-domain PSS of `n2` for a layout (no cyclic prefix).
@@ -1047,9 +1070,11 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Op
     Mixer::new(cfo1, FS_1).process(&mut y1);
     let p0 = subframe0_parity(&y1, pos, pci, tdd)?;
     let t1 = pss_time(lay1, n2);
-    let mut info = CellInfo { pci, tdd, cfo_hz: cfo1 as f32, frames: 0, mib_ok: 0, mib: None, si_tries: 0, si_found: 0, sib1: None };
-    // MIB of every whole frame
+    let mut info =
+        CellInfo { pci, tdd, cfo_hz: cfo1 as f32, frames: 0, mib_ok: 0, mib: None, si_tries: 0, si_found: 0, sib1: None, constellation: None };
+    // MIB of every whole frame, and where its broadcast channel's symbols lay
     let mut mibs: Vec<(usize, Mib)> = Vec::new();
+    let mut points: Vec<(usize, Vec<Complex32>)> = Vec::new();
     let mut frame = 0;
     loop {
         let expect = p0 + frame * 19200;
@@ -1063,6 +1088,9 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Op
             let est = estimate(&g, lay1, pci, 0, 4);
             if let Some(m) = decode_pbch(&g, &est, lay1, pci) {
                 info.mib_ok += 1;
+                let res = pbch_res(lay1, pci);
+                let y: Vec<Complex32> = res.iter().map(|&(l, k)| g[l][k]).collect();
+                points.push((frame, equalised(&y, &channels_at(&est, &res), m.ports as usize)));
                 mibs.push((frame, m));
             }
         }
@@ -1078,6 +1106,12 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Op
         None => return Some(info),
     };
     info.mib = Some(mib.clone());
+    let agreeing: Vec<Complex32> = points
+        .into_iter()
+        .filter(|(f, _)| mibs.iter().any(|(g, o)| g == f && o.n_rb == mib.n_rb && o.ports == mib.ports))
+        .flat_map(|(_, p)| p)
+        .collect();
+    info.constellation = crate::constellation::measure("qpsk", 2, &agreeing, &crate::constellation::square(4));
     // the whole carrier
     let lay = Layout::for_rb(mib.n_rb as usize);
     let m = lay.m();
@@ -1626,6 +1660,23 @@ mod tests {
             assert_eq!(sib1.tac, 0x2B4D);
             assert_eq!(sib1.cell_id, 0x01E_2A33);
             assert_eq!(sib1.plmns[0].mnc, "02");
+        }
+    }
+
+    #[test]
+    fn the_broadcast_channels_constellation() {
+        // one, two and four ports: transmit diversity combined, each point against what its channel gave it
+        let mer = |ports: usize, noise: f32| {
+            let c = cell(ports, 25, false);
+            let (x, fs) = synth::downlink(&c, 50, noise, 3);
+            let info = read(&x, fs, 0.0, Some(c.pci), None).expect("a cell");
+            let k = info.constellation.unwrap_or_else(|| panic!("no constellation ({ports} ports, noise {noise})"));
+            assert_eq!((k.modulation, k.ideal.len()), ("qpsk", 8));
+            k.mer_db
+        };
+        for ports in [1, 2, 4] {
+            let (clean, noisy) = (mer(ports, 0.02), mer(ports, 0.1));
+            assert!(clean > 20.0 && noisy < clean - 6.0 && noisy > 4.0, "{ports} ports: {clean} {noisy}");
         }
     }
 

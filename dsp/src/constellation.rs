@@ -36,6 +36,9 @@ pub struct Constellation {
     pub mer_db: f32,
     /// Symbols measured.
     pub symbols: u32,
+    /// The carrier it was read on, where one capture holds several (LTE, 5G).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freq_hz: Option<f64>,
 }
 
 /// `m` phases a turn, the first at `first` radians.
@@ -103,7 +106,7 @@ pub fn measure(modulation: &'static str, dims: u8, points: &[Complex32], ideal: 
         }
     }
     let ideal = ideal.iter().flat_map(|v| if dims == 2 { vec![to_i8(v.re), to_i8(v.im)] } else { vec![to_i8(v.re)] }).collect();
-    Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32 })
+    Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32, freq_hz: None })
 }
 
 /// Levels of frequency shift keying, in any unit: what a tuning error adds comes off (the symbols are taken to be

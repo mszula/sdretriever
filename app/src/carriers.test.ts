@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { carriersAt, mergeNbiot, nrBand, nrCentres, nrNames } from "./carriers.ts";
-import type { Classification, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
+import { carriersAt, constellationAt, mergeNbiot, nrBand, nrCentres, nrNames } from "./carriers.ts";
+import type { Classification, Constellation, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const cls = (c: string): Classification => ({ class: c, family: "cellular", confidence: 0.95, evidence: [] }) as Classification;
 
@@ -46,6 +46,20 @@ test("LTE and 5G side by side in one capture: each piece gets its own", () => {
   assert.equal(right.lte, null);
   assert.equal(right.nr?.pci, 512);
   assert.equal(right.c.class, "nr");
+});
+
+test("each piece shows the constellation of its own carrier", () => {
+  const k = (freq_hz: number | undefined, mer_db: number): Constellation => ({ modulation: "qpsk", dims: 2, points: [], ideal: [], mer_db, symbols: 480, freq_hz });
+  const r = { classification: cls("lte"), lte: [lte(1815e6, 18e6), lte(1835e6, 18e6), lte(1855e6, 18e6)], nr: [nr(1843e6, { scs_khz: 15, bands: ["n3"] })] };
+  const one = { ...r, constellation: null, carrier_constellations: [k(1815e6, 21), k(1835e6, 14), k(1843e6, 9)] };
+  const mer = (hz: number) => constellationAt(one, carriersAt(r, hz))?.mer_db;
+  assert.deepEqual([mer(1816e6), mer(1834e6)], [21, 14]);
+  // a carrier whose broadcast channel was not read shows none, not its neighbour's
+  assert.equal(mer(1856e6), undefined);
+  // 5G sharing a carrier with LTE: the LTE cell's first
+  assert.equal(mer(1840e6), 14);
+  // what a decoder read of the target itself comes first
+  assert.equal(constellationAt({ ...one, constellation: k(undefined, 30) }, carriersAt(r, 1816e6))?.mer_db, 30);
 });
 
 test("one carrier shared by LTE and 5G keeps both", () => {

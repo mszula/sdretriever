@@ -1,7 +1,7 @@
 // Which of the LTE and 5G carriers found in a capture a detected piece of spectrum belongs to, and what a 5G cell says
 // about where it is. A capture often holds several operators' carriers, and the sweep breaks one carrier into pieces.
 import { lteWidthMhz } from "./plmn.ts";
-import type { Classification, Identified, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
+import type { Classification, Constellation, Identified, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const lteWidth = (c: LteCarrier) =>
   // the width the cell gave in its MIB, else the occupied block it was found in
@@ -43,6 +43,13 @@ export function carriersAt(r: Pick<Identified, "classification" | "lte" | "nr">,
   // a cell found in the capture, but not on this piece
   if (!nr && c.class === "nr") return { c: { ...c, class: "ofdm_lte_nr", confidence: 0.7 }, lte, nr };
   return { c, lte, nr };
+}
+
+/** The piece's constellation: from its decoder, or that of the LTE or 5G carrier `carriersAt` put it on, never a
+ *  neighbouring carrier's. */
+export function constellationAt(r: Pick<Identified, "constellation" | "carrier_constellations">, at: { lte: LteCarrier | null; nr: NrCell | null }): Constellation | null | undefined {
+  const of = (c: { freq_hz: number } | null) => (c ? r.carrier_constellations?.find((k) => k.freq_hz === c.freq_hz) : undefined);
+  return r.constellation ?? of(at.lte) ?? of(at.nr);
 }
 
 /** This carrier broadcasts SIB1 (operator, cell identity): k_SSB below 24 (TS 38.213, 4.1). The others work only

@@ -47,6 +47,10 @@ points for the card. Only a decoder that read something hands its points over, s
 | Wi-Fi, V2X | the equalised data carriers of frames with a good FCS, the richest modulation heard ten symbols or more |
 | DAB | the change of phase between symbols, each carrier against its own level |
 | 5G NR | the broadcast channel (PBCH) of the block whose MIB was read |
+| LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |
+
+One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
+signal shows only that of the carrier it is on.
 
 A carrier that is off, a wrong clock or multipath shows as clouds that turn, smear or stretch. With a good receiver
 MER is the signal-to-noise ratio at the decisions, but a decoder's loops can set a ceiling of their own: the DMR
