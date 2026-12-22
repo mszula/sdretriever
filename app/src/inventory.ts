@@ -15,6 +15,7 @@ import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
+import { waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
@@ -656,7 +657,7 @@ export class Inventory {
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
     if (rds) e.rds = rds;
-    e.tries = e.identity.confidence < 0.6 || (e.rds && !e.rds.ps_complete) ? (e.tries ?? 0) + 1 : 0;
+    e.tries = waitsForMore(e) ? (e.tries ?? 0) + 1 : 0;
     await this.db.put("emitters", e);
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through
     const cur = e.identity;

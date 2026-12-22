@@ -236,6 +236,8 @@ export type RadioState = {
   /** Share of the software sweep in progress done so far (RTL), 0–1, and where it is. */
   progress: number;
   atHz?: number;
+  /** The band the radio hears outside the sweep (a session), and when it last came, ms; none while it sweeps. */
+  live?: { lo: number; hi: number; at: number };
   /** How much of the look around before the next round of recognition is done, 0–1. */
   look: number;
   mbps: number;
@@ -1018,7 +1020,7 @@ class Store {
       case "row": {
         // a software sweep's preview holds the steps done so far: the rest of the band keeps what was there before
         const row = m.partial ? overlay(r.row, m.row, 0, m.row.length) : m.row;
-        const patch: Partial<RadioState> = { row, status: "scanning", error: undefined, ...this.line(id, row) };
+        const patch: Partial<RadioState> = { row, status: "scanning", error: undefined, live: undefined, ...this.line(id, row) };
         if (m.partial) {
           patch.progress = m.progress ?? 0;
           patch.atHz = m.atHz;
@@ -1042,7 +1044,8 @@ class Store {
         // what the radio receives while it does not sweep: the map and the waterfall go on there
         if (!r.grid) break;
         const row = overlay(r.row, m.values, m.start, r.grid.bins);
-        this.setRadio(id, { row, ...this.line(id, row) });
+        const lo = r.grid.startHz + m.start * r.grid.binHz;
+        this.setRadio(id, { row, live: { lo, hi: lo + m.values.length * r.grid.binHz, at: Date.now() }, ...this.line(id, row) });
         break;
       }
       case "stopped":
@@ -2783,6 +2786,11 @@ export function nameOf(e: Emitter): string {
 /** "Fineoffset-WH65B 191" for the journal; "Unrecognised transmitter, code 5a0c3d8". */
 /** The aircraft to show: live while tracking, otherwise the newer of the sky when tracking last ended and the one
  *  saved on the ADS-B signal's card. */
+/** The bands the radios hear live outside the sweep right now. */
+export function liveBands(snap: Snapshot, now = Date.now()): { lo: number; hi: number }[] {
+  return Object.values(snap.radios).flatMap((r) => (r.live && now - r.live.at < 3000 ? [r.live] : []));
+}
+
 export function skyOf(snap: Snapshot, saved: AdsbHeard | undefined): Aircraft[] {
   if (snap.tracking) return snap.tracking.aircraft;
   const heard = snap.skyHeard;

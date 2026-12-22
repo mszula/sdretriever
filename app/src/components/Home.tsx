@@ -21,6 +21,7 @@ import { knownEntries, shownFreq, type Entry } from "../signals.ts";
 import { sondeName } from "../sonde.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { recent } from "../aircraft.ts";
+import { modesHeard } from "../voice.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
@@ -431,8 +432,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
     }
     case "voice": {
       for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.dmr)) one(e, "DMR", freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.voice && !x.identity.dmr)) one(e, e.identity!.voice!.modes.join(", "), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.dmr || x.identity?.voice)) one(e, modesHeard(e.identity!.dmr, e.identity!.voice).join(", "), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), freqText(shownFreq(e)));
       const { aprs, ships } = beside;
       if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });

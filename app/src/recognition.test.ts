@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import type { Emitter } from "./inventory.ts";
 import type { DetectedSignal } from "./radio/protocol.ts";
-import { keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate } from "./recognition.ts";
+import { keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, urges, waitsForMore, type Candidate } from "./recognition.ts";
 
 const V = 1;
 const MIN = 60_000;
@@ -51,6 +51,19 @@ test("a narrowband cell without a name is asked again, more and more rarely; one
   assert.ok(needsCapture(emitter(cell(null)), 11 * MIN, V));
   assert.ok(!needsCapture(emitter(cell(null), { tries: 3 }), 11 * MIN, V));
   assert.ok(!needsCapture(emitter(cell(0x1234567)), 600 * MIN, V));
+});
+
+test("a cell that has not given its name yet waits longer after each capture without it", () => {
+  const lte = (sib1: boolean) => ({ class: "lte", confidence: 0.99, lte: { cells: [{ pci: 1 }], cell: sib1 ? { sib1: {} } : null } }) as unknown as Partial<Emitter["identity"]>;
+  assert.ok(waitsForMore(emitter(lte(false))));
+  assert.ok(!waitsForMore(emitter(lte(true))));
+  assert.ok(needsCapture(emitter(lte(false)), 11 * MIN, V));
+  assert.ok(!needsCapture(emitter(lte(false), { tries: 3 }), 11 * MIN, V));
+  assert.ok(needsCapture(emitter(lte(false), { tries: 3 }), 41 * MIN, V));
+  // OFDM that looks like DAB or DVB-T: a decoder may still name it
+  assert.ok(waitsForMore(emitter({ class: "ofdm_dab", confidence: 0.8 })));
+  // a confident answer waits for nothing
+  assert.ok(!waitsForMore(emitter({})));
 });
 
 test("a transmitter on the edge of steady is not captured every time it changes its mind", () => {

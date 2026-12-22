@@ -149,7 +149,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | AM, shortwave | 0.5-30 | stations, audio, FT8/WSPR | our own (`am.rs`), ft8_lib (C) | R (V4) | hard because of hardware |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
 | ADS-B | 1090 | callsign, altitude, position → map | our own (`adsb.rs`) | R H | exists |
-| ADS-L, FANET | 868.2, 868.4, 869.525 (FANET also 915-928 outside Europe) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
+| ADS-L, FANET | 868.2, 868.4, 869.525 (FANET elsewhere 920.8, 923.2 or 866.2) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |

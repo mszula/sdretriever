@@ -25,6 +25,16 @@ function sourceName(x: string): string {
   }
 }
 
+/** Whether DMR is what was heard last on a channel. One that carried DMR once and NXDN since is an NXDN channel. */
+export const dmrLast = (dmr: Pick<DmrHeard, "at"> | undefined, voice: Pick<VoiceHeard, "at"> | undefined): boolean => !!dmr && (!voice || dmr.at >= voice.at);
+
+/** The modes heard on a channel, the one heard last first. */
+export function modesHeard(dmr: Pick<DmrHeard, "at"> | undefined, voice: Pick<VoiceHeard, "at" | "modes"> | undefined): string[] {
+  const d = dmr ? ["DMR"] : [];
+  const v = voice?.modes ?? [];
+  return dmrLast(dmr, voice) ? [...d, ...v] : [...v, ...d];
+}
+
 export const sourcesText = (s: string[]): string => s.map(sourceName).join(", ");
 
 type Untimed<T> = Omit<T, "first_s" | "last_s">;

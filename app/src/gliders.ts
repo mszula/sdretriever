@@ -16,9 +16,17 @@ export const isAdsl = (ev: IsmEvent) => ev.model === ADSL;
 /** An aircraft or a station of theirs, which the page about aircraft shows. */
 export const isGlider = (ev: IsmEvent) => ev.model === FANET || ev.model === ADSL;
 
-/** Where to listen for them: with Europe's sensors on 868.3 MHz, whose monitor covers FANET's channel and all of
- *  ADS-L's; elsewhere FANET shares the band with the region's LoRa. */
-export const gliderHz = (): number => region().ism.find((hz) => hz >= 863e6 && hz <= 870e6) ?? region().lora;
+/** How far from its centre a monitor (4 MHz wide) hears a channel whole. */
+const REACH_HZ = 1.5e6;
+
+/** Where to listen for them: on a monitor the region has anyway (Europe's sensors on 868.3 MHz cover FANET's channel
+ *  and all of ADS-L's), if one reaches all of FANET's channels there, else between them. ADS-L is only in Europe. */
+export function gliderHz(r = region()): number {
+  const reaches = (hz: number) => r.fanet.every((ch) => Math.abs(ch - hz) <= REACH_HZ);
+  const lo = Math.min(...r.fanet);
+  const hi = Math.max(...r.fanet);
+  return [...r.ism, r.lora].find(reaches) ?? (lo + hi) / 2;
+}
 
 /** Fields of a message without the ones it did not fill: an earlier message's stay. */
 function filled(o: Record<string, string | number | boolean | null | undefined>): Partial<IsmEvent> {

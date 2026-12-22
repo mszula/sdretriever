@@ -10,7 +10,7 @@ import { INKS, inkOfCategory } from "../inks.ts";
 import { entryInk, flagName } from "../names.ts";
 import { region } from "../region.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
-import { store, useStore, type RadioState, type Snapshot } from "../store.ts";
+import { liveBands, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
 
 export type View = { lo: number; hi: number };
@@ -137,6 +137,14 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
   const named = bands.filter((b) => b.label !== null);
   const total = base + 26 + (named.length ? 17 : 0);
   const reach = reachOf(Object.values(snap.radios));
+  // what a session hears goes on the map live: on a wide view a slice of a pixel or two, marked so it is seen
+  const lives = liveBands(snap).flatMap((b) => {
+    const x0 = xOf(ax, b.lo);
+    const x1 = xOf(ax, b.hi);
+    if (x0 === null || x1 === null) return [];
+    const w = Math.max(4, x1 - x0);
+    return [{ key: `${b.lo}`, x: (x0 + x1) / 2 - w / 2, w }];
+  });
   const needles = needlesOf(snap).flatMap((n) => {
     const x = xOf(ax, n.hz);
     return x === null ? [] : [{ ...n, x, w: textWidth(n.label) + 12 }];
@@ -227,6 +235,9 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
             <text key={b.key} className="faint" x={(b.x0 + b.x1) / 2} y={base + 39} textAnchor="middle">
               {b.label}
             </text>
+          ))}
+          {lives.map((b) => (
+            <rect key={b.key} className="live-band" x={b.x} y={TOP} width={b.w} height={base - TOP} />
           ))}
           {cursor !== null && <line className="cursor" x1={cursor} x2={cursor} y1={TOP} y2={base} />}
           {needles.map((n) => (

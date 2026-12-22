@@ -31,6 +31,7 @@ export const misc: Dict = {
 
   // Spectrum map and waterfall
   "Full range": "Tutto l'intervallo",
+  "Show the live band": "Mostra la banda dal vivo",
   "level {level} dB": "livello {level} dB",
   "Waterfall: the last seconds, newest on top": "Waterfall: gli ultimi secondi, i più recenti in alto",
   "synthetic data": "dati sintetici",

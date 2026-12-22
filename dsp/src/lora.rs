@@ -36,7 +36,8 @@ pub const SYNC_LORAWAN: u8 = 0x34;
 pub const SYNC_MESHTASTIC: u8 = 0x2b;
 /// Any private network's; MeshCore's too.
 pub const SYNC_PRIVATE: u8 = 0x12;
-/// FANET's: SF7 at 868.2 MHz, 250 kHz wide, in Europe, and 500 kHz wide elsewhere.
+/// FANET's, always at SF7: 868.2 MHz (866.2 in India) 250 kHz wide, 920.8 MHz 500 kHz wide in the Americas and Oceania,
+/// 923.2 MHz 125 kHz wide in East Asia.
 pub const SYNC_FANET: u8 = 0xF1;
 
 /// Where LoRa works anywhere in the world, MHz: EU433, CN470, CN779, EU868/IN865/RU864, and 902–928 (US915,
@@ -1406,7 +1407,8 @@ mod tests {
         let body = lora_mac::fanet_tracking(1, 10.0, 20.0, 1500.0, 10.0, -1.0, 90.0);
         let p = lora_mac::fanet_payload(0xDE, 0x2A3B, 1, &body);
         let europe = [(250e3, 868.2e6, 2.28e6, 18.0, 1, 0.1), (250e3, 868.2e6, 4.56e6, -20.0, 4, 0.05)];
-        for (bw, hz, fs, ppm, cr, sigma) in europe.into_iter().chain([(500e3, 920.8e6, 20e6, 15.0, 1, 0.1)]) {
+        let elsewhere = [(500e3, 920.8e6, 20e6, 15.0, 1, 0.1), (125e3, 923.2e6, 2e6, -12.0, 4, 0.1)];
+        for (bw, hz, fs, ppm, cr, sigma) in europe.into_iter().chain(elsewhere) {
             let tx = Tx { sf: 7, bw, cr, sync_word: SYNC_FANET, preamble: 8, crc: true, inverted: false };
             let x = capture(&tx, &p, fs, 0.2 * fs, hz, ppm, 0.01, sigma);
             let got = scan(&x, fs, 0.2 * fs - 400e3, 0.2 * fs + 400e3);

@@ -46,6 +46,21 @@ export function notWorth(s: DetectedSignal, kind: RadioKind): "weak" | "brief" |
  *  between "continuous" and "on and off" changes with every sweep. */
 const RECHECK_MS = 10 * 60_000;
 
+/** Whether a known signal waits for more than its captures so far gave: a station's name, a cell's SIB1, a decoder
+ *  that confirms what it looks like. Each capture that leaves it waiting doubles the time to the next one
+ *  (`Emitter.tries`, up to 16 times): many never give it, and retrying them every ten minutes would hold up the rest. */
+export function waitsForMore(e: Emitter): boolean {
+  const id = e.identity;
+  if (!id) return false;
+  if (e.rds && !e.rds.ps_complete) return true;
+  if (id.confidence < 0.6) return true;
+  if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return true;
+  if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return true;
+  if (id.class === "nbiot" && id.nbiot?.cell_id === null) return true;
+  if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return true;
+  return id.class === "ofdm_dab" || id.class === "ofdm_dvbt";
+}
+
 /** A detection whose emitter has not been recognised, or only weakly, or long ago. `version`: RECOGNITION_VERSION. */
 export function needsCapture(e: Emitter | undefined, now: number, version: number): boolean {
   const id = e?.identity;
@@ -59,21 +74,21 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   if (e.rds && !e.rds.ps_complete) return age > wait(60_000);
   if (id.confidence < 0.6) return age > wait(1_800_000);
   // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
-  if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > 600_000;
+  if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > wait(600_000);
   // the same for a 5G cell, if it broadcasts one
-  if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return age > 600_000;
+  if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return age > wait(600_000);
   // and a narrowband one, whose SIB1 comes round slowly
   if (id.class === "nbiot" && id.nbiot?.cell_id === null) return age > wait(600_000);
   // what is around changes (phones, watches): their channels are worth a look now and then
   if (id.class === "ble" || id.class === "btc") return age > 900_000;
   if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;
   // known only by its beacon rhythm: in 2.4 GHz the beacons can still give the network's name
-  if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return age > 600_000;
+  if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return age > wait(600_000);
   if (id.class === "dab") return age > 1_800_000;
   // OFDM that looks like DAB: the FIC can still name the ensemble
-  if (id.class === "ofdm_dab") return age > 600_000;
+  if (id.class === "ofdm_dab") return age > wait(600_000);
   // OFDM that looks like DVB-T: the P1 symbol can confirm T2
-  if (id.class === "ofdm_dvbt") return age > 600_000;
+  if (id.class === "ofdm_dvbt") return age > wait(600_000);
   // a confident answer about a steady transmitter stays until something changes (see Emitter.recheck):
   // capturing it again only holds up the sweep and the signals nobody has looked at yet
   return false;

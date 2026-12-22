@@ -4,10 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { adslEvents, gliderFacts, gliderMark, isGlider } from "./gliders.ts";
+import { adslEvents, gliderFacts, gliderHz, gliderMark, isGlider } from "./gliders.ts";
 import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, loraEvents, mergeMessage } from "./lora.ts";
 import type { AdslAircraft, Fanet, LoraPacket } from "./radio/protocol.ts";
+import { REGIONS } from "./region.ts";
 
 const fanet = (o: Partial<Fanet> = {}): Fanet => ({
   address: "DE:2A3B", kind: "tracking", category: "paraglider", name: null, lat: 10.02, lon: 20, alt_m: 1240.4, speed_ms: 9.72, climb_ms: 1.52, track_deg: 90.3,
@@ -82,4 +83,14 @@ test("ADS-L aircraft, and their marks on the map", () => {
   const [lost] = adslEvents({ aircraft: [adsl({ lat: null, lon: null, emergency: true })], packets: 1, times: [], other: 0, seconds: 1 });
   assert.equal(gliderMark(heard(lost)), null);
   assert.equal(ismFacts(lost)[0], "EMERGENCY");
+});
+
+test("the monitor for gliders reaches FANET's channels in every region", () => {
+  const at = Object.fromEntries(REGIONS.map((r) => [r.id, gliderHz(r) / 1e6]));
+  // Europe's sensor monitor covers FANET and ADS-L; Japan's and Korea's LoRa monitor covers FANET's 923.2 MHz
+  assert.deepEqual([at.europe, at.japan, at.korea, at.north_america, at.australia], [868.3, 922.4, 922.4, 920.8, 920.8]);
+  // between two channels where firmwares disagree, or zones meet
+  assert.equal(at.china, 922);
+  assert.equal(at.asia, 867.2);
+  for (const r of REGIONS) for (const ch of r.fanet) assert.ok(Math.abs(gliderHz(r) - ch) <= 1.5e6, `${r.id} ${ch}`);
 });

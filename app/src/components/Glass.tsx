@@ -12,7 +12,7 @@ import { entryName, freqText } from "../names.ts";
 import { href, isDemo, linkTo, select, type Page } from "../router.ts";
 import { NAV_SCREENS, SCREENS, dialOf, screenOf, type ScreenId } from "../screens.ts";
 import { kindShort, shownFreq, type Entry } from "../signals.ts";
-import { PRESETS, store, useStore, type RadioState, type Snapshot } from "../store.ts";
+import { liveBands, PRESETS, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
 import { DEFAULT_VIEW, Dial, FULL_VIEW, zoomed, type Hover, type View } from "./Dial.tsx";
 import { Logo } from "./Mark.tsx";
@@ -229,7 +229,12 @@ function ScanKey({ page }: { page: Page }) {
 // ---------- the spectrum page: what is under the cursor ----------
 
 function Readout({ hover, view, onView }: { hover: Hover | null; view: View; onView: (v: View) => void }) {
+  const snap = useStore();
   const whole = view.lo === DEFAULT_VIEW.lo && view.hi === DEFAULT_VIEW.hi;
+  // a session hears a couple of MHz: on a wide view that is a sliver, so one click brings it close
+  const live = liveBands(snap)[0];
+  const around = live && { lo: live.lo - (live.hi - live.lo) / 2, hi: live.hi + (live.hi - live.lo) / 2 };
+  const there = around && view.hi - view.lo <= 2 * (around.hi - around.lo) && view.lo <= live.lo && view.hi >= live.hi;
   const e = hover?.entry;
   const facts = hover && [
     e ? (entryName(e) ?? tr("not checked")) : planBands().length > 0 && bandAt(hover.hz).label,
@@ -240,6 +245,7 @@ function Readout({ hover, view, onView }: { hover: Hover | null; view: View; onV
       {hover && <span className="at">{freqText(hover.hz)}</span>}
       <span className="txt">{facts ? facts.filter(Boolean).join(", ") : tr("Scroll to zoom, drag to pan, double-click to see it all.")}</span>
       <span className="acts">
+        {around && !there && <LinkButton onClick={() => onView(around)}>{tr("Show the live band")}</LinkButton>}
         {!whole && <LinkButton onClick={() => onView(DEFAULT_VIEW)}>{tr("Full range")}</LinkButton>}
         <IconButton icon="minus" label={tr("Zoom out")} onClick={() => onView(zoomed(view, 1 / 0.6))} />
         <IconButton icon="plus" label={tr("Zoom in")} onClick={() => onView(zoomed(view, 0.6))} />

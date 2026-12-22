@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { DmrCall, DmrSummary, VoiceCall, VoiceReport } from "./radio/protocol.ts";
 import { sondeName } from "./sonde.ts";
-import { callLines, digitalVoiceRange, dmrCallText, dmrPart, heardText, voiceCallText } from "./voice.ts";
+import { callLines, digitalVoiceRange, dmrCallText, dmrLast, dmrPart, heardText, modesHeard, voiceCallText } from "./voice.ts";
 
 const call = (o: Partial<VoiceCall> = {}): VoiceCall => ({
   mode: "D-STAR",
@@ -81,4 +81,16 @@ test("a sonde is called by its model, else its make; the ones saved before had n
   assert.equal(sondeName({ kind: "DFM", model: "DFM-17", serial: "12345678" }), "DFM-17 12345678");
   assert.equal(sondeName({ kind: "M20", model: null, serial: "012-2-34567" }), "M20 012-2-34567");
   assert.equal(sondeName({ serial: "S1234567" }), "RS41 S1234567");
+});
+
+test("a channel is named by the mode heard there last", () => {
+  const dmr = { at: 1000 };
+  const nxdn = { at: 2000, modes: ["NXDN"] };
+  assert.ok(!dmrLast(dmr, nxdn));
+  assert.deepEqual(modesHeard(dmr, nxdn), ["NXDN", "DMR"]);
+  assert.ok(dmrLast({ at: 3000 }, nxdn));
+  assert.deepEqual(modesHeard({ at: 3000 }, nxdn), ["DMR", "NXDN"]);
+  assert.ok(dmrLast(dmr, undefined));
+  assert.ok(!dmrLast(undefined, nxdn));
+  assert.deepEqual(modesHeard(undefined, nxdn), ["NXDN"]);
 });

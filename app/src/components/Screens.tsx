@@ -29,7 +29,7 @@ import { skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
-import { sourcesText, voiceCallText } from "../voice.ts";
+import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
@@ -586,8 +586,9 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
 function VoiceSummary({ entries, selected }: Props) {
   const tetra = entries.filter((e) => e.identity?.tetra);
   const dect = entries.filter((e) => e.identity?.dect);
-  const dmr = entries.filter((e) => e.identity?.dmr);
-  const digital = entries.filter((e) => e.identity?.voice && !e.identity.dmr);
+  // a channel goes under the mode heard there last, with the others after it
+  const dmr = entries.filter((e) => dmrLast(e.identity?.dmr, e.identity?.voice));
+  const digital = entries.filter((e) => e.identity?.voice && !dmrLast(e.identity.dmr, e.identity.voice));
   const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice);
   const items: Row[] = [
     ...tetra.map((e) => {
@@ -599,7 +600,7 @@ function VoiceSummary({ entries, selected }: Props) {
       const last = d.calls.at(-1);
       return {
         ...rowOf(e),
-        name: e.emitter?.label || "DMR",
+        name: e.emitter?.label || modesHeard(d, e.identity!.voice).join(", "),
         sub: [
           sourcesText(d.sources),
           d.colour_codes.length > 0 && tr("colour code {cc}", { cc: d.colour_codes.join(", ") }),
@@ -615,7 +616,7 @@ function VoiceSummary({ entries, selected }: Props) {
     ...digital.map((e) => {
       const v = e.identity!.voice!;
       const last = v.calls.at(-1);
-      return { ...rowOf(e), name: e.emitter?.label || v.modes.join(", "), sub: last ? voiceCallText(last) : tr("nobody named yet") };
+      return { ...rowOf(e), name: e.emitter?.label || modesHeard(e.identity!.dmr, v).join(", "), sub: last ? voiceCallText(last) : tr("nobody named yet") };
     }),
     ...dect.map((e) => ({
       ...rowOf(e),

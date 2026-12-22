@@ -67,7 +67,9 @@ export const SCREENS: Screen[] = [
     about: msg("Aircraft, gliders and paragliders, air traffic radio and navigation beacons."),
     bands: [
       [108, 137],
-      [868, 870],
+      // FANET and ADS-L: 866.2 MHz in India, 868.2 and 868.4 in Europe, 920.8 and 923.2 elsewhere
+      [866, 870],
+      [920, 924],
       [1080, 1100],
     ],
   },

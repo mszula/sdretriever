@@ -23,6 +23,7 @@
 .dial .tick.big { stroke-width: 2; }
 .dial .chosen { fill: var(--glass-ink); opacity: 0.14; }
 .dial .cursor { stroke: var(--glass-ink); stroke-width: 1; }
+.dial .live-band { fill: var(--glass-needle); opacity: 0.22; pointer-events: none; }
 .dial[data-zoom] { cursor: crosshair; touch-action: pan-y; }
 .dial[data-zoom]:active { cursor: grabbing; }
 

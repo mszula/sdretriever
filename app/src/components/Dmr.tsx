@@ -3,7 +3,7 @@
 import { ago, tr } from "../i18n.ts";
 import type { DmrHeard, VoiceHeard } from "../inventory.ts";
 import { store, useStore } from "../store.ts";
-import { callLines, heardText, sourcesText } from "../voice.ts";
+import { callLines, dmrLast, heardText, sourcesText } from "../voice.ts";
 import { Reads } from "./parts.tsx";
 import { JobKey } from "./ui.tsx";
 
@@ -19,7 +19,11 @@ export function DmrBlock({ freq, emitterId, saved, savedVoice, canListen }: Prop
   const ccs = union(dmrCodes, union(savedVoice?.colours, d?.voice?.colours));
   const nacs = union(savedVoice?.nacs, d?.voice?.nacs);
   const rans = union(savedVoice?.rans, d?.voice?.rans);
-  const modes = [...(sources.length || dmrCodes.length ? ["DMR"] : []), ...union(savedVoice?.modes, d?.voice?.modes)];
+  // the mode heard last goes first: a channel that carried DMR once and NXDN since is an NXDN channel
+  const dmrFirst = d?.summary?.sources.length || d?.summary?.colour_codes.length ? !d.voice?.modes.length : dmrLast(saved ?? undefined, savedVoice ?? undefined);
+  const dmrMode = sources.length || dmrCodes.length ? ["DMR"] : [];
+  const others = union(savedVoice?.modes, d?.voice?.modes);
+  const modes = dmrFirst ? [...dmrMode, ...others] : [...others, ...dmrMode];
   // this session's calls on top of the saved ones
   const calls = callLines(saved, savedVoice, d).slice(-12).reverse();
   const facts = [
