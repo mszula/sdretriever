@@ -77,6 +77,70 @@ function receiveLive(r: HackRF, centerHz: number, fs: number, g: Gains, onData: 
   );
 }
 
+/** A session's stream, watched: USB transfers have no timeout of their own, and a stream that stops (or a transfer
+ *  that fails) would leave the session on with nothing coming in. */
+type Watched = { type: ToRadio["type"]; start: () => Promise<void>; token: object | null; at: number; restarted: number };
+let watched: Watched | null = null;
+let watchdog: ReturnType<typeof setInterval> | undefined;
+let lastCheck = 0;
+const STALL_MS = 3000;
+
+/** `receiveLive` for a session of `type`. A stream that stalls starts again; one that stalls again within a minute
+ *  ends the session, and the sweep goes on. */
+async function receiveSession(type: ToRadio["type"], r: HackRF, centerHz: number, fs: number, g: Gains, onData: (d: DataView) => void, filterHz?: number) {
+  // a session that moves on (another band, another channel) keeps its count
+  const w: Watched = { type, token: null, at: performance.now(), restarted: watched?.type === type ? watched.restarted : -Infinity, start: async () => {} };
+  w.start = async () => {
+    await receiveLive(r, centerHz, fs, g, (d) => {
+      w.at = performance.now();
+      onData(d);
+    }, filterHz);
+    w.token = r.streaming;
+    w.at = performance.now();
+  };
+  watched = w;
+  await w.start();
+  lastCheck = performance.now();
+  watchdog ??= setInterval(checkStream, 1000);
+}
+
+function checkStream() {
+  const w = watched;
+  const now = performance.now();
+  // a worker that was held up (a busy page) says nothing about the radio: the next check decides
+  const late = now - lastCheck > 2500;
+  lastCheck = now;
+  // ended, or the radio went on to something else: the session's own stop, the sweep
+  if (!w || !radio || radio.streaming !== w.token) {
+    if (watched === w) watched = null;
+    if (!watched) {
+      clearInterval(watchdog);
+      watchdog = undefined;
+    }
+    return;
+  }
+  if (late) w.at = now;
+  if (now - w.at < STALL_MS) return;
+  w.at = now;
+  queue = queue
+    .then(async () => {
+      if (watched !== w || radio?.streaming !== w.token) return;
+      if (performance.now() - w.restarted > 60_000) {
+        w.restarted = performance.now();
+        try {
+          await w.start();
+          return;
+        } catch {
+          // a radio that cannot even start a stream: the session ends below
+        }
+      }
+      watched = null;
+      post({ type: "error", message: "HackRF: no data for 3 s" });
+      await failedStart(w.type);
+    })
+    .catch((e) => post({ type: "error", message: `HackRF: ${e?.message ?? e}` }));
+}
+
 async function open(vendorId: number, productId: number, serial: string, nth?: number) {
   await ready;
   const dev = await findDevice(vendorId, productId, serial, nth);
@@ -431,7 +495,7 @@ async function listen(freqHz: number, settings: ListenSettings, deemphasisUs: nu
   const chain = dab ? new DabChain(fs, center, freqHz, settings, post) : new ListenChain(fs, center, freqHz, settings, deemphasisUs, rds, post);
   listener = chain;
   post({ type: "listening", freqHz });
-  await receiveLive(r, center, fs, g, (d) => {
+  await receiveSession("listen", r, center, fs, g, (d) => {
     if (listener === chain) chain.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
 }
@@ -468,7 +532,7 @@ async function track(freqHz: number) {
   tracker = t;
   let last = performance.now();
   post({ type: "tracking", freqHz });
-  await receiveLive(r, freqHz, TRACK_FS, g, (d) => {
+  await receiveSession("track", r, freqHz, TRACK_FS, g, (d) => {
     if (tracker !== t) return;
     t.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
@@ -526,7 +590,7 @@ async function sense(freqHz: number) {
   ismClient.start(SENSE_FS, SENSE_OFFSET, freqHz);
   senseToken = token;
   post({ type: "sensing", freqHz });
-  await receiveLive(r, center, SENSE_FS, g, (d) => {
+  await receiveSession("sense", r, center, SENSE_FS, g, (d) => {
     if (senseToken !== token) return;
     ismClient!.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
   });
@@ -597,7 +661,7 @@ async function startAprs(freqHz: number) {
   aprs = a;
   let last = performance.now();
   post({ type: "aprsListening", freqHz });
-  await receiveLive(r, center, APRS_FS, g, (d) => {
+  await receiveSession("aprs", r, center, APRS_FS, g, (d) => {
     if (aprs !== a) return;
     a.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     const now = performance.now();
@@ -632,7 +696,7 @@ async function startDmr(freqHz: number) {
   dmr = d;
   let last = performance.now();
   post({ type: "dmrListening", freqHz });
-  await receiveLive(r, center, DMR_FS, g, (b) => {
+  await receiveSession("dmr", r, center, DMR_FS, g, (b) => {
     if (dmr !== d) return;
     const bytes = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
     d.bursts.push(bytes);
@@ -668,7 +732,7 @@ async function startSonde(freqHz: number) {
   sonde = s;
   let last = performance.now();
   post({ type: "sondeListening", freqHz });
-  await receiveLive(r, center, SONDE_FS, g, (b) => {
+  await receiveSession("sonde", r, center, SONDE_FS, g, (b) => {
     if (sonde !== s) return;
     s.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -704,7 +768,7 @@ async function startVdl2(channels: number[]) {
   vdl2 = v;
   let last = performance.now();
   post({ type: "vdl2Listening", on: true });
-  await receiveLive(r, center, VDL2_FS, g, (b) => {
+  await receiveSession("vdl2", r, center, VDL2_FS, g, (b) => {
     if (vdl2 !== v) return;
     v.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -748,7 +812,7 @@ async function startAcars(freqHz: number) {
   acars = a;
   let last = performance.now();
   post({ type: "acarsListening", freqHz });
-  await receiveLive(r, freqHz, ACARS_FS, g, (b) => {
+  await receiveSession("acars", r, freqHz, ACARS_FS, g, (b) => {
     if (acars !== a) return;
     a.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();
@@ -794,7 +858,7 @@ async function startAis(freqHz: number) {
   ais = a;
   let last = performance.now();
   post({ type: "aisListening", freqHz });
-  await receiveLive(r, center, AIS_FS, g, (b) => {
+  await receiveSession("ais", r, center, AIS_FS, g, (b) => {
     if (ais !== a) return;
     a.push(new Uint8Array(b.buffer, b.byteOffset, b.byteLength));
     const now = performance.now();

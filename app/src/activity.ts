@@ -91,12 +91,19 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   return { phase: "sweep", text: tr("sweeping, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) }) };
 }
 
-/** Chrome's USB errors in words that say what to do. */
+/** Chrome's USB errors, and the radio workers' own, in words that say what to do. */
 export function radioError(e: string | undefined): string {
   if (!e) return tr("error");
   if (/claimInterface|Unable to claim|Could not connect to the RTL-SDR/i.test(e)) return tr("in use by another tab or program");
-  if (/stopped responding/i.test(e)) return tr("stopped responding, plug it in again");
+  if (/stopped responding|no data for/i.test(e)) return tr("stopped responding, plug it in again");
   if (/^no answer$/.test(e)) return tr("not answering, plug it in again");
+  if (/is not open$/i.test(e)) return tr("not open, connect it again");
+  if (/busy listening/i.test(e)) return tr("busy with something else");
+  if (/device not found or no permission/i.test(e)) return tr("not found, connect it again");
+  if (/firmware too old/i.test(e)) return tr("its firmware is too old for sweeping, update it");
+  if (/stopped before it began/i.test(e)) return tr("stopped before it began");
+  if (/(request|read) \S+ returned/i.test(e)) return tr("refused a USB request, plug it in again");
+  if (/transfer returned/i.test(e)) return tr("lost the USB connection, plug it in again");
   if (/NetworkError|transfer error|USB read failed/i.test(e)) return tr("lost the USB connection, plug it in again");
   if (/^(radio|analysis) worker:/.test(e)) return tr("failed to start, reload the page");
   if (/unsupported tuner/i.test(e)) return tr("its tuner chip is not supported (E4000, FC0012, FC0013, FC2580)");

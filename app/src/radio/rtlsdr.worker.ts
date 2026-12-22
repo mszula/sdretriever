@@ -250,6 +250,12 @@ function skipUnchangedWrites(dev: RtlDevice) {
   };
 }
 
+/** A sweep that keeps failing is tried again after these pauses, with the stick reopened, before it gives up: a stick
+ *  that a hub or the computer's power saving cut off for a while comes back. */
+const SWEEP_RETRY_S = [2, 5, 15, 30, 60];
+let sweepFailures = 0;
+let retryAt = 0;
+
 /** The loop: one piece of work a round, captures first. */
 async function work() {
   let stalls = 0;
@@ -269,12 +275,19 @@ async function work() {
       await new Promise<void>((r) => (wake = r));
       continue;
     }
+    // a sweep waiting to be tried again; anything else asked for meanwhile goes first
+    if (job === "sweep" && Date.now() < retryAt) {
+      await Promise.race([sleep(retryAt - Date.now()), new Promise<void>((r) => (wake = r))]);
+      wake = null;
+      continue;
+    }
     try {
       if (capture) await runCapture(capture);
       else if (listen) await runListen(listen);
       else if (s) await runSession(s);
       else if (scan) await sweepStep(scan);
       stalls = 0;
+      if (job === "sweep") sweepFailures = 0;
     } catch (err) {
       // a stall or a failed transfer reopens the stick and tries the same work again; a second one in a row is
       // reported
@@ -295,6 +308,12 @@ async function work() {
             session = null;
             s.end(true);
           }
+        } else if (usb && sweepFailures < SWEEP_RETRY_S.length) {
+          const wait = SWEEP_RETRY_S[sweepFailures++];
+          retryAt = Date.now() + wait * 1000;
+          post({ type: "error", message: `RTL-SDR: ${message}` });
+          await reopen().catch(() => {});
+          continue;
         } else {
           scan = null;
           discard = true;
@@ -944,6 +963,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
     else if (m.type === "scan") {
       scan = m.settings;
+      sweepFailures = 0;
+      retryAt = 0;
       gainSetting = m.settings.rtlGain;
       sweepReady = false;
       poke();

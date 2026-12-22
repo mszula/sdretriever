@@ -162,6 +162,26 @@ function centres(t: Tuner, lo: number, hi: number, stepHz: number): number[] {
   return out;
 }
 
+/** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up (as on
+ *  RTL-SDR): a radio that a hub or the computer's power saving cut off for a while comes back. */
+const SWEEP_RETRY_S = [2, 5, 15, 30, 60];
+
+async function scanRetrying(s: ScanSettings, id: number, name: string) {
+  for (let i = 0; ; i++) {
+    try {
+      return await scan(s, id);
+    } catch (err) {
+      if (run !== id || !usb || i >= SWEEP_RETRY_S.length) throw err;
+      post({ type: "error", message: `${name}: ${err instanceof Error ? err.message : String(err)}` });
+      // a stop or another scan ends the wait
+      const until = Date.now() + SWEEP_RETRY_S[i] * 1000;
+      while (run === id && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+      if (run !== id) return;
+      await reopen().catch(() => {});
+    }
+  }
+}
+
 async function scan(s: ScanSettings, id: number) {
   if (run !== id) return;
   let t = tuner ?? (await reopen());
@@ -235,7 +255,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     if (m.type === "open") await open(m.vendorId, m.productId, m.serial, m.nth);
     else if (m.type === "scan") {
       const id = ++run;
-      queue = queue.then(() => scan(m.settings, id)).catch((err) => post({ type: "error", message: `${name}: ${err?.message ?? err}` }));
+      queue = queue.then(() => scanRetrying(m.settings, id, name)).catch((err) => post({ type: "error", message: `${name}: ${err?.message ?? err}` }));
     } else if (m.type === "gains") {
       pendingGain = m.rtlGain;
     } else if (m.type === "stop") {

@@ -26,6 +26,7 @@ import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import type { BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
 import { recent, type AdsbHeard, type SeenAircraft } from "../aircraft.ts";
+import { radioError } from "../activity.ts";
 import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
@@ -959,7 +960,7 @@ function RecordBlock({ entry }: { entry: Entry }) {
           <p className="t-small muted">{joined(rec.file, `${Math.round((rec.bytes ?? 0) / 1e6)} MB`, `${rec.seconds} s`)}</p>
         </>
       )}
-      {rec?.state === "failed" && <Notice fault title={tr("Recording failed: {error}", { error: rec.error ?? "" })} />}
+      {rec?.state === "failed" && <Notice fault title={tr("Recording failed: {error}", { error: radioError(rec.error) })} />}
     </div>
   );
 }

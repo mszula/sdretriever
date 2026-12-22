@@ -181,6 +181,11 @@ export class HackRF {
   }
 
   /** Plain IQ reception (int8 I/Q) at a fixed frequency; the baseband filter is 3/4 of the rate unless given. */
+  /** The stream under way, to tell it from one started after it; null when none. */
+  get streaming(): object | null {
+    return this.stream;
+  }
+
   async startReceive(freqHz: number, sampleRate: number, g: Gains, onData: (d: DataView) => void, filterHz?: number): Promise<void> {
     await this.stop();
     await this.setSampleRate(sampleRate);
