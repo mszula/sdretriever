@@ -432,7 +432,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.dme)) one(e, dmeName(e.identity!.dme!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.radar)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm || x.identity?.iridium)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm || x.identity?.iridium || x.identity?.gnss)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {
         headline: sky.length + uatSky.length ? trn(sky.length + uatSky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),

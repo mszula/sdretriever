@@ -470,7 +470,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort(byFreq);
   const navaids = entries.filter((e) => e.identity?.vor || e.identity?.dme).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
-  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm || e.identity?.iridium).sort(byFreq);
+  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
   const uat = entries.find((e) => e.identity?.uat?.aircraft.length);
   const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
@@ -588,7 +588,8 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           <Rows
             selected={selected}
             items={satellites.map((e) => {
-              const { meteor, orbcomm, iridium } = e.identity!;
+              const { meteor, orbcomm, iridium, gnss } = e.identity!;
+              if (gnss) return { ...rowOf(e), name: "GPS", sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
               if (iridium) {
                 const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
                 return {

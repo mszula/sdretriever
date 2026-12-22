@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -344,6 +344,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // the DME beside the VOR, its replies to aircraft and its squitter, 2700 pairs a second
   if (Math.abs(1045e6 - centerHz) < fs / 2 - 300e3) {
     captured(id, synth_dme(fs, 1045e6 - centerHz, seconds, 30, 2700, false, id), fs, centerHz, 20);
+    return;
+  }
+  // GPS on L1: eight satellites under the noise, fading in and out over minutes
+  if (Math.abs(1575.42e6 - centerHz) < fs / 2 - 1.05e6) {
+    captured(id, synth_gps(fs, 1575.42e6 - centerHz, seconds, (performance.now() - flightStart) / 1000, id), fs, centerHz, 20);
     return;
   }
   // Iridium's ring alerts, a satellite passing over moving them by tens of kHz

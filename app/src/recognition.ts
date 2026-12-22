@@ -6,8 +6,9 @@ import type { Emitter } from "./inventory.ts";
 import type { CaptureTarget, DetectedSignal } from "./radio/protocol.ts";
 import { RADIOS, type RadioKind } from "./radio/radios.ts";
 
-/** A detection to capture, and the known emitter it belongs to. */
-export type Candidate = { s: DetectedSignal; e?: Emitter };
+/** A detection to capture, and the known emitter it belongs to. `probe`: no detection, a look where the sweep cannot
+ *  see (GPS under the noise). */
+export type Candidate = { s: DetectedSignal; e?: Emitter; probe?: "gnss" };
 
 /** A radio's sweeping since its last round: since when, and how many whole sweeps. */
 export type Look = { since: number; sweeps: number };

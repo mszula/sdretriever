@@ -362,6 +362,8 @@ struct Identified {
     dme: Option<crate::dme::Report>,
     /// Iridium's ring alerts: satellites and beams, the pages only counted.
     iridium: Option<crate::iridium::Report>,
+    /// GPS satellites found by their codes on L1, and how well each is heard.
+    gnss: Option<crate::gnss::Sky>,
     /// A pulse radar, from a pulse capture.
     radar: Option<crate::radar::Report>,
     /// 802.11p on 5.9 GHz: vehicles and roadside units, counted by kind.
@@ -423,6 +425,7 @@ impl Identified {
             nfm: None,
             dme: None,
             iridium: None,
+            gnss: None,
             radar: None,
             v2x: None,
             dsc: None,
@@ -622,6 +625,7 @@ impl Identifier {
             }
             let f = features::analyze(&iq, fs, *off, *w);
             let mut classification = classify::classify(&f);
+            classify::name_sweep(&mut classification, &f, center_hz + *off, *w);
             let rds = f.fm.as_ref().filter(|fm| !fm.groups.is_empty()).and_then(|fm| {
                 let acc = self.rds.entry(key.clone()).or_insert_with(rds::Accumulator::new);
                 acc.add(&fm.groups);
@@ -859,6 +863,13 @@ impl Identifier {
             if let Some(r) = &iridium {
                 classify::confirm_iridium(&mut classification, r);
             }
+            // GPS under the noise, wherever the target covers L1 and the capture holds its 2 MHz; not beside a jammer
+            let l1_at = crate::gnss::L1_HZ - center_hz;
+            let near_l1 = (hz - crate::gnss::L1_HZ).abs() < w / 2.0 + 1.1e6 && l1_at.abs() < fs / 2.0 - 1.05e6;
+            let gnss = if near_l1 && classification.class != "gnss_jammer" { crate::gnss::gps(&iq, fs, l1_at).filter(|s| !s.satellites.is_empty()) } else { None };
+            if let Some(s) = &gnss {
+                classify::confirm_gps(&mut classification, s);
+            }
             // 802.11p on 5.9 GHz: the 10 MHz channel the target is in, when the capture holds it whole
             let v2x = if wifi.is_none() && (5850e6..=5930e6).contains(&hz) && [1.0, 2.0].iter().any(|k| (fs - k * crate::v2x::FS).abs() < 1.0) {
                 // the ITS channels (10 MHz apart, 5860–5920 MHz) that the capture holds whole, nearest the target first
@@ -930,6 +941,7 @@ impl Identifier {
                     (Some(f0), snap(f0, 0.0, 50e3, 12e3))
                 }
                 "lte" => (lte.first().map(|c| c.freq_hz), lte.first().map(|c| c.freq_hz)),
+                "gps" => (Some(crate::gnss::L1_HZ), Some(crate::gnss::L1_HZ)),
                 // the whole carrier's centre when the cell gave it, else its synchronisation block's
                 "nr" => {
                     let best = nr.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db));
@@ -1052,7 +1064,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, dsc, packet, freq_hz, channel_hz, width_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, freq_hz, channel_hz, width_hz });
         }
         out
     }
@@ -1506,6 +1518,25 @@ pub fn synth_fm_voice(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f
 #[wasm_bindgen]
 pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f64, tacan: bool, seed: u32) -> Vec<u8> {
     to_cs8(&crate::dme::synth(fs, offset_hz, seconds, spacing_us, 3.5, rate, tacan, 0.03, 0.0, seed as u64))
+}
+
+/// The demo's GPS satellites as cs8 at `fs`, L1 `offset_hz` from the centre, `t` seconds into the demo: eight of
+/// them, each fading in and out over minutes and moving by its Doppler, the demo radio's clock 1.2 ppm fast.
+#[wasm_bindgen]
+pub fn synth_gps(fs: f64, offset_hz: f64, seconds: f64, t: f64, seed: u32) -> Vec<u8> {
+    const SKY: [(usize, f64, f64); 8] = [(2, 46.0, 0.0), (5, 41.0, 1.1), (12, 44.0, 2.3), (13, 37.0, 3.0), (15, 33.0, 4.2), (18, 39.0, 5.1), (25, 43.0, 0.6), (29, 35.0, 2.8)];
+    let clock = 1.2e-6 * crate::gnss::L1_HZ;
+    let on_air: Vec<crate::gnss::OnAir> = SKY
+        .iter()
+        .map(|&(prn, cn0_db, phase)| crate::gnss::OnAir {
+            prn,
+            cn0_db: cn0_db + 3.0 * (t / 240.0 + phase).sin(),
+            offset_hz: clock + 3_500.0 * (t / 900.0 + phase).sin(),
+            phase: 97.0 * prn as f64,
+        })
+        .collect();
+    let x = crate::gnss::synth(&on_air, fs, offset_hz, seconds, seed as u64);
+    to_cs8(&x.iter().map(|v| v * 0.12).collect::<Vec<_>>())
 }
 
 /// The demo's Iridium ring alerts as cs8 at `fs`, `offset_hz` from the centre, `doppler_hz` off it.
@@ -2360,6 +2391,33 @@ mod demo_tests {
                 assert!((f - f0).abs() < 500.0, "{what} {err}: {f}");
                 assert!((20e3..27e3).contains(&w), "{what} {err}: {w}");
             }
+        }
+    }
+
+    /// The look at L1 the app takes now and then, a MHz beside HackRF's DC: the demo's satellites, on L1 exactly.
+    #[test]
+    fn a_look_at_l1_finds_the_satellites() {
+        let (fs, centre) = (4.56e6, crate::gnss::L1_HZ + 1e6);
+        let cs8 = synth_gps(fs, crate::gnss::L1_HZ - centre, 0.06, 0.0, 3);
+        let out = Identifier::new().identified(&cs8, fs, centre, &[crate::gnss::L1_HZ - centre], &[2.046e6], vec!["gnss".into()]);
+        let sky = out[0].gnss.as_ref().expect("satellites");
+        assert_eq!(out[0].classification.class, "gps");
+        assert!(sky.satellites.len() >= 6, "{sky:?}");
+        assert_eq!(out[0].freq_hz, Some(crate::gnss::L1_HZ));
+    }
+
+    /// A sweep across L1 is a jammer; the same sweep where no satellite transmits is only a sweep.
+    #[test]
+    fn a_sweep_across_l1_is_a_jammer() {
+        let fs = 20e6;
+        let mut x = crate::chirp::synth(fs, 0.02, 0.0, 12e6, 9e-6, 0.4);
+        for (v, n) in x.iter_mut().zip(noise(400_000, 0.05, 7)) {
+            *v += n;
+        }
+        let cs8 = to_cs8(&x);
+        for (centre, class) in [(crate::gnss::L1_HZ, "gnss_jammer"), (2_450e6, "chirp")] {
+            let out = Identifier::new().identified(&cs8, fs, centre, &[0.0], &[12e6], vec!["sweep".into()]);
+            assert_eq!(out[0].classification.class, class, "{:?}", out[0].classification);
         }
     }
 }

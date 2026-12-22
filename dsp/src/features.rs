@@ -80,6 +80,8 @@ pub struct Features {
     /// A narrow signal's middle from the analysed offset, Hz, where it clearly stands over the noise: the sweep's target
     /// can lie tens of kHz beside it. The width and the rest are then measured around it. None for wider signals.
     pub centre_hz: Option<f32>,
+    /// A carrier sweeping as a sawtooth (chirp.rs).
+    pub sweep: Option<crate::chirp::Sweep>,
 }
 
 /// Symbol durations of OFDM standards (µs) and their guard intervals as fractions of Tu.
@@ -168,6 +170,7 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     // measured in a channel of its own, as wide as it and around its middle, away from the noise and the neighbours the
     // target also held. Wider signals are measured where the target says: adjacent carriers stay apart.
     let own = if width > 0.0 { width.min(width_hz) } else { width_hz };
+    f.sweep = if f.ofdm.is_none() && !broadcast { crate::chirp::measure(&x, fs_c) } else { None };
     let first_cv = f.envelope.cv;
     let narrow = (f.ofdm.is_none() && !broadcast && own < NARROW_HZ).then(|| narrow(iq, fs, offset_hz, width_hz, &x, fs_c, own));
     let (c, first_levels) = match narrow.as_ref().and_then(|n| n.channel.as_ref()) {
@@ -186,7 +189,7 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     let levels = if f.envelope.cv < 0.35 && f.ofdm.is_none() { fsk(c.x, c.fs, &c.bursts) } else { None };
     let levels = levels.or_else(|| first_levels.and_then(|(x, fs_c, b)| fsk(x, fs_c, &b)));
     // not for a carrier either: AM's phase stands still
-    (f.symbols, f.fsk) = if f.ofdm.is_none() && f.carrier_db <= 10.0 && !broadcast { blind(&c, levels) } else { (None, levels) };
+    (f.symbols, f.fsk) = if f.ofdm.is_none() && f.carrier_db <= 10.0 && !broadcast && f.sweep.is_none() { blind(&c, levels) } else { (None, levels) };
     // where the signal is, once it clearly stands over the noise of its channel
     f.centre_hz = narrow.filter(|_| f.snr_db >= NARROW_SNR_DB).map(|n| n.shift as f32);
     f

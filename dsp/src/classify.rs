@@ -87,6 +87,12 @@ pub fn classify(f: &Features) -> Classification {
         let confidence = if o.tg_us.is_some() { 0.85 } else { 0.65 };
         return Classification { class, family, confidence, evidence };
     }
+    // a carrier sweeping as a sawtooth at a steady rhythm: a jammer or a radar, named by where it sweeps (name_sweep)
+    if let Some(s) = &f.sweep {
+        evidence.push(ev("sweep_span_hz", s.span_hz));
+        evidence.push(ev("sweep_period_us", s.period_s * 1e6));
+        return Classification { class: "chirp", family: "unknown", confidence: 0.7, evidence };
+    }
 
     // Wi-Fi access points announce themselves every 100 TU = 102.4 ms (whatever the modulation: 802.11b DSSS
     // beacons in 2.4 GHz look like any other packet otherwise)
@@ -147,6 +153,32 @@ pub fn by_features(class: &str) -> bool {
         class,
         "fsk_packets" | "fsk_continuous" | "psk_packets" | "psk_continuous" | "narrow_constant" | "narrow_constant_bursts" | "tdma_bursts" | "unknown"
     )
+}
+
+/// Where the satellite navigation systems transmit, MHz: L5, E5a and B2a; E5b and B2b; L2; GLONASS G2; B3; E6; B1I;
+/// L1, E1 and B1C; GLONASS G1.
+const GNSS_MHZ: [f64; 9] = [1176.45, 1207.14, 1227.6, 1246.0, 1268.52, 1278.75, 1561.098, 1575.42, 1602.0];
+
+/// A sweep across a satellite navigation signal is a GNSS jammer: those bands are the satellites' alone everywhere,
+/// so no lawful transmitter sweeps there. `centre_hz` and `width_hz`: where the sweep was looked at.
+pub fn name_sweep(c: &mut Classification, f: &Features, centre_hz: f64, width_hz: f64) {
+    let Some(s) = f.sweep.as_ref().filter(|_| c.class == "chirp") else { return };
+    let half = (s.span_hz as f64).max(width_hz) / 2.0;
+    if let Some(&mhz) = GNSS_MHZ.iter().find(|&&m| (m * 1e6 - centre_hz).abs() < half) {
+        (c.class, c.family, c.confidence) = ("gnss_jammer", "aviation", 0.8);
+        c.evidence.push(ev("gnss_band", mhz as f32));
+    }
+}
+
+/// GPS satellites, each found by its own code: the C/N0 of each, strongest first, in the evidence.
+pub fn confirm_gps(c: &mut Classification, sky: &crate::gnss::Sky) {
+    c.class = "gps";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    // what the features saw is the noise over the satellites
+    c.evidence.clear();
+    let prns = sky.satellites.iter().map(|s| s.prn.to_string()).collect::<Vec<_>>().join(", ");
+    c.evidence.push(ev_d("gnss_satellites", sky.satellites.len() as f32, prns));
 }
 
 /// The LTE decoder found PSS and SSS: the class is now certain, and the cells go into the evidence.
@@ -253,6 +285,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // ICAO's DME band
         "dme" | "tacan" => &[(960.0, 1215.0)],
         "iridium" => &[(1616.0, 1626.5)],
+        "gps" => &[(1575.0, 1576.0)],
+        "gnss_jammer" => &[(1164.0, 1300.0), (1559.0, 1610.0)],
         // radars: secondary radar's interrogations, L band, S band, C band (of what the radios reach)
         "ssr" => &[(1029.0, 1031.0)],
         "radar_surveillance" => &[(1215.0, 1400.0), (2690.0, 3100.0)],
@@ -267,7 +301,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.

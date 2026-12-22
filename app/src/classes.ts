@@ -71,6 +71,9 @@ const CLASS_LABELS: Record<string, string> = {
   get meteor_lrpt() { return tr("Meteor weather satellite"); },
   get orbcomm() { return tr("Orbcomm satellite"); },
   get iridium() { return tr("Iridium satellite"); },
+  gps: "GPS",
+  get gnss_jammer() { return tr("GNSS jammer"); },
+  get chirp() { return tr("Frequency sweep"); },
   get radar_surveillance() { return tr("Surveillance radar"); },
   get radar_marine() { return tr("Marine radar"); },
   get radar_weather() { return tr("Weather radar"); },
@@ -110,6 +113,19 @@ const CLASS_LABELS: Record<string, string> = {
   get narrow_constant_bursts() { return tr("Narrow bursts (FM or FSK)"); },
   get tdma_bursts() { return tr("TDMA bursts"); },
   get unknown() { return tr("Unidentified"); },
+};
+
+/** The satellite navigation signals dsp/src/classify.rs names a sweep across, by their centre in MHz. */
+const GNSS_BANDS: Record<number, string> = {
+  1176.45: "L5/E5a",
+  1207.14: "E5b",
+  1227.6: "L2",
+  1246: "GLONASS G2",
+  1268.52: "B3",
+  1278.75: "E6",
+  1561.098: "B1I",
+  1575.42: "L1/E1",
+  1602: "GLONASS G1",
 };
 
 export function classLabel(
@@ -399,6 +415,15 @@ export function evidenceText(e: Evidence): string | null {
       const [standard, n] = (e.detail ?? "").split(" ");
       return `${trn(e.value, "{n} {standard} packet", "{n} {standard} packets", { standard: standard ?? "" })}, ${trn(Number(n), "{n} station", "{n} stations")}`;
     }
+    case "gnss_satellites":
+      return trn(e.value, "{n} satellite", "{n} satellites");
+    case "sweep_span_hz":
+      return tr("sweeps {mhz} MHz", { mhz: num(e.value / 1e6, 1) });
+    case "sweep_period_us":
+      return tr("every {us} µs", { us: num(e.value, 1) });
+    case "gnss_band":
+      // the value went through an f32
+      return tr("across {band}", { band: Object.entries(GNSS_BANDS).find(([mhz]) => Math.abs(Number(mhz) - e.value) < 0.01)?.[1] ?? `${num(e.value, 2)} MHz` });
     case "iridium_bursts":
       return trn(e.value, "{n} Iridium burst", "{n} Iridium bursts");
     case "sonde_frames":

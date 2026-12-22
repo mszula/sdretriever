@@ -29,7 +29,7 @@ import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } f
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
-import type { IridiumHeard, MeteorHeard, OrbcommHeard } from "../satellites.ts";
+import type { GnssHeard, IridiumHeard, MeteorHeard, OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
 import { causeText, messagesText, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
@@ -59,10 +59,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -176,6 +176,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.radar && <RadarBlock radar={identity.radar} title={classLabel(identity, null)} />}
       {identity?.v2x && <V2xBlock v2x={identity.v2x} />}
       {(identity?.meteor || identity?.orbcomm || identity?.iridium) && <SatelliteBlock meteor={identity.meteor} orbcomm={identity.orbcomm} iridium={identity.iridium} />}
+      {identity?.gnss && <GnssBlock gnss={identity.gnss} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
         <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
@@ -609,6 +610,15 @@ function SatelliteBlock({ meteor, orbcomm, iridium }: { meteor?: MeteorHeard; or
       <p className="t-small muted">
         {meteor ? tr("A Russian weather satellite. It sends pictures of the Earth as it passes over.") : tr("Satellites carrying short messages from trackers on ships, trucks and machines.")}
       </p>
+    </Reads>
+  );
+}
+
+function GnssBlock({ gnss }: { gnss: GnssHeard }) {
+  return (
+    <Reads title="GPS">
+      <Facts rows={[...gnss.satellites.map((s): [string, string] => [`PRN ${s.prn}`, `${num(s.cn0_db)} dB-Hz`]), [tr("Last heard"), clock(gnss.at)]]} />
+      <p className="t-small muted">{tr("Navigation satellites, heard under the noise. SDRetriever does not work out where you are.")}</p>
     </Reads>
   );
 }

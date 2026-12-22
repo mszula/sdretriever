@@ -196,7 +196,8 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ISS, cubesats | 145.8, 435-438 | SSTV, APRS, telemetry | SatNOGS DB | R H | medium |
 | Iridium | 1616-1626.5 | ring alerts: satellite, beams, height; pages counted (no phone identities or beam positions) | our own (`iridium.rs`), modelled on gr-iridium and iridium-toolkit | H R | exists, checked on synthetic signals; patch antenna |
 | Inmarsat | 1525-1559 | EGC maritime messages | JAERO | H | medium, patch antenna |
-| GNSS | 1176-1602 | detection only | - | H | - |
+| GPS | 1575.42 | the satellites in view and how well each is heard (never a position) | our own (`gnss.rs`), after IS-GPS-200 | H R | exists, checked on synthetic signals; an active antenna needs power |
+| GNSS jammers | 1164-1300, 1559-1610 | a sweep across a satellite navigation band: its span and rhythm | our own (`chirp.rs`) | H R | exists, checked on synthetic signals |
 | Unknown OOK/FSK | any | parameters, bits, comparison with fingerprints | our own analyser in the style of Universal Radio Hacker | H R | medium |
 
 ## Architecture

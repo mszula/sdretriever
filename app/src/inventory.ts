@@ -11,7 +11,7 @@ import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
-import { mergeIridium, mergeMeteor, mergeOrbcomm, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
@@ -31,7 +31,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 32;
+export const RECOGNITION_VERSION = 33;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -91,6 +91,8 @@ export type Identity = Classification & {
   dme?: DmeHeard;
   /** Iridium's satellites heard here, over all captures. */
   iridium?: IridiumHeard;
+  /** GPS satellites: the latest look's and every one found here. */
+  gnss?: GnssHeard;
   /** A pulse radar: what its pulses repeat and the turn of its antenna, from the latest pulse capture. */
   radar?: RadarHeard;
   /** Vehicles and roadside units on an ITS channel: kinds and messages, never where they are or who. */
@@ -104,7 +106,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "dsc" | "packet">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "dsc" | "packet">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -531,10 +533,20 @@ export class Inventory {
   /** Records an analysis. Writes to the database at most every 10 s per radio, unless `always`. */
   async record(radio: RadioId, signals: DetectedSignal[], where: Position | null, always = false): Promise<Recorded> {
     const now = Date.now();
-    const out: Recorded = { saved: false, confirmed: [], reappeared: [] };
     const last = this.lastSave.get(radio);
-    if (!always && now - (last ?? 0) < SAVE_EVERY_MS) return out;
+    if (!always && now - (last ?? 0) < SAVE_EVERY_MS) return { saved: false, confirmed: [], reappeared: [] };
     this.lastSave.set(radio, now);
+    return (await this.keep(radio, signals, where, now, last)).out;
+  }
+
+  /** A transmitter the sweep cannot see, found by a capture of its own (satellites under the noise): a new one, not
+   *  whatever the sweep found near it, kept as if the sweep had heard it but not counted as the radio's save. */
+  async found(radio: RadioId, s: DetectedSignal, where: Position | null): Promise<Emitter> {
+    return (await this.keep(radio, [s], where, Date.now(), this.lastSave.get(radio), true)).heard[0];
+  }
+
+  private async keep(radio: RadioId, signals: DetectedSignal[], where: Position | null, now: number, last: number | undefined, apart = false) {
+    const out: Recorded = { saved: false, confirmed: [], reappeared: [] };
     // how long a transmitter had been silent when the radio last looked: while it was recognising or playing it
     // would not have heard it
     const silentMs = (e: Emitter) => (last ?? now) - e.lastSeen;
@@ -547,7 +559,7 @@ export class Inventory {
     const heard = new Set<Emitter>();
     const fresh: Emitter[] = [];
     for (const s of signals) {
-      const known = nearest(s, [index.match(s), nearest(s, fresh)]);
+      const known = apart ? undefined : nearest(s, [index.match(s), nearest(s, fresh)]);
       const band = bandAt(s.freq);
       const e: Emitter = known ?? {
         visit,
@@ -598,7 +610,7 @@ export class Inventory {
       }),
     );
     await tx.done;
-    return out;
+    return { out, heard: [...heard] };
   }
 
   getFingerprint(key: string): Promise<Fingerprint | undefined> {
@@ -710,6 +722,7 @@ export class Inventory {
     if (more.nfm) e.identity.fmVoice = mergeFmVoice(old?.fmVoice, more.nfm, now);
     if (more.dme) e.identity.dme = { ...more.dme, at: now };
     if (more.iridium) e.identity.iridium = mergeIridium(old?.iridium, more.iridium, now);
+    if (more.gnss?.satellites.length) e.identity.gnss = mergeGnss(old?.gnss, more.gnss, now);
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);

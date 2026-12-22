@@ -120,6 +120,11 @@ const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
 const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
+/** GPS on L1: its satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers L1 looks
+ *  there now and then and finds them by their codes (dsp/src/gnss.rs). 60 ms hold the 45 ms it sums; the 2 MHz signal
+ *  fits any radio's narrow rate, off HackRF's DC where the rate allows. Often enough to keep them listed (HOLD_MS):
+ *  the sweep never does. */
+const GNSS = { hz: 1575.42e6, widthHz: 2.046e6, seconds: 0.06, offDc: 0.5e6, everyMs: 5 * 60_000 };
 /** A target captured lately is not picked again this soon: its result may still be on the way, or may not have
  *  found a transmitter to stay with. */
 const RETRY_MS = 120_000;
@@ -1291,7 +1296,7 @@ class Store {
       else this.analyzing.delete(m.id);
       if (!elsewhere) {
         this.applying++;
-        void this.applyIdentified(m.results).finally(() => this.applying--);
+        void this.applyIdentified(m.results, id).finally(() => this.applying--);
       }
       // the round may have been waiting for the analysis to catch up
       if (this.rounds.has(id)) this.runNextJob(id);
@@ -1417,9 +1422,11 @@ class Store {
   }
 
   /** The radio can capture this signal. */
-  private takes(id: RadioId, { s, e }: Candidate): boolean {
+  private takes(id: RadioId, { s, e, probe }: Candidate): boolean {
     const r = this.snap.radios[id];
-    return RADIOS[r.kind].features.has("capture") && s.freq >= r.minHz && s.freq <= r.maxHz && capturable(s, e, RADIOS[r.kind].capture);
+    const p = RADIOS[r.kind].capture;
+    if (!RADIOS[r.kind].features.has("capture") || s.freq < r.minHz || s.freq > r.maxHz) return false;
+    return probe ? p.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6 : capturable(s, e, p);
   }
 
   /** The detections of all radios that need a capture this one can make and that no list has yet, by target key. */
@@ -1438,6 +1445,13 @@ class Store {
         const had = found.get(key);
         if (!had || s.peak_db > had.s.peak_db) found.set(key, { s, e });
       }
+    }
+    // GPS, under the noise: a look at L1 now and then, if the scan covers it
+    const st = this.snap.settings;
+    if (GNSS.hz >= st.loMhz * 1e6 && GNSS.hz <= st.hiMhz * 1e6) {
+      const gps: Candidate = { s: gnssSignal(), e: [...this.inventory.emitters.values()].find((e) => e.identity?.class === "gps"), probe: "gnss" };
+      const key = targetOf(gps.s, gps.e).key;
+      if (!claimed.has(key) && !this.pool.has(key) && now - (this.tried.get(key) ?? 0) >= GNSS.everyMs && this.takes(id, gps)) found.set(key, gps);
     }
     return found;
   }
@@ -1487,7 +1501,7 @@ class Store {
     for (const [key, c] of this.pool) {
       // the result of another capture may have settled it meanwhile: one for a whole block speaks for its pieces
       const e = key.startsWith("e") ? this.inventory.emitters.get(Number(key.slice(1))) : this.inventory.match(c.s);
-      if (e && !needsCapture(e, now, RECOGNITION_VERSION)) {
+      if (e && !c.probe && !needsCapture(e, now, RECOGNITION_VERSION)) {
         this.pool.delete(key);
         this.round.done++;
       } else if (this.takes(id, c)) mine.push(c);
@@ -1514,8 +1528,10 @@ class Store {
     candidates = candidates.filter((c) => !isRadar(c.s, c.e) && !isV2x(c.s));
     // Mode S on 1090 MHz is wider than a narrow capture's targets, but 80 ms of a wide capture hold a few frames and
     // no code of the replies to modes A and C three times: a narrow capture of its own, centred on the channel
-    const modeS = candidates.filter((c) => isModeS(c.s)).map((c) => ({ ...targetOf(c.s, c.e), freqHz: MODE_S_HZ }));
-    candidates = candidates.filter((c) => !isModeS(c.s));
+    const modeS = candidates.filter((c) => !c.probe && isModeS(c.s)).map((c) => ({ ...targetOf(c.s, c.e), freqHz: MODE_S_HZ }));
+    // GPS: a look at L1 of its own, the satellites' 2 MHz whole in a narrow capture
+    const gnss = candidates.filter((c) => c.probe === "gnss").map((c) => targetOf(c.s, c.e));
+    candidates = candidates.filter((c) => !c.probe && !isModeS(c.s));
     const all = Object.values(this.snap.radios).flatMap((r) => r.signals);
     // the sweep breaks a Wi-Fi channel into narrow pieces: off the BLE advertising channels they go with Wi-Fi
     // DAB ensembles (or pieces of them) in Band III get a capture of their own: whole frames at DAB's rate
@@ -1550,6 +1566,7 @@ class Store {
       ...radar.map((t) => this.pulseJob(t)),
       ...this.v2xJobs(v2x),
       ...modeS.map((t) => this.job([t], p.narrow.sampleRate, p.narrow.seconds, false)),
+      ...gnss.map((t) => ({ centerHz: GNSS.hz + Math.max(0, Math.min(GNSS.offDc, p.narrow.sampleRate / 2 - 1.1e6)), sampleRate: p.narrow.sampleRate, seconds: GNSS.seconds, targets: [t] })),
       ...cluster(narrow, p.narrow.span).map((ts) => this.job(ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
@@ -1746,12 +1763,17 @@ class Store {
     this.setRecognition();
   }
 
-  private async applyIdentified(results: Identified[]) {
+  private async applyIdentified(results: Identified[], radio: RadioId) {
     for (const r of results) {
       // a merged target ("e12+e15") speaks for every piece it was made of
       for (const key of r.key.split("+")) {
         let id: number | undefined;
-        if (key.startsWith("e")) id = Number(key.slice(1));
+        // the look at L1 speaks only for satellites: the first ones found get a transmitter of their own, the sweep
+        // never seeing them
+        const gps = key === GNSS_KEY || (key.startsWith("e") && this.inventory.emitters.get(Number(key.slice(1)))?.identity?.class === "gps");
+        if (gps && !r.gnss?.satellites.length) continue;
+        if (key === GNSS_KEY) id = (await this.inventory.found(radio, gnssSignal(), this.geo.position)).id;
+        else if (key.startsWith("e")) id = Number(key.slice(1));
         else {
           const f = Number(key.slice(1)) * 1e3;
           id = this.inventory.match({ freq: f, freq_lo: f - 50e3, freq_hi: f + 50e3 } as DetectedSignal)?.id;
@@ -1768,6 +1790,7 @@ class Store {
           nfm: r.nfm,
           dme: r.dme,
           iridium: r.iridium,
+          gnss: r.gnss,
           radar: r.radar,
           v2x: r.v2x,
           dsc: r.dsc,
@@ -1777,6 +1800,11 @@ class Store {
           atsc: r.atsc,
           constellation: constellationAt(r, at),
         });
+        // the sweep never finds the satellites: the look keeps them listed, as an analysis keeps what it found
+        if (r.gnss?.satellites.length) {
+          if (!this.heard.has(radio)) this.heard.set(radio, new Map());
+          this.heard.get(radio)!.set(id, { s: gnssSignal(), at: Date.now(), missed: 0 });
+        }
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
@@ -1822,10 +1850,10 @@ class Store {
 
   /** Recognise one signal now (from its card), on the first free radio that can. */
   recognizeNow(s: DetectedSignal) {
-    const e = this.inventory.match(s);
-    const id = this.radiosFor("capture", s.freq).find((x) => this.canCapture(x) && capturable(s, e, RADIOS[this.snap.radios[x].kind].capture));
+    const c = this.recognizable(s);
+    const id = this.radiosFor("capture", s.freq).find((x) => this.canCapture(x) && this.takes(x, c));
     if (!id) return;
-    const jobs = this.jobsFor(id, [{ s, e }]);
+    const jobs = this.jobsFor(id, [c]);
     if (!jobs.length) return;
     this.addToRound(1);
     this.queue(id).unshift(...counted(jobs, 1));
@@ -1844,8 +1872,14 @@ class Store {
 
   /** A radio could recognise this signal now. */
   canRecognize(s: DetectedSignal): boolean {
+    const c = this.recognizable(s);
+    return this.radiosFor("capture", s.freq).some((x) => this.canCapture(x) && this.takes(x, c));
+  }
+
+  /** A signal to recognise from its card: GPS by a look at L1, as the rounds take it. */
+  private recognizable(s: DetectedSignal): Candidate {
     const e = this.inventory.match(s);
-    return this.radiosFor("capture", s.freq).some((x) => this.canCapture(x) && capturable(s, e, RADIOS[this.snap.radios[x].kind].capture));
+    return e?.identity?.class === "gps" ? { s: gnssSignal(), e, probe: "gnss" } : { s, e };
   }
 
   setRecognitionEnabled(on: boolean) {
@@ -2821,6 +2855,15 @@ const isGsm = (s: DetectedSignal) =>
     (s.kind === "continuous" && s.freq >= 918e6 && s.freq < 925e6));
 
 const MODE_S_HZ = 1090e6;
+
+/** The target of the look at L1 while no satellites have been found there. */
+const GNSS_KEY = `f${Math.round(GNSS.hz / 1e3)}`;
+
+/** GPS on L1 as a detection: the sweep never makes one, the satellites being under the noise. */
+function gnssSignal(): DetectedSignal {
+  const half = GNSS.widthHz / 2;
+  return { freq: GNSS.hz, freq_lo: GNSS.hz - half, freq_hi: GNSS.hz + half, peak_db: 0, mean_db: 0, activity: 1, kind: "continuous", bursts: 0, sweeps: 0, level_db: 0, clock_spur: false };
+}
 
 /** Mode S and the replies to modes A and C: pulses on 1090 MHz, a couple of megahertz wide at most. */
 const isModeS = (s: DetectedSignal) => Math.abs(s.freq - MODE_S_HZ) < 1.5e6 && s.freq_hi - s.freq_lo <= 3e6;

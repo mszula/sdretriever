@@ -989,6 +989,13 @@ export type IridiumSatellite = { id: number; beams: number[]; altitude_km: numbe
 /** dsp/src/iridium.rs: Report. Iridium's ring alerts; the pages are only counted. */
 export type IridiumReport = { bursts: number; frames: number; pages: number; satellites: IridiumSatellite[]; seconds: number };
 
+/** dsp/src/gnss.rs: Satellite. `cn0_db`: how well it is heard, dB-Hz; `offset_hz`: its carrier from L1 as the radio
+ *  sees it (the satellite's Doppler and the radio's clock error). */
+export type GnssSatellite = { prn: number; cn0_db: number; offset_hz: number };
+
+/** dsp/src/gnss.rs: Sky. GPS satellites found on L1 by their codes, strongest first; never a position. */
+export type GnssSky = { satellites: GnssSatellite[] };
+
 /** dsp/src/radar.rs: Report. A pulse radar, by its pulses: what kind is a judgement by these features. */
 export type RadarReport = {
   kind: "surveillance" | "marine" | "weather" | "ssr" | "radar";
@@ -1086,6 +1093,7 @@ export type Identified = {
   nfm: FmVoiceReport | null;
   dme: DmeReport | null;
   iridium: IridiumReport | null;
+  gnss: GnssSky | null;
   radar: RadarReport | null;
   v2x: V2xReport | null;
   dsc: DscReport | null;

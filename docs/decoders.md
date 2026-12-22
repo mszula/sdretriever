@@ -210,6 +210,8 @@ NAN or Bluetooth long range.
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
+| GPS on 1575.42 MHz: the satellites in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
+| GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
@@ -269,6 +271,29 @@ satellite's number, the beams it was heard in, its height, and how many pages it
 the phone called, which is only counted, and the header the position of the beam, which would say where the listener
 is and is not shown. Both have been checked on synthetic signals only, with noise, a frequency offset and clock
 drift: no recording here has either.
+
+GPS satellites send on 1575.42 MHz about 20 dB under the noise, so the sweep never sees them. A radio whose scan covers
+L1 looks there every ten minutes: 60 ms at its narrow rate, tuned half a megahertz off L1 where the rate allows, so
+that HackRF's DC stays out of the code. `gnss.rs` brings the capture to 2.048 MS/s and looks for each satellite's
+C/A code (a Gold code of 1023 chips repeating every millisecond, one per satellite, IS-GPS-200) at every code phase
+and in 100 Hz steps over ±13 kHz: the satellite's Doppler and the radio's clock off by up to 5 ppm. One FFT of five
+milliseconds sums them coherently (every fifth bin is the sum of the five), and eight such sums add up in power, the
+code phase moved between them as the Doppler moves the code. A satellite counts when its peak stands five times over
+the mean of the rest, and its C/N0 comes from the peak over the floor, less the code's own sidelobes. A strong
+satellite leaks into other codes about 24 dB down at whole kilohertz from it, so a detection 17 dB or more under
+another and a whole number of kHz from it is left out. On synthetic satellites with noise, a 4 ppm offset and data
+bits the C/N0 comes within about a dB, and a satellite is found five times out of six from 32 dB-Hz; noise alone finds
+none. What comes out is the satellites and how well each is heard: the code phases and the Doppler would give the
+listener's position over a longer look, and that is not worked out. An active antenna needs the radio's antenna power.
+
+A GNSS jammer sweeps a carrier over the satellites' band many thousand times a second, a sawtooth: tens of MHz in a
+few microseconds, then back. `chirp.rs` follows the carrier's frequency from one sample to the next where it stands
+over the noise, finds the drops of more than half the band it covers, and asks that they come at a steady rhythm
+(three in four within 15% of the middle gap) and that the frequency between them falls on a line. The slope, the
+rhythm and the span between them are the sweep. LoRa's chirps also sweep and fall back, but its symbols start
+anywhere in the sweep, so its drops keep no rhythm. A sweep that crosses a satellite navigation signal (L1, E1, B1,
+G1, L2, L5, E5, E6, B3) is a jammer: those bands are the satellites' alone everywhere. Elsewhere it is a frequency
+sweep and no more. Both have been checked on synthetic signals only.
 
 A pulse radar sends a short pulse a few hundred to a few thousand times a second, and its antenna turns, so its beam
 comes by once a turn for a few milliseconds and the sidelobes are all that is heard in between. A sweep catches a beam

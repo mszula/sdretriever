@@ -98,6 +98,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   meteor_lrpt: "tetra",
   orbcomm: "tetra",
   iridium: "tetra",
+  gps: "tetra",
   radar_surveillance: "adsb",
   radar_marine: "adsb",
   radar_weather: "adsb",
