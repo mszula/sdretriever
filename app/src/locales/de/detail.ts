@@ -329,7 +329,7 @@ export const detail: Dict = {
   "Aircraft": "Flugzeuge",
   "{n} aircraft in the last minute.": { one: "{n} Flugzeug in der letzten Minute.", other: "{n} Flugzeuge in der letzten Minute." },
   "Tuning to 1090 MHz…": "Abstimmen auf 1090 MHz…",
-  "{n} aircraft, at {time}.": { one: "{n} Flugzeug, um {time}.", other: "{n} Flugzeuge, um {time}." },
+  "{n} aircraft heard here, the last at {time}.": { one: "{n} Flugzeug hier gehört, zuletzt um {time}.", other: "{n} Flugzeuge hier gehört, zuletzt um {time}." },
   "Stop tracking": "Verfolgung beenden",
   "Track aircraft": "Flugzeuge verfolgen",
 

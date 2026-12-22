@@ -24,7 +24,8 @@ import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
-import type { AdsbReport, Aircraft, BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import type { BleReport, DabReport, DectReport, Dvbt2Report, GsmReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import { recent, type AdsbHeard, type SeenAircraft } from "../aircraft.ts";
 import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
@@ -849,7 +850,9 @@ function TetraBlock({ cell }: { cell: TetraCell }) {
 
 const nf = (v: number) => num(v, 0, true);
 
-export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; home: Point | null; now?: number }) {
+/** `now`: seconds into the live session; without it, saved aircraft say when they were last heard. */
+export function AircraftTable({ aircraft, home, now }: { aircraft: SeenAircraft[]; home: Point | null; now?: number }) {
+  const seen = now !== undefined || aircraft.some((a) => a.seen !== undefined);
   return (
     <div className="table-wrap">
       <table className="table">
@@ -860,7 +863,7 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; h
             <th scope="col" className="num">{tr("Speed")}</th>
             <th scope="col" className="num">{tr("Track")}</th>
             {home && <th scope="col" className="num">{tr("Distance")}</th>}
-            {now !== undefined && <th scope="col" className="num">{tr("Last seen")}</th>}
+            {seen && <th scope="col" className="num">{tr("Last seen")}</th>}
           </tr>
         </thead>
         <tbody>
@@ -882,7 +885,7 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; h
                 </td>
                 <td className="num">{a.track_deg !== null ? `${nf(a.track_deg)}°` : "–"}</td>
                 {home && <td className="num">{a.lat !== null && a.lon !== null ? formatDistance(offset(home, { lat: a.lat, lon: a.lon }).m) : "–"}</td>}
-                {now !== undefined && <td className="num">{nf(Math.max(0, now - a.last_s))} s</td>}
+                {seen && <td className="num">{now !== undefined ? `${nf(Math.max(0, now - a.last_s))} s` : a.seen !== undefined ? ago(a.seen) : "–"}</td>}
               </tr>
             );
           })}
@@ -892,11 +895,13 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: Aircraft[]; h
   );
 }
 
-type AdsbProps = { tracking: Tracking | null; snapshot: (AdsbReport & { at: number }) | null; home: Point | null; emitterId?: number; freq: number };
+type AdsbProps = { tracking: Tracking | null; snapshot: AdsbHeard | null; home: Point | null; emitterId?: number; freq: number };
 
 function AdsbBlock({ tracking, snapshot, home, emitterId, freq }: AdsbProps) {
   const aircraft = tracking ? tracking.aircraft : (snapshot?.aircraft ?? []);
-  const placed = aircraft.filter((a) => a.lat !== null);
+  // the map shows where they flew lately; the list, all that were heard here
+  const onMap = tracking ? tracking.aircraft : snapshot ? recent(snapshot) : [];
+  const placed = onMap.filter((a) => a.lat !== null);
   return (
     <Reads title={tracking ? tr("Live aircraft") : tr("Aircraft")}>
       <p className="muted">
@@ -904,9 +909,9 @@ function AdsbBlock({ tracking, snapshot, home, emitterId, freq }: AdsbProps) {
           ? tracking.live
             ? `${trn(aircraft.length, "{n} aircraft in the last minute.", "{n} aircraft in the last minute.")} ${tr("Scan paused.")}`
             : tr("Tuning to 1090 MHz…")
-          : snapshot && trn(snapshot.aircraft.length, "{n} aircraft, at {time}.", "{n} aircraft, at {time}.", { time: clock(snapshot.at) })}
+          : snapshot && trn(snapshot.aircraft.length, "{n} aircraft heard here, the last at {time}.", "{n} aircraft heard here, the last at {time}.", { time: clock(snapshot.at) })}
       </p>
-      {(tracking || placed.length > 0) && <AircraftMap aircraft={aircraft} home={home} />}
+      {(tracking || placed.length > 0) && <AircraftMap aircraft={onMap} home={home} />}
       {aircraft.length > 0 && <AircraftTable aircraft={aircraft} home={home} now={tracking?.seconds} />}
       <JobKey running={!!tracking} start={tr("Track aircraft")} end={tr("Stop tracking")} onStart={() => store.track(1090e6, emitterId)} onEnd={() => store.endTracking()} />
       {!tracking && (

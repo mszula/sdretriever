@@ -1,0 +1,28 @@
+// Aircraft heard on a card over all its captures and tracking sessions, not only the latest one.
+import type { AdsbReport, Aircraft } from "./radio/protocol.ts";
+
+/** An aircraft with when it was last heard (ms); what was saved before it had none. */
+export type SeenAircraft = Aircraft & { seen?: number };
+
+/** `frames` and `seconds` are the latest report's, `at` its time. */
+export type AdsbHeard = Omit<AdsbReport, "aircraft"> & { aircraft: SeenAircraft[]; at: number };
+
+const KEEP = 300;
+
+/** How far back the map goes from the latest report: places from an earlier day do not pass for now. */
+const RECENT_MS = 10 * 60_000;
+
+/** Adds what a capture or a tracking session heard, at `now`, to what was heard here before. An aircraft heard again
+ *  takes its newer state and the others stay, so saving a session again as it goes on adds nothing twice. */
+export function mergeAircraft(old: AdsbHeard | undefined, r: AdsbReport, now: number): AdsbHeard {
+  const by = new Map((old?.aircraft ?? []).map((a) => [a.icao, a.seen === undefined ? { ...a, seen: old!.at } : a]));
+  // `last_s` counts from the start of the report, which lasted `seconds`
+  for (const a of r.aircraft) by.set(a.icao, { ...a, seen: Math.round(now - Math.max(0, r.seconds - a.last_s) * 1000) });
+  const aircraft = [...by.values()].sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0)).slice(0, KEEP);
+  return { frames: r.frames, seconds: r.seconds, aircraft, at: now };
+}
+
+/** The aircraft heard shortly before the latest report. */
+export function recent(h: AdsbHeard): SeenAircraft[] {
+  return h.aircraft.filter((a) => (a.seen ?? h.at) >= h.at - RECENT_MS);
+}

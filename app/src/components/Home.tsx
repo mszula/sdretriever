@@ -20,6 +20,7 @@ import { dabBlockCentre, NAV_SCREENS, screenOf, wifiChannel, type ScreenId } fro
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
 import { sondeName } from "../sonde.ts";
 import { skyOf, store, useStore } from "../store.ts";
+import { recent } from "../aircraft.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
@@ -139,7 +140,7 @@ function ThisVisit() {
     return (
       <p className="acts">
         <span>{tr("New session")}</span>
-        {before && <LinkButton onClick={() => store.switchVisit(before.id)}>{tr("Go back to: {name}", { name: visitName(before) })}</LinkButton>}
+        {before && <LinkButton onClick={() => void store.switchVisit(before.id)}>{tr("Go back to: {name}", { name: visitName(before) })}</LinkButton>}
       </p>
     );
   }
@@ -147,7 +148,7 @@ function ThisVisit() {
     <p className="acts">
       <span>{tr("Session: {name}", { name: visitName(visit) })}</span>
       <LinkButton onClick={() => setRenaming(true)}>{tr("Rename")}</LinkButton>
-      <LinkButton title={tr("Puts the results so far aside and starts afresh, for example in another place.")} onClick={() => store.switchVisit(null)}>
+      <LinkButton title={tr("Puts the results so far aside and starts afresh, for example in another place.")} onClick={() => void store.switchVisit(null)}>
         {tr("Start a new session")}
       </LinkButton>
     </p>
@@ -234,7 +235,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => saved?.aircraft ?? [], aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -242,7 +243,7 @@ function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; na
         <RenameVisit visit={visit} onDone={() => setRenaming(false)} />
       ) : (
         <div className="line">
-          <Button onClick={() => store.switchVisit(visit.id)}>{tr("Continue this session")}</Button>
+          <Button onClick={() => void store.switchVisit(visit.id)}>{tr("Continue this session")}</Button>
           <Button onClick={() => setRenaming(true)}>{tr("Rename")}</Button>
           <Button
             onClick={() => {

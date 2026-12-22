@@ -4,6 +4,7 @@
 // `version` changes.
 import { useSyncExternalStore } from "react";
 
+import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
@@ -24,7 +25,7 @@ import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHear
 import { ACARS_HZ } from "./acars.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { stationWhat } from "./aprs.ts";
-import { visitFor } from "./visits.ts";
+import { visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
@@ -534,6 +535,8 @@ class Store {
   private nextRecordingId = 1_000_000;
   /** Captures handed to a radio's recognition worker and not answered yet: their target keys, and since when. */
   private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number; visit?: number }>();
+  /** Analyses come back and are being written down. */
+  private applying = 0;
   private nextJobId = 1;
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
   /** Radios about to begin a round, once what they found is on record. */
@@ -804,12 +807,13 @@ class Store {
    *  (`now`). */
   private settleVisit(now = false) {
     if (this.working()) return;
+    // what the captures of this visit find still goes on its cards
+    if (!now && this.analysing()) return;
     if (!now && Object.values(this.snap.radios).some((r) => r.signals.length > 0)) return;
     const inv = this.inventory;
     const here = this.geo.position;
     const t = Date.now();
-    const blank = inv.visit !== null && !inv.heardIn(inv.visit.id);
-    const v = visitFor([...inv.visits.values()], inv.visit, here, t, blank);
+    const { v, blank } = this.visitNow();
     if (v && v === inv.visit) {
       if (blank) void inv.updateVisit(v, { start: t, last: t, place: here ? { ...here } : v.place });
       else if (here && !v.place) void inv.updateVisit(v, { place: { ...here } });
@@ -820,13 +824,40 @@ class Store {
     this.clearView();
   }
 
+  /** The visit the app is in by place and time: the current one, an earlier one that fits, or null for a new one.
+   *  `blank`: the current one has nothing in it yet. */
+  private visitNow(): { v: Visit | null; blank: boolean } {
+    const inv = this.inventory;
+    const blank = inv.visit !== null && !inv.heardIn(inv.visit.id);
+    return { v: visitFor([...inv.visits.values()], inv.visit, this.geo.position, Date.now(), blank), blank };
+  }
+
+  /** Whether captures of the current visit are being analysed, or what they found written down. */
+  private analysing(): boolean {
+    const here = this.inventory.visit?.id;
+    return this.applying > 0 || [...this.analyzing.values()].some((a) => a.visit === here);
+  }
+
+  /** Waits a little for the captures of the current visit: what they find belongs to it, and after a switch it would
+   *  be dropped. */
+  private async analysed(ms = 3000) {
+    const end = Date.now() + ms;
+    while (this.analysing() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  }
+
+  private switching = 0;
+
   /** The user begins a visit, or goes back to an earlier one; a scan under way goes on in it. */
-  switchVisit(id: number | null) {
+  async switchVisit(id: number | null) {
     const v = id !== null ? this.inventory.visits.get(id) : null;
     if (v === undefined || v === this.inventory.visit) return;
     const scanning = this.snap.scanning;
     // what is heard so far is saved to the visit it was heard in
     if (this.working()) this.stop();
+    const mine = ++this.switching;
+    await this.analysed();
+    // the user chose another one meanwhile
+    if (mine !== this.switching || v === this.inventory.visit) return;
     if (v) this.inventory.enter(v);
     else this.inventory.beginVisit(this.geo.position);
     void this.inventory.updateVisit(this.inventory.visit!, { opened: Date.now() });
@@ -1304,7 +1335,10 @@ class Store {
       const elsewhere = a !== undefined && a.visit !== this.inventory.visit?.id;
       if (m.failed) this.restartIdentifier(id, m.id);
       else this.analyzing.delete(m.id);
-      if (!elsewhere) void this.applyIdentified(m.results);
+      if (!elsewhere) {
+        this.applying++;
+        void this.applyIdentified(m.results).finally(() => this.applying--);
+      }
       // the round may have been waiting for the analysis to catch up
       if (this.rounds.has(id)) this.runNextJob(id);
       return;
@@ -2562,6 +2596,11 @@ class Store {
   async start() {
     const radios = this.readyRadios();
     if (!radios.length) return;
+    // a new place waits for what the captures of the last one find
+    if (this.analysing() && this.visitNow().v !== this.inventory.visit) {
+      await this.analysed();
+      if (this.snap.scanning) return;
+    }
     this.settleVisit(true);
     this.set({ scanning: true, sessionStart: Date.now() });
     this.freshLook();
@@ -2744,11 +2783,12 @@ export function nameOf(e: Emitter): string {
 /** "Fineoffset-WH65B 191" for the journal; "Unrecognised transmitter, code 5a0c3d8". */
 /** The aircraft to show: live while tracking, otherwise the newer of the sky when tracking last ended and the one
  *  saved on the ADS-B signal's card. */
-export function skyOf(snap: Snapshot, saved: { aircraft: Aircraft[]; at: number } | undefined): Aircraft[] {
+export function skyOf(snap: Snapshot, saved: AdsbHeard | undefined): Aircraft[] {
   if (snap.tracking) return snap.tracking.aircraft;
   const heard = snap.skyHeard;
   if (heard && (!saved || heard.at >= saved.at)) return heard.aircraft;
-  return saved?.aircraft ?? [];
+  // the card keeps every aircraft heard there; what flies now is what the latest session heard
+  return saved ? recent(saved) : [];
 }
 
 /** Where a device was heard: the monitor in 2.4 GHz goes over the whole band, so its messages say. */

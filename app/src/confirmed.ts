@@ -39,3 +39,16 @@ export function replaces(old: (Earlier & { v?: number }) | undefined, c: Classif
   if (outweighs(old, c, now)) return false;
   return old.v !== version || c.confidence >= old.confidence - 0.15 || now - old.at > 3_600_000;
 }
+
+/** What decoders read, as opposed to what the signal looks like. */
+export const READINGS = ["lte", "nr", "nbiot", "ble", "adsb", "tetra", "dect", "ism", "dab", "dvbt2", "sonde", "dmr", "voice", "gsm", "vor", "wifi"] as const;
+type Reading = (typeof READINGS)[number];
+
+/** What a replaced identity passes on to the one that takes its place: all that decoders read here, each report with
+ *  its own time, since another decoder or a later guess changes the name and not what was heard. Under an identity of
+ *  an older version that no decoder stood behind, only what listening heard: the rest was never confirmed. */
+export function carried<T extends Earlier & { v?: number } & Partial<Record<Reading, unknown>>>(old: T | undefined, version: number): Partial<Pick<T, Reading>> {
+  if (!old) return {};
+  const keys: readonly Reading[] = old.v === version || confirmedAt(old) !== null ? READINGS : ["dmr", "voice"];
+  return Object.fromEntries(keys.filter((k) => old[k] !== undefined).map((k) => [k, old[k]])) as Partial<Pick<T, Reading>>;
+}

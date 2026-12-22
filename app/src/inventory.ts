@@ -7,9 +7,10 @@ import { bandAt, type Category } from "./bands.ts";
 import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
+import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import type { AisHeard } from "./ais.ts";
 import { mergeNbiot } from "./carriers.ts";
-import { confirmedAt, DECODED, replaces } from "./confirmed.ts";
+import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
@@ -37,7 +38,8 @@ export type Identity = Classification & {
   /** The narrowband IoT carrier. */
   nbiot?: NbiotCell;
   ble?: BleReport & { at: number };
-  adsb?: AdsbReport & { at: number };
+  /** Aircraft heard here over all captures and tracking, each with when it was last heard. */
+  adsb?: AdsbHeard;
   tetra?: TetraCell;
   dect?: DectReport;
   /** Measured in the capture (the sweep knows only its 100 kHz bin) and, when the service has one, on its raster. */
@@ -609,10 +611,6 @@ export class Inventory {
     // 5G block without the synchronisation block (one of up to 100 MHz takes several captures)
     const fresh = refuted || replaces(old, c, now, RECOGNITION_VERSION);
     const confirmed = c.confidence >= DECODED ? now : !fresh && old ? confirmedAt(old) : null;
-    const keepBle = old?.ble && old.v === RECOGNITION_VERSION;
-    const keepAdsb = old?.adsb && old.v === RECOGNITION_VERSION;
-    const keepWifi = old?.wifi && old.v === RECOGNITION_VERSION;
-    const keepDab = old?.dab && old.v === RECOGNITION_VERSION;
     // a capture that cut the carrier off (or caught a weak moment) keeps what an earlier one read from the cell
     const oldCell = old?.lte?.cell;
     if (lte && !lte.cell?.sib1 && oldCell?.sib1 && Math.abs(old!.lte!.freq_hz - lte.freq_hz) < 50e3) lte = { ...lte, cell: oldCell };
@@ -620,11 +618,11 @@ export class Inventory {
     const sameNr = !!oldNr && !!nr && Math.abs(oldNr.freq_hz - nr.freq_hz) < 50e3;
     if (nr && sameNr && !nr.sib1 && oldNr.sib1) nr = { ...nr, mib: nr.mib ?? oldNr.mib, sib1: oldNr.sib1 };
     if (fresh)
-      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}), ...(lte?.cells.length ? { lte } : {}), ...(keepBle ? { ble: old.ble } : {}), ...(keepAdsb ? { adsb: old.adsb } : {}), ...(keepWifi ? { wifi: old.wifi } : {}), ...(keepDab ? { dab: old.dab } : {}), ...(old?.dmr ? { dmr: old.dmr } : {}), ...(old?.voice ? { voice: old.voice } : {}) };
+      e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}), ...carried(old, RECOGNITION_VERSION), ...(lte?.cells.length ? { lte } : {}) };
     // checked by this version too, and kept: not one to capture again every round
     else e.identity = { ...old!, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}) };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
-    if (adsb?.aircraft.length) e.identity.adsb = { ...adsb, at: now };
+    if (adsb?.aircraft.length) e.identity.adsb = mergeAircraft(e.identity.adsb, adsb, now);
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
     if (nr) e.identity.nr = nr;
@@ -711,8 +709,10 @@ export class Inventory {
   /** The sky at the end of tracking, on the signal it was started from. */
   async setAdsb(id: number, adsb: AdsbReport) {
     const e = this.emitters.get(id);
-    if (!e?.identity) return;
-    e.identity = { ...e.identity, adsb: { ...adsb, at: Date.now() } };
+    if (!e) return;
+    const now = Date.now();
+    // tracking that heard aircraft names a channel no capture has looked at yet
+    e.identity = { ...decodedAs(e.identity, "adsb", "aviation", now), adsb: mergeAircraft(e.identity?.adsb, adsb, now) };
     await this.db.put("emitters", e);
   }
 

@@ -443,11 +443,11 @@ export const detail: Dict = {
     other: "{n} samolotu w ostatniej minucie.",
   },
   "Tuning to 1090 MHz…": "Stroję na 1090 MHz…",
-  "{n} aircraft, at {time}.": {
-    one: "{n} samolot, o {time}.",
-    few: "{n} samoloty, o {time}.",
-    many: "{n} samolotów, o {time}.",
-    other: "{n} samolotu, o {time}.",
+  "{n} aircraft heard here, the last at {time}.": {
+    one: "{n} samolot słyszany tutaj, ostatnio o {time}.",
+    few: "{n} samoloty słyszane tutaj, ostatni o {time}.",
+    many: "{n} samolotów słyszanych tutaj, ostatni o {time}.",
+    other: "{n} samolotu słyszanego tutaj, ostatni o {time}.",
   },
   "Stop tracking": "Przestań śledzić",
   "Track aircraft": "Śledź samoloty",

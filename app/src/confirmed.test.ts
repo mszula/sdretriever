@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CONFIRMED_KEEP_MS, confirmedAt, outweighs, replaces } from "./confirmed.ts";
+import { carried, CONFIRMED_KEEP_MS, confirmedAt, outweighs, replaces } from "./confirmed.ts";
 import { PULSES } from "./pulses.ts";
 import type { Classification, IsmEvent } from "./radio/protocol.ts";
 
@@ -49,4 +49,19 @@ test("a raised recognition version judges the looks again, not what a decoder re
   assert.ok(replaces({ ...says("ofdm", 0.85), at: NOW - 60_000, v: 22 }, says("ofdm_dvbt", 0.5), NOW, 23));
   assert.ok(!replaces({ ...says("ofdm", 0.85), at: NOW - 60_000, v: 23 }, says("ofdm_dvbt", 0.5), NOW, 23));
   assert.ok(replaces(undefined, says("unknown", 0.2), NOW, 23));
+});
+
+test("what decoders read stays when another answer takes the place of the old one", () => {
+  const gsm = { mcc: 1, mnc: 1, at: NOW - 9 * 86_400_000 };
+  const vor = { ident: "ABC", at: NOW - 9 * 86_400_000 };
+  // a cell read last week, now a guess: the name goes, the cell stays
+  const cell = { ...says("gsm", 0.99), at: NOW - 9 * 86_400_000, v: 22, gsm };
+  assert.ok(replaces(cell, says("unknown", 0.3), NOW, 23));
+  assert.deepEqual(carried(cell, 23), { gsm });
+  // under this version, whatever it was
+  assert.deepEqual(carried({ ...says("ofdm", 0.8), at: NOW, v: 23, vor }, 23), { vor });
+  // under an older one that no decoder stood behind, only what listening heard
+  const dmr = { sources: ["1"], at: NOW };
+  assert.deepEqual(carried({ ...says("ofdm", 0.8), at: NOW, v: 22, vor, dmr }, 23), { dmr });
+  assert.deepEqual(carried(undefined, 23), {});
 });
