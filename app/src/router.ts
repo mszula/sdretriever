@@ -3,6 +3,7 @@
 // stay the same whatever language the interface is in.
 import { useSyncExternalStore, type MouseEvent } from "react";
 
+import { kindOfId } from "./radio/radios.ts";
 import type { ScreenId } from "./screens.ts";
 import type { Selection } from "./signals.ts";
 
@@ -46,8 +47,8 @@ export type Route = { page: Page; selection: Selection };
 export function parse(pathname: string, search: string): Route {
   const slug = pathname.slice(BASE.length).replace(/^\/+|\/+$/g, "");
   const page = slug === "unknown" ? "spectrum" : ((Object.keys(PATHS) as Page[]).find((p) => PATHS[p] === slug) ?? "overview");
-  const m = /^((?:hackrf|rtlsdr|airspyhf|airspy)(?:-\d+)?):(\d+)$/.exec(new URLSearchParams(search).get("s") ?? "");
-  return { page, selection: m ? { radio: m[1], freq: Number(m[2]) * 1e3 } : null };
+  const m = /^(.+):(\d+)$/.exec(new URLSearchParams(search).get("s") ?? "");
+  return { page, selection: m && kindOfId(m[1]) ? { radio: m[1], freq: Number(m[2]) * 1e3 } : null };
 }
 
 export function useRoute(): Route {

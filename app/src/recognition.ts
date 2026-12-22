@@ -3,21 +3,11 @@
 // gone through to its end. What turns up meanwhile waits for the next round, so the list only gets shorter.
 import { nrNames } from "./carriers.ts";
 import type { Emitter } from "./inventory.ts";
-import type { CaptureTarget, DetectedSignal, RadioKind } from "./radio/protocol.ts";
+import type { CaptureTarget, DetectedSignal } from "./radio/protocol.ts";
+import { RADIOS, type RadioKind } from "./radio/radios.ts";
 
 /** A detection to capture, and the known emitter it belongs to. */
 export type Candidate = { s: DetectedSignal; e?: Emitter };
-
-// HackRF rows hold one FFT per bin, so a bin's mean over n sweeps is Gamma-distributed: over 61k bins the
-// "6 dB above the floor" test lets through ~127 noise bins at n = 8, ~0.02 at 16, ~0.0002 at 20.
-// RTL rows already average ~128 FFTs per step (Airspy 64, HF+ 128): one sweep is enough to start recognising,
-// later ones tell steady transmitters from bursts.
-export const MIN_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 1, airspy: 1, airspyhf: 1 };
-
-/** How long a radio looks around before each round, besides MIN_SWEEPS. HackRF sweeps the whole band in about a
- *  second: half a minute finds most of what there is, also what is not on all the time, so one round gets to it
- *  all. A software sweep's single pass takes as long as it is. */
-const LOOK_MS: Record<RadioKind, number> = { hackrf: 30_000, rtlsdr: 0, airspy: 0, airspyhf: 0 };
 
 /** A radio's sweeping since its last round: since when, and how many whole sweeps. */
 export type Look = { since: number; sweeps: number };
@@ -25,19 +15,15 @@ export type Look = { since: number; sweeps: number };
 /** How much of the look before a round is done, 0–1. */
 export function lookProgress(kind: RadioKind, look: Look | undefined, now: number): number {
   if (!look) return 0;
-  const time = LOOK_MS[kind] ? (now - look.since) / LOOK_MS[kind] : 1;
-  return Math.max(0, Math.min(1, time, look.sweeps / MIN_SWEEPS[kind]));
+  const { lookMs, minSweeps } = RADIOS[kind].sweep;
+  const time = lookMs ? (now - look.since) / lookMs : 1;
+  return Math.max(0, Math.min(1, time, look.sweeps / minSweeps));
 }
 
-/** Peak above the floor a detection needs before recognition spends a capture on it, by the kind of radio that
- *  found it. HackRF's rows hold one FFT per bin: below 10 dB much of what its detector finds is noise. A software
- *  sweep averages ~128 FFTs per step, so whatever its detector finds (6 dB over the floor and up) is there. */
-const CHECK_DB: Record<RadioKind, number> = { hackrf: 10, rtlsdr: 6, airspy: 6, airspyhf: 6 };
-
-/** Why a detection is not worth a capture (null: it is): too weak, or it flashed in a single sweep out of dozens,
- *  so a capture of a second or so would find nothing there. */
+/** Why a detection is not worth a capture (null: it is): too weak for the kind of radio that found it, or it flashed in
+ *  a single sweep out of dozens, so a capture of a second or so would find nothing there. */
 export function notWorth(s: DetectedSignal, kind: RadioKind): "weak" | "brief" | null {
-  if (s.peak_db < CHECK_DB[kind]) return "weak";
+  if (s.peak_db < RADIOS[kind].sweep.checkDb) return "weak";
   if (s.kind === "bursts" && s.bursts < 2) return "brief";
   return null;
 }

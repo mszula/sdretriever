@@ -1,11 +1,38 @@
 // HackRF driver over WebUSB: the same vendor requests as libhackrf, bulk IN from endpoint 0x81.
-// Works in a window, a worker and Node (the `usb` package exposes a WebUSB-compatible API), hence no imports.
+// Works in a window, a worker and Node (the `usb` package exposes a WebUSB-compatible API), hence no imports besides the
+// declaration's.
+import { GSM_SPAN, NARROW, type RadioSpec } from "./spec.ts";
 
 export const HACKRF_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x6089 }, // HackRF One, also a PortaPack in HackRF mode
   { vendorId: 0x1d50, productId: 0x604b }, // Jawbreaker
   { vendorId: 0x1d50, productId: 0xcc15 }, // rad1o
 ];
+
+export const HACKRF: RadioSpec = {
+  name: "HackRF",
+  usb: HACKRF_USB_FILTERS,
+  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"]),
+  sweep: {
+    software: false,
+    // rows hold one FFT per bin, so a bin's mean over n sweeps is Gamma-distributed: over 61k bins the "6 dB above the
+    // floor" test lets through ~127 noise bins at n = 8, ~0.02 at 16, ~0.0002 at 20
+    minSweeps: 20,
+    // it sweeps the whole band in about a second: half a minute finds most of what there is, also what is not on all
+    // the time, so one round gets to it all
+    lookMs: 30_000,
+    // with one FFT per bin, below 10 dB much of what the detector finds is noise
+    checkDb: 10,
+    detectorSweeps: 120,
+    fingerprintSweeps: 20,
+    spareOrder: 1,
+    // automatic rows are on the scale of 32 + 20 dB (REF_GAIN): a fingerprint recorded there still fits
+    gainKey: ({ hackrf: h }) => (!h.auto ? `${h.lna}/${h.vga}/${h.amp ? 1 : 0}` : h.amp ? "auto/1" : "32/20/0"),
+  },
+  capture: { narrow: NARROW, gsmSpan: GSM_SPAN, wide: true, inSession: false },
+  maxRecordFs: 20e6,
+  clockSpurs: true,
+};
 
 const REQUEST = {
   setTransceiverMode: 1,

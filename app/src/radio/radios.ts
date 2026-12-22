@@ -1,0 +1,51 @@
+// The radios the app knows, by kind. A new one is registered here and nowhere else: its declaration (a RadioSpec in its
+// driver module) and its worker.
+import { AIRSPY } from "./airspy.ts";
+import { AIRSPYHF } from "./airspyhf.ts";
+import { HACKRF } from "./hackrf.ts";
+import type { RadioId } from "./protocol.ts";
+import { RTLSDR } from "./rtlsdr.ts";
+import type { RadioSpec } from "./spec.ts";
+
+/** A radio's declaration, and how to start its worker. The worker is not in the driver module because the worker imports
+ *  that one: its bundle would have to contain itself. Vite bundles a worker only when `new Worker(new URL(…))` is
+ *  written out like this. */
+type Radio = RadioSpec & { worker: () => Worker };
+
+const airspyWorker = () => new Worker(new URL("./airspy.worker.ts", import.meta.url), { type: "module" });
+
+/** The kind is the id of the first radio of its kind (RadioId), so it is saved with everything the radio finds: never
+ *  rename one. */
+export const RADIOS = {
+  hackrf: { ...HACKRF, worker: () => new Worker(new URL("./hackrf.worker.ts", import.meta.url), { type: "module" }) },
+  rtlsdr: { ...RTLSDR, worker: () => new Worker(new URL("./rtlsdr.worker.ts", import.meta.url), { type: "module" }) },
+  airspy: { ...AIRSPY, worker: airspyWorker },
+  airspyhf: { ...AIRSPYHF, worker: airspyWorker },
+} satisfies Record<string, Radio>;
+
+export type RadioKind = keyof typeof RADIOS;
+
+export const RADIO_KINDS = Object.keys(RADIOS) as RadioKind[];
+
+/** ?demo: a synthetic HackRF. Its worker makes up what that one sends over USB, and the rest of the app takes it for a
+ *  real one. */
+export const DEMO: { kind: RadioKind; worker: () => Worker } = {
+  kind: "hackrf",
+  worker: () => new Worker(new URL("./demo.worker.ts", import.meta.url), { type: "module" }),
+};
+
+/** The radio that goes without saying: a signal is taken for its own when nothing tells which radio heard it, and the
+ *  lists name only the others. */
+export const DEFAULT_RADIO: RadioKind = "hackrf";
+
+/** The kind of a USB device, the first one that has its ids; null when it is none of the radios. */
+export function kindOf(d: Pick<USBDevice, "vendorId" | "productId">): RadioKind | null {
+  return RADIO_KINDS.find((k) => RADIOS[k].usb.some((f) => f.vendorId === d.vendorId && f.productId === d.productId)) ?? null;
+}
+
+/** The kind of a radio from its id alone ("rtlsdr" for "rtlsdr-2"), as it may not be connected now; null when it is no
+ *  radio's id. */
+export function kindOfId(id: RadioId): RadioKind | null {
+  const kind = id.replace(/-\d+$/, "");
+  return RADIO_KINDS.find((k) => k === kind) ?? null;
+}

@@ -3,7 +3,8 @@
 import { formatFreq } from "./bands.ts";
 import { dabStation } from "./dab.ts";
 import { num, tr } from "./i18n.ts";
-import { MIN_SWEEPS, softwareSweep, type RadioState, type Snapshot } from "./store.ts";
+import { RADIOS } from "./radio/radios.ts";
+import type { RadioState, Snapshot } from "./store.ts";
 import { WPAN_HZ } from "./zigbee.ts";
 
 export type Activity = {
@@ -66,7 +67,8 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if ((rec.waitingBy[r.id] ?? 0) > 0) return { phase: "recognize", text: tr("recognising the signals one by one…"), progress: roundProgress };
 
   // sweeping
-  if (softwareSweep(r.kind)) {
+  const { software, minSweeps } = RADIOS[r.kind].sweep;
+  if (software) {
     // slow enough to show where it is
     const p = Math.floor(r.progress * 100);
     const where = r.atHz !== undefined ? at(r.atHz) : null;
@@ -80,11 +82,11 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
           : tr("sweeping, a pass takes {s} s", { s: Math.round(r.sweepMs / 1000) });
     return { phase: "sweep", text, progress: r.progress };
   }
-  if (r.sweeps < MIN_SWEEPS[r.kind]) {
+  if (r.sweeps < minSweeps) {
     return {
       phase: "sweep",
-      text: tr("first look at the band, sweep {done} of {target}", { done: r.sweeps, target: MIN_SWEEPS[r.kind] }),
-      progress: r.sweeps / MIN_SWEEPS[r.kind],
+      text: tr("first look at the band, sweep {done} of {target}", { done: r.sweeps, target: minSweeps }),
+      progress: r.sweeps / minSweeps,
     };
   }
   if (rec.enabled && r.look < 1) return { phase: "sweep", text: tr("sweeping before it recognises signals, {p}%", { p: Math.floor(r.look * 100) }), progress: r.look };

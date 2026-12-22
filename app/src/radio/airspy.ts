@@ -1,14 +1,28 @@
 // Airspy R2 and Airspy Mini over WebUSB: the vendor requests of libairspy (airspyone_host), bulk IN from endpoint 1.
 // The radio sends real 12-bit samples at twice the IQ rate; IqConverter turns them into IQ the way libairspy does
-// (DC removal, a shift by fs/4 and a half-band filter). Works in a window, a worker and Node, hence no imports.
+// (DC removal, a shift by fs/4 and a half-band filter). Works in a window, a worker and Node, hence no imports besides
+// the declaration's.
 // Request numbers and gain tables after libairspy: BSD-3-Clause, (c) 2013 Michael Ossmann, (c) 2012 Jared Boone,
 // (c) 2014 Youssef Touil, Benjamin Vernoux, (c) 2015 Ian Gilmour. The IQ converter and its filter are MIT, (c) 2014
 // Youssef Touil: ported from the 2018 version of iqconverter_float.c (commit 871fcdc), because later ones are
 // licensed for use with Airspy software only. Do not update them from upstream. Full texts: THIRD-PARTY-NOTICES.md.
+import { GSM_SPAN, NARROW, SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
 
 export const AIRSPY_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x60a1 }, // Airspy R2, Airspy Mini
 ];
+
+export const AIRSPY: RadioSpec = {
+  name: "Airspy",
+  usb: AIRSPY_USB_FILTERS,
+  // the worker only sweeps so far
+  features: new Set(),
+  sweep: SOFTWARE_SWEEP,
+  // without "capture" and "record" nothing reads these two
+  capture: { narrow: NARROW, gsmSpan: GSM_SPAN, wide: false, inSession: false },
+  maxRecordFs: 0,
+  clockSpurs: false,
+};
 
 const REQUEST = {
   receiverMode: 1,

@@ -16,6 +16,7 @@ import { heardDevices, ismFacts, ismModel, type HeardDevice } from "../ism.ts";
 import { brand, freqText, tvName } from "../names.ts";
 import { gsmName } from "../plmn.ts";
 import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
+import type { RadioKind } from "../radio/radios.ts";
 import { go, href, linkTo } from "../router.ts";
 import { dabBlockCentre, NAV_SCREENS, screenOf, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
@@ -62,6 +63,7 @@ export function Home({ entries }: { entries: Entry[] }) {
         monitored: store.devicesBeside(),
       })
     : [];
+  // the sentence for them names the RTL-SDR and its minute-long sweep: another radio needs another sentence
   const onlySticks = radios.every((r) => r.kind === "rtlsdr");
 
   return (
@@ -482,7 +484,7 @@ function Recent() {
 /** Before any radio: what SDRetriever is, how to start, and the demo for anyone without one (or without WebUSB). */
 function Welcome() {
   const snap = useStore();
-  const connect = (kind?: "hackrf" | "rtlsdr") => void store.connect(kind).catch(() => {});
+  const connect = (kind?: RadioKind) => void store.connect(kind).catch(() => {});
   return (
     <div className="start">
       <div>

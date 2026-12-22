@@ -16,7 +16,7 @@ import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
-import { CALM_MS, keysOf, lookProgress, MIN_SWEEPS, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate, type Look } from "./recognition.ts";
+import { CALM_MS, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate, type Look } from "./recognition.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
@@ -30,10 +30,8 @@ import { visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
-import { AIRSPY_USB_FILTERS } from "./radio/airspy.ts";
-import { AIRSPYHF_USB_FILTERS } from "./radio/airspyhf.ts";
-import { HACKRF_USB_FILTERS } from "./radio/hackrf.ts";
-import { RTL_USB_FILTERS } from "./radio/rtlsdr-ids.ts";
+import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, type RadioKind } from "./radio/radios.ts";
+import type { CaptureSpec, Feature } from "./radio/spec.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
@@ -61,20 +59,12 @@ import type {
   ListenSettings,
   DabStatus,
   RadioId,
-  RadioKind,
   RdsStation,
   ScanSettings,
   ToAnalysis,
   ToRadio,
 } from "./radio/protocol.ts";
 
-const FILTERS: Record<RadioKind, USBDeviceFilter[]> = {
-  hackrf: HACKRF_USB_FILTERS,
-  rtlsdr: RTL_USB_FILTERS,
-  airspy: AIRSPY_USB_FILTERS,
-  airspyhf: AIRSPYHF_USB_FILTERS,
-};
-const NAMES: Record<RadioKind, string> = { hackrf: "HackRF", rtlsdr: "RTL-SDR", airspy: "Airspy", airspyhf: "Airspy HF+" };
 /** Waterfall lines kept (and shown), one at most every LINE_MS: about a quarter of a minute. */
 const LINES = 64;
 const LINE_MS = 250;
@@ -87,14 +77,12 @@ const HOLD_MS = 10 * 60_000;
  *  be worth a capture, or no connected radio records it whole (an RTL-SDR's 2.4 MHz holds neither a TV multiplex
  *  nor an LTE carrier). */
 export type Unchecked = "queued" | "weak" | "brief" | "wide";
-const DETECTOR_SWEEPS: Record<RadioKind, number> = { hackrf: 120, rtlsdr: 20, airspy: 20, airspyhf: 20 };
-export { MIN_SWEEPS };
-const FINGERPRINT_SWEEPS: Record<RadioKind, number> = { hackrf: 20, rtlsdr: 3, airspy: 3, airspyhf: 3 };
 
-// Recognition captures. Narrow candidates share 4.56 MS/s captures (10 × 456 kHz, so FM decimates evenly);
-// wide ones (OFDM) get short 20 MS/s captures.
+// Recognition captures. Narrow candidates share captures, at a rate and over a span that depend on the radio
+// (CaptureSpec); wide ones (OFDM) get short 20 MS/s captures.
 const NARROW_MAX_HZ = 1.2e6;
-const NARROW = { sampleRate: 4_560_000, seconds: 1.5, span: 2.0e6, minWidth: 250e3 };
+/** A narrow target counts as at least this wide: a channel of broadcast FM. */
+const NARROW_MIN_HZ = 250e3;
 /** A narrow capture with nothing in it to wait for (recognition.ts `quick`). */
 const QUICK_S = 0.4;
 const WIDE = { sampleRate: 20_000_000, seconds: 0.08, span: 12e6 };
@@ -121,8 +109,9 @@ const V2X = { sampleRate: 10_000_000, seconds: 0.5, filterHz: 9e6 };
 /** ACARS and AIS are read from the narrow captures, analysed about this long after they began. */
 const HEARD_AGO_MS = 3_000;
 /** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
- *  multiframes, so SI2–SI4 all come round. */
-const GSM = { sampleRate: 13e6 / 6, seconds: 2, span: 1.4e6 };
+ *  multiframes, so SI2–SI4 all come round. How far apart the carriers of one capture may be depends on the radio
+ *  (CaptureSpec). */
+const GSM = { sampleRate: 13e6 / 6, seconds: 2 };
 /** LTE: a capture centred on a confirmed carrier, so all of it (up to 10 MHz; 15 and 20 MHz carriers lose their
  *  edges to the 15 MHz filter) is there for SIB1; 80 ms holds four of its transmissions. */
 const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
@@ -140,18 +129,6 @@ const MAX_ANALYZING = 2;
 const ANALYSIS_TIMEOUT_MS = 60_000;
 /** A target whose analysis failed or never answered waits this long, so that it does not hold up every round. */
 const FAILED_RETRY_MS = 30 * 60_000;
-
-/** What a radio can be asked to do besides sweeping. */
-export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
-
-const FEATURES: Record<RadioKind, ReadonlySet<Feature>> = {
-  hackrf: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"]),
-  // every decoder runs at 2–2.4 MS/s, within what the stick delivers; IQ recording only for narrow signals (below)
-  rtlsdr: new Set<Feature>(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"]),
-  // the Airspy worker only sweeps so far
-  airspy: new Set<Feature>(),
-  airspyhf: new Set<Feature>(),
-};
 
 /** How long a radio may stay "connecting" before it counts as not answering. */
 const CONNECT_TIMEOUT_MS = 30_000;
@@ -185,36 +162,6 @@ function alive(m: FromRadio): boolean {
       return false;
   }
 }
-
-/** The fastest IQ recording a radio makes (recordingPlan picks 2.28, 8 or 20 MS/s by the signal's width). */
-const MAX_RECORD_FS: Record<RadioKind, number> = { hackrf: 20e6, rtlsdr: 2.56e6, airspy: 0, airspyhf: 0 };
-
-/** How a radio captures for recognition. */
-type Profile = {
-  narrow: { sampleRate: number; seconds: number; span: number };
-  gsmSpan: number;
-  /** Wideband captures (20 MS/s OFDM, TV, LTE, Wi-Fi). */
-  wide: boolean;
-  /** Sweeps in software, retuning step by step. */
-  software: boolean;
-  /** Takes a capture in the middle of a session, which goes on after it (an IQ recording while listening). */
-  capturesInSession: boolean;
-};
-
-const PROFILES: Record<RadioKind, Profile> = {
-  hackrf: { narrow: NARROW, gsmSpan: GSM.span, wide: true, software: false, capturesInSession: false },
-  // 2.28 MS/s (5 × 456 kHz, so FM decimates evenly); the RTL2832U filter leaves about ±0.9 MHz of it usable
-  rtlsdr: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1.2e6 }, gsmSpan: 1.0e6, wide: false, software: true, capturesInSession: true },
-  // without "capture" only `software` is read
-  airspy: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true, capturesInSession: false },
-  airspyhf: { narrow: NARROW, gsmSpan: GSM.span, wide: false, software: true, capturesInSession: false },
-};
-
-/** A software sweep (retuning step by step): slow, so its progress is worth showing. */
-export const softwareSweep = (kind: RadioKind) => PROFILES[kind].software;
-
-/** For things that hold a radio for long (listening, decoding): the one whose sweep is missed least goes first. */
-const SPARE_FIRST: Record<RadioKind, number> = { airspy: 0, airspyhf: 0, rtlsdr: 0, hackrf: 1 };
 
 export type RadioStatus = "connecting" | "ready" | "scanning" | "error";
 
@@ -411,7 +358,7 @@ function newRadio(id: RadioId, kind: RadioKind): RadioState {
     id,
     kind,
     status: "connecting",
-    name: radioName(id, NAMES[kind]),
+    name: radioName(id, RADIOS[kind].name),
     detail: "",
     minHz: 0,
     maxHz: 0,
@@ -434,7 +381,8 @@ function radioName(id: RadioId, name: string): string {
 
 /** The same from the id alone, for a radio that may not be connected now. */
 export function radioLabel(id: RadioId): string {
-  return radioName(id, NAMES[id.replace(/-\d+$/, "") as RadioKind] ?? id);
+  const kind = kindOfId(id);
+  return radioName(id, kind ? RADIOS[kind].name : id);
 }
 
 /** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. */
@@ -686,7 +634,7 @@ class Store {
   /** Shows Chrome's device chooser (one kind, or every radio SDRetriever knows); needs a click. Any number of radios of
    *  any kind can be connected. */
   async connect(kind?: RadioKind) {
-    const d = await navigator.usb.requestDevice({ filters: kind ? FILTERS[kind] : Object.values(FILTERS).flat() });
+    const d = await navigator.usb.requestDevice({ filters: kind ? RADIOS[kind].usb : RADIO_KINDS.flatMap((k) => RADIOS[k].usb) });
     await this.attach(d);
   }
 
@@ -707,20 +655,13 @@ class Store {
       (x) => x.vendorId === d.vendorId && x.productId === d.productId && x.serialNumber === d.serialNumber,
     );
     if (this.devices.get(d) !== id) return; // unplugged meanwhile
-    const radio =
-      kind === "hackrf"
-        ? new Worker(new URL("./radio/hackrf.worker.ts", import.meta.url), { type: "module" })
-        : kind === "rtlsdr"
-          ? new Worker(new URL("./radio/rtlsdr.worker.ts", import.meta.url), { type: "module" })
-          : new Worker(new URL("./radio/airspy.worker.ts", import.meta.url), { type: "module" });
     const nth = Math.max(0, same.indexOf(d));
-    this.spawn(id, kind, radio, { type: "open", vendorId: d.vendorId, productId: d.productId, serial: d.serialNumber ?? "", nth });
+    this.spawn(id, kind, RADIOS[kind].worker(), { type: "open", vendorId: d.vendorId, productId: d.productId, serial: d.serialNumber ?? "", nth });
   }
 
-  /** ?demo: a synthetic HackRF, for working on the app without hardware. */
+  /** ?demo: a synthetic radio, for working on the app without hardware. */
   private attachDemo() {
-    const radio = new Worker(new URL("./radio/demo.worker.ts", import.meta.url), { type: "module" });
-    this.spawn("hackrf", "hackrf", radio, { type: "open", vendorId: 0, productId: 0, serial: "" });
+    this.spawn(DEMO.kind, DEMO.kind, DEMO.worker(), { type: "open", vendorId: 0, productId: 0, serial: "" });
   }
 
   private spawn(id: RadioId, kind: RadioKind, radio: Worker, open: ToRadio) {
@@ -907,7 +848,7 @@ class Store {
       this.setRadio(r.id, { signals: [], held: [], row: undefined, lines: [], mean: undefined, max: undefined, floor: undefined, sweeps: 0, progress: 0 });
       // the detector starts over too: a scan of the same range would go on from the sweeps it has
       if (r.grid) {
-        this.toAnalysis(r.id, { type: "grid", grid: r.grid, capacity: DETECTOR_SWEEPS[r.kind], minSweeps: MIN_SWEEPS[r.kind] });
+        this.toAnalysis(r.id, { type: "grid", grid: r.grid, capacity: RADIOS[r.kind].sweep.detectorSweeps, minSweeps: RADIOS[r.kind].sweep.minSweeps });
         void this.loadFingerprint(r.id);
       }
     }
@@ -936,12 +877,12 @@ class Store {
    *  least. */
   radiosFor(f: Feature, hz: number): RadioId[] {
     return Object.values(this.snap.radios)
-      .filter((r) => this.workers.has(r.id) && r.status !== "connecting" && FEATURES[r.kind].has(f) && hz >= r.minHz && hz <= r.maxHz)
+      .filter((r) => this.workers.has(r.id) && r.status !== "connecting" && RADIOS[r.kind].features.has(f) && hz >= r.minHz && hz <= r.maxHz)
       .sort(
         (a, b) =>
           Number(this.busyWith(a.id) !== null) - Number(this.busyWith(b.id) !== null) ||
           Number(a.status === "error") - Number(b.status === "error") ||
-          SPARE_FIRST[a.kind] - SPARE_FIRST[b.kind],
+          RADIOS[a.kind].sweep.spareOrder - RADIOS[b.kind].sweep.spareOrder,
       )
       .map((r) => r.id);
   }
@@ -957,8 +898,8 @@ class Store {
     const radios = Object.values(this.snap.radios);
     if (!radios.length) return tr("Connect a radio first.");
     if (radios.every((r) => r.status === "connecting")) return tr("The radio is still connecting.");
-    if (!radios.some((r) => FEATURES[r.kind].has(f))) {
-      const kinds = (Object.keys(FEATURES) as RadioKind[]).filter((k) => FEATURES[k].has(f)).map((k) => NAMES[k]);
+    if (!radios.some((r) => RADIOS[r.kind].features.has(f))) {
+      const kinds = RADIO_KINDS.filter((k) => RADIOS[k].features.has(f)).map((k) => RADIOS[k].name);
       return tr("The connected radios can't do this yet. It needs {radios}.", { radios: new Intl.ListFormat(locale(), { type: "disjunction" }).format(kinds) });
     }
     return tr("{freq} is outside what the connected radios receive.", { freq: formatFreq(hz) });
@@ -1022,7 +963,7 @@ class Store {
           recording: undefined,
           fingerprint: undefined,
         });
-        this.toAnalysis(id, { type: "grid", grid: m.grid, capacity: DETECTOR_SWEEPS[kind], minSweeps: MIN_SWEEPS[kind] });
+        this.toAnalysis(id, { type: "grid", grid: m.grid, capacity: RADIOS[kind].sweep.detectorSweeps, minSweeps: RADIOS[kind].sweep.minSweeps });
         void this.loadFingerprint(id);
         break;
       }
@@ -1361,9 +1302,9 @@ class Store {
     if (r?.grid && m.mean.length !== r.grid.bins) return;
     // nor one of the sweeps before another visit began (clearView)
     if (r && r.sweeps === 0) return;
-    // the detector's clock-line guess (a narrow steady line on a multiple of 10 MHz) is about HackRF's own clock:
-    // on another radio such a line is a transmitter (a station on 90.0 MHz), not to be hidden or put last
-    const signals = r?.kind === "hackrf" ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
+    // the detector's clock-line guess (a narrow steady line on a multiple of 10 MHz) is about the radio's own clock: on
+    // one whose clock does not show, such a line is a transmitter, not to be hidden or put last
+    const signals = r && RADIOS[r.kind].clockSpurs ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
     this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals, held: this.keepHeard(id, signals) });
     // a round is about to begin: every signal goes on record, for its result to have somewhere to go
     const round = !this.beginning.has(id) && this.due(id) !== null;
@@ -1437,7 +1378,7 @@ class Store {
     return (
       !!r &&
       this.workers.has(id) &&
-      FEATURES[r.kind].has("capture") &&
+      RADIOS[r.kind].features.has("capture") &&
       this.snap.recognition.enabled &&
       this.snap.scanning &&
       r.status === "scanning" &&
@@ -1478,7 +1419,7 @@ class Store {
   /** The radio can capture this signal. */
   private takes(id: RadioId, { s, e }: Candidate): boolean {
     const r = this.snap.radios[id];
-    return FEATURES[r.kind].has("capture") && s.freq >= r.minHz && s.freq <= r.maxHz && capturable(s, e, PROFILES[r.kind]);
+    return RADIOS[r.kind].features.has("capture") && s.freq >= r.minHz && s.freq <= r.maxHz && capturable(s, e, RADIOS[r.kind].capture);
   }
 
   /** The detections of all radios that need a capture this one can make and that no list has yet, by target key. */
@@ -1565,7 +1506,7 @@ class Store {
    *  LTE, navaids and GSM each at their own rate. */
   private jobsFor(id: RadioId, candidates: Candidate[]): CapturePlan[] {
     if (!candidates.length) return [];
-    const p = PROFILES[this.snap.radios[id].kind];
+    const p = RADIOS[this.snap.radios[id].kind].capture;
     // radars: a pulse capture each; vehicles on 5.9 GHz above Wi-Fi's channels: one of their own on each ITS channel
     // (below, Wi-Fi's captures read them too)
     const radar = candidates.filter((c) => isRadar(c.s, c.e)).map((c) => targetOf(c.s, c.e));
@@ -1870,7 +1811,7 @@ class Store {
   private captureCell(r: Identified, hz: number, plan: (t: CaptureTarget) => CapturePlan) {
     const k = Math.round(hz / 1e3);
     if (Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) return;
-    const id = this.radiosFor("capture", hz).find((x) => PROFILES[this.snap.radios[x].kind].wide && this.canCapture(x));
+    const id = this.radiosFor("capture", hz).find((x) => RADIOS[this.snap.radios[x].kind].capture.wide && this.canCapture(x));
     if (!id) return;
     this.lteTried.set(k, Date.now());
     this.queue(id).unshift({ ...plan({ key: r.key, freqHz: hz, widthHz: 9e6 }), signals: 1 });
@@ -1882,7 +1823,7 @@ class Store {
   /** Recognise one signal now (from its card), on the first free radio that can. */
   recognizeNow(s: DetectedSignal) {
     const e = this.inventory.match(s);
-    const id = this.radiosFor("capture", s.freq).find((x) => this.canCapture(x) && capturable(s, e, PROFILES[this.snap.radios[x].kind]));
+    const id = this.radiosFor("capture", s.freq).find((x) => this.canCapture(x) && capturable(s, e, RADIOS[this.snap.radios[x].kind].capture));
     if (!id) return;
     const jobs = this.jobsFor(id, [{ s, e }]);
     if (!jobs.length) return;
@@ -1895,7 +1836,7 @@ class Store {
 
   /** Why a detection `radio` found is not recognised yet (see Unchecked). */
   uncheckedWhy(s: DetectedSignal, radio: RadioId): Unchecked {
-    const why = notWorth(s, this.snap.radios[radio]?.kind ?? "hackrf");
+    const why = notWorth(s, this.snap.radios[radio]?.kind ?? DEFAULT_RADIO);
     if (why) return why;
     const c = { s, e: this.inventory.match(s) };
     return Object.keys(this.snap.radios).some((id) => this.workers.has(id) && this.takes(id, c)) ? "queued" : "wide";
@@ -1904,7 +1845,7 @@ class Store {
   /** A radio could recognise this signal now. */
   canRecognize(s: DetectedSignal): boolean {
     const e = this.inventory.match(s);
-    return this.radiosFor("capture", s.freq).some((x) => this.canCapture(x) && capturable(s, e, PROFILES[this.snap.radios[x].kind]));
+    return this.radiosFor("capture", s.freq).some((x) => this.canCapture(x) && capturable(s, e, RADIOS[this.snap.radios[x].kind].capture));
   }
 
   setRecognitionEnabled(on: boolean) {
@@ -2016,13 +1957,13 @@ class Store {
   /** A radio that records this signal's IQ: one reaching it that samples as fast as its width needs. */
   private recorder(e: Entry): RadioId | undefined {
     const { sampleRate } = recordingPlan(e);
-    const all = this.radiosFor("record", e.s.freq).filter((id) => MAX_RECORD_FS[this.snap.radios[id].kind] >= sampleRate);
+    const all = this.radiosFor("record", e.s.freq).filter((id) => RADIOS[this.snap.radios[id].kind].maxRecordFs >= sampleRate);
     return all.find((id) => this.recordsNow(id)) ?? all[0];
   }
 
   /** Free, or in a session that lets a capture in. */
   private recordsNow(id: RadioId): boolean {
-    return this.busyWith(id) === null || PROFILES[this.snap.radios[id].kind].capturesInSession;
+    return this.busyWith(id) === null || RADIOS[this.snap.radios[id].kind].capture.inSession;
   }
 
   canRecord(e: Entry): boolean {
@@ -2539,11 +2480,7 @@ class Store {
     const r = this.snap.radios[id];
     const g = r?.grid;
     if (!g) return null;
-    const s = this.snap.settings;
-    const h = s.hackrf;
-    // HackRF's automatic rows are on the scale of 32 + 20 dB (REF_GAIN): a fingerprint recorded there still fits
-    const hackrf = !h.auto ? `${h.lna}/${h.vga}/${h.amp ? 1 : 0}` : h.amp ? "auto/1" : "32/20/0";
-    const gain = r.kind === "hackrf" ? hackrf : `${s.rtlGain ?? "agc"}`;
+    const gain = RADIOS[r.kind].sweep.gainKey(this.snap.settings);
     return `${id}|${Math.round(g.startHz)}|${g.binHz.toFixed(2)}|${g.bins}|${gain}`;
   }
 
@@ -2561,7 +2498,7 @@ class Store {
     const g = r?.grid;
     if (!g || !this.snap.scanning) return;
     this.dropJobs(id);
-    const target = FINGERPRINT_SWEEPS[r.kind];
+    const target = RADIOS[r.kind].sweep.fingerprintSweeps;
     this.recordings[id] = { sum: new Float64Array(g.bins), count: new Uint16Array(g.bins), done: 0, target };
     this.setRadio(id, { recording: { done: 0, target } });
   }
@@ -2787,7 +2724,7 @@ function targetOf(s: DetectedSignal, e?: Emitter): CaptureTarget {
   return {
     key: e?.id !== undefined ? `e${e.id}` : `f${Math.round(s.freq / 1e3)}`,
     freqHz: narrow ? s.freq : (s.freq_lo + s.freq_hi) / 2,
-    widthHz: narrow ? Math.max(s.freq_hi - s.freq_lo, NARROW.minWidth) : s.freq_hi - s.freq_lo,
+    widthHz: narrow ? Math.max(s.freq_hi - s.freq_lo, NARROW_MIN_HZ) : s.freq_hi - s.freq_lo,
   };
 }
 
@@ -2918,7 +2855,7 @@ const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNam
 
 /** Whether a radio captures this signal for recognition: a wideband one anything; a stick at 2.4 MS/s narrow
  *  signals (GSM and navaids among them) and DAB ensembles (1.5 MHz, at their own 2.048 MS/s). */
-function capturable(s: DetectedSignal, e: Emitter | undefined, p: Profile): boolean {
+function capturable(s: DetectedSignal, e: Emitter | undefined, p: CaptureSpec): boolean {
   if (p.wide) return true;
   if (isTv(s, e) || lteOwn(e) || nrOwn(e)) return false;
   return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s) || isRadar(s, e);
@@ -2992,15 +2929,6 @@ function cluster(targets: CaptureTarget[], span: number): CaptureTarget[][] {
     else out.push([t]);
   }
   return out;
-}
-
-function kindOf(d: USBDevice): RadioKind | null {
-  const hit = (fs: USBDeviceFilter[]) => fs.some((f) => f.vendorId === d.vendorId && f.productId === d.productId);
-  if (hit(HACKRF_USB_FILTERS)) return "hackrf";
-  if (hit(RTL_USB_FILTERS)) return "rtlsdr";
-  if (hit(AIRSPY_USB_FILTERS)) return "airspy";
-  if (hit(AIRSPYHF_USB_FILTERS)) return "airspyhf";
-  return null;
 }
 
 export const store = new Store();

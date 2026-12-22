@@ -5,8 +5,9 @@ import { activityOf } from "../activity.ts";
 import { FAMILIES, type Family } from "../classes.ts";
 import { tr, trn } from "../i18n.ts";
 import { entryFacts, entryInk, entryName, entrySignature, freqText } from "../names.ts";
+import { RADIOS } from "../radio/radios.ts";
 import { shownFreq, type Entry } from "../signals.ts";
-import { MIN_SWEEPS, softwareSweep, store, useStore } from "../store.ts";
+import { store, useStore } from "../store.ts";
 import { Rows, type Row } from "./parts.tsx";
 import { Button, Icon, LinkButton, Notice, Progress, Switch, Tag } from "./ui.tsx";
 
@@ -89,7 +90,7 @@ export function SignalList({ entries, selected, showSpurs, onShowSpurs, onFinger
         </div>
       )}
 
-      {shown.length > 40 && Object.values(snap.radios).some((r) => r.kind === "hackrf" && r.grid && !r.fingerprint && !r.recording) && (
+      {shown.length > 40 && Object.values(snap.radios).some((r) => RADIOS[r.kind].clockSpurs && r.grid && !r.fingerprint && !r.recording) && (
         <Notice title={tr("Some of these may come from the HackRF itself")} action={<Button onClick={onFingerprint}>{tr("Record fingerprint")}</Button>}>
           {tr("Record its fingerprint, 15 seconds without the antenna, and they go away.")}
         </Notice>
@@ -138,7 +139,7 @@ function Nothing() {
   return (
     <p className="muted">
       {snap.scanning
-        ? radios.some((r) => r.kind === "hackrf")
+        ? radios.some((r) => !RADIOS[r.kind].sweep.software)
           ? tr("The first signals show up after a dozen seconds or so.")
           : tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
         : radios.length > 0
@@ -154,16 +155,17 @@ function ScanProgress({ shown }: { shown: Entry[] }) {
   const radios = Object.values(snap.radios);
   const rec = snap.recognition;
   // the glass says how far the first sweeps are; an empty list says it too, so that it does not look stuck
-  const hackrf = !shown.length && radios.find((r) => r.kind === "hackrf" && r.status === "scanning" && r.sweeps < MIN_SWEEPS.hackrf);
-  if (snap.scanning && hackrf) {
+  const fast = !shown.length && radios.find((r) => !RADIOS[r.kind].sweep.software && r.status === "scanning" && r.sweeps < RADIOS[r.kind].sweep.minSweeps);
+  if (snap.scanning && fast) {
+    const { minSweeps } = RADIOS[fast.kind].sweep;
     return (
       <div className="list-tools">
-        <Progress value={hackrf.sweeps / MIN_SWEEPS.hackrf} label={tr("First look at the band, sweep {done} of {target}.", { done: hackrf.sweeps, target: MIN_SWEEPS.hackrf })} />
+        <Progress value={fast.sweeps / minSweeps} label={tr("First look at the band, sweep {done} of {target}.", { done: fast.sweeps, target: minSweeps })} />
       </div>
     );
   }
   // a software sweep's first pass takes up to a minute
-  const first = snap.scanning && !shown.length ? radios.find((r) => softwareSweep(r.kind) && r.status === "scanning" && r.sweeps === 0) : undefined;
+  const first = snap.scanning && !shown.length ? radios.find((r) => RADIOS[r.kind].sweep.software && r.status === "scanning" && r.sweeps === 0) : undefined;
   if (first) {
     return (
       <div className="list-tools">

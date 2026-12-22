@@ -11,6 +11,7 @@ import { station } from "./dsc.ts";
 import { dmeFacts, dmeName, fmVoiceFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
+import { DEFAULT_RADIO } from "./radio/radios.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
 import { kindShort, shownFreq, type Entry } from "./signals.ts";
 import { radioLabel, store, type Unchecked } from "./store.ts";
@@ -100,7 +101,7 @@ const UNCHECKED: Record<Unchecked, string | null> = {
 export function entryFacts(e: Entry): string {
   return [
     readings(e) || [formatWidth(e.s.freq_hi - e.s.freq_lo), kindShort(e.s), !e.identity && UNCHECKED[store.uncheckedWhy(e.s, e.radio)]].filter(Boolean).join(", "),
-    e.radio !== "hackrf" && radioLabel(e.radio),
+    e.radio !== DEFAULT_RADIO && radioLabel(e.radio),
     e.heardAt !== undefined && tr("found {when}", { when: ago(e.heardAt) }),
   ]
     .filter(Boolean)

@@ -1,13 +1,26 @@
 // Airspy HF+ (Dual Port, Discovery) over WebUSB: the vendor requests of libairspyhf, bulk IN from endpoint 1.
 // The radio sends IQ itself (16-bit pairs, Q first). libairspyhf corrects the IQ balance of its zero-IF rates with
 // an adaptive filter; we leave that out and prefer a low-IF rate where the firmware has one.
-// Works in a window, a worker and Node, hence no imports.
+// Works in a window, a worker and Node, hence no imports besides the declaration's.
 // Request numbers and tuning after libairspyhf: BSD-3-Clause, (c) 2013-2023 Youssef Touil, (c) 2013-2017 Ian
 // Gilmour, Benjamin Vernoux, (c) 2013 Michael Ossmann, (c) 2012 Jared Boone. Full text: THIRD-PARTY-NOTICES.md.
+import { GSM_SPAN, NARROW, SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
 
 export const AIRSPYHF_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x03eb, productId: 0x800c }, // Airspy HF+ Dual Port, HF+ Discovery
 ];
+
+export const AIRSPYHF: RadioSpec = {
+  name: "Airspy HF+",
+  usb: AIRSPYHF_USB_FILTERS,
+  // the worker only sweeps so far
+  features: new Set(),
+  sweep: SOFTWARE_SWEEP,
+  // without "capture" and "record" nothing reads these two
+  capture: { narrow: NARROW, gsmSpan: GSM_SPAN, wide: false, inSession: false },
+  maxRecordFs: 0,
+  clockSpurs: false,
+};
 
 const REQUEST = {
   receiverMode: 1,

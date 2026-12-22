@@ -79,6 +79,14 @@ units differ. What depends on the region goes to `app/src/region.ts`, and everyt
 A signal gets its name from its features and from a decoder that confirmed it. Frequency can only rule something out,
 as in "there is no FM broadcasting at 1.9 GHz anywhere in the world".
 
+## A new radio
+
+1. Write its USB driver in `app/src/radio/`. In the same module, declare the radio as a `RadioSpec`: its USB ids, what it
+   can do, how it sweeps and captures. `spec.ts` explains the fields, and the type check says which are missing.
+2. Write its worker, which answers the messages in `protocol.ts`.
+3. Register both in `app/src/radio/radios.ts`. The rest of the app reads the declaration and never asks which radio it is.
+4. Test the driver against a fake USB device, as in `airspy.test.ts`, and then on the real radio.
+
 ## What we don't accept
 
 - Transmitting. SDRetriever only receives.

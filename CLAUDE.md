@@ -14,8 +14,9 @@ describes each decoder.
   `features.rs` measures them, `classify.rs` names them, and there is one file per decoder. `wasm.rs` is the only file
   the app sees.
 - `dsp/examples/`: each decoder as a command that reads a `.cs8` recording.
-- `app/src/radio/`: the USB drivers, one worker per kind of radio, `demo.worker.ts` (a synthetic HackRF) and
-  `protocol.ts` (the messages between workers and the store).
+- `app/src/radio/`: the USB drivers and the workers that run them, `demo.worker.ts` (a synthetic HackRF) and
+  `protocol.ts` (the messages between workers and the store). Each driver module declares what the app needs to know
+  about its radio (`RadioSpec` in `spec.ts`), and `radios.ts` registers it with its worker. A new radio is added there.
 - `app/src/store.ts`: the state of the app, the pool of radios and who does what.
 - `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to
   check next, `visits.ts` splits results into sessions, `region.ts` holds what depends on the country.
@@ -50,7 +51,7 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
   nowhere in the world. The national band plan is a hint, never the source of a name.
 - Assume no country. What depends on the region goes to `region.ts`.
 - When recognition changes what it would say about a signal, raise `RECOGNITION_VERSION` in `inventory.ts`.
-- Radios are a pool. Pick one by what it can do (`FEATURES` and `PROFILES` in `store.ts`), not by
+- Radios are a pool. Ask what a radio can do and how it behaves (`RADIOS[kind]` in `radio/radios.ts`), not whether
   `kind === "hackrf"`. Any number of radios can be connected.
 - Recognition works in rounds: sweep the whole range first, then check the list of signals to its end.
 - Results never disappear. They survive stopping, switching tasks, unplugging the radio and a reload, and starting

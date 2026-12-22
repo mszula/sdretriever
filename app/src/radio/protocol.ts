@@ -1,8 +1,6 @@
 // Messages between the main thread and the radio / analysis workers.
 
-export type RadioKind = "hackrf" | "rtlsdr" | "airspy" | "airspyhf";
-
-/** One connected radio: its kind for the first of each ("hackrf", "rtlsdr"), then "rtlsdr-2", "rtlsdr-3"…, so
+/** One connected radio: its kind (radios.ts) for the first of each ("hackrf", "rtlsdr"), then "rtlsdr-2", "rtlsdr-3"…, so
  *  fingerprints and sessions saved before several radios of a kind were possible still match. */
 export type RadioId = string;
 

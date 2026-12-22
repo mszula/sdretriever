@@ -5,6 +5,7 @@ import { FAMILIES, type Family } from "./classes.ts";
 import { tr } from "./i18n.ts";
 import type { Emitter, Identity } from "./inventory.ts";
 import type { DetectedSignal, RadioId, RdsStation } from "./radio/protocol.ts";
+import { DEFAULT_RADIO } from "./radio/radios.ts";
 import { tvChannelCentre } from "./screens.ts";
 import { store, type BandPlan, type RadioState } from "./store.ts";
 
@@ -121,7 +122,7 @@ export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 
     if (family === "unknown" || family === "carrier") continue;
     out.push({
       key: `known:${em.id}`,
-      radio: em.radios[0] ?? "hackrf",
+      radio: em.radios[0] ?? DEFAULT_RADIO,
       s: {
         freq: em.freq,
         freq_lo: em.freqLo,
