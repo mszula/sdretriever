@@ -48,6 +48,8 @@ pub struct Report {
     /// The 802.11p channel (5 MHz numbering: 180 at 5.9 GHz).
     pub channel: u16,
     pub seconds: f32,
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
 
 /// A message of ETSI's ITS stack (by its message ID) or of SAE J2735 (by its DSRC message ID).
@@ -340,7 +342,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
     } else {
         return None;
     };
-    let (frames, _) = crate::wifi_ofdm::decode(&x, rate, 0.0);
+    let (frames, _, points) = crate::wifi_ofdm::decode_with_points(&x, rate, 0.0);
     // by sender: station type, messages, packets, signed
     let mut by: BTreeMap<[u8; 6], (Option<u8>, Vec<&'static str>, u32, bool)> = BTreeMap::new();
     let mut warnings = Vec::new();
@@ -381,6 +383,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
         warnings,
         channel: channel_of(center_hz + offset_hz),
         seconds: (iq.len() as f64 / fs) as f32,
+        constellation: points.constellation(),
     })
 }
 
@@ -638,6 +641,10 @@ mod tests {
         assert!(!rsu.signed && r.stations[0].signed);
         assert_eq!(r.warnings, vec![Warning { cause: 3, sub: 4 }]);
         assert!(r.packets >= 14, "{}", r.packets);
+        // 802.11p's 6 Mb/s at half the clock: QPSK
+        let c = r.constellation.expect("constellation");
+        assert_eq!(c.modulation, "qpsk");
+        assert!((12.0..22.0).contains(&c.mer_db), "{}", c.mer_db);
     }
 
     #[test]

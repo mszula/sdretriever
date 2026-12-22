@@ -424,6 +424,35 @@ impl Identified {
     }
 }
 
+/// A result as the app gets it: with the constellation of the decoder that read the target.
+#[derive(Serialize)]
+struct Sent<'a> {
+    #[serde(flatten)]
+    identified: &'a Identified,
+    constellation: Option<crate::constellation::Constellation>,
+}
+
+impl Identified {
+    /// Where the symbols lay, from the decoder that read this target (one that demodulates and read something).
+    fn constellation(&self) -> Option<crate::constellation::Constellation> {
+        let own = |c: Option<&crate::constellation::Constellation>| c.cloned();
+        own(self.tetra.as_ref().and_then(|r| r.constellation.as_ref()))
+            .or_else(|| self.dmr.as_ref().and_then(|r| r.constellation()))
+            .or_else(|| self.vdl2.as_ref().and_then(|r| r.constellation()))
+            .or_else(|| own(self.iridium.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.meteor.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.orbcomm.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.nr.iter().find_map(|c| c.constellation.as_ref())))
+    }
+
+    fn sent(&self) -> Sent<'_> {
+        Sent { identified: self, constellation: self.constellation() }
+    }
+}
+
 /// The nearest point of `origin + k·step` within `tol`.
 fn snap(f: f64, origin: f64, step: f64, tol: f64) -> Option<f64> {
     let c = origin + ((f - origin) / step).round() * step;
@@ -939,6 +968,7 @@ impl Identifier {
             out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
+        let out: Vec<Sent> = out.iter().map(Identified::sent).collect();
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 

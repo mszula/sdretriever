@@ -120,6 +120,17 @@
 .reads > :is(.map, .rows, .table-wrap) { margin-top: 6px; }
 .form { display: grid; gap: 14px; }
 .reads .big { font-size: 17px; line-height: 24px; }
+.constellation-row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; align-items: center; margin-top: 6px; }
+.constellation { display: block; width: 100%; aspect-ratio: 1; color: var(--fam, var(--ink)); fill: currentColor; overflow: hidden; }
+.constellation.levels { aspect-ratio: 2; }
+.constellation-row dd { white-space: nowrap; }
+.constellation circle { fill-opacity: 0.6; }
+.constellation .ideal { fill: none; fill-opacity: 1; stroke: var(--ink); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
+.constellation line.ideal { stroke: var(--line-strong); stroke-dasharray: 3 3; }
+.constellation .axis { stroke: var(--line); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+@media (max-width: 480px) {
+  .constellation-row { grid-template-columns: minmax(0, 200px); }
+}
 /* rows of a card are narrower, and start at its edge */
 .card .row { padding-inline: 0; }
 .card .with-lead { gap: 12px; }

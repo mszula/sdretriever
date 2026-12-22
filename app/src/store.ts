@@ -1827,6 +1827,7 @@ class Store {
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,
+          constellation: r.constellation,
         });
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {

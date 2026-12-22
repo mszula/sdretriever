@@ -21,6 +21,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { Constellation } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -90,10 +91,12 @@ export type Identity = Classification & {
   radar?: RadarHeard;
   /** Vehicles and roadside units on an ITS channel: kinds and messages, never where they are or who. */
   v2x?: V2xHeard;
+  /** Where the symbols lay in the latest capture a decoder read. */
+  constellation?: Constellation & { at: number };
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -701,6 +704,7 @@ export class Inventory {
     if (more.iridium) e.identity.iridium = mergeIridium(old?.iridium, more.iridium, now);
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
+    if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };

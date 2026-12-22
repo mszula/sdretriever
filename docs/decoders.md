@@ -31,6 +31,27 @@ Two details of the detector came from real signals. A burst has to rise 15 dB ab
 above the median of its bin, because the power of a single FFT is exponentially distributed and noise got through.
 And analysis starts after 20 HackRF sweeps: with 8, about 130 of 61,000 bins of pure noise passed the threshold.
 
+## Constellation and MER
+
+`constellation.rs` measures what a decoder's symbols look like once the decoder has demodulated and read the signal.
+It takes the points where the receiver decides on them, on the decoder's own carrier and clock, finds the best gain
+and the nearest ideal point for each one, and gives the modulation error ratio (ETSI TR 101 290, 9.11) plus up to 640
+points for the card. Only a decoder that read something hands its points over, so the picture is never a guess.
+
+| Decoder | What the card shows |
+| --- | --- |
+| TETRA | π/4-DQPSK on its eight phases, the carrier taken from the eighth power |
+| Iridium, Meteor, Orbcomm | the burst's or the stream's points on four phases |
+| VDL2 | D8PSK where the decoder's carrier loop left it, only bursts whose Reed–Solomon held |
+| DMR | the four levels of 4FSK, read between samples at each burst's best instant |
+| Wi-Fi, V2X | the equalised data carriers of frames with a good FCS, the richest modulation heard ten symbols or more |
+| DAB | the change of phase between symbols, each carrier against its own level |
+| 5G NR | the broadcast channel (PBCH) of the block whose MIB was read |
+
+A carrier that is off, a wrong clock or multipath shows as clouds that turn, smear or stretch. With a good receiver
+MER is the signal-to-noise ratio at the decisions, but a decoder's loops can set a ceiling of their own: the DMR
+discriminator and its filters reach about 22 dB on a clean signal, and Iridium's fast carrier loop about 18 dB.
+
 ## Broadcast
 
 | Signal | Source | Example |

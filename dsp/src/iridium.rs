@@ -14,6 +14,7 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::psk::{filtered, to_rate};
 
 const SYMBOL_RATE: f64 = 25_000.0;
@@ -47,6 +48,8 @@ pub struct Report {
     pub pages: u32,
     pub satellites: Vec<Satellite>,
     pub seconds: f32,
+    #[serde(skip)]
+    pub constellation: Option<Constellation>,
 }
 
 /// The remainder of the 31-bit word `w` (bit 30 the highest power) divided by the generator.
@@ -242,8 +245,9 @@ fn fine_offset(x: &[Complex32]) -> f64 {
     k as f64 * RATE / n as f64 / 4.0
 }
 
-/// The symbols of one burst after its unique word, or None when it has none.
-fn demodulate(z: &[Complex32]) -> Option<Vec<[u8; 2]>> {
+/// The symbols of one burst after its unique word, or None when it has none; and the burst's points on the
+/// constellation, where the carrier loop put them.
+fn demodulate(z: &[Complex32]) -> Option<(Vec<[u8; 2]>, Vec<Complex32>)> {
     let df = fine_offset(z);
     let mut x = z.to_vec();
     crate::fm::Mixer::new(df, RATE).process(&mut x);
@@ -261,6 +265,7 @@ fn demodulate(z: &[Complex32]) -> Option<Vec<[u8; 2]>> {
     let level = y[t0..].iter().step_by(SPS).take(template.len()).map(|v| v.norm()).sum::<f32>() / template.len() as f32;
     let mut theta = 0f32;
     let mut labels = Vec::new();
+    let mut points = Vec::new();
     for v in y[t0..].iter().step_by(SPS) {
         // the burst is over
         if labels.len() > template.len() && v.norm() < 0.3 * level {
@@ -270,6 +275,7 @@ fn demodulate(z: &[Complex32]) -> Option<Vec<[u8; 2]>> {
         let l = label(r);
         theta += 0.2 * (r * point(l).conj()).arg();
         labels.push(l);
+        points.push(r);
     }
     let miss: u32 = labels[PREAMBLE..PREAMBLE + 12]
         .iter()
@@ -282,7 +288,9 @@ fn demodulate(z: &[Complex32]) -> Option<Vec<[u8; 2]>> {
     if miss > 2 {
         return None;
     }
-    Some(labels.windows(2).skip(PREAMBLE + 11).map(|w| pair((w[1] + 4 - w[0]) % 4)).collect())
+    // the last few symbols are the burst's edge
+    points.truncate(points.len().saturating_sub(2));
+    Some((labels.windows(2).skip(PREAMBLE + 11).map(|w| pair((w[1] + 4 - w[0]) % 4)).collect(), points))
 }
 
 /// Ring alerts in the channel `offset_hz` from the capture's centre (±110 kHz around it is searched).
@@ -291,12 +299,14 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let z = to_rate(iq, fs, offset_hz, RATE as u64, 110e3);
     let mut found = 0;
     let mut alerts = Vec::new();
+    let mut points = Vec::new();
     for (s0, s1, f) in bursts(&z) {
         let mut seg = z[s0.saturating_sub(128)..(s1 + 128).min(z.len())].to_vec();
         crate::fm::Mixer::new(f, RATE).process(&mut seg);
         let seg = filtered(&seg, &crate::filter::lowpass(65, 22e3, RATE));
-        let Some(sym) = demodulate(&seg) else { continue };
+        let Some((sym, p)) = demodulate(&seg) else { continue };
         found += 1;
+        constellation::keep(&mut points, &p, 20_000);
         alerts.extend(alert(&sym));
     }
     if alerts.is_empty() && found < 3 {
@@ -319,7 +329,9 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         }
     }
     satellites.iter_mut().for_each(|s| s.beams.sort());
-    Some(Report { bursts: found, frames: alerts.len() as u32, pages: alerts.iter().map(|a| a.pages).sum(), satellites, seconds })
+    let ideal = constellation::phases(4, std::f32::consts::FRAC_PI_4);
+    let constellation = constellation::measure("dqpsk", 2, &points, &ideal);
+    Some(Report { bursts: found, frames: alerts.len() as u32, pages: alerts.iter().map(|a| a.pages).sum(), satellites, seconds, constellation })
 }
 
 // ---------------------------------------------------------------- synthesis (tests and the demo)
@@ -469,6 +481,20 @@ mod tests {
         assert!(a.altitude_km.is_some_and(|h| (h - 786.0).abs() < 3.0), "{a:?}");
         assert!(r.satellites.iter().any(|s| s.id == 17 && s.beams == vec![40]), "{r:?}");
         assert!(r.pages >= 6, "{r:?}");
+    }
+
+    #[test]
+    fn the_bursts_constellation() {
+        let fs = 1.0e6;
+        let mer = |snr: f64| {
+            let iq = synth(fs, 40e3, 1.0, 25e3, crate::voice::noise_for(snr, 0.09, 40e3, fs), 60.0, 2);
+            let c = report(&iq, fs, 0.0).and_then(|r| r.constellation).expect("constellation");
+            assert_eq!((c.modulation, c.ideal.len()), ("dqpsk", 8));
+            c.mer_db
+        };
+        let (weak, strong) = (mer(14.0), mer(26.0));
+        // the decoder's fast carrier loop and its clock to a sample hold a strong signal to about 18 dB
+        assert!(weak > 10.0 && strong > weak + 3.0, "{weak} {strong}");
     }
 
     #[test]

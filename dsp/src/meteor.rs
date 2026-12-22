@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::fm::Mixer;
 use crate::psk;
 use crate::rs::ReedSolomon;
@@ -53,6 +54,8 @@ pub struct Report {
     pub channels: Vec<u8>,
     pub apids: Vec<u16>,
     pub seconds: f64,
+    #[serde(skip)]
+    pub constellation: Option<Constellation>,
 }
 
 /// CCSDS's scrambling sequence for `n` octets: 1 + x³ + x⁵ + x⁷ + x⁸, from all ones.
@@ -70,7 +73,8 @@ fn code() -> ReedSolomon {
 }
 
 /// Soft bits, positive for one, in the order sent, from the channel `offset_hz` from the centre.
-fn soft_bits(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<f32> {
+/// The symbols of the channel `offset_hz` from the centre, at their instants and on QPSK's four phases.
+fn symbols(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex32> {
     // the sweep knows the signal by its strongest bin, anywhere in its 120 kHz: its middle first
     let mut y = psk::to_rate(iq, fs, offset_hz, RATE, 110e3);
     Mixer::new(psk::centre(&y, RATE as f64, 90e3), RATE as f64).process(&mut y);
@@ -84,7 +88,10 @@ fn soft_bits(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<f32> {
     // the real parts half a symbol later, and the pairs are QPSK's
     let half = SPS / 2;
     let z: Vec<Complex32> = (half..y.len()).map(|n| Complex32::new(y[n - half].re, y[n].im)).collect();
-    let s = psk::symbols(&z, SPS, 1000);
+    psk::symbols(&z, SPS, 1000)
+}
+
+fn soft_bits(s: &[Complex32]) -> Vec<f32> {
     let scale = s.iter().map(|v| v.re.abs() + v.im.abs()).sum::<f32>() / (2 * s.len()).max(1) as f32;
     s.iter().flat_map(|v| [v.re / scale.max(1e-12), v.im / scale.max(1e-12)]).map(|v| v.clamp(-2.0, 2.0)).collect()
 }
@@ -150,11 +157,13 @@ fn apids(vcdu: &[u8]) -> Vec<u16> {
 
 /// One capture. None without a frame whose code held.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
-    let soft = soft_bits(iq, fs, offset_hz);
-    let bits = stream(&soft)?;
+    let s = symbols(iq, fs, offset_hz);
+    let bits = stream(&soft_bits(&s))?;
     let code = code();
     let pn = scrambler(CODED);
-    let mut r = Report { seconds: iq.len() as f64 / fs, ..Report::default() };
+    let qpsk = constellation::phases(4, std::f32::consts::FRAC_PI_4);
+    let constellation = constellation::measure("oqpsk", 2, &constellation::onto_phases(&s, 4, std::f32::consts::FRAC_PI_4), &qpsk);
+    let mut r = Report { seconds: iq.len() as f64 / fs, constellation, ..Report::default() };
     let (mut spacecraft, mut channels, mut apps) = (BTreeMap::<u8, u32>::new(), BTreeMap::<u8, u32>::new(), BTreeMap::<u16, u32>::new());
     let mut at = 0;
     while at + CADU_BITS <= bits.len() {
@@ -271,6 +280,10 @@ mod tests {
             // 0.58 s of 72,000 symbols: five frames of 8192 code bits pairs, the first and last cut
             assert!(r.frames >= 3, "{fs} {r:?}");
             assert_eq!((r.spacecraft, r.channels.as_slice(), r.apids.as_slice()), (Some(57), [5].as_slice(), [64, 65, 66, 70].as_slice()), "{fs} {r:?}");
+            // 9 dB in 108 kHz, which is more than the 72,000 symbols take
+            let c = r.constellation.expect("constellation");
+            assert_eq!((c.modulation, c.ideal.len()), ("oqpsk", 8));
+            assert!((8.0..15.0).contains(&c.mer_db), "{fs} {}", c.mer_db);
         }
     }
 

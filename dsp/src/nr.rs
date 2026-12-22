@@ -514,8 +514,8 @@ fn parse_mib(a: &[u8]) -> Option<Mib> {
     })
 }
 
-/// The MIB of one block, and the block's index in its half-frame.
-fn read_mib(y: &[Complex32], b: &Block, hz: f64, planner: &mut FftPlanner<f32>) -> Option<(Mib, usize)> {
+/// The MIB of one block, the block's index in its half-frame, and the broadcast channel's symbols, equalised.
+fn read_mib(y: &[Complex32], b: &Block, hz: f64, planner: &mut FftPlanner<f32>) -> Option<(Mib, usize, Vec<Complex32>)> {
     let grid: Vec<Vec<Complex32>> = (0..4).map(|l| block_symbol(y, b.at + l * (N + CP), planner)).collect();
     let (data, pilots) = pbch_res(b.pci);
     // the reference signal says which block it is (and, with four, which half-frame)
@@ -527,10 +527,13 @@ fn read_mib(y: &[Complex32], b: &Block, hz: f64, planner: &mut FftPlanner<f32>) 
             fit(&a.1).total_cmp(&fit(&b.1))
         })?;
     let mut soft = Vec::with_capacity(864);
+    let mut points = Vec::with_capacity(432);
     for l in 1..4 {
         let known: Vec<(usize, Complex32)> = pilots.iter().zip(&h).filter(|(p, _)| p.0 == l).map(|(p, h)| (p.1, *h)).collect();
         for &(_, k) in data.iter().filter(|d| d.0 == l) {
-            llr(grid[l][k] * channel(&known, k, 18).conj(), &mut soft);
+            let hk = channel(&known, k, 18);
+            llr(grid[l][k] * hk.conj(), &mut soft);
+            points.push(grid[l][k] * hk.conj() / hk.norm_sqr().max(1e-12));
         }
     }
     // a half-frame has up to eight blocks above 3 GHz; below, up to four, and then the signal also tells the
@@ -546,7 +549,7 @@ fn read_mib(y: &[Complex32], b: &Block, hz: f64, planner: &mut FftPlanner<f32>) 
         let mut a = code.decode(&soft, 8, |c| crc24c(c) == 0)?;
         a.truncate(32);
         scramble_payload(&mut a, b.pci);
-        Some((parse_mib(&a)?, v))
+        Some((parse_mib(&a)?, v, points.clone()))
     })
 }
 
@@ -1094,6 +1097,9 @@ pub struct Cell {
     pub cut_off: bool,
     /// Other cells on the same frequency, weaker.
     pub others: Vec<u16>,
+    /// The broadcast channel of the block whose MIB was read.
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
 
 /// NR cells between two offsets from the capture's centre, the strongest of each frequency.
@@ -1137,11 +1143,13 @@ pub fn cells(iq: &[Complex32], fs: f64, center_hz: f64, lo: f64, hi: f64) -> Vec
             sib1: None,
             cut_off: false,
             others,
+            constellation: None,
         };
         // the broadcast channel is as wide as the whole block
         cell.cut_off = h.offset.abs() + 120.0 * h.scs > fs * 0.49;
         if !cell.cut_off {
-            if let Some((b, (m, i))) = own.iter().take(6).find_map(|b| read_mib(&y, b, hz, &mut sp.planner).map(|m| (b, m))) {
+            if let Some((b, (m, i, points))) = own.iter().take(6).find_map(|b| read_mib(&y, b, hz, &mut sp.planner).map(|m| (b, m))) {
+                cell.constellation = crate::constellation::measure("qpsk", 2, &points, &crate::constellation::square(4));
                 let t = (b.at - CP) as f64 / rate;
                 (cell.sib1, cell.cut_off) = read_sib1(&mut sp, center_hz, hz, h.scs, cfo, best.pci, &m, i, t);
                 (cell.mib, cell.beam) = (Some(m), Some(i as u8));
@@ -1498,6 +1506,12 @@ mod tests {
         let k = s.carrier.as_ref().expect("carrier");
         assert_eq!((k.band, k.width_mhz, k.scs_khz, s.sibs.as_slice()), (Some(28), Some(10), 15, &[2u8, 3][..]));
         assert!((k.center_hz - t.center_hz()).abs() < 1.0, "{} {}", k.center_hz, t.center_hz());
+        // the broadcast channel's symbols, and with less noise
+        let c = cs[0].constellation.as_ref().expect("constellation");
+        assert_eq!((c.modulation, c.ideal.len()), ("qpsk", 8));
+        let clean = cells(&received(&t, 6, 0.1, 20e6, center, 7.0), 20e6, center, -2e6, 8e6);
+        let k = clean[0].constellation.as_ref().expect("constellation");
+        assert!(c.mer_db > 6.0 && k.mer_db > c.mer_db + 6.0, "{} {}", c.mer_db, k.mer_db);
     }
 
     #[test]

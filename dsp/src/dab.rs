@@ -237,6 +237,9 @@ pub struct Report {
     pub ensemble_short: Option<String>,
     pub services: Vec<Service>,
     pub seconds: f32,
+    /// The changes of phase between symbols 1 to 4 of the frames, each carrier against its own level.
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
 
 #[derive(Default)]
@@ -540,6 +543,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let mut fic = Fic::default();
     let (mut fibs, mut fibs_ok) = (0u32, 0u32);
     let mut offset_hz_total = 0.0;
+    let mut points = Vec::new();
     for &f in &nulls {
         let (dt, frac) = fine_timing(&x, f);
         let start = (f as isize + dt).max(0) as usize;
@@ -560,8 +564,15 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         let at = |l: usize, k: i32| -> Complex32 { sym[l][(k + 768) as usize] };
         // soft bits of symbols 2, 3, 4: bit n is the real part of QPSK symbol n, bit n + K its imaginary part
         let mut soft = Vec::with_capacity(3 * 2 * K);
+        // each carrier's level over the four symbols, for the picture
+        let level: Vec<f32> = inter.iter().map(|&k| (0..4).map(|l| at(l, k).norm_sqr()).sum::<f32>() / 4.0).collect();
         for l in 1..4 {
             let d: Vec<Complex32> = inter.iter().map(|&k| at(l, k) * at(l - 1, k).conj()).collect();
+            // what is left of the carrier offset turns the whole symbol: its fourth power points the other way
+            let turn = -d.iter().zip(&level).map(|(v, &p)| (v / p.max(1e-12)).powu(4)).sum::<Complex32>();
+            let back = Complex32::from_polar(1.0, -turn.arg() / 4.0);
+            let p: Vec<Complex32> = d.iter().zip(&level).map(|(v, &p)| v * back / p.max(1e-12)).collect();
+            crate::constellation::keep(&mut points, &p, 20_000);
             let scale = d.iter().map(|v| v.norm()).sum::<f32>() / K as f32;
             let s = 1.0 / scale.max(1e-12);
             soft.extend(d.iter().map(|v| (v.re * s).clamp(-2.0, 2.0)));
@@ -586,6 +597,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         ensemble_short,
         services,
         seconds: (iq.len() as f64 / fs) as f32,
+        constellation: crate::constellation::measure("dqpsk", 2, &points, &crate::constellation::phases(4, std::f32::consts::FRAC_PI_4)),
     })
 }
 
@@ -842,6 +854,13 @@ mod tests {
         let mp2 = r.services.iter().find(|s| s.sid == "3214").unwrap();
         assert_eq!(mp2.kind.as_deref(), Some("dab"));
         assert_eq!(r.services.len(), 4);
+        // the changes of phase, and more noise on top
+        let c = r.constellation.expect("constellation");
+        assert_eq!((c.modulation, c.ideal.len()), ("dqpsk", 8));
+        let mut g = crate::voice::Lcg(3);
+        let noisy: Vec<Complex32> = x.iter().map(|v| v + Complex32::new(g.next(), g.next()) * 0.25).collect();
+        let n = report(&noisy, FS, 0.0).and_then(|r| r.constellation).expect("constellation in noise");
+        assert!(c.mer_db > 18.0 && n.mer_db < c.mer_db - 8.0, "{} {}", c.mer_db, n.mer_db);
     }
 
     #[test]

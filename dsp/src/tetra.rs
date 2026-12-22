@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
 
@@ -367,9 +368,22 @@ fn gcd(a: u64, b: u64) -> u64 {
 
 /// Synchronisation bursts in 144 kS/s IQ, and the median phase error of the constellation (degrees).
 pub fn analyse(y: &[Complex32]) -> (Vec<Burst>, f32) {
-    let y = convolve_same(y, &rrc(0.35, SPS, 8));
-    let s = symbols(&y);
-    let (b, d) = dibits(&s);
+    analyse_symbols(&matched_symbols(y))
+}
+
+/// The symbols of 144 kS/s IQ: through the matched filter, at their instants.
+fn matched_symbols(y: &[Complex32]) -> Vec<Complex32> {
+    symbols(&convolve_same(y, &rrc(0.35, SPS, 8)))
+}
+
+/// π/4-DQPSK's symbols lie on eight phases, every other symbol on the four between the others'.
+fn constellation(s: &[Complex32]) -> Option<Constellation> {
+    let ideal = constellation::phases(8, 0.0);
+    constellation::measure("pi4_dqpsk", 2, &constellation::onto_phases(s, 8, 0.0), &ideal)
+}
+
+fn analyse_symbols(s: &[Complex32]) -> (Vec<Burst>, f32) {
+    let (b, d) = dibits(s);
     let mut out = Vec::new();
     if b.len() > 300 {
         for p in (200..b.len() - 38).step_by(2) {
@@ -411,6 +425,8 @@ pub struct Cell {
     pub system_code: u8,
     pub sysinfo: Option<SysInfo>,
     pub seconds: f32,
+    #[serde(skip)]
+    pub constellation: Option<Constellation>,
 }
 
 /// Where the carrier near `offset_hz` really is: the 25 kHz stretch within ±100 kHz holding the most power, then
@@ -449,8 +465,8 @@ pub fn carrier_centre(iq: &[Complex32], fs: f64, offset_hz: f64) -> f64 {
 /// The cell on the carrier near `offset_hz`; None without a single BSCH whose CRC holds.
 pub fn cell(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Cell> {
     let offset_hz = carrier_centre(iq, fs, offset_hz);
-    let y = to_tetra_rate(iq, fs, offset_hz);
-    let (bursts, _) = analyse(&y);
+    let s = matched_symbols(&to_tetra_rate(iq, fs, offset_hz));
+    let (bursts, _) = analyse_symbols(&s);
     let good: Vec<&Bsch> = bursts.iter().filter_map(|b| b.bsch.as_ref()).collect();
     let mut votes: HashMap<(u16, u16, u8, u8), u32> = HashMap::new();
     for g in &good {
@@ -468,6 +484,7 @@ pub fn cell(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Cell> {
         system_code,
         sysinfo,
         seconds: (iq.len() as f64 / fs) as f32,
+        constellation: constellation(&s),
     })
 }
 
@@ -643,6 +660,19 @@ mod tests {
         assert!(good >= 4, "{good} of {} ({phase_error}°)", bursts.len());
         assert!(bursts.iter().any(|b| b.sysinfo.as_ref().is_some_and(|s| s.location_area == 8)));
         assert!(phase_error < 15.0, "{phase_error}");
+    }
+
+    #[test]
+    fn the_constellation_and_its_mer() {
+        let c = demo_cell();
+        let mer = |noise: f32| constellation(&matched_symbols(&synth(&c, 1.5, 0.255, noise, 3))).expect("constellation").mer_db;
+        let (clean, noisy) = (mer(0.02), mer(0.15));
+        assert!(clean > 22.0 && noisy < clean - 6.0 && noisy > 5.0, "{clean} {noisy}");
+        // from a capture, the carrier found by the cell's search
+        let iq = cs8_to_complex(&synth_capture(&c, 1.5, 2.28e6, 215.4e3, 4));
+        let k = cell(&iq, 2.28e6, 250e3).and_then(|r| r.constellation).expect("cell's constellation");
+        assert_eq!((k.modulation, k.dims, k.ideal.len()), ("pi4_dqpsk", 2, 16));
+        assert!(k.mer_db > 12.0, "{}", k.mer_db);
     }
 
     #[test]

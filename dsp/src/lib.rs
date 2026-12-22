@@ -11,6 +11,7 @@ pub mod atsc;
 pub mod ble;
 pub mod btc;
 pub mod classify;
+pub mod constellation;
 pub mod dab;
 pub mod dab_audio;
 pub mod dect;

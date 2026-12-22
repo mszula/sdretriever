@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::fm::Mixer;
 use crate::psk;
 
@@ -36,6 +37,8 @@ pub struct Report {
     pub messages: u32,
     pub ephemerides: u32,
     pub seconds: f64,
+    #[serde(skip)]
+    pub constellation: Option<Constellation>,
 }
 
 fn fletcher_holds(p: &[u8]) -> bool {
@@ -55,13 +58,17 @@ fn fletcher(p: &[u8]) -> [u8; 2] {
     [0u8.wrapping_sub(a).wrapping_sub(b), b]
 }
 
-/// The bits of the channel `offset_hz` from the centre: true for a quarter turn forward.
-fn bits(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<bool> {
+/// The symbols of the channel `offset_hz` from the centre, at their instants.
+fn symbols(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex32> {
     let mut y = psk::to_rate(iq, fs, offset_hz, RATE, 8000.0);
     let c = psk::centre(&y, RATE as f64, 6000.0);
     Mixer::new(c, RATE as f64).process(&mut y);
     let y = psk::filtered(&y, &crate::tetra::rrc(0.4, SPS, 8));
-    let s = psk::symbols(&y, SPS, 480);
+    psk::symbols(&y, SPS, 480)
+}
+
+/// The bits of the symbols: true for a quarter turn forward.
+fn bits(s: &[Complex32]) -> Vec<bool> {
     let z: Vec<Complex32> = s.windows(2).map(|w| w[1] * w[0].conj()).collect();
     // what is left of the carrier turns every step a little: squared, the quarter turns cancel out
     let sq: Complex32 = z.iter().map(|v| -(v * v) / v.norm().max(1e-12)).sum();
@@ -75,8 +82,12 @@ fn octet(bits: &[bool], at: usize) -> u8 {
 
 /// One capture. None without a frame whose packets passed their checks.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
-    let b = bits(iq, fs, offset_hz);
-    let mut r = Report { seconds: iq.len() as f64 / fs, ..Report::default() };
+    let s = symbols(iq, fs, offset_hz);
+    let b = bits(&s);
+    // a quarter turn each symbol, one way or the other: the symbols lie on four phases
+    let four = constellation::phases(4, std::f32::consts::FRAC_PI_4);
+    let constellation = constellation::measure("sdpsk", 2, &constellation::onto_phases(&s, 4, std::f32::consts::FRAC_PI_4), &four);
+    let mut r = Report { seconds: iq.len() as f64 / fs, constellation, ..Report::default() };
     let mut satellites: BTreeMap<u8, u32> = BTreeMap::new();
     // the carrier's half turn is not known: the stream may be upside down
     for b in [b.clone(), b.iter().map(|v| !v).collect()] {
@@ -184,6 +195,10 @@ mod tests {
             // 1.45 s of 4800 bit/s: a little over seven frames of 960 bits
             assert_eq!(r.satellites, vec![41], "{fs} {r:?}");
             assert!(r.packets >= 40 && r.messages >= 12 && r.ephemerides >= 4, "{fs} {r:?}");
+            // 10 dB in the channel's 6.7 kHz, which is more than the symbols' 4.8
+            let c = r.constellation.expect("constellation");
+            assert_eq!((c.modulation, c.ideal.len()), ("sdpsk", 8));
+            assert!((9.0..16.0).contains(&c.mer_db), "{fs} {}", c.mer_db);
         }
     }
 

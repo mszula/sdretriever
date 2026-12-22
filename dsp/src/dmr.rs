@@ -11,6 +11,7 @@
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::receiver::{Mode, Receiver, Squelch};
 
 pub const SYMBOL_RATE: f64 = 4800.0;
@@ -207,6 +208,9 @@ pub struct Burst {
     pub lc: Option<Lc>,
     /// CSBK with a good CRC: opcode, feature set and its 8 data bytes.
     pub csbk: Option<(u8, u8, Vec<u8>)>,
+    /// Its symbols where they were read, in levels: ±1 and ±3.
+    #[serde(skip)]
+    pub levels: Vec<f32>,
 }
 
 /// Root raised cosine, α = 0.2, ±4 symbols, at `sps` samples a symbol, unit sum.
@@ -350,6 +354,22 @@ impl Decoder {
         inner as f32 / (BURST_SYMBOLS - 24) as f32
     }
 
+    /// The burst's symbols in levels (±1, ±3) for the picture. The sync places a burst to a sample, which at a few
+    /// samples a symbol is up to a tenth of a symbol off and alone holds the levels to about 16 dB, so they are read
+    /// between samples, where they lie nearest their levels.
+    fn levels(&self, at: usize, dc: f32, unit: f32) -> Vec<f32> {
+        let between = |x: f64| {
+            let i = (x.max(0.0).floor() as usize).min(self.buf.len() - 1);
+            let f = (x - i as f64).clamp(0.0, 1.0) as f32;
+            self.buf[i] * (1.0 - f) + self.buf.get(i + 1).copied().unwrap_or(self.buf[i]) * f
+        };
+        let read = |shift: f64| -> Vec<f32> {
+            (0..BURST_SYMBOLS as i64).map(|k| (between(at as f64 + shift + (k - SYNC_AT as i64) as f64 * self.sps) - dc) / unit).collect()
+        };
+        let off = |v: &[f32]| v.iter().map(|x| (x - (2.0 * ((x - 1.0) / 2.0).round() + 1.0).clamp(-3.0, 3.0)).powi(2)).sum::<f32>();
+        (-5..=5).map(|q| read(q as f64 * 0.1)).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap()
+    }
+
     fn read_burst(&self, at: usize, pattern: usize, score: f32, abs: u64) -> Burst {
         let sps = self.sps;
         let (p, kind, slot) = &self.patterns[pattern];
@@ -365,7 +385,8 @@ impl Decoder {
             let d = sym(k);
             [d >> 1, d & 1]
         }).collect();
-        let mut b = Burst { t: abs as f64 / self.rate, sync: kind, score, slot: *slot, cc: None, data_type: None, lc: None, csbk: None };
+        let levels = self.levels(at, dc, unit);
+        let mut b = Burst { t: abs as f64 / self.rate, sync: kind, score, slot: *slot, cc: None, data_type: None, lc: None, csbk: None, levels };
         if kind.starts_with("bs") {
             // CACH before the burst: TACT bits at 0, 4, 8, 12, 14, 18, 22; the second is the TDMA channel
             let cach: Vec<u8> = (-(CACH_SYMBOLS as i64)..0).flat_map(|k| {
@@ -434,11 +455,23 @@ pub struct Summary {
     /// CSBK opcodes seen (trunking and other control).
     pub csbk: Vec<u8>,
     pub seconds: f64,
+    /// The symbols of the bursts that counted, in levels.
+    #[serde(skip)]
+    levels: Vec<f32>,
 }
 
 impl Summary {
+    /// The four levels of the bursts that counted.
+    pub fn constellation(&self) -> Option<Constellation> {
+        constellation::fsk("fsk4", &self.levels, 4)
+    }
+
     pub fn add(&mut self, b: &Burst) {
         self.bursts += 1;
+        self.levels.extend(&b.levels);
+        if self.levels.len() > 20_000 {
+            self.levels.drain(..self.levels.len() - 20_000);
+        }
         if b.sync.ends_with("voice") {
             self.voice += 1;
         } else {
@@ -741,6 +774,25 @@ mod tests {
             assert!(p.ended);
             assert!(s.idle > 5);
         }
+    }
+
+    #[test]
+    fn the_four_levels() {
+        let fs = 2_000_000.0;
+        // signal to noise in the 12.5 kHz channel
+        let mer = |snr: f64, err: f64| {
+            let noise = crate::voice::noise_for(snr, 0.09, 12.5e3, fs);
+            let s = report(&synth_capture(1.5, fs, 300e3, noise, 5), fs, 300e3 + err).expect("bursts");
+            let c = s.constellation().expect("levels");
+            assert_eq!((c.modulation, c.dims, c.ideal.len()), ("fsk4", 1, 4));
+            c.mer_db
+        };
+        // the filters of the transmitter and the receiver hold a clean signal to about 22 dB, and above FM's
+        // threshold the discriminator gives more than the channel had
+        let (clean, noisy) = (mer(35.0, 0.0), mer(8.0, 0.0));
+        assert!(clean > 19.0 && noisy < clean - 4.0 && noisy > 6.0, "{clean} {noisy}");
+        // a channel tuned beside its centre: each burst's own offset comes off
+        assert!(mer(35.0, 1500.0) > clean - 3.0);
     }
 
     #[test]

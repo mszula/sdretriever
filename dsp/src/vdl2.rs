@@ -11,6 +11,7 @@ use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
 use crate::acars::{self, Acars};
+use crate::constellation::{self, Constellation};
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::fm::Mixer;
 
@@ -421,6 +422,9 @@ pub struct Burst {
     pub rs_checked: u32,
     pub rs_ok: u32,
     pub frames: Vec<Frame>,
+    /// The burst's symbols on D8PSK's eight phases, where the carrier loop turned them.
+    #[serde(skip)]
+    pub points: Vec<Complex32>,
 }
 
 /// One VDL2 channel: IQ at `fs`, the channel `offset_hz` from the centre; bursts out.
@@ -635,7 +639,9 @@ impl Channel {
 
     /// Coherent decisions for symbols 16.. (the preamble's last phase before them), with each one's phase error and
     /// the runner-up decision (the neighbouring point on the side the error leans to).
-    fn decisions(&self, at: usize, omega: f32, count: usize) -> Option<(Vec<i32>, Vec<f32>, Vec<i32>)> {
+    /// Each symbol's nearest phase (eighths of a turn), how far it was from it, the next nearest, and the symbol as the
+    /// carrier loop turned it.
+    fn decisions(&self, at: usize, omega: f32, count: usize) -> Option<(Vec<i32>, Vec<f32>, Vec<i32>, Vec<Complex32>)> {
         if at + (16 + count) * SPS >= self.x.len() {
             return None;
         }
@@ -648,6 +654,7 @@ impl Channel {
         let mut phase = acc.arg() + PREAMBLE[15] as f32 * q;
         let mut freq = omega;
         let (mut m, mut e, mut alt) = (Vec::with_capacity(count), Vec::with_capacity(count), Vec::with_capacity(count));
+        let mut points = Vec::with_capacity(count);
         for k in 16..16 + count {
             phase += freq;
             let y = self.x[at + k * SPS] * Complex32::from_polar(1.0, -phase);
@@ -658,8 +665,9 @@ impl Channel {
             m.push(d);
             e.push(err.abs());
             alt.push((d + if err >= 0.0 { 1 } else { -1 }).rem_euclid(8));
+            points.push(y);
         }
-        Some((m, e, alt))
+        Some((m, e, alt, points))
     }
 
     /// Descrambled bits from decisions (D8PSK: the change of phase carries three bits, Gray coded).
@@ -677,7 +685,7 @@ impl Channel {
     }
 
     fn decode(&self, at: usize, omega: f32) -> Option<Burst> {
-        let (m0, _, _) = self.decisions(at, omega, 9)?;
+        let (m0, _, _, _) = self.decisions(at, omega, 9)?;
         let hb = Self::bits_of(&m0);
         let h = hb[..HEADER_LEN].iter().fold(0u32, |a, &b| (a << 1) | b as u32);
         let len = decode_header(h)? as usize;
@@ -692,7 +700,7 @@ impl Channel {
         let fec = full * 6 + fec_octets(last);
         let fec_rows = if fec_octets(last_len) == 0 { blocks - 1 } else { blocks };
         let nsym = (HEADER_LEN + 8 * (octets + fec)).div_ceil(3);
-        let (m, err, alt) = self.decisions(at, omega, nsym)?;
+        let (m, err, alt, points) = self.decisions(at, omega, nsym)?;
         // where each octet on air lands in the blocks (the same walk as deinterleave_into)
         let place = |len: usize, rows: usize, fill: usize, offset: usize| -> Vec<(usize, usize)> {
             let mut last = len % fill;
@@ -801,7 +809,7 @@ impl Channel {
             }
         }
         let (frames, rs_checked, rs_ok) = result?;
-        Some(Burst { t: (self.base + at as u64) as f64 / FS_V, channel_hz: self.offset_hz, bits: len as u32, rs_checked, rs_ok, frames })
+        Some(Burst { t: (self.base + at as u64) as f64 / FS_V, channel_hz: self.offset_hz, bits: len as u32, rs_checked, rs_ok, frames, points })
     }
 
     pub fn seconds(&self) -> f64 {
@@ -849,11 +857,22 @@ pub struct Summary {
     pub frames: u32,
     pub stations: Vec<Station>,
     pub messages: Vec<Message>,
+    /// Symbols of the bursts whose Reed–Solomon blocks held.
+    #[serde(skip)]
+    points: Vec<Complex32>,
 }
 
 impl Summary {
+    /// Where the symbols of the bursts that decoded lay.
+    pub fn constellation(&self) -> Option<Constellation> {
+        constellation::measure("d8psk", 2, &self.points, &constellation::phases(8, 0.0))
+    }
+
     pub fn add(&mut self, b: &Burst) {
         self.bursts += 1;
+        if b.rs_ok > 0 {
+            constellation::keep(&mut self.points, &b.points, 20_000);
+        }
         for f in &b.frames {
             self.frames += 1;
             for (a, is_src) in [(f.src, true), (f.dst, false)] {
@@ -1241,6 +1260,21 @@ mod tests {
             assert_eq!((plane.kind, plane.reg.as_deref(), plane.flight.as_deref()), ("aircraft", Some("SP-LWA"), Some("LO3916")));
             assert!(s.stations.iter().any(|st| st.kind == "ground" && st.addr == 0x290A3C));
         }
+    }
+
+    #[test]
+    fn the_bursts_constellation() {
+        // as in weak_bursts: 0.45 is about 14 dB over the noise in the channel
+        let fs = 250e3;
+        let bursts: Vec<_> = (0..6).map(|k| (0.02 + 0.08 * k as f64, vec![acars_frame(0x48AE12, 0x290A3C, "SP-LWA", "H1", "LO3916", "FUEL 12.4")])).collect();
+        let mer = |noise: f32| {
+            let s = report(&synth_capture(&bursts, 0.6, fs, 0.0, 300.0, noise, 4), fs, 0.0).expect("bursts");
+            let c = s.constellation().expect("constellation");
+            assert_eq!((c.modulation, c.ideal.len()), ("d8psk", 16));
+            c.mer_db
+        };
+        let (clean, noisy) = (mer(0.05), mer(0.45));
+        assert!(clean > 25.0 && (11.0..18.0).contains(&noisy), "{clean} {noisy}");
     }
 }
 

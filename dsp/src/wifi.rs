@@ -73,6 +73,9 @@ pub struct Report {
     pub frames: u32,
     pub networks: Vec<Network>,
     pub seconds: f32,
+    /// Of the OFDM frames.
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
 
 // ---------- checks ----------
@@ -507,7 +510,7 @@ pub fn network_of(frame: &Frame) -> Option<Network> {
 /// when there is no Wi-Fi burst of either kind.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let (mut frames, dsss) = decode(iq, fs, offset_hz);
-    let (ofdm_frames, ofdm) = crate::wifi_ofdm::decode(iq, fs, offset_hz);
+    let (ofdm_frames, ofdm, points) = crate::wifi_ofdm::decode_with_points(iq, fs, offset_hz);
     frames.extend(ofdm_frames);
     if dsss == 0 && ofdm == 0 {
         return None;
@@ -531,7 +534,8 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     }
     let mut networks: Vec<Network> = by_bssid.into_values().collect();
     networks.sort_by(|a, b| b.level_db.total_cmp(&a.level_db));
-    Some(Report { dsss, ofdm, frames: frames.len() as u32, networks, seconds: (iq.len() as f64 / fs) as f32 })
+    let seconds = (iq.len() as f64 / fs) as f32;
+    Some(Report { dsss, ofdm, frames: frames.len() as u32, networks, seconds, constellation: points.constellation() })
 }
 
 /// Centre of 2.4 GHz channel `ch` (1–14), Hz.

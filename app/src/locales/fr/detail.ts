@@ -351,4 +351,8 @@ export const detail: Dict = {
   "Save": "Sauvegarder",
   "Saved": "Sauvegardé",
   "mode": "mode",
+  // ---------- Constellation.tsx ----------
+  "Constellation": "Constellation",
+  "Symbol levels": "Niveaux des symboles",
+  "Modulation error ratio over {n} symbols: the higher, the cleaner the signal.": "Taux d’erreur de modulation sur {n} symboles : plus il est élevé, plus le signal est propre.",
 };

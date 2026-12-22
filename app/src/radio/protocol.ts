@@ -944,6 +944,18 @@ export type V2xReport = {
   seconds: number;
 };
 
+/** dsp/src/constellation.rs: where the symbols of a decoder that read the signal lay. `points` and `ideal` hold
+ *  `dims` numbers a point (I and Q, or for frequency shift keying the level alone), 40 to the unit of an ideal
+ *  constellation with a mean power of one. MER as ETSI TR 101 290 measures it, over `symbols` symbols. */
+export type Constellation = {
+  modulation: "bpsk" | "qpsk" | "oqpsk" | "pi4_dqpsk" | "dqpsk" | "d8psk" | "sdpsk" | "qam16" | "qam64" | "fsk4";
+  dims: 1 | 2;
+  points: number[];
+  ideal: number[];
+  mer_db: number;
+  symbols: number;
+};
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -1001,6 +1013,8 @@ export type Identified = {
   /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's and Bluetooth Classic's too, as the same kind
    *  of device message), added by the analysis worker. */
   ism?: IsmEvent[] | null;
+  /** From the decoder that read the target, when it demodulates (not from pulse captures). */
+  constellation?: Constellation | null;
 };
 
 /** dsp/src/acars.rs: Acars, a message as VHF ACARS and VDL2 carry it. */

@@ -8,6 +8,7 @@
 
 use rustfft::num_complex::Complex32;
 
+use crate::constellation::{self, Constellation};
 use crate::fm::Mixer;
 use crate::wifi::{Frame, bursts, crc32};
 
@@ -215,8 +216,35 @@ fn is_stf(x: &[Complex32], n: usize) -> bool {
     c16 > 0.8 * p16 && c8 < 0.4 * p8
 }
 
-/// One packet from the samples of a burst: the PSDU bytes (FCS checked) and the rate, or why not.
-fn decode_packet(x: &[Complex32]) -> Result<(Vec<u8>, f32), String> {
+/// The equalised data carriers of the packets whose FCS held, by how many bits a carrier takes: BPSK, QPSK, 16-QAM
+/// and 64-QAM.
+#[derive(Debug, Default)]
+pub struct Points([Vec<Complex32>; 4]);
+
+impl Points {
+    fn add(&mut self, bpsc: usize, p: &[Complex32]) {
+        let i = [1, 2, 4, 6].iter().position(|&b| b == bpsc).unwrap_or(0);
+        constellation::keep(&mut self.0[i], p, 20_000);
+    }
+
+    /// The richest modulation of ten symbols or more (beacons go at the lowest rate, data at the highest the link
+    /// holds), or failing that the one heard most.
+    pub fn constellation(&self) -> Option<Constellation> {
+        let enough = |i: usize| self.0[i].len() >= 10 * 48;
+        let i = (0..4).rev().find(|&i| enough(i)).or_else(|| (0..4).max_by_key(|&i| self.0[i].len()))?;
+        let (name, ideal) = match i {
+            0 => ("bpsk", constellation::phases(2, 0.0)),
+            1 => ("qpsk", constellation::square(4)),
+            2 => ("qam16", constellation::square(16)),
+            _ => ("qam64", constellation::square(64)),
+        };
+        constellation::measure(name, 2, &self.0[i], &ideal)
+    }
+}
+
+/// One packet from the samples of a burst: the PSDU bytes (FCS checked), the rate, the bits each carrier took and
+/// where the data carriers lay, or why not.
+fn decode_packet(x: &[Complex32]) -> Result<(Vec<u8>, f32, usize, Vec<Complex32>), String> {
     let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(N);
     if x.len() < 600 {
         return Err("too short".into());
@@ -305,11 +333,13 @@ fn decode_packet(x: &[Complex32]) -> Result<(Vec<u8>, f32), String> {
     let keep = keep_pattern(rate.punct);
     let mut mother = Vec::with_capacity(nsym * rate.dbps() * 2);
     let mut coded = Vec::with_capacity(nsym * rate.cbps());
+    let mut points = Vec::with_capacity(nsym * 48);
     for m in 1..=nsym {
         let s = symbol(m).ok_or_else(|| format!("burst ends at symbol {m} of {nsym}"))?;
         let mut raw = Vec::with_capacity(rate.cbps());
         for &(v, w) in &s {
             demap(v, rate.bpsc, w.sqrt(), &mut raw);
+            points.push(v);
         }
         let mut sym = vec![0f32; rate.cbps()];
         for (k, &j) in deint.iter().enumerate() {
@@ -338,15 +368,22 @@ fn decode_packet(x: &[Complex32]) -> Result<(Vec<u8>, f32), String> {
     if crc32(body) != u32::from_le_bytes([fcs[0], fcs[1], fcs[2], fcs[3]]) {
         return Err(format!("FCS ({length} bytes at {} Mb/s)", rate.mbps));
     }
-    Ok((psdu, rate.mbps))
+    Ok((psdu, rate.mbps, rate.bpsc, points))
 }
 
 /// OFDM frames with a good FCS in a 20 MS/s capture, the channel `offset_hz` from its centre, and how many bursts
 /// had a short training field (OFDM packets, decoded or not). At 10 MS/s it reads 802.11p, the same packets at half
 /// the clock in 10 MHz channels (v2x.rs), sample for sample as 802.11a at 20, at half the rate.
 pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32) {
+    let (frames, packets, _) = decode_with_points(iq, fs, offset_hz);
+    (frames, packets)
+}
+
+/// As `decode`, and where the data carriers of the frames lay.
+pub fn decode_with_points(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32, Points) {
+    let mut points = Points::default();
     if (fs - FS).abs() > 1.0 && (fs - FS / 2.0).abs() > 1.0 {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, points);
     }
     let clock = (fs / FS) as f32;
     let mut x = iq.to_vec();
@@ -358,8 +395,9 @@ pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32) {
     for (s, e) in bursts(&x, 40) {
         let b = &x[s..e];
         match decode_packet(b) {
-            Ok((bytes, rate)) => {
+            Ok((bytes, rate, bpsc, p)) => {
                 packets += 1;
+                points.add(bpsc, &p);
                 let power = b.iter().map(|v| v.norm_sqr()).sum::<f32>() / b.len() as f32;
                 frames.push(Frame { bytes, rate_mbps: rate * clock, level_db: 10.0 * power.max(1e-12).log10(), at_us: s as f64 / fs * 1e6 });
             }
@@ -367,7 +405,7 @@ pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32) {
             Err(_) => {}
         }
     }
-    (frames, packets)
+    (frames, packets, points)
 }
 
 /// What became of each burst (for the example).
@@ -380,7 +418,7 @@ pub fn explain(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<(f64, f64, Stri
         .into_iter()
         .map(|(s, e)| {
             let what = match decode_packet(&x[s..e]) {
-                Ok((b, r)) => format!("good: {} bytes at {r} Mb/s, frame control {:02x}", b.len(), b[0]),
+                Ok((b, r, _, _)) => format!("good: {} bytes at {r} Mb/s, frame control {:02x}", b.len(), b[0]),
                 Err(e) => e,
             };
             (s as f64 / fs * 1e6, (e - s) as f64 / fs * 1e6, what)
@@ -543,6 +581,31 @@ mod tests {
             let n = network_of(&frames[0]).unwrap();
             assert_eq!(n.ssid.as_deref(), Some("Dom pod lipą"));
         }
+    }
+
+    #[test]
+    fn the_richest_modulation_heard_is_drawn() {
+        let ap = &demo_aps(36)[0];
+        let gap = vec![Complex32::new(0.0, 0.0); 400];
+        let capture = |rates: &[f32], noise: f32| {
+            let mut x = Vec::new();
+            for (i, &mbps) in rates.iter().enumerate() {
+                x.extend(modulate(&beacon(ap, i as u16 + 1, 0), mbps, 0x5D));
+                x.extend(&gap);
+            }
+            let (frames, _, points) = decode_with_points(&channel(&x, 37_000.0, noise, 7), FS, 0.0);
+            assert_eq!(frames.len(), rates.len());
+            points.constellation().expect("constellation")
+        };
+        // about 32 dB in each carrier, and 27
+        let rates = [6.0, 54.0, 54.0, 6.0, 54.0, 54.0, 54.0, 54.0];
+        let (clean, noisy) = (capture(&rates, 0.02), capture(&rates, 0.04));
+        assert_eq!((clean.modulation, clean.ideal.len()), ("qam64", 128));
+        assert!(clean.mer_db > 27.0 && (21.0..clean.mer_db - 3.0).contains(&noisy.mer_db), "{} {}", clean.mer_db, noisy.mer_db);
+        // beacons alone
+        let b = capture(&[6.0; 4], 0.02);
+        assert_eq!((b.modulation, b.ideal.len()), ("bpsk", 4));
+        assert!(b.mer_db > 27.0, "{}", b.mer_db);
     }
 
     #[test]
