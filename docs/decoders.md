@@ -156,7 +156,7 @@ NAN or Bluetooth long range.
 
 | Signal | Source | Example |
 |---|---|---|
-| ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position | `adsb.rs` | `adsb` |
+| ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
 | VDL Mode 2 on 136 MHz with ACARS messages | `vdl2.rs` | `vdl2 -- FILE.cs8 134 8e6` |
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
@@ -185,6 +185,16 @@ is counted without its address and place. FLARM shares the channels, but it is p
 read. FANET does the same for paragliders over LoRa, and its weather stations tell the wind at launch sites. Of a FANET
 message the app says only that it was sent, and of a pilot on the ground how they are, not where. The device monitor
 hears both. They have been checked on synthetic packets only: none of the recordings here has a real one.
+
+Transponders without Mode S still answer secondary radar in modes A and C: two framing pulses 20.3 µs apart and up
+to twelve code pulses between them, a squawk set by the pilot or, in reply to mode C, the altitude in Gillham's Gray
+code. A reply does not say which question it answers, so both meanings are shown, the altitude only up to 60,000 ft,
+where aircraft fly. `adsb.rs` looks for them in the same
+capture as Mode S frames: the framing pulses must stand well over the noise (six times the median), the slots must be
+clearly on or off, and a code must come back three times. Codes 7500, 7600 and 7700 are a hijacking, a radio failure
+and an emergency. The replies have been checked on synthetic signals among Mode S frames; on the two recordings of
+1090 MHz here, which have no transponder close enough, the rule of six times the noise keeps out the false codes that
+noise peaks made before.
 
 VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
 fly.
@@ -248,6 +258,8 @@ real one.
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
+| Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
+| Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
 | Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, never where or who | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
 
 Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
@@ -288,6 +300,22 @@ envelope, which once passed for AM speech, so `am.rs` now also needs more than h
 line, as AM always has and FM with speech or a tone has not. Analogue FM has been checked on synthetic signals only:
 the recordings scanned here had none.
 
+Ships and coast stations call each other on VHF channel 70 before they talk on another channel, with digital selective
+calling (ITU-R M.493): FSK at 1200 bit/s, 2100 and 1300 Hz, over FM. Each character is a 7-bit symbol with a 3-bit
+count of its zeros, sent twice, the second copy a few characters after the first, and a call ends with a check
+character over all of them. `dsc.rs` finds the phasing sequence, takes each character from whichever copy holds, and keeps a call only when
+its format agrees in two copies and the check character holds. What comes out is who calls (nine digits, a coast
+station's with 00 in front), whom or which ships, the category (routine, safety, urgency, distress), what is proposed
+and the working channel. A distress alert also carries the ship's position and the time: neither is read. It has been
+checked on synthetic calls only, and on the recordings here for false finds.
+
+Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
+frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the
+discriminator, the bit clock from transitions, descrambles, and hands the bits to the HDLC reader that APRS uses. A
+frame counts when its FCS holds. Of a frame the app shows who sent it, to whom, through which digipeaters and of which
+kind, not what it carries. It has been checked on synthetic frames with Doppler and clock drift, and on the
+recordings of 2 m and 70 cm here for false finds.
+
 Cars, buses, trams and traffic lights talk on 5.9 GHz with 802.11p, which is 802.11a's OFDM at half the clock in
 10 MHz channels: `wifi_ofdm.rs` reads it at 10 MS/s as it reads Wi-Fi at 20, and only frames with a good FCS count.
 Above Wi-Fi's channels (5895-5925 MHz) a channel gets a capture of its own at 10 MS/s for half a second; below, the
@@ -305,9 +333,12 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
 - 433/868 MHz sensors, remotes and meters go through [rtl_433](https://github.com/merbanan/rtl_433), built to WebAssembly
   by `app/scripts/build-rtl433.sh`. `ism.rs` prepares its input. Bursts that no decoder knows are described by
   rtl_433's pulse analyser.
-- Utility meters on wireless M-Bus (EN 13757-4), modes T and C on 868.95 MHz: `wmbus.rs`, tried with
-  `wmbus -- FILE.cs8 868.7 4.56e6`. It reads who the meter is (maker, number, what it measures) and whether it encrypts,
-  and leaves the readings out. Mode S comes from rtl_433, and the app drops the readings there too.
+- Utility meters on wireless M-Bus (EN 13757-4), modes T and C on 868.95 MHz and mode N on the six 12.5 kHz channels
+  of 169.40625-169.46875 MHz (2.4 or 4.8 kbit/s, GFSK): `wmbus.rs`, tried with `wmbus -- FILE.cs8 868.7 4.56e6`. It
+  reads who the meter is (maker, number, what it measures) and whether it encrypts, and leaves the readings out. Mode
+  N's channels and rates follow Analog Devices' AN-1285 and TI's SWRA423; its 19.2 kbit/s 4-GFSK variant on 50 kHz is
+  not read. Mode S comes from rtl_433, and the app drops the readings there too. Mode N has been checked on synthetic
+  telegrams only: the recordings of 169 MHz here have none.
 - Zigbee and Thread in 2.4 GHz (IEEE 802.15.4): `wpan.rs`, tried with `wpan -- FILE.cs8 2472.5 20e6`. It reads the MAC
   headers and beacons, which go out in the clear: the network's number and name, its channel and how many devices talk.
   What the devices say is encrypted. The app searches Wi-Fi captures for it, and its monitor goes over the whole band

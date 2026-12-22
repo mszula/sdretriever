@@ -151,7 +151,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot | our own (`atsc.rs`), after A/53 | H | exists, checked on synthetic signals |
 | AM, shortwave | 0.5-30 | stations, audio, FT8/WSPR | our own (`am.rs`), ft8_lib (C) | R (V4) | hard because of hardware |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
-| ADS-B | 1090 | callsign, altitude, position → map | our own (`adsb.rs`) | R H | exists |
+| ADS-B | 1090 | callsign, altitude, position → map; Mode A/C codes (squawk or altitude) | our own (`adsb.rs`) | R H | exists; Mode A/C checked on synthetic signals |
 | ADS-L, FANET | 868.2, 868.4, 869.525 (FANET elsewhere 920.8, 923.2 or 866.2) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | our own (`dme.rs`), after ICAO Annex 10 | H R | exists, checked on synthetic signals |
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | our own (`radar.rs`) | H R (R to 1400) | exists, checked on synthetic signals |
@@ -163,12 +163,14 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | our own (`nfm.rs`) | R H | exists, checked on synthetic signals |
 | POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | our own (`pocsag.rs`, `flex.rs`, `pager.rs`) | R H | exists, checked on synthetic signals |
+| DSC | 156.525 (VHF channel 70) | ships and coast stations: who calls whom, category, working channel (no distress positions) | our own (`dsc.rs`), after ITU-R M.493 | R H | exists, checked on synthetic signals |
+| Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters (not what) | our own (`g3ruh.rs`, `aprs.rs`) | R H | exists, checked on synthetic signals |
 | End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | our own (`eot.rs`) | R H | exists, checked on synthetic signals |
 | UAT | 978 (North America) | aircraft like ADS-B's; ground station uplinks counted | our own (`uat.rs`, `rs.rs`) | H R | exists, checked on synthetic signals |
 | Orbcomm | 137.2-137.8 | satellite number, packets | our own (`orbcomm.rs`, `psk.rs`) | R H | exists, checked on synthetic signals |
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
 | LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates); LoRa APRS: stations and their weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
-| wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95, rtl_433 for mode S | R H | exists, without 169 MHz |
+| wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95 and mode N on 169.4, rtl_433 for mode S | R H | exists; mode N checked on synthetic signals |
 | V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings; no positions or identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |

@@ -467,8 +467,18 @@ export type AmReport = {
   seconds: number;
 };
 
-/** What one capture showed on Mode S (`adsb::Report`). */
-export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[] };
+/** A code heard in replies to modes A and C, three times at least (`adsb::ModeAc`). */
+export type ModeAc = {
+  /** Four octal digits: 7500, 7600 and 7700 are a hijacking, a radio failure and an emergency. */
+  code: string;
+  replies: number;
+  /** What the same bits say in a reply to mode C, when they say anything. */
+  altitude_ft: number | null;
+  level_db: number;
+};
+
+/** What one capture showed on Mode S (`adsb::Report`); tracking hears no replies to modes A and C. */
+export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[]; mode_ac?: ModeAc[] };
 
 /** What one capture of a Bluetooth LE advertising channel showed (`ble::Report`). */
 export type BleReport = { packets: number; channels: number[]; seconds: number; devices: BleDevice[]; radios: number };
@@ -720,7 +730,7 @@ export type LoraReport = { packets: LoraPacket[]; seconds: number };
 export type MeterTelegram = {
   at_s: number;
   offset_hz: number;
-  mode: "T" | "C";
+  mode: "T" | "C" | "N";
   maker: string;
   number: string;
   version: number;
@@ -862,6 +872,30 @@ export type EotUnit = {
 };
 
 export type EotReport = { units: EotUnit[]; packets: number; seconds: number };
+
+/** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70; never a distress position or time. */
+export type DscCall = {
+  at_s: number;
+  /** 112 distress alert, 116 all ships, 114 a group, 120 one station, 123 one station (automatic), 102 an area. */
+  format: number;
+  /** 100 routine, 108 safety, 110 urgency, 112 distress. */
+  category: number | null;
+  from: string;
+  to: string | null;
+  distress_of: string | null;
+  nature: number | null;
+  telecommand: number | null;
+  telecommand2: number | null;
+  channel: number | null;
+  eos: number;
+};
+
+export type DscReport = { calls: DscCall[]; seconds: number };
+
+/** dsp/src/g3ruh.rs: Packet, an AX.25 frame at 9600 bit/s: who to whom, not what. */
+export type Packet = { at_s: number; source: string; dest: string; via: string[]; kind: "UI" | "I" | "S" | "U"; bytes: number };
+
+export type PacketReport = { packets: Packet[]; seconds: number };
 
 /** dsp/src/uat.rs: Report. Aircraft on 978 MHz, and the ground stations' uplinks (counted only). */
 export type UatReport = { frames: number; uplinks: number; stations: number; seconds: number; aircraft: Aircraft[] };
@@ -1006,6 +1040,8 @@ export type Identified = {
   iridium: IridiumReport | null;
   radar: RadarReport | null;
   v2x: V2xReport | null;
+  dsc: DscReport | null;
+  packet: PacketReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

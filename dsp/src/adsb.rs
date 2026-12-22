@@ -7,6 +7,11 @@
 //! DF17/18: callsign, altitude, speed and track, position from an even/odd CPR pair of the same aircraft (no
 //! receiver position needed), then locally from the aircraft's last position. DF11 with its interrogator code.
 //! DF0/4/5/16/20/21 only counted, when the address recovered from their parity is an aircraft already known.
+//!
+//! Replies in modes A and C, which every transponder sends to the older secondary radars: two framing pulses
+//! 20.3 µs apart and twelve code positions on a 1.45 µs grid between them, the same twelve bits a squawk code
+//! (mode A) or a Gillham-coded altitude (mode C). A reply does not say which it is; a code heard three times is
+//! kept, with the altitude its bits would mean.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -500,6 +505,154 @@ pub struct Report {
     pub frames: u64,
     pub seconds: f32,
     pub aircraft: Vec<Aircraft>,
+    /// Codes in replies to modes A and C, the most heard first.
+    pub mode_ac: Vec<ModeAc>,
+}
+
+/// A code that came back in replies to modes A and C at least three times.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ModeAc {
+    /// Four octal digits, as a squawk is set: 7500, 7600 and 7700 are a hijacking, a radio failure and an
+    /// emergency, and none of them is an altitude.
+    pub code: String,
+    pub replies: u32,
+    /// What the same bits say in a reply to mode C, when they say an altitude aircraft fly at (up to `CEILING_FT`).
+    pub altitude_ft: Option<i32>,
+    /// The pulses over the median magnitude.
+    pub level_db: f32,
+}
+
+/// Gillham's code reaches 126,700 ft, but above 60,000 ft nothing with a transponder flies: a squawk that reads as
+/// such an altitude is no altitude.
+const CEILING_FT: i32 = 60_000;
+
+/// The altitude of a mode C reply, from its code as 0xABCD (each digit 0–7): Gillham's Gray code, the 500 ft
+/// steps in D2 D4 A1 A2 A4 B1 B2 B4 and the 100 ft steps in C1 C2 C4. None for a code no altitude has.
+pub fn gillham_ft(code: u16) -> Option<i32> {
+    // D1 is never used for altitude, and C cannot be all zeros
+    if code & 0x8889 != 0 || code & 0x70 == 0 {
+        return None;
+    }
+    let mut hundreds = 0i32;
+    for (bit, x) in [(0x10, 7), (0x20, 3), (0x40, 1)] {
+        if code & bit != 0 {
+            hundreds ^= x;
+        }
+    }
+    if hundreds & 5 == 5 {
+        hundreds ^= 2;
+    }
+    if hundreds > 5 {
+        return None;
+    }
+    let mut fives = 0i32;
+    for (bit, x) in [(0x2, 0xFF), (0x4, 0x7F), (0x1000, 0x3F), (0x2000, 0x1F), (0x4000, 0x0F), (0x100, 7), (0x200, 3), (0x400, 1)] {
+        if code & bit != 0 {
+            fives ^= x;
+        }
+    }
+    if fives & 1 == 1 {
+        hundreds = 6 - hundreds;
+    }
+    Some((fives * 5 + hundreds - 13) * 100)
+}
+
+/// The order of the code positions on the air, after the first framing pulse: C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4,
+/// as bits of 0xABCD (X, the middle one, is never sent).
+const AC_ORDER: [u16; 13] = [0x10, 0x1000, 0x20, 0x2000, 0x40, 0x4000, 0, 0x100, 0x1, 0x200, 0x2, 0x400, 0x4];
+
+/// Replies in modes A and C in a 2 MS/s stream, outside the Mode S frames `frames` found in it.
+fn mode_ac(y: &[Complex32], frames: &[Frame]) -> Vec<ModeAc> {
+    let m: Vec<f32> = y.iter().map(|v| v.norm()).collect();
+    if m.len() < 200 {
+        return Vec::new();
+    }
+    let mut sorted: Vec<f32> = m.iter().step_by(37).copied().collect();
+    sorted.sort_by(f32::total_cmp);
+    let noise = sorted[sorted.len() / 2].max(1e-9);
+    // a sample's power without the noise's, on average
+    let noise_power = noise * noise / std::f32::consts::LN_2;
+    let at = |t: f64| -> f32 {
+        let i = t.floor() as usize;
+        if t < 0.0 || i + 1 >= m.len() {
+            return 0.0;
+        }
+        let f = (t - t.floor()) as f32;
+        m[i] * (1.0 - f) + m[i + 1] * f
+    };
+    // a pulse centred at `t`: the two samples around it hold most of its power, wherever it falls between them
+    let pulse = |t: f64| -> f32 {
+        let i = t.floor() as usize;
+        if t < 0.0 || i + 1 >= m.len() {
+            return 0.0;
+        }
+        (m[i] * m[i] + m[i + 1] * m[i + 1] - 2.0 * noise_power).max(0.0).sqrt()
+    };
+    // where a pulse whose strongest sample is `i` is centred
+    let centre = |i: usize| -> f64 {
+        let w = [m[i - 1] * m[i - 1], m[i] * m[i], m[i + 1] * m[i + 1]];
+        i as f64 + ((w[2] - w[0]) / (w[0] + w[1] + w[2]).max(1e-12)) as f64
+    };
+    let busy: Vec<(usize, usize)> = frames.iter().map(|f| (f.at as usize, f.at as usize + 16 + 16 * f.bytes.len())).collect();
+    let span = 20.3 * FS / 1e6;
+    let mut heard: HashMap<u16, (u32, f32)> = HashMap::new();
+    let mut i = 2;
+    while (i as f64) + span + 8.0 < m.len() as f64 {
+        let v = m[i];
+        if v < 4.0 * noise || v < m[i - 1] || v <= m[i + 1] || busy.iter().any(|&(a, b)| i + 46 > a && i < b) {
+            i += 1;
+            continue;
+        }
+        let c1 = centre(i);
+        // the second framing pulse 20.3 µs later (±0.4 µs, as noise moves where a pulse seems to be), the grid between
+        let near = (c1 + span).round() as usize;
+        let j = (near - 1..=near + 1).max_by(|&a, &b| m[a].total_cmp(&m[b])).unwrap_or(near);
+        let c2 = centre(j);
+        let (f1, f2) = (pulse(c1), pulse(c2));
+        let lvl = (f1 + f2) / 2.0;
+        let step = (c2 - c1) / 14.0;
+        // noise peaks that happen to fall into place stay under five times the median; a reply heard is stronger
+        let mut ok = lvl > 6.0 * noise && (c2 - c1 - span).abs() < 0.8 && f2 > 0.5 * f1 && f2 < 2.0 * f1;
+        let mut code = 0u16;
+        for (k, &bit) in AC_ORDER.iter().enumerate() {
+            if !ok {
+                break;
+            }
+            let p = pulse(c1 + (k + 1) as f64 * step);
+            let on = p > 0.5 * lvl;
+            // a pulse much stronger than the frame, a half one, or one in the X position: not a clean reply
+            ok = p < 2.0 * lvl && (on || p < 0.4 * lvl) && !(on && bit == 0);
+            if on {
+                code |= bit;
+            }
+        }
+        // nothing between the positions (Mode S sends a pulse every microsecond), nor just before the first framing
+        // pulse and after the second
+        ok = ok
+            && (0..=14).all(|k| at(c1 + (k as f64 - 0.5) * step) < 0.6 * lvl)
+            && pulse(c1 - step) < 0.4 * lvl
+            && pulse(c2 + step) < 0.4 * lvl;
+        if ok && code != 0 {
+            let e = heard.entry(code).or_default();
+            e.0 += 1;
+            e.1 += lvl;
+            i = j + 2;
+        } else {
+            i += 1;
+        }
+    }
+    let mut out: Vec<ModeAc> = heard
+        .into_iter()
+        .filter(|&(_, (n, _))| n >= 3)
+        .map(|(code, (n, sum))| ModeAc {
+            code: format!("{:04x}", code),
+            replies: n,
+            altitude_ft: gillham_ft(code).filter(|&ft| ft <= CEILING_FT),
+            level_db: 20.0 * (sum / n as f32 / noise).log10(),
+        })
+        .collect();
+    out.sort_by(|a, b| b.replies.cmp(&a.replies).then(a.code.cmp(&b.code)));
+    out
 }
 
 /// Brings the signal at `offset_hz` to 2 MS/s (Mode S pulses need about 2 MHz).
@@ -532,10 +685,11 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     t.add(&frames, &ap, FS);
     let seconds = y.len() as f64 / FS;
     let aircraft = t.aircraft(seconds, f64::INFINITY);
-    if aircraft.is_empty() {
+    let mode_ac = mode_ac(&y, &frames);
+    if aircraft.is_empty() && mode_ac.is_empty() {
         return None;
     }
-    Some(Report { frames: t.frames, seconds: seconds as f32, aircraft })
+    Some(Report { frames: t.frames, seconds: seconds as f32, aircraft, mode_ac })
 }
 
 // ---------------------------------------------------------------- synthetic frames (tests and the demo)
@@ -553,6 +707,8 @@ pub struct SynthAircraft {
     pub vertical_rate_fpm: i32,
     /// Pulse amplitude in int8 levels.
     pub amplitude: f32,
+    /// Its squawk as 0xABCD, what it answers to mode A; 0 for an aircraft that replies only in Mode S.
+    pub squawk: u16,
 }
 
 impl SynthAircraft {
@@ -673,6 +829,40 @@ pub fn modulate(frame: &[u8], amplitude: f32, tau: f64, f_hz: f64, phase: f64) -
     y
 }
 
+/// A reply in modes A or C with the code 0xABCD, as `modulate` makes a Mode S frame: 0.45 µs pulses at 20 MS/s,
+/// low-passed and taken at 2 MS/s.
+pub fn modulate_ac(code: u16, amplitude: f32, tau: f64, f_hz: f64, phase: f64) -> Vec<Complex32> {
+    const OS: usize = 10;
+    let fs = FS * OS as f64;
+    let mut e = vec![0f32; 50 * OS];
+    let st = (tau * OS as f64).round() as usize + 2 * OS;
+    let pulse = |e: &mut Vec<f32>, us: f64| {
+        let a = st + (us * fs / 1e6).round() as usize;
+        e[a..a + 9].iter_mut().for_each(|v| *v = 1.0);
+    };
+    pulse(&mut e, 0.0);
+    pulse(&mut e, 20.3);
+    for (k, &bit) in AC_ORDER.iter().enumerate() {
+        if bit != 0 && code & bit != 0 {
+            pulse(&mut e, 1.45 * (k + 1) as f64);
+        }
+    }
+    let x: Vec<Complex32> = e
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| Complex32::from_polar(amplitude * v, (2.0 * std::f64::consts::PI * f_hz * i as f64 / fs + phase) as f32))
+        .collect();
+    let mut y = Vec::with_capacity(x.len() / OS + 1);
+    ComplexDecimator::new(lowpass(81, 1.2e6, fs), OS).process(&x, &mut y);
+    y
+}
+
+/// The mode C code of an altitude, to the nearest 100 ft.
+pub fn gillham_code(altitude_ft: i32) -> Option<u16> {
+    let want = (altitude_ft as f64 / 100.0).round() as i32 * 100;
+    (0..0x8000u16).find(|&c| gillham_ft(c) == Some(want))
+}
+
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self) -> f64 {
@@ -707,6 +897,22 @@ pub fn synth_cs8(aircraft: &[SynthAircraft], t0: f64, seconds: f64, noise: f32, 
                 }
             }
         }
+        if a.squawk == 0 {
+            continue;
+        }
+        // the older radars around ask in modes A and C in turn, about twenty times a second all told
+        let alt = gillham_code(a.at(t0).2);
+        let count = (20.0 * seconds + rng.next()).floor() as usize;
+        for k in 0..count {
+            let start = (rng.next() * n.saturating_sub(100) as f64) as usize;
+            let Some(code) = (if k % 2 == 0 { Some(a.squawk) } else { alt }) else { continue };
+            let y = modulate_ac(code, a.amplitude, rng.next(), (rng.next() - 0.5) * 100e3, rng.next() * 6.28);
+            for (i, v) in y.iter().enumerate() {
+                if start + i < n {
+                    x[start + i] += *v;
+                }
+            }
+        }
     }
     x.iter().flat_map(|v| [v.re.round().clamp(-127.0, 127.0) as i8 as u8, v.im.round().clamp(-127.0, 127.0) as i8 as u8]).collect()
 }
@@ -714,7 +920,7 @@ pub fn synth_cs8(aircraft: &[SynthAircraft], t0: f64, seconds: f64, noise: f32, 
 /// Five aircraft crossing the sky around a point, for the demo.
 pub fn demo_fleet(lat: f64, lon: f64) -> Vec<SynthAircraft> {
     let place = |dn_km: f64, de_km: f64| (lat + dn_km / 111.32, lon + de_km / (111.32 * lat.to_radians().cos()));
-    let mk = |icao: u32, cs: &str, (la, lo): (f64, f64), alt: i32, kt: f64, tr: f64, vr: i32, amp: f32| SynthAircraft {
+    let mk = |icao: u32, cs: &str, (la, lo): (f64, f64), alt: i32, kt: f64, tr: f64, vr: i32, amp: f32, squawk: u16| SynthAircraft {
         icao,
         callsign: cs.into(),
         lat: la,
@@ -724,13 +930,14 @@ pub fn demo_fleet(lat: f64, lon: f64) -> Vec<SynthAircraft> {
         track_deg: tr,
         vertical_rate_fpm: vr,
         amplitude: amp,
+        squawk,
     };
     vec![
-        mk(0x48AB12, "LOT3KM", place(-30.0, -60.0), 36000, 450.0, 70.0, 0, 60.0),
-        mk(0x4CA7E2, "RYR82LA", place(40.0, 25.0), 14000, 300.0, 210.0, -1280, 45.0),
-        mk(0x3C6589, "DLH1626", place(10.0, 70.0), 38000, 470.0, 275.0, 0, 30.0),
-        mk(0x471F2A, "WZZ1WR", place(-50.0, 20.0), 23000, 380.0, 340.0, 1600, 25.0),
-        mk(0x48C1B4, "SPLKA", place(8.0, -12.0), 2500, 95.0, 120.0, 0, 70.0),
+        mk(0x48AB12, "LOT3KM", place(-30.0, -60.0), 36000, 450.0, 70.0, 0, 60.0, 0x2615),
+        mk(0x4CA7E2, "RYR82LA", place(40.0, 25.0), 14000, 300.0, 210.0, -1280, 45.0, 0x4231),
+        mk(0x3C6589, "DLH1626", place(10.0, 70.0), 38000, 470.0, 275.0, 0, 30.0, 0),
+        mk(0x471F2A, "WZZ1WR", place(-50.0, 20.0), 23000, 380.0, 340.0, 1600, 25.0, 0),
+        mk(0x48C1B4, "SPLKA", place(8.0, -12.0), 2500, 95.0, 120.0, 0, 70.0, 0x3412),
     ]
 }
 
@@ -781,6 +988,7 @@ mod tests {
             track_deg: 123.0,
             vertical_rate_fpm: 1024,
             amplitude,
+            squawk: 0,
         }
     }
 
@@ -884,5 +1092,62 @@ mod tests {
         let r = report(&y, 4.56e6, 250e3).expect("report");
         assert_eq!(r.aircraft.len(), 1);
         assert_eq!(r.aircraft[0].callsign.as_deref(), Some("TEST123"));
+        assert!(r.mode_ac.is_empty(), "{:?}", r.mode_ac);
+    }
+
+    #[test]
+    fn gillham_is_a_gray_code_from_minus_1200_ft() {
+        let mut by_alt: BTreeMap<i32, u16> = BTreeMap::new();
+        for c in 0..0x8000u16 {
+            if let Some(a) = gillham_ft(c) {
+                assert!(by_alt.insert(a, c).is_none(), "{a} twice");
+            }
+        }
+        let alts: Vec<i32> = by_alt.keys().copied().collect();
+        assert_eq!((alts[0], *alts.last().unwrap(), alts.len()), (-1200, 126_700, 1280));
+        // one bit changes from each 100 ft to the next
+        for w in by_alt.values().collect::<Vec<_>>().windows(2) {
+            assert_eq!((w[0] ^ w[1]).count_ones(), 1, "{:04x} {:04x}", w[0], w[1]);
+        }
+        // the emergency codes are no altitude
+        for c in [0x7500, 0x7600, 0x7700] {
+            assert_eq!(gillham_ft(c), None);
+        }
+    }
+
+    #[test]
+    fn mode_a_and_c_replies_are_read_among_mode_s_frames() {
+        // an aircraft squawking an emergency at 4,500 ft, another with ADS-B, their pulses 17 and 20 dB over the noise;
+        // 1.5 s at 2 MS/s, then at 4.56 MS/s
+        let a = SynthAircraft { amplitude: 30.0, squawk: 0x7700, vertical_rate_fpm: 0, altitude_ft: 4500, ..test_aircraft(0.0) };
+        let b = SynthAircraft { icao: 0x4CA7E2, amplitude: 40.0, squawk: 0x2615, ..test_aircraft(0.0) };
+        let x = cs8_to_complex(&synth_cs8(&[a, b], 0.0, 1.5, 3.0, 5));
+        for (fs, off) in [(2e6, 0.0), (4.56e6, 250e3)] {
+            let mut y = if fs == 2e6 { x.clone() } else { resample_poly(&x, 57, 25) };
+            Mixer::new(-off, fs).process(&mut y);
+            let r = report(&y, fs, off).expect("report");
+            let codes: Vec<(&str, Option<i32>)> = r.mode_ac.iter().map(|m| (m.code.as_str(), m.altitude_ft)).collect();
+            for want in [("7700", None), ("2615", None)] {
+                assert!(codes.contains(&want), "{fs}: {codes:?}");
+            }
+            assert!(codes.contains(&("0120", Some(35_000))) || codes.iter().any(|c| c.1 == Some(35_000)), "{fs}: {codes:?}");
+            assert!(codes.iter().any(|c| c.1 == Some(4500)), "{fs}: {codes:?}");
+            assert_eq!(codes.len(), 4, "{fs}: {codes:?}");
+            assert!(r.mode_ac.iter().all(|m| m.replies >= 5 && m.level_db > 10.0), "{:?}", r.mode_ac);
+        }
+    }
+
+    #[test]
+    fn noise_and_pulse_pairs_are_no_reply() {
+        let mut rng = Lcg(3);
+        let mut x: Vec<Complex32> = (0..2_000_000).map(|_| Complex32::new(3.0 * rng.gauss(), 3.0 * rng.gauss())).collect();
+        // DME-like pairs, 3.5 µs pulses 12 µs apart, many times a second
+        for k in 0..2000 {
+            let s = 997 * k;
+            for p in [s, s + 24] {
+                x[p..p + 7].iter_mut().for_each(|v| *v += Complex32::new(40.0, 0.0));
+            }
+        }
+        assert!(mode_ac(&x, &[]).is_empty());
     }
 }

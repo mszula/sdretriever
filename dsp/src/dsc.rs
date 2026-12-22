@@ -1,0 +1,423 @@
+//! Digital selective calling on VHF channel 70 (ITU-R M.493): ships and coast stations call one station, a group,
+//! the ships of an area or all ships, and send distress alerts, on 156.525 MHz everywhere. 1200 bit/s, the audio
+//! switching between 2100 Hz (B, 0) and 1300 Hz (Y, 1) over FM. Read here: the kind of call, its category, who calls
+//! (an MMSI, as public as in AIS), whom, the nature of a distress, the telecommands and the working channel
+//! proposed. Not read: where and when a ship in distress was, which only the rescue needs.
+//!
+//! The way in: the channel's discriminator, each tone's strength over a bit, every bit phase tried, the phasing
+//! sequence found by its characters, each character from its first (DX) or second (RX) copy, whichever the ten-bit
+//! code finds whole, and the error-check character over the call.
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+/// Channel 70, the same everywhere.
+pub const CHANNEL_HZ: f64 = 156.525e6;
+const BAUD: f64 = 1200.0;
+/// The higher tone is B (0), the lower Y (1).
+const B_HZ: f64 = 2100.0;
+const Y_HZ: f64 = 1300.0;
+const DX_PHASING: u8 = 125;
+/// Acknowledgement asked for, acknowledgement, anything else.
+const EOS: [u8; 3] = [117, 122, 127];
+const FORMATS: [u8; 6] = [102, 112, 114, 116, 120, 123];
+/// No information, in a field that has none.
+const NONE: u8 = 126;
+/// More characters than any call has.
+const MAX_CHARS: usize = 40;
+
+/// One call: what kind, from whom, to whom; never the position or time of a distress.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Call {
+    /// Its phasing, seconds from the start of the capture.
+    pub at_s: f64,
+    /// 112 distress alert, 116 all ships, 114 a group, 120 one station, 123 one station through the automatic
+    /// service, 102 the ships of an area.
+    pub format: u8,
+    /// 100 routine, 108 safety, 110 urgency, 112 distress; none in a distress alert, which is distress by its format.
+    pub category: Option<u8>,
+    /// Who calls: nine digits.
+    pub from: String,
+    /// The station or group called; none for all ships and for an area.
+    pub to: Option<String>,
+    /// The ship in distress, in a relay or an acknowledgement of somebody's alert, when it is known.
+    pub distress_of: Option<String>,
+    /// 100 fire or explosion … 110 man overboard, 111 EPIRB.
+    pub nature: Option<u8>,
+    /// 100 any telephony, 101 duplex telephony, 103 polling, 104 unable to comply, 105 end of call, 106 data,
+    /// 109 J3E telephony, 110 distress acknowledgement, 112 distress relay, 113 and 115 teleprinter, 118 test,
+    /// 121 position update.
+    pub telecommand: Option<u8>,
+    pub telecommand2: Option<u8>,
+    /// The VHF working channel proposed.
+    pub channel: Option<u16>,
+    /// 117 asks for an acknowledgement, 122 is one, 127 neither.
+    pub eos: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Report {
+    pub calls: Vec<Call>,
+    pub seconds: f64,
+}
+
+/// A character's ten bits as sent: the symbol's seven bits from the lowest, then how many of them are B (0), from
+/// the highest bit of that count.
+fn bits_of(symbol: u8) -> [u8; 10] {
+    let mut b = [0u8; 10];
+    for (k, v) in b.iter_mut().take(7).enumerate() {
+        *v = symbol >> k & 1;
+    }
+    let zeros = 7 - (symbol & 0x7F).count_ones() as u8;
+    for k in 0..3 {
+        b[7 + k] = zeros >> (2 - k) & 1;
+    }
+    b
+}
+
+/// The symbol in ten bits, if their count agrees.
+fn symbol_of(b: &[u8]) -> Option<u8> {
+    let s = (0..7).fold(0u8, |v, k| v | (b[k] & 1) << k);
+    let zeros = b[7] << 2 | b[8] << 1 | b[9];
+    (zeros == 7 - s.count_ones() as u8).then_some(s)
+}
+
+/// Nine digits from five characters (the tenth digit is a padding zero).
+fn mmsi(c: &[u8]) -> Option<String> {
+    let c = c.get(..5)?;
+    if c.iter().any(|&v| v > 99) {
+        return None;
+    }
+    let s: String = c.iter().map(|v| format!("{v:02}")).collect();
+    Some(s[..9].to_string())
+}
+
+/// A VHF channel from a frequency field: a leading 9 says the rest is a channel number.
+fn channel(c: &[u8]) -> Option<u16> {
+    let c = c.get(..3)?;
+    if c.iter().any(|&v| v > 99) || c[0] / 10 != 9 {
+        return None;
+    }
+    let ch = (c[1] % 10) as u16 * 100 + c[2] as u16;
+    (ch > 0).then_some(ch)
+}
+
+fn told(v: Option<&u8>) -> Option<u8> {
+    v.copied().filter(|&v| v != NONE)
+}
+
+/// The call from its format specifier and the characters between it and the end of sequence.
+fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
+    let mut call = Call {
+        at_s: 0.0,
+        format,
+        category: None,
+        from: String::new(),
+        to: None,
+        distress_of: None,
+        nature: None,
+        telecommand: None,
+        telecommand2: None,
+        channel: None,
+        eos,
+    };
+    // where the category, the caller and the first telecommand are
+    let at = match format {
+        112 => {
+            call.from = mmsi(c)?;
+            call.nature = c.get(5).copied().filter(|n| (100..=111).contains(n));
+            return Some(call);
+        }
+        116 => 0,
+        114 | 120 | 123 => {
+            call.to = mmsi(c);
+            5
+        }
+        // the address is an area of the chart
+        102 => 5,
+        _ => return None,
+    };
+    call.category = c.get(at).copied().filter(|v| [100, 108, 110, 112].contains(v));
+    call.from = mmsi(c.get(at + 1..)?)?;
+    call.telecommand = told(c.get(at + 6));
+    let rest = c.get(at + 7..).unwrap_or(&[]);
+    if call.category == Some(112) {
+        // a relay or an acknowledgement: who is in distress (126 five times when nobody knows), and why
+        call.distress_of = mmsi(rest);
+        call.nature = rest.get(5).copied().filter(|n| (100..=111).contains(n));
+    } else {
+        call.telecommand2 = told(rest.first());
+        call.channel = rest.get(1..).and_then(channel);
+    }
+    Some(call)
+}
+
+/// Each tone's strength over the bit that starts at each sample: |Σ x·e^(−jωn)| over one bit, from running sums.
+fn strength(x: &[f32], rate: f64, f: f64, len: usize) -> Vec<f32> {
+    let w = -2.0 * std::f64::consts::PI * f / rate;
+    let (mut re, mut im) = (vec![0f64; x.len() + 1], vec![0f64; x.len() + 1]);
+    for (n, &v) in x.iter().enumerate() {
+        let p = w * n as f64;
+        re[n + 1] = re[n] + v as f64 * p.cos();
+        im[n + 1] = im[n] + v as f64 * p.sin();
+    }
+    (0..x.len().saturating_sub(len)).map(|i| (re[i + len] - re[i]).hypot(im[i + len] - im[i]) as f32).collect()
+}
+
+/// Calls in the channel `offset_hz` from the centre of a capture.
+pub fn scan(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Call> {
+    if fs < 30e3 || offset_hz.abs() + 12.5e3 > fs / 2.0 {
+        return Vec::new();
+    }
+    let (rate, freq, _) = crate::fm::discriminate(iq, fs, offset_hz, 8e3, 24e3);
+    let spb = rate / BAUD;
+    let len = spb.round() as usize;
+    if freq.len() < 40 * len {
+        return Vec::new();
+    }
+    // without the carrier's offset: the mean over four bits taken away
+    let avg = 4 * len;
+    let mut run = vec![0f64; freq.len() + 1];
+    for (i, &v) in freq.iter().enumerate() {
+        run[i + 1] = run[i] + v as f64;
+    }
+    let audio: Vec<f32> = (0..freq.len())
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(avg / 2), (i + avg / 2).min(freq.len()));
+            freq[i] - ((run[b] - run[a]) / (b - a) as f64) as f32
+        })
+        .collect();
+    let (sb, sy) = (strength(&audio, rate, B_HZ, len), strength(&audio, rate, Y_HZ, len));
+    let mut out: Vec<Call> = Vec::new();
+    let phases = 8.min(len);
+    for ph in 0..phases {
+        let start = ph as f64 * spb / phases as f64;
+        let bits: Vec<u8> = (0..)
+            .map(|k| (start + k as f64 * spb).round() as usize)
+            .take_while(|&i| i < sb.len())
+            .map(|i| (sy[i] > sb[i]) as u8)
+            .collect();
+        let syms: Vec<Option<u8>> = (0..bits.len().saturating_sub(9)).map(|k| symbol_of(&bits[k..k + 10])).collect();
+        let at = |k: usize| syms.get(k).copied().flatten();
+        let mut p = 0;
+        while p < syms.len() {
+            let found = (0..6).filter(|&j| at(p + 20 * j) == Some(DX_PHASING)).count()
+                + (0..8).filter(|&j| at(p + 20 * j + 10) == Some(111 - j as u8)).count();
+            if found < 4 {
+                p += 1;
+                continue;
+            }
+            match read(&at, p) {
+                Some((mut call, end)) => {
+                    call.at_s = (start + p as f64 * spb) / rate;
+                    if !out.iter().any(|c| Call { at_s: c.at_s, ..call.clone() } == *c && (c.at_s - call.at_s).abs() < 0.1) {
+                        out.push(call);
+                    }
+                    p = end;
+                }
+                None => p += 1,
+            }
+        }
+    }
+    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
+    out
+}
+
+/// The call whose phasing starts at bit `p`, and the bit after it, when its error-check character agrees.
+fn read(at: &impl Fn(usize) -> Option<u8>, p: usize) -> Option<(Call, usize)> {
+    let dx = |k: usize| at(p + 20 * k);
+    let rx = |k: usize| at(p + 20 * k + 10);
+    // a character is sent in the DX position, and again four characters later in the RX one
+    let char_at = |d: usize| dx(d).or(rx(d + 2));
+    // the format specifier, sent twice in each position: two copies that agree
+    let copies = [dx(6), dx(7), rx(8), rx(9)];
+    let format = FORMATS.into_iter().find(|f| copies.iter().filter(|c| **c == Some(*f)).count() >= 2)?;
+    let mut content = Vec::new();
+    let mut d = 8;
+    let eos = loop {
+        let c = char_at(d)?;
+        if EOS.contains(&c) {
+            break c;
+        }
+        content.push(c);
+        d += 1;
+        if content.len() > MAX_CHARS {
+            return None;
+        }
+    };
+    let ecc = dx(d + 1).or(rx(d + 3))?;
+    let sum = content.iter().fold(format ^ eos, |a, &c| a ^ c);
+    if sum != ecc {
+        return None;
+    }
+    Some((parse(format, &content, eos)?, p + 20 * (d + 4)))
+}
+
+/// For recognition: calls in a capture centred on `center_hz`, if there were any.
+pub fn report(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Report> {
+    let calls = scan(iq, fs, CHANNEL_HZ - center_hz);
+    (!calls.is_empty()).then(|| Report { calls, seconds: iq.len() as f64 / fs })
+}
+
+// ---------- synthetic calls, for tests and the demo ----------
+
+fn mmsi_chars(mmsi: &str) -> Vec<u8> {
+    let d: Vec<u8> = format!("{mmsi:0<10}").bytes().map(|b| b - b'0').collect();
+    d.chunks(2).map(|p| p[0] * 10 + p[1]).collect()
+}
+
+/// A routine call from one station to another, proposing a working channel.
+pub fn individual(from: &str, to: &str, category: u8, telecommand: u8, ch: u16) -> Vec<u8> {
+    let mut c = vec![120];
+    c.extend(mmsi_chars(to));
+    c.push(category);
+    c.extend(mmsi_chars(from));
+    c.extend([telecommand, NONE, 90, (ch / 100) as u8, (ch % 100) as u8, 117]);
+    c
+}
+
+/// A call to all ships, with the channel to listen on.
+pub fn all_ships(from: &str, category: u8, ch: u16) -> Vec<u8> {
+    let mut c = vec![116, category];
+    c.extend(mmsi_chars(from));
+    c.extend([100, NONE, 90, (ch / 100) as u8, (ch % 100) as u8, 127]);
+    c
+}
+
+/// A distress alert without a position (9 ten times) or time (8888), as a radio without a GPS sends it.
+pub fn distress(from: &str, nature: u8) -> Vec<u8> {
+    let mut c = vec![112];
+    c.extend(mmsi_chars(from));
+    c.push(nature);
+    c.extend([99, 99, 99, 99, 99, 88, 88, 100, 127]);
+    c
+}
+
+/// What goes on the air for a call whose characters (the format specifier once, the rest, the end of sequence)
+/// are `info`: the dot pattern, then DX and RX characters in turn, the error-check character last.
+pub fn transmission(info: &[u8]) -> Vec<u8> {
+    let (format, eos) = (info[0], info[info.len() - 1]);
+    let ecc = info.iter().fold(0, |a, &c| a ^ c);
+    let mut dx = vec![DX_PHASING; 6];
+    dx.extend([format, format]);
+    dx.extend(&info[1..info.len() - 1]);
+    dx.extend([eos, ecc, eos, eos]);
+    let mut bits: Vec<u8> = (0..20).map(|i| (i % 2) as u8).collect();
+    for k in 0..dx.len() {
+        bits.extend(bits_of(dx[k]));
+        bits.extend(bits_of(if k < 8 { 111 - k as u8 } else { dx[k - 2] }));
+    }
+    bits
+}
+
+/// The bits as FM on the air: tones at 1200 bit/s in continuous phase, the higher one 4 dB stronger as the
+/// pre-emphasis leaves it, ±3 kHz at most, `rate` times the nominal bit rate.
+pub fn modulate(bits: &[u8], fs: f64, offset_hz: f64, rate: f64, amp: f32) -> Vec<Complex32> {
+    let spb = fs / (BAUD * rate);
+    let (mut tone, mut ph) = (0f64, 0f64);
+    (0..(bits.len() as f64 * spb) as usize)
+        .map(|i| {
+            let b = bits[((i as f64 / spb) as usize).min(bits.len() - 1)];
+            let (f, a) = if b == 0 { (B_HZ, 1.0) } else { (Y_HZ, 0.63) };
+            tone += 2.0 * std::f64::consts::PI * f / fs;
+            ph += 2.0 * std::f64::consts::PI * (offset_hz + 3000.0 * a * tone.sin()) / fs;
+            Complex32::from_polar(amp, ph as f32)
+        })
+        .collect()
+}
+
+/// The demo's calls: the ferry calls the yacht to channel 72 every 20 s, at 5, 25…, and the coast station has a
+/// safety announcement for all ships on channel 16 a minute, at 13, 73…; the numbers are the AIS demo's.
+pub fn add_demo(x: &mut [Complex32], fs: f64, offset_hz: f64, t0: f64) {
+    if offset_hz.abs() + 10e3 > fs / 2.0 {
+        return;
+    }
+    let calls = [
+        (5.0, 20.0, individual("261999901", "211999902", 100, 100, 72)),
+        (13.0, 60.0, all_ships("002619999", 108, 16)),
+    ];
+    for (first, every, info) in calls {
+        let packet = modulate(&transmission(&info), fs, offset_hz, 1.0, 0.35);
+        let mut at = first + ((t0 - first) / every).ceil() * every;
+        while at < t0 + x.len() as f64 / fs {
+            for (o, v) in x.iter_mut().skip(((at - t0) * fs) as usize).zip(&packet) {
+                *o += *v;
+            }
+            at += every;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ofdm::synth::{Rng, drift};
+
+    fn on_air(info: &[u8], fs: f64, offset_hz: f64, snr_db: f32, ppm: f64, seed: u64) -> Vec<Complex32> {
+        let mut x = vec![Complex32::default(); (0.15 * fs) as usize];
+        x.extend(modulate(&transmission(info), fs, offset_hz, 1.0 + 2e-5, 1.0));
+        x.extend(vec![Complex32::default(); (0.1 * fs) as usize]);
+        let mut x = drift(&x, ppm);
+        // the noise in the channel's 16 kHz
+        let sigma = (fs / 16e3).sqrt() as f32 * 10f32.powf(-snr_db / 20.0) / std::f32::consts::SQRT_2;
+        let mut r = Rng(seed);
+        for v in &mut x {
+            *v += Complex32::new(r.gauss() * sigma, r.gauss() * sigma);
+        }
+        x
+    }
+
+    #[test]
+    fn the_code_counts_the_zeros() {
+        // M.493, table A1-1: symbol 0 is BBBBBBBYYY and symbol 1 YBBBBBBYYB
+        assert_eq!(bits_of(0), [0, 0, 0, 0, 0, 0, 0, 1, 1, 1]);
+        assert_eq!(bits_of(1), [1, 0, 0, 0, 0, 0, 0, 1, 1, 0]);
+        for s in 0..128 {
+            assert_eq!(symbol_of(&bits_of(s)), Some(s));
+            let mut b = bits_of(s);
+            b[3] ^= 1;
+            assert_eq!(symbol_of(&b), None);
+        }
+    }
+
+    #[test]
+    fn an_individual_call_is_read_through_noise_offset_and_drift() {
+        let fs = 240e3;
+        let x = on_air(&individual("261999901", "211999902", 100, 100, 72), fs, 31e3, 14.0, 20.0, 3);
+        let calls = scan(&x, fs, 33e3);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        let c = &calls[0];
+        assert_eq!((c.format, c.category, c.from.as_str(), c.to.as_deref()), (120, Some(100), "261999901", Some("211999902")));
+        assert_eq!((c.telecommand, c.channel, c.eos), (Some(100), Some(72), 117));
+        // the phasing comes after 20 bits of dot pattern
+        assert!((c.at_s - 0.15 - 20.0 / BAUD).abs() < 0.003, "{}", c.at_s);
+    }
+
+    #[test]
+    fn a_distress_alert_and_a_safety_call() {
+        let fs = 96e3;
+        let mut x = on_air(&distress("538999903", 101), fs, -2e3, 12.0, -15.0, 5);
+        x.extend(on_air(&all_ships("002619999", 108, 16), fs, -2e3, 12.0, -15.0, 6));
+        let calls = scan(&x, fs, 0.0);
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!((calls[0].format, calls[0].from.as_str(), calls[0].nature, calls[0].category), (112, "538999903", Some(101), None));
+        assert_eq!((calls[1].format, calls[1].category, calls[1].from.as_str(), calls[1].channel), (116, Some(108), "002619999", Some(16)));
+    }
+
+    #[test]
+    fn a_broken_error_check_or_noise_gives_nothing() {
+        let fs = 96e3;
+        let mut bits = transmission(&individual("261999901", "211999902", 100, 100, 72));
+        // the error-check character, last in the RX position and three pairs earlier in the DX one, off by one bit
+        let n = bits.len();
+        let wrong = symbol_of(&bits[n - 10..]).unwrap() ^ 1;
+        bits[n - 10..].copy_from_slice(&bits_of(wrong));
+        bits[n - 60..n - 50].copy_from_slice(&bits_of(wrong));
+        let mut x = vec![Complex32::default(); (0.1 * fs) as usize];
+        x.extend(modulate(&bits, fs, 0.0, 1.0, 1.0));
+        assert!(scan(&x, fs, 0.0).is_empty());
+        let mut r = Rng(9);
+        let noise: Vec<Complex32> = (0..fs as usize).map(|_| Complex32::new(r.gauss(), r.gauss())).collect();
+        assert!(scan(&noise, fs, 0.0).is_empty());
+    }
+}

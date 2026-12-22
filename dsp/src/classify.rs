@@ -198,6 +198,10 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "vdl2" | "acars" => &[(118.0, 137.0)],
         // both channels, the same all over the world
         "ais" => &[(161.9, 162.1)],
+        // VHF channel 70
+        "dsc" => &[(156.5, 156.55)],
+        // 9600 bit/s packet: the amateur bands from 2 m up, where satellites send their telemetry too
+        "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
@@ -211,7 +215,9 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "tetra" => &[(380.0, 470.0), (805.0, 935.0)],
         "dect" => &[(1875.0, 1935.0)],
         "lora" => &crate::lora::BANDS,
-        "wmbus" | "adsl" => &[(863.0, 870.0)],
+        // mode N in the 169.4 MHz band, modes T and C at 868.95 MHz
+        "wmbus" => &[(169.4, 169.475), (863.0, 870.0)],
+        "adsl" => &[(863.0, 870.0)],
         "wpan" => &[(2400.0, 2485.0)],
         // India and Europe; the Americas, Australia and East Asia
         "zwave" => &[(865.0, 870.0), (908.0, 927.0)],
@@ -241,7 +247,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -270,12 +276,19 @@ pub fn realistic(c: &mut Classification, freq_hz: f64) {
 
 /// Mode S frames with a good CRC from an aircraft (an extended squitter, or the same address in two all-call
 /// replies).
+/// Mode A/C replies (a code heard three times, framed by its two pulses) say the same of a transponder without Mode S.
 pub fn confirm_adsb(c: &mut Classification, r: &crate::adsb::Report) {
     c.class = "adsb";
     c.family = "aviation";
-    c.confidence = 0.99;
-    c.evidence.push(ev_d("adsb_frames", r.frames as f32, format!("{:.1}", r.seconds)));
-    c.evidence.push(ev("adsb_aircraft", r.aircraft.len() as f32));
+    c.confidence = if r.aircraft.is_empty() { 0.97 } else { 0.99 };
+    if !r.aircraft.is_empty() {
+        c.evidence.push(ev_d("adsb_frames", r.frames as f32, format!("{:.1}", r.seconds)));
+        c.evidence.push(ev("adsb_aircraft", r.aircraft.len() as f32));
+    }
+    if !r.mode_ac.is_empty() {
+        let codes = r.mode_ac.iter().take(4).map(|m| m.code.as_str()).collect::<Vec<_>>().join(", ");
+        c.evidence.push(ev_d("modeac_codes", r.mode_ac.len() as f32, codes));
+    }
 }
 
 /// A TETRA synchronisation block whose CRC holds: the cell has introduced itself (network and colour code).
@@ -364,6 +377,28 @@ pub fn confirm_ais(c: &mut Classification, s: &crate::ais::Summary) {
     c.family = "voice";
     c.confidence = 0.99;
     c.evidence.push(ev_d("ais_messages", s.messages as f32, s.ships.len().to_string()));
+}
+
+/// Digital selective calling: calls whose ten-bit characters, both copies and the closing check character agree.
+pub fn confirm_dsc(c: &mut Classification, r: &crate::dsc::Report) {
+    c.class = "dsc";
+    c.family = "voice";
+    c.confidence = 0.99;
+    let mut stations: Vec<&str> = r.calls.iter().map(|k| k.from.as_str()).collect();
+    stations.sort_unstable();
+    stations.dedup();
+    c.evidence.push(ev_d("dsc_calls", r.calls.len() as f32, stations.len().to_string()));
+}
+
+/// Packet radio at 9600 bit/s: AX.25 frames, descrambled, whose FCS held.
+pub fn confirm_packet(c: &mut Classification, r: &crate::g3ruh::Report) {
+    c.class = "packet";
+    c.family = "data";
+    c.confidence = 0.99;
+    let mut stations: Vec<&str> = r.packets.iter().map(|p| p.source.as_str()).collect();
+    stations.sort_unstable();
+    stations.dedup();
+    c.evidence.push(ev_d("packet_frames", r.packets.len() as f32, stations.join(", ")));
 }
 
 /// Zigbee or Thread: frames whose check sequence held, from the networks named in their headers.

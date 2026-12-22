@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -35,6 +35,7 @@ const SCENE: Emitter[] = [
   { mhz: 144.8, widthKhz: 12, db: 24, duty: 0.15 },
   { mhz: 161.975, widthKhz: 20, db: 22, duty: 0.2 }, // AIS, both channels
   { mhz: 162.025, widthKhz: 20, db: 22, duty: 0.2 },
+  { mhz: 156.525, widthKhz: 12, db: 22, duty: 0.15 }, // DSC on channel 70: the ferry calls a yacht, the coast station all ships
   { mhz: 223.936, widthKhz: 1536, db: 24, duty: 1 },
   { mhz: 229.072, widthKhz: 1536, db: 20, duty: 1 },
   { mhz: 425.5, widthKhz: 25, db: 26, duty: 1 },
@@ -42,6 +43,7 @@ const SCENE: Emitter[] = [
   { mhz: 433.92, widthKhz: 150, db: 30, duty: 0.12 },
   { mhz: 433.65, widthKhz: 60, db: 22, duty: 0.08 }, // MeshCore repeater, 62.5 kHz
   { mhz: 433.775, widthKhz: 125, db: 20, duty: 0.05 }, // a radio amateur's weather station, LoRa APRS
+  { mhz: 430.5, widthKhz: 20, db: 20, duty: 0.15 }, // a telemetry beacon, packet at 9600 bit/s
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 }, // PMR446 handhelds, analogue FM with DCS 023
   { mhz: 145.6, widthKhz: 12, db: 24, duty: 0.3 }, // a radio amateurs' FM repeater, CTCSS 88.5 Hz
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
@@ -54,7 +56,8 @@ const SCENE: Emitter[] = [
   { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
   { mhz: 137.25, widthKhz: 8, db: 16, duty: 1 }, // an Orbcomm satellite passing over
   { mhz: 137.9, widthKhz: 120, db: 18, duty: 1 }, // and a Meteor-M weather satellite
-  { mhz: 169.6125, widthKhz: 12, db: 24, duty: 0.6 }, // pagers, POCSAG at 1200 bit/s
+  { mhz: 169.8, widthKhz: 12, db: 24, duty: 0.6 }, // pagers, POCSAG at 1200 bit/s (far enough from the gas meter for the sweep to tell them apart)
+  { mhz: 169.43125, widthKhz: 8, db: 24, duty: 0.15 }, // gas meter, Wireless M-Bus mode N at 2.4 kbit/s
   { mhz: 153.35, widthKhz: 16, db: 22, duty: 0.6 }, // and FLEX at 1600 symbols/s
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
@@ -244,6 +247,12 @@ const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: numbe
 const DFM_HZ = 405.3e6;
 /** Just before the demo meter calls (every 8 s, from the third second on). */
 const METER_T0 = 2.8;
+/** Just before the demo gas meter calls (every 15 s, from the sixth second on). */
+const METER_N_T0 = 5.8;
+/** Just before the ferry's call on channel 70 (every 20 s, from the fifth second on). */
+const DSC_T0 = 4.9;
+/** Just before the telemetry beacon (every 10 s, from the second second on). */
+const PACKET_T0 = 1.9;
 /** Just before a frame of the demo's Z-Wave network (every 5 s, from the second second on). */
 const ZWAVE_T0 = 1.8;
 const DEMO_SKY = { lat: 52.23, lon: 21.01 };
@@ -301,20 +310,27 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   }
   // the satellites of 137 MHz, the Doppler shift of a pass taking them a few kHz from their channels
   const sats = ([[137.25e6, "orbcomm"], [137.9e6, "meteor"]] as const).filter(([hz, which]) => Math.abs(hz - centerHz) < fs / 2 - (which === "meteor" ? 150e3 : 50e3));
-  // pagers in Europe's old paging band
-  const pagers = ([[169.6125e6, "POCSAG"], [153.35e6, "FLEX"]] as const).filter(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
-  if (sats.length || pagers.length) {
+  // pagers in Europe's old paging band, and a gas meter in mode N beside them
+  const pagers = ([[169.8e6, "POCSAG"], [153.35e6, "FLEX"]] as const).filter(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
+  const gasMeter = Math.abs(169.43125e6 - centerHz) < fs / 2 - 20e3;
+  // ships' calls on channel 70 and the packets of a telemetry beacon
+  const dsc = Math.abs(156.525e6 - centerHz) < fs / 2 - 20e3;
+  const packet = Math.abs(430.5e6 - centerHz) < fs / 2 - 20e3;
+  if (sats.length || pagers.length || gasMeter || dsc || packet) {
     const t = performance.now() / 1000;
     const parts = [
       ...sats.map(([hz, which], i) => synth_satellite(which, fs, hz - centerHz, 3000 * Math.sin(t / 200 + i), seconds, id + i)),
       ...pagers.map(([hz, protocol], i) => synth_pager(protocol, fs, hz - centerHz, seconds, id + 10 + i)),
+      ...(dsc ? [synth_dsc(fs, 156.525e6 - centerHz, DSC_T0, seconds, id + 20)] : []),
+      ...(packet ? [synth_packet(fs, 430.5e6 - centerHz, PACKET_T0, seconds, id + 21)] : []),
     ];
-    const [cs8, ...more] = parts;
+    const [cs8, ...more] = parts.length ? parts : [synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id)];
     const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
     for (const m of more) {
       const other = new Int8Array(m.buffer, m.byteOffset, m.length);
       for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
     }
+    if (gasMeter) add_meter_n(cs8, fs, centerHz, METER_N_T0);
     captured(id, cs8, fs, centerHz, 20);
     return;
   }

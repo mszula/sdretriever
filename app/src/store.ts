@@ -1571,6 +1571,10 @@ class Store {
     const radar = candidates.filter((c) => isRadar(c.s, c.e)).map((c) => targetOf(c.s, c.e));
     const v2x = candidates.filter((c) => !isRadar(c.s, c.e) && isV2x(c.s)).map((c) => targetOf(c.s, c.e));
     candidates = candidates.filter((c) => !isRadar(c.s, c.e) && !isV2x(c.s));
+    // Mode S on 1090 MHz is wider than a narrow capture's targets, but 80 ms of a wide capture hold a few frames and
+    // no code of the replies to modes A and C three times: a narrow capture of its own, centred on the channel
+    const modeS = candidates.filter((c) => isModeS(c.s)).map((c) => ({ ...targetOf(c.s, c.e), freqHz: MODE_S_HZ }));
+    candidates = candidates.filter((c) => !isModeS(c.s));
     const all = Object.values(this.snap.radios).flatMap((r) => r.signals);
     // the sweep breaks a Wi-Fi channel into narrow pieces: off the BLE advertising channels they go with Wi-Fi
     // DAB ensembles (or pieces of them) in Band III get a capture of their own: whole frames at DAB's rate
@@ -1604,6 +1608,7 @@ class Store {
     return [
       ...radar.map((t) => this.pulseJob(t)),
       ...this.v2xJobs(v2x),
+      ...modeS.map((t) => this.job([t], p.narrow.sampleRate, p.narrow.seconds, false)),
       ...cluster(narrow, p.narrow.span).map((ts) => this.job(ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
@@ -1824,6 +1829,8 @@ class Store {
           iridium: r.iridium,
           radar: r.radar,
           v2x: r.v2x,
+          dsc: r.dsc,
+          packet: r.packet,
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,
@@ -2875,6 +2882,11 @@ const isGsm = (s: DetectedSignal) =>
   ([[869e6, 894e6], [925e6, 960e6], [1805e6, 1880e6], [1930e6, 1990e6]].some(([lo, hi]) => s.freq >= lo && s.freq <= hi) ||
     // GSM-R, the railways' own; in other regions sensors and LoRa share these megahertz, but those come and go
     (s.kind === "continuous" && s.freq >= 918e6 && s.freq < 925e6));
+
+const MODE_S_HZ = 1090e6;
+
+/** Mode S and the replies to modes A and C: pulses on 1090 MHz, a couple of megahertz wide at most. */
+const isModeS = (s: DetectedSignal) => Math.abs(s.freq - MODE_S_HZ) < 1.5e6 && s.freq_hi - s.freq_lo <= 3e6;
 
 /** A carrier in the VOR/ILS band, narrow enough to be one beacon (the sweep's ~100 kHz bins may merge two). */
 const isNavaid = (s: DetectedSignal) => s.freq >= 107.95e6 && s.freq <= 118e6 && s.freq_hi - s.freq_lo <= 400e3;

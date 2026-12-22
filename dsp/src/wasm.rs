@@ -366,6 +366,10 @@ struct Identified {
     radar: Option<crate::radar::Report>,
     /// 802.11p on 5.9 GHz: vehicles and roadside units, counted by kind.
     v2x: Option<crate::v2x::Report>,
+    /// Digital selective calling on VHF channel 70: ships' and coast stations' calls, never a distress position.
+    dsc: Option<crate::dsc::Report>,
+    /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
+    packet: Option<crate::g3ruh::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -418,6 +422,8 @@ impl Identified {
             iridium: None,
             radar: None,
             v2x: None,
+            dsc: None,
+            packet: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -575,6 +581,14 @@ impl Identifier {
         widths: &[f64],
         keys: Vec<String>,
     ) -> Result<JsValue, JsValue> {
+        // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
+        let identified = self.identified(cs8, fs, center_hz, offsets, widths, keys);
+        let out: Vec<Sent> = identified.iter().map(Identified::sent).collect();
+        out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// What `identify` says of each target, before it becomes plain objects.
+    fn identified(&mut self, cs8: &[u8], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64], keys: Vec<String>) -> Vec<Identified> {
         let mut iq = cs8_to_complex(cs8);
         // HackRF's DC spike
         let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
@@ -714,13 +728,53 @@ impl Identifier {
             if let Some(r) = &eot {
                 classify::confirm_eot(&mut classification, r);
             }
+            // utility meters on their channels, wherever the target covers them: 868.95 MHz (modes T and C) and the
+            // 169.4 MHz band (mode N), where land mobile radio works elsewhere. A capture there holds the pagers and
+            // radios next to mode N's channels too, and the sweep may join them into one detection: a telegram within
+            // 30 kHz of the target's peak names it at once, one further off only if nothing else answers there
+            let (n_lo, n_hi) = crate::wmbus::N_BAND_HZ;
+            let tc = (hz - crate::wmbus::CHANNEL_HZ).abs() < w / 2.0 + 150e3;
+            let heard = if tc || (n_lo - w / 2.0 - 10e3..=n_hi + w / 2.0 + 10e3).contains(&hz) { crate::wmbus::report(&iq, fs, center_hz) } else { None };
+            let telegrams = |near: bool| {
+                heard.clone().and_then(|mut r| {
+                    r.telegrams.retain(|t| match (t.mode, (center_hz + t.offset_hz - hz).abs()) {
+                        ("N", d) => if near { d < 30e3 } else { d >= 30e3 && d < w / 2.0 + 10e3 },
+                        _ => near && tc,
+                    });
+                    (!r.telegrams.is_empty()).then_some(r)
+                })
+            };
+            let near_meters = telegrams(true);
+            if let Some(r) = &near_meters {
+                classify::confirm_meters(&mut classification, r);
+            }
+            // ships' digital selective calls on channel 70, the same everywhere; channels 69 and 71, 50 kHz away, carry
+            // speech
+            let dsc = if f.width_hz < 40e3 && long && (hz - crate::dsc::CHANNEL_HZ).abs() < 30e3 { crate::dsc::report(&iq, fs, center_hz) } else { None };
+            if let Some(r) = &dsc {
+                classify::confirm_dsc(&mut classification, r);
+            }
+            let quiet = dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
             // pagers where they work: POCSAG's and FLEX's words pass a BCH code
             let paging = [(25e6, 54e6), (66e6, 88e6), (136e6, 175e6), (400e6, 512e6), (901e6, 902e6), (929e6, 932e6), (940e6, 941e6)];
-            let pager_at = (dmr.is_none() && voice.is_none() && eot.is_none() && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
+            let pager_at = (quiet && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
                 .then(|| eot_at.unwrap_or_else(narrow_centre));
             let pager = pager_at.and_then(|at| crate::pager::report(&iq, fs, at));
             if let Some(s) = &pager {
                 classify::confirm_pager(&mut classification, s);
+            }
+            // packet radio at 9600 bit/s in the amateur bands, satellites' telemetry among it: AX.25 frames whose FCS
+            // holds
+            let amateur = [(144e6, 148e6), (219e6, 225e6), (420e6, 450e6), (902e6, 928e6), (1240e6, 1300e6)];
+            let packet_at = (quiet && pager.is_none() && f.width_hz < 40e3 && long && amateur.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
+                .then(|| pager_at.unwrap_or_else(narrow_centre));
+            let packet = packet_at.and_then(|at| crate::g3ruh::report(&iq, fs, at));
+            if let Some(r) = &packet {
+                classify::confirm_packet(&mut classification, r);
+            }
+            let meters = near_meters.or_else(|| telegrams(false).filter(|_| quiet && pager.is_none() && packet.is_none()));
+            if let Some(r) = meters.as_ref().filter(|_| classification.class != "wmbus") {
+                classify::confirm_meters(&mut classification, r);
             }
             // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
             let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) {
@@ -738,7 +792,7 @@ impl Identifier {
             // analogue FM voice where two-way radio works, in what no digital mode claimed: its squelch tone or code, or
             // speech
             let fm_bands = [(25e6, 88e6), (136e6, 174e6), (216e6, 225e6), (380e6, 512e6), (806e6, 960e6), (1240e6, 1300e6)];
-            let analogue = dmr.is_none() && voice.is_none() && pager.is_none() && eot.is_none() && sonde.is_none() && unnamed_sonde.is_none() && tetra.is_none() && !am.as_ref().is_some_and(|a| a.speech);
+            let analogue = quiet && meters.is_none() && pager.is_none() && packet.is_none() && sonde.is_none() && unnamed_sonde.is_none() && tetra.is_none() && !am.as_ref().is_some_and(|a| a.speech);
             let nfm = if analogue && f.width_hz < 40e3 && long && fm_bands.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
                 crate::nfm::report(&iq, fs, pager_at.unwrap_or_else(narrow_centre))
             } else {
@@ -832,11 +886,6 @@ impl Identifier {
             if let Some(cell) = &nbiot {
                 classify::confirm_nbiot(&mut classification, cell);
             }
-            // utility meters on their one channel, wherever the target covers it
-            let meters = if (hz - crate::wmbus::CHANNEL_HZ).abs() < w / 2.0 + 150e3 { crate::wmbus::report(&iq, fs, center_hz) } else { None };
-            if let Some(r) = &meters {
-                classify::confirm_meters(&mut classification, r);
-            }
             let zwave = zwaves[i].take().filter(|_| meters.is_none());
             if let Some(r) = &zwave {
                 classify::confirm_zwave(&mut classification, r);
@@ -847,7 +896,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || packet.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -939,8 +988,12 @@ impl Identifier {
                 "ais" => (ais_hz, ais_hz),
                 "wmbus" => {
                     let f0 = meters.as_ref().map(|r| center_hz + r.telegrams[0].offset_hz);
-                    (f0, Some(crate::wmbus::CHANNEL_HZ))
+                    // mode N's channel nearest the carrier, a crystal's error away at most
+                    let n = f0.and_then(|v| crate::wmbus::N_CHANNELS.iter().map(|c| c.0).find(|c| (v - c).abs() < 4e3));
+                    (f0, n.or(Some(crate::wmbus::CHANNEL_HZ)))
                 }
+                "dsc" => (Some(crate::dsc::CHANNEL_HZ), Some(crate::dsc::CHANNEL_HZ)),
+                "packet" => (packet_at.map(|a| center_hz + a), None),
                 "zwave" => {
                     let best = zwave.as_ref().and_then(|r| r.networks.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
                     (best.map(|n| n.freq_hz), None)
@@ -982,11 +1035,9 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, dsc, packet, freq_hz, channel_hz });
         }
-        // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
-        let out: Vec<Sent> = out.iter().map(Identified::sent).collect();
-        out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+        out
     }
 
     /// A pulse capture (`PulseCapture`'s bytes) made at `fs` around `center_hz`: what each target's radar is.
@@ -1509,6 +1560,37 @@ pub fn add_meter(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
     }
+}
+
+/// The demo's gas meter (wireless M-Bus mode N on 169.43125 MHz), added onto a cs8 buffer centred on `center_hz`,
+/// `t0` seconds into its schedule.
+#[wasm_bindgen]
+pub fn add_meter_n(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    onto_cs8(cs8, |x| crate::wmbus::add_demo_n(x, fs, center_hz, t0));
+}
+
+/// Complex noise of power `level`² in each of I and Q.
+fn noise(n: usize, level: f32, seed: u32) -> Vec<Complex32> {
+    let mut rng = crate::ofdm::synth::Rng(seed as u64 * 0x9E37_79B9 + 1);
+    (0..n).map(|_| Complex32::new(rng.gauss() * level, rng.gauss() * level)).collect()
+}
+
+/// The demo's digital selective calls on VHF channel 70, as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds
+/// into their schedule.
+#[wasm_bindgen]
+pub fn synth_dsc(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((fs * seconds) as usize, 0.03, seed);
+    crate::dsc::add_demo(&mut x, fs, offset_hz, t0);
+    to_cs8(&x)
+}
+
+/// The demo satellite's 9600 bit/s packet telemetry, as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into
+/// its schedule.
+#[wasm_bindgen]
+pub fn synth_packet(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((fs * seconds) as usize, 0.03, seed);
+    crate::g3ruh::add_demo(&mut x, fs, offset_hz, t0);
+    to_cs8(&x)
 }
 
 /// The demo's Z-Wave network, added onto a cs8 buffer centred on `center_hz`, `t0` seconds into its schedule.
@@ -2155,5 +2237,55 @@ mod tv_tests {
         let m = multiplex(&iq, fs, 575e6).expect("ATSC");
         assert_eq!(m.classification.class, "atsc", "{:?}", m.classification);
         assert!(m.atsc.expect("field syncs").fields >= 15);
+    }
+}
+
+#[cfg(test)]
+mod demo_tests {
+    use super::*;
+
+    /// The demo's ninth batch in captures of 1.5 s at the rates the app captures narrow signals with (HackRF, RTL-SDR),
+    /// the signal off the centre as the plan puts it.
+    #[test]
+    fn the_demo_calls_packets_meter_and_squawks_are_read() {
+        for fs in [4.56e6, 2.28e6] {
+            let iq = cs8_to_complex(&synth_dsc(fs, -300e3, 4.9, 1.5, 3));
+            let r = crate::dsc::report(&iq, fs, crate::dsc::CHANNEL_HZ + 300e3).expect("DSC");
+            assert_eq!((r.calls.len(), r.calls[0].from.as_str(), r.calls[0].channel), (1, "261999901", Some(72)), "{r:?}");
+
+            let iq = cs8_to_complex(&synth_packet(fs, 250e3, 1.9, 1.5, 4));
+            let r = crate::g3ruh::report(&iq, fs, 250e3).expect("packet");
+            assert_eq!((r.packets.len(), r.packets[0].source.as_str()), (1, "DEMSAT"), "{r:?}");
+
+            let mut cs8 = to_cs8(&noise((fs * 1.5) as usize, 0.03, 5));
+            add_meter_n(&mut cs8, fs, 169.5e6, 5.8);
+            let r = crate::wmbus::report(&cs8_to_complex(&cs8), fs, 169.5e6).expect("meter");
+            assert_eq!((r.telegrams.len(), r.telegrams[0].mode, r.telegrams[0].number.as_str()), (1, "N", "20261222"), "{r:?}");
+        }
+        let iq = cs8_to_complex(&synth_adsb(4.56e6, 0.0, 300.0, 1.5, 52.23, 21.01, 6));
+        let r = crate::adsb::report(&iq, 4.56e6, 0.0).expect("ADS-B");
+        let codes: Vec<&str> = r.mode_ac.iter().map(|m| m.code.as_str()).collect();
+        assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
+    }
+
+    /// A gas meter in mode N and a POCSAG pager 180 kHz from it, in one capture: each target keeps its own name. The
+    /// sweep may join the two into one wide detection, with its peak at 169.578 MHz.
+    #[test]
+    fn a_meter_does_not_take_the_pager_beside_it() {
+        let (fs, centre) = (4.56e6, 169.5e6);
+        let mut cs8 = synth_pager("POCSAG", fs, 169.6125e6 - centre, 1.5, 11);
+        add_meter_n(&mut cs8, fs, centre, 5.8);
+        let mut id = Identifier::new();
+        let out = id.identified(&cs8, fs, centre, &[169.43125e6 - centre, 169.578e6 - centre], &[250e3, 250e3], vec!["meter".into(), "pager".into()]);
+        let classes: Vec<&str> = out.iter().map(|i| i.classification.class).collect();
+        assert_eq!(classes, ["wmbus", "pocsag"], "{:?}", out.iter().map(|i| (i.meters.is_some(), i.pager.is_some())).collect::<Vec<_>>());
+        // one detection over both, its peak on the pager: the pager
+        let out = id.identified(&cs8, fs, centre, &[169.578e6 - centre], &[400e3], vec!["both".into()]);
+        assert_eq!(out[0].classification.class, "pocsag");
+        // the meter alone, its peak a few bins off its channel
+        let mut alone = to_cs8(&noise(cs8.len() / 2, 0.03, 13));
+        add_meter_n(&mut alone, fs, centre, 5.8);
+        let out = id.identified(&alone, fs, centre, &[169.3824e6 - centre], &[294e3], vec!["meter".into()]);
+        assert_eq!(out[0].classification.class, "wmbus");
     }
 }

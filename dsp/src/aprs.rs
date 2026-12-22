@@ -51,7 +51,7 @@ pub struct Frame {
 }
 
 /// One 7-byte address: the callsign (with "-SSID" when not 0), bit 7 of the SSID byte, and whether it is the last.
-fn address(b: &[u8]) -> Option<(String, bool, bool)> {
+pub(crate) fn address(b: &[u8]) -> Option<(String, bool, bool)> {
     let mut call = String::new();
     for &c in &b[..6] {
         if c & 1 != 0 {
@@ -169,7 +169,7 @@ impl Tone {
 
 /// HDLC receiver: bits in (after NRZI), frames with a good FCS out (FCS removed).
 #[derive(Default)]
-struct Hdlc {
+pub(crate) struct Hdlc {
     /// The last 8 bits, newest in bit 7.
     pattern: u8,
     acc: u8,
@@ -179,7 +179,7 @@ struct Hdlc {
 }
 
 impl Hdlc {
-    fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
+    pub(crate) fn push(&mut self, bit: bool) -> Option<Vec<u8>> {
         self.pattern = (self.pattern >> 1) | if bit { 0x80 } else { 0 };
         if self.pattern == 0x7E {
             // a flag: its first seven bits went into `acc`, so a frame ending on a byte boundary leaves exactly 7

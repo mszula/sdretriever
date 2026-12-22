@@ -83,6 +83,8 @@ const CLASS_LABELS: Record<string, string> = {
   vdl2: "VDL2 (ACARS)",
   acars: "ACARS",
   get ais() { return tr("Ships (AIS)"); },
+  get dsc() { return tr("Ship calls (DSC)"); },
+  get packet() { return tr("Packet radio (9600 bit/s)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
   get ofdm_wifi() { return tr("Wi-Fi"); },
@@ -311,6 +313,16 @@ export function evidenceText(e: Evidence): string | null {
     }
     case "ais_messages":
       return `${trn(e.value, "{n} AIS message", "{n} AIS messages")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
+    case "dsc_calls":
+      return `${trn(e.value, "{n} DSC call", "{n} DSC calls")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
+    case "packet_frames": {
+      const n = trn(e.value, "{n} AX.25 frame", "{n} AX.25 frames");
+      return e.detail ? `${n} (${e.detail})` : n;
+    }
+    case "modeac_codes": {
+      const n = trn(e.value, "{n} Mode A/C code", "{n} Mode A/C codes");
+      return e.detail ? `${n} (${e.detail})` : n;
+    }
     case "wpan_frames":
       return trn(e.value, "{n} IEEE 802.15.4 frame", "{n} IEEE 802.15.4 frames");
     case "zwave_frames":

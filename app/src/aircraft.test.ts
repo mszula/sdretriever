@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { mergeAircraft, recent } from "./aircraft.ts";
+import { codeFacts, mergeAircraft, recent } from "./aircraft.ts";
 import type { Aircraft } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -31,4 +31,16 @@ test("aircraft saved before they had a time take the time of their report", () =
   const saved = { frames: 5, seconds: 2, aircraft: [plane("dddddd", 1)], at: NOW - 2 * MIN };
   const next = mergeAircraft(saved, { frames: 1, seconds: 1, aircraft: [] }, NOW);
   assert.equal(next.aircraft[0].seen, NOW - 2 * MIN);
+});
+
+test("codes heard in replies to modes A and C stay when tracking adds aircraft", () => {
+  const code = (c: string, altitude_ft: number | null) => ({ code: c, replies: 12, altitude_ft, level_db: 20 });
+  const first = mergeAircraft(undefined, { frames: 0, seconds: 1.5, aircraft: [], mode_ac: [code("2615", 6200), code("0420", 4500)] }, NOW - MIN);
+  assert.deepEqual(first.mode_ac!.map((m) => m.code), ["2615", "0420"]);
+  const tracked = mergeAircraft(first, { frames: 30, seconds: 10, aircraft: [plane("aaaaaa", 9)] }, NOW);
+  assert.equal(tracked.mode_ac!.length, 2);
+  const next = mergeAircraft(tracked, { frames: 0, seconds: 1.5, aircraft: [], mode_ac: [code("7700", null)] }, NOW);
+  assert.deepEqual(next.mode_ac!.map((m) => m.code), ["7700", "2615", "0420"]);
+  assert.deepEqual(codeFacts(next.mode_ac![0]), ["emergency", "12 replies"]);
+  assert.deepEqual(codeFacts(next.mode_ac![2]), ["or 1,372 m", "12 replies"]);
 });

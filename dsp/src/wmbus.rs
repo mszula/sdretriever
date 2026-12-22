@@ -1,11 +1,13 @@
-//! Wireless M-Bus meters (EN 13757-4, modes T and C): water, heat, gas and electricity meters that call out on
-//! 868.95 MHz every few seconds to minutes, 100 kchip/s 2-FSK, ±50 kHz. Read here: who made the meter, its number and
-//! what it measures, which the link layer always sends in the clear, and whether the rest is encrypted. What the
-//! meter shows is somebody's consumption, so it is not decoded even where a meter sends it openly.
+//! Wireless M-Bus meters (EN 13757-4): water, heat, gas and electricity meters that call out every few seconds to
+//! minutes. Modes T and C on 868.95 MHz, 100 kchip/s 2-FSK, ±50 kHz; mode N in six 12.5 kHz channels at 169.4 MHz,
+//! 2.4 or 4.8 kbit/s GFSK, ±2.4 kHz, where gas meters go farther. Read here: who made the meter, its number and what
+//! it measures, which the link layer always sends in the clear, and whether the rest is encrypted. What the meter
+//! shows is somebody's consumption, so it is not decoded even where a meter sends it openly.
 //!
 //! The way in: the channel's discriminator, the end of the preamble and the sync word by correlation at a few chip
 //! rates (mode T allows a tenth either way), chips averaged over their middle with the timing tracked on the edges,
-//! mode T's three-out-of-six code by the nearest word, and the CRC of the first block.
+//! mode T's three-out-of-six code by the nearest word, and the CRC of the first block. Mode N's 19.2 kbit/s channel
+//! (4-GFSK, 50 kHz) is not read.
 //!
 //! rtl_433 knows these modes too, but wants 12 samples a chip (the app feeds it 1 MS/s) and 14 dB; this needs 9.
 
@@ -22,6 +24,57 @@ const CHIP_RATE: f64 = 100e3;
 /// The last chips of the preamble and what modes T and C both send next: 01 01 01 01 01 0000111101.
 const SYNC: u32 = 0x5543D;
 const SYNC_LEN: usize = 20;
+
+/// Mode N's channels, 1a to 3b (EN 13757-4; the same in every country that has the band), with their bit rates.
+pub const N_CHANNELS: [(f64, f64); 6] =
+    [(169.406_25e6, 4800.0), (169.418_75e6, 4800.0), (169.431_25e6, 2400.0), (169.443_75e6, 2400.0), (169.456_25e6, 4800.0), (169.468_75e6, 4800.0)];
+/// Where mode N's band is: 169.400–169.475 MHz.
+pub const N_BAND_HZ: (f64, f64) = (169.4e6, 169.475e6);
+/// The end of mode N's preamble (01 repeated) and its two sync words, which name the frame format: A, then B.
+const N_SYNC: [u32; 2] = [0x55F68D, 0x55F672];
+const N_SYNC_LEN: usize = 24;
+
+/// What a mode looks like on the air, for the chip reader.
+struct Phy {
+    chip_rate: f64,
+    /// About ten samples a chip after decimation.
+    rate: f64,
+    /// The channel kept around the carrier.
+    half_width_hz: f64,
+    /// What the preamble ends with and the sync words, as many chips as `sync_len`.
+    syncs: &'static [u32],
+    sync_len: usize,
+    /// The farthest a carrier may be from where it should be, and the deviation's range.
+    max_carrier: f32,
+    deviation: (f32, f32),
+    /// Chip rates tried first, as fractions of the nominal one.
+    coarse: &'static [f64],
+}
+
+const PHY_TC: Phy = Phy {
+    chip_rate: CHIP_RATE,
+    rate: 1e6,
+    half_width_hz: 125e3,
+    syncs: &[SYNC],
+    sync_len: SYNC_LEN,
+    max_carrier: 60e3,
+    deviation: (25e3, 85e3),
+    coarse: &[0.94, 1.0, 1.06],
+};
+
+/// Mode N at `bit_rate`: crystals at 169 MHz are good to a few kilohertz.
+fn phy_n(bit_rate: f64) -> Phy {
+    Phy {
+        chip_rate: bit_rate,
+        rate: 10.0 * bit_rate,
+        half_width_hz: 7e3,
+        syncs: &N_SYNC,
+        sync_len: N_SYNC_LEN,
+        max_carrier: 3e3,
+        deviation: (1.0e3, 4.0e3),
+        coarse: &[1.0],
+    }
+}
 
 /// Three chips of six for each nibble (EN 13757-4, table 10).
 const SIX: [u8; 16] = [0x16, 0x0D, 0x0E, 0x0B, 0x1C, 0x19, 0x1A, 0x13, 0x2C, 0x25, 0x26, 0x23, 0x34, 0x31, 0x32, 0x29];
@@ -74,20 +127,26 @@ struct Channel {
 }
 
 impl Channel {
-    fn new(pieces: impl Iterator<Item = Vec<Complex32>>, fs: f64, offset_hz: f64) -> Self {
-        let d = ((fs / 1e6) as usize).max(1);
-        let f1 = fs / d as f64;
+    fn new(pieces: impl Iterator<Item = Vec<Complex32>>, fs: f64, offset_hz: f64, phy: &Phy) -> Self {
+        let d = ((fs / phy.rate) as usize).max(1);
+        // in two steps when the step is large, the first one about the square root of it
+        let root = (d as f64).sqrt();
+        let d1 = if d <= 8 { d } else { (1..=d).filter(|k| d % k == 0).min_by(|a, b| (*a as f64 - root).abs().total_cmp(&(*b as f64 - root).abs())).unwrap_or(d) };
+        let d2 = d / d1;
+        let (f0, f1) = (fs / d1 as f64, fs / d as f64);
         let mut mixer = Mixer::new(offset_hz, fs);
-        let mut first = ComplexDecimator::new(lowpass(8 * d + 1, 0.45 * f1, fs), d);
-        // the signal's own 200 kHz and room for a crystal's error
-        let mut narrow = ComplexDecimator::new(lowpass(33, 125e3, f1), 1);
+        let mut first = ComplexDecimator::new(lowpass(8 * d1 + 1, 0.45 * f0, fs), d1);
+        let mut second = ComplexDecimator::new(lowpass(8 * d2 + 1, 0.45 * f1, f0), d2);
+        // the signal's own width and room for a crystal's error
+        let mut narrow = ComplexDecimator::new(lowpass(33, phy.half_width_hz, f1), 1);
         let (mut sum, mut power, mut last, mut total) = (vec![0.0], Vec::new(), Complex32::default(), 0f64);
         let hz = f1 / (2.0 * std::f64::consts::PI);
         for mut x in pieces {
             mixer.process(&mut x);
-            let (mut y, mut z) = (Vec::new(), Vec::new());
-            if d > 1 { first.process(&x, &mut y) } else { y = x }
-            narrow.process(&y, &mut z);
+            let (mut y, mut y2, mut z) = (Vec::new(), Vec::new(), Vec::new());
+            if d1 > 1 { first.process(&x, &mut y) } else { y = x }
+            if d2 > 1 { second.process(&y, &mut y2) } else { y2 = y }
+            narrow.process(&y2, &mut z);
             for v in z {
                 total += (v * last.conj()).arg() as f64 * hz;
                 sum.push(total);
@@ -137,18 +196,31 @@ impl Channel {
     }
 }
 
-/// How well the sync word fits with its first chip centred on `t`: the correlation, the carrier and the deviation.
-fn fit(c: &Channel, t: f64, spc: f64) -> Option<(f32, f32, f32)> {
-    let mut s = [0f32; SYNC_LEN];
-    for (k, v) in s.iter_mut().enumerate() {
+/// How well a sync word fits with its first chip centred on `t`: the correlation, the carrier, the deviation, and
+/// which of the mode's sync words it is.
+fn fit(c: &Channel, t: f64, spc: f64, phy: &Phy) -> Option<(f32, f32, f32, usize)> {
+    let n = phy.sync_len;
+    let mut s = [0f32; 32];
+    for (k, v) in s.iter_mut().take(n).enumerate() {
         *v = c.mean(t + k as f64 * spc, 0.8 * spc)?;
     }
-    let sign = |k: usize| if SYNC >> (SYNC_LEN - 1 - k) & 1 == 1 { 1f32 } else { -1.0 };
-    // as many ones as zeros: the pattern's own mean is zero
-    let mean = s.iter().sum::<f32>() / SYNC_LEN as f32;
-    let cov = s.iter().enumerate().map(|(k, v)| (v - mean) * sign(k)).sum::<f32>();
+    let s = &s[..n];
+    let mean = s.iter().sum::<f32>() / n as f32;
     let var = s.iter().map(|v| (v - mean).powi(2)).sum::<f32>();
-    Some((cov / (var * SYNC_LEN as f32).sqrt().max(1e-9), mean, cov / SYNC_LEN as f32))
+    phy.syncs
+        .iter()
+        .enumerate()
+        .map(|(which, &word)| {
+            let sign = |k: usize| if word >> (n - 1 - k) & 1 == 1 { 1f32 } else { -1.0 };
+            // the pattern's own mean, which is zero when it has as many ones as zeros
+            let m = (0..n).map(sign).sum::<f32>() / n as f32;
+            let cov = s.iter().enumerate().map(|(k, v)| (v - mean) * (sign(k) - m)).sum::<f32>();
+            let norm = (0..n).map(|k| (sign(k) - m).powi(2)).sum::<f32>();
+            // the carrier is the mean of the chips less the pattern's own share of it
+            let dev = cov / norm;
+            (cov / (var * norm).sqrt().max(1e-9), mean - m * dev, dev, which)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// Reads chips one after another, keeping time on the edges.
@@ -259,6 +331,13 @@ fn format_b(chips: &mut Chips) -> Option<Telegram> {
     Some(telegram(&b[..10], &b[10..]))
 }
 
+/// Mode N: the sync word said which frame format follows, and the frame comes as it is.
+fn decode_n(c: &Channel, t: f64, spc: f64, (carrier, deviation): (f32, f32), format: usize) -> Option<(Telegram, usize)> {
+    let mut chips = Chips { c, t: t + N_SYNC_LEN as f64 * spc, spc, carrier, deviation, last: 1.0 };
+    let got = if format == 0 { format_a(|| chips.octet())? } else { format_b(&mut chips)? };
+    Some((Telegram { mode: "N", offset_hz: carrier as f64, ..got }, chips.t as usize))
+}
+
 fn decode(c: &Channel, t: f64, spc: f64, (carrier, deviation): (f32, f32)) -> Option<(Telegram, usize)> {
     let mut chips = Chips { c, t: t + SYNC_LEN as f64 * spc, spc, carrier, deviation, last: 1.0 };
     // mode C goes on with a word of its own, in chips that three out of six never makes
@@ -284,33 +363,36 @@ fn decode(c: &Channel, t: f64, spc: f64, (carrier, deviation): (f32, f32)) -> Op
 }
 
 /// Telegrams in the channel `offset_hz` from the centre of a stretch that comes in pieces.
-fn scan_pieces(pieces: impl Iterator<Item = Vec<Complex32>>, fs: f64, offset_hz: f64) -> Vec<Telegram> {
-    if fs < 0.8e6 || offset_hz.abs() + 130e3 > fs / 2.0 {
+fn scan_pieces(pieces: impl Iterator<Item = Vec<Complex32>>, fs: f64, offset_hz: f64, phy: &Phy) -> Vec<Telegram> {
+    if fs < 8.0 * phy.rate.min(1e5) || offset_hz.abs() + 1.04 * phy.half_width_hz > fs / 2.0 {
         return Vec::new();
     }
-    let c = Channel::new(pieces, fs, offset_hz);
-    let nominal = c.fs / CHIP_RATE;
+    let c = Channel::new(pieces, fs, offset_hz, phy);
+    let nominal = c.fs / phy.chip_rate;
     let (busy, floor) = c.busy();
-    let good = |(r, carrier, dev): (f32, f32, f32)| r > 0.8 && carrier.abs() < 60e3 && (25e3..85e3).contains(&dev);
-    let best = |ts: &[f64], rates: &[f64]| -> Option<(f64, f64, (f32, f32, f32))> {
+    let good = |(r, carrier, dev, _): (f32, f32, f32, usize)| {
+        r > 0.8 && carrier.abs() < phy.max_carrier && (phy.deviation.0..phy.deviation.1).contains(&dev)
+    };
+    let best = |ts: &[f64], rates: &[f64]| -> Option<(f64, f64, (f32, f32, f32, usize))> {
         ts.iter()
             .flat_map(|&t| rates.iter().map(move |&r| (t, r * nominal)))
-            .filter_map(|(t, spc)| Some((t, spc, fit(&c, t, spc)?)))
+            .filter_map(|(t, spc)| Some((t, spc, fit(&c, t, spc, phy)?)))
             .max_by(|a, b| a.2.0.total_cmp(&b.2.0))
     };
     let mut out = Vec::new();
     for (a, b) in busy {
         let mut i = a;
         while i < b {
-            let Some(hit) = best(&[i as f64], &[0.94, 1.0, 1.06]).filter(|h| good(h.2)) else {
+            let Some(hit) = best(&[i as f64], phy.coarse).filter(|h| good(h.2)) else {
                 i += 2;
                 continue;
             };
             // the best place and rate nearby
             let near: Vec<f64> = (-3..=12).map(|k| hit.0 + k as f64 * nominal / 10.0).collect();
             let rates: Vec<f64> = (-10..=10).map(|k| 1.0 + k as f64 * 0.01).collect();
-            let (t, spc, (_, carrier, dev)) = best(&near, &rates).unwrap_or(hit);
-            match decode(&c, t, spc, (carrier, dev)) {
+            let (t, spc, (_, carrier, dev, which)) = best(&near, &rates).unwrap_or(hit);
+            let read = if phy.chip_rate == CHIP_RATE { decode(&c, t, spc, (carrier, dev)) } else { decode_n(&c, t, spc, (carrier, dev), which) };
+            match read {
                 Some((mut m, end)) => {
                     let e = end.min(c.power.len());
                     let p = c.power[(t as usize).min(e - 1)..e].iter().sum::<f32>() / (e - (t as usize).min(e - 1)) as f32;
@@ -327,19 +409,44 @@ fn scan_pieces(pieces: impl Iterator<Item = Vec<Complex32>>, fs: f64, offset_hz:
     out
 }
 
-/// Telegrams in the channel `offset_hz` from the centre of a capture.
+/// Telegrams in modes T and C in the channel `offset_hz` from the centre of a capture.
 pub fn scan(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Telegram> {
-    scan_pieces(iq.chunks(1 << 20).map(|c| c.to_vec()), fs, offset_hz)
+    scan_pieces(iq.chunks(1 << 20).map(|c| c.to_vec()), fs, offset_hz, &PHY_TC)
 }
 
 /// The same straight from a monitor's cs8 (seconds of it as floats would be too much memory).
 pub fn scan_cs8(cs8: &[u8], fs: f64, offset_hz: f64) -> Vec<Telegram> {
-    scan_pieces(cs8.chunks(1 << 21).map(cs8_to_complex), fs, offset_hz)
+    scan_pieces(cs8.chunks(1 << 21).map(cs8_to_complex), fs, offset_hz, &PHY_TC)
 }
 
-/// For recognition: telegrams in a capture centred on `center_hz`, if there were any.
+/// Mode N's channels that a capture centred on `center_hz` holds, as (offset, bit rate).
+fn n_channels(fs: f64, center_hz: f64) -> impl Iterator<Item = (f64, f64)> {
+    N_CHANNELS.into_iter().map(move |(hz, rate)| (hz - center_hz, rate)).filter(move |(off, _)| off.abs() + 8e3 < fs / 2.0)
+}
+
+/// Telegrams in mode N, in every one of its channels a capture centred on `center_hz` holds.
+pub fn scan_n(iq: &[Complex32], fs: f64, center_hz: f64) -> Vec<Telegram> {
+    let mut out: Vec<Telegram> = n_channels(fs, center_hz)
+        .flat_map(|(off, rate)| scan_pieces(iq.chunks(1 << 20).map(|c| c.to_vec()), fs, off, &phy_n(rate)))
+        .collect();
+    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
+    out
+}
+
+/// The same from a monitor's cs8.
+pub fn scan_n_cs8(cs8: &[u8], fs: f64, center_hz: f64) -> Vec<Telegram> {
+    let mut out: Vec<Telegram> = n_channels(fs, center_hz)
+        .flat_map(|(off, rate)| scan_pieces(cs8.chunks(1 << 21).map(cs8_to_complex), fs, off, &phy_n(rate)))
+        .collect();
+    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
+    out
+}
+
+/// For recognition: telegrams in a capture centred on `center_hz`, if there were any: modes T and C when it holds
+/// 868.95 MHz, mode N when it holds 169.4 MHz.
 pub fn report(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Report> {
-    let telegrams = scan(iq, fs, CHANNEL_HZ - center_hz);
+    let mut telegrams = scan(iq, fs, CHANNEL_HZ - center_hz);
+    telegrams.extend(scan_n(iq, fs, center_hz));
     (!telegrams.is_empty()).then(|| Report { telegrams, seconds: iq.len() as f64 / fs })
 }
 
@@ -403,7 +510,17 @@ pub fn chips_c(frame: &[u8], format: char) -> Vec<u8> {
 
 /// Chips on the air at `fs`: ±50 kHz around `offset_hz`, the edges half a chip long, `rate` times the nominal rate.
 pub fn modulate(chips: &[u8], fs: f64, offset_hz: f64, rate: f64, amp: f32) -> Vec<Complex32> {
-    let spc = fs / (CHIP_RATE * rate);
+    fsk(chips, fs, offset_hz, CHIP_RATE * rate, 50e3, 0.25, amp)
+}
+
+/// Mode N's bits at `bit_rate` (times `rate`): ±2.4 kHz, each edge as long as a bit, as GFSK's filter leaves it.
+pub fn modulate_n(chips: &[u8], fs: f64, offset_hz: f64, bit_rate: f64, rate: f64, amp: f32) -> Vec<Complex32> {
+    fsk(chips, fs, offset_hz, bit_rate * rate, 2.4e3, 0.5, amp)
+}
+
+/// 2-FSK with straight edges from `edge` of a chip before each boundary to as much after it.
+fn fsk(chips: &[u8], fs: f64, offset_hz: f64, chip_rate: f64, deviation: f64, edge: f64, amp: f32) -> Vec<Complex32> {
+    let spc = fs / chip_rate;
     let level = |k: isize| if chips[k.clamp(0, chips.len() as isize - 1) as usize] == 1 { 1.0 } else { -1.0 };
     let mut ph = 0f64;
     (0..(chips.len() as f64 * spc) as usize)
@@ -411,18 +528,26 @@ pub fn modulate(chips: &[u8], fs: f64, offset_hz: f64, rate: f64, amp: f32) -> V
             let t = i as f64 / spc;
             let k = t.floor() as isize;
             let x = t - t.floor();
-            // a straight line from a quarter chip before the edge to a quarter after
-            let v = if x < 0.25 {
-                level(k - 1) + (level(k) - level(k - 1)) * (0.5 + 2.0 * x)
-            } else if x > 0.75 {
-                level(k) + (level(k + 1) - level(k)) * (2.0 * x - 1.5)
+            let v = if x < edge {
+                level(k - 1) + (level(k) - level(k - 1)) * (0.5 + x / (2.0 * edge))
+            } else if x > 1.0 - edge {
+                level(k) + (level(k + 1) - level(k)) * ((x - 1.0) / (2.0 * edge) + 0.5)
             } else {
                 level(k)
             };
-            ph += 2.0 * std::f64::consts::PI * (offset_hz + 50e3 * v) / fs;
+            ph += 2.0 * std::f64::consts::PI * (offset_hz + deviation * v) / fs;
             Complex32::from_polar(amp, ph as f32)
         })
         .collect()
+}
+
+/// Mode N's bits: the preamble, the sync word that names the frame format, and the frame as it is.
+pub fn chips_n(frame: &[u8], format: char) -> Vec<u8> {
+    let mut c: Vec<u8> = [0, 1].repeat(8);
+    c.extend(msb_first(if format == 'A' { 0xF68D } else { 0xF672 }, 16));
+    c.extend(frame.iter().flat_map(|&b| msb_first(b as u32, 8)));
+    c.extend([0, 1, 0, 1]);
+    c
 }
 
 /// Adds the demo's water meter to a capture, `offset_hz` from the centre and `t0` seconds into its schedule: a
@@ -440,6 +565,29 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, offset_hz: f64, t0: f64) {
             *o += *v;
         }
         at += 8.0;
+    }
+}
+
+/// The demo's gas meter, in mode N.
+pub const DEMO_GAS: Meter = Meter { maker: *b"XQZ", number: 20_261_222, version: 0x30, kind: 0x03 };
+
+/// Adds the demo's gas meter to a capture centred on `center_hz`: channel 2a at 2.4 kbit/s, a telegram every 15 s
+/// at 6, 21, 36…, encrypted.
+pub fn add_demo_n(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
+    let (hz, rate) = N_CHANNELS[2];
+    let offset_hz = hz - center_hz;
+    if offset_hz.abs() + 8e3 > fs / 2.0 {
+        return;
+    }
+    let mut payload = vec![0x7A, 0x41, 0x00, 0x20, 0x05];
+    payload.extend((0..16u8).map(|i| i.wrapping_mul(91) ^ 0xA5));
+    let packet = modulate_n(&chips_n(&DEMO_GAS.frame_a(&payload), 'A'), fs, offset_hz, rate, 1.0, 0.35);
+    let mut at = 6.0 + ((t0 - 6.0) / 15.0).ceil() * 15.0;
+    while at < t0 + x.len() as f64 / fs {
+        for (o, v) in x.iter_mut().skip(((at - t0) * fs) as usize).zip(&packet) {
+            *o += *v;
+        }
+        at += 15.0;
     }
 }
 
@@ -547,6 +695,73 @@ mod tests {
         add_demo(&mut x, fs, 100e3, 2.0);
         let at: Vec<f64> = scan(&x, fs, 100e3).iter().map(|m| (m.at_s * 10.0).round() / 10.0).collect();
         assert_eq!(at, [1.0, 9.0]);
+    }
+
+    /// Mode N packets at their moments (seconds) over noise, `snr_db` in 12.5 kHz.
+    fn capture_n(packets: &[(Vec<Complex32>, f64)], seconds: f64, fs: f64, snr_db: f64, seed: u64) -> Vec<Complex32> {
+        let mut x = vec![Complex32::default(); (fs * seconds) as usize];
+        for (p, at) in packets {
+            for (o, v) in x.iter_mut().skip((at * fs) as usize).zip(p) {
+                *o += *v;
+            }
+        }
+        let power = packets[0].0[0].norm_sqr() as f64;
+        Noise(seed).add(&mut x, (power * fs / 12.5e3 / 10f64.powf(snr_db / 10.0) / 2.0).sqrt());
+        x
+    }
+
+    #[test]
+    fn meters_in_mode_n_on_two_channels() {
+        let fs = 1.2e6;
+        let center = 169.44e6;
+        let gas = Meter { maker: *b"GAS", number: 7_654_321, version: 0x30, kind: 3 };
+        let secret = [vec![0x7A, 0x03, 0x00, 0x20, 0x05], vec![0x77; 24]].concat();
+        let open = [vec![0x7A, 0x04, 0x00, 0x00, 0x00], vec![0x11; 30]].concat();
+        // channel 2a at 2.4 kbit/s in format A and 3b at 4.8 kbit/s in format B; crystals 9 ppm out, clocks fast
+        let (a, b) = (N_CHANNELS[2], N_CHANNELS[5]);
+        let packets = [
+            (modulate_n(&chips_n(&gas.frame_a(&secret), 'A'), fs, a.0 - center + 1.5e3, a.1, 1.003, 0.3), 0.05),
+            (modulate_n(&chips_n(&DEMO.frame_b(&open), 'B'), fs, b.0 - center - 1.5e3, b.1, 0.998, 0.3), 0.12),
+            (modulate_n(&chips_n(&gas.frame_a(&secret), 'A'), fs, a.0 - center + 1.5e3, a.1, 1.003, 0.3), 0.35),
+        ];
+        let x = capture_n(&packets, 0.6, fs, 12.0, 4);
+        let got = report(&x, fs, center).expect("telegrams").telegrams;
+        let seen: Vec<(&str, &str, u8, Option<bool>)> = got.iter().map(|m| (m.mode, &m.number[..], m.kind, m.encrypted)).collect();
+        assert_eq!(seen, [("N", "07654321", 3, Some(true)), ("N", "20261221", 7, Some(false)), ("N", "07654321", 3, Some(true))], "{got:?}");
+        assert_eq!(got[0].maker, "GAS");
+        assert!((got[0].offset_hz - (a.0 - center + 1.5e3)).abs() < 300.0, "{}", got[0].offset_hz);
+        assert!((got[1].offset_hz - (b.0 - center - 1.5e3)).abs() < 300.0, "{}", got[1].offset_hz);
+        // the end of the preamble, where the sync word's correlation starts, 8 bits in
+        assert!((got[0].at_s - 0.05 - 8.0 / a.1).abs() < 2e-3, "{}", got[0].at_s);
+        // modes T and C are not there, nor is mode N in a capture without the band
+        assert!(scan(&x, fs, CHANNEL_HZ - center).is_empty());
+        assert!(scan_n(&x, fs, 433.92e6).is_empty());
+    }
+
+    #[test]
+    fn noise_is_no_meter_in_mode_n() {
+        let fs = 0.5e6;
+        let mut x = vec![Complex32::default(); 1_000_000];
+        Noise(13).add(&mut x, 0.1);
+        for k in 0..10 {
+            let from = 100_000 * k;
+            for v in &mut x[from..from + 30_000] {
+                *v *= 4.0;
+            }
+        }
+        assert!(scan_n(&x, fs, 169.44e6).is_empty());
+    }
+
+    #[test]
+    fn the_demo_gas_meter_calls_every_15_s() {
+        let fs = 0.25e6;
+        let mut x = vec![Complex32::default(); 5_000_000];
+        Noise(5).add(&mut x, 0.01);
+        add_demo_n(&mut x, fs, 169.44e6, 2.0);
+        let got = scan_n(&x, fs, 169.44e6);
+        let at: Vec<f64> = got.iter().map(|m| (m.at_s * 10.0).round() / 10.0).collect();
+        assert_eq!(at, [4.0, 19.0], "{got:?}");
+        assert_eq!((&got[0].number[..], got[0].kind, got[0].encrypted), ("20261222", 3, Some(true)));
     }
 
     /// Telegrams read against SNR in 200 kHz (`cargo test --release wmbus -- --ignored --nocapture`).

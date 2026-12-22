@@ -128,3 +128,32 @@ impl MonoAudio {
         }
     }
 }
+
+/// A narrow channel `offset_hz` from the centre, through a discriminator: its sample rate (`rate` or a little
+/// more), its instantaneous frequency (Hz) and its level. Mixed down, decimated in two integer steps and kept to
+/// ±`half_width_hz`, for data sent as FSK over FM.
+pub fn discriminate(iq: &[Complex32], fs: f64, offset_hz: f64, half_width_hz: f64, rate: f64) -> (f64, Vec<f32>, Vec<f32>) {
+    let d = ((fs / rate).floor() as usize).max(1);
+    let root = (d as f64).sqrt();
+    let d2 = (1..=d).filter(|k| d % k == 0).min_by(|a, b| (*a as f64 - root).abs().total_cmp(&(*b as f64 - root).abs())).unwrap_or(1);
+    let d1 = d / d2;
+    let (fs1, fs2) = (fs / d1 as f64, fs / d as f64);
+    let mut x = iq.to_vec();
+    Mixer::new(offset_hz, fs).process(&mut x);
+    let (mut y1, mut y2, mut z) = (Vec::new(), Vec::new(), Vec::new());
+    ComplexDecimator::new(lowpass(8 * d1 + 1, (0.4 * fs1).min(4.0 * half_width_hz), fs), d1).process(&x, &mut y1);
+    ComplexDecimator::new(lowpass(8 * d2 + 1, (0.45 * fs2).min(2.0 * half_width_hz), fs1), d2).process(&y1, &mut y2);
+    let taps = ((4.0 * fs2 / half_width_hz) as usize).clamp(15, 255) | 1;
+    ComplexDecimator::new(lowpass(taps, half_width_hz, fs2), 1).process(&y2, &mut z);
+    let k = (fs2 / (2.0 * std::f64::consts::PI)) as f32;
+    let mut prev = Complex32::new(1.0, 0.0);
+    let freq = z
+        .iter()
+        .map(|&s| {
+            let f = (s * prev.conj()).arg() * k;
+            prev = s;
+            f
+        })
+        .collect();
+    (fs2, freq, z.iter().map(|v| v.norm()).collect())
+}

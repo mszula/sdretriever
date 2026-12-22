@@ -25,7 +25,9 @@ import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
-import { recent, type AdsbHeard, type SeenAircraft } from "../aircraft.ts";
+import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
+import { dscFacts, station, type DscHeard } from "../dsc.ts";
+import { packetFacts, type PacketHeard } from "../packet.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
 import type { IridiumHeard, MeteorHeard, OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
@@ -57,10 +59,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -79,14 +81,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "btc", "adsl"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee and Bluetooth Classic only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"].includes(identity?.class ?? "")));
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["tetra", "ism_device", "wmbus", "zwave", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x"].includes(identity?.class ?? "") &&
+    !["tetra", "ism_device", "wmbus", "zwave", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq);
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
@@ -162,6 +164,9 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.pager && <PagerBlock pager={identity.pager} />}
       {identity?.eot && <EotBlock eot={identity.eot} />}
+      {identity?.dsc && <DscBlock dsc={identity.dsc} />}
+      {identity?.packet && <PacketBlock packet={identity.packet} />}
+      {identity?.adsb?.mode_ac?.length && !trackingHere ? <ModeAcBlock codes={identity.adsb.mode_ac} /> : null}
       {identity?.uat && <UatBlock uat={identity.uat} home={home} />}
       {identity?.fmVoice && <FmVoiceBlock heard={identity.fmVoice} />}
       {identity?.dme && <DmeBlock dme={identity.dme} />}
@@ -458,6 +463,32 @@ function EotBlock({ eot }: { eot: EotHeard }) {
     <Reads title={tr("End of train")}>
       <Facts rows={eot.units.slice(0, 8).map((u): [string, string] => [String(u.unit), [...eotFacts(u), ago(u.seen)].join(", ")])} />
       <p className="t-small muted">{tr("The box on the last car of a freight train. It tells the locomotive the brake pressure.")}</p>
+    </Reads>
+  );
+}
+
+function DscBlock({ dsc }: { dsc: DscHeard }) {
+  return (
+    <Reads title={tr("Calls on channel 70")}>
+      <Facts rows={dsc.calls.slice(0, 10).map((c): [string, string] => [station(c.from), joined(...dscFacts(c), ago(c.seen))])} />
+      <p className="t-small muted">{tr("Ships and coast stations call each other here before they talk on another channel.")}</p>
+    </Reads>
+  );
+}
+
+function PacketBlock({ packet }: { packet: PacketHeard }) {
+  return (
+    <Reads title={tr("Stations")}>
+      <Facts rows={packet.stations.slice(0, 10).map((p): [string, string] => [p.call, joined(...packetFacts(p), ago(p.seen))])} />
+    </Reads>
+  );
+}
+
+function ModeAcBlock({ codes }: { codes: SeenCode[] }) {
+  return (
+    <Reads title={tr("Transponder codes")}>
+      <Facts rows={codes.slice(0, 10).map((m): [string, string] => [m.code, joined(...codeFacts(m), ago(m.seen))])} />
+      <p className="t-small muted">{tr("Replies to the radar from transponders without Mode S: the squawk set by the pilot, or the altitude.")}</p>
     </Reads>
   );
 }

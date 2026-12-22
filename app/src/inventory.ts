@@ -8,6 +8,8 @@ import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
+import { mergeDsc, type DscHeard } from "./dsc.ts";
+import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeIridium, mergeMeteor, mergeOrbcomm, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
@@ -29,7 +31,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 27;
+export const RECOGNITION_VERSION = 28;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -91,12 +93,16 @@ export type Identity = Classification & {
   radar?: RadarHeard;
   /** Vehicles and roadside units on an ITS channel: kinds and messages, never where they are or who. */
   v2x?: V2xHeard;
+  /** Ships' and coast stations' digital selective calls on channel 70, never a distress position. */
+  dsc?: DscHeard;
+  /** Packet radio at 9600 bit/s: stations and whom they sent to. */
+  packet?: PacketHeard;
   /** Where the symbols lay in the latest capture a decoder read. */
   constellation?: Constellation & { at: number };
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "dsc" | "packet">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -656,7 +662,7 @@ export class Inventory {
     // checked by this version too, and kept: not one to capture again every round
     else e.identity = { ...old!, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}) };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
-    if (adsb?.aircraft.length) e.identity.adsb = mergeAircraft(e.identity.adsb, adsb, now);
+    if (adsb?.aircraft.length || adsb?.mode_ac?.length) e.identity.adsb = mergeAircraft(e.identity.adsb, adsb, now);
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
     if (nr) e.identity.nr = nr;
@@ -704,6 +710,8 @@ export class Inventory {
     if (more.iridium) e.identity.iridium = mergeIridium(old?.iridium, more.iridium, now);
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
+    if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
+    if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
