@@ -409,9 +409,10 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     return;
   }
   // DVB-T2: the scene's multiplexes on channels 31 and 39 when the capture is at the 8 MHz elementary rate
-  const t2 = [554e6, 626e6].find((f) => Math.abs(f - centerHz) < 4e6);
-  if (t2 !== undefined && Math.abs(fs - 64e6 / 7) < 10) {
-    const cs8 = synth_dvbt2(t2 - centerHz, (performance.now() / 1000) % 10, seconds, id);
+  const t2 = [554e6, 626e6].findIndex((f) => Math.abs(f - centerHz) < 4e6);
+  if (t2 >= 0 && Math.abs(fs - 64e6 / 7) < 10) {
+    const hz = [554e6, 626e6][t2];
+    const cs8 = synth_dvbt2(hz, t2, hz - centerHz, (performance.now() / 1000) % 10, seconds, id);
     captured(id, cs8, fs, centerHz, 20);
     return;
   }

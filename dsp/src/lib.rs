@@ -22,6 +22,7 @@ pub mod dpmr;
 pub mod dsc;
 pub mod dstar;
 pub mod dvbt;
+pub mod dvb_fec;
 pub mod dvbt2;
 pub mod eot;
 pub mod detector;

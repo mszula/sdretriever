@@ -579,6 +579,54 @@ export type Dvbt2Report = {
   frame_ms: number | null;
   bandwidth_mhz: number;
   seconds: number;
+  /** The L1 signalling of the first T2-frame whose CRC held; null when only P1 symbols were read. */
+  l1: Dvbt2L1 | null;
+};
+
+/** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */
+export type Dvbt2L1 = {
+  /** "TS", "GS" or "TS+GS". */
+  streams: string | null;
+  guard: string;
+  /** Extended carrier mode. */
+  extended: boolean;
+  /** Scattered pilot pattern, "PP1".."PP8". */
+  pilots: string;
+  cell_id: number;
+  network_id: number;
+  t2_system_id: number;
+  /** T2-frames in a super-frame, data symbols in a frame. */
+  frames: number;
+  data_symbols: number;
+  frame_ms: number;
+  /** The version of the standard, "1.1.1" to "1.3.1". */
+  version: string | null;
+  l1_modulation: string;
+  /** Whether L1-post decoded too; without it there are no PLPs or frequencies. */
+  post: boolean;
+  frequencies_hz: number[];
+  plps: Dvbt2Plp[];
+  /** Modulation error ratio of the L1-pre cells. */
+  mer_db: number;
+};
+
+/** One PLP (physical layer pipe) of a DVB-T2 multiplex (`dvbt2::Plp`). */
+export type Dvbt2Plp = {
+  id: number;
+  /** "common", "1" or "2". */
+  kind: string;
+  /** "TS", "GSE", "GFPS" or "GCS". */
+  payload: string | null;
+  modulation: string | null;
+  code_rate: string | null;
+  rotated: boolean;
+  /** "16K" or "64K" LDPC. */
+  fec: string | null;
+  /** FEC blocks in the current T2-frame. */
+  blocks: number;
+  frame_interval: number;
+  hem: boolean;
+  bitrate_mbps: number | null;
 };
 
 /** DVB-T from its TPS (`dvbt::Report`). */

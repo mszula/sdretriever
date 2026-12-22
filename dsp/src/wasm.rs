@@ -1280,11 +1280,23 @@ pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, lat: f64, 
     crate::wifi::synth_capture(&aps, crate::wifi::FS, offset_hz, t0, seconds, seed as u64)
 }
 
-/// A DVB-T2 multiplex as Polish ones broadcast (T2-SISO, 32K) as a cs8 capture at 64/7 MS/s, `offset_hz` from the
-/// centre, `t0` seconds in (the demo).
+/// A DVB-T2 multiplex on `channel_hz` (T2-SISO, 32K, made-up network, system and cell IDs) as a cs8 capture at
+/// 64/7 MS/s, `offset_hz` from the centre, `t0` seconds in (the demo). `variant` 1 is a second, more robust
+/// multiplex: guard interval 19/256, 64-QAM at 3/5 in two PLPs.
 #[wasm_bindgen]
-pub fn synth_dvbt2(offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    crate::dvbt2::synth_capture(0, 0b1110, crate::dvbt2::FS_8MHZ, 210.0, offset_hz, 3_500.0, t0, seconds, seed as u64)
+pub fn synth_dvbt2(channel_hz: f64, variant: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let (mut pre, mut post) = crate::dvbt2::example_l1(channel_hz as u32);
+    if variant == 1 {
+        (pre.s2, pre.guard, pre.num_data_symbols, pre.cell_id) = (0b1110, 6, 60, 0x0A02);
+        post.plps[0].modulation = 2;
+        post.plps[0].cod = 1;
+        post.plps[0].blocks = 120;
+        let mut second = post.plps[0].clone();
+        (second.id, second.blocks, second.modulation, second.cod) = (1, 24, 1, 0);
+        post.plps.push(second);
+        crate::dvbt2::fill_sizes(&mut pre, &post);
+    }
+    crate::dvbt2::synth_multiplex(&pre, &post, crate::dvbt2::FS_8MHZ, offset_hz, 3_500.0, t0, seconds, seed as u64)
 }
 
 /// A DVB-T multiplex (8K, 64-QAM, rate 2/3, guard 1/4, a made-up cell ID) as a cs8 capture at 64/7 MS/s,
@@ -2220,6 +2232,18 @@ mod tv_tests {
         assert_eq!(m.classification.class, "dvbt", "{:?}", m.classification);
         let r = m.dvbt.expect("TPS");
         assert_eq!((r.mode.as_str(), r.constellation.as_str(), r.cell_id), ("8K", "64-QAM", Some(0x0E21)), "{r:?}");
+    }
+
+    #[test]
+    fn the_demo_dvbt2_multiplexes_are_read_from_their_l1() {
+        for (variant, hz) in [(0u8, 554e6), (1, 626e6)] {
+            let iq = cs8_to_complex(&synth_dvbt2(hz, variant, 0.0, 7.3, 0.5, 7));
+            let m = multiplex(&iq, 64e6 / 7.0, hz).expect("multiplex");
+            assert_eq!(m.classification.class, "dvbt2", "{:?}", m.classification);
+            let l1 = m.dvbt2.and_then(|r| r.l1).expect("L1");
+            assert_eq!((l1.plps.len(), l1.frequencies_hz.as_slice()), (1 + variant as usize, &[hz][..]), "{l1:?}");
+            assert!(m.classification.evidence.iter().any(|e| e.key == "dvbt2_l1"));
+        }
     }
 
     #[test]

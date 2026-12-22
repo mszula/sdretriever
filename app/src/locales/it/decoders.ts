@@ -481,6 +481,8 @@ export const decoders: Dict = {
   "Guard interval": "Intervallo di guardia",
   "Bit rate": "Velocità di trasmissione",
   "Cell ID": "ID cella",
+  "Network ID": "ID di rete",
+  "L1 signalling decoded, {detail}": "segnalazione L1 decodificata, {detail}",
   "Emergency warning broadcast on.": "È in onda un’allerta di emergenza.",
   "Layer {name}": "Strato {name}",
   "{n} segment": { one: "{n} segmento", other: "{n} segmenti" },

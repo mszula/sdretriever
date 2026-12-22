@@ -74,7 +74,7 @@ pagers' filter, which sums one symbol while the transmitter's raised cosine spre
 |---|---|---|
 | FM and RDS: name, RadioText, PI, alternative frequencies | `fm.rs`, `rds.rs` | `rds` |
 | DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames | `dab.rs`, `dab_audio.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
-| DVB-T2: the P1 symbol gives the FFT size, guard interval group and frame length | `dvbt2.rs` | `dvbt2` (64/7 MS/s, centred on the channel) |
+| DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate | `dvbt2.rs`, `dvb_fec.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate | `dvbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
@@ -91,6 +91,17 @@ A TMCC frame lasts a quarter of a second, so one cut off by the end of a capture
 sync word, which the frame before sent the same. ATSC is found by its field sync, which comes back every 24.2 ms while
 the data between never repeats. ATSC 3.0 is not recognised. All three have been checked on synthetic signals only:
 the multiplexes heard so far were DVB-T2, and the new decoders find nothing in them.
+
+DVB-T2 sends its L1 signalling in the P2 symbols right after the P1. The P1 gives the FFT size, so the receiver tries
+the guard intervals it allows, best cyclic prefix first, takes the fine frequency from the prefixes and the whole
+carriers from the P1, and finds the window's last whole-carrier error by where the P2 pilots agree. The channel comes
+from the pilots through its impulse response: the taps that stand out of the noise are kept, which takes most of the
+noise out of the estimate, and what was taken out gives the noise level each cell's log-likelihood ratios need. The
+frequency interleaver is undone, then L1-pre (BPSK, 16K LDPC at rate 1/4, shortened and punctured as clause 7.3.2 says)
+and L1-post (BPSK to 64-QAM, rate 1/2) go through belief propagation and BCH's place in the codeword. Each counts only
+when its CRC-32 holds. Normal and extended carrier modes are both tried. MISO frames and FEF parts are not read past
+the P1. On two real multiplexes, one with 64-QAM L1-post at about 9 dB SNR, both parts decode. The PLPs themselves,
+and so the programme names, are not decoded.
 
 ## Cellular
 

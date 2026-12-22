@@ -3,11 +3,16 @@
 //! has that structure, so finding it is the confirmation; its 384 carriers then carry S1 (SISO/MISO, T2-Lite) and
 //! S2 (FFT size, guard interval group, mixed bit) as DBPSK, scrambled with a PRBS (1 + X^14 + X^15).
 //!
+//! Behind the P1 come the P2 symbols with the L1 signalling (clauses 7.2, 7.3 and 8.3.5): L1-pre in BPSK under a
+//! 16K LDPC code of rate 1/4, then L1-post, which lists the PLPs with their modulation, code rate and FEC blocks per
+//! frame. Both end in a CRC-32, which confirms what was read. Only SISO frames (T2 and T2-Lite) are read this far.
+//!
 //! Works at the elementary rate of the channel: 64/7 MS/s for 8 MHz channels (T = 7/64 µs), 8 MS/s for 7 MHz.
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::dvb_fec::{self, put, take};
 use crate::fm::Mixer;
 
 /// Elementary rate of an 8 MHz channel (T = 7/64 µs).
@@ -154,6 +159,8 @@ pub struct Report {
     pub frame_ms: Option<f32>,
     pub bandwidth_mhz: f32,
     pub seconds: f32,
+    /// The L1 signalling of the first T2-frame that decoded.
+    pub l1: Option<L1>,
 }
 
 fn describe(s1: u8, s2: u8) -> (Option<String>, Option<String>, Option<String>) {
@@ -176,7 +183,8 @@ fn describe(s1: u8, s2: u8) -> (Option<String>, Option<String>, Option<String>) 
         (2, _) => ("4K", "1/32, 1/16, 1/8, 1/4"),
         (3, false) => ("1K", "1/16, 1/8, 1/4"),
         (3, true) => ("16K", "1/128, 19/256, 19/128"),
-        (4, _) => ("16K", "1/32, 1/16, 1/8, 1/4"),
+        (4, false) => ("16K", "1/128, 1/32, 1/16, 19/256, 1/8, 19/128, 1/4"),
+        (4, true) => ("16K", "1/32, 1/16, 1/8, 1/4"),
         (5, false) => ("32K", "1/32, 1/16, 1/8"),
         (6, _) => ("8K", "1/128, 19/256, 19/128"),
         (7, false) => ("32K", "1/128, 19/256, 19/128"),
@@ -294,14 +302,31 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         (0..16u8).max_by_key(|&v| counts[v as usize]).unwrap()
     };
     let (s1, s2) = (mode(&|p| p.s1), mode(&|p| p.s2));
-    let (preamble, fft_size, guards) = describe(s1, s2);
+    let (preamble, fft_name, guards) = describe(s1, s2);
     let gaps: Vec<f64> = p1s.windows(2).map(|w| w[1].at_us - w[0].at_us).collect();
     let frame_ms = (!gaps.is_empty()).then(|| {
         let mut g = gaps.clone();
         g.sort_by(f64::total_cmp);
         (g[g.len() / 2] / 1e3) as f32
     });
-    Some(Report { p1: p1s, preamble, fft: fft_size, guards, mixed: s2 & 1 == 1, frame_ms, bandwidth_mhz, seconds: (iq.len() as f64 / fs) as f32 })
+    // the L1 signalling of the first frames whose P2 symbols are in the capture, two tries at most
+    let mut l1 = None;
+    let mut tries = 0;
+    for (p, &(at, ..)) in p1s.iter().zip(&found) {
+        let Some(n) = fft_size(p.s1, p.s2) else { continue };
+        if at + LEN + np2_of(n) * (n + n / 4) + n > x.len() {
+            continue;
+        }
+        if let Some(r) = read_l1(&x, fs, p, at) {
+            l1 = Some(r);
+            break;
+        }
+        tries += 1;
+        if tries == 2 {
+            break;
+        }
+    }
+    Some(Report { p1: p1s, preamble, fft: fft_name, guards, mixed: s2 & 1 == 1, frame_ms, bandwidth_mhz, seconds: (iq.len() as f64 / fs) as f32, l1 })
 }
 
 // ---------- transmitter (tests and the demo) ----------
@@ -334,6 +359,1260 @@ pub fn synth_capture(s1: u8, s2: u8, fs: f64, frame_ms: f64, offset_hz: f64, fre
     out
 }
 
+// ---------- P2 symbols and the L1 signalling (clauses 7.2, 7.3, 8.3.5, 8.5 and 9.2) ----------
+
+/// Cells of L1-pre in a T2-frame.
+const D_PRE: usize = 1840;
+
+/// Guard interval fractions in the order of the GUARD_INTERVAL field (table 22).
+const GUARDS: [(usize, usize, &str); 7] =
+    [(1, 32, "1/32"), (1, 16, "1/16"), (1, 8, "1/8"), (1, 4, "1/4"), (1, 128, "1/128"), (19, 128, "19/128"), (19, 256, "19/256")];
+
+fn is_lite(s1: u8) -> bool {
+    s1 == 3 || s1 == 4
+}
+
+/// FFT size of a SISO T2-frame from its P1 (table 19(a)). None for MISO, FEF parts and reserved values.
+fn fft_size(s1: u8, s2: u8) -> Option<usize> {
+    if !matches!(s1, 0 | 3) {
+        return None;
+    }
+    match (s2 >> 1, is_lite(s1)) {
+        (0, _) => Some(2048),
+        (1, _) | (6, _) => Some(8192),
+        (2, _) => Some(4096),
+        (3, false) => Some(1024),
+        (3, true) | (4, _) => Some(16384),
+        (5, false) | (7, false) => Some(32768),
+        _ => None,
+    }
+}
+
+/// The GUARD_INTERVAL values a P1 leaves open (table 19(a) with table 67).
+fn guard_codes(s1: u8, s2: u8) -> &'static [u8] {
+    match (s2 >> 1, is_lite(s1)) {
+        (0, _) | (1, _) | (2, _) | (4, true) => &[0, 1, 2, 3],
+        (3, false) => &[1, 2, 3],
+        (4, false) => &[4, 0, 1, 6, 2, 5, 3],
+        (5, false) => &[0, 1, 2],
+        (3, true) | (6, _) | (7, false) => &[4, 6, 5],
+        _ => &[],
+    }
+}
+
+/// P2 symbols per frame (table 51).
+fn np2_of(fft: usize) -> usize {
+    (16384 / fft).max(1)
+}
+
+fn guard_len(fft: usize, code: u8) -> usize {
+    let (n, d, _) = GUARDS[code as usize];
+    fft * n / d
+}
+
+/// The first chips of the frame-level PN sequence (table 56), one per symbol: enough for the P2 symbols.
+const PN_P2: u16 = 0x4DC2;
+
+fn pn_chip(l: usize) -> u8 {
+    (PN_P2 >> (15 - l) & 1) as u8
+}
+
+/// The symbol-level PRBS w_k of the pilots (figure 49: x^11 + x^2 + 1, taps after stages 9 and 11, all ones at the
+/// start).
+fn pilot_prbs(n: usize) -> Vec<u8> {
+    let mut r = [1u8; 11];
+    (0..n)
+        .map(|_| {
+            let out = r[10];
+            let fb = r[10] ^ r[8];
+            r.rotate_right(1);
+            r[0] = fb;
+            out
+        })
+        .collect()
+}
+
+/// Where the cells of a P2 symbol go.
+struct P2Layout {
+    fft: usize,
+    kmax: usize,
+    /// Carrier k sits k - kc carriers from the centre.
+    kc: usize,
+    np2: usize,
+    /// Spacing of the P2 pilots.
+    step: usize,
+    /// The data carriers in increasing order.
+    data: Vec<usize>,
+    /// The pilots and their value in P2 symbol 0 (the PN sequence flips the sign in the others).
+    pilots: Vec<(usize, f32)>,
+}
+
+fn p2_layout(fft: usize, extended: bool) -> Option<P2Layout> {
+    let (kmax, kext, np2, tr): (usize, usize, usize, &[u16]) = match fft {
+        1024 => (852, 0, 16, &TR_P2_1K),
+        2048 => (1704, 0, 8, &TR_P2_2K),
+        4096 => (3408, 0, 4, &TR_P2_4K),
+        8192 => (6816, 48, 2, &TR_P2_8K),
+        16384 => (13632, 144, 1, &TR_P2_16K),
+        32768 => (27264, 288, 1, &TR_P2_32K),
+        _ => return None,
+    };
+    if extended && kext == 0 {
+        return None;
+    }
+    let (kmax, shift) = if extended { (kmax + 2 * kext, kext) } else { (kmax, 0) };
+    // 32K SISO has a P2 pilot on every 6th carrier, the other sizes on every 3rd (clause 9.2.6); A_P2 from table 63
+    let (step, ap2) = if fft == 32768 { (6, 37f32.sqrt() / 5.0) } else { (3, 31f32.sqrt() / 5.0) };
+    let mut reserved = vec![false; kmax + 1];
+    for &t in tr {
+        reserved[t as usize + shift] = true;
+    }
+    let w = pilot_prbs(kmax + kext + 1);
+    let (mut data, mut pilots) = (Vec::new(), Vec::new());
+    for k in 0..=kmax {
+        if k % step == 0 || (extended && (k < kext || k + kext > kmax)) {
+            // w_(k + Kext) in normal mode and w_k in extended mode: the same physical carrier either way
+            pilots.push((k, if w[k + kext - shift] == 0 { ap2 } else { -ap2 }));
+        } else if !reserved[k] {
+            data.push(k);
+        }
+    }
+    Some(P2Layout { fft, kmax, kc: kmax / 2, np2, step, data, pilots })
+}
+
+/// The frequency interleaver's permutation for `ndata` cells (clause 8.5): H in 32K, else H0, or H1 for odd
+/// symbols.
+fn freq_permutation(fft: usize, ndata: usize, odd: bool) -> Vec<usize> {
+    let (taps, perm): (&[usize], [&[usize]; 2]) = match fft {
+        1024 => (&[0, 4], [&[4, 3, 2, 1, 0, 5, 6, 7, 8], &[3, 2, 5, 0, 1, 4, 7, 8, 6]]),
+        2048 => (&[0, 3], [&[0, 7, 5, 1, 8, 2, 6, 9, 3, 4], &[3, 2, 7, 0, 1, 5, 8, 4, 9, 6]]),
+        4096 => (&[0, 2], [&[7, 10, 5, 8, 1, 2, 4, 9, 0, 3, 6], &[6, 2, 7, 10, 8, 0, 3, 4, 1, 9, 5]]),
+        8192 => (&[0, 1, 4, 6], [&[5, 11, 3, 0, 10, 8, 6, 9, 2, 4, 1, 7], &[8, 10, 7, 6, 0, 5, 2, 1, 3, 9, 4, 11]]),
+        16384 => (
+            &[0, 1, 4, 5, 9, 11],
+            [&[8, 4, 3, 2, 0, 11, 1, 5, 12, 10, 6, 7, 9], &[7, 9, 5, 3, 11, 1, 4, 0, 2, 12, 10, 8, 6]],
+        ),
+        _ => (&[0, 1, 2, 12], [&[6, 5, 0, 10, 8, 1, 11, 12, 2, 9, 4, 3, 13, 7]; 2]),
+    };
+    let nr = fft.trailing_zeros() as usize;
+    // R' has nr - 1 bits; the tables list where each of them, from the top one down, goes in R
+    let perm = perm[(odd && fft != 32768) as usize];
+    let w = nr - 1;
+    let mut h = Vec::with_capacity(ndata);
+    let mut rp = 0usize;
+    for i in 0..fft {
+        rp = match i {
+            0 | 1 => 0,
+            2 => 1,
+            _ => {
+                let fb = taps.iter().fold(0, |a, &t| a ^ (rp >> t & 1));
+                rp >> 1 | fb << (w - 1)
+            }
+        };
+        let mut r = 0;
+        for (j, &to) in perm.iter().enumerate() {
+            r |= (rp >> (w - 1 - j) & 1) << to;
+        }
+        let hv = (i % 2) << (nr - 1) | r;
+        if hv < ndata {
+            h.push(hv);
+        }
+    }
+    h
+}
+
+/// Cells of P2 symbol `l` in the frame builder's order, from `a` in carrier order.
+fn deinterleave<T: Copy + Default>(a: &[T], h: &[usize], fft: usize, l: usize) -> Vec<T> {
+    let mut x = vec![T::default(); a.len()];
+    if fft == 32768 && l % 2 == 0 {
+        for (p, &hp) in h.iter().enumerate() {
+            x[p] = a[hp];
+        }
+    } else {
+        for (p, &hp) in h.iter().enumerate() {
+            x[hp] = a[p];
+        }
+    }
+    x
+}
+
+fn interleave<T: Copy + Default>(x: &[T], h: &[usize], fft: usize, l: usize) -> Vec<T> {
+    let mut a = vec![T::default(); x.len()];
+    if fft == 32768 && l % 2 == 0 {
+        for (p, &hp) in h.iter().enumerate() {
+            a[hp] = x[p];
+        }
+    } else {
+        for (p, &hp) in h.iter().enumerate() {
+            a[p] = x[hp];
+        }
+    }
+    a
+}
+
+/// Order in which bit groups of L1-pre are padded (table 40) and parity groups punctured (table 42).
+const PAD_PRE: [u8; 9] = [7, 3, 6, 5, 2, 4, 1, 8, 0];
+const PUNC_PRE: [u8; 36] = [
+    27, 13, 29, 32, 5, 0, 11, 21, 33, 20, 25, 28, 18, 35, 8, 3, 9, 31, 22, 24, 7, 14, 17, 4, 2, 26, 16, 34, 19, 10, 12,
+    23, 1, 6, 30, 15,
+];
+/// The same for L1-post, for BPSK and QPSK, 16-QAM and 64-QAM (tables 41 and 43).
+const PAD_POST: [[u8; 20]; 3] = [
+    [18, 17, 16, 15, 14, 13, 12, 11, 4, 10, 9, 8, 3, 2, 7, 6, 5, 1, 19, 0],
+    [18, 17, 16, 15, 14, 13, 12, 11, 4, 10, 9, 8, 7, 3, 2, 1, 6, 5, 19, 0],
+    [18, 17, 16, 4, 15, 14, 13, 12, 3, 11, 10, 9, 2, 8, 7, 1, 6, 5, 19, 0],
+];
+const PUNC_POST: [[u8; 25]; 3] = [
+    [6, 4, 18, 9, 13, 8, 15, 20, 5, 17, 2, 24, 10, 22, 12, 3, 16, 23, 1, 14, 0, 21, 19, 7, 11],
+    [6, 4, 13, 9, 18, 8, 15, 20, 5, 17, 2, 22, 24, 7, 12, 1, 16, 23, 14, 0, 21, 10, 19, 11, 3],
+    [6, 15, 13, 10, 3, 17, 21, 8, 5, 19, 2, 23, 16, 24, 7, 18, 1, 12, 20, 0, 4, 14, 9, 11, 22],
+];
+/// Bit to sub-stream demultiplexing of rate 1/2 (table 13(a)): QPSK, 16-QAM, 64-QAM.
+const DEMUX_QPSK: [usize; 2] = [0, 1];
+const DEMUX_16: [usize; 8] = [7, 1, 4, 2, 5, 3, 6, 0];
+const DEMUX_64: [usize; 12] = [11, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0];
+
+/// One shortened and punctured block of L1 signalling (clause 7.3.2): the padded (known zero) bits of the
+/// codeword, and the codeword position of each bit sent, in the order sent.
+struct L1Block {
+    code: &'static dvb_fec::Code,
+    known: Vec<usize>,
+    sent: Vec<usize>,
+    ksig: usize,
+}
+
+impl L1Block {
+    fn new(code: &'static dvb_fec::Code, ksig: usize, npunc: usize, pad_order: &[u8], punc_order: &[u8]) -> Option<L1Block> {
+        let (kbch, k, m) = (code.kbch, code.k, code.n - code.k);
+        if ksig == 0 || ksig > kbch || npunc > m {
+            return None;
+        }
+        let ngroup = k / 360;
+        let glen = |g: usize| if g == ngroup - 1 { 360 - (k - kbch) } else { 360 };
+        let mut pad = vec![false; kbch];
+        let npad = if ksig <= 360 { ngroup - 1 } else { (kbch - ksig) / 360 };
+        for &g in &pad_order[..npad] {
+            let g = g as usize;
+            pad[g * 360..g * 360 + glen(g)].fill(true);
+        }
+        let (g, extra) =
+            if npad == ngroup - 1 { (pad_order[ngroup - 1] as usize, 360 - ksig) } else { (pad_order[npad] as usize, kbch - ksig - 360 * npad) };
+        if extra > glen(g) {
+            return None;
+        }
+        // the last part of the group
+        pad[g * 360 + glen(g) - extra..g * 360 + glen(g)].fill(true);
+        let mut sent: Vec<usize> = (0..kbch).filter(|&i| !pad[i]).collect();
+        if sent.len() != ksig {
+            return None;
+        }
+        let known = (0..kbch).filter(|&i| pad[i]).collect();
+        sent.extend(kbch..k);
+        // parity group j holds the parity bits j, j + Q, j + 2Q, ...; whole groups first, then the first bits of one
+        let q = m / 360;
+        let mut punct = vec![false; m];
+        let groups = npunc / 360;
+        for &j in &punc_order[..groups] {
+            for p in (j as usize..m).step_by(q) {
+                punct[p] = true;
+            }
+        }
+        if groups < q {
+            for p in (punc_order[groups] as usize..m).step_by(q).take(npunc - 360 * groups) {
+                punct[p] = true;
+            }
+        }
+        sent.extend((0..m).filter(|&p| !punct[p]).map(|p| k + p));
+        Some(L1Block { code, known, sent, ksig })
+    }
+
+    fn encode(&self, info: &[u8]) -> Vec<u8> {
+        let mut word = vec![0u8; self.code.kbch];
+        for (&p, &b) in self.sent[..self.ksig].iter().zip(info) {
+            word[p] = b;
+        }
+        let parity = dvb_fec::bch_parity_short(&word);
+        word.extend(parity);
+        let cw = self.code.encode(&word);
+        self.sent.iter().map(|&p| cw[p]).collect()
+    }
+
+    /// The information bits from one log-likelihood ratio per bit sent (positive for 0).
+    fn decode(&self, llr_sent: &[f32]) -> Vec<u8> {
+        let mut llr = vec![0f32; self.code.n];
+        for &i in &self.known {
+            llr[i] = f32::INFINITY;
+        }
+        for (&p, &v) in self.sent.iter().zip(llr_sent) {
+            llr[p] = v.clamp(-60.0, 60.0);
+        }
+        self.code.decoder().decode(&mut llr, 60);
+        self.sent[..self.ksig].iter().map(|&p| (llr[p] < 0.0) as u8).collect()
+    }
+}
+
+fn pre_block() -> L1Block {
+    L1Block::new(&dvb_fec::SHORT_1_4, 200, 11_488, &PAD_PRE, &PUNC_PRE).expect("L1-pre code")
+}
+
+/// How the L1-post signalling is coded (clause 7.3.1.2).
+#[derive(Debug)]
+struct PostPlan {
+    blocks: usize,
+    /// Information bits in each block, the whole including the CRC and the padding.
+    ksig: usize,
+    kpost: usize,
+    npunc: usize,
+    /// Bits per cell and bits sent per block.
+    eta: usize,
+    npost: usize,
+}
+
+fn post_plan(info_size: usize, l1_mod: u8, np2: usize) -> Option<PostPlan> {
+    let eta = *[1usize, 2, 4, 6].get(l1_mod as usize)?;
+    let kbch = dvb_fec::SHORT_1_2.kbch;
+    let k_ex_pad = info_size + 32;
+    let blocks = k_ex_pad.div_ceil(kbch);
+    let kpost = k_ex_pad.div_ceil(blocks) * blocks;
+    let ksig = kpost / blocks;
+    let mult = if np2 == 1 { 2 * eta } else { np2 * eta };
+    let npunc_temp = (mult - 1).max(6 * (kbch - ksig) / 5);
+    let npost_temp = (ksig + 168 + 9000).checked_sub(npunc_temp)?;
+    let npost = npost_temp.div_ceil(mult) * mult;
+    let npunc = npunc_temp.checked_sub(npost - npost_temp)?;
+    Some(PostPlan { blocks, ksig, kpost, npunc, eta, npost })
+}
+
+/// For cell q and its bit i, the position of that bit in the block as coded (after puncturing, before the bit
+/// interleaver): `order[q * eta + i]` (clauses 7.3.2.7 and 7.3.3.1).
+fn post_bit_order(npost: usize, eta: usize) -> Vec<usize> {
+    let demux: &[usize] = match eta {
+        2 => &DEMUX_QPSK,
+        4 => &DEMUX_16,
+        6 => &DEMUX_64,
+        _ => &[0],
+    };
+    let nsub = demux.len();
+    // 16- and 64-QAM: written column-wise into 2·eta columns, read row-wise
+    let (nc, interleaved) = (2 * eta, eta >= 4);
+    let nr = npost / nc;
+    let mut order = vec![0usize; npost];
+    for di in 0..npost {
+        let u = if interleaved { (di % nc) * nr + di / nc } else { di };
+        let (d, e) = (di / nsub, demux[di % nsub]);
+        let (q, i) = if eta >= 4 { (2 * d + e / eta, e % eta) } else { (d, e) };
+        order[q * eta + i] = u;
+    }
+    order
+}
+
+/// Normalisation of the constellations (table 15).
+fn qam_norm(eta: usize) -> f32 {
+    match eta {
+        2 => 2f32.sqrt(),
+        4 => 10f32.sqrt(),
+        6 => 42f32.sqrt(),
+        8 => 170f32.sqrt(),
+        _ => 1.0,
+    }
+}
+
+/// One axis of a constellation from its bits, the sign first and then the Gray-coded magnitude (table 14).
+fn pam_level(bits: &[u8]) -> f32 {
+    let m = bits.len() - 1;
+    let g = bits[1..].iter().fold(0usize, |a, &b| a << 1 | b as usize);
+    let (mut idx, mut s) = (g, g >> 1);
+    while s > 0 {
+        idx ^= s;
+        s >>= 1;
+    }
+    let mag = ((1usize << (m + 1)) - 1 - 2 * idx) as f32;
+    if bits[0] == 1 { -mag } else { mag }
+}
+
+/// A cell from its eta bits: even bits on the real axis, odd ones on the imaginary.
+fn map_cell(y: &[u8]) -> Complex32 {
+    if y.len() == 1 {
+        return Complex32::new(1.0 - 2.0 * y[0] as f32, 0.0);
+    }
+    let re: Vec<u8> = y.iter().step_by(2).copied().collect();
+    let im: Vec<u8> = y.iter().skip(1).step_by(2).copied().collect();
+    Complex32::new(pam_level(&re), pam_level(&im)) / qam_norm(y.len())
+}
+
+/// LLRs (positive for 0) of a cell's eta bits: `z` equalised, `w` its signal-to-noise ratio (|H|²/σ²). The real and
+/// imaginary axes carry their bits apart, so each is a PAM of its own.
+fn demap_cell(z: Complex32, w: f32, eta: usize, out: &mut [f32]) {
+    if eta == 1 {
+        out[0] = 4.0 * w * z.re;
+        return;
+    }
+    let half = eta / 2;
+    let norm = qam_norm(eta);
+    let levels: Vec<(u8, f32)> = (0..1u8 << half)
+        .map(|p| {
+            let bits: Vec<u8> = (0..half).map(|j| p >> (half - 1 - j) & 1).collect();
+            (p, pam_level(&bits) / norm)
+        })
+        .collect();
+    let mut metric = [0f32; 16];
+    for (axis, v) in [(0usize, z.re), (1, z.im)] {
+        for (m, &(_, lv)) in metric.iter_mut().zip(&levels) {
+            *m = -w * (v - lv) * (v - lv);
+        }
+        for j in 0..half {
+            // log-sum-exp over the levels with the bit at 0 and at 1
+            let (mut m0, mut m1) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for (&m, &(p, _)) in metric.iter().zip(&levels) {
+                if p >> (half - 1 - j) & 1 == 0 { m0 = m0.max(m) } else { m1 = m1.max(m) }
+            }
+            let (mut s0, mut s1) = (0f32, 0f32);
+            for (&m, &(p, _)) in metric.iter().zip(&levels) {
+                if p >> (half - 1 - j) & 1 == 0 { s0 += (m - m0).exp() } else { s1 += (m - m1).exp() }
+            }
+            out[2 * j + axis] = m0 - m1 + s0.ln() - s1.ln();
+        }
+    }
+}
+
+/// L1-pre signalling (clause 7.2.2), field by field.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct L1Pre {
+    pub stream_type: u8,
+    pub bwt_ext: bool,
+    pub s1: u8,
+    pub s2: u8,
+    pub repetition: bool,
+    pub guard: u8,
+    pub papr: u8,
+    pub l1_mod: u8,
+    pub l1_cod: u8,
+    pub l1_fec: u8,
+    pub post_size: u32,
+    pub post_info_size: u32,
+    pub pilot_pattern: u8,
+    pub tx_id: u8,
+    pub cell_id: u16,
+    pub network_id: u16,
+    pub t2_system_id: u16,
+    pub num_t2_frames: u8,
+    pub num_data_symbols: u16,
+    pub regen: u8,
+    pub post_extension: bool,
+    pub num_rf: u8,
+    pub current_rf: u8,
+    pub version: u8,
+    pub post_scrambled: bool,
+    pub base_lite: bool,
+    pub reserved: u8,
+}
+
+impl L1Pre {
+    /// The 200 bits sent, CRC included.
+    fn bits(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(200);
+        for (v, w) in [
+            (self.stream_type as u64, 8),
+            (self.bwt_ext as u64, 1),
+            (self.s1 as u64, 3),
+            (self.s2 as u64, 4),
+            (self.repetition as u64, 1),
+            (self.guard as u64, 3),
+            (self.papr as u64, 4),
+            (self.l1_mod as u64, 4),
+            (self.l1_cod as u64, 2),
+            (self.l1_fec as u64, 2),
+            (self.post_size as u64, 18),
+            (self.post_info_size as u64, 18),
+            (self.pilot_pattern as u64, 4),
+            (self.tx_id as u64, 8),
+            (self.cell_id as u64, 16),
+            (self.network_id as u64, 16),
+            (self.t2_system_id as u64, 16),
+            (self.num_t2_frames as u64, 8),
+            (self.num_data_symbols as u64, 12),
+            (self.regen as u64, 3),
+            (self.post_extension as u64, 1),
+            (self.num_rf as u64, 3),
+            (self.current_rf as u64, 3),
+            (self.version as u64, 4),
+            (self.post_scrambled as u64, 1),
+            (self.base_lite as u64, 1),
+            (self.reserved as u64, 4),
+        ] {
+            put(&mut b, v, w);
+        }
+        let crc = dvb_fec::crc32_bits(&b);
+        put(&mut b, crc as u64, 32);
+        b
+    }
+
+    /// None unless the CRC holds.
+    fn parse(b: &[u8]) -> Option<L1Pre> {
+        if b.len() < 200 || dvb_fec::crc32_bits(&b[..168]) != take(b, &mut 168, 32) as u32 {
+            return None;
+        }
+        let mut at = 0;
+        let mut t = |w: usize| take(b, &mut at, w);
+        Some(L1Pre {
+            stream_type: t(8) as u8,
+            bwt_ext: t(1) == 1,
+            s1: t(3) as u8,
+            s2: t(4) as u8,
+            repetition: t(1) == 1,
+            guard: t(3) as u8,
+            papr: t(4) as u8,
+            l1_mod: t(4) as u8,
+            l1_cod: t(2) as u8,
+            l1_fec: t(2) as u8,
+            post_size: t(18) as u32,
+            post_info_size: t(18) as u32,
+            pilot_pattern: t(4) as u8,
+            tx_id: t(8) as u8,
+            cell_id: t(16) as u16,
+            network_id: t(16) as u16,
+            t2_system_id: t(16) as u16,
+            num_t2_frames: t(8) as u8,
+            num_data_symbols: t(12) as u16,
+            regen: t(3) as u8,
+            post_extension: t(1) == 1,
+            num_rf: t(3) as u8,
+            current_rf: t(3) as u8,
+            version: t(4) as u8,
+            post_scrambled: t(1) == 1,
+            base_lite: t(1) == 1,
+            reserved: t(4) as u8,
+        })
+    }
+}
+
+/// One PLP of the L1-post signalling: its configuration and, for the current T2-frame, where it starts and how many
+/// FEC blocks it has.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlpConfig {
+    pub id: u8,
+    pub kind: u8,
+    pub payload: u8,
+    pub ff: bool,
+    pub first_rf: u8,
+    pub first_frame: u8,
+    pub group: u8,
+    pub cod: u8,
+    pub modulation: u8,
+    pub rotation: bool,
+    pub fec: u8,
+    pub blocks_max: u16,
+    pub frame_interval: u8,
+    pub til_length: u8,
+    pub til_type: bool,
+    pub in_band_a: bool,
+    pub in_band_b: bool,
+    pub mode: u8,
+    pub static_flag: bool,
+    pub static_padding: bool,
+    pub start: u32,
+    pub blocks: u16,
+}
+
+/// The configurable part of L1-post and its dynamic part for the current T2-frame (clauses 7.2.3.1 and 7.2.3.2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct L1Post {
+    pub sub_slices: u16,
+    pub num_aux: u8,
+    /// FREQUENCY of each RF channel of the T2 system, by RF_IDX, Hz.
+    pub rf: Vec<(u8, u32)>,
+    /// FEF_TYPE, FEF_LENGTH, FEF_INTERVAL when S2 says there are FEF parts.
+    pub fef: Option<(u8, u32, u8)>,
+    pub plps: Vec<PlpConfig>,
+    pub frame_idx: u8,
+    pub sub_slice_interval: u32,
+    pub type2_start: u32,
+    pub change_counter: u8,
+    pub start_rf: u8,
+}
+
+impl L1Post {
+    /// The fields sent (without the CRC); `s2` tells whether the FEF fields are there.
+    fn bits(&self, s2: u8) -> Vec<u8> {
+        let mut b = Vec::new();
+        put(&mut b, self.sub_slices as u64, 15);
+        put(&mut b, self.plps.len() as u64, 8);
+        put(&mut b, 0, 4 + 8);
+        for &(idx, f) in &self.rf {
+            put(&mut b, idx as u64, 3);
+            put(&mut b, f as u64, 32);
+        }
+        if s2 & 1 == 1 {
+            let (t, len, int) = self.fef.unwrap_or_default();
+            put(&mut b, t as u64, 4);
+            put(&mut b, len as u64, 22);
+            put(&mut b, int as u64, 8);
+        }
+        for p in &self.plps {
+            for (v, w) in [
+                (p.id as u64, 8),
+                (p.kind as u64, 3),
+                (p.payload as u64, 5),
+                (p.ff as u64, 1),
+                (p.first_rf as u64, 3),
+                (p.first_frame as u64, 8),
+                (p.group as u64, 8),
+                (p.cod as u64, 3),
+                (p.modulation as u64, 3),
+                (p.rotation as u64, 1),
+                (p.fec as u64, 2),
+                (p.blocks_max as u64, 10),
+                (p.frame_interval as u64, 8),
+                (p.til_length as u64, 8),
+                (p.til_type as u64, 1),
+                (p.in_band_a as u64, 1),
+                (p.in_band_b as u64, 1),
+                (0, 11),
+                (p.mode as u64, 2),
+                (p.static_flag as u64, 1),
+                (p.static_padding as u64, 1),
+            ] {
+                put(&mut b, v, w);
+            }
+        }
+        put(&mut b, 0, 2 + 30);
+        // the dynamic part
+        put(&mut b, self.frame_idx as u64, 8);
+        put(&mut b, self.sub_slice_interval as u64, 22);
+        put(&mut b, self.type2_start as u64, 22);
+        put(&mut b, self.change_counter as u64, 8);
+        put(&mut b, self.start_rf as u64, 3);
+        put(&mut b, 0, 8);
+        for p in &self.plps {
+            put(&mut b, p.id as u64, 8);
+            put(&mut b, p.start as u64, 22);
+            put(&mut b, p.blocks as u64, 10);
+            put(&mut b, 0, 8);
+        }
+        put(&mut b, 0, 8);
+        b
+    }
+
+    fn parse(b: &[u8], num_rf: u8, s2: u8) -> Option<L1Post> {
+        let mut at = 0;
+        let mut t = |w: usize| take(b, &mut at, w);
+        let sub_slices = t(15) as u16;
+        let num_plp = t(8) as usize;
+        let num_aux = t(4) as u8;
+        t(8);
+        let rf = (0..num_rf).map(|_| (t(3) as u8, t(32) as u32)).collect();
+        let fef = (s2 & 1 == 1).then(|| (t(4) as u8, t(22) as u32, t(8) as u8));
+        let mut plps: Vec<PlpConfig> = (0..num_plp)
+            .map(|_| {
+                let mut p = PlpConfig {
+                    id: t(8) as u8,
+                    kind: t(3) as u8,
+                    payload: t(5) as u8,
+                    ff: t(1) == 1,
+                    first_rf: t(3) as u8,
+                    first_frame: t(8) as u8,
+                    group: t(8) as u8,
+                    cod: t(3) as u8,
+                    modulation: t(3) as u8,
+                    rotation: t(1) == 1,
+                    fec: t(2) as u8,
+                    blocks_max: t(10) as u16,
+                    frame_interval: t(8) as u8,
+                    til_length: t(8) as u8,
+                    til_type: t(1) == 1,
+                    in_band_a: t(1) == 1,
+                    in_band_b: t(1) == 1,
+                    ..Default::default()
+                };
+                t(11);
+                p.mode = t(2) as u8;
+                p.static_flag = t(1) == 1;
+                p.static_padding = t(1) == 1;
+                p
+            })
+            .collect();
+        t(2 + 30);
+        t(32 * num_aux as usize);
+        let frame_idx = t(8) as u8;
+        let sub_slice_interval = t(22) as u32;
+        let type2_start = t(22) as u32;
+        let change_counter = t(8) as u8;
+        let start_rf = t(3) as u8;
+        t(8);
+        for _ in 0..num_plp {
+            let (id, start, blocks) = (t(8) as u8, t(22) as u32, t(10) as u16);
+            t(8);
+            if let Some(p) = plps.iter_mut().find(|p| p.id == id) {
+                p.start = start;
+                p.blocks = blocks;
+            }
+        }
+        Some(L1Post { sub_slices, num_aux, rf, fef, plps, frame_idx, sub_slice_interval, type2_start, change_counter, start_rf })
+    }
+}
+
+/// The L1-post bits as coded: the fields, the CRC and the padding, `kpost` in all.
+fn post_payload(post: &L1Post, pre: &L1Pre, plan: &PostPlan) -> Vec<u8> {
+    let mut b = post.bits(pre.s2);
+    let crc = dvb_fec::crc32_bits(&b);
+    put(&mut b, crc as u64, 32);
+    b.resize(plan.kpost, 0);
+    b
+}
+
+/// Sets L1_POST_INFO_SIZE and L1_POST_SIZE of `pre` for `post`.
+pub fn fill_sizes(pre: &mut L1Pre, post: &L1Post) {
+    let np2 = fft_size(pre.s1, pre.s2).and_then(|f| p2_layout(f, pre.bwt_ext)).map_or(1, |l| l.np2);
+    pre.post_info_size = post.bits(pre.s2).len() as u32;
+    if let Some(plan) = post_plan(pre.post_info_size as usize, pre.l1_mod, np2) {
+        pre.post_size = (plan.blocks * plan.npost / plan.eta) as u32;
+    }
+}
+
+/// What the L1 signalling of a T2-frame says, for people.
+#[derive(Clone, Debug, Serialize)]
+pub struct L1 {
+    /// Input streams: "TS", "GS" (generic streams) or "TS+GS".
+    pub streams: Option<&'static str>,
+    pub guard: &'static str,
+    /// Extended carrier mode.
+    pub extended: bool,
+    /// Scattered pilot pattern, "PP1".."PP8".
+    pub pilots: String,
+    pub cell_id: u16,
+    pub network_id: u16,
+    pub t2_system_id: u16,
+    /// T2-frames in a super-frame and data symbols in a frame.
+    pub frames: u8,
+    pub data_symbols: u16,
+    pub frame_ms: f32,
+    /// The version of the standard the signal follows, "1.1.1" to "1.3.1".
+    pub version: Option<&'static str>,
+    /// Constellation of the L1-post signalling.
+    pub l1_modulation: &'static str,
+    /// Whether L1-post decoded too; without it there are no PLPs or frequencies.
+    pub post: bool,
+    /// RF channels of the T2 system from L1-post, Hz.
+    pub frequencies_hz: Vec<f64>,
+    pub plps: Vec<Plp>,
+    /// Modulation error ratio of the L1-pre cells.
+    pub mer_db: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Plp {
+    pub id: u8,
+    /// "common", "1" or "2" (data PLP type).
+    pub kind: &'static str,
+    /// "TS", "GSE", "GFPS" or "GCS".
+    pub payload: Option<&'static str>,
+    pub modulation: Option<&'static str>,
+    pub code_rate: Option<&'static str>,
+    pub rotated: bool,
+    /// "16K" or "64K" LDPC.
+    pub fec: Option<&'static str>,
+    /// FEC blocks in the current T2-frame.
+    pub blocks: u16,
+    /// The PLP is in every `frame_interval`th T2-frame.
+    pub frame_interval: u8,
+    /// High efficiency mode (no sync byte or CRC-8 per packet).
+    pub hem: bool,
+    /// What the blocks carry, Mbit/s.
+    pub bitrate_mbps: Option<f32>,
+}
+
+/// BCH information bits of a data FEC block (tables 6(a), 6(b) and I.1), by PLP_FEC_TYPE and PLP_COD.
+fn kbch(fec: u8, cod: u8) -> Option<usize> {
+    let v = match (fec, cod) {
+        (0, 0) => 7032,
+        (0, 1) => 9552,
+        (0, 2) => 10632,
+        (0, 3) => 11712,
+        (0, 4) => 12432,
+        (0, 5) => 13152,
+        (0, 6) => 5232,
+        (0, 7) => 6312,
+        (1, 0) => 32208,
+        (1, 1) => 38688,
+        (1, 2) => 43040,
+        (1, 3) => 48408,
+        (1, 4) => 51648,
+        (1, 5) => 53840,
+        _ => return None,
+    };
+    Some(v)
+}
+
+fn describe_l1(pre: &L1Pre, post: Option<&L1Post>, fs: f64, mer_db: f32) -> L1 {
+    let fft = fft_size(pre.s1, pre.s2).unwrap_or(32768);
+    let np2 = p2_layout(fft, pre.bwt_ext).map_or(1, |l| l.np2);
+    let lf = np2 + pre.num_data_symbols as usize;
+    let tg = if (pre.guard as usize) < GUARDS.len() { guard_len(fft, pre.guard) } else { 0 };
+    let frame_s = (LEN + lf * (fft + tg)) as f64 / fs;
+    let plps = post
+        .map(|p| {
+            p.plps
+                .iter()
+                .map(|c| {
+                    let k = kbch(c.fec, c.cod);
+                    let hem = c.mode == 2;
+                    // the data field of each block after the 80-bit base-band header; HEM drops each packet's sync byte
+                    let bitrate_mbps = k.map(|k| {
+                        let bits = c.blocks as f64 * (k - 80) as f64 * if hem && c.payload == 3 { 188.0 / 187.0 } else { 1.0 };
+                        (bits / (frame_s * c.frame_interval.max(1) as f64) / 1e6) as f32
+                    });
+                    Plp {
+                        id: c.id,
+                        kind: match c.kind {
+                            0 => "common",
+                            1 => "1",
+                            _ => "2",
+                        },
+                        payload: ["GFPS", "GCS", "GSE", "TS"].get(c.payload as usize).copied(),
+                        modulation: ["QPSK", "16-QAM", "64-QAM", "256-QAM"].get(c.modulation as usize).copied(),
+                        code_rate: ["1/2", "3/5", "2/3", "3/4", "4/5", "5/6", "1/3", "2/5"].get(c.cod as usize).copied(),
+                        rotated: c.rotation,
+                        fec: ["16K", "64K"].get(c.fec as usize).copied(),
+                        blocks: c.blocks,
+                        frame_interval: c.frame_interval,
+                        hem,
+                        bitrate_mbps,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    L1 {
+        streams: ["TS", "GS", "TS+GS"].get(pre.stream_type as usize).copied(),
+        guard: GUARDS.get(pre.guard as usize).map_or("?", |g| g.2),
+        extended: pre.bwt_ext,
+        pilots: format!("PP{}", pre.pilot_pattern + 1),
+        cell_id: pre.cell_id,
+        network_id: pre.network_id,
+        t2_system_id: pre.t2_system_id,
+        frames: pre.num_t2_frames,
+        data_symbols: pre.num_data_symbols,
+        frame_ms: (frame_s * 1e3) as f32,
+        version: ["1.1.1", "1.2.1", "1.3.1"].get(pre.version as usize).copied(),
+        l1_modulation: ["BPSK", "QPSK", "16-QAM", "64-QAM"].get(pre.l1_mod as usize).copied().unwrap_or("?"),
+        post: post.is_some(),
+        frequencies_hz: post.map(|p| p.rf.iter().map(|&(_, f)| f as f64).collect()).unwrap_or_default(),
+        plps,
+        mer_db,
+    }
+}
+
+/// The equalised data cells of the P2 symbols, each with its weight (|H|²), in the frame builder's order.
+fn p2_cells(x: &[Complex32], fs: f64, lay: &P2Layout, start: usize, tg: usize, freq_hz: f64) -> Option<Vec<Vec<(Complex32, f32)>>> {
+    let n = lay.fft;
+    let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(n);
+    // start a quarter of the guard interval early, clear of echoes that arrive late
+    let back = tg / 4;
+    let tau = 2.0 * std::f64::consts::PI;
+    let bin = |k: usize, d: i64| (k as i64 - lay.kc as i64 + d).rem_euclid(n as i64) as usize;
+    let mut whole: Option<i64> = None;
+    let mut out = Vec::with_capacity(lay.np2);
+    for l in 0..lay.np2 {
+        let s = start + l * (n + tg) + tg - back;
+        if s + n > x.len() {
+            return None;
+        }
+        let mut y: Vec<Complex32> =
+            (0..n).map(|i| x[s + i] * Complex32::from_polar(1.0, (-tau * freq_hz * (s + i) as f64 / fs) as f32)).collect();
+        fft.process(&mut y);
+        let sign = if pn_chip(l) == 1 { -1.0 } else { 1.0 };
+        // whole carriers of frequency error the P1 left: where consecutive pilots agree best
+        let d = *whole.get_or_insert_with(|| {
+            (-4i64..=4)
+                .max_by(|&a, &b| {
+                    let m = |d: i64| {
+                        lay.pilots.windows(2).map(|w| y[bin(w[1].0, d)] * w[1].1 * (y[bin(w[0].0, d)] * w[0].1).conj()).sum::<Complex32>().norm()
+                    };
+                    m(a).total_cmp(&m(b))
+                })
+                .unwrap_or(0)
+        });
+        // no P2 pilots there (noise, or the wrong window): nothing to read
+        if l == 0 {
+            let (mut c, mut e) = (Complex32::default(), 0f32);
+            for w in lay.pilots.windows(2) {
+                let (a, b) = (y[bin(w[0].0, d)] * w[0].1, y[bin(w[1].0, d)] * w[1].1);
+                c += b * a.conj();
+                e += a.norm() * b.norm();
+            }
+            if c.norm() < 0.2 * e {
+                return None;
+            }
+        }
+        // undo the turn the early start gives each carrier, then estimate the channel on the pilots
+        let at = |k: usize| y[bin(k, d)] * Complex32::from_polar(1.0, (tau * back as f64 * (k as f64 - lay.kc as f64) / n as f64) as f32);
+        let hp: Vec<(usize, Complex32)> = lay.pilots.iter().map(|&(k, v)| (k, at(k) / (v * sign))).collect();
+        // what timing error is left turns the channel steadily from carrier to carrier: take it out to interpolate
+        let turn: Complex32 = hp.windows(2).filter(|w| w[1].0 - w[0].0 == lay.step).map(|w| w[1].1 * w[0].1.conj()).sum();
+        let slope = turn.arg() / lay.step as f32;
+        let flat: Vec<Complex32> = hp.iter().map(|&(k, h)| h * Complex32::from_polar(1.0, -slope * k as f32)).collect();
+        let reg: Vec<Complex32> = hp.iter().zip(&flat).filter(|(p, _)| p.0 % lay.step == 0).map(|(_, &f)| f).collect();
+        let smooth = smooth_channel(&reg, lay.step);
+        // the noise: what smoothing took away from the pilots, scaled back from their boosted amplitude
+        let residual = reg.iter().enumerate().map(|(j, &v)| (v - smooth[j * lay.step]).norm_sqr()).sum::<f32>() / reg.len() as f32;
+        let noise = (residual * lay.pilots[0].1 * lay.pilots[0].1).max(1e-12);
+        // each cell equalised, with its signal-to-noise ratio as weight
+        let cells: Vec<(Complex32, f32)> = lay
+            .data
+            .iter()
+            .map(|&k| {
+                let h = smooth.get(k).copied().unwrap_or_default() * Complex32::from_polar(1.0, slope * k as f32);
+                let w = h.norm_sqr();
+                (if w > 0.0 { at(k) / h } else { Complex32::default() }, w / noise)
+            })
+            .collect();
+        let h = freq_permutation(n, lay.data.len(), l % 2 == 1);
+        out.push(deinterleave(&cells, &h, n, l));
+    }
+    Some(out)
+}
+
+/// The channel at every carrier from 0 to (m - 1)·step, from its estimates on the m pilots at multiples of `step`:
+/// through the impulse response, keeping only the taps that stand out of the noise, which takes most of the noise out
+/// of the estimates. The estimates are mirrored at the band edges first, so that the band looks periodic and its
+/// edges spread no energy over all the taps.
+fn smooth_channel(reg: &[Complex32], step: usize) -> Vec<Complex32> {
+    let m = reg.len();
+    if m < 8 {
+        return (0..(m.max(1) - 1) * step + 1).map(|k| reg.get(k / step).copied().unwrap_or_default()).collect();
+    }
+    let l = 2 * m - 2;
+    let mut cir: Vec<Complex32> = reg.iter().copied().chain(reg[1..m - 1].iter().rev().copied()).collect();
+    let mut planner = rustfft::FftPlanner::<f32>::new();
+    planner.plan_fft_inverse(l).process(&mut cir);
+    let power: Vec<f32> = cir.iter().map(|v| v.norm_sqr()).collect();
+    let mut sorted = power.clone();
+    sorted.sort_by(f32::total_cmp);
+    // most taps hold only noise, so the median tells its level; a noise tap passes 10 times the median once in a
+    // thousand
+    let keep = sorted[l / 2] * 10.0;
+    let mut full = vec![Complex32::default(); l * step];
+    for (i, (&v, &p)) in cir.iter().zip(&power).enumerate() {
+        if p > keep {
+            full[if i < l / 2 { i } else { i + l * (step - 1) }] = v / l as f32;
+        }
+    }
+    planner.plan_fft_forward(l * step).process(&mut full);
+    full.truncate((m - 1) * step + 1);
+    full
+}
+
+/// Decodes L1-pre, then L1-post, from the cells of the P2 symbols.
+fn decode_l1(cells: &[Vec<(Complex32, f32)>], np2: usize) -> Option<(L1Pre, Option<L1Post>, f32)> {
+    let cell = |i: usize, base: usize| cells[i % np2].get(base + i / np2).copied();
+    let pre_cells: Vec<(Complex32, f32)> = (0..D_PRE).map(|i| cell(i, 0)).collect::<Option<_>>()?;
+    let block = pre_block();
+    let llr: Vec<f32> = pre_cells.iter().map(|&(z, w)| 4.0 * w * z.re).collect();
+    let bits = block.decode(&llr);
+    let pre = L1Pre::parse(&bits)?;
+    // the MER of the L1-pre cells against what was sent
+    let sent = block.encode(&bits);
+    let (mut sig, mut err) = (0f32, 0f32);
+    for (&(z, w), &b) in pre_cells.iter().zip(&sent) {
+        let s = 1.0 - 2.0 * b as f32;
+        sig += w;
+        err += w * (z - Complex32::new(s, 0.0)).norm_sqr();
+    }
+    let mer_db = 10.0 * (sig / err.max(1e-12)).log10();
+    let post = (|| {
+        let plan = post_plan(pre.post_info_size as usize, pre.l1_mod, np2)?;
+        let per_block = plan.npost / plan.eta;
+        if plan.blocks * per_block != pre.post_size as usize {
+            return None;
+        }
+        let order = post_bit_order(plan.npost, plan.eta);
+        let t = match plan.eta {
+            4 => 1,
+            6 => 2,
+            _ => 0,
+        };
+        let block = L1Block::new(&dvb_fec::SHORT_1_2, plan.ksig, plan.npunc, &PAD_POST[t], &PUNC_POST[t])?;
+        let mut info = Vec::with_capacity(plan.kpost);
+        let mut soft = vec![0f32; plan.eta];
+        for b in 0..plan.blocks {
+            let mut llr = vec![0f32; plan.npost];
+            for q in 0..per_block {
+                let (z, w) = cell(b * per_block + q, D_PRE / np2)?;
+                demap_cell(z, w, plan.eta, &mut soft);
+                for (i, &v) in soft.iter().enumerate() {
+                    llr[order[q * plan.eta + i]] = v;
+                }
+            }
+            let mut bits = block.decode(&llr);
+            if pre.post_scrambled {
+                for (bit, s) in bits.iter_mut().zip(dvb_fec::bb_scrambling(plan.ksig)) {
+                    *bit ^= s;
+                }
+            }
+            info.extend(bits);
+        }
+        let n = pre.post_info_size as usize;
+        if dvb_fec::crc32_bits(&info[..n]) != take(&info, &mut { n }, 32) as u32 {
+            return None;
+        }
+        L1Post::parse(&info[..n], pre.num_rf, pre.s2)
+    })();
+    Some((pre, post, mer_db))
+}
+
+/// The L1 signalling of the T2-frame whose P1 starts `at` samples into `x` (mixed to the channel centre).
+fn read_l1(x: &[Complex32], fs: f64, p1: &P1, at: usize) -> Option<L1> {
+    let n = fft_size(p1.s1, p1.s2)?;
+    let start = at + LEN;
+    // the guard intervals the P1 allows, the one whose cyclic prefixes match best over the first symbols first
+    let mut ranked: Vec<(f32, u8, Complex32)> = guard_codes(p1.s1, p1.s2)
+        .iter()
+        .filter_map(|&g| {
+            let tg = guard_len(n, g);
+            let (mut c, mut e) = (Complex32::default(), 0f32);
+            for l in 0..6 {
+                let s = start + l * (n + tg);
+                if s + tg + n > x.len() {
+                    break;
+                }
+                for i in s..s + tg {
+                    c += x[i] * x[i + n].conj();
+                    e += 0.5 * (x[i].norm_sqr() + x[i + n].norm_sqr());
+                }
+            }
+            (e > 0.0).then(|| (c.norm() / e, g, c))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let spacing = fs / n as f64;
+    for &(_, g, c) in &ranked {
+        // the fraction of a carrier from the prefixes, the whole carriers from the P1
+        let f_cp = -(c.arg() as f64) / (2.0 * std::f64::consts::PI) * spacing;
+        let freq = f_cp + ((p1.freq_offset_hz - f_cp) / spacing).round() * spacing;
+        for extended in [false, true] {
+            let Some(lay) = p2_layout(n, extended) else { continue };
+            let Some(cells) = p2_cells(x, fs, &lay, start, guard_len(n, g), freq) else { continue };
+            if let Some((pre, post, mer)) = decode_l1(&cells, lay.np2) {
+                // the decoded pre says which mode and guard it is; read again if a neighbour of them decoded
+                if pre.bwt_ext == extended && pre.guard == g {
+                    return Some(describe_l1(&pre, post.as_ref(), fs, mer));
+                }
+                let lay2 = p2_layout(n, pre.bwt_ext)?;
+                let tg2 = guard_len(n, pre.guard.min(6));
+                let again = p2_cells(x, fs, &lay2, start, tg2, freq).and_then(|c| decode_l1(&c, lay2.np2));
+                return Some(match again {
+                    Some((pre, post, mer)) => describe_l1(&pre, post.as_ref(), fs, mer),
+                    None => describe_l1(&pre, post.as_ref(), fs, mer),
+                });
+            }
+        }
+    }
+    None
+}
+
+// ---------- the transmitter of whole T2-frames (tests and the demo) ----------
+
+/// One T2-frame at the elementary rate: the P1, the P2 symbols with `pre` and `post`, then the data symbols as
+/// random QPSK (a receiver of L1 needs only their cyclic prefixes). Call `fill_sizes` on `pre` first.
+pub fn synth_frame(pre: &L1Pre, post: &L1Post, seed: u64) -> Vec<Complex32> {
+    let n = fft_size(pre.s1, pre.s2).expect("a SISO FFT size");
+    let lay = p2_layout(n, pre.bwt_ext).expect("carrier mode");
+    let tg = guard_len(n, pre.guard);
+    let np2 = lay.np2;
+    let mut rng = crate::ofdm::synth::Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut qpsk = || Complex32::new(if rng.next() < 0.5 { 1.0 } else { -1.0 }, if rng.next() < 0.5 { 1.0 } else { -1.0 }) / 2f32.sqrt();
+    // L1-pre and L1-post as cells
+    let pre_bits = pre_block().encode(&pre.bits());
+    let pre_cells: Vec<Complex32> = pre_bits.iter().map(|&b| map_cell(&[b])).collect();
+    let mut post_cells = Vec::new();
+    if let Some(plan) = post_plan(pre.post_info_size as usize, pre.l1_mod, np2) {
+        let t = match plan.eta {
+            4 => 1,
+            6 => 2,
+            _ => 0,
+        };
+        let block = L1Block::new(&dvb_fec::SHORT_1_2, plan.ksig, plan.npunc, &PAD_POST[t], &PUNC_POST[t]).expect("L1-post code");
+        let order = post_bit_order(plan.npost, plan.eta);
+        let payload = post_payload(post, pre, &plan);
+        for chunk in payload.chunks(plan.ksig) {
+            let mut bits = chunk.to_vec();
+            if pre.post_scrambled {
+                for (bit, s) in bits.iter_mut().zip(dvb_fec::bb_scrambling(plan.ksig)) {
+                    *bit ^= s;
+                }
+            }
+            let coded = block.encode(&bits);
+            for q in 0..plan.npost / plan.eta {
+                let y: Vec<u8> = (0..plan.eta).map(|i| coded[order[q * plan.eta + i]]).collect();
+                post_cells.push(map_cell(&y));
+            }
+        }
+    }
+    let ndata = lay.data.len();
+    let mut x: Vec<Vec<Complex32>> = (0..np2).map(|_| (0..ndata).map(|_| qpsk()).collect()).collect();
+    for (i, &c) in pre_cells.iter().enumerate() {
+        x[i % np2][i / np2] = c;
+    }
+    for (i, &c) in post_cells.iter().enumerate() {
+        x[i % np2][D_PRE / np2 + i / np2] = c;
+    }
+    let ifft = rustfft::FftPlanner::<f32>::new().plan_fft_inverse(n);
+    let bin = |k: usize| (k as i64 - lay.kc as i64).rem_euclid(n as i64) as usize;
+    let mut out = p1_symbol(pre.s1, pre.s2);
+    let symbol = |spec: &mut Vec<Complex32>, out: &mut Vec<Complex32>| {
+        ifft.process(spec);
+        let p = (spec.iter().map(|v| v.norm_sqr()).sum::<f32>() / n as f32).sqrt().max(1e-12);
+        out.extend(spec[n - tg..].iter().map(|v| v / p));
+        out.extend(spec.iter().map(|v| v / p));
+    };
+    for (l, xl) in x.iter().enumerate() {
+        let h = freq_permutation(n, ndata, l % 2 == 1);
+        let a = interleave(xl, &h, n, l);
+        let mut spec = vec![Complex32::default(); n];
+        for (&k, &v) in lay.data.iter().zip(&a) {
+            spec[bin(k)] = v;
+        }
+        let sign = if pn_chip(l) == 1 { -1.0 } else { 1.0 };
+        for &(k, v) in &lay.pilots {
+            spec[bin(k)] = Complex32::new(v * sign, 0.0);
+        }
+        symbol(&mut spec, &mut out);
+    }
+    for _ in 0..pre.num_data_symbols {
+        let mut spec = vec![Complex32::default(); n];
+        for k in 0..=lay.kmax {
+            spec[bin(k)] = qpsk();
+        }
+        symbol(&mut spec, &mut out);
+    }
+    out
+}
+
+/// T2-frames from `t0` seconds after the first began, for `seconds`, FRAME_IDX counting up. Call `fill_sizes` on `pre`
+/// first.
+pub fn synth_frames(pre: &L1Pre, post: &L1Post, t0: f64, seconds: f64, fs: f64, seed: u64) -> Vec<Complex32> {
+    let n = fft_size(pre.s1, pre.s2).expect("a SISO FFT size");
+    let frame = (LEN + (np2_of(n) + pre.num_data_symbols as usize) * (n + guard_len(n, pre.guard))) as u64;
+    let start = (t0 * fs).max(0.0) as u64;
+    let (mut f, skip) = (start / frame, (start % frame) as usize);
+    let total = (seconds * fs) as usize;
+    let mut out = Vec::with_capacity(total + frame as usize);
+    let mut post = post.clone();
+    while out.len() < total + skip {
+        post.frame_idx = (f % pre.num_t2_frames.max(1) as u64) as u8;
+        out.extend(synth_frame(pre, &post, seed.wrapping_add(f)));
+        f += 1;
+    }
+    out.drain(..skip);
+    out.truncate(total);
+    out
+}
+
+/// A T2 multiplex as a cs8 capture: T2-frames from `pre` and `post`, `offset_hz` from the centre with `freq_err_hz`
+/// of tuning error and about 20 dB above the noise, from `t0` seconds on (the demo).
+#[allow(clippy::too_many_arguments)]
+pub fn synth_multiplex(pre: &L1Pre, post: &L1Post, fs: f64, offset_hz: f64, freq_err_hz: f64, t0: f64, seconds: f64, seed: u64) -> Vec<u8> {
+    let x = synth_frames(pre, post, t0, seconds, fs, seed);
+    let mut rng = crate::ofdm::synth::Rng(seed ^ 0x7e57);
+    let step = 2.0 * std::f64::consts::PI * (offset_hz + freq_err_hz) / fs;
+    let mut out = Vec::with_capacity(2 * x.len());
+    for (i, &s) in x.iter().enumerate() {
+        let v = s * Complex32::from_polar(0.18, (step * i as f64) as f32) + Complex32::new(rng.gauss(), rng.gauss()) * 0.0127;
+        out.push((v.re * 127.0).round().clamp(-127.0, 127.0) as i8 as u8);
+        out.push((v.im * 127.0).round().clamp(-127.0, 127.0) as i8 as u8);
+    }
+    out
+}
+
+/// A T2 multiplex made up for the demo and the tests: 32K extended, guard interval 1/16, PP4, one 256-QAM PLP at 2/3.
+pub fn example_l1(freq_hz: u32) -> (L1Pre, L1Post) {
+    let mut pre = L1Pre {
+        stream_type: 0,
+        bwt_ext: true,
+        s1: 0,
+        s2: 0b1010,
+        guard: 1,
+        l1_mod: 2,
+        pilot_pattern: 3,
+        cell_id: 0x0A01,
+        network_id: 0x3E80,
+        t2_system_id: 0x8001,
+        num_t2_frames: 2,
+        num_data_symbols: 59,
+        num_rf: 1,
+        version: 2,
+        ..Default::default()
+    };
+    let post = L1Post {
+        rf: vec![(0, freq_hz)],
+        plps: vec![PlpConfig {
+            id: 0,
+            kind: 1,
+            payload: 3,
+            cod: 2,
+            modulation: 3,
+            rotation: true,
+            fec: 1,
+            blocks_max: 188,
+            frame_interval: 1,
+            til_length: 3,
+            mode: 1,
+            blocks: 188,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    fill_sizes(&mut pre, &post);
+    (pre, post)
+}
+
+/// Carriers reserved in the P2 symbols, normal carrier mode (table H.1).
+const TR_P2_1K: [u16; 10] = [
+    116, 130, 134, 157, 182, 256, 346, 478, 479, 532,
+];
+const TR_P2_2K: [u16; 18] = [
+    113, 124, 262, 467, 479, 727, 803, 862, 910, 946, 980, 1201, 1322, 1342, 1396, 1397, 1562, 1565,
+];
+const TR_P2_4K: [u16; 36] = [
+    104, 116, 119, 163, 170, 173, 664, 886, 1064, 1151, 1196, 1264, 1531, 1736, 1951, 1960, 2069, 2098, 2311, 2366,
+    2473, 2552, 2584, 2585, 2645, 2774, 2846, 2882, 3004, 3034, 3107, 3127, 3148, 3191, 3283, 3289,
+];
+const TR_P2_8K: [u16; 72] = [
+    106, 109, 110, 112, 115, 118, 133, 142, 163, 184, 206, 247, 445, 461, 503, 565, 602, 656, 766, 800, 922, 1094, 1108,
+    1199, 1258, 1726, 1793, 1939, 2128, 2714, 3185, 3365, 3541, 3655, 3770, 3863, 4066, 4190, 4282, 4565, 4628, 4727,
+    4882, 4885, 5143, 5192, 5210, 5257, 5261, 5459, 5651, 5809, 5830, 5986, 6020, 6076, 6253, 6269, 6410, 6436, 6467,
+    6475, 6509, 6556, 6611, 6674, 6685, 6689, 6691, 6695, 6698, 6701,
+];
+const TR_P2_16K: [u16; 144] = [
+    104, 106, 107, 109, 110, 112, 113, 115, 116, 118, 119, 121, 122, 125, 128, 131, 134, 137, 140, 143, 161, 223, 230,
+    398, 482, 497, 733, 809, 850, 922, 962, 1196, 1256, 1262, 1559, 1691, 1801, 1819, 1937, 2005, 2095, 2308, 2383,
+    2408, 2425, 2428, 2479, 2579, 2893, 2902, 3086, 3554, 4085, 4127, 4139, 4151, 4163, 4373, 4400, 4576, 4609, 4952,
+    4961, 5444, 5756, 5800, 6094, 6208, 6658, 6673, 6799, 7208, 7682, 8101, 8135, 8230, 8692, 8788, 8933, 9323, 9449,
+    9478, 9868, 10192, 10261, 10430, 10630, 10685, 10828, 10915, 10930, 10942, 11053, 11185, 11324, 11369, 11468, 11507,
+    11542, 11561, 11794, 11912, 11974, 11978, 12085, 12179, 12193, 12269, 12311, 12758, 12767, 12866, 12938, 12962,
+    12971, 13099, 13102, 13105, 13120, 13150, 13280, 13282, 13309, 13312, 13321, 13381, 13402, 13448, 13456, 13462,
+    13463, 13466, 13478, 13492, 13495, 13498, 13501, 13502, 13504, 13507, 13510, 13513, 13514, 13516,
+];
+const TR_P2_32K: [u16; 288] = [
+    104, 106, 107, 109, 110, 112, 113, 115, 118, 121, 124, 127, 130, 133, 136, 139, 142, 145, 148, 151, 154, 157, 160,
+    163, 166, 169, 172, 175, 178, 181, 184, 187, 190, 193, 196, 199, 202, 205, 208, 211, 404, 452, 455, 467, 509, 539,
+    568, 650, 749, 1001, 1087, 1286, 1637, 1823, 1835, 1841, 1889, 1898, 1901, 2111, 2225, 2252, 2279, 2309, 2315, 2428,
+    2452, 2497, 2519, 3109, 3154, 3160, 3170, 3193, 3214, 3298, 3331, 3346, 3388, 3397, 3404, 3416, 3466, 3491, 3500,
+    3572, 4181, 4411, 4594, 4970, 5042, 5069, 5081, 5086, 5095, 5104, 5320, 5465, 5491, 6193, 6541, 6778, 6853, 6928,
+    6934, 7030, 7198, 7351, 7712, 7826, 7922, 8194, 8347, 8350, 8435, 8518, 8671, 8861, 8887, 9199, 9980, 10031, 10240,
+    10519, 10537, 10573, 10589, 11078, 11278, 11324, 11489, 11642, 12034, 12107, 12184, 12295, 12635, 12643, 12941,
+    12995, 13001, 13133, 13172, 13246, 13514, 13522, 13939, 14362, 14720, 14926, 15338, 15524, 15565, 15662, 15775,
+    16358, 16613, 16688, 16760, 17003, 17267, 17596, 17705, 18157, 18272, 18715, 18994, 19249, 19348, 20221, 20855,
+    21400, 21412, 21418, 21430, 21478, 21559, 21983, 21986, 22331, 22367, 22370, 22402, 22447, 22535, 22567, 22571,
+    22660, 22780, 22802, 22844, 22888, 22907, 23021, 23057, 23086, 23213, 23240, 23263, 23333, 23369, 23453, 23594,
+    24143, 24176, 24319, 24325, 24565, 24587, 24641, 24965, 25067, 25094, 25142, 25331, 25379, 25465, 25553, 25589,
+    25594, 25655, 25664, 25807, 25823, 25873, 25925, 25948, 26002, 26008, 26102, 26138, 26141, 26377, 26468, 26498,
+    26510, 26512, 26578, 26579, 26588, 26594, 26597, 26608, 26627, 26642, 26767, 26776, 26800, 26876, 26882, 26900,
+    26917, 26927, 26951, 26957, 26960, 26974, 26986, 27010, 27013, 27038, 27044, 27053, 27059, 27061, 27074, 27076,
+    27083, 27086, 27092, 27094, 27098, 27103, 27110, 27115, 27118, 27119, 27125, 27128, 27130, 27133, 27134, 27140,
+    27143, 27145, 27146, 27148, 27149,
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,7 +1632,7 @@ mod tests {
 
     #[test]
     fn finds_p1_and_reads_s1_s2() {
-        // T2-SISO, 32K with 1/128..19/128 (S2 = 111x), mixed bit 0: as Polish multiplexes broadcast
+        // T2-SISO, 32K with 1/128..19/128 (S2 = 111x), mixed bit 0
         let x = cs8_to_complex(&synth_capture(0, 0b1110, FS_8MHZ, 210.0, 0.0, 27_000.0, 0.05, 0.5, 1));
         let r = report(&x, FS_8MHZ, 0.0).expect("P1");
         assert_eq!(r.p1.len(), 2, "{r:?}");
@@ -363,6 +1642,8 @@ mod tests {
         assert!((r.frame_ms.unwrap() - 210.0).abs() < 0.1, "{:?}", r.frame_ms);
         assert!((r.p1[0].freq_offset_hz - 27_000.0).abs() < 300.0, "{}", r.p1[0].freq_offset_hz);
         assert!(r.p1.iter().all(|p| p.quality > 0.8), "{r:?}");
+        // noise where the P2 symbols should be: nothing to read
+        assert!(r.l1.is_none());
     }
 
     #[test]
@@ -374,6 +1655,140 @@ mod tests {
                 assert_eq!((r.p1[0].s1, r.p1[0].s2), (s1, s2));
             }
         }
+    }
+
+    #[test]
+    fn p2_symbols_have_as_many_cells_as_table_47_says() {
+        for (fft, cells) in [(1024, 558), (2048, 1118), (4096, 2236), (8192, 4472), (16384, 8944), (32768, 22432)] {
+            assert_eq!(p2_layout(fft, false).unwrap().data.len(), cells, "{fft}");
+            if fft >= 8192 {
+                assert_eq!(p2_layout(fft, true).unwrap().data.len(), cells, "{fft} extended");
+            }
+        }
+    }
+
+    #[test]
+    fn frequency_interleaver_permutes_the_cells() {
+        for fft in [1024, 2048, 4096, 8192, 16384, 32768] {
+            let ndata = p2_layout(fft, false).unwrap().data.len();
+            for odd in [false, true] {
+                let mut h = freq_permutation(fft, ndata, odd);
+                assert_eq!(h.len(), ndata, "{fft}");
+                h.sort_unstable();
+                assert!(h.iter().enumerate().all(|(i, &v)| i == v), "{fft}");
+            }
+        }
+        let x: Vec<u32> = (0..22432).collect();
+        let h = freq_permutation(32768, x.len(), false);
+        for l in 0..2 {
+            assert_eq!(deinterleave(&interleave(&x, &h, 32768, l), &h, 32768, l), x);
+        }
+    }
+
+    /// A made-up T2 system with two PLPs, two RF channels and FEF parts, for the field-by-field tests.
+    fn rich_l1() -> (L1Pre, L1Post) {
+        let (mut pre, mut post) = example_l1(578_000_000);
+        pre.s2 = 0b0101;
+        pre.num_rf = 2;
+        pre.post_scrambled = true;
+        post.rf = vec![(0, 578_000_000), (1, 602_000_000)];
+        post.fef = Some((0, 12_345, 3));
+        let mut second = post.plps[0].clone();
+        (second.id, second.kind, second.modulation, second.cod, second.fec, second.blocks, second.frame_interval) = (7, 2, 1, 4, 0, 17, 2);
+        second.start = 123_456;
+        post.plps.push(second);
+        post.frame_idx = 1;
+        post.change_counter = 9;
+        fill_sizes(&mut pre, &post);
+        (pre, post)
+    }
+
+    #[test]
+    fn l1_fields_come_back() {
+        let (pre, post) = rich_l1();
+        assert_eq!(L1Pre::parse(&pre.bits()), Some(pre.clone()));
+        let mut bad = pre.bits();
+        bad[77] ^= 1;
+        assert_eq!(L1Pre::parse(&bad), None, "the CRC catches a flipped bit");
+        assert_eq!(L1Post::parse(&post.bits(pre.s2), pre.num_rf, pre.s2), Some(post));
+    }
+
+    #[test]
+    fn l1_post_in_two_ldpc_blocks_comes_back() {
+        // more PLPs than one 16K block of L1-post holds
+        let (mut pre, mut post) = example_l1(578_000_000);
+        post.plps = (0..60u8).map(|i| PlpConfig { id: i, ..post.plps[0].clone() }).collect();
+        fill_sizes(&mut pre, &post);
+        let plan = post_plan(pre.post_info_size as usize, 1, 1).unwrap();
+        assert_eq!(plan.blocks, 2);
+        let block = L1Block::new(&dvb_fec::SHORT_1_2, plan.ksig, plan.npunc, &PAD_POST[0], &PUNC_POST[0]).unwrap();
+        let payload = post_payload(&post, &pre, &plan);
+        let mut info = Vec::new();
+        for chunk in payload.chunks(plan.ksig) {
+            let coded = block.encode(chunk);
+            assert_eq!(coded.len(), plan.npost);
+            info.extend(block.decode(&coded.iter().map(|&b| if b == 0 { 8.0 } else { -8.0 }).collect::<Vec<_>>()));
+        }
+        let n = pre.post_info_size as usize;
+        assert_eq!(dvb_fec::crc32_bits(&info[..n]), take(&info, &mut { n }, 32) as u32);
+        assert_eq!(L1Post::parse(&info[..n], pre.num_rf, pre.s2), Some(post));
+    }
+
+    /// T2-frames through a channel: an echo, then the frequency error, clock drift and noise.
+    fn channel(x: &[Complex32], fs: f64, cfo_hz: f64, ppm: f64, snr_db: f32, echo: (usize, f32), seed: u64) -> Vec<Complex32> {
+        let mut y = x.to_vec();
+        for i in echo.0..y.len() {
+            y[i] += x[i - echo.0] * Complex32::from_polar(echo.1, 2.0);
+        }
+        let noise = (0.5 * 10f32.powf(-snr_db / 10.0)).sqrt();
+        crate::dvbt::synth::received(&y, fs, cfo_hz, ppm, noise, seed)
+    }
+
+    #[test]
+    fn reads_l1_through_noise_offset_drift_and_echo() {
+        // (S1, S2, guard, L1-post constellation, data symbols, extended, frequency error, ppm, SNR, echo)
+        let cases: [(u8, u8, u8, u8, u16, bool, f64, f64, f32, (usize, f32)); 5] = [
+            (0, 0b1010, 1, 2, 3, true, 3_000.0, 2.0, 14.0, (300, 0.4)),
+            (0, 0b0010, 2, 1, 6, false, -8_000.0, -3.0, 9.0, (100, 0.5)),
+            (0, 0b0110, 3, 3, 24, false, 500.0, 1.0, 20.0, (20, 0.3)),
+            (3, 0b0110, 0, 0, 4, true, -1_500.0, 0.0, 6.0, (0, 0.0)),
+            (0, 0b0101, 2, 2, 12, false, 12_000.0, -1.5, 16.0, (60, 0.6)),
+        ];
+        for (i, &(s1, s2, guard, l1_mod, symbols, extended, cfo, ppm, snr, echo)) in cases.iter().enumerate() {
+            let (mut pre, mut post) = if s2 & 1 == 1 { rich_l1() } else { example_l1(578_000_000) };
+            (pre.s1, pre.s2, pre.guard, pre.l1_mod, pre.num_data_symbols, pre.bwt_ext, pre.base_lite) = (s1, s2, guard, l1_mod, symbols, extended, is_lite(s1));
+            if is_lite(s1) {
+                post.plps[0].fec = 0;
+                post.plps[0].cod = 6;
+            }
+            fill_sizes(&mut pre, &post);
+            let fs = FS_8MHZ;
+            let frame = (2048 + (np2_of(fft_size(s1, s2).unwrap()) + symbols as usize) * (fft_size(s1, s2).unwrap() + guard_len(fft_size(s1, s2).unwrap(), guard))) as f64 / fs;
+            let x = channel(&synth_frames(&pre, &post, 0.3 * frame, 2.6 * frame, fs, i as u64), fs, cfo, ppm, snr, echo, i as u64);
+            let r = report(&x, fs, 0.0).unwrap_or_else(|| panic!("case {i}: no P1"));
+            let l1 = r.l1.as_ref().unwrap_or_else(|| panic!("case {i}: no L1 in {r:?}"));
+            assert_eq!((l1.cell_id, l1.network_id, l1.t2_system_id), (pre.cell_id, pre.network_id, pre.t2_system_id), "case {i}");
+            assert_eq!((l1.extended, l1.guard, l1.data_symbols), (extended, GUARDS[guard as usize].2, symbols), "case {i}");
+            assert!(l1.post, "case {i}: L1-post");
+            assert_eq!(l1.plps.len(), post.plps.len(), "case {i}");
+            assert_eq!(l1.frequencies_hz.len(), post.rf.len(), "case {i}");
+            let p = &l1.plps[0];
+            assert_eq!((p.blocks, p.payload, p.fec), (post.plps[0].blocks, Some("TS"), Some(if is_lite(s1) { "16K" } else { "64K" })), "case {i}");
+            assert!((l1.frame_ms as f64 - frame * 1e3).abs() < 0.01, "case {i}: {} ms", l1.frame_ms);
+            assert!(l1.mer_db > snr - 4.0, "case {i}: MER {} at {snr} dB", l1.mer_db);
+        }
+    }
+
+    #[test]
+    fn bitrate_follows_from_the_blocks() {
+        let (pre, post) = example_l1(578_000_000);
+        let l1 = describe_l1(&pre, Some(&post), FS_8MHZ, 20.0);
+        // 188 blocks of 43 040 - 80 bits a frame of 2048 + 60 · (32 768 + 2048) samples
+        let want = 188.0 * 42_960.0 / ((2048.0 + 60.0 * 34_816.0) / FS_8MHZ) / 1e6;
+        assert!((l1.plps[0].bitrate_mbps.unwrap() as f64 - want).abs() < 0.01, "{:?} vs {want}", l1.plps[0].bitrate_mbps);
+        assert_eq!(l1.plps[0].modulation, Some("256-QAM"));
+        assert_eq!(l1.plps[0].code_rate, Some("2/3"));
+        assert_eq!(l1.pilots, "PP4");
     }
 
     #[test]

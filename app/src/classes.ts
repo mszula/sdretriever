@@ -163,7 +163,11 @@ export function classLabel(
     const plmn = c.nbiot.plmns[0];
     return plmn ? `NB-IoT ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "NB-IoT";
   }
-  if (c.class === "dvbt2" && c.dvbt2) return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}`;
+  if (c.class === "dvbt2" && c.dvbt2) {
+    const mods = [...new Set(c.dvbt2.l1?.plps.map((p) => p.modulation).filter((m) => m !== null))];
+    if (mods.length) return `DVB-T2, ${[c.dvbt2.fft, mods.join(" + ")].filter(Boolean).join(", ")}`;
+    return `DVB-T2${c.dvbt2.fft ? `, FFT ${c.dvbt2.fft}` : ""}`;
+  }
   if (c.class === "dvbt" && c.dvbt) return `DVB-T, ${c.dvbt.mode}, ${c.dvbt.constellation}`;
   if (c.class === "isdbt" && c.isdbt) return `${c.isdbt.sound ? "ISDB-TSB" : "ISDB-T"}, ${c.isdbt.layers.map((l) => l.modulation).join(" + ")}`;
   if (c.class === "atsc") return "ATSC 1.0, 8VSB";
@@ -250,6 +254,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart");
     case "atsc_pilot_db":
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
+    case "dvbt2_l1":
+      return tr("L1 signalling decoded, {detail}", { detail: e.detail ?? "" });
     case "dvbt2_frame_ms":
       return tr("T2 frame every {ms} ms", { ms: num(e.value, 1) });
     case "dab_frames":

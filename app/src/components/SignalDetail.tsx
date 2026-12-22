@@ -24,7 +24,7 @@ import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
-import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
 import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
@@ -738,9 +738,32 @@ function AtscBlock({ r, freq }: { r: AtscReport; freq: number }) {
 
 function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
   const ch = tvChannel(freq);
+  const title = ch ? tr("DVB-T2, channel {ch}", { ch }) : "DVB-T2";
+  const l1 = t2.l1;
+  if (l1) {
+    // one PLP is the whole multiplex; several get a line each
+    const one = l1.plps.length === 1 ? l1.plps[0] : null;
+    const rate = (p: Dvbt2Plp) => (p.bitrate_mbps !== null ? `${num(p.bitrate_mbps, 1)} Mbit/s` : null);
+    return (
+      <Reads title={title}>
+        <Facts
+          rows={[
+            one ? [tr("Modulation"), joined(t2.fft, one.modulation)] : ["FFT", t2.fft],
+            one && [tr("Code rate"), one.code_rate],
+            [tr("Guard interval"), l1.guard],
+            one && [tr("Bit rate"), rate(one)],
+            ...(one ? [] : l1.plps.map((p): [string, string] => [`PLP ${p.id}`, joined(p.modulation, p.code_rate, rate(p))])),
+            [tr("Cell ID"), l1.cell_id],
+            [tr("Network ID"), l1.network_id],
+          ]}
+        />
+        <TvFooter bw={t2.bandwidth_mhz} frames={tr("T2 frame every {ms} ms", { ms: num(l1.frame_ms, 1) })} />
+      </Reads>
+    );
+  }
   const quality = t2.p1.length ? t2.p1.reduce((s, p) => s + p.quality, 0) / t2.p1.length : 0;
   return (
-    <Reads title={ch ? tr("DVB-T2, channel {ch}", { ch }) : "DVB-T2"}>
+    <Reads title={title}>
       {t2.preamble && <p>{joined(t2.preamble, t2.preamble.includes("MISO") ? tr("two transmitters (MISO)") : tr("one transmitter (SISO)"), t2.preamble.includes("Lite") && "T2-Lite")}</p>}
       {t2.fft && <p>{joined(`FFT ${t2.fft}`, tr("guard interval {guards}", { guards: t2.guards ?? "" }))}</p>}
       <p>

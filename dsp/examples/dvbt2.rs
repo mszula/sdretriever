@@ -1,5 +1,5 @@
-//! DVB-T2 P1 symbols in a cs8 capture at a channel's elementary rate (64/7 MS/s for 8 MHz, 8 MS/s for 7 MHz),
-//! centred on the channel:
+//! DVB-T2 P1 symbols and the L1 signalling in a cs8 capture at a channel's elementary rate (64/7 MS/s for 8 MHz,
+//! 8 MS/s for 7 MHz), centred on the channel (SHOW_IDS=1 prints the network, system and cell IDs):
 //!   cargo run --release --example dvbt2 -- capture.cs8 [7]
 use sdretriever_dsp::dvbt2::{FS_7MHZ, FS_8MHZ, report};
 use sdretriever_dsp::filter::cs8_to_complex;
@@ -21,5 +21,31 @@ fn main() {
     println!("{:?} FFT {:?} guards {:?} mixed {} frame {:?} ms, {} ms", r.preamble, r.fft, r.guards, r.mixed, r.frame_ms, t.elapsed().as_millis());
     for p in &r.p1 {
         println!("  P1 at {:9.1} µs  S1 {:03b} S2 {:04b}  quality {:.2}  offset {:+.0} Hz", p.at_us, p.s1, p.s2, p.quality, p.freq_offset_hz);
+    }
+    let Some(l1) = &r.l1 else {
+        println!("L1 did not decode");
+        return;
+    };
+    // the identities stay out of the output unless asked for: recordings come from real places
+    let ids = std::env::var("SHOW_IDS").is_ok();
+    let id = |v: u16| if ids { format!("{v:#06x}") } else { "****".into() };
+    println!(
+        "L1: {:?}, guard {}, {}{}, frame {:.3} ms ({} data symbols, {} frames a super-frame), L1-post {}, v{:?}, MER {:.1} dB",
+        l1.streams, l1.guard, l1.pilots, if l1.extended { " extended" } else { "" }, l1.frame_ms, l1.data_symbols, l1.frames,
+        l1.l1_modulation, l1.version, l1.mer_db
+    );
+    println!("  network {} T2 system {} cell {}", id(l1.network_id), id(l1.t2_system_id), id(l1.cell_id));
+    if !l1.post {
+        println!("  L1-post did not decode");
+    }
+    for f in &l1.frequencies_hz {
+        println!("  RF {:.3} MHz", f / 1e6);
+    }
+    for p in &l1.plps {
+        println!(
+            "  PLP {} type {} {:?} {:?} {:?}{} {:?} blocks {} every {} frame(s){} -> {:.2} Mbit/s",
+            p.id, p.kind, p.payload, p.modulation, p.code_rate, if p.rotated { " rotated" } else { "" }, p.fec, p.blocks,
+            p.frame_interval, if p.hem { " HEM" } else { "" }, p.bitrate_mbps.unwrap_or(0.0)
+        );
     }
 }

@@ -665,7 +665,8 @@ pub fn confirm_dab(c: &mut Classification, r: Option<&crate::dab::Report>) {
     c.evidence.push(ev_d("dab_fibs", r.fibs_ok as f32, r.fibs.to_string()));
 }
 
-/// DVB-T2's P1 symbol: the C-A-B structure is nothing else's, and its S1/S2 say the preamble type and FFT size.
+/// DVB-T2's P1 symbol: the C-A-B structure is nothing else's, and its S1/S2 say the preamble type and FFT size. The L1
+/// signalling, when its CRC held, adds what the PLPs carry.
 pub fn confirm_dvbt2(c: &mut Classification, r: &crate::dvbt2::Report) {
     // what the looks said about the OFDM symbol is superseded (a 32K symbol is too long for a short capture's
     // prefix correlation, which then latches onto something else)
@@ -677,6 +678,11 @@ pub fn confirm_dvbt2(c: &mut Classification, r: &crate::dvbt2::Report) {
     c.evidence.push(ev_d("dvbt2_p1", r.p1.len() as f32, detail));
     if let Some(ms) = r.frame_ms {
         c.evidence.push(ev("dvbt2_frame_ms", ms));
+    }
+    if let Some(l1) = &r.l1 {
+        // the bit rates stay out: the app writes numbers in the reader's own way
+        let plps = l1.plps.iter().map(|p| [p.modulation, p.code_rate].into_iter().flatten().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+        c.evidence.push(ev_d("dvbt2_l1", l1.plps.len() as f32, if plps.is_empty() { l1.guard.to_string() } else { plps.join(", ") }));
     }
 }
 

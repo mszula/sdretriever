@@ -145,7 +145,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 |---|---|---|---|---|---|
 | FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, audio | our own (`rds.rs`) | H R | exists |
 | DAB+ | 174-240 | ensemble, stations, what is playing (DLS), slides, audio | welle.io (C++ → WASM) or our own; HE-AAC through WebCodecs to be checked | H | medium |
-| DVB-T2 | 470-694 | channel, parameters (FFT, GI, PLP), quality; channel names only from a full decode | our own recognition; full decode following gr-dvbs2rx | H | hard |
+| DVB-T2 | 470-694 | channel, parameters (FFT, GI, pilots, IDs) and each PLP's modulation, code rate and bit rate from the L1 signalling; channel names only from decoding the PLPs | our own (`dvbt2.rs`, `dvb_fec.rs`), after EN 302 755; the PLPs following gr-dvbs2rx | H | L1 exists, checked on real multiplexes; PLPs hard |
 | DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS | our own (`dvbt.rs`, `ofdm.rs`), after EN 300 744 | H | exists, checked on synthetic signals |
 | ISDB-T | 174-216, 470-806 | layers (segments, modulation, code rate, interleaving), one-seg, emergency warning flag from the TMCC | our own (`isdbt.rs`, `ofdm.rs`), after ARIB STD-B31 | H | exists, checked on synthetic signals |
 | ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot | our own (`atsc.rs`), after A/53 | H | exists, checked on synthetic signals |

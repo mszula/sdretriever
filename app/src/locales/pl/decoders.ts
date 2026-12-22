@@ -530,6 +530,8 @@ export const decoders: Dict = {
   "Guard interval": "Odstęp ochronny",
   "Bit rate": "Przepływność",
   "Cell ID": "ID komórki",
+  "Network ID": "ID sieci",
+  "L1 signalling decoded, {detail}": "sygnalizacja L1 odczytana, {detail}",
   "Emergency warning broadcast on.": "Trwa nadawanie ostrzeżenia alarmowego.",
   "Layer {name}": "Warstwa {name}",
   "{n} segment": { one: "{n} segment", few: "{n} segmenty", many: "{n} segmentów", other: "{n} segmentu" },
