@@ -66,6 +66,11 @@ jobs:
 
       - run: npm ci
         working-directory: app
+      # the tests of the radio workers run on the real DSP and rtl_433, and are skipped without them
+      - run: npm run dsp
+        working-directory: app
+      - run: npm run rtl433
+        working-directory: app
       - run: npm test
         working-directory: app
       - run: npm run build

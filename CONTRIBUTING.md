@@ -29,7 +29,8 @@ rebuilding anything.
 ## Checks
 
 CI runs the same commands, so run them before you open a pull request. The type check needs the WASM modules, which
-`npm run dev` or `npm run dsp && npm run rtl433` builds.
+`npm run dev` or `npm run dsp && npm run rtl433` builds. The tests of the radio workers need the DSP one, two of them
+rtl_433 as well, and are skipped without them.
 
 ```bash
 cd dsp && cargo test --release
@@ -83,9 +84,18 @@ as in "there is no FM broadcasting at 1.9 GHz anywhere in the world".
 
 1. Write its USB driver in `app/src/radio/`. In the same module, declare the radio as a `RadioSpec`: its USB ids, what it
    can do, how it sweeps and captures. `spec.ts` explains the fields, and the type check says which are missing.
-2. Write its worker, which answers the messages in `protocol.ts`.
-3. Register both in `app/src/radio/radios.ts`. The rest of the app reads the declaration and never asks which radio it is.
-4. Test the driver against a fake USB device, as in `airspy.test.ts`, and then on the real radio.
+2. If it sweeps by retuning step by step, write its tuner: a `SoftwareRadio` (`tuner.ts`) that opens it, sets its rate,
+   frequency and gain, and hands over samples. `float-tuner.ts` has most of it for radios with more than 8 bits and a
+   few fixed rates. The worker is then one line, `serve(MY_RADIO)`, and `software-radio.ts` does the rest: the sweep,
+   captures, listening, the decoders and starting again after a stall. A radio that sweeps on its own, as HackRF does,
+   needs its own worker, which answers the messages in `protocol.ts`.
+3. Register the declaration and the worker in `app/src/radio/radios.ts`. The rest of the app reads the declaration and
+   never asks which radio it is.
+4. Test the driver against a fake USB device, as in `airspy.test.ts`, and the whole worker, as in
+   `airspy-worker.test.ts`. Then try it on the real radio.
+
+A change to `software-radio.ts` or to the RTL-SDR's tuner must not change what goes to the stick, which is easily wedged.
+`rtlsdr-worker.test.ts` compares it with a record, and says how to make a new one if the change is meant.
 
 ## What we don't accept
 

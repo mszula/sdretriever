@@ -62,6 +62,7 @@ pub mod rds;
 pub mod rds_synth;
 pub mod receiver;
 pub mod remote_id;
+pub mod resample;
 pub mod wifi;
 pub mod wifi_ofdm;
 pub mod rs;

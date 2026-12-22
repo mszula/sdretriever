@@ -24,16 +24,20 @@ export class DabChain {
   private channels = 1;
   private lastStatus = 0;
   private error: string | null = null;
+  readonly centerHz: number;
+  private readonly post: (m: FromRadio, t?: Transferable[]) => void;
   freqHz: number;
   settings: ListenSettings;
 
   constructor(
     fs: number,
-    readonly centerHz: number,
+    centerHz: number,
     freqHz: number,
     settings: ListenSettings,
-    private post: (m: FromRadio, t?: Transferable[]) => void,
+    post: (m: FromRadio, t?: Transferable[]) => void,
   ) {
+    this.centerHz = centerHz;
+    this.post = post;
     this.freqHz = freqHz;
     this.settings = settings;
     this.l = new DabListener(fs, freqHz - centerHz);

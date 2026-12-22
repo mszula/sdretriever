@@ -10,6 +10,7 @@ import { INKS, inkOfCategory } from "../inks.ts";
 import { entryInk, flagName } from "../names.ts";
 import { region } from "../region.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
+import { unreached } from "../radio/spec.ts";
 import { liveBands, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
 
@@ -136,7 +137,7 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
   const bands = useMemo(() => (snap.bandPlan === "on" ? bandStrip(ax) : []), [ax, snap.bandPlan, snap.region.id, snap.lang, fonts]);
   const named = bands.filter((b) => b.label !== null);
   const total = base + 26 + (named.length ? 17 : 0);
-  const reach = reachOf(Object.values(snap.radios));
+  const out = outOfReach(Object.values(snap.radios));
   // what a session hears goes on the map live: on a wide view a slice of a pixel or two, marked so it is seen
   const lives = liveBands(snap).flatMap((b) => {
     const x0 = xOf(ax, b.lo);
@@ -206,7 +207,7 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
               </text>
             ))}
           {selected && <Chosen ax={ax} e={selected} top={base - height} height={height} />}
-          {reach && ax.parts.map((p, i) => <OutOfReach key={i} p={p} ax={ax} reach={reach} top={base - height} height={height} />)}
+          {out && ax.parts.map((p, i) => <OutOfReach key={i} p={p} ax={ax} out={out} top={base - height} height={height} />)}
           {ax.parts.map((p, i) => {
             const ticks = ticksOf(p);
             const first = i === 0 ? ticks.find((t) => t.mhz !== undefined) : undefined;
@@ -303,14 +304,14 @@ function Chosen({ ax, e, top, height }: { ax: Axis; e: Entry; top: number; heigh
   return <rect className="chosen" x={(span[0] + span[1]) / 2 - w / 2} y={top} width={w} height={height} />;
 }
 
-/** What the connected radios receive together, Hz; null while none has said. */
-function reachOf(radios: RadioState[]): [number, number] | null {
+/** What none of the connected radios receives, Hz; null while none has said. */
+function outOfReach(radios: RadioState[]): [number, number][] | null {
   const known = radios.filter((r) => r.maxHz);
-  return known.length ? [Math.min(...known.map((r) => r.minHz)), Math.max(...known.map((r) => r.maxHz))] : null;
+  return known.length ? unreached(known) : null;
 }
 
-function OutOfReach({ p, ax, reach, top, height }: { p: Axis["parts"][0]; ax: Axis; reach: [number, number]; top: number; height: number }) {
-  const cuts = [spanOf({ width: ax.width, parts: [p] }, 0, Math.min(reach[0], p.hi)), spanOf({ width: ax.width, parts: [p] }, Math.max(reach[1], p.lo), Infinity)];
+function OutOfReach({ p, ax, out, top, height }: { p: Axis["parts"][0]; ax: Axis; out: [number, number][]; top: number; height: number }) {
+  const cuts = out.map(([lo, hi]) => (hi > p.lo && lo < p.hi ? spanOf({ width: ax.width, parts: [p] }, lo, hi) : null));
   return cuts.map((c, i) => c && c[1] - c[0] > 1 && <rect key={i} x={c[0]} y={top} width={c[1] - c[0]} height={height} fill="url(#dial-hatch)" />);
 }
 

@@ -13,8 +13,11 @@ export class LiveSpectrum {
   private grid: Grid | null = null;
   private asm: RtlSweep | null = null;
   private at = 0;
+  private readonly post: (m: FromRadio, transfer: Transferable[]) => void;
 
-  constructor(private post: (m: FromRadio, transfer: Transferable[]) => void) {}
+  constructor(post: (m: FromRadio, transfer: Transferable[]) => void) {
+    this.post = post;
+  }
 
   /** The grid the radio last sent: spectra land on it. */
   setGrid(g: Grid) {

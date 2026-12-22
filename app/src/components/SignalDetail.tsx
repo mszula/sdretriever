@@ -25,6 +25,7 @@ import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import { reaches } from "../radio/spec.ts";
 import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
@@ -35,7 +36,7 @@ import { causeText, messagesText, pulsesText, stationsText, turnText, v2xName, t
 import { radioError } from "../activity.ts";
 import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, shownWidth, type Entry } from "../signals.ts";
-import { recordingPlan, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
+import { DAB_WIDTH_HZ, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { sondeRange } from "../sonde.ts";
@@ -277,7 +278,7 @@ function Plate({ entry, radios }: { entry: Entry; radios: RadioState[] }) {
   const { freq_lo, freq_hi } = entry.s;
   const mid = shownFreq(entry);
   const half = Math.max(1e6, (freq_hi - freq_lo) * 2.5);
-  const live = radios.some((r) => r.grid && r.lines.length > 0 && r.minHz <= mid && r.maxHz >= mid);
+  const live = radios.some((r) => r.grid && r.lines.length > 0 && reaches(r, mid));
   if (!live) return null;
   const segments: Segment[] = [{ lo: Math.max(1e6, mid - half), hi: mid + half }];
   return (
@@ -338,7 +339,7 @@ function useDab(hz: number | null, emitterId?: number) {
   const here = hz !== null && l?.settings.mode === "dab" && Math.abs(l.freqHz - hz) < 1e3 ? l : null;
   return {
     here,
-    whyNot: hz !== null ? store.whyNot("listen", hz) : null,
+    whyNot: hz !== null ? store.whyNot("listen", hz, DAB_WIDTH_HZ) : null,
     // another station of the ensemble already playing: no retuning, the receiver keeps what it knows
     play: (sid?: string) => {
       if (here) store.tune({ settings: { ...here.settings, dabSid: sid } });
@@ -1211,7 +1212,7 @@ const DURATIONS = [1, 5, 10, 30];
 function RecordBlock({ entry }: { entry: Entry }) {
   const snap = useStore();
   const [seconds, setSeconds] = useState(5);
-  const { sampleRate, maxSeconds } = recordingPlan(entry);
+  const { sampleRate, maxSeconds } = store.recording(entry);
   const rec = snap.recording?.key === entry.key ? snap.recording : null;
   const busy = snap.recording?.state === "recording";
   const why = busy ? null : store.whyNotRecord(entry);

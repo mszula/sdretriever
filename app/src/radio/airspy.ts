@@ -6,7 +6,7 @@
 // (c) 2014 Youssef Touil, Benjamin Vernoux, (c) 2015 Ian Gilmour. The IQ converter and its filter are MIT, (c) 2014
 // Youssef Touil: ported from the 2018 version of iqconverter_float.c (commit 871fcdc), because later ones are
 // licensed for use with Airspy software only. Do not update them from upstream. Full texts: THIRD-PARTY-NOTICES.md.
-import { GSM_SPAN, NARROW, SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
+import { SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
 
 export const AIRSPY_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x60a1 }, // Airspy R2, Airspy Mini
@@ -15,12 +15,17 @@ export const AIRSPY_USB_FILTERS: USBDeviceFilter[] = [
 export const AIRSPY: RadioSpec = {
   name: "Airspy",
   usb: AIRSPY_USB_FILTERS,
-  // the worker only sweeps so far
-  features: new Set(),
+  // what an R2 at 2.5 MS/s and a Mini at 3 MS/s can both do: the same as an RTL-SDR
+  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"]),
   sweep: SOFTWARE_SWEEP,
-  // without "capture" and "record" nothing reads these two
-  capture: { narrow: NARROW, gsmSpan: GSM_SPAN, wide: false, inSession: false },
-  maxRecordFs: 0,
+  capture: {
+    // 2.28 MS/s (5 × 456 kHz, so FM decimates evenly)
+    narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1.2e6 },
+    gsmSpan: 1.0e6,
+    wide: false,
+    inSession: true,
+  },
+  maxRecordFs: 2.5e6,
   clockSpurs: false,
 };
 
@@ -140,6 +145,20 @@ export function rawToFloat(raw: DataView, out: Float32Array, at = 0): number {
   return n;
 }
 
+/** How loud a raw transfer is as the ADC saw it: the RMS on the scale of 8-bit samples (127.5 is full scale), and the
+ *  share of samples at either end. */
+export function rawLevel(raw: DataView): { rms: number; clip: number } {
+  const n = raw.byteLength >> 1;
+  let sum = 0;
+  let clip = 0;
+  for (let i = 0; i < n; i++) {
+    const v = raw.getUint16(2 * i, true) & 0xfff;
+    sum += (v - 2048) ** 2;
+    if (v === 0 || v === 0xfff) clip++;
+  }
+  return { rms: (Math.sqrt(sum / Math.max(1, n)) * 127.5) / 2048, clip: clip / Math.max(1, n) };
+}
+
 export class Airspy {
   readonly usb: USBDevice;
   /** IQ sample rates the firmware offers, fastest first (R2: 10 and 2.5 MS/s, Mini: 6 and 3 MS/s). */
@@ -159,7 +178,7 @@ export class Airspy {
     const a = new Airspy(usb);
     await a.setMode(MODE.off);
     a.sampleRates = await a.readSampleRates();
-    await a.in(REQUEST.setPacking, 1, 0, 0); // 16-bit words: simpler to read, and the app does not stream for long
+    await a.in(REQUEST.setPacking, 1, 0, 0); // 16-bit words: simpler to read
     return a;
   }
 
@@ -258,20 +277,27 @@ export class Airspy {
     await this.setMode(MODE.off);
   }
 
+  /** A transfer of the stream as interleaved floats. Every transfer in order: the conversion carries over. */
+  convert(raw: DataView): Float32Array {
+    const x = new Float32Array((raw.byteLength >> 1) & ~3);
+    rawToFloat(raw, x);
+    this.cnv.process(x);
+    return x;
+  }
+
   /** `n` IQ samples as interleaved floats. While nobody reads, the radio drops what it has, so the first samples
-   *  after a pause or a retune may be old: read some and throw them away first. */
-  async read(n: number): Promise<Float32Array> {
+   *  after a pause or a retune may be old: read some and throw them away first. `seen` gets each transfer as it came. */
+  async read(n: number, seen?: (raw: DataView) => void): Promise<Float32Array> {
     const out = new Float32Array(2 * n);
     let got = 0; // floats in `out`: real samples in, the same count of IQ halves out
-    const buf = new Float32Array(TRANSFER_SIZE >> 1);
     while (got < out.length) {
       const want = Math.min(TRANSFER_SIZE, Math.ceil(((out.length - got) * 2) / 512) * 512);
       const r = await this.usb.transferIn(ENDPOINT, want);
       if (r.status !== "ok" || !r.data) throw new Error(`Airspy: stream returned ${r.status}`);
-      const k = rawToFloat(r.data, buf) & ~3;
-      this.cnv.process(buf, k);
-      const take = Math.min(k, out.length - got);
-      out.set(buf.subarray(0, take), got);
+      seen?.(r.data);
+      const iq = this.convert(r.data);
+      const take = Math.min(iq.length, out.length - got);
+      out.set(iq.subarray(0, take), got);
       got += take;
     }
     return out;

@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import type { ScanSettings } from "./radio/protocol.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS } from "./radio/radios.ts";
+import { aside, nearest, reaches, unreached, type Range } from "./radio/spec.ts";
 
 const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"];
 const RTL_IDS =
@@ -38,22 +39,23 @@ const EXPECTED = {
   airspy: {
     name: "Airspy",
     usb: "1d50:60a1",
-    features: [],
+    features: EVERYTHING,
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
-    capture: { narrow: { sampleRate: 4_560_000, seconds: 1.5, span: 2_000_000 }, gsmSpan: 1_400_000, wide: false, inSession: false },
-    maxRecordFs: 0,
+    capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
+    maxRecordFs: 2_500_000,
     clockSpurs: false,
     worker: "airspy.worker.ts",
   },
   airspyhf: {
     name: "Airspy HF+",
     usb: "03eb:800c",
-    features: [],
+    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", "ais"],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
-    capture: { narrow: { sampleRate: 4_560_000, seconds: 1.5, span: 2_000_000 }, gsmSpan: 1_400_000, wide: false, inSession: false },
-    maxRecordFs: 0,
+    capture: { narrow: { sampleRate: 912_000, seconds: 1.5, span: 140_000 }, shiftHz: 150_000, gsmSpan: 0, wide: false, inSession: true },
+    maxWidthHz: 400_000,
+    maxRecordFs: 912_000,
     clockSpurs: false,
-    worker: "airspy.worker.ts",
+    worker: "airspyhf.worker.ts",
   },
 };
 type Kind = keyof typeof EXPECTED;
@@ -113,6 +115,19 @@ test("a fingerprint's key says the gain the radio sweeps at", () => {
   assert.deepEqual(keys({ lna: 40, vga: 30, amp: true, auto: true }, 30), ["auto/1", "30", "30", "30"]);
   assert.deepEqual(keys({ lna: 24, vga: 16, amp: false, auto: false }, 0), ["24/16/0", "0", "0", "0"]);
   assert.deepEqual(keys({ lna: 24, vga: 16, amp: true, auto: false }, 12.5), ["24/16/1", "12.5", "12.5", "12.5"]);
+});
+
+test("a range with a gap: what is reached, where to tune beside a signal, and what is left dark", () => {
+  const hf: Range = { minHz: 10e3, maxHz: 260e6, gap: [31e6, 60e6] };
+  const stick: Range = { minHz: 24e6, maxHz: 1766e6 };
+  assert.deepEqual([5e3, 7e6, 31e6, 40e6, 60e6, 260e6, 261e6].map((hz) => reaches(hf, hz)), [false, true, true, false, true, true, false]);
+  assert.equal(aside(hf, 100e6, 150e3), 99.85e6);
+  assert.equal(aside(hf, 60.1e6, 150e3), 60.25e6, "above, where it does not tune below");
+  assert.equal(aside(stick, 40.1e6, 150e3), 39.95e6);
+  assert.deepEqual([1e3, 7e6, 40e6, 50e6, 300e6].map((hz) => nearest(hf, hz)), [10e3, 7e6, 31e6, 60e6, 260e6]);
+  assert.equal(nearest(stick, 40e6), 40e6);
+  assert.deepEqual(unreached([hf]), [[0, 10e3], [31e6, 60e6], [260e6, Infinity]]);
+  assert.deepEqual(unreached([hf, stick]), [[0, 10e3], [1766e6, Infinity]], "the stick fills the gap");
 });
 
 test("the demo and results without a radio are HackRF's", () => {

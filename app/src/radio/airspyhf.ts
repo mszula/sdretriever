@@ -4,7 +4,7 @@
 // Works in a window, a worker and Node, hence no imports besides the declaration's.
 // Request numbers and tuning after libairspyhf: BSD-3-Clause, (c) 2013-2023 Youssef Touil, (c) 2013-2017 Ian
 // Gilmour, Benjamin Vernoux, (c) 2013 Michael Ossmann, (c) 2012 Jared Boone. Full text: THIRD-PARTY-NOTICES.md.
-import { GSM_SPAN, NARROW, SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
+import { SOFTWARE_SWEEP, type Range, type RadioSpec } from "./spec.ts";
 
 export const AIRSPYHF_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x03eb, productId: 0x800c }, // Airspy HF+ Dual Port, HF+ Discovery
@@ -13,12 +13,20 @@ export const AIRSPYHF_USB_FILTERS: USBDeviceFilter[] = [
 export const AIRSPYHF: RadioSpec = {
   name: "Airspy HF+",
   usb: AIRSPYHF_USB_FILTERS,
-  // the worker only sweeps so far
-  features: new Set(),
+  // Narrow signals up to 260 MHz, in at most 912 kS/s. Not the decoders above that, and not ACARS: its channels lie
+  // further apart than the band is wide, so some would be missing.
+  features: new Set(["listen", "capture", "record", "aprs", "dmr", "vdl2", "ais"]),
   sweep: SOFTWARE_SWEEP,
-  // without "capture" and "record" nothing reads these two
-  capture: { narrow: NARROW, gsmSpan: GSM_SPAN, wide: false, inSession: false },
-  maxRecordFs: 0,
+  capture: {
+    // 912 kS/s is 2 × 456 kHz, so FM decimates evenly; ±345 kHz of it is good even where the firmware has only 768 kS/s
+    narrow: { sampleRate: 912_000, seconds: 1.5, span: 140e3 },
+    shiftHz: 150e3,
+    gsmSpan: 0, // GSM is above its range
+    wide: false,
+    inSession: true,
+  },
+  maxWidthHz: 400e3,
+  maxRecordFs: 912e3,
   clockSpurs: false,
 };
 
@@ -45,7 +53,7 @@ const TRANSFER_SIZE = 16_384; // 4096 IQ samples, as libairspyhf
 const MIN_LO_KHZ = { zeroIf: 180, lowIf: 84 } as const;
 
 /** Tuning range and the gap between its HF and VHF inputs, Hz. */
-export const AIRSPYHF_RANGE = { minHz: 10e3, maxHz: 260e6, gap: [31e6, 60e6] as [number, number] };
+export const AIRSPYHF_RANGE: Range = { minHz: 10e3, maxHz: 260e6, gap: [31e6, 60e6] };
 
 /** A transfer (pairs of int16: Q, then I) to interleaved I/Q floats, as convert_samples without the DSP. */
 export function hfToFloat(raw: DataView, out: Float32Array, at: number, gain: number): number {
@@ -56,6 +64,20 @@ export function hfToFloat(raw: DataView, out: Float32Array, at: number, gain: nu
     out[at + 2 * i + 1] = raw.getInt16(4 * i, true) * scale;
   }
   return 2 * n;
+}
+
+/** How loud a transfer is before that gain: the RMS on the scale of 8-bit samples (127.5 is full scale), and the share
+ *  of samples at either end. */
+export function hfLevel(raw: DataView): { rms: number; clip: number } {
+  const n = raw.byteLength >> 1;
+  let sum = 0;
+  let clip = 0;
+  for (let i = 0; i < n; i++) {
+    const v = raw.getInt16(2 * i, true);
+    sum += v * v;
+    if (v === -32768 || v === 32767) clip++;
+  }
+  return { rms: (Math.sqrt(sum / Math.max(1, n)) * 127.5) / 32768, clip: clip / Math.max(1, n) };
 }
 
 export class AirspyHf {
@@ -222,14 +244,22 @@ export class AirspyHf {
     await this.setMode(MODE.off);
   }
 
-  /** `n` IQ samples as interleaved floats (see Airspy.read about old samples after a pause). */
-  async read(n: number): Promise<Float32Array> {
+  /** A transfer of the stream as interleaved floats. */
+  convert(raw: DataView): Float32Array {
+    const x = new Float32Array((raw.byteLength >> 2) * 2);
+    hfToFloat(raw, x, 0, this.filterGain);
+    return x;
+  }
+
+  /** `n` IQ samples as interleaved floats (see Airspy.read about old samples after a pause, and `seen`). */
+  async read(n: number, seen?: (raw: DataView) => void): Promise<Float32Array> {
     const out = new Float32Array(2 * n);
     let got = 0;
     while (got < out.length) {
       const want = Math.min(TRANSFER_SIZE, Math.ceil(((out.length - got) * 2) / 512) * 512);
       const r = await this.usb.transferIn(ENDPOINT, want);
       if (r.status !== "ok" || !r.data) throw new Error(`Airspy HF+: stream returned ${r.status}`);
+      seen?.(r.data);
       got += hfToFloat(r.data, out, got, this.filterGain);
     }
     return out;

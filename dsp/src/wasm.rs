@@ -105,6 +105,27 @@ impl RtlSweep {
     }
 }
 
+/// Float IQ from a radio's own rate to the one asked for, piece by piece (see resample.rs).
+#[wasm_bindgen]
+pub struct Resampler(crate::resample::Resampler);
+
+#[wasm_bindgen]
+impl Resampler {
+    #[wasm_bindgen(constructor)]
+    pub fn new(from: f64, to: f64) -> Self {
+        Self(crate::resample::Resampler::new(from, to))
+    }
+    /// The samples times `scale` in the format of an RTL-SDR's (u8 around 127.5, ±1 at the ends).
+    pub fn push(&mut self, iq: &[f32], scale: f32) -> Vec<u8> {
+        crate::resample::to_u8(&self.push_f32(iq), scale)
+    }
+    pub fn push_f32(&mut self, iq: &[f32]) -> Vec<f32> {
+        let mut out = Vec::new();
+        self.0.push(iq, &mut out);
+        out
+    }
+}
+
 /// Analysis result: arrays to draw and the list of signals.
 #[wasm_bindgen]
 pub struct Analysis(detector::Analysis);

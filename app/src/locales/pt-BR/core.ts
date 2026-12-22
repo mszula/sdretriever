@@ -148,7 +148,7 @@ export const core: Dict = {
   "Nothing written yet": "Nada registrado ainda",
   "On the dial and next to unchecked signals. Recognition doesn't use them.": "No dial e ao lado dos sinais não verificados. O reconhecimento não usa essas dicas.",
   "Record its fingerprint, 15 seconds without the antenna, and they go away.": "Grave a assinatura dele, 15 segundos sem antena, e eles somem.",
-  "RTL-SDR sets it for each step of the sweep: lower where a strong transmitter would clip, higher in a quiet place. Airspy uses its own AGC, so its levels jump between steps.": "O RTL-SDR ajusta o ganho a cada passo: menor onde um transmissor forte o saturaria, maior onde há silêncio. O Airspy usa o próprio AGC, por isso os níveis saltam entre os passos.",
+  "Set for each step of the sweep: lower where a strong transmitter would clip, higher in a quiet place.": "Ajustado a cada passo: menor onde um transmissor forte saturaria, maior onde há silêncio.",
   "Captures, listening and decoding set the gain on their own for each frequency.": "Capturas, escuta e decodificação ajustam o ganho sozinhas em cada frequência.",
   "Licences": "Licenças",
   "Listen to {name}": "Ouvir {name}",

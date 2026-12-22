@@ -85,7 +85,8 @@ export type ListenSettings = {
 };
 
 export type FromRadio =
-  | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number }
+  /** `gap`: a stretch between the two that it cannot tune to. */
+  | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number; gap?: [number, number] }
   | { type: "grid"; grid: Grid }
   /** `partial`: a software sweep still in progress (preview only, not fed to the detector), `progress` of it
    *  done so far (0–1), the step it is at `atHz`. */

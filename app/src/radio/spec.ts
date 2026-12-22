@@ -2,6 +2,36 @@
 // rest of the app asks these fields what a radio can do and how it behaves, never which model it is.
 import type { ScanSettings } from "./protocol.ts";
 
+/** Where a radio can tune, Hz; `gap`: a stretch in the middle where it cannot. */
+export type Range = { minHz: number; maxHz: number; gap?: [number, number] };
+
+export const inGap = ({ gap }: Range, hz: number): boolean => gap !== undefined && hz > gap[0] && hz < gap[1];
+
+export const reaches = (r: Range, hz: number): boolean => hz >= r.minHz && hz <= r.maxHz && !inGap(r, hz);
+
+/** Where to tune to have `hz` off the middle of the band, away from the DC spike: `by` below it, or above where the radio
+ *  cannot tune below. */
+export const aside = (r: Range, hz: number, by: number): number => (inGap(r, hz - by) ? hz + by : hz - by);
+
+/** The nearest frequency to `hz` that the radio receives. */
+export function nearest(r: Range, hz: number): number {
+  const [a, b] = r.gap ?? [0, 0];
+  if (inGap(r, hz)) return hz - a < b - hz ? a : b;
+  return Math.min(r.maxHz, Math.max(r.minHz, hz));
+}
+
+/** What none of the radios receives, Hz, from the bottom up. */
+export function unreached(ranges: Range[]): [number, number][] {
+  const parts = ranges.flatMap(({ minHz, maxHz, gap }) => (gap ? [[minHz, gap[0]], [gap[1], maxHz]] : [[minHz, maxHz]])).sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  let top = 0;
+  for (const [lo, hi] of parts) {
+    if (lo > top) out.push([top, lo]);
+    top = Math.max(top, hi);
+  }
+  return [...out, [top, Number.POSITIVE_INFINITY]];
+}
+
 /** What a radio can be asked to do besides sweeping. */
 export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
 
@@ -13,7 +43,11 @@ export type RadioSpec = {
   features: ReadonlySet<Feature>;
   sweep: SweepSpec;
   capture: CaptureSpec;
-  /** The fastest IQ recording it makes (recordingPlan picks 2.28, 8 or 20 MS/s by the signal's width). */
+  /** The widest signal it takes in, Hz, where its band is narrower than what the app plays or records otherwise: DAB
+   *  (1.5 MHz) needs more than some radios stream. */
+  maxWidthHz?: number;
+  /** The fastest IQ recording it makes (recordingPlan picks 2.28, 8 or 20 MS/s by the signal's width, or the rate of
+   *  narrow captures where even the first is too fast). */
   maxRecordFs: number;
   /** Its own clock shows in the sweep, as narrow steady lines on multiples of 10 MHz. The detector marks such lines
    *  (`clock_spur`); on a radio without them they are transmitters (a station on 90.0 MHz), not to be hidden or put
@@ -47,6 +81,8 @@ export type SweepSpec = {
 export type CaptureSpec = {
   /** Captures shared by the narrow candidates within `span`. */
   narrow: { sampleRate: number; seconds: number; span: number };
+  /** How far their middle moves off a target that sits on it, Hz, for the DC spike: 250 kHz unless said otherwise. */
+  shiftHz?: number;
   /** The span of the GSM carriers in one capture. */
   gsmSpan: number;
   /** Wideband captures (20 MS/s OFDM, TV, LTE, Wi-Fi). */

@@ -1,4 +1,4 @@
-// The listening chain shared by the HackRF and demo workers: IQ in, audio and the channel's level out. Wide FM goes
+// The listening chain shared by the radio workers: IQ in, audio and the channel's level out. Wide FM goes
 // through the broadcast demodulator (stereo pilot, de-emphasis, RDS in its own worker); everything else through
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
 import { FmListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
@@ -13,18 +13,28 @@ export class ListenChain {
   private pending: Float32Array[] = [];
   private pendingLen = 0;
   private lastStatus = 0;
+  private readonly fs: number;
+  readonly centerHz: number;
+  private readonly deemphasisUs: number;
+  private readonly rds: () => RdsClient;
+  private readonly post: (m: FromRadio, t?: Transferable[]) => void;
   freqHz: number;
   settings: ListenSettings;
 
   constructor(
-    private fs: number,
-    readonly centerHz: number,
+    fs: number,
+    centerHz: number,
     freqHz: number,
     settings: ListenSettings,
-    private deemphasisUs: number,
-    private rds: () => RdsClient,
-    private post: (m: FromRadio, t?: Transferable[]) => void,
+    deemphasisUs: number,
+    rds: () => RdsClient,
+    post: (m: FromRadio, t?: Transferable[]) => void,
   ) {
+    this.fs = fs;
+    this.centerHz = centerHz;
+    this.deemphasisUs = deemphasisUs;
+    this.rds = rds;
+    this.post = post;
     this.freqHz = freqHz;
     this.settings = settings;
     this.l = this.make();

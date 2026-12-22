@@ -48,8 +48,11 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (!snap.scanning) return { phase: "idle", text: tr("ready") };
   // as the software sweeps clamp it: a page's bands on the other end of the spectrum leave nothing to sweep
   const st = snap.settings;
-  if (r.maxHz && Math.min(r.maxHz, Math.ceil(st.hiMhz) * 1e6) <= Math.max(r.minHz, Math.floor(st.loMhz) * 1e6)) {
-    return { phase: "idle", text: tr("waiting: the bands scanned are outside its {lo}–{hi} MHz", { lo: num(r.minHz / 1e6, 1), hi: num(r.maxHz / 1e6, 0) }) };
+  const [lo, hi] = [Math.max(r.minHz, Math.floor(st.loMhz) * 1e6), Math.min(r.maxHz, Math.ceil(st.hiMhz) * 1e6)];
+  if (r.maxHz && (hi <= lo || (r.gap && lo >= r.gap[0] && hi <= r.gap[1]))) {
+    const top = num(r.maxHz / 1e6, 0);
+    const parts = r.gap ? `${num(r.gap[0] / 1e6, 0)}, ${num(r.gap[1] / 1e6, 0)}–${top}` : top; // 0–31, 60–260
+    return { phase: "idle", text: tr("waiting: the bands scanned are outside its {lo}–{hi} MHz", { lo: num(r.minHz / 1e6, 1), hi: parts }) };
   }
   if (r.status !== "scanning") return { phase: "sweep", text: tr("starting the scan…") };
 

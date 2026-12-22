@@ -25,7 +25,7 @@ import { region } from "../region.ts";
 import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
-import { skyOf, store, useStore } from "../store.ts";
+import { DAB_WIDTH_HZ, skyOf, store, useStore } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
@@ -164,7 +164,7 @@ function Ensemble({ e, selected }: { e: Entry; selected?: Entry }) {
   const block = dabBlock(shownFreq(e));
   const hz = dabBlockCentre(shownFreq(e));
   const here = hz !== null && l?.settings.mode === "dab" && Math.abs(l.freqHz - hz) < 1e3 ? l : null;
-  const why = hz === null ? null : store.whyNot("listen", hz);
+  const why = hz === null ? null : store.whyNot("listen", hz, DAB_WIDTH_HZ);
   const named = d?.services.filter((s) => s.label) ?? [];
   const name = d?.ensemble ?? (block ? tr("DAB ensemble {block}", { block }) : tr("DAB ensemble"));
   if (!named.length) {

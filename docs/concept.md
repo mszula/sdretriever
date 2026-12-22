@@ -53,7 +53,7 @@ history and lets you label. This is the place for SDRetriever.
 | Bandwidth at once | up to 20 MHz | up to about 2.4 MHz | 10 MHz (Mini: 6 MHz) | up to about 0.9 MHz |
 | Converter (ADC) | 8 bit, about 48 dB of dynamic range | 8 bit | 12 bit | 16 bit at the output |
 | Sweep | hardware sweep mode, about 8 GHz/s, power only | none, only in software, retuning every 2 MHz or so | none, in software every 7.6 MHz or so | none, in software every 0.3-0.6 MHz |
-| Role in SDRetriever | scout and wide captures | constant listener | second scout (sweep only for now) | shortwave (sweep only for now) |
+| Role in SDRetriever | scout and wide captures | constant listener | second scout, and what RTL-SDR does (not tested on hardware) | shortwave and narrow signals (not tested on hardware) |
 
 What follows from this:
 
@@ -208,8 +208,8 @@ Everything in one Chrome tab, the heavy work in Web Workers:
 Chrome, localhost (Vite)
  ├─ UI thread: React + TS, WebGL (spectrum, band map), MapLibre (map), Web Audio (sound)
  ├─ HackRF radio worker: WebUSB, sweep mode and IQ reception
- ├─ RTL-SDR radio worker: WebUSB (@jtarrio/webrtlsdr), IQ reception
- ├─ Airspy radio worker (R2, Mini, HF+): WebUSB, our own drivers based on libairspy and libairspyhf
+ ├─ RTL-SDR, Airspy and Airspy HF+ radio workers: one implementation (software-radio.ts) with a tuner for each radio;
+ │  WebUSB through @jtarrio/webrtlsdr (RTL-SDR) and our own drivers based on libairspy and libairspyhf
  ├─ coordinator: scheduler, candidate queue, assignment of tasks to radios
  ├─ DSP workers: signal detector, identifiers, decoders (Rust → WASM, one instance per worker)
  └─ storage: IndexedDB (emitters, observations, events, labels), OPFS (IQ slices in SigMF)

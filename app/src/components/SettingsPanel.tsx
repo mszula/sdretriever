@@ -144,7 +144,7 @@ function Gains() {
         <Switch
           checked={rtlAuto}
           onChange={(e) => setRtlGain(e.target.checked ? null : 30)}
-          hint={tr("RTL-SDR sets it for each step of the sweep: lower where a strong transmitter would clip, higher in a quiet place. Airspy uses its own AGC, so its levels jump between steps.")}
+          hint={tr("Set for each step of the sweep: lower where a strong transmitter would clip, higher in a quiet place.")}
         >
           {tr("Automatic gain")}
         </Switch>

@@ -31,7 +31,7 @@ import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, type RadioKind } from "./radio/radios.ts";
-import type { CaptureSpec, Feature } from "./radio/spec.ts";
+import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
@@ -91,6 +91,8 @@ const WIFI = { sampleRate: 20_000_000, seconds: 0.25 };
 /** DAB: its own rate (2.048 MS/s, 2048 samples a symbol) and about ten 96 ms frames, enough for the labels to
  *  come round in the FIC. */
 const DAB = { sampleRate: 2_048_000, seconds: 1.0 };
+/** How wide a DAB ensemble is: playing one takes a radio that receives all of it. */
+export const DAB_WIDTH_HZ = 1.536e6;
 /** DVB-T2: the channel's elementary rate (64/7 MS/s for 8 MHz, 8 MS/s for 7 MHz) and long enough for two P1
  *  symbols (a T2-frame lasts up to 250 ms). */
 /** DVB-T's elementary rate is 8/7 of the channel width (64/7 MS/s in 8 MHz, 8 MS/s in 7, 48/7 in 6). */
@@ -179,6 +181,8 @@ export type RadioState = {
   error?: string;
   minHz: number;
   maxHz: number;
+  /** A stretch between the two that it cannot tune to. */
+  gap?: [number, number];
   grid?: Grid;
   /** The latest level of every bin: the last sweep, with the steps of a software sweep in progress and what the
    *  radio receives meanwhile (captures, listening, decoders) laid over it. */
@@ -878,11 +882,11 @@ class Store {
     return null;
   }
 
-  /** Radios that can do `f` at `hz`, best first: free ones before busy ones, then the one whose sweep is missed
-   *  least. */
-  radiosFor(f: Feature, hz: number): RadioId[] {
+  /** Radios that can do `f` at `hz` (on a signal `widthHz` wide), best first: free ones before busy ones, then the one
+   *  whose sweep is missed least. */
+  radiosFor(f: Feature, hz: number, widthHz = 0): RadioId[] {
     return Object.values(this.snap.radios)
-      .filter((r) => this.workers.has(r.id) && r.status !== "connecting" && RADIOS[r.kind].features.has(f) && hz >= r.minHz && hz <= r.maxHz)
+      .filter((r) => this.workers.has(r.id) && r.status !== "connecting" && does(r.kind, f, widthHz) && reaches(r, hz))
       .sort(
         (a, b) =>
           Number(this.busyWith(a.id) !== null) - Number(this.busyWith(b.id) !== null) ||
@@ -893,18 +897,18 @@ class Store {
   }
 
   /** Some connected radio can do `f` at `hz`. */
-  canDo(f: Feature, hz: number): boolean {
-    return this.radiosFor(f, hz).length > 0;
+  canDo(f: Feature, hz: number, widthHz = 0): boolean {
+    return this.radiosFor(f, hz, widthHz).length > 0;
   }
 
   /** Why no connected radio can do `f` at `hz`, in words for a greyed-out button; null when one can. */
-  whyNot(f: Feature, hz: number): string | null {
-    if (this.canDo(f, hz)) return null;
+  whyNot(f: Feature, hz: number, widthHz = 0): string | null {
+    if (this.canDo(f, hz, widthHz)) return null;
     const radios = Object.values(this.snap.radios);
     if (!radios.length) return tr("Connect a radio first.");
     if (radios.every((r) => r.status === "connecting")) return tr("The radio is still connecting.");
-    if (!radios.some((r) => RADIOS[r.kind].features.has(f))) {
-      const kinds = RADIO_KINDS.filter((k) => RADIOS[k].features.has(f)).map((k) => RADIOS[k].name);
+    if (!radios.some((r) => does(r.kind, f, widthHz))) {
+      const kinds = RADIO_KINDS.filter((k) => does(k, f, widthHz)).map((k) => RADIOS[k].name);
       return tr("The connected radios can't do this yet. It needs {radios}.", { radios: new Intl.ListFormat(locale(), { type: "disjunction" }).format(kinds) });
     }
     return tr("{freq} is outside what the connected radios receive.", { freq: formatFreq(hz) });
@@ -912,8 +916,8 @@ class Store {
 
   /** A radio for a session at `hz`, freed of everything else (captures, other sessions); the one the session
    *  already runs on stays if it reaches `hz`. Null if no radio can. */
-  private takeRadio(f: Feature, hz: number, current?: RadioId): RadioId | null {
-    const all = this.radiosFor(f, hz);
+  private takeRadio(f: Feature, hz: number, current?: RadioId, widthHz = 0): RadioId | null {
+    const all = this.radiosFor(f, hz, widthHz);
     const id = current && all.includes(current) ? current : all[0];
     if (!id) return null;
     this.settleVisit();
@@ -944,7 +948,7 @@ class Store {
     if (r.status === "error" && alive(m)) this.setRadio(id, { status: "ready", error: undefined });
     switch (m.type) {
       case "opened":
-        this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz });
+        this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz, gap: m.gap });
         if (this.snap.scanning) this.toRadio(id, { type: "scan", settings: this.sweepSettings() });
         break;
       case "grid": {
@@ -1015,7 +1019,8 @@ class Store {
         const rec = this.iqRecordings.get(m.id);
         if (rec) {
           this.iqRecordings.delete(m.id);
-          const { file, blob } = sigmfArchive({ ...rec, start: rec.start }, m.cs8);
+          // where the radio really was: some tune only near what they are asked for
+          const { file, blob } = sigmfArchive({ ...rec, centerHz: m.centerHz }, m.cs8);
           if (this.snap.recording?.url) URL.revokeObjectURL(this.snap.recording.url);
           this.set({ recording: { key: rec.key, state: "ready", seconds: rec.seconds, sampleRate: rec.sampleRate, file, url: URL.createObjectURL(blob), bytes: blob.size } });
           break;
@@ -1424,9 +1429,9 @@ class Store {
   /** The radio can capture this signal. */
   private takes(id: RadioId, { s, e, probe }: Candidate): boolean {
     const r = this.snap.radios[id];
-    const p = RADIOS[r.kind].capture;
-    if (!RADIOS[r.kind].features.has("capture") || s.freq < r.minHz || s.freq > r.maxHz) return false;
-    return probe ? p.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6 : capturable(s, e, p);
+    const spec: RadioSpec = RADIOS[r.kind];
+    if (!spec.features.has("capture") || !reaches(r, s.freq)) return false;
+    return probe ? spec.capture.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6 : capturable(s, e, spec);
   }
 
   /** The detections of all radios that need a capture this one can make and that no list has yet, by target key. */
@@ -1565,18 +1570,18 @@ class Store {
     return [
       ...radar.map((t) => this.pulseJob(t)),
       ...this.v2xJobs(v2x),
-      ...modeS.map((t) => this.job([t], p.narrow.sampleRate, p.narrow.seconds, false)),
+      ...modeS.map((t) => this.job(id, [t], p.narrow.sampleRate, p.narrow.seconds, false)),
       ...gnss.map((t) => ({ centerHz: GNSS.hz + Math.max(0, Math.min(GNSS.offDc, p.narrow.sampleRate / 2 - 1.1e6)), sampleRate: p.narrow.sampleRate, seconds: GNSS.seconds, targets: [t] })),
-      ...cluster(narrow, p.narrow.span).map((ts) => this.job(ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
+      ...cluster(narrow, p.narrow.span).map((ts) => this.job(id, ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
-      ...cluster(gsm, p.gsmSpan).map((ts) => this.job(ts, GSM.sampleRate, GSM.seconds, true)),
+      ...cluster(gsm, p.gsmSpan).map((ts) => this.job(id, ts, GSM.sampleRate, GSM.seconds, true)),
       ...lte.values(),
       ...nr.values(),
       ...this.tvJobs(tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...wide.flatMap((t) => this.nrBlockJobs(t)),
-      ...cluster(wide.filter((t) => !isWifi(t) && !nrCentres(t.freqHz, t.widthHz)), WIDE.span).map((ts) => this.job(ts, WIDE.sampleRate, WIDE.seconds, false)),
+      ...cluster(wide.filter((t) => !isWifi(t) && !nrCentres(t.freqHz, t.widthHz)), WIDE.span).map((ts) => this.job(id, ts, WIDE.sampleRate, WIDE.seconds, false)),
     ];
   }
 
@@ -1656,12 +1661,13 @@ class Store {
     return [...by].map(([centerHz, ts]) => ({ centerHz, sampleRate: WIFI.sampleRate, seconds: WIFI.seconds, targets: ts }));
   }
 
-  private job(targets: CaptureTarget[], sampleRate: number, seconds: number, avoidDc: boolean): CapturePlan {
+  private job(id: RadioId, targets: CaptureTarget[], sampleRate: number, seconds: number, avoidDc: boolean): CapturePlan {
     const lo = Math.min(...targets.map((t) => t.freqHz));
     const hi = Math.max(...targets.map((t) => t.freqHz));
     let centerHz = (lo + hi) / 2;
     // HackRF's DC spike sits at the centre: keep narrow targets off it
-    if (avoidDc && targets.some((t) => Math.abs(t.freqHz - centerHz) < 120e3)) centerHz -= 250e3;
+    const r = this.snap.radios[id];
+    if (avoidDc && targets.some((t) => Math.abs(t.freqHz - centerHz) < 120e3)) centerHz = aside(r, centerHz, shiftOf(RADIOS[r.kind]));
     return { centerHz, sampleRate, seconds, targets };
   }
 
@@ -1944,7 +1950,7 @@ class Store {
    *  goes first, and of those the one the scan misses least (an RTL stick before a HackRF). */
   listen(freqHz: number, settings: ListenSettings, emitterId?: number) {
     const cur = this.snap.listening;
-    const id = this.takeRadio("listen", freqHz, cur?.radio);
+    const id = this.takeRadio("listen", freqHz, cur?.radio, settings.mode === "dab" ? DAB_WIDTH_HZ : 0);
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopListen" });
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
@@ -1964,7 +1970,8 @@ class Store {
     if (!l) return;
     // within what the listening radio receives
     const r = this.snap.radios[l.radio];
-    const freqHz = Math.round(Math.min(r?.maxHz ?? Infinity, Math.max(r?.minHz ?? 0, change.freqHz ?? l.freqHz)));
+    const wanted = change.freqHz ?? l.freqHz;
+    const freqHz = Math.round(r ? nearest(r, wanted) : wanted);
     const settings = change.settings ?? l.settings;
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
@@ -1990,9 +1997,17 @@ class Store {
    *  pauses meanwhile. The rate follows the signal's width; at most 100 MB. */
   /** A radio that records this signal's IQ: one reaching it that samples as fast as its width needs. */
   private recorder(e: Entry): RadioId | undefined {
-    const { sampleRate } = recordingPlan(e);
-    const all = this.radiosFor("record", e.s.freq).filter((id) => RADIOS[this.snap.radios[id].kind].maxRecordFs >= sampleRate);
+    const all = this.radiosFor("record", e.s.freq).filter((id) => {
+      const r = this.snap.radios[id];
+      return RADIOS[r.kind].maxRecordFs >= recordingPlan(e, r).sampleRate;
+    });
     return all.find((id) => this.recordsNow(id)) ?? all[0];
+  }
+
+  /** How this signal's IQ would be recorded, by the radio that would do it. */
+  recording(e: Entry): RecordingPlan {
+    const id = this.recorder(e);
+    return recordingPlan(e, id === undefined ? undefined : this.snap.radios[id]);
   }
 
   /** Free, or in a session that lets a capture in. */
@@ -2014,7 +2029,7 @@ class Store {
   recordIq(e: Entry, seconds: number) {
     const radio = this.recorder(e);
     if (!radio || !this.recordsNow(radio) || this.snap.recording?.state === "recording") return;
-    const { sampleRate, centerHz, signalHz, maxSeconds } = recordingPlan(e);
+    const { sampleRate, centerHz, signalHz, maxSeconds } = recordingPlan(e, this.snap.radios[radio]);
     const secs = Math.min(seconds, maxSeconds);
     const id = this.nextRecordingId++;
     const start = new Date();
@@ -2875,13 +2890,27 @@ const isNavaid = (s: DetectedSignal) => s.freq >= 107.95e6 && s.freq <= 118e6 &&
 const isDab = (s: DetectedSignal) =>
   s.freq_hi - s.freq_lo <= 2.5e6 && s.freq >= 174e6 && s.freq <= 240e6 && dabBlockCentre(s.freq) !== null;
 
-/** How to record a signal: a rate about 2.5× its width (2.28, 8 or 20 MS/s), narrow ones a little off centre to
- *  keep HackRF's DC spike off them, and how long fits in 100 MB. */
-export function recordingPlan(e: Entry): { sampleRate: number; centerHz: number; signalHz: number; maxSeconds: number } {
+/** The kind of radio can do `f` on a signal `widthHz` wide. */
+const does = (kind: RadioKind, f: Feature, widthHz: number): boolean => {
+  const spec: RadioSpec = RADIOS[kind];
+  return spec.features.has(f) && widthHz <= (spec.maxWidthHz ?? Infinity);
+};
+
+const shiftOf = (spec: RadioSpec): number => spec.capture.shiftHz ?? 250e3;
+
+type RecordingPlan = { sampleRate: number; centerHz: number; signalHz: number; maxSeconds: number };
+
+/** How to record a signal: a rate about 2.5× its width (2.28, 8 or 20 MS/s; on a radio slower than that a narrow one
+ *  at the rate of its captures), narrow ones a little off centre to keep the DC spike off them, and how long fits in
+ *  100 MB. */
+function recordingPlan(e: Entry, r?: RadioState): RecordingPlan {
   const width = e.s.freq_hi - e.s.freq_lo;
-  const sampleRate = width <= 0.8e6 ? 2_280_000 : width <= 3e6 ? 8_000_000 : 20_000_000;
+  const spec: RadioSpec | undefined = r && RADIOS[r.kind];
+  const slow = spec?.maxWidthHz !== undefined && width <= spec.maxWidthHz;
+  const sampleRate = slow ? spec.capture.narrow.sampleRate : width <= 0.8e6 ? 2_280_000 : width <= 3e6 ? 8_000_000 : 20_000_000;
   const at = e.identity?.channelHz ?? e.identity?.freqHz ?? e.s.freq; // as shownFreq (signals.ts imports this module)
-  const centerHz = width <= 0.8e6 ? at - 250e3 : (e.s.freq_lo + e.s.freq_hi) / 2;
+  const by = spec ? shiftOf(spec) : 250e3;
+  const centerHz = width > 0.8e6 ? (e.s.freq_lo + e.s.freq_hi) / 2 : r ? aside(r, at, by) : at - by;
   return { sampleRate, centerHz, signalHz: at, maxSeconds: Math.floor(100e6 / (2 * sampleRate)) };
 }
 
@@ -2897,10 +2926,12 @@ const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length && !e.identity.
 const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNames(e.identity.nr);
 
 /** Whether a radio captures this signal for recognition: a wideband one anything; a stick at 2.4 MS/s narrow
- *  signals (GSM and navaids among them) and DAB ensembles (1.5 MHz, at their own 2.048 MS/s). */
-function capturable(s: DetectedSignal, e: Emitter | undefined, p: CaptureSpec): boolean {
-  if (p.wide) return true;
+ *  signals (GSM and navaids among them) and DAB ensembles (1.5 MHz, at their own 2.048 MS/s); a slower one what fits
+ *  its band. */
+function capturable(s: DetectedSignal, e: Emitter | undefined, { capture, maxWidthHz }: RadioSpec): boolean {
+  if (capture.wide) return true;
   if (isTv(s, e) || lteOwn(e) || nrOwn(e)) return false;
+  if (maxWidthHz !== undefined) return s.freq_hi - s.freq_lo <= maxWidthHz && !isDab(s);
   return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s) || isRadar(s, e);
 }
 

@@ -12,15 +12,13 @@ import type { RadioSpec } from "./spec.ts";
  *  written out like this. */
 type Radio = RadioSpec & { worker: () => Worker };
 
-const airspyWorker = () => new Worker(new URL("./airspy.worker.ts", import.meta.url), { type: "module" });
-
 /** The kind is the id of the first radio of its kind (RadioId), so it is saved with everything the radio finds: never
  *  rename one. */
 export const RADIOS = {
   hackrf: { ...HACKRF, worker: () => new Worker(new URL("./hackrf.worker.ts", import.meta.url), { type: "module" }) },
   rtlsdr: { ...RTLSDR, worker: () => new Worker(new URL("./rtlsdr.worker.ts", import.meta.url), { type: "module" }) },
-  airspy: { ...AIRSPY, worker: airspyWorker },
-  airspyhf: { ...AIRSPYHF, worker: airspyWorker },
+  airspy: { ...AIRSPY, worker: () => new Worker(new URL("./airspy.worker.ts", import.meta.url), { type: "module" }) },
+  airspyhf: { ...AIRSPYHF, worker: () => new Worker(new URL("./airspyhf.worker.ts", import.meta.url), { type: "module" }) },
 } satisfies Record<string, Radio>;
 
 export type RadioKind = keyof typeof RADIOS;

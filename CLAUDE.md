@@ -17,6 +17,10 @@ describes each decoder.
 - `app/src/radio/`: the USB drivers and the workers that run them, `demo.worker.ts` (a synthetic HackRF) and
   `protocol.ts` (the messages between workers and the store). Each driver module declares what the app needs to know
   about its radio (`RadioSpec` in `spec.ts`), and `radios.ts` registers it with its worker. A new radio is added there.
+- `app/src/radio/software-radio.ts`: the one worker of all radios that sweep by retuning (RTL-SDR, Airspy, Airspy HF+):
+  the sweep, captures, listening, decoder sessions (`sessions.ts`), recovery. What differs between them is a tuner
+  (`tuner.ts`, `*-tuner.ts`). `hackrf.worker.ts` is on its own, since HackRF sweeps in hardware.
+- `app/src/testing/`: made-up radios at the level of USB, and a clock, to run those workers in Node.
 - `app/src/store.ts`: the state of the app, the pool of radios and who does what.
 - `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to
   check next, `visits.ts` splits results into sessions, `region.ts` holds what depends on the country.
@@ -75,3 +79,6 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - Stop the scan before you reload the page: an RTL-SDR interrupted in the middle of a transfer may hang until it is
   unplugged. Editing `store.ts` or a worker reloads the page through Vite.
 - On RTL-SDR the length passed to `readSamples` has to be a multiple of 256 samples, or the transfer fails.
+- What goes to an RTL-SDR is compared with a record (`rtlsdr-worker.test.ts`). Make a new record only for a change that
+  is meant to be seen on the wire.
+- Nobody has tried Airspy or Airspy HF+ on hardware yet. Their tests use made-up radios, so don't call them tested.
