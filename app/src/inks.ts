@@ -31,12 +31,13 @@ const SCREEN_INK: Record<ScreenId, Ink | undefined> = {
   unknown: undefined,
 };
 
-/** The band plan's categories; what no page covers (satellites, radars) has no ink. */
+/** The band plan's categories; what no page covers (satellites) has no ink. */
 const CATEGORY_INK: Partial<Record<Category, Ink>> = {
   broadcast: "radio",
   tv: "tv",
   cellular: "cell",
   aviation: "air",
+  radar: "air",
   iot: "data",
   services: "voice",
   amateur: "voice",
@@ -95,6 +96,12 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   meteor_lrpt: "tetra",
   orbcomm: "tetra",
   iridium: "tetra",
+  radar_surveillance: "adsb",
+  radar_marine: "adsb",
+  radar_weather: "adsb",
+  ssr: "adsb",
+  radar: "adsb",
+  v2x: "wifi",
   fm_voice: "am",
   dme: "vor",
   tacan: "vor",

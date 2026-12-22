@@ -1,0 +1,673 @@
+//! Vehicles and roadside units that talk on 5.9 GHz: ITS-G5 (ETSI, Europe and much of the world) and DSRC (WAVE,
+//! North America), both IEEE 802.11p, which is 802.11a's OFDM at half the clock in 10 MHz channels. wifi_ofdm.rs
+//! reads the packets at 10 MS/s as it reads Wi-Fi at 20 (the FCS decides); this module reads what is in them. Each is
+//! a broadcast data frame with no access point, LLC/SNAP, then either GeoNetworking (EtherType 0x8947) or WSMP
+//! (0x88DC), usually wrapped in an IEEE 1609.2 signature, which signs the message but leaves it readable. Under
+//! GeoNetworking comes BTP and the message with ETSI's ITS PDU header (ASN.1 unaligned PER): a vehicle's CAM says what
+//! kind of station it is (car, bus, tram, truck...), a DENM what it warns of, a traffic light's SPaT its phases. Under
+//! WSMP comes an SAE J2735 message frame (BSM, SPaT, MAP...). Where a vehicle is, which both kinds of message carry,
+//! and the pseudonyms that keep vehicles apart are not given out: the vehicles are only counted.
+
+use std::collections::BTreeMap;
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+use crate::filter::{ComplexDecimator, lowpass};
+use crate::fm::Mixer;
+
+/// The rate the packets are read at: 10 MHz channels.
+pub const FS: f64 = 10e6;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Station {
+    /// ETSI's station type: 1 pedestrian, 2 cyclist, 3 moped, 4 motorcycle, 5 passenger car, 6 bus, 7 light truck,
+    /// 8 heavy truck, 9 trailer, 10 special vehicle, 11 tram, 15 roadside unit; 0 unknown (and DSRC's vehicles).
+    pub kind: u8,
+    /// Its messages: "cam", "denm", "spat", "map", "ivi", "bsm"...
+    pub messages: Vec<&'static str>,
+    pub packets: u32,
+    /// Its packets carried an IEEE 1609.2 signature.
+    pub signed: bool,
+}
+
+/// A DENM's event: ETSI's cause code and sub-cause (3 roadworks, 94 stationary vehicle, 95 emergency vehicle...).
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Warning {
+    pub cause: u8,
+    pub sub: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Report {
+    /// "ITS-G5" (GeoNetworking) or "DSRC" (WSMP); the one more packets came in.
+    pub standard: &'static str,
+    pub packets: u32,
+    pub stations: Vec<Station>,
+    pub warnings: Vec<Warning>,
+    /// The 802.11p channel (5 MHz numbering: 180 at 5.9 GHz).
+    pub channel: u16,
+    pub seconds: f32,
+}
+
+/// A message of ETSI's ITS stack (by its message ID) or of SAE J2735 (by its DSRC message ID).
+fn etsi_message(id: u8) -> Option<&'static str> {
+    Some(match id {
+        1 => "denm",
+        2 => "cam",
+        3 => "poi",
+        4 => "spat",
+        5 => "map",
+        6 => "ivi",
+        7 => "ev_rsr",
+        8 => "tistpg",
+        9 => "srem",
+        10 => "ssem",
+        11 => "evcsn",
+        12 => "saem",
+        13 => "rtcm",
+        14 => "cpm",
+        16 => "vam",
+        _ => return None,
+    })
+}
+
+fn j2735_message(id: u16) -> Option<&'static str> {
+    Some(match id {
+        18 => "map",
+        19 => "spat",
+        20 => "bsm",
+        22 => "eva",
+        27 => "rsa",
+        28 => "rtcm",
+        29 => "srem",
+        30 => "ssem",
+        31 => "tim",
+        32 => "psm",
+        _ => return None,
+    })
+}
+
+/// Messages only roadside units send.
+fn from_roadside(m: &str) -> bool {
+    matches!(m, "spat" | "map" | "ivi" | "tim" | "rsa" | "ssem" | "saem")
+}
+
+/// Bits of an unaligned PER encoding, most significant first.
+struct Bits<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+impl Bits<'_> {
+    fn read(&mut self, n: usize) -> Option<u64> {
+        let mut v = 0u64;
+        for _ in 0..n {
+            let byte = *self.b.get(self.at / 8)?;
+            v = v << 1 | ((byte >> (7 - self.at % 8)) & 1) as u64;
+            self.at += 1;
+        }
+        Some(v)
+    }
+
+    fn skip(&mut self, n: usize) -> Option<()> {
+        self.at += n;
+        (self.at <= 8 * self.b.len()).then_some(())
+    }
+}
+
+/// An OER octet string: its length, then the bytes.
+fn opaque(b: &[u8]) -> Option<&[u8]> {
+    let first = *b.first()?;
+    let (len, at) = if first < 0x80 {
+        (first as usize, 1)
+    } else {
+        let n = (first & 0x7F) as usize;
+        if n == 0 || n > 3 {
+            return None;
+        }
+        let mut l = 0usize;
+        for i in 0..n {
+            l = l << 8 | *b.get(1 + i)? as usize;
+        }
+        (l, 1 + n)
+    };
+    b.get(at..at + len)
+}
+
+/// What an IEEE 1609.2 structure (version 3, OER) carries: unsecured data, or the data a signature covers; and whether
+/// it was signed. Encrypted data is not read.
+fn unwrap_1609(b: &[u8]) -> Option<(&[u8], bool)> {
+    if *b.first()? != 3 {
+        return None;
+    }
+    match *b.get(1)? {
+        0x80 => opaque(b.get(2..)?).map(|p| (p, false)),
+        0x81 => {
+            // hashId, then the payload's preamble: the data itself is there, not only its hash
+            if b.get(3)? & 0x40 == 0 {
+                return None;
+            }
+            unwrap_1609(b.get(4..)?).map(|(p, _)| (p, true))
+        }
+        _ => None,
+    }
+}
+
+/// One packet's sender and message.
+struct Packet {
+    /// The sender's station type from the network header, if it has one.
+    kind: Option<u8>,
+    message: &'static str,
+    /// The station type the message itself gives (a CAM's or a DENM's).
+    said_kind: Option<u8>,
+    warning: Option<Warning>,
+    signed: bool,
+    dsrc: bool,
+}
+
+/// GeoNetworking: basic header, perhaps the 1609.2 wrapper, common header, the extended header its type calls for
+/// (with the sender's address and station type), BTP, then the message.
+fn geonetworking(b: &[u8]) -> Option<Packet> {
+    let version = b.first()? >> 4;
+    let (rest, signed) = match b[0] & 0x0F {
+        1 => (b.get(4..)?, false),
+        2 => unwrap_1609(b.get(4..)?)?,
+        _ => return None,
+    };
+    let c = rest.get(..8)?;
+    let next = c[0] >> 4;
+    let (ext_len, pv_at) = match (c[1] >> 4, c[1] & 0x0F) {
+        // beacon: the sender's position vector only
+        (1, _) => (24, 0),
+        // geo-unicast; geo-anycast and geo-broadcast; single-hop and multi-hop broadcast; location service
+        (2, _) => (48, 4),
+        (3, _) | (4, _) => (44, 4),
+        (5, 0) => (28, 0),
+        (5, 1) => (28, 4),
+        (6, 0) => (36, 4),
+        (6, 1) => (48, 4),
+        _ => return None,
+    };
+    let ext = rest.get(8..8 + ext_len)?;
+    // the address: M, the station type (5 bits; 4 before version 1), ...
+    let st = if version >= 1 { (ext[pv_at] >> 2) & 0x1F } else { (ext[pv_at] >> 3) & 0x0F };
+    let kind = (st <= 15).then_some(st);
+    let after = rest.get(8 + ext_len..)?;
+    // BTP-A or BTP-B: the ports, 4 bytes
+    let msg = match next {
+        1 | 2 => after.get(4..)?,
+        _ => return None,
+    };
+    let (version, id) = (*msg.first()?, *msg.get(1)?);
+    if !(1..=3).contains(&version) {
+        return None;
+    }
+    let message = etsi_message(id)?;
+    let mut bits = Bits { b: msg, at: 48 };
+    let (said_kind, warning) = match message {
+        "cam" => (cam_station(&mut bits), None),
+        "denm" => denm(&mut bits).map_or((None, None), |(k, w)| (Some(k), w)),
+        _ => (None, None),
+    };
+    Some(Packet { kind, message, said_kind, warning, signed, dsrc: false })
+}
+
+/// A CAM's station type: after the generation time, CamParameters' extension and presence bits and BasicContainer's
+/// extension bit.
+fn cam_station(b: &mut Bits) -> Option<u8> {
+    b.skip(16 + 3 + 1)?;
+    let st = b.read(8)? as u8;
+    (st <= 15).then_some(st)
+}
+
+/// A DENM's sender type and event, read through its management container (with an event position that stays here).
+fn denm(b: &mut Bits) -> Option<(u8, Option<Warning>)> {
+    let situation = b.read(1)? == 1;
+    b.skip(2)?;
+    // ManagementContainer: extension, then termination, relevance distance and direction, validity, interval present
+    if b.read(1)? == 1 {
+        return None;
+    }
+    let opt: Vec<bool> = (0..5).map(|_| b.read(1).map(|v| v == 1)).collect::<Option<_>>()?;
+    // action ID, detection and reference time
+    b.skip(48 + 42 + 42)?;
+    if opt[0] {
+        b.skip(1)?;
+    }
+    // the event's position: latitude, longitude, confidence ellipse, altitude
+    b.skip(31 + 32 + 36 + 24)?;
+    for (present, n) in opt[1..].iter().zip([3, 2, 17, 14]) {
+        if *present {
+            b.skip(n)?;
+        }
+    }
+    let kind = b.read(8)? as u8;
+    if !situation {
+        return Some((kind, None));
+    }
+    // SituationContainer: extension, linked cause and history present, information quality, then the cause code
+    b.skip(1 + 2 + 3 + 1)?;
+    let cause = b.read(8)? as u8;
+    let sub = b.read(8)? as u8;
+    Some((kind, (cause > 0).then_some(Warning { cause, sub })))
+}
+
+/// WSMP (IEEE 1609.3): its headers, then a J2735 message frame, as a rule inside 1609.2.
+fn wsmp(b: &[u8]) -> Option<Packet> {
+    let h = *b.first()?;
+    if h & 0x07 != 3 {
+        return None;
+    }
+    let mut at = 1;
+    if h & 0x08 != 0 {
+        let n = *b.get(at)? as usize;
+        at += 1;
+        for _ in 0..n {
+            let len = *b.get(at + 1)? as usize;
+            at += 2 + len;
+        }
+    }
+    // only the PSID, no extensions
+    if *b.get(at)? != 0 {
+        return None;
+    }
+    at += 1;
+    let first = *b.get(at)?;
+    at += match first {
+        0x00..=0x7F => 1,
+        0x80..=0xBF => 2,
+        0xC0..=0xDF => 3,
+        _ => 4,
+    };
+    let l0 = *b.get(at)?;
+    let (len, n) = if l0 < 0x80 { (l0 as usize, 1) } else { ((((l0 & 0x3F) as usize) << 8) | *b.get(at + 1)? as usize, 2) };
+    at += n;
+    let wsm = b.get(at..at + len)?;
+    let (frame, signed) = unwrap_1609(wsm).unwrap_or((wsm, false));
+    // MessageFrame: extension bit, then the message ID (0..32767)
+    let mut bits = Bits { b: frame, at: 0 };
+    bits.skip(1)?;
+    let message = j2735_message(bits.read(15)? as u16)?;
+    Some(Packet { kind: None, message, said_kind: None, warning: None, signed, dsrc: true })
+}
+
+/// The sender's MAC address (a pseudonym that changes) and the packet, from an 802.11 frame with its FCS.
+fn packet(frame: &[u8]) -> Option<([u8; 6], Packet)> {
+    // data or QoS data, to no distribution system
+    let header = match frame.first()? {
+        0x08 => 24,
+        0x88 => 26,
+        _ => return None,
+    };
+    if frame.get(1)? & 0x03 != 0 || frame.len() < header + 12 {
+        return None;
+    }
+    let body = &frame[header..frame.len() - 4];
+    if body[..6] != [0xAA, 0xAA, 0x03, 0, 0, 0] {
+        return None;
+    }
+    let src: [u8; 6] = frame[10..16].try_into().ok()?;
+    let p = match u16::from_be_bytes([body[6], body[7]]) {
+        0x8947 => geonetworking(&body[8..])?,
+        0x88DC => wsmp(&body[8..])?,
+        _ => return None,
+    };
+    Some((src, p))
+}
+
+/// The ITS channel of a frequency (5 MHz numbering from 5 GHz).
+pub fn channel_of(hz: f64) -> u16 {
+    ((hz - 5000e6) / 5e6).round().clamp(0.0, 255.0) as u16
+}
+
+/// Vehicles and roadside units in a capture at 10 MS/s (or 20, narrowed to the channel), the channel `offset_hz` from
+/// the centre `center_hz`.
+pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Option<Report> {
+    let (x, rate) = if (fs - FS).abs() < 1.0 {
+        let mut x = iq.to_vec();
+        if offset_hz != 0.0 {
+            Mixer::new(offset_hz, fs).process(&mut x);
+        }
+        (x, fs)
+    } else if (fs - 2.0 * FS).abs() < 1.0 {
+        let mut y = iq.to_vec();
+        Mixer::new(offset_hz, fs).process(&mut y);
+        let mut d = ComplexDecimator::new(lowpass(31, 4.6e6, fs), 2);
+        let mut out = Vec::with_capacity(y.len() / 2);
+        d.process(&y, &mut out);
+        (out, FS)
+    } else {
+        return None;
+    };
+    let (frames, _) = crate::wifi_ofdm::decode(&x, rate, 0.0);
+    // by sender: station type, messages, packets, signed
+    let mut by: BTreeMap<[u8; 6], (Option<u8>, Vec<&'static str>, u32, bool)> = BTreeMap::new();
+    let mut warnings = Vec::new();
+    let (mut etsi, mut dsrc) = (0u32, 0u32);
+    for f in &frames {
+        let Some((src, p)) = packet(&f.bytes) else { continue };
+        if p.dsrc {
+            dsrc += 1;
+        } else {
+            etsi += 1;
+        }
+        let e = by.entry(src).or_insert((None, Vec::new(), 0, false));
+        // what the message says of its sender wins over the network header; a traffic light's messages say enough
+        let roadside = from_roadside(p.message).then_some(15);
+        e.0 = p.said_kind.or(e.0).or(p.kind).or(roadside);
+        if !e.1.contains(&p.message) {
+            e.1.push(p.message);
+        }
+        e.2 += 1;
+        e.3 |= p.signed;
+        if let Some(w) = p.warning {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+    }
+    if etsi + dsrc == 0 {
+        return None;
+    }
+    warnings.sort();
+    let mut stations: Vec<Station> =
+        by.into_values().map(|(k, messages, packets, signed)| Station { kind: k.unwrap_or(0), messages, packets, signed }).collect();
+    stations.sort_by_key(|s| (s.kind, std::cmp::Reverse(s.packets)));
+    Some(Report {
+        standard: if dsrc > etsi { "DSRC" } else { "ITS-G5" },
+        packets: etsi + dsrc,
+        stations,
+        warnings,
+        channel: channel_of(center_hz + offset_hz),
+        seconds: (iq.len() as f64 / fs) as f32,
+    })
+}
+
+// ---------- synthetic stations (tests and the demo) ----------
+
+/// A station for the tests and the demo.
+#[derive(Clone, Debug)]
+pub struct SynthStation {
+    pub kind: u8,
+    pub mac: [u8; 6],
+    /// ETSI message IDs it sends (2 CAM, 1 DENM, 4 SPaT, 5 MAP), or with `dsrc` J2735 ones (20 BSM, 19 SPaT).
+    pub messages: Vec<u8>,
+    /// Between two of its packets, s.
+    pub period_s: f64,
+    pub phase_s: f64,
+    pub signed: bool,
+    pub dsrc: bool,
+    /// A DENM's cause and sub-cause.
+    pub cause: (u8, u8),
+    pub level: f32,
+}
+
+/// Bits written most significant first.
+struct Writer(Vec<u8>, usize);
+
+impl Writer {
+    fn put(&mut self, v: u64, n: usize) {
+        for k in (0..n).rev() {
+            if self.1 % 8 == 0 {
+                self.0.push(0);
+            }
+            let bit = ((v >> k) & 1) as u8;
+            *self.0.last_mut().unwrap() |= bit << (7 - self.1 % 8);
+            self.1 += 1;
+        }
+    }
+}
+
+/// The message as ASN.1 unaligned PER: the ITS PDU header and the fields the reader needs, the rest made up.
+fn its_message(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
+    let mut w = Writer(Vec::new(), 0);
+    w.put(2, 8);
+    w.put(id as u64, 8);
+    w.put(0x1000_0000 | u32::from_be_bytes([0, st.mac[3], st.mac[4], st.mac[5]]) as u64, 32);
+    match id {
+        2 => {
+            // generation time, extension and presence (low frequency container), BasicContainer's extension, type
+            w.put(seq as u64 * 100, 16);
+            w.put(0b010, 3);
+            w.put(0, 1);
+            w.put(st.kind as u64, 8);
+            // a position and a high frequency container of some sort
+            w.put(0x1234_5678_9ABC_DEF0 & ((1 << 60) - 1), 60);
+            w.put(0x0F0F_0F0F_0F0F, 48);
+        }
+        1 => {
+            // situation present; management: no extension, no optional fields
+            w.put(0b100, 3);
+            w.put(0, 1);
+            w.put(0, 5);
+            w.put(0x2000_0000_0000 | seq as u64, 48);
+            w.put(0x0123_4567_89A, 42);
+            w.put(0x0123_4567_89B, 42);
+            w.put(0x5555_5555_5555_5555 & ((1 << 63) - 1), 63);
+            w.put(0x0AAA_AAAA_AAAA_AAAA & ((1 << 60) - 1), 60);
+            w.put(st.kind as u64, 8);
+            // situation: no extension, no linked cause or history, quality 3, the cause
+            w.put(0, 3);
+            w.put(3, 3);
+            w.put(0, 1);
+            w.put(st.cause.0 as u64, 8);
+            w.put(st.cause.1 as u64, 8);
+        }
+        _ => {
+            w.put(0xC3C3_C3C3_C3C3_C3C3, 64);
+            w.put(0x5A5A_5A5A, 32);
+        }
+    }
+    let mut b = w.0;
+    // the rest of a message: lanes, phases, containers
+    b.extend((0..40).map(|k| (k as u8).wrapping_mul(37) ^ id));
+    b
+}
+
+/// An IEEE 1609.2 signed structure around `payload`, with a signer's digest and a signature of the right size.
+fn signed(payload: &[u8]) -> Vec<u8> {
+    let mut b = vec![3, 0x81, 0x00, 0x40, 3, 0x80];
+    if payload.len() < 128 {
+        b.push(payload.len() as u8);
+    } else {
+        b.extend([0x82, (payload.len() >> 8) as u8, payload.len() as u8]);
+    }
+    b.extend_from_slice(payload);
+    // header info (PSID, generation time), signer digest, ECDSA P-256 signature
+    b.extend([0x40, 0x01, 0x24, 0x00, 0x00, 0x02, 0x7B, 0x3E, 0x1C, 0x55, 0x90, 0x80]);
+    b.extend([0x9D, 0x2C, 0x11, 0x47, 0x8E, 0x03, 0x6A, 0xF2]);
+    b.extend([0x80, 0x80]);
+    b.extend((0..64).map(|k| (k as u8).wrapping_mul(91).wrapping_add(7)));
+    b
+}
+
+/// One packet as the 802.11p frame (with its FCS) a station sends.
+pub fn frame(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
+    let mut f = vec![0x88, 0x00, 0x00, 0x00];
+    f.extend([0xFF; 6]);
+    f.extend(st.mac);
+    f.extend([0xFF; 6]);
+    f.extend((seq << 4).to_le_bytes());
+    f.extend([0x00, 0x00]);
+    f.extend([0xAA, 0xAA, 0x03, 0, 0, 0]);
+    if st.dsrc {
+        f.extend([0x88, 0xDC]);
+        // J2735: extension bit, message ID, then the message
+        let mut w = Writer(Vec::new(), 0);
+        w.put(0, 1);
+        w.put(id as u64, 15);
+        w.put(0x7F00_1234_5678_9ABC, 64);
+        let mut j = w.0;
+        j.extend((0..30).map(|k| (k as u8).wrapping_mul(13)));
+        let wsm = if st.signed { signed(&j) } else { [vec![3, 0x80, j.len() as u8], j].concat() };
+        f.extend([0x03, 0x00, 0x20]);
+        // the length, count-encoded
+        if wsm.len() < 128 {
+            f.push(wsm.len() as u8);
+        } else {
+            f.extend([0x80 | (wsm.len() >> 8) as u8, wsm.len() as u8]);
+        }
+        f.extend(wsm);
+    } else {
+        f.extend([0x89, 0x47]);
+        let msg = its_message(st, id, seq);
+        // common header: BTP-B; single-hop broadcast (or geo-broadcast for a DENM)
+        let gbc = id == 1;
+        let mut ch = vec![0x20, if gbc { 0x40 } else { 0x50 }, 0x02, 0x00];
+        let pl = (msg.len() + 4) as u16;
+        ch.extend(pl.to_be_bytes());
+        ch.extend([0x01, 0x00]);
+        // the extended header: (sequence number,) the sender's position vector, (the area,) media data
+        let mut ext = Vec::new();
+        if gbc {
+            ext.extend(seq.to_be_bytes());
+            ext.extend([0, 0]);
+        }
+        ext.push(0x80 | st.kind << 2);
+        ext.push(0x00);
+        ext.extend(st.mac);
+        ext.extend([0x11, 0x22, 0x33, 0x44]);
+        // made-up coordinates
+        ext.extend(123_456_789i32.to_be_bytes());
+        ext.extend((-98_765_432i32).to_be_bytes());
+        ext.extend([0x05, 0xDC, 0x0B, 0xB8]);
+        ext.extend(if gbc { vec![0; 16] } else { vec![0; 4] });
+        let port: u16 = match id {
+            2 => 2001,
+            1 => 2002,
+            5 => 2003,
+            4 => 2004,
+            _ => 2010,
+        };
+        let mut inner = ch;
+        inner.extend(ext);
+        inner.extend(port.to_be_bytes());
+        inner.extend([0, 0]);
+        inner.extend(msg);
+        if st.signed {
+            f.extend([0x12, 0x00, 0x1A, 0x01]);
+            f.extend(signed(&inner));
+        } else {
+            f.extend([0x11, 0x00, 0x1A, 0x01]);
+            f.extend(inner);
+        }
+    }
+    let fcs = crate::wifi::crc32(&f);
+    f.extend(fcs.to_le_bytes());
+    f
+}
+
+/// IQ at 10 MS/s: each station's packets in turn, `offset_hz` off the channel, in noise of `noise` per component.
+pub fn synth(stations: &[SynthStation], offset_hz: f64, seconds: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+    let n = (FS * seconds) as usize;
+    let mut st = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut rnd = move || {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        (st >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut x: Vec<Complex32> = (0..n)
+        .map(|_| {
+            let u = rnd().max(1e-12);
+            let r = (-2.0 * u.ln()).sqrt() * noise as f64;
+            Complex32::from_polar(r as f32, (std::f64::consts::TAU * rnd()) as f32)
+        })
+        .collect();
+    for (i, s) in stations.iter().enumerate() {
+        let mut t = s.phase_s;
+        let mut k = 0usize;
+        while t < seconds {
+            let id = s.messages[k % s.messages.len()];
+            let wave = crate::wifi_ofdm::modulate(&frame(s, id, k as u16), 12.0, (17 + 23 * (i + k)) as u8 % 127 + 1);
+            let start = (t * FS) as usize;
+            // each station's own oscillator, a few kHz from the others
+            let w = std::f64::consts::TAU * (offset_hz + 4e3 * i as f64) / FS;
+            for (j, v) in wave.iter().enumerate() {
+                if let Some(o) = x.get_mut(start + j) {
+                    *o += v * s.level * Complex32::from_polar(1.0, (w * (start + j) as f64) as f32);
+                }
+            }
+            t += s.period_s;
+            k += 1;
+        }
+    }
+    x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn car(kind: u8, mac_last: u8) -> SynthStation {
+        SynthStation {
+            kind,
+            mac: [0x02, 0x5E, 0x10, 0x20, 0x30, mac_last],
+            messages: vec![2],
+            period_s: 0.1,
+            phase_s: 0.013 * mac_last as f64,
+            signed: true,
+            dsrc: false,
+            cause: (0, 0),
+            level: 1.0,
+        }
+    }
+
+    #[test]
+    fn cars_a_bus_and_a_traffic_light_with_a_warning() {
+        let light = SynthStation { kind: 15, messages: vec![4, 4, 5, 1], period_s: 0.1, signed: false, cause: (3, 4), ..car(15, 9) };
+        let st = vec![car(5, 1), car(5, 2), car(6, 3), light];
+        // 18 dB SNR, 90 kHz off (20 ppm at 5.9 GHz), the radio's own clock 15 ppm off
+        let mut x = synth(&st, 90e3, 0.45, 0.09, 1);
+        let drift = 15e-6;
+        x = (0..(x.len() as f64 / (1.0 + drift)) as usize)
+            .map(|k| {
+                let t = k as f64 * (1.0 + drift);
+                let (i, f) = (t as usize, (t - t.floor()) as f32);
+                x[i] * (1.0 - f) + x.get(i + 1).copied().unwrap_or_default() * f
+            })
+            .collect();
+        let r = report(&x, FS, 5900e6, 0.0).expect("packets");
+        assert_eq!(r.standard, "ITS-G5");
+        assert_eq!(r.channel, 180);
+        let kinds: Vec<u8> = r.stations.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, vec![5, 5, 6, 15], "{r:?}");
+        let rsu = &r.stations[3];
+        assert!(rsu.messages.contains(&"spat") && rsu.messages.contains(&"map") && rsu.messages.contains(&"denm"), "{rsu:?}");
+        assert!(!rsu.signed && r.stations[0].signed);
+        assert_eq!(r.warnings, vec![Warning { cause: 3, sub: 4 }]);
+        assert!(r.packets >= 14, "{}", r.packets);
+    }
+
+    #[test]
+    fn dsrc_safety_messages_from_a_20_mhz_capture() {
+        let st = vec![
+            SynthStation { dsrc: true, messages: vec![20], ..car(0, 4) },
+            SynthStation { dsrc: true, messages: vec![19, 18], signed: false, ..car(15, 5) },
+        ];
+        let x = synth(&st, -40e3, 0.3, 0.06, 2);
+        // the same at 20 MS/s, the channel 3 MHz off the centre
+        let up: Vec<Complex32> = x.iter().flat_map(|&v| [v, v]).collect();
+        let mut y = up;
+        // the mixer takes its frequency down to zero: up from zero, it puts the channel at -3 MHz
+        Mixer::new(3e6, 2.0 * FS).process(&mut y);
+        let r = report(&y, 2.0 * FS, 5863e6, -3e6).expect("packets");
+        assert_eq!(r.standard, "DSRC");
+        assert_eq!(r.channel, 172);
+        assert_eq!(r.stations.len(), 2, "{r:?}");
+        assert_eq!(r.stations[0].messages, vec!["bsm"]);
+        assert_eq!(r.stations[1].kind, 15);
+        assert_eq!(r.stations[1].messages, vec!["spat", "map"]);
+    }
+
+    #[test]
+    fn wifi_beacons_are_not_vehicles() {
+        let aps = crate::wifi::demo_aps(36);
+        let cs8 = crate::wifi::synth_capture_ofdm(&aps, 20e6, 0.0, 0.0, 0.25, 3);
+        let x = crate::filter::cs8_to_complex(&cs8);
+        assert!(report(&x, 20e6, 5180e6, 0.0).is_none());
+        // and noise is nothing
+        assert!(report(&synth(&[], 0.0, 0.1, 0.1, 4), FS, 5900e6, 0.0).is_none());
+    }
+}

@@ -23,7 +23,7 @@ let lastRun = 0;
 let minSweeps = 1;
 
 /** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
-const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium"]);
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x"]);
 
 /** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
 /** Where rtl_433's devices are allowed anywhere in the world: 27 and 40 MHz remotes, 169 MHz wM-Bus, 300–470 MHz
@@ -109,6 +109,16 @@ async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<I
   // the recogniser lives as long as the worker, so RDS keeps filling in across captures
   identifier ??= new Identifier();
   const cs8 = new Uint8Array(m.cs8);
+  // a radar's pulses, not IQ
+  if (m.pulses)
+    return identifier.identify_pulses(
+      cs8,
+      m.sampleRate,
+      m.centerHz,
+      Float64Array.from(m.targets, (t) => t.freqHz - m.centerHz),
+      Float64Array.from(m.targets, (t) => t.widthHz),
+      m.targets.map((t) => t.key),
+    ) as Identified[];
   const results = identifier.identify(
     cs8,
     m.sampleRate,

@@ -342,11 +342,13 @@ fn decode_packet(x: &[Complex32]) -> Result<(Vec<u8>, f32), String> {
 }
 
 /// OFDM frames with a good FCS in a 20 MS/s capture, the channel `offset_hz` from its centre, and how many bursts
-/// had a short training field (OFDM packets, decoded or not).
+/// had a short training field (OFDM packets, decoded or not). At 10 MS/s it reads 802.11p, the same packets at half
+/// the clock in 10 MHz channels (v2x.rs), sample for sample as 802.11a at 20, at half the rate.
 pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32) {
-    if (fs - FS).abs() > 1.0 {
+    if (fs - FS).abs() > 1.0 && (fs - FS / 2.0).abs() > 1.0 {
         return (Vec::new(), 0);
     }
+    let clock = (fs / FS) as f32;
     let mut x = iq.to_vec();
     if offset_hz != 0.0 {
         Mixer::new(offset_hz, fs).process(&mut x);
@@ -359,7 +361,7 @@ pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Frame>, u32) {
             Ok((bytes, rate)) => {
                 packets += 1;
                 let power = b.iter().map(|v| v.norm_sqr()).sum::<f32>() / b.len() as f32;
-                frames.push(Frame { bytes, rate_mbps: rate, level_db: 10.0 * power.max(1e-12).log10(), at_us: s as f64 / fs * 1e6 });
+                frames.push(Frame { bytes, rate_mbps: rate * clock, level_db: 10.0 * power.max(1e-12).log10(), at_us: s as f64 / fs * 1e6 });
             }
             Err(e) if e != "no short training field" && e != "too short" => packets += 1,
             Err(_) => {}

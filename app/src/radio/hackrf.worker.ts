@@ -1,6 +1,6 @@
 // Owns the HackRF: WebUSB transfers, sweep assembly, IQ captures, FM listening and aircraft tracking (Rust/WASM)
 // run here, off the UI thread. The radio does one thing at a time; captures, listening and tracking pause the sweep.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HackrfSweep, NarrowCapture, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HackrfSweep, NarrowCapture, PulseCapture, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz } from "../dsp/pkg/sdretriever_dsp.js";
 import { HackRF, SWEEP, type Gains } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -39,6 +39,7 @@ const gainMemory = new Map<number, number>();
 const LNA = 40;
 const MAX_GAIN = LNA + 62;
 const TARGET_RMS = 20; // int8 levels: enough above quantisation, far from clipping (see skany/korpus)
+const PULSE_RMS = 5; // radar captures: room for pulses 28 dB over the noise
 
 let rdsClient: RdsClient | null = null;
 
@@ -460,6 +461,56 @@ async function narrowCapture(id: number, centerHz: number, outRate: number, seco
     post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: outRate, centerHz, vga: g.vga, rms: 0 }, [cs8.buffer as ArrayBuffer]);
   } finally {
     nc.free();
+    if (resume && lastScan && !hold) await scan(lastScan, true);
+  }
+}
+
+/** Several seconds of a radar's band, of which only the pulses are kept (dsp/src/radar.rs): what they repeat, and
+ *  the turn of its antenna. Tuned to the target itself: the detector takes out the DC spike. */
+async function pulseCapture(id: number, centerHz: number, fs: number, seconds: number) {
+  if (!radio) throw new Error("HackRF is not open");
+  if (inSession()) throw new Error("HackRF is busy listening");
+  const r = radio;
+  const resume = await pauseSweep();
+  const pc = new PulseCapture(fs);
+  try {
+    // low: the noise a few levels up, so that the beam's pulses, 30 dB over the sidelobes, are not cut off
+    const g = await autoGain(centerHz, fs, PULSE_RMS);
+    const want = Math.round(fs * seconds);
+    let skip = Math.round(fs * 0.01) * 2;
+    let received = 0;
+    let done!: () => void;
+    const full = new Promise<void>((res) => (done = res));
+    await receiveLive(r, centerHz, fs, g, (d) => {
+      if (pc.samples() >= want) return;
+      let b = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+      received += b.length;
+      if (skip > 0) {
+        const k = Math.min(skip, b.length);
+        b = b.subarray(k);
+        skip -= k;
+      }
+      pc.push(b);
+      if (pc.samples() >= want) done();
+    });
+    let seen = 0;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stalled = new Promise<never>((_, reject) => {
+      timer = setInterval(() => {
+        if (received === seen) reject(new Error("HackRF: no data for 3 s"));
+        seen = received;
+      }, 3000);
+    });
+    try {
+      await Promise.race([full, r.done(), stalled]);
+    } finally {
+      clearInterval(timer);
+      await r.stop();
+    }
+    const bytes = pc.finish();
+    post({ type: "capture", id, cs8: bytes.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: g.vga, rms: 0 }, [bytes.buffer as ArrayBuffer]);
+  } finally {
+    pc.free();
     if (resume && lastScan && !hold) await scan(lastScan, true);
   }
 }
@@ -1004,7 +1055,8 @@ onmessage = (e: MessageEvent<ToRadio>) => {
         post({ type: "closed" });
       } else if (m.type === "capture") {
         try {
-          if (m.narrow) await narrowCapture(m.id, m.centerHz, m.sampleRate, m.seconds);
+          if (m.pulses) await pulseCapture(m.id, m.centerHz, m.sampleRate, m.seconds);
+          else if (m.narrow) await narrowCapture(m.id, m.centerHz, m.sampleRate, m.seconds);
           else await capture(m.id, m.centerHz, m.sampleRate, m.seconds, m.filterHz);
         } catch (err) {
           post({ type: "captureFailed", id: m.id, message: err instanceof Error ? err.message : String(err) });

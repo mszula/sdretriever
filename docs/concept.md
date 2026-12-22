@@ -151,6 +151,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ADS-B | 1090 | callsign, altitude, position → map | our own (`adsb.rs`) | R H | exists |
 | ADS-L, FANET | 868.2, 868.4, 869.525 (FANET elsewhere 920.8, 923.2 or 866.2) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | our own (`dme.rs`), after ICAO Annex 10 | H R | exists, checked on synthetic signals |
+| Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | our own (`radar.rs`) | H R (R to 1400) | exists, checked on synthetic signals |
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
@@ -165,6 +166,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
 | LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates); LoRa APRS: stations and their weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
 | wM-Bus | 868.95, 169.4 | meter number, maker, what it measures (no readings) | our own (`wmbus.rs`) for modes T and C on 868.95, rtl_433 for mode S | R H | exists, without 169 MHz |
+| V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings; no positions or identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-2600 | PCI; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |

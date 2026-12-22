@@ -38,7 +38,7 @@ export type ToRadio =
    *  it was). */
   | { type: "hold"; on: boolean }
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
-  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number }
+  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number; pulses?: boolean }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
    *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. DAB: `freqHz`
    *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
@@ -867,6 +867,41 @@ export type IridiumSatellite = { id: number; beams: number[]; altitude_km: numbe
 /** dsp/src/iridium.rs: Report. Iridium's ring alerts; the pages are only counted. */
 export type IridiumReport = { bursts: number; frames: number; pages: number; satellites: IridiumSatellite[]; seconds: number };
 
+/** dsp/src/radar.rs: Report. A pulse radar, by its pulses: what kind is a judgement by these features. */
+export type RadarReport = {
+  kind: "surveillance" | "marine" | "weather" | "ssr" | "radar";
+  pulses: number;
+  prf_hz: number;
+  /** The intervals it repeats, µs: one, or the values of a stagger; empty when they change at random. */
+  pri_us: number[];
+  jittered: boolean;
+  width_us: number;
+  rotation_s: number | null;
+  /** The beam came by once: a turn takes longer than this, s. */
+  slower_than_s: number | null;
+  steady: boolean;
+  passes: number;
+  /** A secondary radar's interrogation modes. */
+  modes: ("A" | "C" | "S")[];
+  peak_db: number;
+  seconds: number;
+};
+
+/** dsp/src/v2x.rs: Station. `kind`: ETSI's station type (5 car, 6 bus, 11 tram, 15 roadside unit...). Where it is and
+ *  its pseudonym are not given out. */
+export type V2xStation = { kind: number; messages: string[]; packets: number; signed: boolean };
+
+/** dsp/src/v2x.rs: Report. Vehicles and roadside units on 5.9 GHz (802.11p). */
+export type V2xReport = {
+  standard: "ITS-G5" | "DSRC";
+  packets: number;
+  stations: V2xStation[];
+  /** DENM events: ETSI's cause code and sub-cause. */
+  warnings: { cause: number; sub: number }[];
+  channel: number;
+  seconds: number;
+};
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -910,6 +945,8 @@ export type Identified = {
   nfm: FmVoiceReport | null;
   dme: DmeReport | null;
   iridium: IridiumReport | null;
+  radar: RadarReport | null;
+  v2x: V2xReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
@@ -1140,7 +1177,7 @@ export type ToAnalysis =
   /** The radio's own fingerprint for the current grid and gains (null: none). */
   | { type: "baseline"; mean: Float32Array | null }
   | { type: "clear" }
-  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[] };
+  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean };
 
 export type FromAnalysis =
   | {

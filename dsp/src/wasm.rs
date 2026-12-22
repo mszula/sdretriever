@@ -335,6 +335,10 @@ struct Identified {
     dme: Option<crate::dme::Report>,
     /// Iridium's ring alerts: satellites and beams, the pages only counted.
     iridium: Option<crate::iridium::Report>,
+    /// A pulse radar, from a pulse capture.
+    radar: Option<crate::radar::Report>,
+    /// 802.11p on 5.9 GHz: vehicles and roadside units, counted by kind.
+    v2x: Option<crate::v2x::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -382,6 +386,8 @@ impl Identified {
             nfm: None,
             dme: None,
             iridium: None,
+            radar: None,
+            v2x: None,
             freq_hz: None,
             channel_hz: None,
         }
@@ -714,6 +720,20 @@ impl Identifier {
             if let Some(r) = &iridium {
                 classify::confirm_iridium(&mut classification, r);
             }
+            // 802.11p on 5.9 GHz: the 10 MHz channel the target is in, when the capture holds it whole
+            let v2x = if wifi.is_none() && (5850e6..=5930e6).contains(&hz) && [1.0, 2.0].iter().any(|k| (fs - k * crate::v2x::FS).abs() < 1.0) {
+                // the ITS channels (10 MHz apart, 5860–5920 MHz) that the capture holds whole, nearest the target first
+                let reach = fs / 2.0 - 5e6 + 1e3;
+                let mut at: Vec<f64> =
+                    (0..7).map(|k| 5860e6 + 10e6 * k as f64 - center_hz).filter(|a| a.abs() <= reach && (a - off).abs() <= *w / 2.0 + 5e6).collect();
+                at.sort_by(|a, b| (a - off).abs().total_cmp(&(b - off).abs()));
+                at.into_iter().find_map(|a| crate::v2x::report(&iq, fs, center_hz, a))
+            } else {
+                None
+            };
+            if let Some(r) = &v2x {
+                classify::confirm_v2x(&mut classification, r);
+            }
             // both channels together are 70 kHz wide
             let (ais, ais_hz) = if f.width_hz < 100e3 { crate::ais::report(&iq, fs, center_hz, *off, *w).unzip() } else { (None, None) };
             if let Some(s) = &ais {
@@ -748,7 +768,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -876,15 +896,36 @@ impl Identifier {
                 }
                 "dme" | "tacan" => (None, Some((hz / 1e6).round() * 1e6)),
                 "iridium" => (None, iridium.as_ref().filter(|r| r.frames > 0).map(|_| crate::iridium::CHANNEL_HZ)),
+                "v2x" => (None, v2x.as_ref().map(|r| 5000e6 + 5e6 * r.channel as f64)),
                 "am_voice" => {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
                 _ => (None, None),
             };
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, freq_hz, channel_hz });
         }
         // plain objects and null for None, as the app's types expect (and as JSON export keeps them)
+        out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// A pulse capture (`PulseCapture`'s bytes) made at `fs` around `center_hz`: what each target's radar is.
+    pub fn identify_pulses(&mut self, bytes: &[u8], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64], keys: Vec<String>) -> Result<JsValue, JsValue> {
+        let cap = crate::radar::Capture::from_bytes(bytes).ok_or_else(|| JsValue::from_str("not a pulse capture"))?;
+        let mut out = Vec::new();
+        for ((off, w), key) in offsets.iter().zip(widths).zip(keys) {
+            let f = features::Features { width_hz: *w as f32, ..Default::default() };
+            let mut classification = classify::Classification { class: "unknown", family: "unknown", confidence: 0.2, evidence: Vec::new() };
+            // the capture holds the band it was tuned to; a target outside it heard none of these pulses
+            let radar = if off.abs() <= fs / 2.0 { crate::radar::report(&cap, center_hz + off) } else { None };
+            if let Some(r) = &radar {
+                classify::confirm_radar(&mut classification, r);
+            } else if cap.pulses.len() >= 30 && !cap.overflow {
+                classification.class = "tdma_bursts";
+                classification.confidence = 0.4;
+            }
+            out.push(Identified { radar, ..Identified::new(key, f, classification) });
+        }
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
@@ -1487,6 +1528,62 @@ impl AprsListener {
 #[wasm_bindgen]
 pub fn synth_aprs(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
     crate::aprs::synth_capture(lat, lon, t0, seconds, fs, offset_hz, seed as u64)
+}
+
+/// A pulse capture: IQ streamed at `fs` for several seconds, of which only the pulses are kept (radar.rs), handed over
+/// by `finish` as bytes for `Identifier::identify_pulses`.
+#[wasm_bindgen]
+pub struct PulseCapture {
+    fs: f64,
+    detector: crate::radar::Detector,
+}
+
+#[wasm_bindgen]
+impl PulseCapture {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64) -> Self {
+        Self { fs, detector: crate::radar::Detector::new(fs) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.detector.push_cs8(cs8);
+    }
+
+    /// Samples taken so far.
+    pub fn samples(&self) -> f64 {
+        self.detector.samples() as f64
+    }
+
+    pub fn finish(&mut self) -> Vec<u8> {
+        std::mem::replace(&mut self.detector, crate::radar::Detector::new(self.fs)).finish().to_bytes()
+    }
+}
+
+/// The demo's radars (radar.rs `demo`) as pulse captures at `fs`.
+#[wasm_bindgen]
+pub fn synth_radar(kind: &str, fs: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::radar::capture(&crate::radar::demo(kind, seed as u64), fs, seconds, seed as u64).to_bytes()
+}
+
+/// The demo's street on 5.9 GHz as cs8 at 10 MS/s, `offset_hz` from the centre: two cars, a bus, a tram, and a traffic
+/// light that sends its phases, its crossing's map and a roadworks warning.
+#[wasm_bindgen]
+pub fn synth_v2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    use crate::v2x::SynthStation;
+    let vehicle = |kind: u8, last: u8, period: f64| SynthStation {
+        kind,
+        mac: [0x02, 0x5E, 0x00, 0x00, 0x00, last.wrapping_add(seed as u8)],
+        messages: vec![2],
+        period_s: period,
+        phase_s: 0.011 * last as f64,
+        signed: true,
+        dsrc: false,
+        cause: (0, 0),
+        level: 0.45,
+    };
+    let light = SynthStation { messages: vec![4, 4, 5, 4, 1], signed: false, cause: (3, 0), level: 0.35, ..vehicle(15, 9, 0.1) };
+    let st = [vehicle(5, 1, 0.1), vehicle(5, 2, 0.25), vehicle(6, 3, 0.1), vehicle(11, 4, 0.2), light];
+    to_cs8(&crate::v2x::synth(&st, offset_hz, seconds, 0.02, seed as u64))
 }
 
 /// A long narrow capture: IQ streamed at `fs`, the band `offset_hz` from the tuned frequency moved to zero and

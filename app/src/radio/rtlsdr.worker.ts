@@ -4,7 +4,7 @@
 // others and carries on from the same step afterwards.
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, NarrowCapture, RtlSweep, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, NarrowCapture, PulseCapture, RtlSweep, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -604,6 +604,7 @@ function clipped(centerHz: number, g: number, clip: number): number {
 async function runCapture(c: Capture) {
   const dev = await device();
   sweepReady = false;
+  if (c.pulses) return pulseCapture(dev, c);
   if (c.narrow) return narrowCapture(dev, c);
   if (c.sampleRate > MAX_FS) throw new Error(`${c.sampleRate / 1e6} MS/s is more than RTL-SDR delivers`);
   await deadline(dev.setSampleRate(c.sampleRate));
@@ -653,6 +654,37 @@ async function narrowCapture(dev: RtlDevice, c: Capture) {
     post({ type: "capture", id: c.id, cs8: buf, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g, rms: 0 }, [buf]);
   } finally {
     nc.free();
+  }
+}
+
+/** Several seconds of a radar's band, of which only the pulses are kept (dsp/src/radar.rs), tuned to the target: the
+ *  detector takes out the DC spike. */
+async function pulseCapture(dev: RtlDevice, c: Capture) {
+  if (c.sampleRate > MAX_FS) throw new Error(`${c.sampleRate / 1e6} MS/s is more than RTL-SDR delivers`);
+  await deadline(dev.setSampleRate(c.sampleRate));
+  await deadline(dev.setCenterFrequency(c.centerHz));
+  // low: the noise a few levels up, so that the beam's pulses, 30 dB over the sidelobes, are not cut off
+  const g = await autoGain(dev, c.centerHz, c.sampleRate, PULSE_RMS);
+  const pc = new PulseCapture(c.sampleRate);
+  try {
+    const want = Math.round(c.sampleRate * c.seconds);
+    let skip = Math.round(c.sampleRate * 0.01) * 2;
+    await stream((b) => {
+      if (skip > 0) {
+        const k = Math.min(skip, b.length);
+        b = b.subarray(k);
+        skip -= k;
+      }
+      liveSpectrum(b, c.centerHz, c.sampleRate, g);
+      toCs8(b);
+      pc.push(b);
+      return pc.samples() < want;
+    });
+    const bytes = pc.finish();
+    const buf = bytes.buffer as ArrayBuffer;
+    post({ type: "capture", id: c.id, cs8: buf, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g, rms: 0 }, [buf]);
+  } finally {
+    pc.free();
   }
 }
 

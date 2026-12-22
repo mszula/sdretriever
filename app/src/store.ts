@@ -9,6 +9,7 @@ import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
+import { DECODED } from "./confirmed.ts";
 import { isBtc } from "./btc.ts";
 import { isGlider } from "./gliders.ts";
 import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
@@ -109,6 +110,12 @@ const TV = { ratePerHz: 8 / 7, seconds: 0.5 };
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
+/** Pulse radars: 10 s, of which only the pulses are kept (dsp/src/radar.rs), for what they repeat and two turns of an
+ *  approach radar's antenna (4–5 s); at 2.4 MS/s radars a few MHz away stay out. */
+const PULSE = { sampleRate: 2_400_000, seconds: 10 };
+/** V2X (802.11p): a 10 MHz ITS channel at its own rate, half a second for five messages of every vehicle; the filter
+ *  keeps the channel's edges. */
+const V2X = { sampleRate: 10_000_000, seconds: 0.5, filterHz: 9e6 };
 /** ACARS and AIS are read from the narrow captures, analysed about this long after they began. */
 const HEARD_AGO_MS = 3_000;
 /** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
@@ -429,7 +436,7 @@ export function radioLabel(id: RadioId): string {
 }
 
 /** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. */
-type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number };
+type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number; pulses?: boolean };
 /** `signals`: how many of the round's signals are done with once it is. */
 type CaptureJob = CapturePlan & { signals: number };
 
@@ -1065,16 +1072,17 @@ class Store {
           this.set({ recording: { key: rec.key, state: "ready", seconds: rec.seconds, sampleRate: rec.sampleRate, file, url: URL.createObjectURL(blob), bytes: blob.size } });
           break;
         }
-        if (import.meta.env.DEV) {
+        const job = this.sent.get(m.id);
+        this.sent.delete(m.id);
+        // a pulse capture is a list of pulses, not IQ
+        if (import.meta.env.DEV && !job?.pulses) {
           this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0) });
           if (this.dumps.length > 6) this.dumps.shift();
         }
-        const job = this.sent.get(m.id);
-        this.sent.delete(m.id);
         if (job) {
           this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id });
           this.identifierOf(id)?.postMessage(
-            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets } satisfies ToAnalysis,
+            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses } satisfies ToAnalysis,
             [m.cs8],
           );
         }
@@ -1556,6 +1564,11 @@ class Store {
   private jobsFor(id: RadioId, candidates: Candidate[]): CapturePlan[] {
     if (!candidates.length) return [];
     const p = PROFILES[this.snap.radios[id].kind];
+    // radars: a pulse capture each; vehicles on 5.9 GHz above Wi-Fi's channels: one of their own on each ITS channel
+    // (below, Wi-Fi's captures read them too)
+    const radar = candidates.filter((c) => isRadar(c.s, c.e)).map((c) => targetOf(c.s, c.e));
+    const v2x = candidates.filter((c) => !isRadar(c.s, c.e) && isV2x(c.s)).map((c) => targetOf(c.s, c.e));
+    candidates = candidates.filter((c) => !isRadar(c.s, c.e) && !isV2x(c.s));
     const all = Object.values(this.snap.radios).flatMap((r) => r.signals);
     // the sweep breaks a Wi-Fi channel into narrow pieces: off the BLE advertising channels they go with Wi-Fi
     // DAB ensembles (or pieces of them) in Band III get a capture of their own: whole frames at DAB's rate
@@ -1587,6 +1600,8 @@ class Store {
     const narrowSeconds = (ts: CaptureTarget[]) => (ts.every((t) => brief.has(t.key)) ? QUICK_S : p.narrow.seconds);
     const wide = mergeWide(others.filter((c) => c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ), all);
     return [
+      ...radar.map((t) => this.pulseJob(t)),
+      ...this.v2xJobs(v2x),
       ...cluster(narrow, p.narrow.span).map((ts) => this.job(ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
@@ -1640,6 +1655,21 @@ class Store {
   }
 
   /** A navaid: one long narrow capture centred on it. */
+  /** A radar: its pulses for several seconds, tuned to it. */
+  private pulseJob(t: CaptureTarget): CapturePlan {
+    return { centerHz: t.freqHz, sampleRate: PULSE.sampleRate, seconds: PULSE.seconds, targets: [t], pulses: true };
+  }
+
+  /** One capture per ITS channel (10 MHz, 5860–5920 MHz), centred on it. */
+  private v2xJobs(targets: CaptureTarget[]): CapturePlan[] {
+    const by = new Map<number, CaptureTarget[]>();
+    for (const t of targets) {
+      const c = 5860e6 + 10e6 * Math.max(0, Math.min(6, Math.round((t.freqHz - 5860e6) / 10e6)));
+      by.set(c, [...(by.get(c) ?? []), t]);
+    }
+    return [...by].map(([centerHz, ts]) => ({ centerHz, sampleRate: V2X.sampleRate, seconds: V2X.seconds, targets: ts, filterHz: V2X.filterHz }));
+  }
+
   private vorJob(t: CaptureTarget): CapturePlan {
     return { centerHz: t.freqHz, sampleRate: VOR.sampleRate, seconds: VOR.seconds, targets: [t], narrow: true };
   }
@@ -1690,7 +1720,7 @@ class Store {
     for (const t of job.targets) for (const k of keysOf(t)) this.tried.set(k, Date.now());
     if (job.carrierKhz !== undefined) this.lteTried.set(job.carrierKhz, Date.now());
     this.setRecognition();
-    this.toRadio(id, { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz });
+    this.toRadio(id, { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz, pulses: job.pulses });
   }
 
   /** How many captures the radio's recognition worker has still to answer. */
@@ -1790,6 +1820,8 @@ class Store {
           nfm: r.nfm,
           dme: r.dme,
           iridium: r.iridium,
+          radar: r.radar,
+          v2x: r.v2x,
         });
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
@@ -2872,8 +2904,29 @@ const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNam
 function capturable(s: DetectedSignal, e: Emitter | undefined, p: Profile): boolean {
   if (p.wide) return true;
   if (isTv(s, e) || lteOwn(e) || nrOwn(e)) return false;
-  return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s);
+  return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s) || isRadar(s, e);
 }
+
+/** What a pulse radar may be (dsp/src/radar.rs `in_bands`, ITU's allocations anywhere): secondary radar's
+ *  interrogations on 1030 MHz, and in L and S band whatever comes and goes at least 300 kHz wide (in 2.7–3.1 GHz,
+ *  where nothing else is allowed, steady ones too: their sidelobes); C band's weather radars at 5.6 GHz where they
+ *  are no wider than 5 MHz and not Wi-Fi. Not what a decoder named otherwise. */
+function isRadar(s: DetectedSignal, e?: Emitter): boolean {
+  const cls = e?.identity?.class;
+  if (cls && e?.identity?.confidence !== undefined && e.identity.confidence >= DECODED && !RADARS.has(cls)) return false;
+  const mhz = s.freq / 1e6;
+  const w = s.freq_hi - s.freq_lo;
+  if (mhz >= 1029 && mhz <= 1031) return s.kind !== "continuous";
+  if (w < 300e3) return false;
+  if (mhz >= 2700 && mhz <= 3100) return true;
+  if (s.kind === "continuous") return false;
+  return (mhz >= 1215 && mhz <= 1400) || (mhz >= 2690 && mhz <= 2700) || (mhz >= 5600 && mhz <= 5650 && w <= 5e6 && !cls?.includes("wifi"));
+}
+
+const RADARS = new Set(["radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar"]);
+
+/** What reaches into the ITS channels above Wi-Fi's (5895–5925 MHz): vehicles and roadside units, 802.11p. */
+const isV2x = (s: DetectedSignal) => s.freq >= 5850e6 && s.freq <= 5925e6 && s.freq_hi > 5897e6 && s.freq_hi - s.freq_lo >= 1e6;
 
 /** Wide targets in 2.4 GHz get a Wi-Fi capture (beacons decoded); 5 GHz Wi-Fi is OFDM and goes the usual way. */
 const isWifi = (t: CaptureTarget) => (t.freqHz >= 2400e6 && t.freqHz <= 2500e6) || isWifi5(t.freqHz);

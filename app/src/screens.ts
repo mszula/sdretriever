@@ -64,7 +64,7 @@ export const SCREENS: Screen[] = [
   {
     id: "aviation",
     label: msg("Aviation"),
-    about: msg("Aircraft, gliders and paragliders, air traffic radio, navigation beacons and satellites."),
+    about: msg("Aircraft, gliders and paragliders, air traffic radio, navigation beacons, radars and satellites."),
     bands: [
       // the airband, and the satellites of 137-138 MHz
       [108, 138],
@@ -75,12 +75,16 @@ export const SCREENS: Screen[] = [
       [960, 1215],
       // Iridium
       [1616, 1627],
+      // radars: L band, S band (airports, ships, weather), C band's weather radars
+      [1215, 1400],
+      [2690, 3100],
+      [5600, 5650],
     ],
   },
   {
     id: "voice",
     label: msg("Radio comms"),
-    about: msg("Radio amateurs, ships, emergency services, businesses, pagers, trains and cordless phones."),
+    about: msg("Radio amateurs, ships, emergency services, businesses, pagers, trains, cars and cordless phones."),
     bands: [
       [26, 28],
       [136, 175],
@@ -88,6 +92,8 @@ export const SCREENS: Screen[] = [
       // pagers
       [929, 932],
       [1880, 1930],
+      // vehicles and roadside units (V2X)
+      [5850, 5925],
     ],
   },
   {

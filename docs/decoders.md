@@ -113,6 +113,7 @@ NAN or Bluetooth long range.
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
+| Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
 CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel
@@ -152,8 +153,7 @@ pairs of 3.5 µs pulses a second: 12 µs apart on X channels, 30 µs on Y, 36 µ
 takes the pulses more than 12 dB over the noise, pairs them by spacing and height, and needs most of them in pairs at
 one spacing. The frequency and the spacing give the channel, and ICAO pairs each channel with a VOR or ILS frequency,
 so when that VOR was heard too its name goes beside the DME. A TACAN's replies also swell and fade at 15 and 135 Hz as
-its antenna turns, which a capture of half a second or more shows. Pulse radars, which also live in this band, are not
-recognised: a beam sweeps past a few times a minute, and a capture as wide as their pulses lasts 80 ms.
+its antenna turns, which a capture of half a second or more shows.
 
 Iridium's satellites call phones with ring alerts on 1626.27 MHz: bursts of QPSK at 25,000 symbols/s behind a unique
 word, in BCH (31,21) blocks that correct two bits. `iridium.rs` finds the bursts in a spectrogram, takes out a Doppler
@@ -162,6 +162,22 @@ satellite's number, the beams it was heard in, its height, and how many pages it
 the phone called, which is only counted, and the header the position of the beam, which would say where the listener
 is and is not shown. Both have been checked on synthetic signals only, with noise, a frequency offset and clock
 drift: no recording here has either.
+
+A pulse radar sends a short pulse a few hundred to a few thousand times a second, and its antenna turns, so its beam
+comes by once a turn for a few milliseconds and the sidelobes are all that is heard in between. A sweep catches a beam
+now and then, and a capture of the usual length (80 ms) almost never does, so a radar gets a capture of its own: 10 s
+at 2.4 MS/s, tuned to it, of which the radio worker keeps only the pulses (`Detector`: when, how wide, how far over
+the noise) and hands over a few hundred kB instead of 48 MB. `radar.rs` then groups pulses that belong to one
+transmission, finds the beam's passes as the moments within 8 dB of the strongest, and the turn from the time between
+their middles. The intervals between strong pulses give the PRF and, when a radar switches between a few intervals,
+the stagger; intervals that wander are jitter, and pulses at random are no radar at all. Nothing in the pulses names
+the radar, so the kind is a judgement from these features, and the frequency only rules out kinds that work nowhere
+in the world on it: an approach radar turns every 4 to 13 s in L or S band, a ship's or a harbour's every 1 to 3.4 s
+with short pulses between 2.9 and 3.1 GHz, a weather radar slower than every 10 s (or once in a capture) in S or C
+band. On 1030 MHz the interrogations of secondary radar have their own pattern, pulses 8 µs apart for mode A, 21 µs
+for mode C, a long one for mode S. A radar whose features fit none of these is a pulse radar and no more. It has been
+checked on synthetic radars only, with noise, a frequency offset, clock drift and sidelobes: no recording here has a
+real one.
 
 ## Voice networks and amateur radio
 
@@ -176,6 +192,7 @@ drift: no recording here has either.
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
+| Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, never where or who | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
 
 Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
 beforehand which of them a narrow channel carries. A mode counts only when its own check held (the CRC of D-STAR's
@@ -214,6 +231,18 @@ digital mode, pager or train claimed are tried. A narrow channel filter turns FM
 envelope, which once passed for AM speech, so `am.rs` now also needs more than half the power in the carrier's own
 line, as AM always has and FM with speech or a tone has not. Analogue FM has been checked on synthetic signals only:
 the recordings scanned here had none.
+
+Cars, buses, trams and traffic lights talk on 5.9 GHz with 802.11p, which is 802.11a's OFDM at half the clock in
+10 MHz channels: `wifi_ofdm.rs` reads it at 10 MS/s as it reads Wi-Fi at 20, and only frames with a good FCS count.
+Above Wi-Fi's channels (5895-5925 MHz) a channel gets a capture of its own at 10 MS/s for half a second; below, the
+20 MS/s captures of Wi-Fi read it too. `v2x.rs` takes broadcast data frames with LLC/SNAP and reads either
+GeoNetworking (ITS-G5, Europe and most of the world) or WSMP (DSRC, North America), through the IEEE 1609.2 wrapper,
+which signs a message but does not hide it. Under GeoNetworking and BTP comes ETSI's message in unaligned PER: a CAM
+says what kind of station sent it, a DENM what it warns of (roadworks, a stopped vehicle, an emergency vehicle
+coming), a traffic light sends its phases (SPaT) and the map of its crossing (MAP). Under WSMP comes an SAE J2735
+message (BSM, SPaT, MAP...). Both kinds of message say where the vehicle is, and its station ID and MAC address are
+pseudonyms that change every few minutes: neither leaves `v2x.rs`, where stations are only counted by kind. It has
+been checked on synthetic packets only, with noise, a frequency offset and clock drift: no recording here has one.
 
 ## Devices
 

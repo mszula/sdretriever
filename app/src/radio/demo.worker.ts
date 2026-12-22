@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_wpan, add_zwave } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -81,8 +81,11 @@ const SCENE: Emitter[] = [
   { mhz: 2462, widthKhz: 18000, db: 28, duty: 0.4 },
   { mhz: 2475, widthKhz: 2000, db: 20, duty: 0.05 }, // Zigbee and Thread, channel 25
   { mhz: 2654, widthKhz: 18000, db: 22, duty: 1 },
+  { mhz: 2800, widthKhz: 2000, db: 24, duty: 0.25 }, // the airport's surveillance radar, its beam here every 4.8 s
+  { mhz: 3050, widthKhz: 3000, db: 22, duty: 0.4 }, // a harbour's radar, every 2.5 s
   { mhz: 3649.56, widthKhz: 18000, db: 16, duty: 1 }, // 5G, band n78
   { mhz: 5180, widthKhz: 18000, db: 24, duty: 0.5 },
+  { mhz: 5900, widthKhz: 9000, db: 20, duty: 0.3 }, // ITS-G5's control channel: cars, a bus, a tram and a traffic light
 ];
 
 const ready = init();
@@ -209,6 +212,13 @@ function captured(id: number, cs8: Uint8Array, fs: number, centerHz: number, rms
   post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms }, [cs8.buffer as ArrayBuffer]);
 }
 
+/** A pulse capture with no pulses (dsp/src/radar.rs `Capture::to_bytes`): seconds, overflow, count. */
+function noPulses(seconds: number): Uint8Array {
+  const b = new Uint8Array(16);
+  new DataView(b.buffer).setFloat64(0, seconds, true);
+  return b;
+}
+
 let lastScan: ScanSettings | null = null;
 /** Recognition goes through its list: no sweeps meanwhile. */
 let hold = false;
@@ -241,7 +251,18 @@ const flightStart = performance.now();
 const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
 
 /** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
-function capture(id: number, centerHz: number, fs: number, seconds: number) {
+function capture(id: number, centerHz: number, fs: number, seconds: number, pulses = false) {
+  // a pulse capture is the radar's pulses, not IQ: the airport's and the harbour's, or none where there is no radar
+  if (pulses) {
+    const radar = ([[2800e6, "surveillance"], [3050e6, "marine"]] as const).find(([hz]) => Math.abs(hz - centerHz) < fs / 2);
+    captured(id, radar ? synth_radar(radar[1], fs, seconds, id) : noPulses(seconds), fs, centerHz, 0);
+    return;
+  }
+  // the vehicles on 5.9 GHz, in a capture of their channel at its own rate
+  if (fs === 10e6 && Math.abs(5900e6 - centerHz) < 1e3) {
+    captured(id, synth_v2x(5900e6 - centerHz, seconds, id), fs, centerHz, 20);
+    return;
+  }
   // the navaids, in the long narrow captures the app asks for in their band
   const navaid = [
     { hz: 113.75e6, radial: 245, ddm: 0, ident: "DMO" },
@@ -937,7 +958,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     } else await scan(m.settings);
   }
   else if (m.type === "hold") hold = m.on;
-  else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds);
+  else if (m.type === "capture") capture(m.id, m.centerHz, m.sampleRate, m.seconds, m.pulses);
   else if (m.type === "listen") listen(m.freqHz, m.settings, m.deemphasisUs);
   // a stop the store asked for goes unannounced: the store has ended the session already, and a late "ended" would
   // end the next one of the same kind it may have started on this radio meanwhile

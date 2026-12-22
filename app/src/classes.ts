@@ -7,6 +7,7 @@ import { ismIdentity, ismModel } from "./ism.ts";
 import { isMeter } from "./meters.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
+import { pulsesText } from "./radars.ts";
 
 export type Family =
   | "broadcast"
@@ -70,6 +71,12 @@ const CLASS_LABELS: Record<string, string> = {
   get meteor_lrpt() { return tr("Meteor weather satellite"); },
   get orbcomm() { return tr("Orbcomm satellite"); },
   get iridium() { return tr("Iridium satellite"); },
+  get radar_surveillance() { return tr("Surveillance radar"); },
+  get radar_marine() { return tr("Marine radar"); },
+  get radar_weather() { return tr("Weather radar"); },
+  get ssr() { return tr("Secondary radar"); },
+  get radar() { return tr("Pulse radar"); },
+  get v2x() { return tr("Vehicles (V2X)"); },
   get fm_voice() { return tr("FM voice"); },
   dme: "DME",
   tacan: "TACAN",
@@ -342,6 +349,21 @@ export function evidenceText(e: Evidence): string | null {
       return e.detail
         ? trn(e.value, "{n} ring alert, satellite {sat}", "{n} ring alerts, satellite {sat}", { sat: e.detail })
         : trn(e.value, "{n} ring alert", "{n} ring alerts");
+    case "radar_prf":
+      return pulsesText({ prf_hz: e.value, pri_us: Array.from({ length: Number(e.detail) || 1 }), jittered: e.detail === "jitter" });
+    case "radar_rotation_s":
+      return tr("turns every {s} s", { s: num(e.value, 1) });
+    case "radar_slower_s":
+      return tr("turns slower than every {s} s", { s: Math.floor(e.value) });
+    case "radar_width_us":
+      return tr("pulses {us} µs long", { us: num(e.value, 1) });
+    case "ssr_modes":
+      return tr("modes {list}", { list: e.detail ?? "" });
+    case "v2x_packets": {
+      // "ITS-G5 4": the standard and how many stations
+      const [standard, n] = (e.detail ?? "").split(" ");
+      return `${trn(e.value, "{n} {standard} packet", "{n} {standard} packets", { standard: standard ?? "" })}, ${trn(Number(n), "{n} station", "{n} stations")}`;
+    }
     case "iridium_bursts":
       return trn(e.value, "{n} Iridium burst", "{n} Iridium bursts");
     case "sonde_frames":

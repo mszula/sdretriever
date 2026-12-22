@@ -31,6 +31,7 @@ import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
 import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz } from "../analogue.ts";
+import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
 import { recent } from "../aircraft.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
@@ -471,6 +472,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const sondes = entries.filter((e) => e.identity?.sonde);
   const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm || e.identity?.iridium).sort(byFreq);
   const uat = entries.find((e) => e.identity?.uat?.aircraft.length);
+  const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const uatSky = uat ? recent(uat.identity!.uat!) : [];
   const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
@@ -576,6 +578,11 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      {radars.length > 0 && (
+        <Part title={tr("Radars")} note={trn(radars.length, "{n} radar", "{n} radars")}>
+          <Rows selected={selected} items={radars.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds), sub: radarFacts(e.identity!.radar!).join(", ") }))} />
+        </Part>
+      )}
       {satellites.length > 0 && (
         <Part title={tr("Satellites")}>
           <Rows
@@ -639,7 +646,10 @@ function VoiceSummary({ entries, selected }: Props) {
   const pagers = entries.filter((e) => e.identity?.pager);
   const trains = entries.filter((e) => e.identity?.eot);
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
-  const other = entries.filter((e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice);
+  const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
+  const other = entries.filter(
+    (e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
+  );
   const channel = useChannelRow();
   const items: Row[] = [
     ...tetra.map((e) => {
@@ -700,9 +710,14 @@ function VoiceSummary({ entries, selected }: Props) {
           />
         </Part>
       )}
+      {vehicles.length > 0 && (
+        <Part title={tr("Vehicles (V2X)")}>
+          <Rows selected={selected} items={vehicles.map((e) => ({ ...rowOf(e), name: e.emitter?.label || v2xName(e.identity!.v2x!), sub: v2xFacts(e.identity!.v2x!).join(", ") }))} />
+        </Part>
+      )}
       <AprsSection />
       <AisSection />
-      {items.length === 0 && analogue.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
+      {items.length === 0 && analogue.length === 0 && vehicles.length === 0 && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );
 }

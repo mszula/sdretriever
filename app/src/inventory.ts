@@ -10,6 +10,7 @@ import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeIridium, mergeMeteor, mergeOrbcomm, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
 import { mergeNbiot } from "./carriers.ts";
@@ -27,7 +28,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 25;
+export const RECOGNITION_VERSION = 26;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -81,10 +82,14 @@ export type Identity = Classification & {
   dme?: DmeHeard;
   /** Iridium's satellites heard here, over all captures. */
   iridium?: IridiumHeard;
+  /** A pulse radar: what its pulses repeat and the turn of its antenna, from the latest pulse capture. */
+  radar?: RadarHeard;
+  /** Vehicles and roadside units on an ITS channel: kinds and messages, never where they are or who. */
+  v2x?: V2xHeard;
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "radar" | "v2x">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -686,6 +691,8 @@ export class Inventory {
     if (more.nfm) e.identity.fmVoice = mergeFmVoice(old?.fmVoice, more.nfm, now);
     if (more.dme) e.identity.dme = { ...more.dme, at: now };
     if (more.iridium) e.identity.iridium = mergeIridium(old?.iridium, more.iridium, now);
+    if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
+    if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
     if (freq.measured !== null) e.identity.freqHz = freq.measured;
     if (freq.channel !== null) e.identity.channelHz = freq.channel;
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };

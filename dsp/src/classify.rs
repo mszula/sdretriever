@@ -225,13 +225,21 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // ICAO's DME band
         "dme" | "tacan" => &[(960.0, 1215.0)],
         "iridium" => &[(1616.0, 1626.5)],
+        // radars: secondary radar's interrogations, L band, S band, C band (of what the radios reach)
+        "ssr" => &[(1029.0, 1031.0)],
+        "radar_surveillance" => &[(1215.0, 1400.0), (2690.0, 3100.0)],
+        "radar_marine" => &[(2900.0, 3100.0)],
+        "radar_weather" => &[(2700.0, 3000.0), (5250.0, 5850.0)],
+        "radar" => &[(1029.0, 1031.0), (1215.0, 1400.0), (2690.0, 3100.0), (5250.0, 5850.0)],
+        // 802.11p: ITS-G5 and DSRC
+        "v2x" => &[(5850.0, 5925.0)],
         _ => return None,
     })
 }
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -476,6 +484,39 @@ pub fn confirm_dme(c: &mut Classification, r: &crate::dme::Report) {
     if r.tacan {
         c.evidence.push(ev("tacan_15hz", r.depth15));
     }
+}
+
+/// A pulse radar: pulses that repeat, and what their interval, width and the antenna's turn say of the kind. Nothing
+/// decodes a radar, so the kind stays a judgement by its features.
+pub fn confirm_radar(c: &mut Classification, r: &crate::radar::Report) {
+    c.class = match r.kind {
+        "surveillance" => "radar_surveillance",
+        "marine" => "radar_marine",
+        "weather" => "radar_weather",
+        "ssr" => "ssr",
+        _ => "radar",
+    };
+    c.family = "aviation";
+    c.confidence = if !r.jittered && r.pulses >= 50 { 0.9 } else { 0.8 };
+    let pri = if r.jittered { "jitter".to_string() } else { r.pri_us.len().to_string() };
+    c.evidence.push(ev_d("radar_prf", r.prf_hz, pri));
+    if let Some(s) = r.rotation_s {
+        c.evidence.push(ev("radar_rotation_s", s));
+    } else if let Some(s) = r.slower_than_s {
+        c.evidence.push(ev("radar_slower_s", s));
+    }
+    c.evidence.push(ev("radar_width_us", r.width_us));
+    if !r.modes.is_empty() {
+        c.evidence.push(ev_d("ssr_modes", r.modes.len() as f32, r.modes.join(", ")));
+    }
+}
+
+/// 802.11p: packets with a good FCS that carry GeoNetworking or WSMP and a message of the ITS stack.
+pub fn confirm_v2x(c: &mut Classification, r: &crate::v2x::Report) {
+    c.class = "v2x";
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("v2x_packets", r.packets as f32, format!("{} {}", r.standard, r.stations.len())));
 }
 
 /// Iridium: bursts with the downlink's unique word, and ring alerts whose header held.

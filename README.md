@@ -61,8 +61,8 @@ station while the HackRF keeps scanning.
 | TV | DVB-T2 | channel and transmission parameters |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, connections nearby |
-| Aviation | ADS-B, UAT, ACARS on VHF and VDL2, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites | aircraft, gliders and sondes on a map, drones, messages, bearings, the VOR a DME belongs to, satellites passing over, live audio |
-| Radio comms | TETRA, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, AIS, POCSAG and FLEX pagers, end-of-train devices | networks, talkgroups and radio IDs, a radio's squelch tone or code, stations and ships on a map, how busy pagers are, freight trains' brake pressure |
+| Aviation | ADS-B, UAT, ACARS on VHF and VDL2, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |
+| Radio comms | TETRA, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, AIS, POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, a radio's squelch tone or code, stations and ships on a map, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights and what they warn of |
 | Devices | over 200 protocols through rtl_433, wireless M-Bus, LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread, Z-Wave | weather sensors, remotes, meters, mesh nodes, smart home networks |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
@@ -77,9 +77,10 @@ SDRetriever does not transmit. From systems that are not meant for the public (5
 NXDN, dPMR, DECT, LoRaWAN, Bluetooth, Zigbee, Z-Wave) it reads only the open signalling a network uses to introduce
 itself. It does not decode calls or message contents, break encryption or track subscribers. From the public Meshtastic
 channel and from MeshCore adverts it shows what a node says about itself, but not text messages or coordinates. It
-shows which meter is on the air, but not its readings, how many pages a pager network or an Iridium satellite sends, but not to whom or what, and where a drone flies, but not where its operator stands. It
-shows a paraglider in the air and the name its pilot gave it, but not the pilot's messages or where they are on the
-ground, and an aircraft that hides its address stays hidden.
+shows which meter is on the air, but not its readings, how many pages a pager network or an Iridium satellite sends,
+but not to whom or what, which vehicles and traffic lights are on 5.9 GHz, but not where they are or who, and where a
+drone flies, but not where its operator stands. It shows a paraglider in the air and the name its pilot gave it, but
+not the pilot's messages or where they are on the ground, and an aircraft that hides its address stays hidden.
 
 What you may receive, record and share depends on where you live, so check the rules in your country.
 
