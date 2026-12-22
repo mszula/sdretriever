@@ -1094,6 +1094,8 @@ export type Identified = {
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */
   channel_hz: number | null;
+  /** A narrow signal's width, measured around `freq_hz` (the sweep's comes from its bins and can be many times wider). */
+  width_hz?: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
   /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's and Bluetooth Classic's too, as the same kind

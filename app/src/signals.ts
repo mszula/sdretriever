@@ -35,6 +35,12 @@ export function shownFreq(e: Entry): number {
   return e.identity?.channelHz ?? e.identity?.freqHz ?? e.s.freq;
 }
 
+/** How wide a signal is: a narrow one's width measured around that frequency or, before that, the sweep's, whose bins
+ *  can make it many times wider. */
+export function shownWidth(e: Entry): number {
+  return e.identity?.widthHz ?? e.s.freq_hi - e.s.freq_lo;
+}
+
 /** The band of one detection reaches the peak of the other (± 100 kHz), as Inventory.match has it. */
 function near(a: DetectedSignal, b: DetectedSignal): boolean {
   const tol = 100e3;

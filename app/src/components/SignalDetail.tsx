@@ -34,7 +34,7 @@ import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } fro
 import { causeText, messagesText, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
 import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
-import { kindText, shownFreq, type Entry } from "../signals.ts";
+import { kindText, shownFreq, shownWidth, type Entry } from "../signals.ts";
 import { recordingPlan, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
@@ -69,7 +69,10 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const ref = useCardInView(entry.key);
   const { s, emitter, identity } = entry;
   const freq = shownFreq(entry);
-  const width = s.freq_hi - s.freq_lo;
+  const width = shownWidth(entry);
+  // measured around the frequency the capture found, or the sweep's range
+  const { freqHz, widthHz } = identity ?? {};
+  const [lo, hi] = freqHz !== undefined && widthHz !== undefined ? [freqHz - widthHz / 2, freqHz + widthHz / 2] : [s.freq_lo, s.freq_hi];
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
   const canRecognize = store.canRecognize(s);
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
@@ -187,7 +190,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
             identity?.freqHz !== undefined && [tr("Frequency"), <Measured key="f" identity={identity} freqHz={identity.freqHz} />],
             [
               tr("Width"),
-              <span key="w" title={tr("{from} to {to}", { from: formatFreq(s.freq_lo), to: formatFreq(s.freq_hi) })}>
+              <span key="w" title={tr("{from} to {to}", { from: formatFreq(lo), to: formatFreq(hi) })}>
                 {formatWidth(width)}
               </span>,
             ],
@@ -292,9 +295,9 @@ function Plate({ entry, radios }: { entry: Entry; radios: RadioState[] }) {
  *  and an unknown signal is worth trying every way. */
 function ListenKey({ entry }: { entry: Entry }) {
   const snap = useStore();
-  const { s, emitter, identity } = entry;
+  const { emitter, identity } = entry;
   const freq = shownFreq(entry);
-  const width = s.freq_hi - s.freq_lo;
+  const width = shownWidth(entry);
   const l = snap.listening;
   const here = l && Math.abs(l.freqHz - freq) <= Math.max(width / 2, 10e3) ? l : null;
   // wide digital signals (LTE, Wi-Fi, DVB-T2…) sound like noise through any demodulator: no point offering it;

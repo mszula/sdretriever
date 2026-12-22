@@ -13,7 +13,7 @@ import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
 import { DEFAULT_RADIO } from "./radio/radios.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
-import { kindShort, shownFreq, type Entry } from "./signals.ts";
+import { kindShort, shownFreq, shownWidth, type Entry } from "./signals.ts";
 import { radioLabel, store, type Unchecked } from "./store.ts";
 import { sondeName } from "./sonde.ts";
 import { country } from "./tetra.ts";
@@ -100,7 +100,7 @@ const UNCHECKED: Record<Unchecked, string | null> = {
 /** What a decoder read, else how the signal looks: one line under the name. */
 export function entryFacts(e: Entry): string {
   return [
-    readings(e) || [formatWidth(e.s.freq_hi - e.s.freq_lo), kindShort(e.s), !e.identity && UNCHECKED[store.uncheckedWhy(e.s, e.radio)]].filter(Boolean).join(", "),
+    readings(e) || [formatWidth(shownWidth(e)), kindShort(e.s), !e.identity && UNCHECKED[store.uncheckedWhy(e.s, e.radio)]].filter(Boolean).join(", "),
     e.radio !== DEFAULT_RADIO && radioLabel(e.radio),
     e.heardAt !== undefined && tr("found {when}", { when: ago(e.heardAt) }),
   ]

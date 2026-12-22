@@ -84,9 +84,14 @@ picture, as above. Filtered phase shift keying can pass for levels of frequency,
 symbols give way to phase shift keying when that reads.
 
 The sweep sees a signal through bins tens of kHz wide: its frequency can be off the signal's middle and its width
-many times the signal's (a TETRA carrier's target lands 40 kHz off it, 400 kHz wide). A narrow signal is first found
-again within twice its width, where a channel as wide as it measured holds the most power, and gets a channel of its
-own there.
+many times the signal's (a TETRA carrier's target lands 40 kHz off it, 400 kHz wide). A narrow signal (under 100 kHz)
+is first found again within twice its width, where a channel as wide as it measured holds the most power, and gets a
+channel of its own there, in which `features.rs` measures all of it: width, spectrum, envelope, frequency levels and
+modulation. That is how an AM carrier or a bare carrier beside its target keeps its line in the middle. Its middle is
+the frequency a signal no decoder places is shown at, with the width measured there; wider signals are measured where
+their target says, so neighbouring carriers stay apart. Through a channel that narrow, 250 µs of noise now and then rose
+6 dB over the quietest and passed for a burst, so the envelope's windows there hold at least 16 over the channel's width
+(0.64 ms in 25 kHz).
 
 The class says only "PSK" or "FSK", with the modulation and the symbol rate as evidence, never a service, and a
 decoder's name replaces both. On synthetic signals with noise, a 700 Hz offset and 40 ppm of clock drift the rate

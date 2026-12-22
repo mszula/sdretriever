@@ -12,7 +12,7 @@ use crate::rds::decode_mpx;
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Envelope {
-    /// Fraction of 250 µs windows more than 6 dB above the quietest ones.
+    /// Fraction of 250 µs windows (longer in a narrow signal's own channel) more than 6 dB above the quietest ones.
     pub duty: f32,
     /// Median length of an active stretch, ms.
     pub burst_ms: f32,
@@ -77,6 +77,9 @@ pub struct Features {
     pub fsk: Option<Fsk>,
     /// The modulation and symbol rate, read blind (blind.rs).
     pub symbols: Option<crate::blind::Symbols>,
+    /// A narrow signal's middle from the analysed offset, Hz, where it clearly stands over the noise: the sweep's target
+    /// can lie tens of kHz beside it. The width and the rest are then measured around it. None for wider signals.
+    pub centre_hz: Option<f32>,
 }
 
 /// Symbol durations of OFDM standards (µs) and their guard intervals as fractions of Tu.
@@ -136,7 +139,7 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     // the channel filter's passband: past it the spectrum is the filter's stopband, far below the noise
     let pass_hz = (width_hz * 1.25).max(25e3) * 0.5;
     let (width, flatness, carrier, snr_db) = spectrum_shape(&x, fs_c, pass_hz);
-    let (envelope, bursts) = envelope(&x, fs_c);
+    let (envelope, bursts) = envelope(&x, fs_c, 250e-6);
     // OFDM sums many carriers, so its envelope varies a lot (Rayleigh, CV ≈ 0.52); a constant-envelope signal
     // that repeats itself (an FM station playing a tone) would otherwise pass the cyclic-prefix test
     let ofdm = if envelope.cv > 0.3 { ofdm(&x, fs_c, &bursts) } else { None };
@@ -157,72 +160,89 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
     } else {
         None
     };
-    let fsk = if envelope.cv < 0.35 && ofdm.is_none() { fsk(&x, fs_c, &bursts) } else { None };
-    // not for OFDM, a carrier (AM's phase stands still) or a station with a stereo pilot
+    // not for OFDM or a station with a stereo pilot
     let broadcast = fm.as_ref().is_some_and(|f| f.pilot_snr_db > 10.0 || f.rds_groups > 0);
-    let (symbols, fsk) = if ofdm.is_none() && carrier <= 10.0 && !broadcast {
-        let here = Channel { x: &x, fs: fs_c, width, bursts: &bursts };
-        blind(iq, fs, offset_hz, width_hz, here, fsk)
-    } else {
-        (None, fsk)
+    let mut f = Features { width_hz: width as f32, snr_db, flatness, carrier_db: carrier, envelope, ofdm, fm, ..Default::default() };
+    // The sweep sees a signal through bins tens of kHz wide: a narrow one's target can be many times wider than it and
+    // its frequency off the signal's middle. Such a signal is found again near its target, and what it looks like is
+    // measured in a channel of its own, as wide as it and around its middle, away from the noise and the neighbours the
+    // target also held. Wider signals are measured where the target says: adjacent carriers stay apart.
+    let own = if width > 0.0 { width.min(width_hz) } else { width_hz };
+    let first_cv = f.envelope.cv;
+    let narrow = (f.ofdm.is_none() && !broadcast && own < NARROW_HZ).then(|| narrow(iq, fs, offset_hz, width_hz, &x, fs_c, own));
+    let (c, first_levels) = match narrow.as_ref().and_then(|n| n.channel.as_ref()) {
+        Some((y, fs_y)) => {
+            let (w, flatness, carrier, snr_db) = spectrum_shape(y, *fs_y, (own * 1.25).max(25e3) * 0.5);
+            // windows long enough to hold the channel's noise steady: through a channel this narrow, 250 µs of noise
+            // alone now and then rose 6 dB over the quietest and passed for a burst
+            let (e, b) = self::envelope(y, *fs_y, (16.0 / (own * 1.25).max(25e3)).max(250e-6));
+            (f.width_hz, f.flatness, f.carrier_db, f.snr_db, f.envelope) = (w as f32, flatness, carrier, snr_db, e);
+            // the frequency levels of the target's channel, should its own show none
+            let first = (f.ofdm.is_none() && first_cv < 0.35).then(|| (x.as_slice(), fs_c, bursts));
+            (Measured { x: y, fs: *fs_y, width: w, bursts: b }, first)
+        }
+        None => (Measured { x: &x, fs: fs_c, width, bursts }, None),
     };
-    Features { width_hz: width as f32, snr_db, flatness, carrier_db: carrier, envelope, ofdm, fm, fsk, symbols }
+    let levels = if f.envelope.cv < 0.35 && f.ofdm.is_none() { fsk(c.x, c.fs, &c.bursts) } else { None };
+    let levels = levels.or_else(|| first_levels.and_then(|(x, fs_c, b)| fsk(x, fs_c, &b)));
+    // not for a carrier either: AM's phase stands still
+    (f.symbols, f.fsk) = if f.ofdm.is_none() && f.carrier_db <= 10.0 && !broadcast { blind(&c, levels) } else { (None, levels) };
+    // where the signal is, once it clearly stands over the noise of its channel
+    f.centre_hz = narrow.filter(|_| f.snr_db >= NARROW_SNR_DB).map(|n| n.shift as f32);
+    f
 }
 
-/// A channel cut for a signal, with what was measured on it.
-struct Channel<'a> {
+/// Narrower than this, a signal is found again near its target and measured in a channel of its own.
+const NARROW_HZ: f64 = 100e3;
+/// A narrow signal's centre counts once it stands this far over the noise of its channel (noise alone: about 3 dB).
+const NARROW_SNR_DB: f32 = 6.0;
+
+/// A channel cut for a signal, with the width and bursts measured on it.
+struct Measured<'a> {
     x: &'a [Complex32],
     fs: f64,
     width: f64,
-    bursts: &'a [u32],
+    bursts: Vec<u32>,
 }
 
-/// The modulation read blind (blind.rs), and the frequency levels that go with it (none when it found phase shift
-/// keying: those levels were the steps of its phase). The sweep sees a signal through bins tens of kHz wide: its width
-/// can be many times the signal's, and its frequency off the signal's middle. A narrow signal then gets a channel cut
-/// afresh, as wide as it measured and around its own centre.
-fn blind(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64, here: Channel, levels: Option<Fsk>) -> (Option<crate::blind::Symbols>, Option<Fsk>) {
-    let own = if here.width > 0.0 { here.width.min(width_hz) } else { width_hz };
+/// A narrow signal found again near its target.
+struct Narrow {
+    /// Where its middle is from the target, Hz.
+    shift: f64,
+    /// The channel cut around it, as wide as it measured, and its rate; none when the target's channel was close enough.
+    channel: Option<(Vec<Complex32>, f64)>,
+}
+
+/// Finds a narrow signal `own` wide near its target (`offset_hz`, `width_hz` wide), whose channel `x` at `fs_c` was cut
+/// by `channelize`, and cuts it a channel of its own when the target was off its middle or much wider than it.
+fn narrow(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64, x: &[Complex32], fs_c: f64, own: f64) -> Narrow {
     // the first channel, and the wider one cut to look for the signal around it if that one was too narrow: a channel
     // lying inside either is cut from it, with far fewer samples than the capture
     let first = (width_hz * 1.25).max(25e3);
+    let reach = (width_hz / 2.0).max(2.0 * own).max(50e3).min(0.3 * fs);
     let mut wider: Option<(Vec<Complex32>, f64, f64)> = None;
-    let shift = if own < 100e3 {
-        let reach = (width_hz / 2.0).max(2.0 * own).max(50e3).min(0.3 * fs);
-        if reach + own <= 0.5 * first {
-            centre_of(here.x, here.fs, own, reach)
-        } else {
-            let (z, fs_z) = channelize(iq, fs, offset_hz, 2.0 * reach);
-            let s = centre_of(&z, fs_z, own, reach);
-            wider = Some((z, fs_z, (2.5 * reach).max(25e3)));
-            s
-        }
+    let shift = if reach + own <= 0.5 * first {
+        centre_of(x, fs_c, own, reach)
     } else {
-        0.0
+        let (z, fs_z) = channelize(iq, fs, offset_hz, 2.0 * reach);
+        let s = centre_of(&z, fs_z, own, reach);
+        wider = Some((z, fs_z, (2.5 * reach).max(25e3)));
+        s
     };
-    let cut = |shift: f64, w: f64| {
-        let need = shift.abs() + 0.5 * (w * 1.25).max(25e3);
-        match &wider {
-            _ if need <= 0.5 * first => channelize(here.x, here.fs, shift, w),
-            Some((z, fs_z, pass)) if need <= 0.5 * pass => channelize(z, *fs_z, shift, w),
-            _ => channelize(iq, fs, offset_hz + shift, w),
-        }
-    };
-    let fresh = (shift.abs() > own / 16.0 || width_hz > 2.0 * own).then(|| {
-        let (y, fs_y) = cut(shift, own);
-        let (w, _, _, _) = spectrum_shape(&y, fs_y, (own * 1.25).max(25e3) * 0.5);
-        let (e, b) = envelope(&y, fs_y);
-        (y, fs_y, w, e, b)
+    let need = shift.abs() + 0.5 * (own * 1.25).max(25e3);
+    let channel = (shift.abs() > own / 16.0 || width_hz > 2.0 * own).then(|| match &wider {
+        _ if need <= 0.5 * first => channelize(x, fs_c, shift, own),
+        Some((z, fs_z, pass)) if need <= 0.5 * pass => channelize(z, *fs_z, shift, own),
+        _ => channelize(iq, fs, offset_hz + shift, own),
     });
-    let (c, levels) = match &fresh {
-        Some((y, fs_y, w, e, b)) => {
-            let k = if e.cv < 0.35 { fsk(y, *fs_y, b) } else { None };
-            (Channel { x: y, fs: *fs_y, width: *w, bursts: b }, k.or(levels))
-        }
-        None => (here, levels),
-    };
+    Narrow { shift, channel }
+}
+
+/// The modulation read blind (blind.rs) in the channel `c`, and the frequency levels that go with it (none when it found
+/// phase shift keying: those levels were the steps of its phase).
+fn blind(c: &Measured, levels: Option<Fsk>) -> (Option<crate::blind::Symbols>, Option<Fsk>) {
     // bursts a millisecond long at least; noise breaks a weak continuous signal into scraps, and then all of it
-    let mut parts: Vec<(usize, usize)> = active(c.bursts).into_iter().filter(|(a, b)| (b - a) as f64 >= c.fs * 1e-3).collect();
+    let mut parts: Vec<(usize, usize)> = active(&c.bursts).into_iter().filter(|(a, b)| (b - a) as f64 >= c.fs * 1e-3).collect();
     if parts.iter().map(|(a, b)| b - a).sum::<usize>() < 4096 {
         parts = vec![(0, c.x.len())];
     }
@@ -352,9 +372,10 @@ fn median(mut v: Vec<f64>) -> f64 {
 /// Samples outside any burst.
 const QUIET: u32 = u32::MAX;
 
-/// Envelope statistics and, per sample, the number of the burst it belongs to (QUIET outside bursts).
-fn envelope(x: &[Complex32], fs: f64) -> (Envelope, Vec<u32>) {
-    let w = ((fs * 250e-6) as usize).max(8);
+/// Envelope statistics over windows `window_s` long and, per sample, the number of the burst it belongs to (QUIET
+/// outside bursts).
+fn envelope(x: &[Complex32], fs: f64, window_s: f64) -> (Envelope, Vec<u32>) {
+    let w = ((fs * window_s) as usize).max(8);
     let pw: Vec<f64> = x.chunks(w).map(|c| c.iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / c.len() as f64).collect();
     let mut s = pw.clone();
     s.sort_by(f64::total_cmp);
@@ -779,6 +800,37 @@ mod tests {
         assert!((f.envelope.duty - 0.3).abs() < 0.08, "duty {}", f.envelope.duty);
         assert!((f.envelope.period_ms.expect("period") - 100.0).abs() < 5.0, "{:?}", f.envelope);
         assert!((f.envelope.burst_ms - 30.0).abs() < 3.0);
+    }
+
+    #[test]
+    fn a_narrow_signal_beside_a_wide_target_is_measured_where_it_is() {
+        // the sweep's bins are tens of kHz wide: a TETRA carrier's target can land 40 kHz below it and 400 kHz wide
+        let fs = 4_560_000.0;
+        let tetra = cs8_to_complex(&crate::tetra::synth_capture(&crate::tetra::demo_cell(), 0.5, fs, 300e3, 1));
+        let mut rng = Rng(6);
+        let carrier: Vec<Complex32> = (0..(fs * 0.5) as usize)
+            .map(|i| Complex32::from_polar(0.4, ((i as f64 * 300e3 / fs).fract() * std::f64::consts::TAU) as f32) + Complex32::new(0.01 * rng.gauss(), 0.01 * rng.gauss()))
+            .collect();
+        let am = cs8_to_complex(&crate::am::synth_capture(fs, 300e3, 0.6, 0.3, 0.1, 0.01, 3));
+        for (err, width) in [(-42e3, 392e3), (20e3, 250e3), (0.0, 24.5e3)] {
+            let f = analyze(&tetra, fs, 300e3 + err, width);
+            let at = f.centre_hz.expect("centre") as f64 + err;
+            assert!(at.abs() < 300.0, "{err}: {at}");
+            assert!((20e3..27e3).contains(&f.width_hz), "{err}: {}", f.width_hz);
+            assert_eq!(crate::classify::classify(&f).class, "psk_continuous", "{err}");
+            // a carrier is told by its line in the middle, and AM by its carrier: both need to be where it is
+            for (what, x, class) in [("carrier", &carrier, "carrier"), ("AM", &am, "am")] {
+                let f = analyze(x, fs, 300e3 + err, width);
+                assert!((f.centre_hz.expect("centre") as f64 + err).abs() < 300.0, "{what} {err}: {:?}", f.centre_hz);
+                assert_eq!(crate::classify::classify(&f).class, class, "{what} {err}: {f:?}");
+            }
+        }
+        // wide signals are measured where the target says: an LTE carrier keeps its width, and no centre
+        let f = analyze(&ofdm_signal(1024, 600, 72, 200, 0.5, 1), 15.36e6, 0.0, 9e6);
+        assert!(f.centre_hz.is_none() && f.width_hz > 8e6, "{} {:?}", f.width_hz, f.centre_hz);
+        // noise has no middle
+        let noise: Vec<Complex32> = (0..(fs * 0.5) as usize).map(|_| Complex32::new(0.05 * rng.gauss(), 0.05 * rng.gauss())).collect();
+        assert!(analyze(&noise, fs, 300e3, 25e3).centre_hz.is_none());
     }
 
     #[test]

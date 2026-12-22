@@ -31,7 +31,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 30;
+export const RECOGNITION_VERSION = 32;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -53,6 +53,8 @@ export type Identity = Classification & {
   /** Measured in the capture (the sweep knows only its 100 kHz bin) and, when the service has one, on its raster. */
   freqHz?: number;
   channelHz?: number;
+  /** A narrow signal's width, measured in the capture around `freqHz` (the sweep's can be many times wider). */
+  widthHz?: number;
   /** 433/868 MHz devices rtl_433 heard here, newest message per device. */
   ism?: { devices: IsmDevice[]; at: number };
   /** A DAB ensemble and its stations, over all captures (labels come round in the FIC once a second). */
@@ -621,7 +623,7 @@ export class Inventory {
     adsb: AdsbReport | null = null,
     tetra: TetraCell | null = null,
     dect: DectReport | null = null,
-    freq: { measured: number | null; channel: number | null } = { measured: null, channel: null },
+    freq: { measured: number | null; channel: number | null; width?: number | null } = { measured: null, channel: null },
     ism: IsmEvent[] | null = null,
     wifi: WifiReport | null = null,
     dab: DabReport | null = null,
@@ -713,8 +715,12 @@ export class Inventory {
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
-    if (freq.measured !== null) e.identity.freqHz = freq.measured;
-    if (freq.channel !== null) e.identity.channelHz = freq.channel;
+    // where the capture found the signal, and how wide: under an answer it did not replace, only if it saw the same
+    if (fresh || c.class === e.identity.class) {
+      if (freq.measured !== null) e.identity.freqHz = freq.measured;
+      if (freq.channel !== null) e.identity.channelHz = freq.channel;
+      if (freq.width != null) e.identity.widthHz = freq.width;
+    }
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
     if (rds) e.rds = rds;
     e.tries = waitsForMore(e) ? (e.tries ?? 0) + 1 : 0;

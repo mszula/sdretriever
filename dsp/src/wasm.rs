@@ -374,6 +374,9 @@ struct Identified {
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
     channel_hz: Option<f64>,
+    /// A narrow signal's width, measured in the capture around `freq_hz`, Hz (the sweep's comes from bins tens of kHz
+    /// wide and can be many times the signal's).
+    width_hz: Option<f64>,
 }
 
 impl Identified {
@@ -426,6 +429,7 @@ impl Identified {
             packet: None,
             freq_hz: None,
             channel_hz: None,
+            width_hz: None,
         }
     }
 }
@@ -1037,11 +1041,18 @@ impl Identifier {
                 }
                 _ => (None, None),
             };
+            // where the features found a narrow signal, for one that no decoder placed; and its width, where that is
+            // where it is shown
+            let measured = f.centre_hz.map(|c| center_hz + off + c as f64);
+            let freq_hz = if freq_hz.is_some() || channel_hz.is_some() { freq_hz } else { measured };
+            let width_hz = measured
+                .filter(|m| freq_hz.is_some_and(|f0| (f0 - m).abs() <= (f.width_hz as f64 / 2.0).max(2e3)))
+                .map(|_| f.width_hz as f64);
             // the modulation read blind gives way to a decoder's name
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, dsc, packet, freq_hz, channel_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, radar: None, v2x, dsc, packet, freq_hz, channel_hz, width_hz });
         }
         out
     }
@@ -2317,5 +2328,38 @@ mod demo_tests {
         add_meter_n(&mut alone, fs, centre, 5.8);
         let out = id.identified(&alone, fs, centre, &[169.3824e6 - centre], &[294e3], vec!["meter".into()]);
         assert_eq!(out[0].classification.class, "wmbus");
+    }
+
+    /// The sweep's bins are tens of kHz wide: a narrow signal's target can lie 40 kHz beside it and be 400 kHz wide.
+    /// A signal no decoder names is shown where it is and as wide as it is, as one a decoder names is.
+    #[test]
+    fn a_narrow_signal_is_shown_where_it_is_not_where_the_sweep_put_it() {
+        let (fs, centre, at) = (4.56e6, 424.8e6, 425.0125e6);
+        let cell = synth_tetra(fs, at - centre, 0.5, 1);
+        // π/4-DQPSK at 18 kBd as TETRA sends it, but with no synchronisation bursts: nothing reads it
+        let mut g = crate::voice::Lcg(3);
+        let mut phase = 0f32;
+        let symbols: Vec<Complex32> = (0..9000)
+            .map(|_| {
+                phase += (2 * ((g.next() + 0.5) * 4.0) as usize % 8 + 1) as f32 * std::f32::consts::FRAC_PI_4;
+                Complex32::from_polar(1.0, phase)
+            })
+            .collect();
+        let pass = crate::psk::Pass { seconds: 0.5, fs, offset_hz: at - centre + 300.0, doppler_hz_s: 0.0, drift_ppm: 20.0, noise: 0.0, start_s: 0.0 };
+        let x = crate::psk::place(&symbols, 18_000.0, 0.35, false, &pass, 3);
+        let p = x.iter().map(|v| v.norm_sqr() as f64).sum::<f64>() / x.len() as f64;
+        let k = 0.25 / p.sqrt() as f32;
+        let n = noise(x.len(), 0.25 * 10f32.powf(-25.0 / 20.0) * (fs as f32 / 24.3e3).sqrt() / 2f32.sqrt(), 4);
+        let plain = to_cs8(&x.iter().zip(&n).map(|(v, e)| v * k + e).collect::<Vec<_>>());
+        let mut id = Identifier::new();
+        for (what, cs8, class, f0) in [("TETRA", cell, "tetra", at), ("π/4-DQPSK", plain, "psk_continuous", at + 300.0)] {
+            for (err, width) in [(-42e3, 392e3), (20e3, 250e3)] {
+                let r = &id.identified(&cs8, fs, centre, &[at - centre + err], &[width], vec!["t".into()])[0];
+                assert_eq!(r.classification.class, class, "{what} {err}");
+                let (f, w) = (r.freq_hz.expect("frequency"), r.width_hz.expect("width"));
+                assert!((f - f0).abs() < 500.0, "{what} {err}: {f}");
+                assert!((20e3..27e3).contains(&w), "{what} {err}: {w}");
+            }
+        }
     }
 }

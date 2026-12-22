@@ -2,7 +2,7 @@
 import { num, tr } from "./i18n.ts";
 import type { ListenMode, ListenSettings } from "./radio/protocol.ts";
 import { region } from "./region.ts";
-import { shownFreq, type Entry } from "./signals.ts";
+import { shownFreq, shownWidth, type Entry } from "./signals.ts";
 
 export type ModeInfo = {
   mode: ListenMode;
@@ -59,7 +59,7 @@ export function guessMode(e: Entry): ListenMode {
   if (mhz >= fmLo && mhz < fmHi) return "wfm";
   if (mhz >= 108 && mhz <= 137) return "am"; // the airband is AM everywhere
   if (mhz < 30) return mhz < 10 ? "lsb" : "usb";
-  const width = e.s.freq_hi - e.s.freq_lo;
+  const width = shownWidth(e);
   if (width >= 150e3 && width <= 300e3 && e.s.kind === "continuous") return "wfm";
   // remotes and sensors mostly switch the carrier on and off: AM makes their packets audible
   // the short-range bands of every region: 315 and 902–928 MHz in the Americas, 433 and 863–870 MHz elsewhere

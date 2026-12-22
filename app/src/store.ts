@@ -1759,7 +1759,7 @@ class Store {
         if (id === undefined) continue;
         const at = carriersAt(r, this.inventory.emitters.get(id)?.freq);
         const ism = cardAndBeside(r.ism, r.classification.class).card;
-        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice, r.nbiot, {
+        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz, width: r.width_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice, r.nbiot, {
           pager: r.pager,
           eot: r.eot,
           uat: r.uat,
