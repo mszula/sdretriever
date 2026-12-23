@@ -55,9 +55,29 @@ const licences: Plugin = {
   },
 };
 
+// The picture a pasted link shows (public/social.png) needs a full address, which only the build knows: SITE_URL, for
+// example https://sdretriever.example. Without it a link shows the name and the description.
+const site = process.env.SITE_URL?.replace(/\/+$/, "");
+const social: Plugin = {
+  name: "sdretriever-social",
+  transformIndexHtml: () => {
+    if (!site) return [];
+    const meta = (attrs: Record<string, string>) => ({ tag: "meta", attrs, injectTo: "head" as const });
+    return [
+      meta({ property: "og:url", content: `${site}/` }),
+      meta({ property: "og:image", content: `${site}/social.png` }),
+      meta({ property: "og:image:width", content: "1200" }),
+      meta({ property: "og:image:height", content: "630" }),
+      meta({ property: "og:image:alt", content: "The SDRetriever logo under a dial with the names of radio signals" }),
+      meta({ name: "twitter:card", content: "summary_large_image" }),
+    ];
+  },
+};
+
 export default defineConfig({
   plugins: [
     react(),
+    social,
     dumps,
     licences,
     VitePWA({

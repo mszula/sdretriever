@@ -38,9 +38,10 @@ type Props = {
   onHover?: (h: Hover | null) => void;
 };
 
-const ROW = 19;
-const TOP = 4;
-const FLAG_FONT = "600 13px 'Radio Canada Variable', 'Segoe UI', system-ui, sans-serif";
+/** The height of a row of names, and the space above the first. */
+export const ROW = 19;
+export const TOP = 4;
+export const FLAG_FONT = "600 13px 'Radio Canada Variable', 'Segoe UI', system-ui, sans-serif";
 
 export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T>(null);
@@ -79,7 +80,7 @@ export function useLivePaint(paint: () => void, deps: unknown[]) {
 }
 
 let ruler: CanvasRenderingContext2D | null = null;
-function textWidth(text: string): number {
+export function textWidth(text: string): number {
   ruler ??= document.createElement("canvas").getContext("2d");
   if (!ruler) return text.length * 6.6;
   ruler.font = FLAG_FONT;
@@ -209,30 +210,7 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
             ))}
           {selected && <Chosen ax={ax} e={selected} top={base - height} height={height} />}
           {out && ax.parts.map((p, i) => <OutOfReach key={i} p={p} ax={ax} out={out} top={base - height} height={height} />)}
-          {ax.parts.map((p, i) => {
-            const ticks = ticksOf(p);
-            const first = i === 0 ? ticks.find((t) => t.mhz !== undefined) : undefined;
-            return (
-              <g key={i}>
-                <line className="tick big" x1={p.x0} x2={p.x1} y1={base} y2={base} />
-                {ticks.map((t, j) => (
-                  <g key={j}>
-                    <line className={t.big ? "tick big" : "tick"} x1={t.x} x2={t.x} y1={base} y2={base + (t.big ? 11 : 8)} />
-                    {t.mhz !== undefined && (
-                      <text x={t.x} y={base + 24} textAnchor={t.x < 14 ? "start" : t.x > width - 18 ? "end" : "middle"}>
-                        {tickText(t, t === first && roomForUnit(ticks, t))}
-                      </text>
-                    )}
-                  </g>
-                ))}
-                {i > 0 && <line className="tick big" x1={p.x0} x2={p.x0} y1={base - 14} y2={base + 8} />}
-                {i < ax.parts.length - 1 && <line className="tick big" x1={p.x1} x2={p.x1} y1={base - 14} y2={base + 8} />}
-              </g>
-            );
-          })}
-          {bands.map((b) => (
-            <rect key={b.key} className="band" data-fam={b.ink} x={b.x0} y={base + 1} width={Math.max(1, b.x1 - b.x0)} height={6} />
-          ))}
+          <Print ax={ax} base={base} bands={bands} />
           {named.map((b) => (
             <text key={b.key} className="faint" x={(b.x0 + b.x1) / 2} y={base + 39} textAnchor="middle">
               {b.label}
@@ -286,6 +264,39 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
   );
 }
 
+/** What is printed under a dial: the scale and the strip of the band plan. */
+export function Print({ ax, base, bands }: { ax: Axis; base: number; bands: Strip[] }) {
+  const { width } = ax;
+  return (
+    <>
+      {ax.parts.map((p, i) => {
+        const ticks = ticksOf(p);
+        const first = i === 0 ? ticks.find((t) => t.mhz !== undefined) : undefined;
+        return (
+          <g key={i}>
+            <line className="tick big" x1={p.x0} x2={p.x1} y1={base} y2={base} />
+            {ticks.map((t, j) => (
+              <g key={j}>
+                <line className={t.big ? "tick big" : "tick"} x1={t.x} x2={t.x} y1={base} y2={base + (t.big ? 11 : 8)} />
+                {t.mhz !== undefined && (
+                  <text x={t.x} y={base + 24} textAnchor={t.x < 14 ? "start" : t.x > width - 18 ? "end" : "middle"}>
+                    {tickText(t, t === first && roomForUnit(ticks, t))}
+                  </text>
+                )}
+              </g>
+            ))}
+            {i > 0 && <line className="tick big" x1={p.x0} x2={p.x0} y1={base - 14} y2={base + 8} />}
+            {i < ax.parts.length - 1 && <line className="tick big" x1={p.x1} x2={p.x1} y1={base - 14} y2={base + 8} />}
+          </g>
+        );
+      })}
+      {bands.map((b) => (
+        <rect key={b.key} className="band" data-fam={b.ink} x={b.x0} y={base + 1} width={Math.max(1, b.x1 - b.x0)} height={6} />
+      ))}
+    </>
+  );
+}
+
 function tickText(t: Tick, unit: boolean): string {
   const mhz = t.mhz!;
   if (mhz >= 1000 && mhz % 100 === 0 && !t.digits) return `${num(mhz / 1000, mhz % 1000 ? 1 : 0)} GHz`;
@@ -318,10 +329,10 @@ function OutOfReach({ p, ax, out, top, height }: { p: Axis["parts"][0]; ax: Axis
 
 // ---------- the strip of the band plan ----------
 
-type Strip = { key: string; x0: number; x1: number; ink: string | undefined; label: string | null };
+export type Strip = { key: string; x0: number; x1: number; ink: string | undefined; label: string | null };
 
 /** Bands that touch and print in the same ink are one stripe; its label is the band plan's, when it fits. */
-function bandStrip(ax: Axis): Strip[] {
+export function bandStrip(ax: Axis): Strip[] {
   const out: Strip[] = [];
   let run: { x0: number; ink: string; labels: Map<string, number> } | null = null;
   const end = (x1: number) => {

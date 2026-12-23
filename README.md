@@ -118,9 +118,11 @@ settings, under Secrets and variables → Actions:
 
 - the variable `CLOUDFLARE_ACCOUNT_ID`
 - the secret `CLOUDFLARE_API_TOKEN`, a token made from the "Edit Cloudflare Workers" template
+- optionally the variable `SITE_URL`, the address of the app, so that a link to it shows a picture
 
 The build contains rtl_433 and other open source packages. Their licences go out with it in `licences.txt`, linked from
-the settings page next to the source code. If you publish a changed version, point that link to your code.
+the bottom of every page next to the source code. If you publish a changed version, point that link to your code (`REPO`
+in `app/src/project.ts`).
 
 ## Contributing
 

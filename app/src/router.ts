@@ -8,8 +8,8 @@ import type { ScreenId } from "./screens.ts";
 import type { Selection } from "./signals.ts";
 
 /** The home page ("Around you"), the spectrum (the expert's view with every signal), a group's page, the journal,
- *  the settings. Unknown signals live on the spectrum page; /unknown leads there. */
-export type Page = "overview" | "spectrum" | Exclude<ScreenId, "unknown"> | "journal" | "settings";
+ *  the settings, about the project. Unknown signals live on the spectrum page; /unknown leads there. */
+export type Page = "overview" | "spectrum" | Exclude<ScreenId, "unknown"> | "journal" | "settings" | "about";
 
 const PATHS: Record<Page, string> = {
   overview: "",
@@ -23,6 +23,7 @@ const PATHS: Record<Page, string> = {
   devices: "devices",
   journal: "journal",
   settings: "settings",
+  about: "about",
 };
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");

@@ -64,7 +64,7 @@ a { color: inherit; }
   padding: 0 18px;
   border: 0; border-radius: var(--radius-key);
   background-color: var(--key); color: var(--on-key);
-  font-weight: 600; white-space: nowrap; cursor: pointer;
+  font-weight: 600; white-space: nowrap; text-decoration: none; cursor: pointer;
   box-shadow: var(--frame), 0 var(--travel) 0 var(--edge);
   margin-bottom: var(--travel);
   transition: transform 90ms ease-out, box-shadow 90ms ease-out;

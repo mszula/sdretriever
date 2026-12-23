@@ -75,6 +75,8 @@ jobs:
         working-directory: app
       - run: npm run build
         working-directory: app
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
       - uses: actions/upload-artifact@v7
         if: vars.CLOUDFLARE_ACCOUNT_ID != ''
         with:

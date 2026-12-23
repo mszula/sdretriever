@@ -52,7 +52,6 @@ export function SettingsPanel() {
       <LocationSettings />
       <GpsSettings gps={snap.gps} />
       <SavedSignals />
-      <About />
     </>
   );
 }
@@ -388,23 +387,6 @@ function SavedSignals() {
         >
           {tr("Delete all")}
         </Button>
-      </div>
-    </Part>
-  );
-}
-
-/** The licence asks for the source code to be offered along with the app. */
-function About() {
-  return (
-    <Part title={tr("About")}>
-      <p>{tr("SDRetriever is free software under the GNU GPL, version 3 or later. You can read, change and share its code.")}</p>
-      <div className="line">
-        <a className="link" href="https://github.com/mszula/sdretriever" target="_blank" rel="noreferrer">
-          {tr("Source code")}
-        </a>
-        <a className="link" href={`${import.meta.env.BASE_URL}licences.txt`} target="_blank">
-          {tr("Licences")}
-        </a>
       </div>
     </Part>
   );

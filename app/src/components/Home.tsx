@@ -27,7 +27,9 @@ import { recent } from "../aircraft.ts";
 import { modesHeard } from "../voice.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
+import { AboutParts } from "./About.tsx";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
+import { DemoDial } from "./DemoDial.tsx";
 import { JournalLine } from "./Journal.tsx";
 import { Mark } from "./Mark.tsx";
 import { openCard } from "./parts.tsx";
@@ -484,44 +486,62 @@ function Recent() {
   );
 }
 
-/** Before any radio: what SDRetriever is, how to start, and the demo for anyone without one (or without WebUSB). */
+/** Before any radio: what SDRetriever is, how to start, the demo for anyone without one (or without WebUSB), and the
+ *  project behind it. */
 function Welcome() {
   const snap = useStore();
   const connect = (kind?: RadioKind) => void store.connect(kind).catch(() => {});
+  const demo = `${import.meta.env.BASE_URL}?demo`;
   return (
-    <div className="start">
-      <div>
-        <h1 className="t-title">{tr("What's on the air around you")}</h1>
-        <p className="lede">
-          {tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
-        </p>
-        {snap.usbSupported ? (
-          <div className="acts">
-            <Key big onClick={() => connect("hackrf")}>
-              {tr("Connect {radio}", { radio: "HackRF" })}
-            </Key>
-            <Key big light onClick={() => connect("rtlsdr")}>
-              {tr("Connect {radio}", { radio: "RTL-SDR" })}
-            </Key>
-            <Key big light onClick={() => connect()}>
-              {tr("Another radio")}
-            </Key>
-          </div>
-        ) : (
-          <p>
-            <strong>{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</strong>
+    <>
+      <div className="start">
+        <div>
+          <h1 className="t-title">{tr("What's on the air around you")}</h1>
+          <p className="lede">
+            {tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
           </p>
-        )}
-        <p>
-          {tr("No radio at hand?")}{" "}
-          <a className="link" href={`${import.meta.env.BASE_URL}?demo`}>
-            {tr("Try the demo")}
-          </a>
-          , {tr("with synthetic signals and no hardware.")}
-        </p>
-        <p className="t-small muted">{tr("SDRetriever has no server. Signals, names and places stay in this browser.")}</p>
+          {snap.usbSupported ? (
+            <>
+              <div className="acts">
+                <Key big onClick={() => connect("hackrf")}>
+                  {tr("Connect {radio}", { radio: "HackRF" })}
+                </Key>
+                <Key big light onClick={() => connect("rtlsdr")}>
+                  {tr("Connect {radio}", { radio: "RTL-SDR" })}
+                </Key>
+                <Key big light onClick={() => connect()}>
+                  {tr("Another radio")}
+                </Key>
+              </div>
+              <p>
+                {tr("No radio at hand?")}{" "}
+                <a className="link" href={demo}>
+                  {tr("Try the demo")}
+                </a>
+                , {tr("with synthetic signals and no hardware.")}
+              </p>
+            </>
+          ) : (
+            <>
+              <a className="key big" href={demo}>
+                {tr("Try the demo")}
+              </a>
+              <p>{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>
+            </>
+          )}
+        </div>
+        <Mark size={300} />
       </div>
-      <Mark size={300} />
-    </div>
+      <section className="demo" aria-label={tr("The dial in the demo")}>
+        <DemoDial />
+        <div className="say">
+          <span>{tr("The dial in the demo")}</span>
+          <a className="link" href={demo}>
+            {tr("Open the demo")}
+          </a>
+        </div>
+      </section>
+      <AboutParts />
+    </>
   );
 }

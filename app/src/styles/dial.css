@@ -2,7 +2,7 @@
 
 /* ---------- the dial ---------- */
 /* the light is shared by the glass and by the pressed page key, which hangs below it */
-.lid { --glass: var(--lamp); --glass-ink: var(--on-lamp); --glass-ink-2: var(--on-lamp-2); --glass-needle: var(--needle-lit); }
+.lid, .demo { --glass: var(--lamp); --glass-ink: var(--on-lamp); --glass-ink-2: var(--on-lamp-2); --glass-needle: var(--needle-lit); }
 .lid.lit-off { --glass: var(--lamp-off); --glass-ink: var(--on-lamp-off); --glass-ink-2: var(--on-lamp-off); }
 .lid:not(.lit-off) .glass { --key: var(--on-lamp); --on-key: var(--on-chassis); --key-edge: var(--key-glass-edge); --focus: var(--on-lamp); }
 .glass {
@@ -40,6 +40,12 @@
 .dial line.needle { stroke: var(--glass-needle); stroke-width: 3; }
 .dial .needle rect { fill: var(--glass-needle); }
 .dial .needle text { fill: var(--on-chassis); }
+
+/* the picture of a lit dial on the first page: nothing in it can be clicked */
+.dial.still { pointer-events: none; }
+.dial.still .held { fill: var(--glass-ink); opacity: 0.2; }
+.dial.still .floor { fill: var(--glass-ink); }
+.dial.still .peak { fill: var(--fam-lit); }
 
 /* what is under the cursor, in one place that does not move */
 .readout { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; min-height: 48px; padding: 6px var(--gutter) 2px; }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { AboutParts, Footer } from "./components/About.tsx";
 import { DEFAULT_VIEW, fullView, type View } from "./components/Dial.tsx";
 import { Glass } from "./components/Glass.tsx";
 import { Home } from "./components/Home.tsx";
@@ -24,6 +25,7 @@ function title(page: Page): string {
   if (page === "spectrum") return tr("Spectrum");
   if (page === "journal") return tr("Journal");
   if (page === "settings") return tr("Settings");
+  if (page === "about") return tr("About the project");
   return tr(SCREENS.find((s) => s.id === page)!.label);
 }
 
@@ -97,6 +99,13 @@ export function App() {
         <SettingsPanel />
       </>
     );
+  } else if (page === "about") {
+    content = (
+      <>
+        <PageHead title={title(page)} />
+        <AboutParts />
+      </>
+    );
   } else {
     const mine = entries.filter((e) => screenOf(e) === page);
     const devices = heardDevices(entries, store.devicesBeside());
@@ -122,6 +131,7 @@ export function App() {
           </div>
         )}
       </div>
+      <Footer page={page} />
       <Receiver />
     </div>
   );
