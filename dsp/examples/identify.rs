@@ -31,7 +31,7 @@ fn main() {
         confirm_lte(&mut c, &lte);
     }
     let adsb = if fs >= 2.0e6 && f.envelope.duty < 0.5 && f.envelope.burst_ms <= 0.5 && f.width_hz >= 0.5e6 {
-        sdretriever_dsp::adsb::report(&iq, fs, target - center)
+        sdretriever_dsp::adsb::report(&iq, fs, center, target - center)
     } else {
         None
     };

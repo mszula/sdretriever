@@ -28,6 +28,8 @@ use crate::filter::{kaiser, lowpass, resample_poly, ComplexDecimator};
 use crate::fm::Mixer;
 
 pub const FS: f64 = 2e6;
+/// Transponders all over the world reply on this one frequency.
+pub const CHANNEL_HZ: f64 = 1090e6;
 const OVERLAP: usize = 400; // a long frame is 16 + 224 samples
 const CHARS: &[u8; 64] = b"#ABCDEFGHIJKLMNOPQRSTUVWXYZ##### ###############0123456789######";
 /// DFs whose parity is overlaid with the address.
@@ -916,6 +918,14 @@ fn mode_ac(y: &[Complex32], frames: &[Frame]) -> Vec<ModeAc> {
             && (0..=14).all(|k| at(c1 + (k as f64 - 0.5) * step) < 0.6 * lvl)
             && pulse(c1 - step) < 0.4 * lvl
             && pulse(c2 + step) < 0.4 * lvl;
+        // A reply stands out of what is around it (20 µs on both sides), not only out of the recording: in a burst of
+        // something else, with silence for the rest of the time, every peak is strong. The reply's own pulses are among
+        // these samples and raise their median by a fifth.
+        ok = ok && {
+            let mut around = m[(c1 as usize).saturating_sub(40)..(c2 as usize + 40).min(m.len())].to_vec();
+            let mid = around.len() / 2;
+            lvl > 5.0 * *around.select_nth_unstable_by(mid, f32::total_cmp).1
+        };
         if ok && code != 0 {
             let e = heard.entry(code).or_default();
             e.0 += 1;
@@ -957,8 +967,10 @@ pub fn to_mode_s_rate(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex3
     if (fs1 - FS).abs() < 1.0 { x } else { resample_poly(&x, 2000, (fs1 / 1e3).round() as usize) }
 }
 
-/// Mode S frames near `offset_hz` in a capture; None without a single aircraft (see `Tracker::aircraft`).
-pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
+/// Mode S frames near `offset_hz` in a capture around `center_hz`; None without a single aircraft (see
+/// `Tracker::aircraft`) or reply. A CRC tells Mode S anywhere, also in a receiver's image. Replies to modes A and C have
+/// nothing to check them by, so they count only where transponders reply.
+pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Option<Report> {
     let y = to_mode_s_rate(iq, fs, offset_hz);
     let mut d = Demodulator::new();
     let (mut frames, mut ap) = d.push(&y);
@@ -969,7 +981,8 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     t.add(&frames, &ap, FS);
     let seconds = y.len() as f64 / FS;
     let aircraft = t.aircraft(seconds, f64::INFINITY);
-    let mode_ac = mode_ac(&y, &frames);
+    let on_channel = (center_hz + offset_hz - CHANNEL_HZ).abs() <= 5e6;
+    let mode_ac = if on_channel { mode_ac(&y, &frames) } else { Vec::new() };
     if aircraft.is_empty() && mode_ac.is_empty() {
         return None;
     }
@@ -1525,7 +1538,7 @@ mod tests {
         let fleet = demo_fleet(52.23, 21.01);
         for (fs, off) in [(4.56e6, 250e3), (20e6, -3e6)] {
             let iq = cs8_to_complex(&synth_capture(&fleet, 30.0, if fs > 5e6 { 0.3 } else { 1.5 }, fs, off, 3));
-            let r = report(&iq, fs, off).expect("report");
+            let r = report(&iq, fs, CHANNEL_HZ - off, off).expect("report");
             assert!(r.aircraft.len() >= 3, "{fs}: {:?}", r.aircraft.iter().map(|a| &a.icao).collect::<Vec<_>>());
         }
     }
@@ -1537,7 +1550,7 @@ mod tests {
         let x = cs8_to_complex(&synth_cs8(std::slice::from_ref(&a), 0.0, 1.5, 3.0, 9));
         let mut y = resample_poly(&x, 57, 25);
         Mixer::new(-250e3, 4.56e6).process(&mut y);
-        let r = report(&y, 4.56e6, 250e3).expect("report");
+        let r = report(&y, 4.56e6, CHANNEL_HZ - 250e3, 250e3).expect("report");
         assert_eq!(r.aircraft.len(), 1);
         assert_eq!(r.aircraft[0].callsign.as_deref(), Some("TEST123"));
         assert!(r.mode_ac.is_empty(), "{:?}", r.mode_ac);
@@ -1573,7 +1586,7 @@ mod tests {
         for (fs, off) in [(2e6, 0.0), (4.56e6, 250e3)] {
             let mut y = if fs == 2e6 { x.clone() } else { resample_poly(&x, 57, 25) };
             Mixer::new(-off, fs).process(&mut y);
-            let r = report(&y, fs, off).expect("report");
+            let r = report(&y, fs, CHANNEL_HZ - off, off).expect("report");
             let codes: Vec<(&str, Option<i32>)> = r.mode_ac.iter().map(|m| (m.code.as_str(), m.altitude_ft)).collect();
             for want in [("7700", None), ("2615", None)] {
                 assert!(codes.contains(&want), "{fs}: {codes:?}");
@@ -1597,5 +1610,34 @@ mod tests {
             }
         }
         assert!(mode_ac(&x, &[]).is_empty());
+    }
+
+    /// Something else in short bursts with silence between them, as a recording at 208 MHz had it (0.36 ms every 4 ms):
+    /// peaks that fall into place are far over the silence, but only four times over the burst itself.
+    #[test]
+    fn peaks_in_bursts_are_no_reply() {
+        let mut rng = Lcg(3);
+        let mut x: Vec<Complex32> = (0..2_000_000)
+            .map(|i| Complex32::new(if i % 8000 < 728 { 6.0 } else { 0.0 } + 0.4 * rng.gauss(), 0.4 * rng.gauss()))
+            .collect();
+        // the two framing pulses and those of the code 1014, on a grid of 1.45 µs
+        for burst in 0..250 {
+            for k in [0, 1, 2, 13, 14] {
+                x[burst * 8000 + 300 + (k as f64 * 2.9).round() as usize] = Complex32::new(25.0, 0.0);
+            }
+        }
+        let heard = mode_ac(&x, &[]);
+        assert!(heard.is_empty(), "{heard:?}");
+    }
+
+    /// Without a CRC a reply is one only where transponders reply; an aircraft's Mode S frames are its own anywhere.
+    #[test]
+    fn replies_without_a_check_count_only_on_their_channel() {
+        let a = SynthAircraft { amplitude: 40.0, squawk: 0x2615, ..test_aircraft(0.0) };
+        let x = cs8_to_complex(&synth_cs8(std::slice::from_ref(&a), 0.0, 1.5, 3.0, 9));
+        let on = report(&x, FS, CHANNEL_HZ, 0.0).expect("on the channel");
+        assert!(on.mode_ac.iter().any(|m| m.code == "2615"), "{:?}", on.mode_ac);
+        let off = report(&x, FS, 208.064e6, 0.0).expect("an image");
+        assert_eq!((off.aircraft.len(), off.mode_ac.len()), (1, 0), "{:?}", off.mode_ac);
     }
 }

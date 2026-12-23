@@ -733,7 +733,7 @@ impl Identifier {
                 classify::confirm_nr(&mut classification, &nr);
             }
             // short pulse trains: try Mode S, then Bluetooth LE advertising; the CRC decides
-            let adsb = if adsb_candidate(&f, fs) { crate::adsb::report(&iq, fs, *off) } else { None };
+            let adsb = if adsb_candidate(&f, fs) { crate::adsb::report(&iq, fs, center_hz, *off) } else { None };
             if let Some(r) = &adsb {
                 classify::confirm_adsb(&mut classification, r);
             }
@@ -2837,7 +2837,7 @@ mod demo_tests {
             assert_eq!((r.telegrams.len(), r.telegrams[0].mode, r.telegrams[0].number.as_str()), (1, "N", "20261222"), "{r:?}");
         }
         let iq = cs8_to_complex(&synth_adsb(4.56e6, 0.0, 300.0, 1.5, 52.23, 21.01, 6));
-        let r = crate::adsb::report(&iq, 4.56e6, 0.0).expect("ADS-B");
+        let r = crate::adsb::report(&iq, 4.56e6, 1090e6, 0.0).expect("ADS-B");
         let codes: Vec<&str> = r.mode_ac.iter().map(|m| m.code.as_str()).collect();
         assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
     }

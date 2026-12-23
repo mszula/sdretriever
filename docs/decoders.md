@@ -470,12 +470,14 @@ signals. The two recordings of 1090 MHz here have no aircraft close enough, and 
 Transponders without Mode S still answer secondary radar in modes A and C: two framing pulses 20.3 µs apart and up
 to twelve code pulses between them, a squawk set by the pilot or, in reply to mode C, the altitude in Gillham's Gray
 code. A reply does not say which question it answers, so both meanings are shown, the altitude only up to 60,000 ft,
-where aircraft fly. `adsb.rs` looks for them in the same
-capture as Mode S frames: the framing pulses must stand well over the noise (six times the median), the slots must be
-clearly on or off, and a code must come back three times. Codes 7500, 7600 and 7700 are a hijacking, a radio failure
-and an emergency. The replies have been checked on synthetic signals among Mode S frames; on the two recordings of
-1090 MHz here, which have no transponder close enough, the rule of six times the noise keeps out the false codes that
-noise peaks made before.
+where aircraft fly. `adsb.rs` looks for them in the same capture as Mode S frames: the framing pulses must stand well
+over the noise (six times the median of the capture, and five times that of the 20 µs around the reply), the slots must
+be clearly on or off, and a code must come back three times. Codes 7500, 7600 and 7700 are a hijacking, a radio failure
+and an emergency. A reply has no checksum, so it counts only on 1090 MHz, the one frequency transponders reply on
+everywhere; a Mode S frame with a good checksum counts anywhere. The replies have been checked on synthetic signals
+among Mode S frames; on the two recordings of 1090 MHz here, which have no transponder close enough, the rule of six
+times the noise keeps out the false codes that noise peaks made before. The rule of five came from a recording at
+208 MHz, where something else sends 0.36 ms bursts: over the silence between them every peak was strong enough.
 
 With the location on, the aircraft card and the aviation page draw how far the antenna hears: the farthest place an
 aircraft was heard at, in each 10° sector of the compass, from the aircraft kept for the visit (`reach.ts`). A position
