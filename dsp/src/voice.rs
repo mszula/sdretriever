@@ -1,7 +1,8 @@
 //! Digital voice besides DMR: D-STAR (dstar.rs), Yaesu System Fusion (ysf.rs) and M17 (m17.rs), which radio amateurs
 //! use, P25 Phase 1 (p25.rs), used by emergency services and others in North America, Australia and elsewhere, and
-//! NXDN (nxdn.rs) and dPMR (dpmr.rs), the narrow modes of businesses. What comes out is who talks to whom. Voice is
-//! never decoded, nor is anything encrypted.
+//! NXDN (nxdn.rs) and dPMR (dpmr.rs), the narrow modes of businesses. What comes out is who talks to whom, and from
+//! the amateurs' modes also the text a radio sends along to everybody and where it says it is. Voice is never decoded,
+//! nor is anything encrypted, nor a text that goes with a call to one person.
 //!
 //! Most of them send 4800 symbols a second in a 12.5 kHz channel, so one FM receiver feeds their decoders, and each
 //! looks for its own frames. dPMR and the slower NXDN send 2400 in 6.25 kHz: a second receiver with a narrower filter
@@ -43,6 +44,11 @@ pub struct Call {
     /// Only P25, NXDN and M17 say; the others have no such field.
     pub encrypted: Option<bool>,
     pub emergency: bool,
+    /// What the radio wrote to everybody along with the voice (D-STAR, M17).
+    pub text: Option<String>,
+    /// Where it last said it is, degrees (D-STAR, YSF, M17).
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
     pub first_s: f64,
     pub last_s: f64,
     /// The end of the transmission was heard.
@@ -88,6 +94,8 @@ pub(crate) struct Sign {
     pub group: Option<bool>,
     pub encrypted: Option<bool>,
     pub emergency: bool,
+    pub text: Option<String>,
+    pub place: Option<(f64, f64)>,
     pub end: bool,
 }
 
@@ -129,13 +137,17 @@ impl Summary {
         // frames repeat the names, or carry only some of them: whatever does not contradict the last call belongs to it
         let agrees = |a: &Option<String>, b: &Option<String>| a.is_none() || b.is_none() || a == b;
         let last = self.calls.iter_mut().rev().find(|c| c.mode == s.mode);
-        match last.filter(|c| !c.ended && s.first_s - c.last_s < CALL_GAP_S && agrees(&c.from, &s.from) && agrees(&c.to, &s.to)) {
+        let after = match last.filter(|c| !c.ended && s.first_s - c.last_s < CALL_GAP_S && agrees(&c.from, &s.from) && agrees(&c.to, &s.to)) {
             Some(c) => {
                 c.from = c.from.take().or(s.from);
                 c.to = c.to.take().or(s.to);
                 c.group = c.group.or(s.group);
                 c.encrypted = s.encrypted.or(c.encrypted);
                 c.emergency |= s.emergency;
+                c.text = s.text.or(c.text.take());
+                if let Some((lat, lon)) = s.place {
+                    (c.lat, c.lon) = (Some(lat), Some(lon));
+                }
                 c.ended |= s.end;
                 c.last_s = c.last_s.max(s.last_s);
                 for v in s.via {
@@ -143,21 +155,32 @@ impl Summary {
                         c.via.push(v);
                     }
                 }
+                Some(c)
             }
             // an end alone (P25 repeaters send them while nobody talks) is not a call
-            None if s.end && s.from.is_none() && s.to.is_none() => {}
-            None => self.calls.push(Call {
-                mode: s.mode,
-                from: s.from,
-                to: s.to,
-                via: s.via,
-                group: s.group,
-                encrypted: s.encrypted,
-                emergency: s.emergency,
-                first_s: s.first_s,
-                last_s: s.last_s,
-                ended: s.end,
-            }),
+            None if s.end && s.from.is_none() && s.to.is_none() => None,
+            None => {
+                self.calls.push(Call {
+                    mode: s.mode,
+                    from: s.from,
+                    to: s.to,
+                    via: s.via,
+                    group: s.group,
+                    encrypted: s.encrypted,
+                    emergency: s.emergency,
+                    text: s.text,
+                    lat: s.place.map(|p| p.0),
+                    lon: s.place.map(|p| p.1),
+                    first_s: s.first_s,
+                    last_s: s.last_s,
+                    ended: s.end,
+                });
+                self.calls.last_mut()
+            }
+        };
+        // who is called may come after the text: one that goes to a single station is not for everybody
+        if let Some(c) = after.filter(|c| c.group == Some(false)) {
+            c.text = None;
         }
     }
 }

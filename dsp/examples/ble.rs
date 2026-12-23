@@ -45,5 +45,8 @@ fn main() {
             d.names,
             d.tx_power
         );
+        if let Some(s) = &d.sensor {
+            println!("    {s:?}");
+        }
     }
 }

@@ -14,6 +14,9 @@ fn main() {
             for p in &r.aircraft {
                 println!("{p:?}");
             }
+            for w in &r.weather {
+                println!("{} {} {}", w.kind, w.place, w.text);
+            }
             println!("{} frames, {} uplinks from {} stations in {:.1} s, {} ms", r.frames, r.uplinks, r.stations, r.seconds, t.elapsed().as_millis());
         }
         None => println!("no UAT"),

@@ -14,6 +14,7 @@ use serde::Serialize;
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
 use crate::remote_id::{self, Drone};
+use crate::ble_sensors::{self, Sensor};
 
 const SPB: usize = 4;
 const AA: u32 = 0x8E89_BED6;
@@ -245,6 +246,8 @@ pub struct Device {
     pub ibeacon: Option<(String, u16, u16)>,
     /// Remote ID, gathered from its messages.
     pub drone: Option<Drone>,
+    /// What a sensor measured, when its advertisements say it to everybody.
+    pub sensor: Option<Sensor>,
     pub level_db: f32,
     pub freq_offset_hz: f32,
     /// Devices with the same index are probably one radio behind several (rotating) addresses: same level and
@@ -303,7 +306,7 @@ pub fn devices(packets: &[Packet]) -> Vec<Device> {
         *d.pdu_types.entry(PDU_NAMES[typ as usize]).or_default() += 1;
         levels.push(p.level_db);
         offsets.push(p.freq_offset_hz);
-        read_ad(ad, d);
+        read_ad(ad, adv, d);
         if ad.len() >= 12 {
             d.payloads.insert(ad.to_vec());
         }
@@ -353,7 +356,8 @@ fn group_radios(ds: &mut [Device]) {
     }
 }
 
-fn read_ad(data: &[u8], d: &mut Device) {
+/// `from`: the advertiser's address, as on air.
+fn read_ad(data: &[u8], from: &[u8], d: &mut Device) {
     let mut i = 0;
     while i < data.len() && data[i] != 0 {
         let n = data[i] as usize;
@@ -379,6 +383,9 @@ fn read_ad(data: &[u8], d: &mut Device) {
                     0xFE2C => d.fast_pair = Some(if body.len() == 3 { (body[0] as u32) << 16 | (body[1] as u32) << 8 | body[2] as u32 } else { 0 }),
                     0xFEAA if !body.is_empty() => d.eddystone = Some(body[0]),
                     remote_id::BLE_UUID => d.drone = Drone::from_ble(d.drone.take(), body),
+                    ble_sensors::BTHOME => measured(d, ble_sensors::bthome(body)),
+                    ble_sensors::MIBEACON => measured(d, ble_sensors::mibeacon(body)),
+                    ble_sensors::ENVIRONMENT => measured(d, ble_sensors::open_thermometer(body, from)),
                     _ => {}
                 }
             }
@@ -391,12 +398,19 @@ fn read_ad(data: &[u8], d: &mut Device) {
                     0x004C => apple(body, d),
                     0x0006 if body.len() >= 2 && body[0] == 0x01 => d.ms_cdp = Some(body[1] & 0x1F),
                     0x0006 if body.len() >= 2 && body[0] == 0x03 => d.swift_pair = true,
+                    ble_sensors::RUUVI => measured(d, ble_sensors::ruuvi(body)),
                     _ => {}
                 }
             }
             _ => {}
         }
         i += 1 + n;
+    }
+}
+
+fn measured(d: &mut Device, s: Option<Sensor>) {
+    if let Some(s) = s {
+        d.sensor = Some(ble_sensors::merge(d.sensor.take(), s));
     }
 }
 
@@ -442,6 +456,9 @@ fn category(d: &Device) -> &'static str {
     }
     if d.drone.is_some() {
         return "drone";
+    }
+    if d.sensor.as_ref().is_some_and(|s| !s.readings.is_empty() || s.format == "bthome") {
+        return "sensor";
     }
     if d.apple.contains(&0x07) {
         return "apple_headphones";
@@ -669,6 +686,26 @@ mod tests {
         assert_eq!((ds.len(), ds[0].category), (1, "drone"));
         let d = ds[0].drone.as_ref().unwrap();
         assert_eq!((d.id.as_deref(), d.height_m, d.heading_deg), (Some(remote_id::DEMO_SERIAL), Some(60.0), Some(200.0)));
+    }
+
+    #[test]
+    fn a_thermometer_says_what_it_measured() {
+        // BTHome over two packets, one reading in each, with noise and the carrier 30 kHz off
+        let packet = |object: &[u8]| {
+            let mut pl = vec![0x66u8, 0x55, 0x44, 0x33, 0x22, 0xC1, 0x02, 0x01, 0x06];
+            pl.extend([object.len() as u8 + 4, 0x16, 0xD2, 0xFC, 0x40]);
+            pl.extend(object);
+            modulate(37, &[&[0x42u8, pl.len() as u8], &pl[..]].concat(), 8e6, 3000)
+        };
+        let mut x = [packet(&[0x02, 0xCA, 0x09]), packet(&[0x03, 0xBF, 0x13])].concat();
+        let mut g = crate::voice::Lcg(9);
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = *v * Complex32::from_polar(1.0, (std::f64::consts::TAU * 30e3 * i as f64 / 8e6) as f32) + Complex32::new(g.next(), g.next()) * 0.05;
+        }
+        let ds = devices(&decode(&x, 8e6, 0.0));
+        assert_eq!((ds.len(), ds[0].category), (1, "sensor"));
+        let s = ds[0].sensor.as_ref().unwrap();
+        assert_eq!(s.readings.iter().map(|r| (r.what, r.value)).collect::<Vec<_>>(), [("temperature_C", 25.06), ("humidity", 50.55)]);
     }
 
     #[test]

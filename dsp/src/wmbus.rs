@@ -1,15 +1,15 @@
 //! Wireless M-Bus meters (EN 13757-4): water, heat, gas and electricity meters that call out every few seconds to
 //! minutes. Modes T and C on 868.95 MHz, 100 kchip/s 2-FSK, ±50 kHz; mode N in six 12.5 kHz channels at 169.4 MHz,
 //! 2.4 or 4.8 kbit/s GFSK, ±2.4 kHz, where gas meters go farther. Read here: who made the meter, its number and what
-//! it measures, which the link layer always sends in the clear, and whether the rest is encrypted. A meter's reading
-//! is somebody's consumption; where a telegram carries it with real encryption, or in a format we do not parse, it
-//! stays out. Diehl/IZAR water meters in the PRIOS format are the exception: their payload is not encrypted, only
-//! scrambled with one of two long-published keys, so `prios` unscrambles it (volume, last month, battery, alarms).
-//! The DSP decodes it; whether to show it is the app's decision, because it is still somebody's consumption.
+//! it measures, which the link layer always sends in the clear, whether the rest is encrypted, and the readings of a
+//! telegram that is not: the standard's records (mbus.rs), and those of Diehl/IZAR water meters in the PRIOS format,
+//! whose payload is only scrambled with one of two long-published keys (`prios`). Most meters encrypt theirs (AES,
+//! with a key of each meter's own). The DSP decodes a reading; whether to show it is the app's decision, because it is
+//! somebody's consumption.
 //!
 //! The way in: the channel's discriminator, the end of the preamble and the sync word by correlation at a few chip
 //! rates (mode T allows a tenth either way), chips averaged over their middle with the timing tracked on the edges,
-//! mode T's three-out-of-six code by the nearest word, and the CRC of the first block. Mode N's 19.2 kbit/s channel
+//! mode T's three-out-of-six code by the nearest word, and the CRC of each block. Mode N's 19.2 kbit/s channel
 //! (4-GFSK, 50 kHz) is not read.
 //!
 //! rtl_433 knows these modes too, but wants 12 samples a chip (the app feeds it 1 MS/s) and 14 dB; this needs 9.
@@ -19,6 +19,8 @@ use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, cs8_to_complex, lowpass};
 use crate::fm::Mixer;
+use crate::mbus;
+use crate::reading::Reading;
 
 /// Modes T and C from the meter, the only place they exist.
 pub const CHANNEL_HZ: f64 = 868.95e6;
@@ -82,7 +84,7 @@ fn phy_n(bit_rate: f64) -> Phy {
 /// Three chips of six for each nibble (EN 13757-4, table 10).
 const SIX: [u8; 16] = [0x16, 0x0D, 0x0E, 0x0B, 0x1C, 0x19, 0x1A, 0x13, 0x2C, 0x25, 0x26, 0x23, 0x34, 0x31, 0x32, 0x29];
 
-/// One telegram: whose it is, not what it says.
+/// One telegram: whose it is, and what it says where it is in the clear.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Telegram {
     /// Its sync word, seconds from the start of the capture.
@@ -103,6 +105,8 @@ pub struct Telegram {
     /// otherwise: a telegram with real (AES) encryption, a format we do not read, or a key we do not have. The DSP
     /// always fills this in where it can; whether to show it is the app's call (its owner's business).
     pub readings: Option<Readings>,
+    /// The readings of a telegram that is not encrypted at all, in the standard's records.
+    pub values: Vec<Reading>,
     pub snr_db: f32,
 }
 
@@ -300,12 +304,30 @@ impl Chips<'_> {
 fn encrypted(b: &[u8]) -> Option<bool> {
     let mode = |at: usize| Some(b.get(at)? & 0x1F != 0);
     match b.first()? {
+        0x78 => Some(false),
         0x7A => mode(4),
         0x72 => mode(12),
         0x8C => encrypted(b.get(3..)?),
         0x8D => Some(b.get(6)? >> 5 != 0),
         // the authentication layer says its own length
         0x90 => encrypted(b.get(2 + *b.get(1)? as usize..)?),
+        _ => None,
+    }
+}
+
+/// The records of a telegram that sends them in the clear, behind the headers `encrypted` reads.
+fn records(b: &[u8]) -> Option<&[u8]> {
+    if encrypted(b)? {
+        return None;
+    }
+    match b[0] {
+        0x78 => b.get(1..),
+        0x7A => b.get(5..),
+        0x72 => b.get(13..),
+        0x8C => records(b.get(3..)?),
+        // the session's number and a CRC of what follows
+        0x8D => records(b.get(9..)?),
+        0x90 => records(b.get(2 + b[1] as usize..)?),
         _ => None,
     }
 }
@@ -374,6 +396,7 @@ fn telegram(first: &[u8], rest: &[u8]) -> Telegram {
         kind: a[5],
         encrypted: encrypted(rest),
         readings: prios(&frame),
+        values: records(rest).map(mbus::readings).unwrap_or_default(),
         snr_db: 0.0,
     }
 }
@@ -383,12 +406,19 @@ fn format_a(mut octet: impl FnMut() -> Option<u8>) -> Option<Telegram> {
     let mut block = |n: usize| (0..n).map(|_| octet()).collect::<Option<Vec<u8>>>();
     let first = block(12)?;
     let first = checked(&first).filter(|f| f[0] >= 9)?;
-    let more = (first[0] as usize - 9).min(16);
-    let rest = if more > 0 { block(more + 2) } else { None };
-    Some(telegram(first, rest.as_deref().and_then(checked).unwrap_or(&[])))
+    let (mut left, mut rest) = (first[0] as usize - 9, Vec::new());
+    while left > 0 {
+        // what comes after a block that is lost can't be told apart, but what came before it stands
+        let n = left.min(16);
+        let Some(b) = block(n + 2) else { break };
+        let Some(b) = checked(&b) else { break };
+        rest.extend(b);
+        left -= n;
+    }
+    Some(telegram(first, &rest))
 }
 
-/// Format B: one CRC for the first 126 octets, at their end.
+/// Format B: one CRC for the first 126 octets, at their end, and one more for the rest of a longer telegram.
 fn format_b(chips: &mut Chips) -> Option<Telegram> {
     let l = chips.octet()?;
     if l < 12 {
@@ -398,7 +428,11 @@ fn format_b(chips: &mut Chips) -> Option<Telegram> {
     for _ in 1..(l as usize + 1).min(128) {
         all.push(chips.octet()?);
     }
-    let b = checked(&all)?;
+    let mut b = checked(&all)?.to_vec();
+    if let Some(left) = (l as usize + 1).checked_sub(128).filter(|&n| n > 2) {
+        let rest: Option<Vec<u8>> = (0..left).map(|_| chips.octet()).collect();
+        b.extend(rest.as_deref().and_then(checked).unwrap_or(&[]));
+    }
     Some(telegram(&b[..10], &b[10..]))
 }
 
@@ -656,18 +690,28 @@ pub fn prios_body(address: &[u8], total_l: u32, prev_l: u32) -> Vec<u8> {
 /// now, 123.000 m³ before). A made-up number; the maker code is Diehl's, so it reads as one.
 pub const DEMO_PRIOS: Meter = Meter { maker: *b"SAP", number: 20_262_223, version: 0xCC, kind: 0x01 };
 
-/// Adds the PRIOS demo meter, `offset_hz` from the centre, a telegram every 8 s at 5, 13, 21…
+/// The demo's heat meter, which sends in the clear: 12,345 kWh, 456.7 m³, 1250 W, 61.5 °C there and 42.3 °C back.
+pub const DEMO_HEAT: Meter = Meter { maker: *b"XQZ", number: 20_261_223, version: 0x02, kind: 0x04 };
+pub const DEMO_HEAT_PAYLOAD: [u8; 29] = [
+    0x7A, 0x15, 0x00, 0x00, 0x00, 0x0C, 0x06, 0x45, 0x23, 0x01, 0x00, 0x0C, 0x15, 0x67, 0x45, 0x00, 0x00, 0x02, 0x2B, 0xE2, 0x04, 0x0A, 0x5A, 0x15, 0x06, 0x0A,
+    0x5E, 0x23, 0x04,
+];
+
+/// Adds the two demo meters whose readings the app can show, `offset_hz` from the centre, each with a telegram every
+/// 8 s: the PRIOS one at 5, 13, 21…, the heat meter at 7, 15, 23…
 pub fn add_demo_prios(x: &mut [Complex32], fs: f64, offset_hz: f64, t0: f64) {
     if offset_hz.abs() + 100e3 > fs / 2.0 {
         return;
     }
-    let packet = modulate(&chips_t(&DEMO_PRIOS.frame_a(&prios_body(&DEMO_PRIOS.address(), 123_456, 123_000))), fs, offset_hz, 1.0, 0.3);
-    let mut at = 5.0 + ((t0 - 5.0) / 8.0).ceil() * 8.0;
-    while at < t0 + x.len() as f64 / fs {
-        for (o, v) in x.iter_mut().skip(((at - t0) * fs) as usize).zip(&packet) {
-            *o += *v;
+    for (frame, first) in [(DEMO_PRIOS.frame_a(&prios_body(&DEMO_PRIOS.address(), 123_456, 123_000)), 5.0), (DEMO_HEAT.frame_a(&DEMO_HEAT_PAYLOAD), 7.0)] {
+        let packet = modulate(&chips_t(&frame), fs, offset_hz, 1.0, 0.3);
+        let mut at = first + ((t0 - first) / 8.0f64).ceil() * 8.0;
+        while at < t0 + x.len() as f64 / fs {
+            for (o, v) in x.iter_mut().skip(((at - t0) * fs) as usize).zip(&packet) {
+                *o += *v;
+            }
+            at += 8.0;
         }
-        at += 8.0;
     }
 }
 
@@ -790,6 +834,43 @@ mod tests {
     }
 
     #[test]
+    fn an_open_telegram_of_several_blocks() {
+        let heat = DEMO_HEAT_PAYLOAD;
+        // the same behind the longer headers, and long enough for a second CRC in format B
+        let long = [&heat[..], &[0x2F; 90], &[0x0A, 0x66, 0x01, 0x02]].concat();
+        let radio = [&[0x72u8], &DEMO_HEAT.address()[2..6], &DEMO_HEAT.address()[..2], &DEMO_HEAT.address()[6..], &[1, 0, 0, 0], &heat[5..]].concat();
+        let layer = [&[0x8Cu8, 0x20, 0x07][..], &[0x78], &heat[5..]].concat();
+        let main = [("energy_kWh", 12_345.0), ("volume_m3", 456.7), ("power_W", 1250.0), ("supply_temperature_C", 61.5), ("return_temperature_C", 42.3)];
+        let fs = 2.4e6;
+        for (i, (chips, room)) in [
+            (chips_t(&DEMO_HEAT.frame_a(&heat)), false),
+            (chips_c(&DEMO_HEAT.frame_a(&radio), 'A'), false),
+            (chips_c(&DEMO_HEAT.frame_b(&layer), 'B'), false),
+            (chips_t(&DEMO_HEAT.frame_a(&long)), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // noise, 15 kHz off and a clock 2% out
+            // (the long one lasts 19 ms: three of them would leave no silence to measure the noise in)
+            let n = if room { 1 } else { 3 };
+            let x = capture(&modulate(&chips, fs, -285e3, [1.02, 0.98, 1.0, 1.0][i], 0.3), n, fs, 14.0, 21 + i as u64);
+            let got = scan(&x, fs, -300e3);
+            assert_eq!(got.len(), n, "{i} {got:?}");
+            let read: Vec<_> = got[0].values.iter().map(|r| (r.what, r.value)).collect();
+            assert_eq!((&read[..5], read.get(5)), (&main[..], room.then_some(&("temperature_C", 20.1))), "{i}");
+            assert_eq!((got[0].encrypted, &got[0].number[..]), (Some(false), "20261223"), "{i}");
+        }
+        // a wrong bit in the last block loses what is in it, not the meter
+        let mut f = DEMO_HEAT.frame_a(&heat);
+        let n = f.len();
+        f[n - 4] ^= 0x10;
+        let mut octets = f.into_iter();
+        let t = format_a(|| octets.next()).unwrap();
+        assert_eq!((t.number.as_str(), t.encrypted, t.values.len()), ("20261223", Some(false), 1));
+    }
+
+    #[test]
     fn an_encrypted_meter_yields_no_readings() {
         // the plain demo meter sends a real-encryption header, not PRIOS: no readings come out
         let short = [vec![0x7A, 0x01, 0x00, 0x00, 0x05], vec![0x5A; 27]].concat();
@@ -797,7 +878,7 @@ mod tests {
         let x = capture(&modulate(&chips_t(&DEMO.frame_a(&short)), fs, 20e3, 1.0, 0.3), 3, fs, 14.0, 4);
         let got = scan(&x, fs, 0.0);
         assert!(!got.is_empty());
-        assert!(got.iter().all(|m| m.readings.is_none()), "{got:?}");
+        assert!(got.iter().all(|m| m.readings.is_none() && m.values.is_empty()), "{got:?}");
     }
 
     #[test]

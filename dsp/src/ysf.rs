@@ -1,15 +1,18 @@
-//! Yaesu System Fusion (C4FM), the amateur voice mode: the call signs of a transmission and the repeaters it came
-//! through. Voice (AMBE+2) is not decoded, and neither are the texts and pictures its data modes carry.
+//! Yaesu System Fusion (C4FM), the amateur voice mode: the call signs of a transmission, the repeaters it came through
+//! and where the radio says it is. Voice (AMBE+2) is not decoded, and neither are the texts and pictures its data modes
+//! carry.
 //!
 //! Four-level FSK at 4800 symbols/s (±900 and ±2700 Hz) through a root raised cosine (α 0.2). A frame is 480 symbols
 //! (100 ms): 20 of sync, 100 of FICH (what kind of frame it is, 32 bits with a CRC, four Golay words and the K=5
 //! rate 1/2 convolutional code) and 360 that five times alternate data (DCH) with voice. A transmission opens with a
 //! header and ends with a terminator, whose DCH has the destination, the source, the downlink and the uplink station;
 //! voice frames of modes 1 and 2 repeat them in turn, by frame number. The DCH has the same code, a CRC, and is
-//! whitened with a PN9 sequence.
+//! whitened with a PN9 sequence. The last frame numbers have the position instead: its first bytes say so, digits and
+//! signs share bytes much as in APRS's Mic-E, and a sum of all bytes ends it.
 //!
 //! Modelled on G4KLX's MMDVMHost (YSFFICH.cpp, YSFPayload.cpp, YSFConvolution.cpp, YSFDefines.h) and checked with
-//! dsd-fme's ysf.c. The code is our own.
+//! dsd-fme's ysf.c; the position's fields are those of YSFClients (GPS.cpp), which itself calls the bits for north and
+//! east a guess. The code is our own.
 
 use rustfft::num_complex::Complex32;
 
@@ -73,6 +76,8 @@ pub struct Frame {
     pub source: Option<String>,
     pub downlink: Option<String>,
     pub uplink: Option<String>,
+    /// Latitude and longitude, degrees, with the frame that completes them.
+    pub place: Option<(f64, f64)>,
     /// Its symbols in levels (±1, ±3), for the picture.
     pub levels: Vec<f32>,
 }
@@ -100,6 +105,7 @@ impl Frame {
             to: self.dest.as_ref().map(|d| if d.starts_with("*****") && group != Some(false) { "ALL".into() } else { d.clone() }),
             via,
             group,
+            place: self.place,
             end: self.fich.frame == TERMINATOR,
             ..Sign::default()
         }
@@ -156,16 +162,50 @@ fn read_dch(soft: &[f32]) -> Option<Vec<u8>> {
     Some(data.iter().zip(white).map(|(d, w)| d ^ w).collect())
 }
 
+/// The radio's position in what the frames after the names carry.
+fn position(b: &[u8]) -> Option<(f64, f64)> {
+    let end = b.iter().rposition(|&c| c == 0x03).filter(|&e| e >= 14)?;
+    if b[..=end].iter().fold(0u8, |a, &c| a.wrapping_add(c)) != *b.get(end + 1)? || !matches!(b[1..3], [0x22, 0x62] | [0x47, 0x64]) {
+        return None;
+    }
+    // six digits of latitude; the upper halves of the last three are north, the range of the longitude and west
+    let digits = &b[5..11];
+    if !digits.iter().all(|c| matches!(c >> 4, 3 | 5) && c & 15 <= 9) {
+        return None;
+    }
+    let two = |k: usize| (10 * (digits[k] & 15) + (digits[k + 1] & 15)) as f64;
+    let high = |k: usize| digits[k] >> 4 == 5;
+    let lat = two(0) + (two(2) + two(4) / 100.0) / 60.0;
+    let degrees = match (high(4), b[11]) {
+        (true, c @ 0x76..=0x7F) => c - 0x76,
+        (true, c @ 0x6C..=0x75) => c - 0x6C + 100,
+        (true, c @ 0x26..=0x6B) => c - 0x26 + 110,
+        (false, c @ 0x26..=0x7F) => c - 0x26 + 10,
+        _ => return None,
+    };
+    let minutes = match b[12] {
+        c @ 0x58..=0x61 => c - 0x58,
+        c @ 0x26..=0x57 => c - 0x26 + 10,
+        _ => return None,
+    };
+    let hundredths = b[13].checked_sub(0x1C).filter(|h| *h < 100)?;
+    let lon = degrees as f64 + (minutes as f64 + hundredths as f64 / 100.0) / 60.0;
+    (lat <= 90.0 && two(2) < 60.0 && lon <= 180.0).then_some((if high(3) { lat } else { -lat }, if high(5) { -lon } else { lon }))
+}
+
 pub struct Decoder {
     track: Track,
     sync: Vec<f32>,
     from: f64,
+    /// Data of the frames after the names, and the number the next one has to have.
+    data: Vec<u8>,
+    next: u8,
 }
 
 impl Decoder {
     pub fn new(rate: f64) -> Self {
         let sync = bits_msb(SYNC, 40).chunks(2).map(|d| symbol_of((d[0] << 1) | d[1])).collect();
-        Self { track: Track::new(rate, rrc(rate / SYMBOL_RATE)), sync, from: 0.0 }
+        Self { track: Track::new(rate, rrc(rate / SYMBOL_RATE)), sync, from: 0.0, data: Vec::new(), next: 0 }
     }
 
     pub fn push(&mut self, audio: &[f32]) -> Vec<Frame> {
@@ -175,7 +215,8 @@ impl Decoder {
             let to = self.track.back(FRAME_SYMBOLS as f64);
             while let Some((at, fit)) = self.track.hunt(self.from, to, &self.sync, SYNC_MATCH) {
                 self.from = at + match self.read(at, &fit) {
-                    Some(f) => {
+                    Some((mut f, data)) => {
+                        f.place = self.collect(&f.fich, data);
                         out.push(f);
                         // a little before the next sync
                         (FRAME_SYMBOLS - 2) as f64 * self.track.sps
@@ -189,7 +230,21 @@ impl Decoder {
         out
     }
 
-    fn read(&self, at: f64, fit: &Fit) -> Option<Frame> {
+    /// One more frame's data: the position, when it was the last of a turn that came whole.
+    fn collect(&mut self, fich: &Fich, data: Option<Vec<u8>>) -> Option<(f64, f64)> {
+        let first = if fich.data == 0 { 3 } else { 6 };
+        if fich.number == first {
+            self.data.clear();
+            self.next = first;
+        }
+        let data = data.filter(|_| fich.number == self.next)?;
+        self.next += 1;
+        self.data.extend(data);
+        (fich.number == fich.total).then(|| position(&self.data)).flatten()
+    }
+
+    /// A frame, and what it has instead of names.
+    fn read(&self, at: f64, fit: &Fit) -> Option<(Frame, Option<Vec<u8>>)> {
         let sps = self.track.sps;
         let soft = |from: usize, n: usize| self.track.soft_dibits(at + from as f64 * sps, n, fit);
         let fich = read_fich(&soft(SYNC_SYMBOLS, FICH_SYMBOLS))?;
@@ -200,7 +255,8 @@ impl Decoder {
         };
         let until = self.track.seconds(at + FRAME_SYMBOLS as f64 * sps);
         let levels = self.track.levels(at, FRAME_SYMBOLS, &self.track.refine(at, FRAME_SYMBOLS, fit));
-        let mut f = Frame { t: self.track.seconds(at), until, fich, dest: None, source: None, downlink: None, uplink: None, levels };
+        let mut f = Frame { t: self.track.seconds(at), until, fich, dest: None, source: None, downlink: None, uplink: None, place: None, levels };
+        let mut data = None;
         let two = |d: Option<Vec<u8>>| d.map_or((None, None), |d| (name(&d[..10]), name(&d[10..])));
         match (fich.frame, fich.data, fich.number) {
             (HEADER | TERMINATOR, ..) => {
@@ -213,10 +269,12 @@ impl Decoder {
                 let field = dch(0, 20).and_then(|d| name(&d));
                 *[&mut f.dest, &mut f.source, &mut f.downlink, &mut f.uplink][n as usize] = field;
             }
+            (COMMUNICATION, 0, 3..) => data = dch(0, 36),
+            (COMMUNICATION, 2, 6..) => data = dch(0, 20),
             // data frames are left alone: MMDVMHost finds call signs in the first, dsd-fme takes them all for text
             _ => {}
         }
-        Some(f)
+        Some((f, data))
     }
 }
 
@@ -234,15 +292,44 @@ fn encode(info: &[u8]) -> Vec<u8> {
     out
 }
 
-fn write_dch(text: &str) -> Vec<u8> {
-    let white = bytes_of(&whitening(8 * text.len()));
-    let mut b: Vec<u8> = text.bytes().zip(white).map(|(d, w)| d ^ w).collect();
+fn write_dch(data: &[u8]) -> Vec<u8> {
+    let white = bytes_of(&whitening(8 * data.len()));
+    let mut b: Vec<u8> = data.iter().zip(white).map(|(d, w)| d ^ w).collect();
     let crc = !crc_ccitt(&b, 0);
     b.extend(crc.to_be_bytes());
     encode(&bits_of(&b))
 }
 
-/// The names of a synthetic call.
+/// A position in 20 bytes, as a radio's two frames of mode 2 have them.
+fn write_place(lat: f64, lon: f64) -> [u8; 20] {
+    let hundredths = |v: f64| {
+        let v = (v.abs() * 6000.0).round() as u32;
+        (v / 6000, v / 100 % 60, v % 100)
+    };
+    let ((a, m, h), (d, e, i)) = (hundredths(lat), hundredths(lon));
+    let mut b = [0x31, 0x22, 0x62, 0x5F, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x6C, 0x20, 0x1C, 0x20, 0x03, 0];
+    for (k, v) in [a / 10, a % 10, m / 10, m % 10, h / 10, h % 10].into_iter().enumerate() {
+        let high = match k {
+            3 => lat >= 0.0,
+            4 => !(10..100).contains(&d),
+            5 => lon < 0.0,
+            _ => true,
+        };
+        b[5 + k] = if high { 0x50 } else { 0x30 } | v as u8;
+    }
+    b[11] = match d {
+        0..=9 => 0x76 + d,
+        10..=99 => 0x26 + d - 10,
+        100..=109 => 0x6C + d - 100,
+        _ => 0x26 + d - 110,
+    } as u8;
+    b[12] = if e < 10 { 0x58 + e } else { 0x26 + e - 10 } as u8;
+    b[13] = 0x1C + i as u8;
+    b[19] = b[..19].iter().fold(0, |s, &c| s.wrapping_add(c));
+    b
+}
+
+/// The names of a synthetic call, and where it comes from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Names {
     pub call: u8,
@@ -250,6 +337,7 @@ pub(crate) struct Names {
     pub source: &'static str,
     pub downlink: &'static str,
     pub uplink: &'static str,
+    pub place: (f64, f64),
 }
 
 fn frame_bits(fich: Fich, who: &Names, g: &mut Lcg) -> Vec<u8> {
@@ -263,7 +351,8 @@ fn frame_bits(fich: Fich, who: &Names, g: &mut Lcg) -> Vec<u8> {
             p[2 * skip..][..d.len()].copy_from_slice(d);
         }
     };
-    let csd = |a: &str, b: &str| write_dch(&format!("{a:<10}{b:<10}"));
+    let csd = |a: &str, b: &str| write_dch(format!("{a:<10}{b:<10}").as_bytes());
+    let at = write_place(who.place.0, who.place.1);
     match (fich.frame, fich.data, fich.number) {
         (HEADER | TERMINATOR, ..) => {
             put(0, csd(who.dest, who.source));
@@ -271,10 +360,13 @@ fn frame_bits(fich: Fich, who: &Names, g: &mut Lcg) -> Vec<u8> {
         }
         (_, 0, 0) => put(0, csd(who.dest, who.source)),
         (_, 0, 1) => put(0, csd(who.downlink, who.uplink)),
-        (_, 0, _) => put(0, csd("", "")),
+        (_, 0, 2) => put(0, csd("", "")),
+        // the position first, then nothing
+        (_, 0, n) => put(0, write_dch(&if n == 3 { at } else { [0; 20] })),
+        (_, 2, n @ 6..) => put(0, write_dch(&at[10 * (n as usize - 6)..][..10])),
         (_, 2, n) => {
             let fields = [who.dest, who.source, who.downlink, who.uplink];
-            put(0, write_dch(&format!("{:<10}", fields.get(n as usize).unwrap_or(&""))));
+            put(0, write_dch(format!("{:<10}", fields.get(n as usize).unwrap_or(&"")).as_bytes()));
         }
         _ => {}
     }
@@ -297,7 +389,8 @@ pub(crate) fn synth(who: &Names, data: u8, frames: usize, air: &Air, g: &mut Lcg
     modulate(&symbols, &rrc(PULSE_SPS as f64), 900.0, air, g)
 }
 
-pub(crate) const DEMO: Names = Names { call: 0, dest: "**********", source: "N0CALL", downlink: "N0CALL-RPT", uplink: "N0CALL-RPT" };
+pub(crate) const DEMO: Names =
+    Names { call: 0, dest: "**********", source: "N0CALL", downlink: "N0CALL-RPT", uplink: "N0CALL-RPT", place: (52.235, 21.02) };
 
 /// A general call through a repeater, on air from 0.15 s until just before the end.
 pub fn synth_capture(seconds: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
@@ -336,6 +429,7 @@ mod tests {
                 let c = &s.calls[0];
                 assert_eq!((c.from.as_deref(), c.to.as_deref(), c.group), (Some("N0CALL"), Some("ALL"), Some(true)));
                 assert_eq!(c.via, ["N0CALL-RPT"]);
+                assert!((c.lat.unwrap() - 52.235).abs() < 1e-4 && (c.lon.unwrap() - 21.02).abs() < 1e-4, "{c:?}");
                 assert!(c.ended && (c.last_s - c.first_s - 1.4).abs() < 0.02, "{c:?}");
             }
         }
@@ -343,7 +437,7 @@ mod tests {
 
     #[test]
     fn a_call_joined_halfway_and_upside_down() {
-        let who = Names { call: 3, dest: "Q0TEST", source: "N0CALL", downlink: "", uplink: "" };
+        let who = Names { call: 3, dest: "Q0TEST", source: "N0CALL", downlink: "", uplink: "", place: (-10.5, -120.25) };
         let air = Air { seconds: 2.0, fs: FS, offset_hz: 30e3, noise: 0.1, drift_ppm: 20.0, start_s: 0.0 };
         let x: Vec<Complex32> = synth(&who, 2, 16, &air, &mut Lcg(6)).iter().map(|v| v.conj()).collect();
         let s = report(&x[(0.55 * FS) as usize..], FS, -30e3).expect("frames");
@@ -351,6 +445,23 @@ mod tests {
         let c = &s.calls[0];
         assert_eq!((c.from.as_deref(), c.to.as_deref(), c.group), (Some("N0CALL"), Some("Q0TEST"), Some(false)));
         assert!(c.via.is_empty() && c.ended);
+        assert!((c.lat.unwrap() + 10.5).abs() < 1e-4 && (c.lon.unwrap() + 120.25).abs() < 1e-4, "{c:?}");
+    }
+
+    #[test]
+    fn positions_in_every_range_of_longitude() {
+        for (lat, lon) in [(0.0, 0.0), (10.5, 9.99), (-10.5, 10.0), (45.0, -99.5), (-45.0, 105.75), (89.5, -110.0), (1.0, 179.9)] {
+            let b = write_place(lat, lon);
+            let (a, o) = position(&b).expect("a place");
+            assert!((a - lat).abs() < 1e-4 && (o - lon).abs() < 1e-4, "{lat} {lon}: {a} {o}");
+            let mut wrong = b;
+            wrong[7] ^= 1;
+            assert_eq!(position(&wrong), None);
+        }
+        // a radio without GPS, as DMR2YSF has it
+        let none = [0x31, 0x22, 0x62, 0x5F, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x6C, 0x20, 0x1C, 0x20, 0x03, 0x08];
+        assert_eq!(none[..19].iter().fold(0u8, |a, &c| a.wrapping_add(c)), none[19]);
+        assert_eq!((position(&none), position(&[]), position(&[3; 30])), (None, None, None));
     }
 
     #[test]

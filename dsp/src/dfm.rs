@@ -15,7 +15,7 @@
 
 use rustfft::num_complex::Complex32;
 
-use crate::sonde::{Fix, Frame, Framer, date_ms, demo_flight, fsk, position_ok};
+use crate::sonde::{Fix, Frame, Framer, date_ms, demo_flight, fsk, position_ok, resistance, thermistor};
 
 /// Raw symbols; a bit is two of them.
 pub const BAUD: f64 = 2500.0;
@@ -116,15 +116,43 @@ struct Config {
     halves: [(u32, u8); 2],
     /// The DFM-06's whole number.
     whole: (u32, u8),
+    /// The latest measurements, channels 0 to 6.
+    meas: Measured,
     /// The reference on channel 6: a DFM-09P has 220 kΩ there, by which it differs from a DFM-17.
     ref6: Option<f64>,
     serial: Option<String>,
+}
+
+type Measured = [Option<f64>; 7];
+
+/// Its thermistor's curve (EPCOS B57540G0502, 5 kΩ at 25 °C).
+const NTC: [f64; 4] = [1.09698417e-3, 2.39564629e-4, 2.48821437e-6, 5.84354921e-8];
+
+/// The channels of the thermistor's count and its two references (zero, and the resistor known), and that resistor.
+/// The models with a pressure sensor have them elsewhere.
+fn thermometer(model: &str) -> Option<([usize; 3], f64)> {
+    Some(match model {
+        "DFM-06" | "DFM-09" => ([0, 3, 4], 220e3),
+        "DFM-17" => ([0, 3, 4], 332e3),
+        "DFM-06P" | "DFM-09P" => ([1, 5, 6], 220e3),
+        "DFM-17P" => ([1, 5, 6], 332e3),
+        _ => return None,
+    })
+}
+
+fn temperature(m: &Measured, model: Option<&str>) -> Option<f64> {
+    let ([f, zero, known], ohms) = thermometer(model?)?;
+    let r = ohms * (m[f]? - m[zero]?) / m[known]?;
+    if r > 0.0 { thermistor(r, NTC) } else { None }
 }
 
 impl Config {
     /// One configuration block; `clean` when no bit of it was wrong.
     fn read(&mut self, c: &[u8], clean: bool) {
         let ch = c[0];
+        if ch <= 6 && clean {
+            self.meas[ch as usize] = Some(number(&c[2..7]) as f64 / (1u32 << c[1]) as f64);
+        }
         if ch == 6 {
             // a 20-bit mantissa under a 4-bit exponent
             self.ref6 = Some(number(&c[2..7]) as f64 / (1u32 << c[1]) as f64);
@@ -198,7 +226,7 @@ pub struct Decoder {
     heard: Option<f64>,
     on_grid: u32,
     /// Fixes waiting for the serial number.
-    held: Vec<(f64, Frame)>,
+    held: Vec<(f64, Frame, Measured)>,
     /// The last position let through and the last one left out: time, latitude, longitude, height.
     fix: Option<(f64, f64, f64, f64)>,
     odd: Option<(f64, f64, f64, f64)>,
@@ -254,7 +282,7 @@ impl Decoder {
             }
             if let Some(serial) = &self.config.serial {
                 let model = self.config.model(h.sign);
-                out.extend(self.held.drain(..).map(|(t, f)| (t, Frame { serial: serial.clone(), model, ..f })));
+                out.extend(self.held.drain(..).map(|(t, f, m)| (t, Frame { serial: serial.clone(), model, temperature_c: temperature(&m, model), ..f })));
             }
         }
         self.framer.trim();
@@ -335,7 +363,7 @@ impl Decoder {
         if self.held.len() == HELD {
             self.held.remove(0);
         }
-        self.held.push((t, f));
+        self.held.push((t, f, self.config.meas));
     }
 }
 
@@ -403,8 +431,9 @@ pub fn build_frame(conf: [u8; 7], data: [(u64, u8); 2]) -> Vec<bool> {
 }
 
 /// The configuration block of frame `n` since the start: channels 0, 1, 2 and then one of the others in turn, as the
-/// DFM-09 has them up to `top`, with the serial number's halves on the last one.
-pub fn build_config(n: u64, top: u8, serial: u32) -> [u8; 7] {
+/// DFM-09 has them up to `top`, with the serial number's halves on the last one. The measurements are those of
+/// air at `c` °C.
+pub fn build_config(n: u64, top: u8, serial: u32, c: f64) -> [u8; 7] {
     let (round, slot) = (n / 4, n % 4);
     let others = top as u64 - 2;
     let ch = if slot < 3 { slot as u8 } else { 3 + (round % others) as u8 };
@@ -414,8 +443,17 @@ pub fn build_config(n: u64, top: u8, serial: u32) -> [u8; 7] {
     } else if ch == top - 1 {
         0
     } else {
-        // a measurement: exponent 2, some mantissa
-        0x23_1000 + ch as u32 * 0x111
+        // a measurement: the thermistor's, its references', or anything
+        let ([f, zero, known], ohms) = thermometer(if top == 10 && serial < 23_000_000 { "DFM-09" } else { "DFM-17" }).unwrap();
+        let v = match ch as usize {
+            x if x == f => 5000.0 + 200e3 * resistance(c, NTC) / ohms,
+            x if x == zero => 5000.0,
+            x if x == known => 200e3,
+            _ => 250e3 + ch as f64 * 1e3,
+        };
+        // as many steps as fit in twenty bits
+        let e = (0..16).rev().find(|e| v * f64::from(1 << e) < 1_048_575.0).unwrap_or(0);
+        e << 20 | (v * f64::from(1 << e)) as u32
     };
     let mut c = [ch; 7];
     for (i, x) in c[1..].iter_mut().enumerate() {
@@ -452,7 +490,7 @@ pub fn synth(who: &Sender, lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, o
                 let t = ((slot / 9 * 9 * 280) as f64 / baud).floor();
                 (build_data(&demo_flight(lat, lon, t), who.layout)[(slot % 9) as usize], (slot % 9) as u8)
             };
-            symbols = build_frame(build_config(now, who.top, who.serial), [sub(2 * now), sub(2 * now + 1)]);
+            symbols = build_frame(build_config(now, who.top, who.serial, demo_flight(lat, lon, (now * 560) as f64 / baud).air.0), [sub(2 * now), sub(2 * now + 1)]);
         }
         *v = if symbols[(k % 560) as usize] != who.inverted { 1.0 } else { -1.0 };
     }
@@ -556,7 +594,18 @@ mod tests {
             assert!((f.alt_m.unwrap() - want.alt).abs() < 0.02 && f.climb_ms == Some(5.0), "{f:?}");
             assert!((f.speed_kmh.unwrap() - 40.0).abs() < 0.1 && (f.heading.unwrap() - 68.3).abs() < 0.1, "{f:?}");
             assert_eq!((f.satellites, f.blocks_ok, f.blocks), (Some(9), 9, 9));
+            assert!((f.temperature_c.unwrap() - want.air.0).abs() < 0.1 && f.humidity.is_none(), "{f:?}");
         }
+    }
+
+    #[test]
+    fn no_temperature_before_the_model_is_known() {
+        // the thermistor's 5 kΩ at 25 °C, as its data sheet has it; the same counts are colder on a DFM-17
+        let mut m: Measured = [None; 7];
+        (m[0], m[3], m[4]) = (Some(5000.0 + 200e3 * 5.0 / 220.0), Some(5000.0), Some(200e3));
+        assert!((temperature(&m, Some("DFM-09")).unwrap() - 25.0).abs() < 0.05, "{m:?}");
+        assert!(temperature(&m, Some("DFM-17")).unwrap() < 17.0);
+        assert_eq!((temperature(&m, None), temperature(&m, Some("DFM-17P"))), (None, None));
     }
 
     #[test]
@@ -592,7 +641,7 @@ mod tests {
     #[test]
     fn halves_of_two_serial_numbers_never_mix() {
         let mut c = Config::default();
-        let half = |serial: u32, k: u64| build_config(31 + 32 * k, 10, serial);
+        let half = |serial: u32, k: u64| build_config(31 + 32 * k, 10, serial, 0.0);
         assert_eq!(half(19_012_345, 0)[..2], [10, 0xC]);
         for k in 0..4 {
             assert_eq!(c.serial, None, "after {k}");
@@ -616,7 +665,7 @@ mod tests {
         for &(x, id, t) in subs {
             d.sub_frame(id, x, t);
         }
-        d.held.into_iter().map(|(_, f)| f).collect()
+        d.held.into_iter().map(|(_, f, _)| f).collect()
     }
 
     fn second(t: f64) -> [u64; 9] {

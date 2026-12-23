@@ -3,7 +3,9 @@
 //! rough time; the synchronisation burst (SCH) one frame later gives the base station identity code (BSIC) and
 //! the frame number; four normal bursts in frames 2–5 of each 51-frame multiframe carry a 23-byte System
 //! Information message. SI3 and SI4 name the network (MCC, MNC) and the location area (LAC), SI3 the cell (CI),
-//! SI2 the neighbours' channels. Only these open broadcast messages are read.
+//! SI2 the neighbours' channels. Where SI4 says the cell has a channel for Cell Broadcast (CBCH), its messages to
+//! everybody are read too (cbs.rs): four blocks in four multiframes in a row, two such places in every eight. Paging,
+//! calls and what is sent to one phone are not.
 //!
 //! GMSK after "derotation" by (−j)^k is close to ±1 per bit (3GPP TS 45.004 precodes the bits differentially so
 //! the product telescopes), with the neighbours' interference in quadrature; a 3-tap channel from the training
@@ -14,6 +16,7 @@
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::cbs::Page;
 use crate::filter::{convolve_same, lowpass};
 use crate::fm::Mixer;
 
@@ -456,6 +459,10 @@ pub struct Report {
     pub cell_channels: Vec<u16>,
     /// System Information types read (1, 2, 3, 4, 13, "2ter"…).
     pub system_info: Vec<String>,
+    /// The cell has a channel for Cell Broadcast on this carrier, the blocks of it that were read, and the pages whole.
+    pub broadcast_channel: bool,
+    pub broadcast_blocks: u32,
+    pub broadcasts: Vec<Page>,
     /// Equaliser's training fit on the SCH, dB.
     pub snr_db: f32,
     pub seconds: f64,
@@ -569,6 +576,66 @@ fn find_fcch(x: &[Complex32]) -> Vec<(usize, f64, f32)> {
         .collect()
 }
 
+/// A block of 456 bits in four normal bursts, a frame apart, the first around sample `first`.
+fn four_bursts(x: &[Complex32], first: i64, tsc: usize, rot: Complex32) -> Option<[u8; 23]> {
+    let (known, training) = (normal_known(tsc), tsc_bits(tsc));
+    let mut ib = vec![0f32; 456];
+    for b in 0..4 {
+        let around = usize::try_from(first).ok()? + b * FRAME;
+        let (at, _) = align(x, around, 6, rot, 61, &training)?;
+        let eq = equalize(x, at, rot, &known)?;
+        // e(B, 0..56) are bits 3..59, e(B, 59..115) bits 88..144 (57 and 58 are the stealing flags)
+        for j in 0..57 {
+            ib[b * 114 + j] = eq.soft[3 + j];
+            ib[b * 114 + 57 + j] = eq.soft[88 + j];
+        }
+    }
+    xcch_decode(&xcch_deinterleave(&ib))
+}
+
+/// Where Cell Broadcast is: the timeslot, the first of its four frames in a multiframe of 51, and the training
+/// sequence. From SI4's CBCH Channel Description (TS 44.018 10.5.2.5; TS 45.002 for the frames).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cbch {
+    slot: u8,
+    frame: u8,
+    tsc: u8,
+}
+
+fn cbch(si4: &[u8; 23]) -> Option<Cbch> {
+    // after the location area, cell selection (2 octets) and random access (3): an optional element, 0x64
+    let &[0x64, kind, b, _, ..] = &si4[13..] else { return None };
+    // one that hops is on other carriers most of the time
+    if b & 0x10 != 0 {
+        return None;
+    }
+    let frame = match kind >> 3 {
+        0b00100..=0b00111 => 32, // with the BCCH, in place of the third SDCCH/4
+        0b01000..=0b01111 => 8,  // in place of the third SDCCH/8
+        _ => return None,
+    };
+    Some(Cbch { slot: kind & 7, frame, tsc: b >> 5 })
+}
+
+/// The pages whose four blocks came, from blocks with the number of their multiframe (TS 44.012, 3.3): an octet of
+/// type, then 22 of the page's 88.
+fn pages(blocks: &[(u32, [u8; 23])]) -> Vec<Page> {
+    let mut out: Vec<Page> = Vec::new();
+    for (first, _) in blocks.iter().filter(|(m, _)| m % 4 == 0) {
+        let mut all = Vec::with_capacity(88);
+        for k in 0..4 {
+            let Some((_, b)) = blocks.iter().find(|(m, b)| *m == first + k && b[0] & 0x0F == k as u8) else { break };
+            all.extend_from_slice(&b[1..]);
+            // the last block says so
+            if b[0] & 0x10 != 0 {
+                out.extend(crate::cbs::page(&all).filter(|p| !out.contains(p)));
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// A GSM broadcast carrier `offset_hz` from the centre of `iq` (at `fs` ≥ 1 MS/s, ideally over a second): its
 /// identity and the System Information it sends.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
@@ -630,34 +697,33 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         }
     }
     // BCCH: timeslot 0 of frames 2–5 in each multiframe
+    let mut place = None;
     for &(mf, sch) in &multiframes {
-        let known = normal_known(sch.bcc as usize);
-        let tsc = tsc_bits(sch.bcc as usize);
-        let mut ib = vec![0f32; 456];
-        let mut ok = true;
-        for b in 0..4 {
-            let around = mf + (2 + b) * FRAME;
-            let Some((at, _)) = align(&x, around, 6, rot, 61, &tsc) else {
-                ok = false;
-                break;
-            };
-            let Some(eq) = equalize(&x, at, rot, &known) else {
-                ok = false;
-                break;
-            };
-            // e(B, 0..56) are bits 3..59, e(B, 59..115) bits 88..144 (57 and 58 are the stealing flags)
-            for j in 0..57 {
-                ib[b * 114 + j] = eq.soft[3 + j];
-                ib[b * 114 + 57 + j] = eq.soft[88 + j];
-            }
-        }
-        if !ok {
-            continue;
-        }
         r.bcch_tried += 1;
-        let Some(l2) = xcch_decode(&xcch_deinterleave(&ib)) else { continue };
+        let Some(l2) = four_bursts(&x, (mf + 2 * FRAME) as i64, sch.bcc as usize, rot) else { continue };
         r.bcch_ok += 1;
         read_system_info(&l2, &mut r);
+        if l2[1] & 0x0F == 6 && l2[2] == 0x1C {
+            place = cbch(&l2);
+        }
+    }
+    if let Some(p) = place {
+        r.broadcast_channel = true;
+        let mut blocks: Vec<(u32, [u8; 23])> = Vec::new();
+        for &(s0, sch, _) in &found {
+            let number = sch.frame_number() / 51;
+            if blocks.iter().any(|b| b.0 == number) {
+                continue;
+            }
+            let first = s0 as i64 + (p.frame as i64 - sch.t3 as i64) * FRAME as i64 + p.slot as i64 * FRAME as i64 / 8;
+            let Some(b) = four_bursts(&x, first, p.tsc as usize, rot) else { continue };
+            // the link protocol's number for Cell Broadcast: the frames of a phone's own channel have another
+            if b[0] & 0xE0 == 0x20 {
+                blocks.push((number, b));
+            }
+        }
+        r.broadcast_blocks = blocks.len() as u32;
+        r.broadcasts = pages(&blocks);
     }
     r.system_info.sort();
     r.system_info.dedup();
@@ -832,15 +898,28 @@ pub struct SynthCell {
     pub cell_id: u16,
     pub arfcn: u16,
     pub neighbours: Vec<u16>,
+    /// Where Cell Broadcast is, and the pages it sends in turns.
+    broadcast: Option<(Cbch, Vec<[u8; 88]>)>,
 }
 
 pub fn demo_cell() -> SynthCell {
-    SynthCell { ncc: 2, bcc: 5, mcc: "260", mnc: "03", lac: 0x1F4A, cell_id: 0x2B67, arfcn: 89, neighbours: vec![3, 17, 42, 89, 101] }
+    let pages = vec![crate::cbs::synth(50, 0x0010, 0x0E, 0x11, "Strefa demo SDRetriever")];
+    SynthCell {
+        ncc: 2,
+        bcc: 5,
+        mcc: "260",
+        mnc: "03",
+        lac: 0x1F4A,
+        cell_id: 0x2B67,
+        arfcn: 89,
+        neighbours: vec![3, 17, 42, 89, 101],
+        broadcast: Some((Cbch { slot: 0, frame: 32, tsc: 5 }, pages)),
+    }
 }
 
 /// A railway's cell (GSM-R): a channel below the public band, its neighbours a bit map from the first of them.
 pub fn demo_railway_cell() -> SynthCell {
-    SynthCell { ncc: 1, bcc: 3, mcc: "260", mnc: "35", lac: 0x0A11, cell_id: 0x0C35, arfcn: 957, neighbours: vec![955, 957, 961, 966, 971] }
+    SynthCell { ncc: 1, bcc: 3, mcc: "260", mnc: "35", lac: 0x0A11, cell_id: 0x0C35, arfcn: 957, neighbours: vec![955, 957, 961, 966, 971], broadcast: None }
 }
 
 fn plmn_octets(mcc: &str, mnc: &str) -> [u8; 3] {
@@ -903,7 +982,24 @@ fn system_info(cell: &SynthCell) -> [[u8; 23]; 4] {
     // SI4: location area
     out[3][..3].copy_from_slice(&[0x31, 0x06, 0x1C]);
     out[3][3..8].copy_from_slice(&lai);
+    if let Some((p, _)) = &cell.broadcast {
+        let kind = if p.frame == 32 { 0b00110 } else { 0b01010 };
+        out[3][13..17].copy_from_slice(&[0x64, kind << 3 | p.slot, p.tsc << 5 | (cell.arfcn >> 8) as u8, cell.arfcn as u8]);
+    }
     out
+}
+
+/// Cell Broadcast's block of a multiframe: the pages in turns in the first four of eight, nothing in the others.
+fn broadcast_block(pages: &[[u8; 88]], multiframe: u32) -> [u8; 23] {
+    let mut b = [0x2B; 23];
+    let k = multiframe as usize % 8;
+    if k >= 4 {
+        b[0] = 0x2F;
+    } else {
+        b[0] = 0x20 | k as u8 | if k == 3 { 0x10 } else { 0 };
+        b[1..].copy_from_slice(&pages[multiframe as usize / 8 % pages.len()][22 * k..][..22]);
+    }
+    b
 }
 
 struct Lcg(u64);
@@ -956,6 +1052,9 @@ fn frame_bits(cell: &SynthCell, fn_: u32, si: &[Vec<u8>; 4], g: &mut Lcg) -> Vec
                 _ => 3,
             };
             normal(&si[which][(t3 - 2) as usize * 114..(t3 - 1) as usize * 114], cell.bcc as usize)
+        } else if let Some((p, pages)) = cell.broadcast.as_ref().filter(|(p, _)| ts == p.slot as usize && (p.frame as u32..p.frame as u32 + 4).contains(&t3)) {
+            let block = xcch_interleave(&xcch_encode(&broadcast_block(pages, fn_ / 51)));
+            normal(&block[(t3 as usize - p.frame as usize) * 114..][..114], p.tsc as usize)
         } else {
             let data: Vec<u8> = (0..114).map(|_| g.bit()).collect();
             normal(&data, cell.bcc as usize)
@@ -1137,6 +1236,10 @@ mod tests {
             assert_eq!((r.lac, r.cell_id), (Some(0x1F4A), Some(0x2B67)));
             assert_eq!(r.neighbours, cell.neighbours);
             assert_eq!(r.cell_channels, vec![89]);
+            // eight multiframes and a half, from the end of one that a page starts after
+            assert!(r.broadcast_channel && r.broadcast_blocks >= 7, "ppm {ppm}: {r:?}");
+            let p = &r.broadcasts[0];
+            assert_eq!((r.broadcasts.len(), p.id, p.kind, p.language.as_deref(), p.text.as_str()), (1, 50, "info", Some("pl"), "Strefa demo SDRetriever"));
             assert!(r.system_info.iter().any(|s| s == "3") && r.system_info.iter().any(|s| s == "2"));
             assert!((r.freq_offset_hz - 250e3 - ppm * 950.0).abs() < 300.0, "{}", r.freq_offset_hz);
             // GMSK turns a quarter a symbol: a deviation of a quarter of the symbol rate
@@ -1145,6 +1248,37 @@ mod tests {
             assert!((e.deviation_hz.unwrap() as f64 / (SYMBOL_RATE / 4.0) - 1.0).abs() < 0.02, "{e:?}");
             assert!(e.error < if noise < 0.1 { 0.05 } else { 0.15 }, "noise {noise}: {}", e.error);
         }
+    }
+
+    /// On a timeslot of its own with its own training sequence, two pages of a warning in turns.
+    #[test]
+    fn a_warning_on_another_timeslot() {
+        let two = ["This is a test of the public warning system. ", "No action is needed."];
+        let pages = (0..2).map(|k| crate::cbs::synth(0x111C, 0x5120, 0x01, (k as u8 + 1) << 4 | 2, two[k])).collect();
+        let cell = SynthCell { broadcast: Some((Cbch { slot: 2, frame: 8, tsc: 3 }, pages)), ..demo_cell() };
+        let x = synth_capture(&cell, 51 * 8 * 100 - 5, 3.9, 13e6 / 6.0, 250e3, 5.0, 0.2, 7);
+        let r = report(&x, 13e6 / 6.0, 250e3).expect("FCCH");
+        let read: Vec<(&str, u8, u8, &str)> = r.broadcasts.iter().map(|p| (p.kind, p.page, p.of, p.text.as_str())).collect();
+        assert_eq!(read, [("test", 1, 2, two[0].trim()), ("test", 2, 2, two[1])], "{r:?}");
+    }
+
+    #[test]
+    fn cell_broadcast_in_si4() {
+        let mut si4 = system_info(&demo_cell())[3];
+        assert_eq!(cbch(&si4), Some(Cbch { slot: 0, frame: 32, tsc: 5 }));
+        // one that hops, a traffic channel, none
+        for (at, v) in [(15, si4[15] | 0x10), (14, 0x09), (13, 0x2B)] {
+            let had = std::mem::replace(&mut si4[at], v);
+            assert_eq!(cbch(&si4), None);
+            si4[at] = had;
+        }
+        // three blocks of four, and one of a schedule in the place of the first
+        let block = |k: u32| (k, broadcast_block(&[crate::cbs::synth(50, 1, 1, 0x11, "Area 7")], k));
+        assert_eq!(pages(&[block(0), block(1), block(2), block(3)]).len(), 1);
+        assert_eq!(pages(&[block(0), block(1), block(3)]), []);
+        let mut schedule = block(0);
+        schedule.1[0] = 0x28;
+        assert_eq!(pages(&[schedule, block(1), block(2), block(3)]), []);
     }
 
     #[test]

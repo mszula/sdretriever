@@ -3,10 +3,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// a tiny localStorage, for the "my network" mark; without Vite this is the published build, which shows nothing else
+const box = new Map<string, string>();
+(globalThis as { localStorage?: Storage }).localStorage = {
+  getItem: (k: string) => box.get(k) ?? null,
+  setItem: (k: string, v: string) => void box.set(k, v),
+  removeItem: (k: string) => void box.delete(k),
+} as Storage;
+
 import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { mergeMessage } from "./lora.ts";
+import { setOwnMeter } from "./meters.ts";
 import type { ZwaveNetwork } from "./radio/protocol.ts";
-import { zwaveEvents } from "./zwave.ts";
+import { saysThings, zwaveEvents } from "./zwave.ts";
 
 const net = (o: Partial<ZwaveNetwork> = {}): ZwaveNetwork => ({
   home: 0x0badc0de,
@@ -40,4 +49,18 @@ test("later frames add devices and rates in their order, on the same entry", () 
 test("two networks stay apart", () => {
   const [a, b] = zwaveEvents({ networks: [net(), net({ home: 0xdecafbad })] });
   assert.notEqual(a.id, b.id);
+});
+
+test("what devices say shows for the user's own network only, the latest of each", () => {
+  const says = (value: number) => net({ devices: [{ node: 7, readings: [{ what: "temperature_C", value }, { what: "battery", value: 92 }] }] });
+  const [a, b] = [says(21.5), says(22)].flatMap((n) => zwaveEvents({ networks: [n] }));
+  const m = mergeMessage(a, b);
+  assert.ok(saysThings(m));
+  assert.ok(!ismFacts(m).some((f) => f.includes("°C")), ismFacts(m).join(" | "));
+  setOwnMeter(String(m.id), true);
+  assert.equal(ismFacts(m).at(-1), "device 7: temperature 22.0 °C, battery 92%");
+  setOwnMeter(String(m.id), false);
+  // a capture that heard only headers keeps what was said before
+  const [quiet] = zwaveEvents({ networks: [net()] });
+  assert.ok(!saysThings(quiet) && saysThings(mergeMessage(m, quiet)));
 });

@@ -1,9 +1,11 @@
 // Utility meters on Wireless M-Bus (dsp/src/wmbus.rs, and rtl_433 for its mode S) as device messages of the shape
 // rtl_433's have, and in words. A meter says what it is and whose number it bears. What it measured is its owner's
-// business: for Diehl/IZAR water meters the DSP can read it (the PRIOS format is scrambled with a published key, not
-// encrypted), but we only put it on screen in the local/dev build, or for a meter the user marked as their own.
+// business: the DSP reads it where it is sent in the clear (OMS) or scrambled with a published key (Diehl/IZAR's
+// PRIOS), but we only put it on screen in the local/dev build, or for a meter the user marked as their own. The same
+// gate holds back what a smart home's devices say (zwave.ts).
 import { num, tr } from "./i18n.ts";
 import type { IsmEvent, MeterTelegram } from "./radio/protocol.ts";
+import { readingsText } from "./readings.ts";
 
 /** rtl_433's name for them and its field names (M, id, version, type, mode), so that both sources make one device. */
 export const METER = "Wireless-MBus";
@@ -14,7 +16,7 @@ const number = (id: unknown) => String(id).padStart(8, "0");
 
 // --- whose readings may be shown ---------------------------------------------------------------------------------
 // There is no server, so a reading never leaves the machine that heard it; this gate is only about what the
-// interface puts on screen. We key "mine" on the meter's id (its hex number).
+// interface puts on screen. We key "mine" on the meter's id (its hex number) or the smart home network's.
 
 const OWN_KEY = "sdretriever.ownMeters";
 
@@ -44,8 +46,15 @@ export const SHOW_ALL_READINGS = typeof import.meta.env !== "undefined" && impor
 /** Whether this meter's readings may be shown here. */
 export const readingsVisible = (ev: IsmEvent): boolean => SHOW_ALL_READINGS || ownMeters().has(String(ev.id));
 
+/** A Diehl/IZAR water meter's registers. */
+const hasRegisters = (ev: IsmEvent): boolean => ev.total_l !== undefined && ev.total_l !== null;
+
+/** What the DSP names in an open telegram (dsp/src/mbus.rs), in the order to show. */
+const VALUES = ["energy_kWh", "energy_GJ", "volume_m3", "heat_units", "power_W", "flow_m3_h", "supply_temperature_C", "return_temperature_C", "temperature_C", "humidity", "voltage_V", "current_A"];
+const valuesOf = (ev: IsmEvent) => VALUES.filter((k) => typeof ev[k] === "number").map((what) => ({ what, value: Number(ev[what]) }));
+
 /** Whether a decoded reading rode along on the message at all (apart from whether it may be shown). */
-export const hasReadings = (ev: IsmEvent): boolean => ev.total_l !== undefined && ev.total_l !== null;
+export const hasReadings = (ev: IsmEvent): boolean => hasRegisters(ev) || valuesOf(ev).length > 0;
 
 /** The telegrams of a capture or a monitor stretch as device messages. `at` adds the stretch's start (s). */
 export function meterEvents(telegrams: MeterTelegram[], centerHz: number, at = 0): IsmEvent[] {
@@ -61,6 +70,7 @@ export function meterEvents(telegrams: MeterTelegram[], centerHz: number, at = 0
     type: t.kind,
     ...(t.encrypted === null ? {} : { encrypted: t.encrypted }),
     ...(t.readings ? { total_l: t.readings.total_l, ...(t.readings.prev_l === null ? {} : { prev_l: t.readings.prev_l }) } : {}),
+    ...Object.fromEntries((t.values ?? []).map((v) => [v.what, v.value])),
   }));
 }
 
@@ -86,10 +96,10 @@ const MAKERS: Record<string, string> = {
   AUX: "Aux", TEC: "Tecson", DEV: "Develco",
 };
 
-/** What it measures: EN 13757-3, table 17. A Diehl/IZAR PRIOS telegram (readings present) is always a water meter,
+/** What it measures: EN 13757-3, table 17. A Diehl/IZAR PRIOS telegram (registers present) is always a water meter,
  *  whatever its raw type byte says, because that maker packs the type elsewhere. */
 export function meterModel(ev: IsmEvent): string {
-  if (hasReadings(ev)) return tr("Water meter");
+  if (hasRegisters(ev)) return tr("Water meter");
   switch (Number(ev.type)) {
     case 0x02:
       return tr("Electricity meter");
@@ -135,7 +145,8 @@ export function meterFacts(ev: IsmEvent): string[] {
   const m3 = (l: number) => tr("{value} m³", { value: num(l / 1000, 3) });
   const facts: (string | null)[] = [ev.mode ? tr("Wireless M-Bus, mode {mode}", { mode: String(ev.mode) }) : "Wireless M-Bus"];
   if (hasReadings(ev) && readingsVisible(ev)) {
-    facts.push(tr("reads {value}", { value: m3(Number(ev.total_l)) }));
+    if (hasRegisters(ev)) facts.push(tr("reads {value}", { value: m3(Number(ev.total_l)) }));
+    facts.push(...readingsText(valuesOf(ev)));
     if (ev.prev_l !== undefined && ev.prev_l !== null) facts.push(tr("earlier {value}", { value: m3(Number(ev.prev_l)) }));
   } else {
     facts.push(ev.encrypted === undefined ? null : ev.encrypted ? tr("readings encrypted") : tr("readings not encrypted"));

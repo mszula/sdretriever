@@ -8,6 +8,7 @@ import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
+import { mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
@@ -33,7 +34,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 46;
+export const RECOGNITION_VERSION = 47;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -80,7 +81,7 @@ export type Identity = Classification & {
   /** The other digital voice modes heard here: D-STAR, YSF, M17, P25, NXDN, dPMR. */
   voice?: VoiceHeard;
   /** A GSM cell's identity, the latest capture that named it on top of what earlier ones read. */
-  gsm?: GsmReport & { at: number };
+  gsm?: Omit<GsmReport, "broadcasts"> & { broadcasts?: HeardPage[]; at: number };
   /** A VOR's name and radial, or a localizer's, from the latest long capture. */
   vor?: VorReport & { at: number };
   /** Wi-Fi networks whose beacons came through here, over all captures. */
@@ -90,7 +91,7 @@ export type Identity = Classification & {
   /** End-of-train devices heard on this channel. */
   eot?: EotHeard;
   /** Aircraft on 978 MHz over all captures, and the ground stations' uplinks of the latest that heard any. */
-  uat?: AdsbHeard & { uplinks: number; stations: number };
+  uat?: AdsbHeard & { uplinks: number; stations: number; weather?: HeardBulletin[] };
   meteor?: MeteorHeard;
   /** The picture of the latest pass followed. */
   lrpt?: LrptHeard;
@@ -721,6 +722,9 @@ export class Inventory {
         neighbours: gsm.neighbours.length ? gsm.neighbours : (o?.neighbours ?? []),
         cell_channels: gsm.cell_channels.length ? gsm.cell_channels : (o?.cell_channels ?? []),
         system_info: [...new Set([...(o?.system_info ?? []), ...gsm.system_info])].sort(),
+        // SI4 says it, and not every capture has one
+        broadcast_channel: gsm.broadcast_channel || !!o?.broadcast_channel,
+        broadcasts: mergePages(o?.broadcasts, gsm.broadcasts, now),
         at: now,
       };
     }
@@ -730,7 +734,8 @@ export class Inventory {
     if (more.uat) {
       const o = old?.uat;
       const air = more.uat.aircraft.length || !o ? mergeAircraft(o, more.uat, now) : o;
-      e.identity.uat = more.uat.uplinks || !o ? { ...air, uplinks: more.uat.uplinks, stations: more.uat.stations } : { ...air, uplinks: o.uplinks, stations: o.stations };
+      const ground = more.uat.uplinks || !o ? more.uat : o;
+      e.identity.uat = { ...air, uplinks: ground.uplinks, stations: ground.stations, weather: mergeWeather(o?.weather, more.uat.weather, now) };
     }
     if (more.meteor) e.identity.meteor = mergeMeteor(old?.meteor, more.meteor, now);
     if (more.orbcomm) e.identity.orbcomm = mergeOrbcomm(old?.orbcomm, more.orbcomm, now);
@@ -755,7 +760,7 @@ export class Inventory {
       if (freq.width != null) e.identity.widthHz = freq.width;
     }
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
-    if (rds) e.rds = rds;
+    if (rds) e.rds = mergeRds(e.rds, rds);
     e.tries = waitsForMore(e) ? (e.tries ?? 0) + 1 : 0;
     await this.db.put("emitters", e);
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through

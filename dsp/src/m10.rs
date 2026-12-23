@@ -11,7 +11,7 @@
 
 use rustfft::num_complex::Complex32;
 
-use crate::sonde::{Fix, Frame, Framer, date_ms, demo_flight, fsk};
+use crate::sonde::{Fix, Frame, Framer, date_ms, demo_flight, fsk, resistance, thermistor};
 
 /// Raw symbols; the M20's 9600 and the M10's 9615 are both within the clock errors tried.
 pub const BAUD: f64 = 9608.0;
@@ -60,6 +60,57 @@ fn gps_ms(week: i64, second: f64, leap: f64) -> Option<f64> {
     Some(315_964_800_000.0 + (week as f64 * 604_800.0 + second - leap) * 1000.0)
 }
 
+/// The thermistor's curve (Shibaura PB5-41E, 15 kΩ at 0 °C), the same on both sondes.
+const NTC: [f64; 4] = [1.07303516e-3, 2.41296733e-4, 2.26744154e-6, 6.52855181e-8];
+/// What it is measured with, by range: the resistor in line and the one beside it, Ω.
+const RANGES: [(f64, f64); 3] = [(12.1e3, f64::INFINITY), (36.5e3, 330e3), (475e3, 2e6)];
+
+/// °C from the thermistor's 12-bit count in one of the ranges.
+fn temperature(range: usize, count: i32) -> Option<f64> {
+    let &(line, beside) = RANGES.get(range)?;
+    if !(1..4095).contains(&count) {
+        return None;
+    }
+    let r = line / ((4095 - count) as f64 / count as f64 - line / beside);
+    if r > 0.0 { thermistor(r, NTC) } else { None }
+}
+
+/// `n` bytes at `at`, lowest first.
+fn le(f: &[u8], at: usize, n: usize) -> i32 {
+    f[at..at + n].iter().rev().fold(0, |a, &b| (a << 8) | b as i32)
+}
+
+/// The air around an M10: °C, and % from how much slower the capacitor's oscillator runs than a reference.
+fn m10_air(f: &[u8]) -> (Option<f64>, Option<f64>) {
+    // the count is marked by its top four bits
+    let count = le(f, 0x3F, 2) - 0xA000;
+    let Some(c) = temperature(f[0x3E] as usize, count) else { return (None, None) };
+    let (reference, own) = (le(f, 0x32, 3), le(f, 0x35, 3));
+    if reference == 0 || own == 0 {
+        return (Some(c), None);
+    }
+    let mut h = (own as f64 / reference as f64 - 0.8955) / 0.002 - c.min(0.0) / 5.5;
+    if c < -30.0 {
+        h *= 1.0 + (-30.0 - c) / 75.0;
+    }
+    (Some(c), (-20.0..=130.0).contains(&h).then_some(h.clamp(0.0, 100.0)))
+}
+
+/// The air around an M20. The range is in the count's upper bits, and the humidity sensor has a thermistor of its own.
+fn m20_air(f: &[u8]) -> (Option<f64>, Option<f64>) {
+    let count = le(f, 0x04, 2);
+    let c = temperature((count >> 12) as usize, count & 0xFFF);
+    let (own, raw, cal) = (le(f, 0x06, 2), le(f, 0x02, 2), le(f, 0x2F, 2));
+    if c.is_none() || !(1..4095).contains(&own) || raw == 0 || raw >= 48_000 {
+        return (c, None);
+    }
+    let r = 22.1e3 * own as f64 / (4095 - own) as f64;
+    let sensor = 1.0 / (1.0 / 298.15 + (r / 2200.0).ln() / 3650.0) - 273.15;
+    let x = 4.16e9 / ((raw as f64 + 80e3) * 6.4e8 / (cal as f64 + 80e3) * (1.0 - 5.8e-4 * (sensor - 25.0)));
+    let h = -2797.0 + x * (1388.2 + x * (-211.62 + x * 10.087));
+    (c, (-20.0..=120.0).contains(&h).then_some(h.clamp(0.0, 100.0)))
+}
+
 /// Reads a frame whose length, type and checksum are right. None too for a sonde without a serial number.
 fn parse(f: &[u8]) -> Option<Frame> {
     let (len, kind) = (*f.first()? as usize, *f.get(1)?);
@@ -81,6 +132,7 @@ fn parse(f: &[u8]) -> Option<Frame> {
             out.set_velocity(signed(f, 0x0B, 2) / 100.0, signed(f, 0x0D, 2) / 100.0, signed(f, 0x18, 2) / 100.0);
         }
         out.gps_time_ms = gps_ms(be(f, 0x1A, 2), be(f, 0x0F, 3) as f64, 18.0);
+        (out.temperature_c, out.humidity) = m20_air(f);
         return Some(out);
     }
     let sn = &f[0x5D..0x62];
@@ -90,6 +142,7 @@ fn parse(f: &[u8]) -> Option<Frame> {
     let low = u16::from_le_bytes([sn[3], sn[4]]);
     out.serial = format!("{:X}{:02}-{:X}-{}{:04}", sn[2] >> 4, sn[2] & 15, sn[0] & 15, low >> 13, low & 0x1FFF);
     out.frame = f[0x62] as u16;
+    (out.temperature_c, out.humidity) = m10_air(f);
     if kind == M10_PLUS {
         out.model = Some("M10+");
         out.set_position(signed(f, 0x04, 4) / 1e6, signed(f, 0x08, 4) / 1e6, signed(f, 0x0C, 3) / 100.0);
@@ -234,6 +287,33 @@ pub fn build_frame(kind: u8, len: usize, serial: &[u8], x: &Fix) -> Vec<u8> {
         f[0x5D..0x62].copy_from_slice(serial);
         f[0x62] = x.counter;
     }
+    // the thermistor in the range that suits it, and the count whose humidity is the nearest
+    let r = resistance(x.air.0, NTC);
+    let range = if r < 40e3 { 0 } else if r < 250e3 { 1 } else { 2 };
+    let (line, beside) = RANGES[range];
+    let count = (4095.0 / (1.0 + line / r + line / beside)).round() as u16;
+    let nearest = |f: &mut Vec<u8>, at: usize, n: usize, counts: std::ops::Range<u32>, read: fn(&[u8]) -> (Option<f64>, Option<f64>)| {
+        let mut best = (f64::MAX, 0);
+        for v in counts {
+            f[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
+            let off = read(f).1.map_or(f64::MAX, |h| (h - x.air.1).abs());
+            if off < best.0 {
+                best = (off, v);
+            }
+        }
+        f[at..at + n].copy_from_slice(&best.1.to_le_bytes()[..n]);
+    };
+    if kind == M20 {
+        f[0x04..0x06].copy_from_slice(&((range as u16) << 12 | count).to_le_bytes());
+        f[0x06..0x08].copy_from_slice(&400u16.to_le_bytes());
+        f[0x2F..0x31].copy_from_slice(&21_000u16.to_le_bytes());
+        nearest(&mut f, 0x02, 2, 10_000..40_000, m20_air);
+    } else {
+        f[0x3E] = range as u8;
+        f[0x3F..0x41].copy_from_slice(&(0xA000 + count).to_le_bytes());
+        f[0x32..0x35].copy_from_slice(&500_000u32.to_le_bytes()[..3]);
+        nearest(&mut f, 0x35, 3, 420_000..560_000, m10_air);
+    }
     let c = checksum(&f[..len - 1]);
     f[len - 1..].copy_from_slice(&c.to_be_bytes());
     f
@@ -290,7 +370,7 @@ mod tests {
     const SERIAL: [u8; 5] = [0x02, 0x01, 0x83, 0xD2, 0x24];
 
     fn fix() -> Fix {
-        Fix { counter: 77, lat: -33.25, lon: 151.5, alt: 21_345.5, v_enu: (10.0, -5.0, -8.0), unix_ms: 1.8e12 + 5000.0 }
+        Fix { counter: 77, lat: -33.25, lon: 151.5, alt: 21_345.5, v_enu: (10.0, -5.0, -8.0), unix_ms: 1.8e12 + 5000.0, air: (-50.5, 21.0) }
     }
 
     #[test]
@@ -312,6 +392,7 @@ mod tests {
             assert!((p.speed_kmh.unwrap() - 125f64.sqrt() * 3.6).abs() < 1e-6, "{p:?}");
             assert!((p.heading.unwrap() - 116.565).abs() < 0.01, "{p:?}");
             assert_eq!(p.gps_time_ms, Some(1.8e12 + 5000.0), "type {kind:x}");
+            assert!((p.temperature_c.unwrap() + 50.5).abs() < 0.1 && (p.humidity.unwrap() - 21.0).abs() < 0.1, "{p:?}");
             // any single wrong bit fails the checksum
             for i in 0..8 * f.len() {
                 let mut g = f.clone();
@@ -319,6 +400,20 @@ mod tests {
                 assert_eq!(parse(&g), None, "bit {i}");
             }
         }
+    }
+
+    #[test]
+    fn the_air_from_the_ground_to_the_burst() {
+        for (kind, len, serial) in [(M10, 0x64, &SERIAL[..]), (M20, 0x45, &[0x9A, 0x05, 0x85][..])] {
+            for air in [(33.0, 41.0), (8.5, 99.0), (-24.0, 60.0), (-68.0, 2.0)] {
+                let p = parse(&build_frame(kind, len, serial, &Fix { air, ..fix() })).unwrap();
+                assert!((p.temperature_c.unwrap() - air.0).abs() < 0.2 && (p.humidity.unwrap() - air.1).abs() < 0.1, "{air:?} {p:?}");
+            }
+        }
+        // the thermistor's data sheet: 15 kΩ at 0 °C, 5.369 at 25
+        assert!(thermistor(15e3, NTC).unwrap().abs() < 0.05 && (thermistor(5369.0, NTC).unwrap() - 25.0).abs() < 0.05);
+        // no sensor: nothing measured, or a count without its mark
+        assert_eq!((m10_air(&[0; 0x65]), m20_air(&[0; 0x46])), ((None, None), (None, None)));
     }
 
     #[test]

@@ -36,6 +36,9 @@ pub struct Frame {
     pub heading: Option<f64>,
     pub climb_ms: Option<f64>,
     pub satellites: Option<u8>,
+    /// The air around it: °C, and relative humidity in %.
+    pub temperature_c: Option<f64>,
+    pub humidity: Option<f64>,
     /// UTC, ms since the epoch.
     pub gps_time_ms: Option<f64>,
     /// Blocks whose CRC held, out of all. A DFM's are the nine sub-frames of one second; an M10's or M20's frame is
@@ -59,6 +62,28 @@ impl Frame {
         self.heading = Some(east.atan2(north).to_degrees().rem_euclid(360.0));
         self.climb_ms = Some(up);
     }
+}
+
+/// °C from a thermistor's resistance, Ω: 1/T as a polynomial of ln R (Steinhart and Hart).
+pub(crate) fn thermistor(r: f64, p: [f64; 4]) -> Option<f64> {
+    let l = r.ln();
+    air_temperature(1.0 / (p[0] + l * (p[1] + l * (p[2] + l * p[3]))) - 273.15)
+}
+
+/// A temperature the air can have between the ground and a balloon's height.
+pub(crate) fn air_temperature(c: f64) -> Option<f64> {
+    (-100.0..=60.0).contains(&c).then_some(c)
+}
+
+/// The resistance `thermistor` reads as `c`, for the synthetic sondes.
+pub(crate) fn resistance(c: f64, p: [f64; 4]) -> f64 {
+    let (mut low, mut high) = (10f64, 1e8f64);
+    for _ in 0..200 {
+        let r = (low * high).sqrt();
+        // the colder, the more ohms
+        if thermistor(r, p).unwrap_or(if r < 1e4 { 100.0 } else { -200.0 }) > c { low = r } else { high = r }
+    }
+    low
 }
 
 /// Whether a sonde can be there: not without a fix (all zeros), off the globe or higher than any balloon.
@@ -430,18 +455,23 @@ pub struct Fix {
     /// Towards east, north and up, m/s.
     pub v_enu: (f64, f64, f64),
     pub unix_ms: f64,
+    /// °C and %.
+    pub air: (f64, f64),
 }
 
 /// The demo's flight `t` s after launch from near (lat, lon): rising at 5 m/s, drifting east-north-east at 40 km/h.
 pub(crate) fn demo_flight(lat: f64, lon: f64, t: f64) -> Fix {
     let (ve, vn) = (11.1 * 0.93, 11.1 * 0.37);
+    let alt = 150.0 + 5.0 * t;
     Fix {
         counter: t as u64 as u8,
         lat: lat + vn * t / 111_132.0,
         lon: lon + ve * t / (111_320.0 * lat.to_radians().cos()),
-        alt: 150.0 + 5.0 * t,
+        alt,
         v_enu: (ve, vn, 5.0),
         unix_ms: 1.8e12 + t * 1000.0,
+        // the standard atmosphere's, and air that dries out with height
+        air: ((15.0 - 0.0065 * alt).max(-56.5), 70.0 * (-alt / 6000.0).exp()),
     }
 }
 

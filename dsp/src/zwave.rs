@@ -1,7 +1,7 @@
 //! Z-Wave smart home networks (ITU-T G.9959, 01/2015), below 1 GHz on channels that differ from country to country.
-//! Read here: which networks (home ID) are near and which of their devices talk. Only the MAC header is looked at,
-//! which always goes out in the clear. What follows it says what somebody's lamps and locks are doing; those octets
-//! go into the checksum one by one and nowhere else, encrypted or not.
+//! Read here: which networks (home ID) are near, which of their devices talk, and what a device reports of itself in a
+//! frame that is not encrypted (zwave_data.rs). That says what somebody's lamps and locks are doing, so whether to
+//! show it is the app's decision, as with meters. A frame passed on by other devices is read up to its header.
 //!
 //! Three data rates (7.1.2.2, 7.1.2.4), all two-tone FSK with the lower tone for a 1 and the first bit sent first:
 //! - R1, 9.6 kbit/s in Manchester code (1 is high, then low), ±20 kHz, carrier 20 kHz above the channel's nominal;
@@ -29,6 +29,8 @@ use serde::Serialize;
 use crate::constellation::{Constellation, Eye};
 use crate::filter::{ComplexDecimator, cs8_to_complex, lowpass};
 use crate::fm::Mixer;
+use crate::reading::{Reading, put};
+use crate::zwave_data::said;
 
 /// One of the three data rates.
 #[derive(Debug)]
@@ -123,6 +125,8 @@ pub struct Network {
     pub rates_kbps: Vec<f32>,
     /// Devices heard sending, a destination's acknowledgement included, in order of their number.
     pub nodes: Vec<u8>,
+    /// What they reported of themselves, the latest of each kind.
+    pub devices: Vec<Device>,
     pub frames: u32,
     /// Its first and last frame, seconds from the start of the capture.
     pub first_s: f64,
@@ -137,6 +141,12 @@ pub struct Network {
     pub gaussian: Vec<Vec<f32>>,
     #[serde(skip)]
     pub sps: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Device {
+    pub node: u8,
+    pub readings: Vec<Reading>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -421,12 +431,14 @@ impl Symbols<'_> {
 }
 
 /// What a header says, once it made sense and the frame's check held.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Header {
     home: u32,
     source: u8,
     /// None: to everybody, or to a list of devices.
     dest: Option<u8>,
+    /// What the source reports of itself.
+    said: Vec<Reading>,
 }
 
 #[derive(Clone, Debug)]
@@ -483,12 +495,18 @@ fn header(s: &mut Symbols, three: bool) -> Option<Header> {
     if !plausible {
         return None;
     }
-    // what the devices tell each other: for the checksum only
+    let mut rest = Vec::with_capacity(len);
     for _ in 9 + sequence..len {
-        octet()?;
+        rest.push(octet()?);
+    }
+    if check != 0 {
+        return None;
     }
     let dest = (kind != 2 && to <= 232).then_some(to);
-    (check == 0).then_some(Header { home: u32::from_be_bytes([h0, h1, h2, h3]), source, dest })
+    // a frame to one device, not passed on by others: those have a list of them first (8.1.3.4)
+    let direct = kind == 1 && (three || control & 0x80 == 0);
+    let said = if direct { said(&rest[..rest.len() - rate.check_octets()]) } else { Vec::new() };
+    Some(Header { home: u32::from_be_bytes([h0, h1, h2, h3]), source, dest, said })
 }
 
 /// Frames at one rate in a stretch that has been through the discriminator: with the time of the delimiter's end and
@@ -650,6 +668,16 @@ fn networks(frames: &[Frame]) -> Vec<Network> {
             let mut nodes: Vec<u8> = own.iter().filter(counts).map(|f| f.header.source).collect();
             nodes.sort();
             nodes.dedup();
+            // a reading is believed only from a frame that can't well be wrong
+            let mut devices: Vec<Device> = Vec::new();
+            for f in own.iter().filter(|f| !f.header.said.is_empty() && (sure(f) || f.snr_db >= WELL)) {
+                let node = f.header.source;
+                if !devices.iter().any(|d| d.node == node) {
+                    devices.push(Device { node, readings: Vec::new() });
+                }
+                let d = devices.iter_mut().find(|d| d.node == node)?;
+                f.header.said.iter().for_each(|r| put(&mut d.readings, r.what, r.value));
+            }
             let mut levels = Vec::new();
             own.iter().filter(|f| f.rate.bt.is_none()).for_each(|f| crate::constellation::keep(&mut levels, &f.levels, LEVELS));
             let r3: Vec<&&Frame> = own.iter().filter(|f| f.rate.bt.is_some()).take(GAUSSIAN).collect();
@@ -660,6 +688,7 @@ fn networks(frames: &[Frame]) -> Vec<Network> {
                 freq_hz: best.freq_hz,
                 rates_kbps,
                 nodes,
+                devices,
                 frames: own.len() as u32,
                 first_s: own[0].at_s,
                 last_s: own[own.len() - 1].at_s,
@@ -758,10 +787,15 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
     while 2.0 + 5.0 * (k as f64) < t0 + x.len() as f64 / fs {
         let [controller, a, b] = DEMO_NODES;
         let (from, to) = if k % 2 == 0 { (controller, a) } else { (b, controller) };
-        let payload: Vec<u8> = (0..18u8).map(|i| i.wrapping_mul(167) ^ k as u8).collect();
+        // the lamp is asked for its state; the sensor says 21.5 °C, and every other time that its battery is at 92%
+        let payload: &[u8] = match k % 4 {
+            1 => &[0x31, 0x05, 0x01, 0x22, 0x00, 0xD7],
+            3 => &[0x80, 0x03, 0x5C],
+            _ => &[0x25, 0x02],
+        };
         let seq = 1 + (k % 15) as u8;
         let mut at = ((2.0 + 5.0 * k as f64 - t0) * fs).round() as isize;
-        for ((id, hz, amp), dest, kind, payload) in [(from, to.0, Kind::Single, &payload[..]), (to, from.0, Kind::Ack, &[])] {
+        for ((id, hz, amp), dest, kind, payload) in [(from, to.0, Kind::Single, payload), (to, from.0, Kind::Ack, &[])] {
             let bytes = frame(&R3, DEMO_HOME, id, dest, kind, seq, payload);
             let packet = modulate(&R3, 40, &bytes, fs, off + hz, hz / DEMO_HZ * 1e6, amp);
             let skip = (-at).max(0) as usize;
@@ -1043,6 +1077,34 @@ mod tests {
         // a tenth of a second with one exchange in it is enough
         let short = &cs8[2 * (1.95 * fs) as usize..2 * (2.05 * fs) as usize];
         assert_eq!(scan_cs8(short, fs, center).map(|r| r.networks[0].frames), Some(2));
+    }
+
+    #[test]
+    fn devices_report_themselves() {
+        let (fs, center) = (2e6, 869.2e6);
+        let run = |rate: &Rate, hz: f64, list: &[(u8, u8, &[u8])], snr: f64| {
+            let mut x = vec![Complex32::default(); (fs * 0.1 * (list.len() as f64 + 0.5)) as usize];
+            for (k, (from, to, p)) in list.iter().enumerate() {
+                let packet = modulate(rate, least(rate), &frame(rate, HOME, *from, *to, Kind::Single, k as u8, p), fs, hz - center + 4e3, 9.0, 0.3);
+                put(&mut x, (fs * (0.02 + 0.1 * k as f64)) as usize, &packet);
+            }
+            Noise(6).add(&mut x, sigma(0.3, fs, snr));
+            let r = scan(&x, fs, center).unwrap();
+            r.networks[0].devices.iter().map(|d| (d.node, d.readings.iter().map(|r| (r.what, r.value)).collect::<Vec<_>>())).collect::<Vec<_>>()
+        };
+        let list: [(u8, u8, &[u8]); 5] = [
+            (9, 1, &[0x31, 0x05, 0x01, 0x22, 0x00, 0xD7]),
+            (5, 1, &[0x25, 0x03, 0xFF]),
+            (9, 1, &[0x31, 0x05, 0x01, 0x22, 0x00, 0xD9]),
+            (1, 5, &[0x25, 0x01, 0x00]),
+            (9, 1, &[0x80, 0x03, 0x5C]),
+        ];
+        let want = vec![(9, vec![("temperature_C", 21.7), ("battery", 92.0)]), (5, vec![("on", 1.0)])];
+        for (rate, hz, snr) in [(&R1, 868.42e6, 15.0), (&R2, 868.4e6, 15.0), (&R3, 869.85e6, 15.0)] {
+            assert_eq!(run(rate, hz, &list, snr), want, "{rate:?}");
+        }
+        // an octet of XOR in much noise is not enough for a reading
+        assert_eq!(run(&R1, 868.42e6, &list, 7.0), []);
     }
 
     /// Frames read against SNR in 100 kHz, and those read wrongly (`cargo test --release zwave -- --ignored --nocapture`).

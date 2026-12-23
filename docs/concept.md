@@ -164,7 +164,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 
 | Signal | MHz | What can be extracted | Reference | Radio | Difficulty |
 |---|---|---|---|---|---|
-| FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, audio | our own (`rds.rs`) | H R | exists |
+| FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, kinds of traffic messages (TMC), audio | our own (`rds.rs`, `tmc.rs`) | H R | exists |
 | DAB+ | 174-240 | ensemble, stations, what is playing (DLS), slides, audio | welle.io (C++ → WASM) or our own; HE-AAC through WebCodecs to be checked | H | medium |
 | DVB-T2 | 470-694 | channel, parameters (FFT, GI, pilots, IDs) and each PLP's modulation, code rate and bit rate from the L1 signalling; channel names only from decoding the PLPs | our own (`dvbt2.rs`, `dvb_fec.rs`), after EN 302 755; the PLPs following gr-dvbs2rx | H | L1 exists, checked on real multiplexes; PLPs hard |
 | DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS | our own (`dvbt.rs`, `ofdm.rs`), after EN 300 744 | H | exists, checked on synthetic signals |
@@ -180,33 +180,33 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
 | AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
-| Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing (no PTU) | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
+| Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | our own (`nfm.rs`) | R H | exists, checked on synthetic signals |
 | POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | our own (`pocsag.rs`, `flex.rs`, `pager.rs`) | R H | exists, checked on synthetic signals |
 | DSC | 156.525 (VHF channel 70) | ships and coast stations: who calls whom, category, working channel; place and time of a distress | our own (`dsc.rs`), after ITU-R M.493 | R H | exists, checked on synthetic signals |
 | Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters, what beacons say | our own (`g3ruh.rs`, `aprs.rs`) | R H | exists, checked on synthetic signals |
 | End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | our own (`eot.rs`) | R H | exists, checked on synthetic signals |
-| UAT | 978 (North America) | aircraft like ADS-B's; ground station uplinks counted | our own (`uat.rs`, `rs.rs`) | H R | exists, checked on synthetic signals |
+| UAT | 978 (North America) | aircraft like ADS-B's; weather reports from the ground stations | our own (`uat.rs`, `rs.rs`) | H R | exists, checked on synthetic signals |
 | Orbcomm | 137.2-137.8 | satellite number, packets | our own (`orbcomm.rs`, `psk.rs`) | R H | exists, checked on synthetic signals |
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
 | LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic and MeshCore: nodes, hardware, battery, positions, texts on the public channels; LoRa APRS: stations, positions, weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
-| wM-Bus | 868.95, 169.4 | meter number, maker, what it measures; for Diehl/IZAR water meters (PRIOS) also the volume, shown only locally or for your own meter | our own (`wmbus.rs`) for modes T and C on 868.95 and mode N on 169.4, rtl_433 for mode S | R H | exists; mode N checked on synthetic signals |
-| V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings; no positions or identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
+| wM-Bus | 868.95, 169.4 | meter number, maker, what it measures; the readings of meters that don't encrypt, and of Diehl/IZAR water meters (PRIOS), shown only locally or for your own meter | our own (`wmbus.rs`, `mbus.rs`) for modes T and C on 868.95 and mode N on 169.4, rtl_433 for mode S | R H | exists; mode N checked on synthetic signals |
+| V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings, latest position and speed; no identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |
 | NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | our own (`nbiot.rs`) | R H | exists |
-| GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels | our own (`gsm.rs`), modelled on gr-gsm and osmocom | H | exists |
+| GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels, Cell Broadcast messages | our own (`gsm.rs`, `cbs.rs`), modelled on gr-gsm and osmocom | H | exists |
 | TETRA | 380-395, 410-430 | network, colour, LA | our own (`tetra.rs`) | H R | exists |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | our own (`dmr.rs`), modelled on dsd and MMDVM | H | exists |
-| D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom (no audio) | our own (`dstar.rs`, `ysf.rs`, `m17.rs`) | R H | exists, checked on synthetic signals |
+| D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom, texts and positions (no audio) | our own (`dstar.rs`, `ysf.rs`, `m17.rs`) | R H | exists, checked on synthetic signals |
 | P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | our own (`p25.rs`) | R H | exists, checked on synthetic signals |
 | dPMR, NXDN | 146-174, 410-470 | colour code or RAN, groups, radio IDs, encryption for NXDN (no audio) | our own (`dpmr.rs`, `nxdn.rs`), after ETSI's and the NXDN Forum's specifications | R H | exists, checked on synthetic signals |
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | our own (`dect.rs`) | H | exists |
-| BLE | 2402-2480 | devices, manufacturer, Find My | our own (`ble.rs`) | H | exists |
+| BLE | 2402-2480 | devices, manufacturer, Find My, what sensors measure | our own (`ble.rs`, `ble_sensors.rs`) | H | exists |
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
-| Z-Wave | 865-869, 908-926 | networks (home ID), number of devices | our own (`zwave.rs`) | R H | exists, checked on synthetic signals |
+| Z-Wave | 865-869, 908-926 | networks (home ID), number of devices; what devices say without encryption, shown only locally or for your own network | our own (`zwave.rs`, `zwave_data.rs`) | R H | exists, checked on synthetic signals |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |
@@ -283,8 +283,9 @@ The rule: we fully decode public and broadcast systems (radio, TV, ADS-B, AIS, A
 weather satellites). From all other systems we read what they send in the clear or under a published key, the data
 included: meter readings, sensors, the state of devices, positions, and texts sent to everybody. This is a decision from
 2026-12-23. Before it, non-public systems (5G, LTE, NB-IoT, GSM, TETRA, DMR, P25, NXDN, dPMR, pagers, LoRaWAN, wM-Bus,
-Bluetooth, Zigbee, Thread, Z-Wave) were read only to the level of open broadcast metadata, and most of their decoders
-still do no more than that.
+Bluetooth, Zigbee, Thread, Z-Wave) were read only to the level of open broadcast metadata. Where there was more in the
+clear (GSM's Cell Broadcast, wM-Bus, Bluetooth sensors, Z-Wave, V2X) the decoders read it now; the rest encrypt what
+they carry or carry only private traffic, and stay at that level.
 
 What stays out: breaking encryption or using a key nobody published, voice calls, messages addressed to a person or a
 closed group (pagers, SMS, the short data of radio networks, direct messages), and tracking people. That is what the
@@ -304,7 +305,11 @@ dial. A reading is still someone's consumption, and consumption shows when a hom
 neighbour's meter on screen. The decoder reads the two volume registers; the interface shows them only in the local
 build (for the developer's own use) or, in the published build, for a meter the user has marked as their own. Every other
 meter stays metadata only. The app has no server, so no reading leaves the machine that heard it in any case. Meters with
-real encryption keep their readings; other formats sent in the clear can be added behind the same gate.
+real encryption keep their readings. Meters that send the common format in the clear are read behind the same gate, and so
+are Z-Wave devices and the Bluetooth sensors that tell whether somebody is at home.
+
+Vehicles on 5.9 GHz say where they are ten times a second, under names that change every few minutes so that nobody can
+be followed. We keep to that: the app shows the last position a capture heard and keeps neither names nor a trail.
 
 ## Sources
 

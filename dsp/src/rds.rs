@@ -1,8 +1,8 @@
 //! RDS from the FM MPX signal. The 57 kHz carrier comes from the tripled phase
 //! of the 19 kHz pilot, the bit clock too (a bit is 16 pilot periods), then biphase, differential decoding,
 //! 26-bit blocks with CRC and offset words, groups 0A/0B (name, AF), 2A/2B (RadioText), 4A (clock), RadioText+ (the
-//! artist and title its tags mark in the RadioText, announced in 3A) and 14A (EON: the names of the broadcaster's other
-//! programmes).
+//! artist and title its tags mark in the RadioText, announced in 3A), 8A (traffic messages, tmc.rs) and 14A (EON: the
+//! names of the broadcaster's other programmes).
 //!
 //! This works at any MPX sample rate (filters scale with it) and does not name PTY codes:
 //! RDS (Europe) and RBDS (North America) use different tables, so naming belongs to the UI and its region.
@@ -13,12 +13,13 @@ use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
 use crate::filter::{convolve_same, lowpass, taps_for};
+use crate::tmc::{self, Traffic};
 
 const REF_FS: f64 = 228e3; // tap counts below are for 228 kHz and scaled from there
 /// The open data application RadioText+ (RDS Forum R06/040), and the content types read from its tags.
 pub const RTPLUS_AID: u16 = 0x4BD7;
 /// The AID a station puts in a 3A group to say its 8A groups carry the TMC traffic service (Alert-C).
-const TMC_AID: u16 = 0xCD46;
+pub const TMC_AID: u16 = 0xCD46;
 const TITLE: u8 = 1;
 const ARTIST: u8 = 4;
 const BAND: u8 = 9;
@@ -249,11 +250,12 @@ pub struct Station {
     pub ecc: Option<u8>,
     /// Programme type name (group 10A), the station's own words for its format; None when not sent.
     pub pty_name: Option<String>,
-    /// The station carries the TMC traffic service (group 8A, announced in 3A with AID 0xCD46). The messages
-    /// themselves need a licensed location database to name roads and places, so only their presence is read.
+    /// The station carries the TMC traffic service (group 8A, announced in 3A with AID 0xCD46).
     pub tmc: bool,
     /// How many 8A traffic groups came by.
     pub tmc_messages: u32,
+    /// What they tell of, by kind; where, only a licensed table of places knows.
+    pub traffic: Vec<Traffic>,
     pub af_mhz: Vec<f32>,
     pub clock: Option<Clock>,
     pub groups: u32,
@@ -292,6 +294,7 @@ pub struct Accumulator {
     ptyn_seen: u8,
     tmc: bool,
     tmc_messages: u32,
+    traffic: tmc::Reader,
     af: std::collections::BTreeSet<u16>,
     clock: Option<Clock>,
     types: HashMap<String, u32>,
@@ -316,6 +319,7 @@ impl Accumulator {
             *self.pi_votes.entry(g.a).or_default() += 1;
         }
         let Some(pi) = self.pi() else { return };
+        let mut traffic = Vec::new();
         for g in groups.iter().filter(|g| g.a == pi) {
             self.groups += 1;
             let (t, ver) = (g.b >> 12 & 0xF, g.b >> 11 & 1);
@@ -406,9 +410,11 @@ impl Accumulator {
                     }
                 }
                 (8, 0) => {
-                    // a TMC traffic message; we count it and note the service, but do not name roads or events
                     self.tmc = true;
                     self.tmc_messages += 1;
+                    if let (Some(c), Some(d)) = (g.c, g.d) {
+                        traffic.push((g.b, c, d));
+                    }
                 }
                 (10, 0) => {
                     // programme type name: eight characters in two segments, like the station name
@@ -435,6 +441,7 @@ impl Accumulator {
                 _ => {}
             }
         }
+        self.traffic.add(&traffic);
     }
 
     /// An RT+ group: two tags, each a content type, a start and a length less one (the second's in five bits).
@@ -478,6 +485,7 @@ impl Accumulator {
             pty_name: (self.ptyn_seen != 0).then(|| self.ptyn.iter().map(|&c| if c == '\0' { ' ' } else { c }).collect::<String>().trim().to_string()).filter(|s| !s.is_empty()),
             tmc: self.tmc,
             tmc_messages: self.tmc_messages,
+            traffic: self.traffic.traffic(),
             af_mhz: self.af.iter().map(|&c| 87.5 + 0.1 * c as f32).collect(),
             clock: self.clock.clone(),
             groups: self.groups,
@@ -584,7 +592,22 @@ mod tests {
         let mut acc = Accumulator::new();
         acc.add(&decode_mpx(&mpx, fs_mpx).groups);
         let s = acc.station().expect("RDS");
-        assert_eq!((s.artist, s.title, s.others.len()), (None, None, 0));
+        assert_eq!((s.artist, s.title, s.others.len(), s.traffic.len()), (None, None, 0, 0));
+    }
+
+    #[test]
+    fn reads_the_traffic_messages() {
+        let fs = 2.28e6;
+        let st = SynthStation { traffic: vec![(701, 1201), (108, 1202), (702, 1203)], ..SynthStation::example(-250e3) };
+        let mut acc = Accumulator::new();
+        for seed in [3, 11] {
+            let iq = cs8_to_complex(&synth_cs8(fs, 3.0, std::slice::from_ref(&st), 0.02, seed));
+            let (mpx, fs_mpx, _) = mpx_of(&iq, fs, -250e3);
+            acc.add(&decode_mpx(&mpx, fs_mpx).groups);
+        }
+        let s = acc.station().expect("RDS");
+        assert!(s.tmc);
+        assert_eq!(s.traffic, vec![Traffic { kind: "roadworks", count: 2 }, Traffic { kind: "jam", count: 1 }]);
     }
 
     #[test]
@@ -634,8 +657,8 @@ mod tests {
             g(1 << 12, 0x00E2, 0x1234),
             // 3A announces TMC (AID 0xCD46) on the 8A groups
             g(3 << 12 | 8 << 1, 0, TMC_AID),
-            // an 8A traffic message, its contents left unread
-            g(8 << 12, 0xDEAD, 0xBEEF),
+            // an 8A traffic message, heard once
+            g(8 << 12 | 8, 701, 0xBEEF),
             // 10A programme type name "ROCK" over its two segments
             g(10 << 12, u16::from_be_bytes([b'R', b'O']), u16::from_be_bytes([b'C', b'K'])),
             g(10 << 12 | 1, u16::from_be_bytes([b' ', b' ']), u16::from_be_bytes([b' ', b' '])),
@@ -644,7 +667,7 @@ mod tests {
         assert_eq!(s.ecc, Some(0xE2));
         assert_eq!(s.pty_name.as_deref(), Some("ROCK"));
         assert!(s.tmc);
-        assert_eq!(s.tmc_messages, 1);
+        assert_eq!((s.tmc_messages, s.traffic), (1, vec![]));
         // a station that sends none of these says so
         let mut bare = Accumulator::new();
         bare.add(&[g(0, 0, 0)]);

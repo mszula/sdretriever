@@ -22,6 +22,9 @@ fn main() {
             println!("{} channel {}: {} packets in {:.2} s", r.standard, r.channel, r.packets, r.seconds);
             for s in &r.stations {
                 println!("  station type {:>2}: {} packets, {}{}", s.kind, s.packets, s.messages.join(", "), if s.signed { ", signed" } else { "" });
+                if let Some(p) = &s.place {
+                    println!("    {p:?}");
+                }
             }
             for w in &r.warnings {
                 println!("  warning: cause {} sub-cause {}", w.cause, w.sub);

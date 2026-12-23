@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { causeText, mergeRadar, mergeV2x, messagesText, radarFacts, stationsText, v2xName } from "./radars.ts";
+import { causeText, mergeRadar, mergeV2x, messagesText, placedStations, radarFacts, stationsText, v2xName } from "./radars.ts";
 import type { RadarReport, V2xReport } from "./radio/protocol.ts";
 
 const radar = (over: Partial<RadarReport>): RadarReport => ({
@@ -46,4 +46,14 @@ test("vehicles on a channel: the latest capture's stations, everything they warn
   assert.deepEqual([causeText(3), causeText(200), v2xName(b)], ["roadworks", "warning 200", "ITS-G5, channel 180"]);
   // a type ETSI has no name for counts as a station
   assert.equal(stationsText([{ kind: 13, messages: ["vam"], packets: 1, signed: true }, car]), "1 car, 1 station");
+});
+
+test("vehicles say where they are and how fast they go", () => {
+  const at = (kind: number, speed_kmh: number | null, heading: number | null) => ({ kind, messages: ["cam"], packets: 1, signed: true, place: { lat: 52.24, lon: 21.01, speed_kmh, heading } });
+  const list = placedStations([at(5, 48, 90), at(6, 0, null), at(15, null, null), { kind: 5, messages: ["cam"], packets: 1, signed: true }], { lat: 52.23, lon: 21.01 });
+  assert.deepEqual(list.map((p) => p.name), ["1 car", "1 bus", "1 roadside unit"]);
+  assert.match(list[0].facts, /^heading \S+ at 48 km\/h, 1\.1 km \S+ of you$/);
+  assert.match(list[1].facts, /^standing, /);
+  // without a place of one's own the coordinates are all there is to say
+  assert.equal(placedStations([at(15, null, null)], null)[0].facts, "at 52.2400, 21.0100");
 });

@@ -1,5 +1,5 @@
 // Digital voice (DMR, P25, NXDN, dPMR, D-STAR, YSF, M17): listening on a channel and what was heard there (who transmits, colour codes,
-// calls). Only the open signalling, from the headers of calls, no voice.
+// calls, amateurs' texts and positions). No voice.
 import { ago, tr } from "../i18n.ts";
 import type { DmrHeard, VoiceHeard } from "../inventory.ts";
 import { store, useStore } from "../store.ts";

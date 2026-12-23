@@ -86,9 +86,10 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - Meter readings are somebody's consumption, so the interface shows them only in the local/dev build
   (`import.meta.env.DEV`), or for a meter the user has marked as their own (`readingsVisible` in `meters.ts`); the
   published build shows everyone else's meters as metadata only. There is no server, so no reading ever leaves the
-  machine that heard it; the gate is only about what goes on screen. Today `wmbus.rs` reads one format, Diehl/IZAR water
-  meters (PRIOS), which scrambles its payload with a long-published key. Another format goes behind the same gate, and
-  so does other data that shows whether somebody is at home (Z-Wave's locks and lamps).
+  machine that heard it; the gate is only about what goes on screen. Today `wmbus.rs` reads Diehl/IZAR water
+  meters (PRIOS), which scramble their payload with a long-published key, and `mbus.rs` the common format (OMS) of
+  meters that don't encrypt. Another format goes behind the same gate, and so does other data that shows whether
+  somebody is at home: Z-Wave's devices, and the Bluetooth sensors that `tellsOfHome` in `readings.ts` names.
 
 ## Working with real hardware
 

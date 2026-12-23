@@ -60,3 +60,14 @@ test("readings stay hidden until the meter is marked as the user's own", () => {
   setOwnMeter("2140E12A", false);
   assert.ok(!ismFacts(ev).some((f) => f.includes("m³")));
 });
+
+test("an open meter's values are its owner's too, and keep the kind the meter gives", () => {
+  const heat: MeterTelegram = { ...telegram, number: "20261223", maker: "KAM", kind: 4, encrypted: false, values: [{ what: "energy_kWh", value: 1234.5 }, { what: "supply_temperature_C", value: 61 }] };
+  const [ev] = meterEvents([heat], 868.7e6);
+  assert.equal(ismModel(ev), "Heat meter");
+  assert.deepEqual(ismFacts(ev), ["Wireless M-Bus, mode T", "readings not encrypted"]);
+  setOwnMeter("20261223", true);
+  const facts = ismFacts(ev);
+  assert.ok(facts.includes("energy 1234.50 kWh") && facts.includes("supply 61.0 °C"), facts.join(" | "));
+  setOwnMeter("20261223", false);
+});

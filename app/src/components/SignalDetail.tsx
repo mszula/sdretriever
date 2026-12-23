@@ -6,6 +6,7 @@ import { isAprs } from "../aprs.ts";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
+import { cellMessageKind, cellMessages, trafficText } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
 import { audioServices, dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
@@ -25,7 +26,7 @@ import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn
 import { nrBand, nrNames, strongestCell } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { isRadio, videoCodec, watchable } from "../tv.ts";
-import type { AtscReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
+import type { AtscReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
@@ -36,7 +37,7 @@ import { quoted, textsOf } from "../texts.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
 import { lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
-import { causeText, messagesText, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
+import { causeText, messagesText, placedStations, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
 import { dabBlock, dabBlockCentre, tvChannel, tvChannelCentre, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, shownWidth, type Entry } from "../signals.ts";
@@ -46,7 +47,7 @@ import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { sondeRange } from "../sonde.ts";
 import { digitalVoiceRange } from "../voice.ts";
 import { isWpan, wpanRange } from "../zigbee.ts";
-import { isZwave } from "../zwave.ts";
+import { isZwave, saysThings } from "../zwave.ts";
 import { AcarsBlock } from "./Acars.tsx";
 import { AisBlock } from "./Ais.tsx";
 import { AircraftMap, label } from "./AircraftMap.tsx";
@@ -59,6 +60,7 @@ import { PlayKey, Reads, Rows } from "./parts.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
+import { WeatherList } from "./Weather.tsx";
 import { MeteorBlock } from "./Meteor.tsx";
 import { SondeBlock } from "./Sonde.tsx";
 import { Button, Checkbox, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Trend, Why } from "./ui.tsx";
@@ -199,7 +201,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.fmVoice && <FmVoiceBlock heard={identity.fmVoice} />}
       {identity?.dme && <DmeBlock dme={identity.dme} />}
       {identity?.radar && <RadarBlock radar={identity.radar} title={classLabel(identity, null)} />}
-      {identity?.v2x && <V2xBlock v2x={identity.v2x} />}
+      {identity?.v2x && <V2xBlock v2x={identity.v2x} home={home} />}
       {(identity?.meteor || identity?.lrpt || canMeteor || (snap.meteor && Math.abs(snap.meteor.freqHz - freq) < 50e3)) && (
         <MeteorBlock freq={freq} emitterId={emitter?.id} heard={identity?.meteor} saved={identity?.lrpt} canFollow={canMeteor} />
       )}
@@ -417,6 +419,7 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
       <Facts
         rows={[
           rds.artist || rds.title ? [tr("Song"), [rds.artist, rds.title].filter(Boolean).join(" – ")] : null,
+          rds.traffic?.length ? [tr("On the roads"), trafficText(rds.traffic)] : null,
           rds.others?.length ? [tr("Other programmes"), rds.others.map((o) => o.ps).join(", ")] : null,
         ]}
       />
@@ -582,7 +585,7 @@ function ModeAcBlock({ codes }: { codes: SeenCode[] }) {
   );
 }
 
-function UatBlock({ uat, home }: { uat: AdsbHeard & { uplinks: number; stations: number }; home: Point | null }) {
+function UatBlock({ uat, home }: { uat: NonNullable<Identity["uat"]>; home: Point | null }) {
   const onMap = recent(uat).filter((a) => a.lat !== null);
   return (
     <Reads title={tr("Aircraft on 978 MHz (UAT)")}>
@@ -591,6 +594,7 @@ function UatBlock({ uat, home }: { uat: AdsbHeard & { uplinks: number; stations:
       {uat.aircraft.length > 0 && <AircraftTable aircraft={uat.aircraft} home={home} />}
       <ReachBlock aircraft={uat.aircraft} home={home} />
       {uat.uplinks > 0 && <p className="t-small muted">{trn(uat.stations, "Weather and traffic from {n} ground station.", "Weather and traffic from {n} ground stations.")}</p>}
+      <WeatherList weather={uat.weather} />
     </Reads>
   );
 }
@@ -643,7 +647,8 @@ function RadarBlock({ radar, title }: { radar: RadarHeard; title: string }) {
   );
 }
 
-function V2xBlock({ v2x }: { v2x: V2xHeard }) {
+function V2xBlock({ v2x, home }: { v2x: V2xHeard; home: Point | null }) {
+  const placed = placedStations(v2x.stations, home);
   return (
     <Reads title={v2xName(v2x)}>
       <Facts
@@ -654,7 +659,14 @@ function V2xBlock({ v2x }: { v2x: V2xHeard }) {
           [tr("Last heard"), clock(v2x.at)],
         ]}
       />
-      <p className="t-small muted">{tr("Cars, buses and traffic lights warn each other. SDRetriever shows what they are, not where or who.")}</p>
+      {placed.length > 0 && (
+        <ul className="rows">
+          {placed.map((p, i) => (
+            <Item key={i} name={p.name} facts={p.facts} />
+          ))}
+        </ul>
+      )}
+      <p className="t-small muted">{tr("Cars, buses and traffic lights tell each other where they are and warn each other. They change their names every few minutes.")}</p>
     </Reads>
   );
 }
@@ -1076,11 +1088,18 @@ function estimateText(e: Estimate, from: Point, fromYou: boolean): string {
     : tr("The transmitter is about {d} {dir} of the last spot, ±{r}.", { d, dir, r });
 }
 
-function GsmBlock({ gsm, freq, trend }: { gsm: GsmReport & { at: number }; freq: number; trend?: number[] }) {
+function GsmBlock({ gsm, freq, trend }: { gsm: NonNullable<Identity["gsm"]>; freq: number; trend?: number[] }) {
   const ch = arfcnOf(freq);
   const neighbours = gsm.neighbours.filter((n) => n !== ch);
+  const messages = cellMessages(gsm.broadcasts);
   return (
     <Reads title={joined(gsm.mcc && gsm.mnc && operatorName(gsm.mcc, gsm.mnc), gsmName(freq))}>
+      {messages.map((m) => (
+        <Fragment key={m.key}>
+          <p className="big">{quoted(m.text)}</p>
+          <p className="t-small muted">{joined(cellMessageKind(m.kind), ago(m.at))}</p>
+        </Fragment>
+      ))}
       {gsmName(freq) === "GSM-R" && <p>{tr("The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.")}</p>}
       <Facts
         rows={[
@@ -1232,7 +1251,7 @@ function IsmBlock({ home, sensing, saved, canSense, emitterId, freq }: IsmProps)
                   <code className="code">rtl_433 -X '{String(d.message.flex)}'</code>
                 </li>
               )}
-              {isMeter(d.message) && hasReadings(d.message) && (
+              {((isMeter(d.message) && hasReadings(d.message)) || (isZwave(d.message) && saysThings(d.message))) && (
                 <li>
                   <Checkbox
                     checked={ownMeters().has(String(d.message.id))}
@@ -1240,9 +1259,9 @@ function IsmBlock({ home, sensing, saved, canSense, emitterId, freq }: IsmProps)
                       setOwnMeter(String(d.message.id), e.currentTarget.checked);
                       forceOwn((n) => n + 1);
                     }}
-                    hint={SHOW_ALL_READINGS ? tr("The local build shows every meter's reading in any case.") : undefined}
+                    hint={SHOW_ALL_READINGS ? tr("The local build shows every reading in any case.") : undefined}
                   >
-                    {tr("This is my meter — show its reading")}
+                    {isMeter(d.message) ? tr("This is my meter — show its reading") : tr("This is my network, show what its devices say")}
                   </Checkbox>
                 </li>
               )}

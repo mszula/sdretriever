@@ -1,5 +1,6 @@
-//! M17, the radio amateurs' open digital voice: the call signs of a transmission and whether it is encrypted. Voice
-//! (Codec 2), packets, texts and positions are not read.
+//! M17, the radio amateurs' open digital voice: the call signs of a transmission, whether it is encrypted, and the text
+//! or the position that goes with it. Voice (Codec 2) is not decoded, and packets, M17's text messages from one station
+//! to another, are left alone.
 //!
 //! Four-level FSK at 4800 symbols/s (±800 and ±2400 Hz) through a root raised cosine (α 0.5). Every frame is 192
 //! symbols (40 ms): 8 of sync and 184 of content, interleaved and with a fixed pattern over it. After a preamble comes
@@ -8,16 +9,20 @@
 //! LSF and which sixth it is (the LICH), so someone who tunes in late has it all after 240 ms. A last frame is
 //! marked, and 40 ms of an end pattern follow it.
 //!
+//! The 14 bytes of other data (META) have a part of a text, a position, or call signs from further away, and may be
+//! others in every round of six frames. A text is read when it goes to everybody or to a reflector.
+//!
 //! The syncs of 8 symbols, all of them outer ones, fit chance signals often. So the LSF counts by its CRC, between the
 //! preamble and the sync of the next frame, and a voice frame when the LSF is known or when others in step with it
 //! count their sixths in order.
 //!
-//! From the M17 specification 3.0.0-draft (spec.m17project.org), with the type field of version 2 as well, because
-//! radios still send it; checked with libm17's tests and dsd-fme's m17.c. The code is our own.
+//! From the M17 specification 3.0.0-draft (spec.m17project.org), with the type field and the texts of version 2 as
+//! well, because radios still send them; checked with libm17's tests and dsd-fme's m17.c. The code is our own.
 
 use rustfft::num_complex::Complex32;
 
-use crate::dmr::{bits_of, symbol_of};
+use crate::aprs;
+use crate::dmr::{bits_of, bytes_of, symbol_of};
 use crate::voice::{Air, Fit, Lcg, PULSE_SPS, SYMBOL_RATE, Sign, Track};
 use crate::voice::{bits_msb, conv_encode, crc_bits, golay24, hard, modulate, name, number, root_raised_cosine, shaped, viterbi};
 
@@ -78,7 +83,44 @@ fn address(v: u64) -> Option<String> {
     }
 }
 
-/// The link setup, as far as it is used. The 14 bytes after the type (a text, a position, a key's start) are not.
+/// What the 14 bytes after the type say.
+#[derive(Clone, Debug, PartialEq)]
+enum Meta {
+    /// Call signs, the start of a key, or nothing.
+    Other,
+    /// Which part of a text, of how many.
+    Text { part: usize, of: usize, bytes: [u8; 13] },
+    Place(f64, f64),
+}
+
+impl Meta {
+    fn parse(kind: u64, encrypted: bool, b: &[u8]) -> Meta {
+        let old = kind >> 12 == 0;
+        // text, position in version 2, where the field is the key's length when there is one, and in version 3
+        let (text, place) = if old { (kind >> 5 & 3 == 0, kind >> 5 & 3 == 1) } else { (kind >> 4 & 15 == 3, kind >> 4 & 15 == 1) };
+        if encrypted {
+            return Meta::Other;
+        }
+        if text {
+            let (high, low) = ((b[0] >> 4) as usize, (b[0] & 15) as usize);
+            // version 2 has a bit for each part, version 3 numbers
+            let (of, part) = match (old, high) {
+                (true, 1 | 3 | 7 | 15) if low.is_power_of_two() => (high.count_ones() as usize, low.trailing_zeros() as usize + 1),
+                (false, _) => (high, low),
+                _ => return Meta::Other,
+            };
+            return if (1..=of).contains(&part) { Meta::Text { part, of, bytes: b[1..14].try_into().unwrap() } } else { Meta::Other };
+        }
+        // the first bit of the second byte: latitude and longitude hold
+        if place && b[1] & 0x80 != 0 {
+            let part = |k: usize| (i32::from_be_bytes([b[k], b[k + 1], b[k + 2], 0]) >> 8) as f64 / 8_388_607.0;
+            return Meta::Place(90.0 * part(3), 180.0 * part(6));
+        }
+        Meta::Other
+    }
+}
+
+/// The link setup, as far as it is used.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     pub dest: Option<String>,
@@ -87,6 +129,7 @@ pub struct Setup {
     pub encrypted: bool,
     /// Packets follow, and not a stream.
     packets: bool,
+    meta: Meta,
 }
 
 impl Setup {
@@ -103,7 +146,13 @@ impl Setup {
         };
         // only the called address may be everybody's or one of the special ones
         let source = address(source).filter(|_| source < CALLS_END)?;
-        (dest != 0).then(|| Setup { dest: address(dest), source, voice, encrypted, packets })
+        let meta = Meta::parse(kind, encrypted, &bytes_of(&bits[112..224]));
+        (dest != 0).then(|| Setup { dest: address(dest), source, voice, encrypted, packets, meta })
+    }
+
+    /// Whether it goes to everybody who listens, and not to a station, as far as its name says.
+    fn open(&self) -> bool {
+        self.dest.as_deref().is_some_and(|d| d == "ALL" || ["M17-", "URF"].iter().any(|r| d.starts_with(r)))
     }
 }
 
@@ -114,6 +163,8 @@ pub struct Frame {
     pub until: f64,
     /// None while a late listener has not heard all of it.
     pub setup: Option<Setup>,
+    /// With the frame that completes it.
+    pub text: Option<String>,
     pub end: bool,
     /// Its symbols in levels (±1, ±3), for the picture.
     pub levels: Vec<f32>,
@@ -129,8 +180,10 @@ impl Frame {
             call: s.is_none_or(|s| s.voice),
             from: s.map(|s| s.source.clone()),
             to: s.and_then(|s| s.dest.clone()),
-            // a call sign may be a person's or a reflector's
-            group: s.filter(|s| s.dest.as_deref() == Some("ALL")).map(|_| true),
+            // another call sign may be a person's or a reflector's
+            group: s.filter(|s| s.open()).map(|_| true),
+            text: self.text.clone(),
+            place: s.and_then(|s| if let Meta::Place(lat, lon) = s.meta { Some((lat, lon)) } else { None }),
             encrypted: s.map(|s| s.encrypted),
             end: self.end,
             ..Sign::default()
@@ -194,6 +247,8 @@ pub struct Decoder {
     known: Option<(f64, Part, Option<Setup>)>,
     /// The newest of each sixth.
     parts: [Option<(f64, u64)>; 6],
+    /// The parts of a text that came, and the whole one once told.
+    text: Vec<Option<[u8; 13]>>,
 }
 
 fn symbols(word: u64, n: usize) -> Vec<f32> {
@@ -223,6 +278,7 @@ impl Decoder {
             waiting: Vec::new(),
             known: None,
             parts: [None; 6],
+            text: Vec::new(),
         }
     }
 
@@ -320,11 +376,35 @@ impl Decoder {
         self.track.levels(at, FRAME_SYMBOLS, &fit)
     }
 
+    /// A setup's part of a text: all of it, when it was the last one missing.
+    fn text(&mut self, setup: &Setup) -> Option<String> {
+        let Meta::Text { part, of, bytes } = setup.meta else { return None };
+        if self.text.len() != of {
+            self.text = vec![None; of];
+        }
+        self.text[part - 1] = Some(bytes);
+        let all: Vec<u8> = self.text.iter().copied().collect::<Option<Vec<_>>>()?.concat();
+        // zeroes or spaces fill the last one up
+        Some(aprs::text(&all)).filter(|t| !t.is_empty() && setup.open())
+    }
+
     fn judge(&mut self, at: f64, heard: Heard, out: &mut Vec<Frame>) {
+        // the setup came whole, on its own or in the last six frames
+        let whole = match &heard {
+            Heard::Setup(s) => {
+                self.text.clear();
+                Some(s.clone())
+            }
+            Heard::Stream(s) => {
+                self.parts[s.part.index] = Some((at, s.part.bits));
+                self.assembled(at, s.part.index)
+            }
+        };
+        let text = whole.as_ref().and_then(|s| self.text(s));
         let sps = self.track.sps;
         // frames that waited for this one have left the track, and go without their levels
         let frame = |p: f64, setup: Option<Setup>, end: bool, levels: Vec<f32>| {
-            Frame { t: p / self.track.rate, until: (p + FRAME_SYMBOLS as f64 * sps) / self.track.rate, setup, end, levels }
+            Frame { t: p / self.track.rate, until: (p + FRAME_SYMBOLS as f64 * sps) / self.track.rate, setup, text: None, end, levels }
         };
         let (part, last) = match heard {
             Heard::Setup(s) => {
@@ -332,7 +412,7 @@ impl Decoder {
                 self.parts = [None; 6];
                 // the first voice frame counts from zero, as if a sixth part had gone before it
                 self.known = Some((at, Part { index: 5, bits: 0 }, Some(s.clone())));
-                out.push(frame(at, Some(s), false, self.levels(at)));
+                out.push(Frame { text, ..frame(at, Some(s), false, self.levels(at)) });
                 return;
             }
             Heard::Stream(s) => (s.part, s.last),
@@ -346,8 +426,8 @@ impl Decoder {
         let before: Vec<(f64, usize)> = before.map(|(p, w)| (*p, w.index)).collect();
         // different ones: what repeats itself in other modes comes back as the same
         let different = (0..6).filter(|k| *k == part.index || before.iter().any(|b| b.1 == *k)).count();
-        self.parts[part.index] = Some((at, part.bits));
-        let setup = known.and_then(|k| k.2.clone()).or_else(|| self.assembled(at, part.index));
+        // the newest, whose other data may have changed
+        let setup = whole.or_else(|| known.and_then(|k| k.2.clone()));
         if known.is_none() && setup.is_none() && different < ENOUGH {
             let oldest = at - (MOST_LOST as usize * FRAME_SYMBOLS) as f64 * sps;
             self.waiting.retain(|(p, _)| *p > oldest);
@@ -357,10 +437,11 @@ impl Decoder {
         self.waiting.clear();
         out.extend(before.into_iter().map(|(p, _)| frame(p, None, false, Vec::new())));
         let end = self.ends(at, last);
-        out.push(frame(at, setup.clone(), end, self.levels(at)));
+        out.push(Frame { text, ..frame(at, setup.clone(), end, self.levels(at)) });
         self.known = (!end).then_some((at, part, setup));
         if end {
             self.parts = [None; 6];
+            self.text.clear();
         }
     }
 
@@ -387,6 +468,8 @@ pub(crate) struct Talk {
     pub dest: &'static str,
     pub source: &'static str,
     pub kind: u16,
+    /// The other data, round after round of six frames, and what it adds to the type.
+    pub meta: &'static [(u16, [u8; 14])],
 }
 
 fn encode_address(text: &str) -> u64 {
@@ -414,10 +497,11 @@ fn protect(data: &[u8], left_out: fn(usize) -> bool) -> Vec<u8> {
     conv_encode(&bits, CODE).into_iter().enumerate().filter(|(k, _)| !left_out(*k)).map(|(_, b)| b).collect()
 }
 
-fn setup_bits(talk: &Talk) -> Vec<u8> {
+fn setup_bits(talk: &Talk, round: usize) -> Vec<u8> {
+    let (more, meta) = talk.meta.get(round % talk.meta.len().max(1)).copied().unwrap_or_default();
     let mut bits = [talk.dest, talk.source].map(|a| bits_msb(encode_address(a), 48)).concat();
-    bits.extend(bits_msb(talk.kind as u64, 16));
-    bits.resize(224, 0);
+    bits.extend(bits_msb((talk.kind | more) as u64, 16));
+    bits.extend(bits_of(&meta));
     let crc = crc_bits(&bits, 16, 0x5935, 0xFFFF);
     bits.extend(bits_msb(crc as u64, 16));
     bits
@@ -425,11 +509,11 @@ fn setup_bits(talk: &Talk) -> Vec<u8> {
 
 /// The preamble, the link setup, `frames` of voice and the end pattern.
 pub(crate) fn synth(talk: &Talk, frames: usize, air: &Air, g: &mut Lcg) -> Vec<Complex32> {
-    let setup = setup_bits(talk);
+    let setup = setup_bits(talk, 0);
     let mut all: Vec<f32> = [3.0, -3.0].repeat(FRAME_SYMBOLS / 2);
     all.extend(frame_symbols(SETUP_SYNC, &protect(&setup, left_out_of_setup)));
     for k in 0..frames {
-        let part = [&setup[40 * (k % 6)..][..40], &bits_msb((k as u64 % 6) << 5, 8)].concat();
+        let part = [&setup_bits(talk, k / 6)[40 * (k % 6)..][..40], &bits_msb((k as u64 % 6) << 5, 8)].concat();
         let mut content: Vec<u8> = part.chunks(12).flat_map(|w| bits_msb(golay24(number(w) as u32) as u64, 24)).collect();
         let mut data = bits_msb(k as u64 | if k + 1 == frames { 0x8000 } else { 0 }, 16);
         data.extend((0..128).map(|_| g.bit()));
@@ -441,8 +525,13 @@ pub(crate) fn synth(talk: &Talk, frames: usize, air: &Air, g: &mut Lcg) -> Vec<C
     modulate(&all, &pulse(PULSE_SPS as f64), 800.0, air, g)
 }
 
-/// Voice in the clear, as version 3 writes it.
-pub(crate) const DEMO: Talk = Talk { dest: "ALL", source: "N0CALL", kind: 0x2000 };
+/// Voice in the clear, as version 3 writes it, with a text in one part and a position in the demo's city.
+pub(crate) const DEMO: Talk = Talk {
+    dest: "ALL",
+    source: "N0CALL",
+    kind: 0x2000,
+    meta: &[(0x30, *b"\x11SDRetriever  "), (0x10, [0x02, 0x80, 0, 0x4A, 0x48, 0x5C, 0x0E, 0xF0, 0xC1, 0, 0, 0, 0, 0])],
+};
 
 /// A call to everybody, on air from 0.15 s until just before the end.
 pub fn synth_capture(seconds: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
@@ -484,7 +573,7 @@ mod tests {
     #[test]
     fn type_fields_of_both_versions() {
         let read = |kind: u16| {
-            let s = Setup::parse(&setup_bits(&Talk { kind, ..DEMO })).unwrap();
+            let s = Setup::parse(&setup_bits(&Talk { kind, meta: &[], ..DEMO }, 0)).unwrap();
             (s.voice, s.encrypted)
         };
         // version 3: voice, voice with data, voice under AES, data, a packet
@@ -493,8 +582,8 @@ mod tests {
         // version 2: voice on channel 2, voice under a scrambler, data, a packet
         assert_eq!([0x0105, 0x000D, 0x0003, 0x0002].map(read), [clear, secret, no_voice, no_voice]);
         // a caller has to be a call sign, and the type one that is defined
-        assert_eq!(Setup::parse(&setup_bits(&Talk { source: "ALL", ..DEMO })), None);
-        assert_eq!(Setup::parse(&setup_bits(&Talk { kind: 0x7000, ..DEMO })), None);
+        assert_eq!(Setup::parse(&setup_bits(&Talk { source: "ALL", ..DEMO }, 0)), None);
+        assert_eq!(Setup::parse(&setup_bits(&Talk { kind: 0x7000, ..DEMO }, 0)), None);
     }
 
     fn who(s: &Summary) -> (Option<&str>, Option<&str>, Option<bool>, Option<bool>, bool) {
@@ -510,21 +599,59 @@ mod tests {
             assert_eq!((s.modes.as_slice(), s.frames, s.calls.len()), (["M17"].as_slice(), 26, 1), "{noise} {s:?}");
             assert_eq!(who(&s), (Some("N0CALL"), Some("ALL"), Some(true), Some(false), true));
             let c = &s.calls[0];
+            assert_eq!(c.text.as_deref(), Some("SDRetriever"));
+            assert!((c.lat.unwrap() - 52.23).abs() < 1e-4 && (c.lon.unwrap() - 21.01).abs() < 1e-4, "{c:?}");
             assert!((c.last_s - c.first_s - 1.04).abs() < 0.02, "{c:?}");
         }
     }
 
     #[test]
     fn a_call_joined_halfway_and_upside_down() {
-        let talk = Talk { dest: "Q0TEST C", source: "N0CALL/P", kind: 0x000D };
+        const META: &[(u16, [u8; 14])] = &[(0, *b"\x11not for you..")];
+        let talk = Talk { dest: "Q0TEST C", source: "N0CALL/P", kind: 0x000D, meta: META };
         let air = Air { seconds: 1.8, fs: FS, offset_hz: 30e3, noise: 0.1, drift_ppm: 20.0, start_s: 0.0 };
         let x: Vec<Complex32> = synth(&talk, 38, &air, &mut Lcg(6)).iter().map(|v| v.conj()).collect();
         let s = report(&x[(0.55 * FS) as usize..], FS, -30e3).expect("frames");
         assert_eq!(s.calls.len(), 1, "{s:?}");
         assert_eq!(who(&s), (Some("N0CALL/P"), Some("Q0TEST C"), None, Some(true), true));
+        assert_eq!((&s.calls[0].text, s.calls[0].lat), (&None, None));
         // three voice frames are enough for the mode, but not for the names
         let s = report(&x[(0.60 * FS) as usize..(0.86 * FS) as usize], FS, -30e3).expect("frames");
         assert_eq!((s.modes.as_slice(), s.calls.len(), who(&s).0), (["M17"].as_slice(), 1, None), "{s:?}");
+    }
+
+    #[test]
+    fn texts_and_positions_of_both_versions() {
+        let meta = |kind: u16, b: &[u8; 14]| Meta::parse(kind as u64, false, b);
+        let text = |part: usize, of: usize| Meta::Text { part, of, bytes: *b"thirteen char" };
+        // the third part of three: a bit each in version 2, numbers in version 3
+        assert_eq!(meta(0x0005, b"\x74thirteen char"), text(3, 3));
+        assert_eq!(meta(0x2030, b"\x33thirteen char"), text(3, 3));
+        // no part, one that is not there, one of none
+        for b in [b"\x00thirteen char", b"\x34thirteen char"] {
+            assert_eq!((meta(0x0005, b), meta(0x2030, b)), (Meta::Other, Meta::Other), "{b:?}");
+        }
+        let mut place = [0x02, 0x80, 0, 0xF1, 0x11, 0x11, 0x0E, 0x38, 0xE4, 0, 0, 0, 0, 0];
+        for kind in [0x0025, 0x2010] {
+            let Meta::Place(lat, lon) = meta(kind, &place) else { panic!("{kind:04X}") };
+            assert!((lat + 10.5).abs() < 1e-4 && (lon - 20.0).abs() < 1e-4, "{lat} {lon}");
+        }
+        // zeroes that don't count, and what may be a key's start
+        assert_eq!(Meta::parse(0x2A10, true, &place), Meta::Other);
+        place[1] = 0;
+        assert_eq!(meta(0x2010, &place), Meta::Other);
+    }
+
+    /// A text in two parts, to a reflector, from halfway through; and the same to a station.
+    #[test]
+    fn a_text_in_parts() {
+        const META: &[(u16, [u8; 14])] = &[(0x30, *b"\x21Hello from th"), (0x30, *b"\x22e tests\0\0\0\0\0\0")];
+        let air = Air { seconds: 1.8, fs: FS, offset_hz: 30e3, noise: 0.1, drift_ppm: 20.0, start_s: 0.0 };
+        for (dest, want) in [("M17-TST C", Some("Hello from the tests")), ("Q0TEST", None)] {
+            let x = synth(&Talk { dest, meta: META, ..DEMO }, 38, &air, &mut Lcg(6));
+            let s = report(&x[(0.4 * FS) as usize..], FS, 30e3).expect("frames");
+            assert_eq!((s.calls.len(), s.calls[0].to.as_deref(), s.calls[0].text.as_deref()), (1, Some(dest), want), "{s:?}");
+        }
     }
 
     #[test]

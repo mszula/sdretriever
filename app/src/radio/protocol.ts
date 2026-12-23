@@ -257,9 +257,11 @@ export type RdsStation = {
   ecc?: number | null;
   /** Programme type name (group 10A), the station's own words for its format. */
   pty_name?: string | null;
-  /** The station carries the TMC traffic service (group 8A); the messages themselves are not decoded. */
+  /** The station carries the TMC traffic service (group 8A). */
   tmc?: boolean;
   tmc_messages?: number;
+  /** What its messages tell of, by kind (dsp/src/tmc.rs), the most common first. */
+  traffic?: { kind: string; count: number }[];
   af_mhz: number[];
   clock: { utc_ms: number; offset_min: number } | null;
   groups: number;
@@ -431,6 +433,8 @@ export type BleDevice = {
   radio: number;
   /** Absent from results saved before Remote ID was read. */
   drone?: Drone | null;
+  /** What a sensor put in its advertisement, as BTHome, Xiaomi's MiBeacon, ATC, pvvx or Ruuvi write it. */
+  sensor?: { format: "bthome" | "mibeacon" | "atc" | "pvvx" | "ruuvi"; encrypted: boolean; readings: { what: string; value: number }[] } | null;
 };
 
 /** What a drone broadcasts about itself (`remote_id::Drone`). */
@@ -1005,6 +1009,8 @@ export type MeterTelegram = {
   encrypted: boolean | null;
   /** Only from a Diehl/IZAR PRIOS telegram a published key unscrambles; null/absent otherwise. */
   readings?: MeterReadings | null;
+  /** What an open telegram says in the common format (OMS, EN 13757-3): the names readings.ts has words for. */
+  values?: { what: string; value: number }[];
   snr_db: number;
 };
 
@@ -1028,13 +1034,15 @@ export type WpanNetwork = {
 
 export type WpanReport = { networks: WpanNetwork[]; packets: number; seconds: number };
 
-/** dsp/src/zwave.rs: Network (a Z-Wave network, from the headers of its frames). */
+/** dsp/src/zwave.rs: Network (a Z-Wave network, from its frames). */
 export type ZwaveNetwork = {
   home: number;
   freq_hz: number;
   rates_kbps: number[];
   /** Devices heard, by their number; 1 is the controller that started the network. */
   nodes: number[];
+  /** What devices said of themselves without encryption. */
+  devices?: { node: number; readings: { what: string; value: number }[] }[];
   frames: number;
   first_s: number;
   last_s: number;
@@ -1219,8 +1227,11 @@ export type Packet = {
 
 export type PacketReport = { packets: Packet[]; seconds: number };
 
-/** dsp/src/uat.rs: Report. Aircraft on 978 MHz, and the ground stations' uplinks (counted only). */
-export type UatReport = { frames: number; uplinks: number; stations: number; seconds: number; aircraft: Aircraft[] };
+/** dsp/src/uat.rs: Bulletin. A weather report for pilots: "METAR", the airport, the rest in the code pilots read. */
+export type Bulletin = { kind: string; place: string; text: string };
+
+/** dsp/src/uat.rs: Report. Aircraft on 978 MHz, and what the ground stations sent up. */
+export type UatReport = { frames: number; uplinks: number; stations: number; weather: Bulletin[]; seconds: number; aircraft: Aircraft[] };
 
 /** dsp/src/meteor.rs: Report. A Meteor satellite's LRPT. */
 export type MeteorReport = { frames: number; corrected: number; spacecraft: number | null; channels: number[]; apids: number[]; seconds: number };
@@ -1292,9 +1303,15 @@ export type RadarReport = {
   seconds: number;
 };
 
-/** dsp/src/v2x.rs: Station. `kind`: ETSI's station type (5 car, 6 bus, 11 tram, 15 roadside unit...). Where it is and
- *  its pseudonym are not given out. */
-export type V2xStation = { kind: number; messages: string[]; packets: number; signed: boolean };
+/** dsp/src/v2x.rs: Station. `kind`: ETSI's station type (5 car, 6 bus, 11 tram, 15 roadside unit...). `place`: the last
+ *  it said. Its pseudonym is not given out. */
+export type V2xStation = {
+  kind: number;
+  messages: string[];
+  packets: number;
+  signed: boolean;
+  place?: { lat: number; lon: number; speed_kmh: number | null; heading: number | null } | null;
+};
 
 /** dsp/src/v2x.rs: Report. Vehicles and roadside units on 5.9 GHz (802.11p). */
 export type V2xReport = {
@@ -1497,6 +1514,9 @@ export type SondeFrame = {
   heading: number | null;
   climb_ms: number | null;
   satellites: number | null;
+  /** Of the air around it; absent from sondes saved before they were read. */
+  temperature_c?: number | null;
+  humidity?: number | null;
   gps_time_ms: number | null;
   blocks_ok: number;
   blocks: number;
@@ -1562,6 +1582,10 @@ export type VoiceCall = {
   /** null: this mode doesn't say, or its header was missed. */
   encrypted: boolean | null;
   emergency: boolean;
+  /** A radio amateur's text to everybody and where the station says it is; absent from calls saved before. */
+  text?: string | null;
+  lat?: number | null;
+  lon?: number | null;
   first_s: number;
   last_s: number;
   ended: boolean;
@@ -1611,9 +1635,16 @@ export type GsmReport = {
   neighbours: number[];
   cell_channels: number[];
   system_info: string[];
+  /** The cell has a channel for Cell Broadcast on this carrier; the blocks of it read, and the pages whole. */
+  broadcast_channel?: boolean;
+  broadcast_blocks?: number;
+  broadcasts?: BroadcastPage[];
   snr_db: number;
   seconds: number;
 };
+
+/** dsp/src/cbs.rs: Page. A message (or a page of one) to everybody in a cell. */
+export type BroadcastPage = { id: number; serial: number; kind: "alert" | "test" | "info"; language: string | null; page: number; of: number; text: string };
 
 /** dsp/src/vor.rs: Report. A VOR beacon or an ILS localizer from a narrow capture of ~20 s. */
 export type VorReport = {

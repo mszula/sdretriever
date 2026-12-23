@@ -1,5 +1,5 @@
-//! D-STAR's digital voice mode (JARL's standard for radio amateurs): who calls whom and through which repeaters.
-//! Voice (AMBE) is not decoded, and neither is the short message in the slow data.
+//! D-STAR's digital voice mode (JARL's standard for radio amateurs): who calls whom and through which repeaters, the
+//! short text a radio sends along and where it says it is. Voice (AMBE) is not decoded.
 //!
 //! GMSK at 4800 bit/s, a 1 below the carrier, bytes LSB first. A transmission opens with alternating bits, a 15-bit
 //! frame sync and the header: 41 bytes (three of flags, RPT2, RPT1, URCALL, MYCALL and its suffix, CRC-16/X-25) through
@@ -7,14 +7,18 @@
 //! of voice and 24 of data follow, 20 ms each. In every 21st the data is a sync pattern; the others carry slow data,
 //! where radios repeat the header, so a transmission joined halfway gets its names too. A 48-bit pattern ends it.
 //!
+//! Slow data comes in blocks of six bytes over two frames; the first says what the other five are. The text is 20
+//! characters in four blocks, with no check, so another one replaces it only when it comes twice. The position is a
+//! line of text, either an APRS packet behind its own CRC ("$$CRC", for the DPRS gateways) or a GPS receiver's NMEA.
+//!
 //! The constants and the order of the fields are those of G4KLX's MMDVM (DStarRX.cpp, DStarTX.cpp) and MMDVMHost
-//! (DStarDefines.h, DStarHeader.cpp, DStarSlowData.cpp), and dsd's dstar_header.c agrees on the fields. The code is
-//! our own.
+//! (DStarDefines.h, DStarHeader.cpp, DStarSlowData.cpp), and dsd's dstar_header.c agrees on the fields; the position's
+//! are those of ircDDBGateway (APRSCollector.cpp). The code is our own.
 
 use rustfft::num_complex::Complex32;
 
-use crate::aprs::fcs;
-use crate::voice::{Air, Fit, Lcg, PULSE_SPS, SYMBOL_RATE, Sign, Track, bits_msb, conv_encode, modulate, name, viterbi};
+use crate::aprs::{self, fcs};
+use crate::voice::{Air, Fit, Lcg, PULSE_SPS, SYMBOL_RATE, Sign, Steady, Track, bits_msb, conv_encode, modulate, name, viterbi};
 
 pub const MODE: &str = "D-STAR";
 /// The last 9 bits of the preamble and the 15 of the frame sync, in the order they are sent.
@@ -29,6 +33,10 @@ const VOICE_BITS: usize = 72;
 const FRAME_BITS: usize = 96;
 /// Frames from one data sync to the next.
 const SUPERFRAME: usize = 21;
+/// What a block of slow data has, in the upper half of its first byte. The lower has how many bytes count, or for the
+/// text which quarter it is.
+const SLOW_POSITION: u8 = 0x30;
+const SLOW_TEXT: u8 = 0x40;
 const SLOW_HEADER: u8 = 0x50;
 /// Urgent: the transmission may break in on others (Icom's EMR).
 const FLAG_URGENT: u8 = 0x08;
@@ -114,12 +122,56 @@ pub enum What {
     End,
 }
 
+/// What the slow data brought besides the header.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub text: Option<String>,
+    /// Latitude and longitude, degrees.
+    pub place: Option<(f64, f64)>,
+}
+
+/// The position in one line of the slow data, when its check holds.
+fn place(line: &[u8]) -> Option<(f64, f64)> {
+    let from = |head: &[u8]| line.windows(head.len()).position(|w| w == head).map(|k| &line[k..]);
+    if let Some(l) = from(b"$$CRC") {
+        // "$$CRC1A2B,N0CALL>API51,DSTAR*:!5213.80N/02100.60E[": the CRC covers what is behind the comma, with the
+        // carriage return that ended the line
+        let packet = l.get(10..)?;
+        let crc = u16::from_str_radix(std::str::from_utf8(&l[5..9]).ok()?, 16).ok()?;
+        if fcs(&[packet, b"\r"].concat()) != crc {
+            return None;
+        }
+        let p = aprs::parse(&aprs::from_text(packet)?);
+        // an object is somewhere else than who reports it
+        return p.lat.zip(p.lon).filter(|_| p.kind == "position");
+    }
+    // "$GPGGA,120000,5213.80,N,02100.60,E,1,...*5C": XOR of what is between the dollar and the asterisk
+    let l = std::str::from_utf8(from(b"$G")?).ok()?;
+    let (body, sum) = l[1..].split_once('*')?;
+    if u8::from_str_radix(sum.trim_end(), 16).ok()? != body.bytes().fold(0, |a, b| a ^ b) {
+        return None;
+    }
+    let f: Vec<&str> = body.split(',').collect();
+    let at = match f[0].get(2..)? {
+        "GGA" if f.get(6).is_some_and(|q| *q != "0") => 2,
+        "RMC" if f.get(2) == Some(&"A") => 3,
+        _ => return None,
+    };
+    let degrees = |k: usize, digits: usize, limit: f64, minus: &str| {
+        let v: f64 = f.get(k)?.get(..digits)?.parse::<f64>().ok()? + f[k].get(digits..)?.parse::<f64>().ok()? / 60.0;
+        (v <= limit).then_some(if *f.get(k + 1)? == minus { -v } else { v })
+    };
+    Some((degrees(at, 2, 90.0, "S")?, degrees(at + 2, 3, 180.0, "W")?))
+}
+
 #[derive(Clone, Debug)]
 pub struct Frame {
     /// Seconds into the stream: the start (for `Repeated`, of the voice it came with) and the end.
     pub t: f64,
     pub until: f64,
     pub what: What,
+    /// With a sync or the end: what came since the last one.
+    pub said: Said,
 }
 
 impl Frame {
@@ -129,7 +181,7 @@ impl Frame {
             What::Sync => Sign::default(),
             What::End => Sign { end: true, ..Sign::default() },
         };
-        Sign { mode: MODE, first_s: self.t, last_s: self.until, call: true, ..s }
+        Sign { mode: MODE, first_s: self.t, last_s: self.until, call: true, text: self.said.text.clone(), place: self.said.place, ..s }
     }
 }
 
@@ -146,11 +198,58 @@ struct Stream {
     /// The first half of a slow data block, and what the header's blocks brought.
     half: Vec<u8>,
     slow: Vec<u8>,
+    /// The text's quarters, as many as came in order, the last whole one, and the line being read.
+    quarters: Vec<u8>,
+    text: Steady<[u8; 20]>,
+    texts: u32,
+    line: Vec<u8>,
+    said: Said,
 }
 
 impl Stream {
     fn new(next: f64, place: usize, fit: Fit, since: f64, known: bool) -> Self {
-        Self { next, place, fit, since, known, missed: 0, half: Vec::new(), slow: Vec::new() }
+        Self {
+            next,
+            place,
+            fit,
+            since,
+            known,
+            missed: 0,
+            half: Vec::new(),
+            slow: Vec::new(),
+            quarters: Vec::new(),
+            text: Steady::new(),
+            texts: 0,
+            line: Vec::new(),
+            said: Said::default(),
+        }
+    }
+
+    /// A quarter of the text.
+    fn hear_text(&mut self, index: usize, bytes: &[u8]) {
+        if index == 0 {
+            self.quarters.clear();
+        }
+        if self.quarters.len() != 5 * index {
+            return;
+        }
+        self.quarters.extend(bytes.iter().map(|b| b & 0x7F));
+        if let Ok(all) = <[u8; 20]>::try_from(&self.quarters[..]) {
+            self.texts += 1;
+            self.said.text = self.text.hear(all, self.texts == 1).and_then(|t| name(&t)).or(self.said.text.take());
+        }
+    }
+
+    /// Some more of a line with a position.
+    fn hear_line(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            match b & 0x7F {
+                b'\r' | b'\n' => self.said.place = place(&std::mem::take(&mut self.line)).or(self.said.place),
+                // no line is this long: its end was lost
+                _ if self.line.len() >= 200 => self.line.clear(),
+                b => self.line.push(b),
+            }
+        }
     }
 }
 
@@ -240,7 +339,7 @@ impl Decoder {
             };
             let end = start + HEADER_BITS as f64 * self.track.sps;
             let t = self.track.seconds(at);
-            out.push(Frame { t, until: self.track.seconds(end), what: What::Header(h) });
+            out.push(Frame { t, until: self.track.seconds(end), what: What::Header(h), said: Said::default() });
             self.stream = Some(Stream::new(end, 0, fit, t, true));
             self.header_at = end;
         }
@@ -291,7 +390,7 @@ impl Decoder {
             if track.fit(at, &self.end).score * upright > END_MATCH {
                 let until = at + 48.0 * sps;
                 if s.known {
-                    out.push(Frame { t: track.seconds(s.next), until: track.seconds(until), what: What::End });
+                    out.push(Frame { t: track.seconds(s.next), until: track.seconds(until), what: What::End, said: s.said });
                 }
                 self.sync_at = until;
                 return None;
@@ -303,7 +402,7 @@ impl Decoder {
             let (at, fit) = track.settle(data, &self.data_sync);
             if fit.score * upright > EXPECTED_MATCH {
                 if s.known {
-                    out.push(Frame { t: track.seconds(s.next), until: track.seconds(end), what: What::Sync });
+                    out.push(Frame { t: track.seconds(s.next), until: track.seconds(end), what: What::Sync, said: std::mem::take(&mut s.said) });
                 }
                 s.next = at + 24.0 * sps;
                 s.fit = fit;
@@ -323,8 +422,12 @@ impl Decoder {
             s.next = end;
             if s.half.len() == 6 {
                 let block = std::mem::take(&mut s.half);
-                if block[0] & 0xF0 == SLOW_HEADER {
-                    self.slow_header(&mut s, &block[1..], end, out);
+                let low = (block[0] & 0x0F) as usize;
+                match block[0] & 0xF0 {
+                    SLOW_HEADER => self.slow_header(&mut s, &block[1..], end, out),
+                    SLOW_TEXT if low < 4 => s.hear_text(low, &block[1..]),
+                    SLOW_POSITION if low <= 5 => s.hear_line(&block[1..=low]),
+                    _ => {}
                 }
             }
         }
@@ -341,13 +444,17 @@ impl Decoder {
         if s.slow.len() == 45 && !s.known {
             if let Some(h) = Header::parse(&s.slow[..HEADER_BYTES]) {
                 s.known = true;
-                out.push(Frame { t: s.since, until: self.track.seconds(end), what: What::Repeated(h) });
+                out.push(Frame { t: s.since, until: self.track.seconds(end), what: What::Repeated(h), said: Said::default() });
             }
         }
     }
 }
 
 // ---------- synthesis (tests and the demo) ----------
+
+/// What the synthetic radio says besides the header, in the middle of the demo's city.
+const TEXT: &str = "SDRetriever demo";
+const PACKET: &str = "N0CALL>API51,DSTAR*:!5213.80N/02100.60E[demo\r";
 
 /// The bits of a whole transmission: preamble, header, `frames` of voice and the end.
 fn transmission(h: &Header, frames: usize, g: &mut Lcg) -> Vec<u8> {
@@ -358,18 +465,31 @@ fn transmission(h: &Header, frames: usize, g: &mut Lcg) -> Vec<u8> {
     info.extend([0, 0]);
     let coded = conv_encode(&info, CODE);
     bits.extend(interleaver().into_iter().zip(scrambler(HEADER_BITS)).map(|(k, x)| coded[k] ^ x));
-    // the header again in the slow data: eight blocks of five bytes, one with the last, and a filler
+    // the header again in the slow data: eight blocks of five bytes, one with the last, and a filler; then the text and
+    // the position, and all over again
     let mut slow: Vec<u8> = Vec::new();
     for block in header.chunks(5) {
         slow.push(SLOW_HEADER | block.len() as u8);
         slow.extend(block);
     }
-    slow.resize(3 * (SUPERFRAME - 1), 0x66);
+    let turn = 3 * (SUPERFRAME - 1);
+    slow.resize(turn, 0x66);
+    for (k, quarter) in format!("{TEXT:<20}").as_bytes().chunks(5).enumerate() {
+        slow.push(SLOW_TEXT | k as u8);
+        slow.extend(quarter);
+    }
+    for block in format!("$$CRC{:04X},{PACKET}", fcs(PACKET.as_bytes())).as_bytes().chunks(5) {
+        slow.push(SLOW_POSITION | block.len() as u8);
+        slow.extend(block);
+        slow.resize(slow.len().next_multiple_of(6), 0x66);
+    }
+    slow.resize(slow.len().next_multiple_of(turn), 0x66);
+    let turns = slow.len() / turn;
     for k in 0..frames {
         bits.extend((0..VOICE_BITS).map(|_| g.bit()));
         match k % SUPERFRAME {
             0 => bits.extend(bits_msb(DATA_SYNC, 24)),
-            p => bits.extend(bits_lsb(&slow[3 * (p - 1)..3 * p]).iter().zip(scrambler(24)).map(|(b, x)| b ^ x)),
+            p => bits.extend(bits_lsb(&slow[turn * (k / SUPERFRAME % turns) + 3 * (p - 1)..][..3]).iter().zip(scrambler(24)).map(|(b, x)| b ^ x)),
         }
     }
     bits.extend(bits_msb(END, 48));
@@ -462,6 +582,8 @@ mod tests {
             assert_eq!((c.from.as_deref(), c.to.as_deref(), c.group), (Some("N0CALL/DEMO"), Some("CQCQCQ"), Some(true)));
             assert_eq!(c.via, ["N0CALL B", "N0CALL G"]);
             assert!(c.ended && !c.emergency && c.encrypted.is_none());
+            assert_eq!(c.text.as_deref(), Some(TEXT));
+            assert!((c.lat.unwrap() - 52.23).abs() < 1e-4 && (c.lon.unwrap() - 21.01).abs() < 1e-4, "{c:?}");
             // 1.6 s of voice after the header
             assert!((c.first_s - 0.21).abs() < 0.02 && (c.last_s - c.first_s - 1.75).abs() < 0.03, "{c:?}");
             // the header, a sync each 0.42 s and the end
@@ -477,6 +599,30 @@ mod tests {
         assert_eq!((s.calls.len(), s.calls[0].from.as_deref()), (1, Some("N0CALL/DEMO")), "{s:?}");
         // since the first sync heard, although the names came later
         assert!(s.calls[0].ended && s.calls[0].first_s < 0.25, "{s:?}");
+    }
+
+    #[test]
+    fn a_text_for_one_station_is_left_alone() {
+        let air = Air { seconds: 2.2, fs: FS, offset_hz: 30e3, noise: 0.02, drift_ppm: 0.0, start_s: 0.2 };
+        let h = Header { urcall: Some("Q0TEST".into()), ..demo_header() };
+        let s = report(&synth(&h, 80, &air, &mut Lcg(5)), FS, 30e3).expect("a header");
+        assert_eq!((s.calls.len(), s.calls[0].group, s.calls[0].text.as_deref()), (1, Some(false), None), "{s:?}");
+    }
+
+    #[test]
+    fn lines_with_a_position() {
+        let dprs = |packet: &str, crc: u16| place(format!("$$CRC{crc:04X},{packet}").as_bytes());
+        let packet = "N0CALL>API51,DSTAR*:!1030.00S/02015.00W>";
+        let crc = fcs(format!("{packet}\r").as_bytes());
+        assert_eq!((dprs(packet, crc), dprs(packet, crc ^ 1)), (Some((-10.5, -20.25)), None));
+        let nmea = |body: &str| place(format!("${body}*{:02X}", body.bytes().fold(0, |a, b| a ^ b)).as_bytes());
+        assert_eq!(nmea("GPGGA,120000.00,1030.0000,S,02015.0000,W,1,08,1.0,100.0,M,,,,"), Some((-10.5, -20.25)));
+        assert_eq!(nmea("GPRMC,120000.00,A,1030.0000,N,02015.0000,E,0.0,0.0,010126,,"), Some((10.5, 20.25)));
+        // no fix, and a wrong checksum
+        assert_eq!(nmea("GPGGA,120000.00,1030.0000,S,02015.0000,W,0,00,,,M,,,,"), None);
+        assert_eq!(nmea("GPRMC,120000.00,V,,,,,,,010126,,"), None);
+        assert_eq!(place(b"$GPRMC,120000.00,A,1030.0000,N,02015.0000,E,0.0,0.0,010126,,*00"), None);
+        assert_eq!((place(b"$$CRC"), place(b"$GP"), place(b"")), (None, None, None));
     }
 
     #[test]

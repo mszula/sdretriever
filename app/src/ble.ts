@@ -3,7 +3,9 @@
 // are left out: on current iPhones the old tables read nonsense ("driving" for a phone on a desk).
 import { droneName } from "./drones.ts";
 import { tr } from "./i18n.ts";
+import { SHOW_ALL_READINGS } from "./meters.ts";
 import type { BleDevice } from "./radio/protocol.ts";
+import { readingsText, tellsOfHome } from "./readings.ts";
 
 const COMPANIES: Record<number, string> = {
   0x0000: "Ericsson", 0x0001: "Nokia", 0x0002: "Intel", 0x0006: "Microsoft", 0x000a: "Qualcomm (CSR)",
@@ -20,7 +22,7 @@ const UUID16: Record<number, string> = {
   0x180a: "Device Information", 0x180d: "Heart Rate", 0x180f: "Battery", 0x1812: "HID", 0x1816: "Cycling Speed",
   0x1818: "Cycling Power", 0x181a: "Environmental Sensing", 0x1826: "Fitness Machine", 0x1844: "Volume Control",
   0x184e: "Audio Stream Control", 0x184f: "Broadcast Audio Scan", 0x1850: "Published Audio Capabilities",
-  0x1853: "Common Audio", 0xfcf1: "Google", 0xfd5a: "Samsung SmartTag", 0xfd69: "Samsung",
+  0x1853: "Common Audio", 0xfcd2: "BTHome", 0xfcf1: "Google", 0xfd5a: "Samsung SmartTag", 0xfd69: "Samsung",
   0xfd6f: "Exposure Notification", 0xfe03: "Amazon", 0xfe07: "Sonos", 0xfe0f: "Philips Hue",
   0xfe2c: "Google Fast Pair", 0xfe59: "Nordic DFU", 0xfe78: "HP", 0xfe95: "Xiaomi MiBeacon", 0xfe9f: "Google",
   0xfeaa: "Eddystone", 0xfeec: "Tile", 0xfeed: "Tile", 0xfef3: "Google", 0xfef5: "Dialog", 0xfffa: "Remote ID",
@@ -102,6 +104,7 @@ export const BLE_CATEGORIES: Record<string, string> = {
   get headphones() { return tr("Headphones or speaker"); },
   google_find_hub: "Google Find Hub",
   get tag() { return tr("Tag or keyring"); },
+  get sensor() { return tr("Sensor"); },
   get fast_pair() { return tr("Fast Pair accessory"); },
   get google_android() { return tr("Android phone"); },
   samsung: "Samsung",
@@ -133,6 +136,11 @@ export function addressKind(kind: string): string {
 export function bleFacts(d: BleDevice): string[] {
   const out: string[] = [];
   if (d.drone) out.push(droneName(d.drone));
+  if (d.sensor) {
+    // a door, a lock or a meter tells whether somebody is at home
+    out.push(...readingsText(d.sensor.readings.filter((r) => SHOW_ALL_READINGS || !tellsOfHome(r.what))));
+    if (d.sensor.encrypted) out.push(tr("readings encrypted"));
+  }
   for (const n of d.names) out.push(tr("name “{name}”", { name: n }));
   for (const c of d.companies) if (c !== 0x004c || !d.apple.length) out.push(COMPANIES[c] ?? tr("manufacturer {id}", { id: hex(c, 4) }));
   for (const t of d.apple) {

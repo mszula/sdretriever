@@ -3,6 +3,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { categoryLabel } from "../ble.ts";
+import { cellMessageKind, cellMessages } from "../bulletins.ts";
 import { nrBand } from "../carriers.ts";
 import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
@@ -51,6 +52,7 @@ import { TvPlayer } from "./TvPlayer.tsx";
 import { Empty, IconButton, Key, LinkButton, PageHead, Part } from "./ui.tsx";
 import { useSmall } from "./Glass.tsx";
 import { Vdl2Section } from "./Vdl2.tsx";
+import { WeatherList } from "./Weather.tsx";
 
 export function ScreenHeader({ id }: { id: ScreenId }) {
   const snap = useStore();
@@ -356,6 +358,8 @@ function CellularSummary({ entries }: Props) {
     .sort((a, b) => a.identity!.lte!.freq_hz - b.identity!.lte!.freq_hz || Number(!!b.identity!.lte!.cell?.sib1) - Number(!!a.identity!.lte!.cell?.sib1));
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort(byFreq);
   const systems = ["GSM", "GSM-R"].map((name) => ({ name, cells: gsm.filter((e) => gsmName(shownFreq(e)) === name) })).filter((x) => x.cells.length > 0);
+  // every cell of a network sends the same ones
+  const broadcasts = [...new Map(gsm.flatMap((e) => cellMessages(e.identity!.gsm!.broadcasts).map((m) => [`${e.identity!.gsm!.mnc} ${m.text}`, { e, m }] as const))).values()];
   const nbiot = entries.filter((e) => e.identity?.nbiot).sort((a, b) => a.identity!.nbiot!.freq_hz - b.identity!.nbiot!.freq_hz || Number(!!b.identity!.nbiot!.plmns.length) - Number(!!a.identity!.nbiot!.plmns.length));
   const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.nbiot && !e.identity.gsm);
   const nr = entries
@@ -445,6 +449,11 @@ function CellularSummary({ entries }: Props) {
               };
             })}
           />
+        </Part>
+      )}
+      {broadcasts.length > 0 && (
+        <Part title={tr("Messages to everybody")}>
+          <Rows items={broadcasts.map(({ e, m }) => ({ key: `${e.key} ${m.key}`, name: m.text, sub: `${cellMessageKind(m.kind)}, ${operatorName(e.identity!.gsm!.mcc!, e.identity!.gsm!.mnc!)}`, side: when(m.at), entry: e }))} />
         </Part>
       )}
       {systems.map(({ name, cells }) => (
@@ -569,7 +578,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const navaids = entries.filter((e) => e.identity?.vor || e.identity?.dme).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
   const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
-  const uat = entries.find((e) => e.identity?.uat?.aircraft.length);
+  const uat = entries.find((e) => e.identity?.uat?.aircraft.length || e.identity?.uat?.weather?.length);
   const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const uatSky = uat ? recent(uat.identity!.uat!) : [];
@@ -610,6 +619,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           {uat.identity!.uat!.uplinks > 0 && (
             <p className="t-small muted">{trn(uat.identity!.uat!.stations, "Weather and traffic from {n} ground station.", "Weather and traffic from {n} ground stations.")}</p>
           )}
+          <WeatherList weather={uat.identity!.uat!.weather} />
         </Part>
       )}
       <Part title={tr("Gliders and paragliders (FANET, ADS-L)")} note={gliders.length ? trn(gliders.length, "{n} device", "{n} devices") : undefined}>
@@ -917,7 +927,7 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
       {networks.length > 0 && (
         <Part title={tr("Zigbee, Thread and Z-Wave")} note={trn(networks.length, "{n} network", "{n} networks")}>
           <Rows selected={selected} items={rows(networks)} />
-          <p className="t-small muted">{tr("Smart home networks. You see which ones are there and how many devices talk, not what they say.")}</p>
+          <p className="t-small muted">{tr("Smart home networks. Zigbee and Thread encrypt what their devices say, Z-Wave not always.")}</p>
         </Part>
       )}
       {video.length > 0 && (

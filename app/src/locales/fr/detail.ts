@@ -331,7 +331,8 @@ export const detail: Dict = {
   "The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.": "Le réseau propre au chemin de fer : conducteurs et régulateurs s’y parlent, et il transporte les données de contrôle des trains.",
   "Read from Wireless M-Bus telegrams. A meter's reading shows only when you mark it as your own.": "Lu dans les télégrammes Wireless M-Bus. L'index d'un compteur ne s'affiche que si tu le marques comme le tien.",
   "This is my meter — show its reading": "Ce compteur est le mien — afficher son index",
-  "The local build shows every meter's reading in any case.": "La version locale affiche de toute façon l'index de chaque compteur.",
+  "The local build shows every reading in any case.": "La version locale affiche de toute façon toutes les valeurs.",
+  "This is my network, show what its devices say": "Ce réseau est le mien, afficher ce que disent ses appareils",
   "Decoded by SDRetriever and rtl_433.": "Décodé par SDRetriever et rtl_433.",
   "Decoded by rtl_433.": "Décodé par rtl_433.",
   "No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.":

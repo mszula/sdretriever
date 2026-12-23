@@ -1,8 +1,9 @@
 // Digital voice in words: DMR, P25, NXDN and dPMR of the professionals, D-STAR, YSF and M17 of the amateurs
-// (dsp/src/dmr.rs, voice.rs). Only the open signalling: who talks to whom, never the voice.
+// (dsp/src/dmr.rs, voice.rs). Who talks to whom, and an amateur's text to everybody and position; never the voice.
 import { tr, trn } from "./i18n.ts";
 import type { DmrHeard, VoiceHeard } from "./inventory.ts";
 import type { DmrCall, DmrSummary, VoiceCall, VoiceReport } from "./radio/protocol.ts";
+import { quoted } from "./texts.ts";
 
 /** Where these modes are used: professional radio on VHF and UHF, amateur bands from 144 to 1300 MHz. */
 export function digitalVoiceRange(hz: number): boolean {
@@ -74,6 +75,8 @@ export function voiceCallText(c: Untimed<VoiceCall>): string {
     c.via.length > 0 && tr("via {digi}", { digi: c.via.join(", ") }),
     c.emergency && tr("EMERGENCY"),
     c.encrypted && tr("encrypted"),
+    c.text && quoted(c.text),
+    c.lat != null && c.lon != null && tr("at {lat}, {lon}", { lat: c.lat.toFixed(4), lon: c.lon.toFixed(4) }),
   ]
     .filter(Boolean)
     .join(", ");

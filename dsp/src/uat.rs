@@ -9,7 +9,8 @@
 //! interleaved octet by octet. A frame counts only when its code holds.
 //!
 //! What aircraft say goes into the records of ADS-B (adsb.rs): address, call sign, position, altitudes, velocity. Of
-//! uplinks only how many there were and from how many stations: what they carry is for pilots.
+//! uplinks the weather in words (FIS-B product 413: METAR, TAF, winds aloft, pilots' reports), in letters of six bits.
+//! Radar pictures, warnings with their areas and the traffic relayed from radars are not read.
 //!
 //! The fields are DO-282's as dump978 (Oliver Jowett) reads them; the code is our own. Checked on synthetic frames only.
 
@@ -45,10 +46,83 @@ pub struct Report {
     /// Ground uplinks whose six blocks all held, and the stations they came from.
     pub uplinks: u32,
     pub stations: u32,
+    /// The weather they sent, the latest of each kind for each place.
+    pub weather: Vec<Bulletin>,
     pub seconds: f64,
     pub aircraft: Vec<Aircraft>,
     /// The bits of those frames, as the frequency at each.
     pub constellation: Option<Constellation>,
+}
+
+/// A weather report as the ground station sent it, in the code pilots read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Bulletin {
+    /// "METAR", "SPECI", "TAF", "WINDS", "PIREP"...
+    pub kind: String,
+    /// The airport or place, as in the report.
+    pub place: String,
+    /// Everything after them.
+    pub text: String,
+}
+
+/// FIS-B's six-bit letters. 28 is a tab: the next letter's number says how many spaces.
+const DLAC: &[u8; 64] = b"\x03ABCDEFGHIJKLMNOPQRSTUVWXYZ\x1A\t\x1E\n| !\"#$%&'()*+,-./0123456789:;<=>?";
+const GENERIC_TEXT: u16 = 413;
+
+fn letters(b: &[u8]) -> String {
+    let mut out = String::new();
+    let mut tab = false;
+    for k in 0..b.len() * 8 / 6 {
+        let (i, shift) = (k * 6 / 8, k * 6 % 8);
+        let two = (b[i] as u16) << 8 | b.get(i + 1).copied().unwrap_or(0) as u16;
+        let v = (two >> (10 - shift) & 63) as usize;
+        if std::mem::take(&mut tab) {
+            out.extend(std::iter::repeat_n(' ', v));
+        } else if v == 28 {
+            tab = true;
+        } else {
+            out.push(DLAC[v] as char);
+        }
+    }
+    out
+}
+
+/// The text reports in an uplink's 432 octets: eight of header, then frames with their length (9 bits) and type.
+fn bulletins(u: &[u8]) -> Vec<Bulletin> {
+    let mut out = Vec::new();
+    // the station says whether there is anything
+    if u[6] & 0x20 == 0 {
+        return out;
+    }
+    let mut b = &u[8..];
+    while let [first, second, rest @ ..] = b {
+        let len = (*first as usize) << 1 | (second >> 7) as usize;
+        let Some(frame) = rest.get(..len).filter(|_| len > 0) else { break };
+        b = &rest[len..];
+        if second & 15 == 0 {
+            text_product(frame, &mut out);
+        }
+    }
+    out
+}
+
+/// A FIS-B product (type 0): flags, its number (11 bits), whether it is a part of a longer one, and when it was made.
+fn text_product(f: &[u8], out: &mut Vec<Bulletin>) {
+    let &[a, b, c, ..] = f else { return };
+    let (product, part) = ((a as u16 & 0x1F) << 6 | b as u16 >> 2, b & 2 != 0);
+    // hours and minutes, perhaps with seconds, perhaps with the date
+    let at = [4, 5, 5, 6][(b as usize & 1) << 1 | c as usize >> 7];
+    if product != GENERIC_TEXT || part || f.len() <= at {
+        return;
+    }
+    for report in letters(&f[at..]).split(['\x1E', '\x03']) {
+        let mut words = report.split_whitespace();
+        let (Some(kind), Some(place)) = (words.next(), words.next()) else { continue };
+        let text = words.collect::<Vec<_>>().join(" ");
+        if kind.len() >= 3 && kind.chars().all(|c| c.is_ascii_uppercase() || c == '.') && !text.is_empty() {
+            out.push(Bulletin { kind: kind.into(), place: place.into(), text });
+        }
+    }
 }
 
 /// Bits kept for the constellation.
@@ -307,6 +381,10 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
                 r.uplinks += 1;
                 // a station by where it says it is, which nothing here keeps
                 stations.insert(u[..6].to_vec());
+                for w in bulletins(&u) {
+                    r.weather.retain(|o| (&o.kind, &o.place) != (&w.kind, &w.place));
+                    r.weather.push(w);
+                }
                 UPLINK
             })
         } else {
@@ -412,17 +490,35 @@ pub(crate) fn aircraft_frame(p: &Plane, long: bool) -> Vec<bool> {
     [sync_bits(false), bits_of(&data), bits_of(&parity)].concat()
 }
 
-/// A ground station's uplink, its bits: made-up data from `seed`.
+/// A FIS-B text product as an uplink's frame, made at 12:34.
 #[cfg(test)]
-pub(crate) fn uplink_frame(station: u8, seed: u64) -> Vec<bool> {
+fn text_frame(text: &str) -> Vec<u8> {
+    let mut bits: Vec<bool> = Vec::new();
+    for c in text.bytes() {
+        let v = DLAC.iter().position(|d| *d == c).unwrap();
+        bits.extend((0..6).rev().map(|k| v >> k & 1 == 1));
+    }
+    let head = [(GENERIC_TEXT >> 6) as u8, (GENERIC_TEXT << 2) as u8, 12 << 2 | 34 >> 4, (34 & 15) << 4];
+    let body = [&head[..], &octets(&bits.chunks(8).flat_map(|c| (0..8).map(|k| c.get(k).copied().unwrap_or(false))).collect::<Vec<_>>())].concat();
+    [vec![(body.len() >> 1) as u8, (body.len() << 7) as u8], body].concat()
+}
+
+/// A ground station's uplink, its bits: these reports, and made-up data from `seed` in place of other products.
+#[cfg(test)]
+pub(crate) fn uplink_frame(station: u8, seed: u64, reports: &str) -> Vec<bool> {
     let codes = Codes::new();
     let mut g = crate::voice::Lcg(seed);
     let mut raw = vec![0u8; UPLINK];
+    let mut all = vec![0x12, 0x34, station, 0x56, 0x78, 0x01, 0x20, 0];
+    if !reports.is_empty() {
+        all.extend(text_frame(reports));
+    }
+    // a radar picture (product 63) to the end
+    let left = BLOCKS * (BLOCK - 20) - all.len() - 2;
+    all.extend([(left >> 1) as u8, (left << 7) as u8, 0, 63 << 2]);
+    all.extend((0..left - 2).map(|_| ((g.next() + 0.5) * 255.99) as u8));
     for block in 0..BLOCKS {
-        let mut data: Vec<u8> = (0..BLOCK - 20).map(|_| ((g.next() + 0.5) * 255.99) as u8).collect();
-        if block == 0 {
-            data[..6].copy_from_slice(&[0x12, 0x34, station, 0x56, 0x78, 0x01]);
-        }
+        let data = all[block * (BLOCK - 20)..][..BLOCK - 20].to_vec();
         let word = [data.clone(), codes.uplink.parity(&data)].concat();
         for (i, &o) in word.iter().enumerate() {
             raw[i * BLOCKS + block] = o;
@@ -458,14 +554,34 @@ mod tests {
     const ONE: Plane = Plane { address: 0xA1_2345, callsign: "N123AB", lat: 12.3456, lon: -45.6789, altitude_ft: 4500, north_kt: 90, east_kt: -60, vertical_fpm: -640 };
     const TWO: Plane = Plane { address: 0xA6_789A, callsign: "TEST42", lat: -10.5, lon: 150.25, altitude_ft: 12_000, north_kt: -200, east_kt: 15, vertical_fpm: 1280 };
 
+    // a tab stands for the spaces of its next letter, here two
+    const FIRST: &str = "METAR KZZZ 121153Z 18008KT 10SM FEW050 21/10 A2990=\x1ETAF.AMD KZZZ 121720Z\tB1218/1318 18010KT P6SM SCT040\x1E\x03";
+    const LATER: &str = "METAR KZZZ 121253Z 20012KT 10SM CLR 22/10 A2992=\x1E";
+
+    #[test]
+    fn uplinks_with_nothing_to_read() {
+        let mut u = vec![0u8; 432];
+        assert_eq!(bulletins(&u), []);
+        u[6] = 0x20;
+        let f = text_frame(LATER);
+        u[8..8 + f.len()].copy_from_slice(&f);
+        assert_eq!(bulletins(&u).len(), 1);
+        // a part of a longer one, another product, a length that goes past the end, and no application data
+        for (at, v) in [(11, f[3] | 2), (11, f[3] ^ 4), (8, 0xFF), (6, 0)] {
+            let mut w = u.clone();
+            w[at] = v;
+            assert_eq!(bulletins(&w), [], "{at}");
+        }
+    }
+
     #[test]
     fn frames_with_noise_offset_and_drift() {
         for (fs, drift) in [(2_280_000.0, 80.0), (4_560_000.0, -80.0), (2_000_000.0, 40.0)] {
             let frames = vec![
-                (0.0102, uplink_frame(7, 1)),
+                (0.0102, uplink_frame(7, 1, FIRST)),
                 (0.0302, aircraft_frame(&ONE, true)),
                 (0.0405, aircraft_frame(&TWO, false)),
-                (0.0510, uplink_frame(9, 2)),
+                (0.0510, uplink_frame(9, 2, LATER)),
                 (0.0603, aircraft_frame(&ONE, false)),
             ];
             let x = synth(&frames, 0.08, fs, 0.2 * fs + 6000.0, crate::voice::noise_for(14.0, 0.09, 1.3e6, fs), drift, 5);
@@ -478,6 +594,9 @@ mod tests {
             assert_eq!((a.positions, a.frames["UAT"]), (2, 2));
             let b = r.aircraft.iter().find(|a| a.icao == "A6789A").unwrap();
             assert!(b.callsign.is_none() && b.altitude_ft == Some(12_000) && (b.lat.unwrap() + 10.5).abs() < 1e-4, "{b:?}");
+            // the later report of the same place in the place of the first
+            let w: Vec<(&str, &str, &str)> = r.weather.iter().map(|w| (w.kind.as_str(), w.place.as_str(), w.text.as_str())).collect();
+            assert_eq!(w, [("TAF.AMD", "KZZZ", "121720Z 1218/1318 18010KT P6SM SCT040"), ("METAR", "KZZZ", "121253Z 20012KT 10SM CLR 22/10 A2992=")]);
             // every bit of the five frames, two uplinks and three aircraft frames, one of them long
             let c = r.constellation.as_ref().expect("the bits");
             assert_eq!((c.modulation, c.symbols), ("fsk2", 2 * 552 * 8 + (48 + 30 + 30) * 8));
@@ -485,7 +604,7 @@ mod tests {
         }
         // two samples a bit and the filter that keeps out the noise stop a clean signal near 18 dB
         for (snr, least, most) in [(10.0, 9f32, 13f32), (45.0, 17.0, 20.0)] {
-            let (fs, frames) = (2_280_000.0, vec![(0.0102, uplink_frame(7, 1)), (0.0302, aircraft_frame(&ONE, true))]);
+            let (fs, frames) = (2_280_000.0, vec![(0.0102, uplink_frame(7, 1, "")), (0.0302, aircraft_frame(&ONE, true))]);
             let x = synth(&frames, 0.05, fs, 0.2 * fs + 6000.0, crate::voice::noise_for(snr, 0.09, 1.3e6, fs), 40.0, 5);
             let c = report(&x, fs, 0.2 * fs).and_then(|r| r.constellation).expect("the bits");
             assert!((least..most).contains(&c.mer_db), "{snr} dB: {}", c.mer_db);
@@ -495,7 +614,7 @@ mod tests {
     #[test]
     fn the_wide_capture_too() {
         let fs = 20e6;
-        let frames = vec![(0.002, aircraft_frame(&TWO, true)), (0.005, uplink_frame(1, 3))];
+        let frames = vec![(0.002, aircraft_frame(&TWO, true)), (0.005, uplink_frame(1, 3, ""))];
         let x = synth(&frames, 0.01, fs, -3.1e6, crate::voice::noise_for(14.0, 0.09, 1.3e6, fs), 30.0, 2);
         let r = report(&x, fs, -3.1e6).expect("frames");
         assert_eq!((r.frames, r.uplinks, r.aircraft[0].callsign.as_deref()), (1, 1, Some("TEST42")));

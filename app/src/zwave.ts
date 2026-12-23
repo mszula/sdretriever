@@ -1,7 +1,10 @@
 // Z-Wave smart home networks below 1 GHz (dsp/src/zwave.rs) as device messages of the shape rtl_433's have, and in
-// words: one entry a network. Only frame headers are read: which network it is and which of its devices talk.
+// words: one entry a network, with the devices that talk and what they said of themselves without encryption. Lamps,
+// locks and sensors tell whether somebody is at home, so that is shown under the same rule as meters' readings.
 import { num, tr, trn } from "./i18n.ts";
+import { readingsVisible } from "./meters.ts";
 import type { IsmEvent, ZwaveReport } from "./radio/protocol.ts";
+import { readingsText, type Reading } from "./readings.ts";
 
 const ZWAVE = "Z-Wave";
 
@@ -17,8 +20,23 @@ export function zwaveEvents(r: ZwaveReport, at = 0): IsmEvent[] {
     snr: Math.round(n.snr_db),
     rates: n.rates_kbps.join(" "),
     nodes: n.nodes.join(" "),
+    // "7.temperature_C": 21.5
+    ...Object.fromEntries((n.devices ?? []).flatMap((d) => d.readings.map((r) => [`${d.node}.${r.what}`, r.value]))),
   }));
 }
+
+/** What each device said last. */
+function devicesOf(ev: IsmEvent): Map<number, Reading[]> {
+  const out = new Map<number, Reading[]>();
+  for (const [k, value] of Object.entries(ev)) {
+    const m = /^(\d+)\.(\w+)$/.exec(k);
+    if (m && typeof value === "number") out.set(Number(m[1]), [...(out.get(Number(m[1])) ?? []), { what: m[2], value }]);
+  }
+  return new Map([...out].sort(([a], [b]) => a - b));
+}
+
+/** Whether any device's own words rode along (apart from whether they may be shown). */
+export const saysThings = (ev: IsmEvent): boolean => devicesOf(ev).size > 0;
 
 const list = (v: unknown) => String(v ?? "").split(" ").filter(Boolean).map(Number);
 const joined = (a: unknown, b: unknown) => [...new Set([...list(a), ...list(b)])].sort((x, y) => x - y).join(" ");
@@ -36,5 +54,6 @@ export function zwaveFacts(ev: IsmEvent): string[] {
     // the first device of a network is the one that runs it
     nodes.includes(1) && tr("controller heard"),
     `${list(ev.rates).map((r) => num(r, r % 1 ? 1 : 0)).join(", ")} kbit/s`,
+    ...(readingsVisible(ev) ? [...devicesOf(ev)].map(([node, list]) => tr("device {n}: {readings}", { n: node, readings: readingsText(list).join(", ") })) : []),
   ].filter((s): s is string => !!s);
 }

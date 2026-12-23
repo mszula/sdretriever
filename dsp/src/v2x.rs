@@ -5,8 +5,9 @@
 //! (0x88DC), usually wrapped in an IEEE 1609.2 signature, which signs the message but leaves it readable. Under
 //! GeoNetworking comes BTP and the message with ETSI's ITS PDU header (ASN.1 unaligned PER): a vehicle's CAM says what
 //! kind of station it is (car, bus, tram, truck...), a DENM what it warns of, a traffic light's SPaT its phases. Under
-//! WSMP comes an SAE J2735 message frame (BSM, SPaT, MAP...). Where a vehicle is, which both kinds of message carry,
-//! and the pseudonyms that keep vehicles apart are not given out: the vehicles are only counted.
+//! WSMP comes an SAE J2735 message frame (BSM, SPaT, MAP...). Both say where a vehicle is and how it moves, for every
+//! other vehicle to hear; a station's latest place is given out. The pseudonyms that keep vehicles apart, their MAC
+//! address and station ID, are not, so that nobody's way can be put together from one capture to the next.
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,26 @@ use crate::fm::Mixer;
 /// The rate the packets are read at: 10 MHz channels.
 pub const FS: f64 = 10e6;
 
+/// Where a station says it is, degrees, and how it moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Place {
+    pub lat: f64,
+    pub lon: f64,
+    pub speed_kmh: Option<f64>,
+    /// Degrees from north.
+    pub heading: Option<f64>,
+}
+
+impl Place {
+    /// None off the globe, or at 0, 0, which is a receiver without a fix.
+    fn new(lat: f64, lon: f64, speed_ms: Option<f64>, heading: Option<f64>) -> Option<Self> {
+        // nothing on a road does more than 400 km/h
+        let speed_kmh = speed_ms.map(|v| v * 3.6).filter(|v| (0.0..400.0).contains(v));
+        let heading = heading.filter(|h| (0.0..360.0).contains(h));
+        (lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat, lon) != (0.0, 0.0)).then_some(Self { lat, lon, speed_kmh, heading })
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Station {
     /// ETSI's station type: 1 pedestrian, 2 cyclist, 3 moped, 4 motorcycle, 5 passenger car, 6 bus, 7 light truck,
@@ -29,6 +50,8 @@ pub struct Station {
     pub packets: u32,
     /// Its packets carried an IEEE 1609.2 signature.
     pub signed: bool,
+    /// Its latest.
+    pub place: Option<Place>,
 }
 
 /// A DENM's event: ETSI's cause code and sub-cause (3 roadworks, 94 stationary vehicle, 95 emergency vehicle...).
@@ -164,6 +187,7 @@ struct Packet {
     /// The station type the message itself gives (a CAM's or a DENM's).
     said_kind: Option<u8>,
     warning: Option<Warning>,
+    place: Option<Place>,
     signed: bool,
     dsrc: bool,
 }
@@ -195,6 +219,7 @@ fn geonetworking(b: &[u8]) -> Option<Packet> {
     // the address: M, the station type (5 bits; 4 before version 1), ...
     let st = if version >= 1 { (ext[pv_at] >> 2) & 0x1F } else { (ext[pv_at] >> 3) & 0x0F };
     let kind = (st <= 15).then_some(st);
+    let place = position_vector(&ext[pv_at..]);
     let after = rest.get(8 + ext_len..)?;
     // BTP-A or BTP-B: the ports, 4 bytes
     let msg = match next {
@@ -212,7 +237,34 @@ fn geonetworking(b: &[u8]) -> Option<Packet> {
         "denm" => denm(&mut bits).map_or((None, None), |(k, w)| (Some(k), w)),
         _ => (None, None),
     };
-    Some(Packet { kind, message, said_kind, warning, signed, dsrc: false })
+    Some(Packet { kind, message, said_kind, warning, place, signed, dsrc: false })
+}
+
+/// The sender's long position vector: its address and a time, then latitude and longitude in tenths of a millionth
+/// of a degree, a bit for a good position, the speed in cm/s (15 bits, signed) and the heading in tenths of a degree.
+fn position_vector(b: &[u8]) -> Option<Place> {
+    let i32be = |at: usize| Some(i32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?) as f64 / 1e7);
+    let u16be = |at: usize| Some(u16::from_be_bytes([*b.get(at)?, *b.get(at + 1)?]));
+    let speed = ((u16be(20)? << 1) as i16 >> 1) as f64 / 100.0;
+    // backwards is a speed too
+    Place::new(i32be(12)?, i32be(16)?, Some(speed.abs()), Some(u16be(22)? as f64 / 10.0))
+}
+
+/// A BSM's core data, behind its length and three bits of what follows it: count, temporary ID and second, then where
+/// the vehicle is (its height and accuracy left out) and how it moves.
+fn bsm(b: &mut Bits) -> Option<Place> {
+    if b.read(1)? == 1 {
+        b.skip(15)?;
+    } else {
+        b.skip(7)?;
+    }
+    b.skip(3 + 7 + 32 + 16)?;
+    let lat = b.read(31)? as f64 / 1e7 - 90.0;
+    let lon = (b.read(32)? as f64 - 1_799_999_999.0) / 1e7;
+    b.skip(16 + 32 + 3)?;
+    let (speed, heading) = (b.read(13)?, b.read(15)?);
+    // the highest values say "not known"
+    Place::new(lat, lon, (speed != 8191).then_some(speed as f64 * 0.02), Some(heading as f64 * 0.0125))
 }
 
 /// A CAM's station type: after the generation time, CamParameters' extension and presence bits and BasicContainer's
@@ -291,7 +343,8 @@ fn wsmp(b: &[u8]) -> Option<Packet> {
     let mut bits = Bits { b: frame, at: 0 };
     bits.skip(1)?;
     let message = j2735_message(bits.read(15)? as u16)?;
-    Some(Packet { kind: None, message, said_kind: None, warning: None, signed, dsrc: true })
+    let place = if message == "bsm" { bsm(&mut bits) } else { None };
+    Some(Packet { kind: None, message, said_kind: None, warning: None, place, signed, dsrc: true })
 }
 
 /// The sender's MAC address (a pseudonym that changes) and the packet, from an 802.11 frame with its FCS.
@@ -343,8 +396,8 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
         return None;
     };
     let (frames, _, points) = crate::wifi_ofdm::decode_with_points(&x, rate, 0.0);
-    // by sender: station type, messages, packets, signed
-    let mut by: BTreeMap<[u8; 6], (Option<u8>, Vec<&'static str>, u32, bool)> = BTreeMap::new();
+    // by sender: station type, messages, packets, signed, place
+    let mut by: BTreeMap<[u8; 6], (Option<u8>, Vec<&'static str>, u32, bool, Option<Place>)> = BTreeMap::new();
     let mut warnings = Vec::new();
     let (mut etsi, mut dsrc) = (0u32, 0u32);
     for f in &frames {
@@ -354,7 +407,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
         } else {
             etsi += 1;
         }
-        let e = by.entry(src).or_insert((None, Vec::new(), 0, false));
+        let e = by.entry(src).or_insert((None, Vec::new(), 0, false, None));
         // what the message says of its sender wins over the network header; a traffic light's messages say enough
         let roadside = from_roadside(p.message).then_some(15);
         e.0 = p.said_kind.or(e.0).or(p.kind).or(roadside);
@@ -363,6 +416,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
         }
         e.2 += 1;
         e.3 |= p.signed;
+        e.4 = p.place.or(e.4);
         if let Some(w) = p.warning {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -374,7 +428,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
     }
     warnings.sort();
     let mut stations: Vec<Station> =
-        by.into_values().map(|(k, messages, packets, signed)| Station { kind: k.unwrap_or(0), messages, packets, signed }).collect();
+        by.into_values().map(|(k, messages, packets, signed, place)| Station { kind: k.unwrap_or(0), messages, packets, signed, place }).collect();
     stations.sort_by_key(|s| (s.kind, std::cmp::Reverse(s.packets)));
     Some(Report {
         standard: if dsrc > etsi { "DSRC" } else { "ITS-G5" },
@@ -403,6 +457,7 @@ pub struct SynthStation {
     pub dsrc: bool,
     /// A DENM's cause and sub-cause.
     pub cause: (u8, u8),
+    pub place: Place,
     pub level: f32,
 }
 
@@ -500,7 +555,23 @@ pub fn frame(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
         let mut w = Writer(Vec::new(), 0);
         w.put(0, 1);
         w.put(id as u64, 15);
-        w.put(0x7F00_1234_5678_9ABC, 64);
+        if id == 20 {
+            // the length, nothing beside the core data; count, ID, second; place, height, accuracy, gear, motion
+            w.put(56, 8);
+            w.put(0, 3);
+            w.put(seq as u64 % 128, 7);
+            w.put(0x1234_5678, 32);
+            w.put(30_000, 16);
+            w.put(((st.place.lat + 90.0) * 1e7).round() as u64, 31);
+            w.put((st.place.lon * 1e7 + 1_799_999_999.0).round() as u64, 32);
+            w.put(5000, 16);
+            w.put(0x1414_FFFF, 32);
+            w.put(2, 3);
+            w.put(st.place.speed_kmh.map_or(8191, |v| (v / 3.6 / 0.02).round() as u64), 13);
+            w.put(st.place.heading.map_or(28_800, |v| (v / 0.0125).round() as u64), 15);
+        } else {
+            w.put(0x7F00_1234_5678_9ABC, 64);
+        }
         let mut j = w.0;
         j.extend((0..30).map(|k| (k as u8).wrapping_mul(13)));
         let wsm = if st.signed { signed(&j) } else { [vec![3, 0x80, j.len() as u8], j].concat() };
@@ -531,10 +602,11 @@ pub fn frame(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
         ext.push(0x00);
         ext.extend(st.mac);
         ext.extend([0x11, 0x22, 0x33, 0x44]);
-        // made-up coordinates
-        ext.extend(123_456_789i32.to_be_bytes());
-        ext.extend((-98_765_432i32).to_be_bytes());
-        ext.extend([0x05, 0xDC, 0x0B, 0xB8]);
+        ext.extend(((st.place.lat * 1e7).round() as i32).to_be_bytes());
+        ext.extend(((st.place.lon * 1e7).round() as i32).to_be_bytes());
+        // the position is a good one
+        ext.extend((0x8000 | (st.place.speed_kmh.unwrap_or(0.0) / 3.6 * 100.0).round() as u16 & 0x7FFF).to_be_bytes());
+        ext.extend(((st.place.heading.unwrap_or(0.0) * 10.0).round() as u16).to_be_bytes());
         ext.extend(if gbc { vec![0; 16] } else { vec![0; 4] });
         let port: u16 = match id {
             2 => 2001,
@@ -613,6 +685,7 @@ mod tests {
             signed: true,
             dsrc: false,
             cause: (0, 0),
+            place: Place { lat: 10.5 + mac_last as f64 / 100.0, lon: -20.25, speed_kmh: Some(54.0), heading: Some(300.0) },
             level: 1.0,
         }
     }
@@ -636,6 +709,13 @@ mod tests {
         assert_eq!(r.channel, 180);
         let kinds: Vec<u8> = r.stations.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, vec![5, 5, 6, 15], "{r:?}");
+        let near = |p: Option<Place>, lat: f64| {
+            let p = p.expect("a place");
+            assert!((p.lat - lat).abs() < 1e-6 && (p.lon + 20.25).abs() < 1e-6, "{p:?}");
+            assert!((p.speed_kmh.unwrap() - 54.0).abs() < 0.1 && (p.heading.unwrap() - 300.0).abs() < 0.1, "{p:?}");
+        };
+        near(r.stations[2].place, 10.53);
+        near(r.stations[3].place, 10.59);
         let rsu = &r.stations[3];
         assert!(rsu.messages.contains(&"spat") && rsu.messages.contains(&"map") && rsu.messages.contains(&"denm"), "{rsu:?}");
         assert!(!rsu.signed && r.stations[0].signed);
@@ -664,8 +744,23 @@ mod tests {
         assert_eq!(r.channel, 172);
         assert_eq!(r.stations.len(), 2, "{r:?}");
         assert_eq!(r.stations[0].messages, vec!["bsm"]);
+        let p = r.stations[0].place.expect("a place");
+        assert!((p.lat - 10.54).abs() < 1e-6 && (p.lon + 20.25).abs() < 1e-6, "{p:?}");
+        assert!((p.speed_kmh.unwrap() - 54.0).abs() < 0.1 && (p.heading.unwrap() - 300.0).abs() < 0.1, "{p:?}");
+        assert_eq!(r.stations[1].place, None, "a light's messages in J2735 don't start with one");
         assert_eq!(r.stations[1].kind, 15);
         assert_eq!(r.stations[1].messages, vec!["spat", "map"]);
+    }
+
+    #[test]
+    fn places_that_are_none() {
+        let at = |lat: i32, lon: i32, speed: u16, heading: u16| {
+            position_vector(&[&[0u8; 12][..], &lat.to_be_bytes(), &lon.to_be_bytes(), &speed.to_be_bytes(), &heading.to_be_bytes()].concat())
+        };
+        assert_eq!((at(0, 0, 0, 0), at(910_000_000, 10, 0, 0)), (None, None));
+        // reversing at 2 m/s, which way unknown
+        let p = at(105_000_000, -202_500_000, 0x8000 | (-200i16 as u16 & 0x7FFF), 3601).unwrap();
+        assert_eq!((p.speed_kmh, p.heading), (Some(7.2), None));
     }
 
     #[test]

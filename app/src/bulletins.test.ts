@@ -1,0 +1,44 @@
+// node --experimental-strip-types --test src/bulletins.test.ts
+// Cell Broadcast pages joined over captures, weather for pilots, and traffic messages in words.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { cellMessageKind, cellMessages, mergePages, mergeRds, mergeWeather, trafficText } from "./bulletins.ts";
+import type { BroadcastPage, RdsStation } from "./radio/protocol.ts";
+
+const page = (o: Partial<BroadcastPage> = {}): BroadcastPage => ({ id: 50, serial: 16, kind: "info", language: "en", page: 1, of: 1, text: "Hello", ...o });
+
+test("a message's pages come from several captures, and the same page again is one", () => {
+  const a = mergePages(undefined, [page({ of: 2, page: 2, text: "world" })], 1);
+  assert.deepEqual(cellMessages(a).map((m) => m.text), ["… world"]);
+  const b = mergePages(a, [page({ of: 2, text: "Hello" }), page({ of: 2, page: 2, text: "world" })], 2);
+  assert.equal(b.length, 2);
+  assert.deepEqual(cellMessages(b).map((m) => [m.text, m.at]), [["Hello world", 2]]);
+  // a capture without pages takes nothing away
+  assert.deepEqual(mergePages(b, undefined, 3), b);
+});
+
+test("an alert goes before newer notices", () => {
+  const pages = mergePages(mergePages(undefined, [page({ id: 4370, kind: "alert", text: "Storm" })], 1), [page()], 2);
+  assert.deepEqual(cellMessages(pages).map((m) => [cellMessageKind(m.kind), m.text]), [["Alert", "Storm"], ["Message to everybody", "Hello"]]);
+});
+
+test("a new weather report replaces the older one of its kind and place", () => {
+  const a = mergeWeather(undefined, [{ kind: "METAR", place: "KAAA", text: "old" }, { kind: "TAF", place: "KAAA", text: "taf" }], 1);
+  const b = mergeWeather(a, [{ kind: "METAR", place: "KAAA", text: "new" }], 2);
+  assert.deepEqual(b.map((w) => [w.kind, w.text, w.at]), [["METAR", "new", 2], ["TAF", "taf", 1]]);
+  assert.deepEqual(mergeWeather(b, undefined, 3), b);
+});
+
+test("traffic is told by kind", () => {
+  assert.equal(trafficText([{ kind: "jam", count: 2 }, { kind: "roadworks", count: 1 }, { kind: "new", count: 1 }]), "2 traffic jams, 1 roadworks, 1 other notice");
+});
+
+test("a capture too short to hear traffic keeps what an earlier one heard, for the same station only", () => {
+  const station = (pi: number, traffic: RdsStation["traffic"], rt: string) => ({ pi, rt, tmc: !!traffic?.length, traffic }) as RdsStation;
+  const jam = [{ kind: "jam", count: 1 }];
+  const kept = mergeRds(station(1, jam, "old"), station(1, [], "new"));
+  assert.deepEqual([kept.rt, kept.tmc, kept.traffic], ["new", true, jam]);
+  assert.deepEqual(mergeRds(station(2, jam, "old"), station(1, [], "new")).traffic, []);
+  assert.deepEqual(mergeRds(station(1, jam, "old"), station(1, [{ kind: "closed", count: 1 }], "new")).traffic, [{ kind: "closed", count: 1 }]);
+});

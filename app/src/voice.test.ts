@@ -94,3 +94,7 @@ test("a channel is named by the mode heard there last", () => {
   assert.ok(!dmrLast(undefined, nxdn));
   assert.deepEqual(modesHeard(undefined, nxdn), ["NXDN"]);
 });
+
+test("an amateur's text and place go with the call", () => {
+  assert.equal(voiceCallText(call({ text: "CQ CQ", lat: 52.23, lon: 21.01 })), "everyone ← N0CALL, “CQ CQ”, at 52.2300, 21.0100");
+});

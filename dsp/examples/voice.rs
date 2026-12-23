@@ -19,6 +19,12 @@ fn line(c: &Call) -> String {
     if c.emergency {
         s += ", EMERGENCY";
     }
+    if let Some(text) = &c.text {
+        s += &format!(", \"{text}\"");
+    }
+    if let (Some(lat), Some(lon)) = (c.lat, c.lon) {
+        s += &format!(", at {lat:.4} {lon:.4}");
+    }
     s + &format!(", {:.1}-{:.1} s{}", c.first_s, c.last_s, if c.ended { "" } else { " (no end)" })
 }
 

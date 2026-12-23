@@ -71,6 +71,8 @@ export function sondeFacts(s: Sonde, home: { lat: number; lon: number } | null):
     const o = offset(home, { lat: f.lat, lon: f.lon });
     out.push(tr("{distance} {direction} of you", { distance: formatDistance(o.m), direction: compass(o.deg) }));
   }
+  if (f.temperature_c != null) out.push(tr("temperature {value} °C", { value: num(f.temperature_c, 1) }));
+  if (f.humidity != null) out.push(tr("humidity {value}%", { value: num(f.humidity) }));
   if (f.satellites !== null) out.push(trn(f.satellites, "{n} GPS satellite", "{n} GPS satellites"));
   return out;
 }

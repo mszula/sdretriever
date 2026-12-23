@@ -62,10 +62,10 @@ station while the HackRF keeps scanning.
 |---|---|---|
 | Radio | FM with RDS, DAB and DAB+, AM, DRM | station names, what is playing, live audio (not DRM's) |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; DVB-T and DVB-T2 programme names; a DVB-T2 programme's picture, live, on a HackRF, switching channels across multiplexes |
-| Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
-| Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, connections nearby |
-| Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF and VDL2, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |
-| Radio comms | TETRA, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, AIS, DSC, POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, a radio's squelch tone or code, stations and ships on a map, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights and what they warn of |
+| Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and GSM's messages to everybody |
+| Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
+| Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF and VDL2, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, weather reports for pilots, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |
+| Radio comms | TETRA, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, AIS, DSC, POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts and positions, a radio's squelch tone or code, stations and ships on a map, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
 | Devices | over 200 protocols through rtl_433, wireless M-Bus (868 and 169 MHz), LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread, Z-Wave, analogue video in FM | weather sensors, remotes, meters, mesh nodes, smart home networks, FPV drones and wireless cameras (not their picture) |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
@@ -80,12 +80,13 @@ with its peak, the last minute and a beep that rises with it, to walk towards th
 SDRetriever does not transmit. It reads what is sent in the clear or under a published key. It does not break encryption,
 decode calls, show messages addressed to a person or track subscribers.
 
-Many decoders read less than that so far. From systems that are not meant for the public (5G, LTE, NB-IoT, GSM, TETRA,
-DMR, P25, NXDN, dPMR, DECT, LoRaWAN, Bluetooth, Zigbee, Z-Wave) they read only the open signalling a network uses to
-introduce itself. From the public channels of Meshtastic and MeshCore it shows the texts and where the nodes are, but
-messages to one node are only counted. It shows which meter is on the air, but its readings only if you mark it as
-yours, how many pages a pager network or an Iridium satellite sends, but not to whom or what, and which vehicles and
-traffic lights are on 5.9 GHz, but not where they are or who. An aircraft that hides its address stays hidden.
+Some systems encrypt what they carry, or carry only private traffic. From 5G, LTE, NB-IoT, TETRA, DMR, P25, NXDN, dPMR,
+DECT, LoRaWAN, Zigbee and Thread it reads the open signalling a network uses to introduce itself, and from GSM also the
+messages that go to every phone in a cell. From the public channels of Meshtastic and MeshCore it shows the texts and
+where the nodes are, but messages to one node are only counted. What meters and Z-Wave devices say without encryption
+shows only if you mark them as yours. It shows how many pages a pager network or an Iridium satellite sends, but not to
+whom or what, and where cars and traffic lights on 5.9 GHz are at the moment, but not who. An aircraft that hides its
+address stays hidden.
 
 What you may receive, record and share depends on where you live, so check the rules in your country.
 

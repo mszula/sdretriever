@@ -1,5 +1,6 @@
 // Pulse radars (dsp/src/radar.rs) and vehicles on 5.9 GHz (dsp/src/v2x.rs), as the cards and lists show them.
 import { num, tr, trn } from "./i18n.ts";
+import { compass, formatDistance, offset } from "./locate.ts";
 import type { RadarReport, V2xReport, V2xStation } from "./radio/protocol.ts";
 
 export type RadarHeard = RadarReport & { at: number };
@@ -75,6 +76,24 @@ export function stationsText(stations: V2xStation[]): string {
     .sort(([a], [b]) => (a === 0 ? 99 : a) - (b === 0 ? 99 : b))
     .map(([k, n]) => (k === 0 ? trn(n, "{n} station", "{n} stations") : KINDS[k](n)))
     .join(", ");
+}
+
+/** "car", "48 km/h north, 340 m west of you": the stations that said where they are, as they said it last. */
+export function placedStations(stations: V2xStation[], home: { lat: number; lon: number } | null): { name: string; facts: string }[] {
+  return stations.flatMap((s) => {
+    const p = s.place;
+    if (!p) return [];
+    const o = home && offset(home, p);
+    const moves = p.speed_kmh !== null && p.speed_kmh >= 1;
+    return [{
+      name: stationsText([s]),
+      facts: [
+        moves && (p.heading !== null ? tr("heading {direction} at {speed} km/h", { direction: compass(p.heading), speed: num(p.speed_kmh!) }) : tr("{speed} km/h", { speed: num(p.speed_kmh!) })),
+        p.speed_kmh !== null && !moves && s.kind !== 15 && tr("standing"),
+        o ? tr("{distance} {direction} of you", { distance: formatDistance(o.m), direction: compass(o.deg) }) : tr("at {lat}, {lon}", { lat: p.lat.toFixed(4), lon: p.lon.toFixed(4) }),
+      ].filter(Boolean).join(", "),
+    }];
+  });
 }
 
 /** What a DENM warns of, by ETSI's cause code. */

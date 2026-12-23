@@ -1,7 +1,7 @@
 //! Synthetic FM broadcast stations with stereo pilot and RDS, as int8 cs8 like HackRF records. Used by the tests
 //! and by `examples/rds_synth.rs`.
 
-use crate::rds::{RTPLUS_AID, crc10};
+use crate::rds::{RTPLUS_AID, TMC_AID, crc10};
 
 #[derive(Clone, Debug)]
 pub struct SynthStation {
@@ -19,6 +19,8 @@ pub struct SynthStation {
     pub tags: Vec<(u8, u8, u8)>,
     /// The broadcaster's other programmes (PI, name of exactly 8 characters), sent in 14A.
     pub others: Vec<(u16, String)>,
+    /// Traffic messages (event, place), sent twice each in 8A.
+    pub traffic: Vec<(u16, u16)>,
 }
 
 impl SynthStation {
@@ -32,6 +34,7 @@ impl SynthStation {
             level: 0.5,
             tags: Vec::new(),
             others: Vec::new(),
+            traffic: Vec::new(),
         }
     }
 }
@@ -39,8 +42,8 @@ impl SynthStation {
 const WORDS: [u16; 4] = [0x0FC, 0x198, 0x168, 0x1B4]; // offsets A, B, C, D
 
 /// Group sequence like a real station's: the name (0A, 4 segments) interleaved with RadioText (2A, 16
-/// segments), so the name repeats four times per cycle, RT+ (3A once, 11A after every fourth segment) and EON (14A)
-/// where the station has them, then the clock (4A).
+/// segments), so the name repeats four times per cycle, RT+ (3A once, 11A after every fourth segment), traffic messages
+/// (8A, among the others, so that a short capture has one) and EON (14A) where the station has them, then the clock (4A).
 fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
     let ps = st.ps.as_bytes();
     let mut rt: Vec<u8> = st.rt.bytes().collect();
@@ -50,6 +53,8 @@ fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
     rt.resize(64, b' ');
     let b_common = ((st.pty as u16) << 5) | (1 << 10); // TP=1
     let mut g = Vec::new();
+    // a message of one group with an extent of 1, twice in a row
+    let mut traffic = st.traffic.iter().map(|&(event, place)| [[st.pi, (8 << 12) | b_common | 8, 1 << 11 | event, place]; 2]);
     for seg in 0..16u16 {
         let ps_seg = seg % 4;
         let b = b_common | ps_seg | (1 << 3); // music/speech = music
@@ -62,6 +67,9 @@ fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
         if !st.tags.is_empty() && seg % 4 == 3 {
             g.push(rtplus(st, b_common));
         }
+        if seg % 4 == 1 {
+            g.extend(traffic.next().into_iter().flatten());
+        }
     }
     if !st.tags.is_empty() {
         g.insert(0, [st.pi, (3 << 12) | b_common | 11 << 1, 0, RTPLUS_AID]);
@@ -71,6 +79,10 @@ fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
         for seg in 0..4 {
             g.push([st.pi, (14 << 12) | b_common | seg as u16, (n[2 * seg] as u16) << 8 | n[2 * seg + 1] as u16, *pi]);
         }
+    }
+    g.extend(traffic.flatten());
+    if !st.traffic.is_empty() {
+        g.push([st.pi, (3 << 12) | b_common | 8 << 1, 1 << 6, TMC_AID]);
     }
     // 2026-12-03 12:30 UTC, local offset +60 min; MJD 61377
     let mjd: u32 = 61377;

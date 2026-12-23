@@ -1276,14 +1276,15 @@ pub fn synth_fm(fs: f64, seconds: f64, offsets: &[f64], ids: &[u32], seed: u32) 
         .map(|(&o, &id)| {
             let (ps, rt, pi, pty) = NAMES[id as usize % NAMES.len()];
             // RT+ marks the artist (4) and title (1) where the text names them; the first station's broadcaster
-            // has two more programmes (EON)
+            // has two more programmes (EON), and the city's own station traffic messages
             let tags = match pi {
                 0x3202 => vec![(4, 11, 14), (1, 28, 4)],
                 0x3204 => vec![(4, 0, 6), (1, 9, 20)],
                 _ => Vec::new(),
             };
             let others = if pi == 0x3201 { vec![(0x3211, "RADIO 2 ".into()), (0x3221, "RADIO 3 ".into())] } else { Vec::new() };
-            crate::rds_synth::SynthStation { offset_hz: o, pi, ps: ps.into(), rt: rt.into(), pty, level: 0.25, tags, others }
+            let traffic = if pi == 0x3205 { vec![(108, 1201), (108, 1202), (701, 1203), (401, 1204), (201, 1205)] } else { Vec::new() };
+            crate::rds_synth::SynthStation { offset_hz: o, pi, ps: ps.into(), rt: rt.into(), pty, level: 0.25, tags, others, traffic }
         })
         .collect();
     crate::rds_synth::synth_cs8(fs, seconds, &stations, 0.03, seed as u64)
@@ -2208,10 +2209,17 @@ pub fn synth_radar(kind: &str, fs: f64, seconds: f64, seed: u32) -> Vec<u8> {
 }
 
 /// The demo's street on 5.9 GHz as cs8 at 10 MS/s, `offset_hz` from the centre: two cars, a bus, a tram, and a traffic
-/// light that sends its phases, its crossing's map and a roadworks warning.
+/// light that sends its phases, its crossing's map and a roadworks warning. They are around the demo's home.
 #[wasm_bindgen]
 pub fn synth_v2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    use crate::v2x::SynthStation;
+    use crate::v2x::{Place, SynthStation};
+    // the farther up the street, the faster; a tram the other way
+    let place = |last: u8| Place {
+        lat: 52.23 + 0.0009 * last as f64,
+        lon: 21.01 + 0.0004 * last as f64,
+        speed_kmh: Some(if last == 9 { 0.0 } else { 24.0 + 9.0 * last as f64 }),
+        heading: Some(if last == 4 { 195.0 } else { 15.0 }),
+    };
     let vehicle = |kind: u8, last: u8, period: f64| SynthStation {
         kind,
         mac: [0x02, 0x5E, 0x00, 0x00, 0x00, last.wrapping_add(seed as u8)],
@@ -2221,6 +2229,7 @@ pub fn synth_v2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
         signed: true,
         dsrc: false,
         cause: (0, 0),
+        place: place(last),
         level: 0.45,
     };
     let light = SynthStation { messages: vec![4, 4, 5, 4, 1], signed: false, cause: (3, 0), level: 0.35, ..vehicle(15, 9, 0.1) };

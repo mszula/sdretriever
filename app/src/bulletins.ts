@@ -1,0 +1,73 @@
+// What is sent to everybody in words: a mobile network's Cell Broadcast (dsp/src/cbs.rs), weather for pilots on UAT
+// (dsp/src/uat.rs) and traffic messages in RDS (dsp/src/tmc.rs).
+import { tr, trn } from "./i18n.ts";
+import type { BroadcastPage, Bulletin, RdsStation } from "./radio/protocol.ts";
+
+export type HeardPage = BroadcastPage & { at: number };
+
+const KEPT_PAGES = 30;
+
+/** The pages heard over time; one that came again is the same page. */
+export function mergePages(old: HeardPage[] | undefined, pages: BroadcastPage[] | undefined, now: number): HeardPage[] {
+  const key = (p: BroadcastPage) => `${p.id}|${p.serial}|${p.page}`;
+  const fresh = new Set((pages ?? []).map(key));
+  return [...(old ?? []).filter((p) => !fresh.has(key(p))), ...(pages ?? []).map((p) => ({ ...p, at: now }))].slice(-KEPT_PAGES);
+}
+
+export type CellMessage = { key: string; kind: BroadcastPage["kind"]; text: string; at: number };
+
+/** Whole messages, alerts first, then the latest; a page not heard yet leaves an ellipsis. */
+export function cellMessages(pages: HeardPage[] | undefined): CellMessage[] {
+  const by = new Map<string, HeardPage[]>();
+  for (const p of pages ?? []) by.set(`${p.id}|${p.serial}`, [...(by.get(`${p.id}|${p.serial}`) ?? []), p]);
+  return [...by]
+    .map(([key, list]) => ({
+      key,
+      kind: list[0].kind,
+      text: Array.from({ length: list[0].of }, (_, k) => list.find((p) => p.page === k + 1)?.text ?? "…").join(" "),
+      at: Math.max(...list.map((p) => p.at)),
+    }))
+    .sort((a, b) => Number(b.kind === "alert") - Number(a.kind === "alert") || b.at - a.at);
+}
+
+export function cellMessageKind(kind: BroadcastPage["kind"]): string {
+  if (kind === "alert") return tr("Alert");
+  return kind === "test" ? tr("Test alert") : tr("Message to everybody");
+}
+
+export type HeardBulletin = Bulletin & { at: number };
+
+const KEPT_WEATHER = 60;
+
+/** The latest report of each kind for each place, those heard last first. */
+export function mergeWeather(old: HeardBulletin[] | undefined, fresh: Bulletin[] | undefined, now: number): HeardBulletin[] {
+  const same = (a: Bulletin, b: Bulletin) => a.kind === b.kind && a.place === b.place;
+  return [...(fresh ?? []).map((w) => ({ ...w, at: now })), ...(old ?? []).filter((o) => !fresh?.some((w) => same(o, w)))].slice(0, KEPT_WEATHER);
+}
+
+/** The latest capture's station, with the traffic an earlier one heard when this one was too short to hear any. */
+export function mergeRds(old: RdsStation | undefined, fresh: RdsStation): RdsStation {
+  if (old?.pi !== fresh.pi || fresh.traffic?.length || !old.traffic?.length) return fresh;
+  return { ...fresh, tmc: true, traffic: old.traffic };
+}
+
+/** "2 roadworks, 1 traffic jam". */
+export function trafficText(traffic: NonNullable<RdsStation["traffic"]>): string {
+  return traffic.map(({ kind, count: n }) => {
+    switch (kind) {
+      case "jam": return trn(n, "{n} traffic jam", "{n} traffic jams");
+      case "incident": return trn(n, "{n} accident or breakdown", "{n} accidents or breakdowns");
+      case "closed": return trn(n, "{n} road closed", "{n} roads closed");
+      case "lanes": return trn(n, "{n} lane closed", "{n} lanes closed");
+      case "roadworks": return trn(n, "{n} roadworks", "{n} roadworks");
+      case "hazard": return trn(n, "{n} hazard on the road", "{n} hazards on the road");
+      case "surface": return trn(n, "{n} slippery or bad road", "{n} slippery or bad roads");
+      case "weather": return trn(n, "{n} weather warning", "{n} weather warnings");
+      case "event": return trn(n, "{n} event", "{n} events");
+      case "transport": return trn(n, "{n} public transport notice", "{n} public transport notices");
+      case "vehicle": return trn(n, "{n} dangerous or large vehicle", "{n} dangerous or large vehicles");
+      case "signals": return trn(n, "{n} broken signal", "{n} broken signals");
+      default: return trn(n, "{n} other notice", "{n} other notices");
+    }
+  }).join(", ");
+}
