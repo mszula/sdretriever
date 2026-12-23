@@ -196,8 +196,12 @@ impl DataLayout {
 }
 
 impl DataLayout {
-    /// The layout of a SISO frame as its L1-pre describes it.
+    /// The layout of a SISO frame as its L1-pre describes it. None for MISO: its scattered pilots give the two
+    /// groups' channels only across symbols, which this receiver does not combine.
     fn of(pre: &L1Pre) -> Option<DataLayout> {
+        if t2::is_miso(pre.s1) {
+            return None;
+        }
         let n = t2::fft_size(pre.s1, pre.s2)?;
         let pp = pre.pilot_pattern + 1;
         DataLayout::new(n, pre.bwt_ext, pp, pre.papr & 2 != 0, has_closing(n, pre.guard, pp))
@@ -660,6 +664,9 @@ pub(crate) fn read(x: &[Complex32], fs: f64, p1s: &[(usize, &P1)], max_blocks: u
         let Some(lock) = t2::lock_l1(x, fs, p1, at) else { continue };
         let Some(post) = &lock.post else { continue };
         let pre: &L1Pre = &lock.pre;
+        if t2::is_miso(pre.s1) {
+            return None;
+        }
         let n = lock.fft;
         let key = (n, pre.bwt_ext, pre.pilot_pattern, pre.papr, pre.guard);
         if layout.as_ref().is_none_or(|(k, _)| *k != key) {

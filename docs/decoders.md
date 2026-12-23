@@ -142,8 +142,13 @@ from the pilots through its impulse response: the taps that stand out of the noi
 noise out of the estimate, and what was taken out gives the noise level each cell's log-likelihood ratios need. The
 frequency interleaver is undone, then L1-pre (BPSK, 16K LDPC at rate 1/4, shortened and punctured as clause 7.3.2 says)
 and L1-post (BPSK to 64-QAM, rate 1/2) go through belief propagation and BCH's place in the codeword. Each counts only
-when its CRC-32 holds. Normal and extended carrier modes are both tried. MISO frames and FEF parts are not read past
-the P1. On two real multiplexes, one with 64-QAM L1-post at about 9 dB SNR, both parts decode.
+when its CRC-32 holds. Normal and extended carrier modes are both tried. In a MISO frame two groups of transmitters
+send each pair of cells as a modified Alamouti code, and the second group inverts the P2 pilots on odd multiples of
+three. Those pilots give the difference of the two groups' channels and the others their sum, each smoothed on its
+own every sixth carrier, and each pair of cells is solved from both channels. MISO has been checked on synthetic
+signals only, with the second group weaker and later than the first; its PLPs are not decoded, because their
+scattered pilots give the two channels only across symbols. FEF parts are not read past the P1. On two real
+multiplexes, one with 64-QAM L1-post at about 9 dB SNR, both parts decode.
 
 L1 says where each PLP's cells are, so `dvbt2_data.rs` takes them from the P2 and data symbols and the frame closing
 symbol. Every data symbol is equalised from its own scattered pilots, as the P2 was. Then the receiver undoes what

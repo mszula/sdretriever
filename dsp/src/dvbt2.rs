@@ -5,7 +5,9 @@
 //!
 //! Behind the P1 come the P2 symbols with the L1 signalling (clauses 7.2, 7.3 and 8.3.5): L1-pre in BPSK under a
 //! 16K LDPC code of rate 1/4, then L1-post, which lists the PLPs with their modulation, code rate and FEC blocks per
-//! frame. Both end in a CRC-32, which confirms what was read. Only SISO frames (T2 and T2-Lite) are read this far.
+//! frame. Both end in a CRC-32, which confirms what was read. MISO frames are read this far too: the second group of
+//! transmitters inverts every other P2 pilot, which gives both channels, and the cells come out of their Alamouti
+//! pairs.
 //!
 //! Works at the elementary rate of the channel: 64/7 MS/s for 8 MHz channels (T = 7/64 µs), 8 MS/s for 7 MHz.
 
@@ -384,9 +386,14 @@ fn is_lite(s1: u8) -> bool {
     s1 == 3 || s1 == 4
 }
 
-/// FFT size of a SISO T2-frame from its P1 (table 19(a)). None for MISO, FEF parts and reserved values.
+/// A T2-frame sent by two groups of transmitters (clause 9.1).
+pub(crate) fn is_miso(s1: u8) -> bool {
+    s1 == 1 || s1 == 4
+}
+
+/// FFT size of a T2-frame from its P1 (table 19(a)). None for FEF parts and reserved values.
 pub(crate) fn fft_size(s1: u8, s2: u8) -> Option<usize> {
-    if !matches!(s1, 0 | 3) {
+    if !matches!(s1, 0 | 1 | 3 | 4) {
         return None;
     }
     match (s2 >> 1, is_lite(s1)) {
@@ -457,6 +464,8 @@ struct P2Layout {
     data: Vec<usize>,
     /// The pilots and their value in P2 symbol 0 (the PN sequence flips the sign in the others).
     pilots: Vec<(usize, f32)>,
+    /// MISO: the second group of transmitters inverts the pilots marked here (clause 9.2.8).
+    two: Option<Vec<bool>>,
 }
 
 /// The carriers reserved for tone reservation in the P2 symbols, and in a frame closing symbol (table H.1).
@@ -486,34 +495,57 @@ pub(crate) fn carriers(fft: usize) -> Option<(usize, usize)> {
 
 /// The cells of the P2 symbols that PLPs may use: what the L1 signalling leaves.
 pub(crate) fn p2_free(pre: &L1Pre) -> Option<usize> {
-    let lay = p2_layout(fft_size(pre.s1, pre.s2)?, pre.bwt_ext)?;
+    let lay = p2_layout(fft_size(pre.s1, pre.s2)?, pre.bwt_ext, is_miso(pre.s1))?;
     Some(lay.np2 * lay.data.len().checked_sub((D_PRE + pre.post_size as usize) / lay.np2)?)
 }
 
-fn p2_layout(fft: usize, extended: bool) -> Option<P2Layout> {
+fn p2_layout(fft: usize, extended: bool, miso: bool) -> Option<P2Layout> {
     let (kmax, kext) = carriers(fft)?;
     let (np2, tr) = (np2_of(fft), tr_p2(fft));
     if extended && kext == 0 {
         return None;
     }
     let (kmax, shift) = if extended { (kmax + 2 * kext, kext) } else { (kmax, 0) };
-    // 32K SISO has a P2 pilot on every 6th carrier, the other sizes on every 3rd (clause 9.2.6); A_P2 from table 63
-    let (step, ap2) = if fft == 32768 { (6, 37f32.sqrt() / 5.0) } else { (3, 31f32.sqrt() / 5.0) };
+    // 32K SISO has a P2 pilot on every 6th carrier, the other modes on every 3rd (clause 9.2.6); A_P2 from table 63
+    let (step, ap2) = if fft == 32768 && !miso { (6, 37f32.sqrt() / 5.0) } else { (3, 31f32.sqrt() / 5.0) };
     let mut reserved = vec![false; kmax + 1];
     for &t in tr {
         reserved[t as usize + shift] = true;
     }
+    let mut pilot = vec![false; kmax + 1];
+    for (k, p) in pilot.iter_mut().enumerate() {
+        *p = k % step == 0 || (extended && (k < kext || k + kext > kmax));
+    }
+    if miso {
+        // MISO adds P2 pilots next to the band's edges, and next to tone reservation cells that have none
+        // (clause 9.2.8)
+        for k in [shift + 1, shift + 2, kmax - shift - 2, kmax - shift - 1] {
+            pilot[k] = true;
+        }
+        for k in 0..=kmax {
+            if reserved[k] {
+                if k % 3 == 1 && k < kmax && !reserved[k + 1] {
+                    pilot[k + 1] = true;
+                }
+                if k % 3 == 2 && !reserved[k - 1] {
+                    pilot[k - 1] = true;
+                }
+            }
+        }
+    }
     let w = pilot_prbs(kmax + kext + 1);
-    let (mut data, mut pilots) = (Vec::new(), Vec::new());
+    let (mut data, mut pilots, mut two) = (Vec::new(), Vec::new(), Vec::new());
     for k in 0..=kmax {
-        if k % step == 0 || (extended && (k < kext || k + kext > kmax)) {
+        if pilot[k] {
             // w_(k + Kext) in normal mode and w_k in extended mode: the same physical carrier either way
             pilots.push((k, if w[k + kext - shift] == 0 { ap2 } else { -ap2 }));
+            // the second group inverts the pilots on odd multiples of 3 (Kext is a multiple of 6)
+            two.push(k % 3 == 0 && k / 3 % 2 == 1);
         } else if !reserved[k] {
             data.push(k);
         }
     }
-    Some(P2Layout { fft, kmax, kc: kmax / 2, np2, step, data, pilots })
+    Some(P2Layout { fft, kmax, kc: kmax / 2, np2, step, data, pilots, two: miso.then_some(two) })
 }
 
 /// The frequency interleaver's permutation for `ndata` cells (clause 8.5): H in 32K, else H0, or H1 for odd
@@ -1098,7 +1130,7 @@ fn post_payload(post: &L1Post, pre: &L1Pre, plan: &PostPlan) -> Vec<u8> {
 
 /// Sets L1_POST_INFO_SIZE and L1_POST_SIZE of `pre` for `post`.
 pub fn fill_sizes(pre: &mut L1Pre, post: &L1Post) {
-    let np2 = fft_size(pre.s1, pre.s2).and_then(|f| p2_layout(f, pre.bwt_ext)).map_or(1, |l| l.np2);
+    let np2 = fft_size(pre.s1, pre.s2).and_then(|f| p2_layout(f, pre.bwt_ext, is_miso(pre.s1))).map_or(1, |l| l.np2);
     pre.post_info_size = post.bits(pre.s2).len() as u32;
     if let Some(plan) = post_plan(pre.post_info_size as usize, pre.l1_mod, np2) {
         pre.post_size = (plan.blocks * plan.npost / plan.eta) as u32;
@@ -1181,7 +1213,7 @@ pub(crate) fn kbch(fec: u8, cod: u8) -> Option<usize> {
 
 fn describe_l1(pre: &L1Pre, post: Option<&L1Post>, fs: f64, mer_db: f32) -> L1 {
     let fft = fft_size(pre.s1, pre.s2).unwrap_or(32768);
-    let np2 = p2_layout(fft, pre.bwt_ext).map_or(1, |l| l.np2);
+    let np2 = np2_of(fft);
     let lf = np2 + pre.num_data_symbols as usize;
     let tg = if (pre.guard as usize) < GUARDS.len() { guard_len(fft, pre.guard) } else { 0 };
     let frame_s = (LEN + lf * (fft + tg)) as f64 / fs;
@@ -1250,6 +1282,16 @@ fn p2_cells(x: &[Complex32], fs: f64, lay: &P2Layout, start: usize, tg: usize, f
     let bin = |k: usize, d: i64| (k as i64 - lay.kc as i64 + d).rem_euclid(n as i64) as usize;
     let mut whole: Option<i64> = None;
     let mut out = Vec::with_capacity(lay.np2);
+    // the pilots that carry one channel each: all of them in SISO; in MISO those on even multiples of 3 carry the sum
+    // of the two groups' channels and those on odd multiples their difference
+    let groups: Vec<Vec<(usize, f32)>> = match &lay.two {
+        None => vec![lay.pilots.clone()],
+        Some(two) => [false, true]
+            .iter()
+            .map(|&t| lay.pilots.iter().zip(two).filter(|(p, i)| p.0 % 3 == 0 && **i == t).map(|(&p, _)| p).collect())
+            .collect(),
+    };
+    let ap2 = lay.pilots[0].1.abs();
     for l in 0..lay.np2 {
         let s = start + l * (n + tg) + tg - back;
         if s + n > x.len() {
@@ -1259,51 +1301,66 @@ fn p2_cells(x: &[Complex32], fs: f64, lay: &P2Layout, start: usize, tg: usize, f
             (0..n).map(|i| x[s + i] * Complex32::from_polar(1.0, (-tau * freq_hz * (s + i) as f64 / fs) as f32)).collect();
         fft.process(&mut y);
         let sign = if pn_chip(l) == 1 { -1.0 } else { 1.0 };
-        // whole carriers of frequency error the P1 left: where consecutive pilots agree best
-        let d = *whole.get_or_insert_with(|| {
-            (-4i64..=4)
-                .max_by(|&a, &b| {
-                    let m = |d: i64| {
-                        lay.pilots.windows(2).map(|w| y[bin(w[1].0, d)] * w[1].1 * (y[bin(w[0].0, d)] * w[0].1).conj()).sum::<Complex32>().norm()
-                    };
-                    m(a).total_cmp(&m(b))
-                })
-                .unwrap_or(0)
-        });
-        // no P2 pilots there (noise, or the wrong window): nothing to read
-        if l == 0 {
+        // whole carriers of frequency error the P1 left: where neighbouring pilots of one channel agree best
+        let agree = |d: i64| -> (Complex32, f32) {
             let (mut c, mut e) = (Complex32::default(), 0f32);
-            for w in lay.pilots.windows(2) {
+            for w in groups.iter().flat_map(|g| g.windows(2)) {
                 let (a, b) = (y[bin(w[0].0, d)] * w[0].1, y[bin(w[1].0, d)] * w[1].1);
                 c += b * a.conj();
                 e += a.norm() * b.norm();
             }
+            (c, e)
+        };
+        let d = *whole.get_or_insert_with(|| (-4i64..=4).max_by(|&a, &b| agree(a).0.norm().total_cmp(&agree(b).0.norm())).unwrap_or(0));
+        // no P2 pilots there (noise, or the wrong window): nothing to read
+        if l == 0 {
+            let (c, e) = agree(d);
             if c.norm() < 0.2 * e {
                 return None;
             }
         }
-        // undo the turn the early start gives each carrier, then estimate the channel on the pilots
+        // undo the turn the early start gives each carrier, then estimate the channels on the pilots
         let at = |k: usize| y[bin(k, d)] * Complex32::from_polar(1.0, (tau * back as f64 * (k as f64 - lay.kc as f64) / n as f64) as f32);
-        let hp: Vec<(usize, Complex32)> = lay.pilots.iter().map(|&(k, v)| (k, at(k) / (v * sign))).collect();
-        // what timing error is left turns the channel steadily from carrier to carrier: take it out to interpolate
-        let turn: Complex32 = hp.windows(2).filter(|w| w[1].0 - w[0].0 == lay.step).map(|w| w[1].1 * w[0].1.conj()).sum();
-        let slope = turn.arg() / lay.step as f32;
-        let flat: Vec<Complex32> = hp.iter().map(|&(k, h)| h * Complex32::from_polar(1.0, -slope * k as f32)).collect();
-        let reg: Vec<Complex32> = hp.iter().zip(&flat).filter(|(p, _)| p.0 % lay.step == 0).map(|(_, &f)| f).collect();
-        let smooth = smooth_channel(&reg, lay.step);
-        // the noise: what smoothing took away from the pilots, scaled back from their boosted amplitude
-        let residual = reg.iter().enumerate().map(|(j, &v)| (v - smooth[j * lay.step]).norm_sqr()).sum::<f32>() / reg.len() as f32;
-        let noise = (residual * lay.pilots[0].1 * lay.pilots[0].1).max(1e-12);
-        // each cell equalised, with its signal-to-noise ratio as weight
-        let cells: Vec<(Complex32, f32)> = lay
-            .data
+        let grids: Vec<Vec<(usize, Complex32)>> = groups
             .iter()
-            .map(|&k| {
-                let h = smooth.get(k).copied().unwrap_or_default() * Complex32::from_polar(1.0, slope * k as f32);
-                let w = h.norm_sqr();
-                (if w > 0.0 { at(k) / h } else { Complex32::default() }, w / noise)
+            .map(|g| g.iter().filter(|p| p.0 % lay.step == 0).map(|&(k, v)| (k, at(k) / (v * sign))).collect())
+            .collect();
+        let gap = lay.step * grids.len();
+        // what timing error is left turns the channel steadily from carrier to carrier: take it out to interpolate
+        let turn: Complex32 = grids.iter().flat_map(|g| g.windows(2).map(|w| w[1].1 * w[0].1.conj())).sum();
+        let slope = turn.arg() / gap as f32;
+        let smooth: Vec<(usize, Vec<Complex32>, f32)> = grids
+            .iter()
+            .map(|g| {
+                let (s, residual) = smooth_grid(g, gap, slope);
+                (g.first().map_or(0, |p| p.0), s, residual)
             })
             .collect();
+        // the noise: what smoothing took away from the pilots, scaled back from their boosted amplitude
+        let noise = (smooth.iter().map(|s| s.2).sum::<f32>() / smooth.len() as f32 * ap2 * ap2).max(1e-12);
+        let ch = |i: usize, k: usize| {
+            let (first, s, _) = &smooth[i];
+            s.get(k.saturating_sub(*first).min(s.len().saturating_sub(1))).copied().unwrap_or_default()
+                * Complex32::from_polar(1.0, slope * k as f32)
+        };
+        // each cell equalised, with its signal-to-noise ratio as weight
+        let cells: Vec<(Complex32, f32)> = if lay.two.is_none() {
+            lay.data
+                .iter()
+                .map(|&k| {
+                    let h = ch(0, k);
+                    let w = h.norm_sqr();
+                    (if w > 0.0 { at(k) / h } else { Complex32::default() }, w / noise)
+                })
+                .collect()
+        } else {
+            // the two groups' channels from their sum and difference
+            let h = |k: usize| {
+                let (a, b) = (ch(0, k), ch(1, k));
+                ((a + b) * 0.5, (a - b) * 0.5)
+            };
+            lay.data.chunks_exact(2).flat_map(|p| alamouti(at(p[0]), at(p[1]), h(p[0]), h(p[1]), noise)).collect()
+        };
         let h = freq_permutation(n, lay.data.len(), l % 2 == 1);
         out.push(deinterleave(&cells, &h, n, l));
     }
@@ -1338,6 +1395,37 @@ pub(crate) fn smooth_channel(reg: &[Complex32], step: usize) -> Vec<Complex32> {
     planner.plan_fft_forward(l * step).process(&mut full);
     full.truncate((m - 1) * step + 1);
     full
+}
+
+/// The channel smoothed from its estimates `hp` on every `step`th carrier, with the turn `slope` per carrier taken out:
+/// its values from the first of them on, and the mean squared residual of the estimates.
+pub(crate) fn smooth_grid(hp: &[(usize, Complex32)], step: usize, slope: f32) -> (Vec<Complex32>, f32) {
+    let flat: Vec<Complex32> = hp.iter().map(|&(k, h)| h * Complex32::from_polar(1.0, -slope * k as f32)).collect();
+    let smooth = smooth_channel(&flat, step);
+    let residual = flat.iter().enumerate().map(|(j, &v)| (v - smooth[j * step]).norm_sqr()).sum::<f32>() / flat.len().max(1) as f32;
+    (smooth, residual)
+}
+
+/// A pair of cells of a MISO symbol (clause 9.1): the first group of transmitters sent (a, b) on two neighbouring
+/// data carriers, the second (−b*, a*). `h` and `g` are the two groups' channels at the two carriers, `noise` the
+/// noise power. a and b, each with its signal-to-noise ratio.
+pub(crate) fn alamouti(yp: Complex32, yq: Complex32, h: (Complex32, Complex32), g: (Complex32, Complex32), noise: f32) -> [(Complex32, f32); 2] {
+    // [yp, yq*] = [[h1, −h2], [g2*, g1*]] · [a, b*]
+    let det = h.0 * g.0.conj() + h.1 * g.1.conj();
+    let d2 = det.norm_sqr();
+    if d2 <= 0.0 {
+        return [(Complex32::default(), 0.0); 2];
+    }
+    let a = (g.0.conj() * yp + h.1 * yq.conj()) / det;
+    let b = ((h.0 * yq.conj() - g.1.conj() * yp) / det).conj();
+    let wa = d2 / ((g.0.norm_sqr() + h.1.norm_sqr()) * noise);
+    let wb = d2 / ((g.1.norm_sqr() + h.0.norm_sqr()) * noise);
+    [(a, wa), (b, wb)]
+}
+
+/// The cells two groups of MISO transmitters send for `a` (clause 9.1): the first group sends `a` itself.
+pub(crate) fn alamouti_two(a: &[Complex32]) -> Vec<Complex32> {
+    a.chunks_exact(2).flat_map(|p| [-p[1].conj(), p[0].conj()]).collect()
 }
 
 /// Decodes L1-pre, then L1-post, from the cells of the P2 symbols.
@@ -1448,8 +1536,9 @@ pub(crate) fn lock_l1(x: &[Complex32], fs: f64, p1: &P1, at: usize) -> Option<Lo
         // the fraction of a carrier from the prefixes, the whole carriers from the P1
         let f_cp = -(c.arg() as f64) / (2.0 * std::f64::consts::PI) * spacing;
         let freq = f_cp + ((p1.freq_offset_hz - f_cp) / spacing).round() * spacing;
+        let miso = is_miso(p1.s1);
         for extended in [false, true] {
-            let Some(lay) = p2_layout(n, extended) else { continue };
+            let Some(lay) = p2_layout(n, extended, miso) else { continue };
             let tg = guard_len(n, g);
             let Some((cells, whole)) = p2_cells(x, fs, &lay, start, tg, freq) else { continue };
             if let Some((pre, post, mer_db)) = decode_l1(&cells, lay.np2) {
@@ -1458,7 +1547,7 @@ pub(crate) fn lock_l1(x: &[Complex32], fs: f64, p1: &P1, at: usize) -> Option<Lo
                 if lock.pre.bwt_ext == extended && lock.pre.guard == g {
                     return Some(lock);
                 }
-                let lay2 = p2_layout(n, lock.pre.bwt_ext)?;
+                let lay2 = p2_layout(n, lock.pre.bwt_ext, miso)?;
                 let tg2 = guard_len(n, lock.pre.guard.min(6));
                 let again = p2_cells(x, fs, &lay2, start, tg2, freq)
                     .and_then(|(c, w)| decode_l1(&c, lay2.np2).map(|(pre, post, mer_db)| (c, w, pre, post, mer_db)));
@@ -1478,11 +1567,29 @@ pub(crate) fn lock_l1(x: &[Complex32], fs: f64, p1: &P1, at: usize) -> Option<Lo
 
 /// One T2-frame at the elementary rate: the P1, the P2 symbols with `pre` and `post`, then the data symbols with the
 /// PLPs of `post` carrying `src`'s transport stream. Where the PLPs do not fit the frame, or take a form the receiver
-/// does not decode, the cells are random QPSK (a receiver of L1 needs only the cyclic prefixes). Call `fill_sizes` on
-/// `pre` first.
+/// does not decode, the cells are random QPSK (a receiver of L1 needs only the cyclic prefixes). A MISO frame comes
+/// from both groups of transmitters, as a receiver between them hears it. Call `fill_sizes` on `pre` first.
 pub fn synth_frame(pre: &L1Pre, post: &L1Post, src: &mut crate::dvbt2_data::Source, seed: u64) -> Vec<Complex32> {
-    let n = fft_size(pre.s1, pre.s2).expect("a SISO FFT size");
-    let lay = p2_layout(n, pre.bwt_ext).expect("carrier mode");
+    let (mut one, two) = frame_groups(pre, post, src, seed);
+    if let Some(two) = two {
+        hear_group_two(&mut one, &two, guard_len(fft_size(pre.s1, pre.s2).unwrap_or(2048), pre.guard));
+    }
+    one
+}
+
+/// The second group of MISO transmitters as the synthetic signals have a receiver hear it: weaker than the first and
+/// a fifth of the guard interval later.
+fn hear_group_two(one: &mut [Complex32], two: &[Complex32], tg: usize) {
+    let (g, delay) = (Complex32::from_polar(0.7, 1.1), tg / 5);
+    for (v, &t) in one.iter_mut().skip(delay).zip(two) {
+        *v += t * g;
+    }
+}
+
+/// What the first group of transmitters sends of one T2-frame, and in MISO what the second group sends.
+fn frame_groups(pre: &L1Pre, post: &L1Post, src: &mut crate::dvbt2_data::Source, seed: u64) -> (Vec<Complex32>, Option<Vec<Complex32>>) {
+    let n = fft_size(pre.s1, pre.s2).expect("a T2 FFT size");
+    let lay = p2_layout(n, pre.bwt_ext, is_miso(pre.s1)).expect("carrier mode");
     let tg = guard_len(n, pre.guard);
     let np2 = lay.np2;
     let mut rng = crate::ofdm::synth::Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -1532,25 +1639,40 @@ pub fn synth_frame(pre: &L1Pre, post: &L1Post, src: &mut crate::dvbt2_data::Sour
     }
     let ifft = rustfft::FftPlanner::<f32>::new().plan_fft_inverse(n);
     let bin = |k: usize| (k as i64 - lay.kc as i64).rem_euclid(n as i64) as usize;
+    let miso = lay.two.is_some();
     let mut out = p1_symbol(pre.s1, pre.s2);
-    let symbol = |spec: &mut Vec<Complex32>, out: &mut Vec<Complex32>| {
-        ifft.process(spec);
-        let p = (spec.iter().map(|v| v.norm_sqr()).sum::<f32>() / n as f32).sqrt().max(1e-12);
-        out.extend(spec[n - tg..].iter().map(|v| v / p));
-        out.extend(spec.iter().map(|v| v / p));
+    let mut out2 = miso.then(|| out.clone());
+    // each symbol at unit power, the second group scaled as the first
+    let symbol = |spec: &mut Vec<Complex32>, spec2: Option<&mut Vec<Complex32>>, out: &mut Vec<Complex32>, out2: &mut Option<Vec<Complex32>>| {
+        let p = spec.iter().map(|v| v.norm_sqr()).sum::<f32>().sqrt().max(1e-12);
+        for (sp, o) in [Some((spec, &mut *out)), spec2.zip(out2.as_mut())].into_iter().flatten() {
+            ifft.process(sp);
+            o.extend(sp[n - tg..].iter().map(|v| v / p));
+            o.extend(sp.iter().map(|v| v / p));
+        }
     };
     for (l, xl) in x.iter().enumerate() {
         let h = freq_permutation(n, ndata, l % 2 == 1);
         let a = interleave(xl, &h, n, l);
+        let sign = if pn_chip(l) == 1 { -1.0 } else { 1.0 };
         let mut spec = vec![Complex32::default(); n];
         for (&k, &v) in lay.data.iter().zip(&a) {
             spec[bin(k)] = v;
         }
-        let sign = if pn_chip(l) == 1 { -1.0 } else { 1.0 };
         for &(k, v) in &lay.pilots {
             spec[bin(k)] = Complex32::new(v * sign, 0.0);
         }
-        symbol(&mut spec, &mut out);
+        let mut spec2 = lay.two.as_ref().map(|two| {
+            let mut sp = vec![Complex32::default(); n];
+            for (&k, v) in lay.data.iter().zip(alamouti_two(&a)) {
+                sp[bin(k)] = v;
+            }
+            for (&(k, v), &t) in lay.pilots.iter().zip(two) {
+                sp[bin(k)] = Complex32::new(if t { -v * sign } else { v * sign }, 0.0);
+            }
+            sp
+        });
+        symbol(&mut spec, spec2.as_mut(), &mut out, &mut out2);
     }
     match data {
         Some((_, spectra)) => {
@@ -1559,26 +1681,33 @@ pub fn synth_frame(pre: &L1Pre, post: &L1Post, src: &mut crate::dvbt2_data::Sour
                 for (k, v) in sp.into_iter().enumerate() {
                     spec[bin(k)] = v;
                 }
-                symbol(&mut spec, &mut out);
+                symbol(&mut spec, None, &mut out, &mut out2);
             }
         }
         None => {
+            // random cells, from each group its own
             for _ in 0..pre.num_data_symbols {
-                let mut spec = vec![Complex32::default(); n];
-                for k in 0..=lay.kmax {
-                    spec[bin(k)] = qpsk();
-                }
-                symbol(&mut spec, &mut out);
+                let mut specs: Vec<Vec<Complex32>> = (0..1 + miso as usize)
+                    .map(|_| {
+                        let mut spec = vec![Complex32::default(); n];
+                        for k in 0..=lay.kmax {
+                            spec[bin(k)] = qpsk();
+                        }
+                        spec
+                    })
+                    .collect();
+                let mut first = specs.remove(0);
+                symbol(&mut first, specs.first_mut(), &mut out, &mut out2);
             }
         }
     }
-    out
+    (out, out2)
 }
 
 /// T2-frames from `t0` seconds after the first began, for `seconds`, FRAME_IDX counting up. Call `fill_sizes` on `pre`
 /// first.
 pub fn synth_frames(pre: &L1Pre, post: &L1Post, t0: f64, seconds: f64, fs: f64, seed: u64) -> Vec<Complex32> {
-    let n = fft_size(pre.s1, pre.s2).expect("a SISO FFT size");
+    let n = fft_size(pre.s1, pre.s2).expect("a T2 FFT size");
     let frame = (LEN + (np2_of(n) + pre.num_data_symbols as usize) * (n + guard_len(n, pre.guard))) as u64;
     let start = (t0 * fs).max(0.0) as u64;
     let (mut f, skip) = (start / frame, (start % frame) as usize);
@@ -1586,10 +1715,16 @@ pub fn synth_frames(pre: &L1Pre, post: &L1Post, t0: f64, seconds: f64, fs: f64, 
     let mut out = Vec::with_capacity(total + frame as usize);
     let mut post = post.clone();
     let mut src = crate::dvbt2_data::Source::new(seed);
+    let mut two = Vec::new();
     while out.len() < total + skip {
         post.frame_idx = (f % pre.num_t2_frames.max(1) as u64) as u8;
-        out.extend(synth_frame(pre, &post, &mut src, seed.wrapping_add(f)));
+        let (a, b) = frame_groups(pre, &post, &mut src, seed.wrapping_add(f));
+        out.extend(a);
+        two.extend(b.unwrap_or_default());
         f += 1;
+    }
+    if !two.is_empty() {
+        hear_group_two(&mut out, &two, guard_len(n, pre.guard));
     }
     out.drain(..skip);
     out.truncate(total);
@@ -1747,10 +1882,13 @@ mod tests {
 
     #[test]
     fn p2_symbols_have_as_many_cells_as_table_47_says() {
-        for (fft, cells) in [(1024, 558), (2048, 1118), (4096, 2236), (8192, 4472), (16384, 8944), (32768, 22432)] {
-            assert_eq!(p2_layout(fft, false).unwrap().data.len(), cells, "{fft}");
-            if fft >= 8192 {
-                assert_eq!(p2_layout(fft, true).unwrap().data.len(), cells, "{fft} extended");
+        let table = [(1024, 558, 546), (2048, 1118, 1098), (4096, 2236, 2198), (8192, 4472, 4398), (16384, 8944, 8814), (32768, 22432, 17612)];
+        for (fft, siso, miso) in table {
+            for (m, cells) in [(false, siso), (true, miso)] {
+                assert_eq!(p2_layout(fft, false, m).unwrap().data.len(), cells, "{fft} MISO {m}");
+                if fft >= 8192 {
+                    assert_eq!(p2_layout(fft, true, m).unwrap().data.len(), cells, "{fft} MISO {m} extended");
+                }
             }
         }
     }
@@ -1758,7 +1896,7 @@ mod tests {
     #[test]
     fn frequency_interleaver_permutes_the_cells() {
         for fft in [1024, 2048, 4096, 8192, 16384, 32768] {
-            let ndata = p2_layout(fft, false).unwrap().data.len();
+            let ndata = p2_layout(fft, false, false).unwrap().data.len();
             for odd in [false, true] {
                 let mut h = freq_permutation(fft, ndata, odd);
                 assert_eq!(h.len(), ndata, "{fft}");
@@ -1865,6 +2003,51 @@ mod tests {
             assert!((l1.frame_ms as f64 - frame * 1e3).abs() < 0.01, "case {i}: {} ms", l1.frame_ms);
             assert!(l1.mer_db > snr - 4.0, "case {i}: MER {} at {snr} dB", l1.mer_db);
         }
+    }
+
+    #[test]
+    fn reads_miso_l1_from_two_groups_of_transmitters() {
+        // (S1, S2, guard, L1-post constellation, data symbols, extended, frequency error, ppm, SNR, echo)
+        let cases: [(u8, u8, u8, u8, u16, bool, f64, f64, f32, (usize, f32)); 4] = [
+            (1, 0b0110, 2, 1, 8, false, 2_000.0, 1.5, 14.0, (40, 0.3)),
+            (1, 0b1010, 1, 2, 3, true, -5_000.0, -2.0, 16.0, (0, 0.0)),
+            (4, 0b0110, 0, 0, 4, true, 700.0, 0.0, 8.0, (0, 0.0)),
+            (1, 0b0010, 3, 3, 24, false, 9_000.0, 0.5, 20.0, (10, 0.4)),
+        ];
+        for (i, &(s1, s2, guard, l1_mod, symbols, extended, cfo, ppm, snr, echo)) in cases.iter().enumerate() {
+            let (mut pre, mut post) = example_l1(578_000_000);
+            (pre.s1, pre.s2, pre.guard, pre.l1_mod, pre.num_data_symbols, pre.bwt_ext, pre.base_lite) = (s1, s2, guard, l1_mod, symbols, extended, is_lite(s1));
+            if is_lite(s1) {
+                post.plps[0].fec = 0;
+                post.plps[0].cod = 6;
+            }
+            fill_sizes(&mut pre, &post);
+            let fs = FS_8MHZ;
+            let n = fft_size(s1, s2).unwrap();
+            let frame = (2048 + (np2_of(n) + symbols as usize) * (n + guard_len(n, guard))) as f64 / fs;
+            let x = channel(&synth_frames(&pre, &post, 0.4 * frame, 2.6 * frame, fs, 30 + i as u64), fs, cfo, ppm, snr, echo, i as u64);
+            let r = report(&x, fs, 0.0).unwrap_or_else(|| panic!("case {i}: no P1"));
+            assert_eq!(r.preamble.as_deref(), Some(if is_lite(s1) { "T2-Lite MISO" } else { "T2-MISO" }), "case {i}");
+            let l1 = r.l1.as_ref().unwrap_or_else(|| panic!("case {i}: no L1 in {r:?}"));
+            assert_eq!((l1.cell_id, l1.network_id, l1.t2_system_id), (pre.cell_id, pre.network_id, pre.t2_system_id), "case {i}");
+            assert_eq!((l1.extended, l1.guard, l1.data_symbols), (extended, GUARDS[guard as usize].2, symbols), "case {i}");
+            assert!(l1.post && l1.plps.len() == 1, "case {i}: L1-post");
+            assert!(l1.mer_db > snr - 4.0, "case {i}: MER {} at {snr} dB", l1.mer_db);
+            // the PLPs of MISO frames are not decoded
+            assert!(r.data.is_none(), "case {i}");
+        }
+    }
+
+    #[test]
+    fn alamouti_pairs_come_back() {
+        let (a, b) = (Complex32::new(0.7, -0.3), Complex32::new(-0.2, 0.9));
+        let two = alamouti_two(&[a, b]);
+        let (h, g) = ((Complex32::new(0.9, 0.2), Complex32::new(-0.3, 0.5)), (Complex32::new(0.8, 0.3), Complex32::new(-0.2, 0.6)));
+        let yp = h.0 * a + h.1 * two[0];
+        let yq = g.0 * b + g.1 * two[1];
+        let [(x, wx), (y, wy)] = alamouti(yp, yq, h, g, 0.01);
+        assert!((x - a).norm() < 1e-5 && (y - b).norm() < 1e-5, "{x} {y}");
+        assert!(wx > 50.0 && wy > 50.0);
     }
 
     #[test]
