@@ -426,7 +426,7 @@ for (const model of ["RFOne", "early RFOne"] as const) {
   test(`HydraSDR (${model}) sweeps, captures and plays`, { skip }, async () => {
     const radio = new on.fake.FakeAirspy(host.clock, model);
     const requests: string[] = [];
-    radio.log = (line) => /^(in|out) /.test(line) && requests.push(line);
+    host.log = (line) => /^(in|out) /.test(line) && requests.push(line);
     const { opened } = await plug(radio);
     const name = "HydraSDR RFOne";
     assert.deepEqual({ ...opened }, { type: "opened", name, detail: `${name} made up`, minHz: 26e6, maxHz: 1800e6 });
@@ -446,8 +446,10 @@ for (const model of ["RFOne", "early RFOne"] as const) {
     host.send({ type: "stopListen" });
     await unplug();
     const numbers = new Set(requests.map((r) => Number(r.split(" ")[1])));
-    assert.ok([...numbers].every((n) => n > 0 && n < 28), `requests ${[...numbers]}`);
-    assert.ok(requests.filter((r) => r.startsWith("out 13 ")).every((r) => r.split(" ")[4].length === 16));
+    assert.ok(numbers.size > 0 && [...numbers].every((n) => n > 0 && n < 28), `requests ${[...numbers]}`);
+    // the frequency goes to it in 8 bytes, where an Airspy takes 4
+    const frequencies = requests.filter((r) => r.startsWith("out 13 ")).map((r) => r.split(" ")[4]);
+    assert.ok(frequencies.length > 0 && frequencies.every((data) => data.length === 16), `${frequencies.slice(0, 3)}`);
   });
 }
 
