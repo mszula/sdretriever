@@ -717,8 +717,9 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             }
             let first = s0 as i64 + (p.frame as i64 - sch.t3 as i64) * FRAME as i64 + p.slot as i64 * FRAME as i64 / 8;
             let Some(b) = four_bursts(&x, first, p.tsc as usize, rot) else { continue };
-            // the link protocol's number for Cell Broadcast: the frames of a phone's own channel have another
-            if b[0] & 0xE0 == 0x20 {
+            // the link protocol's number for Cell Broadcast: the frames of a phone's own channel have another. The
+            // highest bit is to be ignored.
+            if b[0] & 0x60 == 0x20 {
                 blocks.push((number, b));
             }
         }

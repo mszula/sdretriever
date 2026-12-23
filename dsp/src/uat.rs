@@ -12,7 +12,8 @@
 //! uplinks the weather in words (FIS-B product 413: METAR, TAF, winds aloft, pilots' reports), in letters of six bits.
 //! Radar pictures, warnings with their areas and the traffic relayed from radars are not read.
 //!
-//! The fields are DO-282's as dump978 (Oliver Jowett) reads them; the code is our own. Checked on synthetic frames only.
+//! The fields are DO-282's as dump978 (Oliver Jowett) reads them; the code is our own. The contents of frames have been
+//! checked on the real ones that dump978 publishes, the way from the radio to them on synthetic signals only.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -118,9 +119,11 @@ fn text_product(f: &[u8], out: &mut Vec<Bulletin>) {
     for report in letters(&f[at..]).split(['\x1E', '\x03']) {
         let mut words = report.split_whitespace();
         let (Some(kind), Some(place)) = (words.next(), words.next()) else { continue };
+        // some end in an equals sign, as teleprinters had it
         let text = words.collect::<Vec<_>>().join(" ");
+        let text = text.trim_end_matches('=').trim_end();
         if kind.len() >= 3 && kind.chars().all(|c| c.is_ascii_uppercase() || c == '.') && !text.is_empty() {
-            out.push(Bulletin { kind: kind.into(), place: place.into(), text });
+            out.push(Bulletin { kind: kind.into(), place: place.into(), text: text.into() });
         }
     }
 }
@@ -596,7 +599,7 @@ mod tests {
             assert!(b.callsign.is_none() && b.altitude_ft == Some(12_000) && (b.lat.unwrap() + 10.5).abs() < 1e-4, "{b:?}");
             // the later report of the same place in the place of the first
             let w: Vec<(&str, &str, &str)> = r.weather.iter().map(|w| (w.kind.as_str(), w.place.as_str(), w.text.as_str())).collect();
-            assert_eq!(w, [("TAF.AMD", "KZZZ", "121720Z 1218/1318 18010KT P6SM SCT040"), ("METAR", "KZZZ", "121253Z 20012KT 10SM CLR 22/10 A2992=")]);
+            assert_eq!(w, [("TAF.AMD", "KZZZ", "121720Z 1218/1318 18010KT P6SM SCT040"), ("METAR", "KZZZ", "121253Z 20012KT 10SM CLR 22/10 A2992")]);
             // every bit of the five frames, two uplinks and three aircraft frames, one of them long
             let c = r.constellation.as_ref().expect("the bits");
             assert_eq!((c.modulation, c.symbols), ("fsk2", 2 * 552 * 8 + (48 + 30 + 30) * 8));

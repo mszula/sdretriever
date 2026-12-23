@@ -1,6 +1,7 @@
 //! What a Z-Wave device says of itself in a frame that is not encrypted (the command classes of the Z-Wave Alliance's
 //! public application specification): its sensors, its meter, its switch, its lock, its battery. Newer devices wrap
-//! this in Security 0 or 2, whose keys belong to the network, and then there is nothing to read.
+//! this in Security 0 or 2, whose keys belong to the network, and then there is nothing to read. Compared with zwave-js,
+//! the open implementation that most home automation uses; the code is our own.
 //!
 //! Only reports are read, where the sender tells its own state. What somebody asks a device to do is not: the device
 //! reports it when it is done.
@@ -39,10 +40,12 @@ fn sensor(kind: u8, v: f64, unit: u8) -> Option<(&'static str, f64)> {
         (0x0B, _) => ("dewpoint_C", celsius(v, unit)?),
         (0x0C, 0) => ("rain_rate_mm_h", v),
         (0x0F, 0) => ("voltage_V", v),
+        (0x0F, 1) => ("voltage_V", v / 1000.0),
         (0x10, 0) => ("current_A", v),
+        (0x10, 1) => ("current_A", v / 1000.0),
         (0x11, 0) => ("co2_ppm", v),
         (0x1B, 0) => ("uvi", v),
-        (0x29, 0) => ("moisture", v),
+        (0x1F | 0x29, 0) => ("moisture", v),
         _ => return None,
     })
 }
@@ -58,10 +61,23 @@ fn read(p: &[u8], depth: u8, out: &mut Vec<Reading>) {
     let on = |v: u8| (v != 0) as u8 as f64;
     match *p {
         // wrappings: an endpoint of the device, delivery that is confirmed, a CRC of its own
-        [0x60, 0x0D, _, _, ref inner @ ..] | [0x6C, 0x01, _, _, ref inner @ ..] | [0x56, 0x01, ref inner @ ..] if depth < 3 => read(inner, depth + 1, out),
+        [0x60, 0x0D, _, _, ref inner @ ..] | [0x60, 0x06, _, ref inner @ ..] | [0x6C, 0x01, _, _, ref inner @ ..] | [0x56, 0x01, ref inner @ ..] if depth < 3 => {
+            read(inner, depth + 1, out)
+        }
+        // several in one frame, each after its length
+        [0x8F, 0x01, count, ref all @ ..] if depth < 3 => {
+            let mut rest = all;
+            for _ in 0..count {
+                let Some((one, next)) = rest.split_first().and_then(|(&n, r)| r.split_at_checked(n as usize)) else { break };
+                read(one, depth + 1, out);
+                rest = next;
+            }
+        }
+        // 254 is a state the device doesn't know
+        [0x20 | 0x25 | 0x26, REPORT, 0xFE, ..] => {}
         [0x20 | 0x25, REPORT, v, ..] => put(out, "on", on(v)),
-        // 1 to 99, and 255 for as it was before
-        [0x26, REPORT, v @ 0..=99, ..] => put(out, "level", v as f64),
+        // 99 is all of it, and older devices say 255
+        [0x26, REPORT, v @ (0..=99 | 0xFF), ..] => put(out, "level", v.min(99) as f64),
         [0x30, REPORT, v, ref kind @ ..] => {
             let what = match kind.first() {
                 None => "on",
@@ -88,6 +104,8 @@ fn read(p: &[u8], depth: u8, out: &mut Vec<Reading>) {
                 (1, 2) => "power_W",
                 (1, 4) => "voltage_V",
                 (1, 5) => "current_A",
+                // heat and cold
+                (4 | 5, 0) => "energy_kWh",
                 (2, 0) => "gas_m3",
                 (3, 0) => "volume_m3",
                 _ => return,
@@ -108,13 +126,15 @@ fn read(p: &[u8], depth: u8, out: &mut Vec<Reading>) {
                 (1, 0..=2) => put(out, "smoke", v),
                 (2, 0..=2) => put(out, "co_alarm", v),
                 (5, 0..=2) => put(out, "leak", v),
-                (6, 1 | 3 | 5 | 9) => put(out, "unlocked", 0.0),
-                (6, 2 | 4 | 6) => put(out, "unlocked", 1.0),
+                // by hand, by radio, by the keypad, by itself, with somebody's code
+                (6, 1 | 3 | 5 | 9 | 0x21) if v == 1.0 => put(out, "unlocked", 0.0),
+                (6, 2 | 4 | 6 | 0x22) if v == 1.0 => put(out, "unlocked", 1.0),
                 (6, 0x16) => put(out, "open", v),
-                (6, 0x17) => put(out, "open", 0.0),
+                (6, 0x17) if v == 1.0 => put(out, "open", 0.0),
                 (7, 3 | 9) => put(out, "tamper", v),
                 (7, 7 | 8) => put(out, "motion", v),
                 (7, 0) => put(out, "motion", 0.0),
+                (0x12, 0..=4) => put(out, "gas_alarm", v),
                 _ => {}
             }
         }
@@ -144,19 +164,34 @@ mod tests {
             (&[0x32, 0x02, 0x21, 0x32, 0x00, 0x7B], Some(("power_W", 12.3))),
             (&[0x32, 0x02, 0xA1, 0x22, 0x09, 0x01], Some(("voltage_V", 230.5))),
             (&[0x32, 0x02, 0x41, 0x44, 0x00, 0x00, 0x1A, 0x2B], None),
+            (&[0x32, 0x02, 0x24, 0x44, 0x00, 0x00, 0x1A, 0x2B], Some(("energy_kWh", 66.99))),
+            // 2950 mV, 45 mA
+            (&[0x31, 0x05, 0x0F, 0x0A, 0x0B, 0x86], Some(("voltage_V", 2.95))),
+            (&[0x31, 0x05, 0x10, 0x09, 0x2D], Some(("current_A", 0.045))),
             (&[0x25, 0x03, 0xFF], Some(("on", 1.0))),
+            (&[0x25, 0x03, 0xFE], None),
             (&[0x26, 0x03, 0x2D], Some(("level", 45.0))),
+            (&[0x26, 0x03, 0xFF], Some(("level", 99.0))),
+            (&[0x26, 0x03, 0xFE], None),
             (&[0x30, 0x03, 0xFF, 0x0A], Some(("open", 1.0))),
             (&[0x62, 0x03, 0xFF, 0x00, 0x02], Some(("unlocked", 0.0))),
             (&[0x71, 0x05, 0, 0, 0, 0xFF, 7, 8, 0], Some(("motion", 1.0))),
             (&[0x71, 0x05, 0, 0, 0, 0xFF, 7, 0, 1, 8], Some(("motion", 0.0))),
             (&[0x71, 0x05, 0, 0, 0, 0xFF, 6, 0x16, 0], Some(("open", 1.0))),
+            (&[0x71, 0x05, 0, 0, 0, 0xFF, 6, 0x22, 0], Some(("unlocked", 1.0))),
+            // that a lock was locked by hand is over: it says nothing of the lock
+            (&[0x71, 0x05, 0, 0, 0, 0xFF, 6, 0, 1, 1], None),
+            (&[0x71, 0x05, 0, 0, 0, 0xFF, 0x12, 2, 0], Some(("gas_alarm", 1.0))),
             (&[0x80, 0x03, 0x5C], Some(("battery", 92.0))),
             (&[0x80, 0x03, 0xFF], Some(("battery_low", 1.0))),
             (&[0x43, 0x03, 0x01, 0x22, 0x00, 0xD2], Some(("target_temperature_C", 21.0))),
             // in an endpoint, with a CRC
             (&[0x60, 0x0D, 0x02, 0x01, 0x25, 0x03, 0x00], Some(("on", 0.0))),
+            (&[0x60, 0x06, 0x02, 0x25, 0x03, 0x00], Some(("on", 0.0))),
             (&[0x56, 0x01, 0x80, 0x03, 0x14, 0xAB, 0xCD], Some(("battery", 20.0))),
+            // two in one, and one cut short after the first
+            (&[0x8F, 0x01, 0x02, 0x03, 0x80, 0x03, 0x14, 0x03, 0x25, 0x03, 0xFF], Some(("battery", 20.0))),
+            (&[0x8F, 0x01, 0x02, 0x03, 0x80, 0x03, 0x14, 0x03, 0x25], Some(("battery", 20.0))),
             // what is asked of a device, Security 0 and 2, and cut short
             (&[0x25, 0x01, 0xFF], None),
             (&[0x98, 0x81, 0x31, 0x05, 0x01, 0x22, 0x00, 0xEB], None),
@@ -167,5 +202,6 @@ mod tests {
             let got = said(p);
             assert_eq!(got.first().map(|r| (r.what, r.value)), want, "{p:02X?}");
         }
+        assert_eq!(said(&[0x8F, 0x01, 0x02, 0x03, 0x80, 0x03, 0x14, 0x03, 0x25, 0x03, 0xFF]).len(), 2);
     }
 }

@@ -356,10 +356,11 @@ channel alone tells the two apart once a cell has been read.
 
 Cell Broadcast is how a network writes to every phone in a cell at once: public warnings, tests of them, and the
 operator's own notices. When system information type 4 says that the cell has the channel for it on the same carrier,
-`gsm.rs` reads its blocks and `cbs.rs` the pages in them, in the GSM alphabet or UCS-2. A page comes in every second
-round of eight multiframes, so a 2 s capture holds a whole one about half of the time, and the app joins the pages that
+`gsm.rs` reads its blocks and `cbs.rs` the pages in them, in the GSM alphabet or UCS-2. A page takes the first four of
+every eight multiframes, so a 2 s capture holds a whole one about half of the time, and the app joins the pages that
 several captures caught. A channel that hops over other carriers is not read. SMS goes to one phone, is encrypted and is
-never touched. Cell Broadcast has been checked on synthetic cells only: the one recording of GSM here is too short.
+never touched. Cell Broadcast has been checked against the specifications (TS 23.041, 23.038, 44.012 and 45.002) and on
+synthetic cells only: the one recording of GSM here is too short.
 
 Operator, area and cell together can be looked up in public databases and show where a recording was made. Please don't
 put real ones in issues or tests.
@@ -462,6 +463,8 @@ UAT is the second way American aircraft below 18,000 ft report themselves: binar
 uplinks, six interleaved blocks of (92,72). Aircraft go on the card like ADS-B's: address, callsign, position, height,
 speed. Of an uplink it reads the text reports (FIS-B product 413: METAR, TAF, winds aloft and the like) and keeps the
 latest of each kind for each place, in the code that pilots read. Radar pictures and the traffic list are not read.
+What frames say has been checked on the real ones that dump978 publishes, 704 uplinks with 224 reports and 439 frames
+from aircraft; the way from the radio to a frame on synthetic signals only.
 `rs.rs` is the Reed-Solomon code that UAT, ADS-L and Meteor share.
 
 The satellites of 137-138 MHz are heard only while they pass, for ten minutes or so, a few kHz off their channel. Meteor-M
@@ -657,8 +660,8 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
   frame, which goes out in the clear: the network's number (home ID) and which of its devices talk. What a device says
   without encryption `zwave_data.rs` reads too: a sensor's temperature, a lamp's level, a lock, a socket's power, the
   battery. That tells whether somebody is at home, so the interface shows it under the same rule as meters' readings,
-  for a network the user marked as their own. Z-Wave Long Range is something else and is not read. It has been checked on
-  synthetic frames only.
+  for a network the user marked as their own. Z-Wave Long Range is something else and is not read. The reports have been
+  compared with zwave-js, and everything has been checked on synthetic frames only.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
   LoRaWAN, Meshtastic and MeshCore headers, and what the two mesh networks send to everybody: the nodes' names, types
   and places, sensor readings, and the texts on the public channels, whose keys their projects publish. A Meshtastic

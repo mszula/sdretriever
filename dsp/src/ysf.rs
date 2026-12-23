@@ -11,8 +11,8 @@
 //! signs share bytes much as in APRS's Mic-E, and a sum of all bytes ends it.
 //!
 //! Modelled on G4KLX's MMDVMHost (YSFFICH.cpp, YSFPayload.cpp, YSFConvolution.cpp, YSFDefines.h) and checked with
-//! dsd-fme's ysf.c; the position's fields are those of YSFClients (GPS.cpp), which itself calls the bits for north and
-//! east a guess. The code is our own.
+//! dsd-fme's ysf.c. The position's fields are those of YSFClients (GPS.cpp). It calls the bits for north and east a
+//! guess, but they and the ranges of the longitude are Mic-E's to the letter (aprs.rs). The code is our own.
 
 use rustfft::num_complex::Complex32;
 
@@ -170,7 +170,8 @@ fn position(b: &[u8]) -> Option<(f64, f64)> {
     }
     // six digits of latitude; the upper halves of the last three are north, the range of the longitude and west
     let digits = &b[5..11];
-    if !digits.iter().all(|c| matches!(c >> 4, 3 | 5) && c & 15 <= 9) {
+    // the last one is 10 now and then: some radios' firmware rounds up without a carry
+    if !digits.iter().enumerate().all(|(k, c)| matches!(c >> 4, 3 | 5) && c & 15 <= 9 + (k == 5) as u8) {
         return None;
     }
     let two = |k: usize| (10 * (digits[k] & 15) + (digits[k + 1] & 15)) as f64;
@@ -458,6 +459,11 @@ mod tests {
             wrong[7] ^= 1;
             assert_eq!(position(&wrong), None);
         }
+        // hundredths of a minute that a radio rounded up without a carry: 0.0 and ten of them
+        let mut b = write_place(0.0, 0.0);
+        let end = b.iter().rposition(|&c| c == 0x03).unwrap();
+        (b[10], b[end + 1]) = (b[10] + 10, b[end + 1].wrapping_add(10));
+        assert!((position(&b).expect("a place").0 - 0.1 / 60.0).abs() < 1e-9);
         // a radio without GPS, as DMR2YSF has it
         let none = [0x31, 0x22, 0x62, 0x5F, 0x29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x6C, 0x20, 0x1C, 0x20, 0x03, 0x08];
         assert_eq!(none[..19].iter().fold(0u8, |a, &c| a.wrapping_add(c)), none[19]);

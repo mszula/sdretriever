@@ -16,8 +16,8 @@
 //! preamble and the sync of the next frame, and a voice frame when the LSF is known or when others in step with it
 //! count their sixths in order.
 //!
-//! From the M17 specification 3.0.0-draft (spec.m17project.org), with the type field and the texts of version 2 as
-//! well, because radios still send them; checked with libm17's tests and dsd-fme's m17.c. The code is our own.
+//! From the M17 specification 2.2.0 (spec.m17project.org) and the draft of version 3, which has another type field and
+//! numbers the parts of a text; checked with libm17's tests and dsd-fme's m17.c. The code is our own.
 
 use rustfft::num_complex::Complex32;
 

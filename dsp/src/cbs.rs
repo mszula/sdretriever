@@ -24,19 +24,25 @@ pub struct Page {
 /// The message identifiers of warnings (TS 23.041, 9.4.1.2.2).
 fn kind(id: u16) -> &'static str {
     match id {
-        0x1103 | 0x111C..=0x111E | 0x1129..=0x112B | 0x112E | 0x112F => "test",
+        0x1103 | 0x111C..=0x111E | 0x1129..=0x112B | 0x112E | 0x112F | 0x113B | 0x1146 => "test",
         0x1100..=0x18FF => "alert",
         _ => "info",
     }
 }
 
-const LANGUAGES: [&str; 20] =
-    ["de", "en", "it", "fr", "es", "nl", "sv", "da", "pt", "fi", "no", "el", "tr", "hu", "pl", "", "cs", "he", "ar", "ru"];
+/// Whether it is for the phone alone: where satellites are, data for the SIM card, the area an alert is for.
+fn for_machines(id: u16) -> bool {
+    matches!(id, 0x03E8..=0x03EB | 0x1000..=0x10FF | 0x1130)
+}
+
+const LANGUAGES: [&str; 21] =
+    ["de", "en", "it", "fr", "es", "nl", "sv", "da", "pt", "fi", "no", "el", "tr", "hu", "pl", "", "cs", "he", "ar", "ru", "is"];
 
 /// The GSM alphabet's 128 letters; 0x1B goes to the extension table.
 const LETTERS: &str = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\u{1b}ÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
 
-fn extended(c: u8) -> char {
+/// A letter after 0x1B. One that the extension table lacks is the alphabet's own.
+fn extended(c: u8, alphabet: &[char]) -> char {
     match c {
         0x0A => '\n',
         0x14 => '^',
@@ -48,7 +54,8 @@ fn extended(c: u8) -> char {
         0x3E => ']',
         0x40 => '|',
         0x65 => '€',
-        _ => ' ',
+        0x1B => ' ',
+        _ => alphabet[c as usize],
     }
 }
 
@@ -62,7 +69,7 @@ fn letters(b: &[u8]) -> String {
         let two = b[i] as u16 | (b.get(i + 1).copied().unwrap_or(0) as u16) << 8;
         let c = (two >> shift & 0x7F) as u8;
         if std::mem::take(&mut escape) {
-            out.push(extended(c));
+            out.push(extended(c, &alphabet));
         } else if c == 0x1B {
             escape = true;
         } else {
@@ -106,10 +113,15 @@ pub fn page(b: &[u8]) -> Option<Page> {
         // the general coding, not compressed: seven bits or UCS-2
         _ if coding & 0xEC == 0x40 || coding & 0xF4 == 0xF0 => (None, letters(text)),
         _ if coding & 0xEC == 0x48 => (None, ucs2(text)),
+        // codings with no meaning yet are to be taken for seven bits
+        0x12..=0x1F | 0x30..=0x3F | 0x80..=0x8F | 0xA0..=0xCF => (None, letters(text)),
         _ => return None,
     };
     let language = language.filter(|l| l.len() == 2 && l.bytes().all(|c| c.is_ascii_lowercase()));
     let id = u16::from_be_bytes([i1, i2]);
+    if for_machines(id) {
+        return None;
+    }
     Some(Page { id, serial: u16::from_be_bytes([s1, s2]), kind: kind(id), language, page, of, text: tidy(&text)? })
 }
 
@@ -142,6 +154,8 @@ mod tests {
         assert_eq!(letters(&[0xE8, 0x32, 0x9B, 0xFD, 0x46, 0x97, 0xD9, 0xEC, 0x37]), "hellohello");
         // the euro sign, two letters long
         assert_eq!(letters(&[0x9B, 0x32]), "€");
+        // one the extension table lacks (0x1B, then A) is the alphabet's
+        assert_eq!(letters(&[0x9B, 0x20]), "A");
     }
 
     #[test]
@@ -159,6 +173,15 @@ mod tests {
         let marked = [&wide[..4], &[0x11, 0x11, 0x70, 0x36], &wide[6..86]].concat();
         let p = page(&marked).unwrap();
         assert_eq!((p.language.as_deref(), p.text.as_str()), (Some("pl"), "Próba syren"));
+        // Icelandic, and codings nobody has given a meaning yet
+        assert_eq!(page(&synth(50, 1, 0x24, 0x11, "Hekla")).unwrap().language.as_deref(), Some("is"));
+        for coding in [0x13, 0x35, 0x81, 0xC0] {
+            assert_eq!(page(&synth(50, 1, coding, 0x11, "Hekla")).unwrap().text, "Hekla", "{coding:02X}");
+        }
+        // the assistance data of positioning, a SIM card's, and the area of an alert
+        for id in [0x03E8, 0x1080, 0x1130] {
+            assert_eq!(page(&synth(id, 1, 0x01, 0x11, "Hekla")), None, "{id:04X}");
+        }
         // eight-bit data, a third page of two, nothing but padding
         assert_eq!(page(&synth(50, 1, 0x44, 0x11, "data")), None);
         assert_eq!(page(&synth(50, 1, 0x01, 0x32, "page")), None);
