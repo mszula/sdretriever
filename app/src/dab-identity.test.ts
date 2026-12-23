@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { DAB_KEEP_MS, keepNamedDab } from "./dab-identity.ts";
+import { mergeDab } from "./inventory.ts";
 import type { Classification, DabReport } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -58,4 +59,13 @@ test("other answers stand", () => {
   assert.equal(keepNamedDab(undefined, noNull, NOW), null);
   // named long ago: the transmitter may really be gone
   assert.equal(keepNamedDab({ class: "dab", dab: { ...named, at: NOW - DAB_KEEP_MS - 1 } }, noNull, NOW), null);
+});
+
+test("transmitters heard before stay, one heard again takes its latest level", () => {
+  const first = { ...named, tii: [{ main: 12, sub: 3, db: 0 }, { main: 12, sub: 7, db: -6 }] };
+  const later = { ...named, tii: [{ main: 12, sub: 7, db: 0 }, { main: 40, sub: 1, db: -3 }] };
+  assert.deepEqual(mergeDab(first, later).tii, [{ main: 12, sub: 3, db: 0 }, { main: 12, sub: 7, db: 0 }, { main: 40, sub: 1, db: -3 }]);
+  // a capture that caught none, or a result stored before TII, erases nothing
+  assert.deepEqual(mergeDab(first, { ...named, tii: [] }).tii, first.tii);
+  assert.deepEqual(mergeDab(named, later).tii, later.tii);
 });

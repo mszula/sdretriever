@@ -32,7 +32,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 36;
+export const RECOGNITION_VERSION = 37;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -885,7 +885,16 @@ function mergeDab(old: DabReport | undefined, now: DabReport): DabReport {
     by.set(s.sid, o ? { ...o, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== null)) } : s);
   }
   const services = [...by.values()].sort((a, b) => (a.label ?? "￿").localeCompare(b.label ?? "￿", locale()));
-  return { ...now, ensemble: now.ensemble ?? old.ensemble, ensemble_short: now.ensemble_short ?? old.ensemble_short, ensemble_id: now.ensemble_id ?? old.ensemble_id, services };
+  // transmitters heard before stay; one heard again takes its latest level
+  const tii = new Map([...(old.tii ?? []), ...(now.tii ?? [])].map((t) => [`${t.main}-${t.sub}`, t]));
+  return {
+    ...now,
+    ensemble: now.ensemble ?? old.ensemble,
+    ensemble_short: now.ensemble_short ?? old.ensemble_short,
+    ensemble_id: now.ensemble_id ?? old.ensemble_id,
+    services,
+    tii: [...tii.values()].sort((a, b) => b.db - a.db),
+  };
 }
 
 /** Networks heard before stay; one heard again takes its latest beacon (a hidden network may have shown its name). */

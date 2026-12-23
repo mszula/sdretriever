@@ -867,6 +867,9 @@ function DabBlock({ dab, freq, listening, whyNot, onListen }: DabProps) {
         {dab.ensemble_id ? tr("Block {block}, EId {eid}, at {time}.", { block, eid: dab.ensemble_id, time }) : tr("Block {block}, at {time}.", { block, time })}
         {named.length === 0 && ` ${tr("No station names yet.")}`}
       </p>
+      {dab.tii && dab.tii.length > 0 && (
+        <Facts rows={[[tr("Transmitters"), `TII ${dab.tii.map((t) => (Math.round(t.db) ? `${t.main}-${t.sub} (${num(t.db, 0)} dB)` : `${t.main}-${t.sub}`)).join(", ")}`]]} />
+      )}
       {named.length > 0 && (
         <Rows
           items={named.map((s) => {

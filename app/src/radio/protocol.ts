@@ -531,6 +531,9 @@ export type DabService = {
   bitrate_kbps: number | null;
 };
 
+/** A transmitter of a DAB ensemble by its TII (`dab::Tii`): MainId, SubId, dB against the strongest one heard. */
+export type DabTii = { main: number; sub: number; db: number };
+
 /** What one capture of a DAB ensemble showed (`dab::Report`). */
 export type DabReport = {
   frames: number;
@@ -543,6 +546,8 @@ export type DabReport = {
   ensemble_short: string | null;
   services: DabService[];
   seconds: number;
+  /** Absent in what older versions stored. */
+  tii?: DabTii[];
 };
 
 /** The station's audio as the browser decodes it (`dab_audio::Codec`). */

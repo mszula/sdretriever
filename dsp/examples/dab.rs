@@ -32,6 +32,8 @@ fn main() {
         t.elapsed().as_millis()
     );
     println!("ensemble {:?} {:?} ({:?})", r.ensemble_id, r.ensemble, r.ensemble_short);
+    let tii: Vec<String> = r.tii.iter().map(|t| format!("{}-{} ({:+.1} dB)", t.main, t.sub, t.db)).collect();
+    println!("TII {}", if tii.is_empty() { "none".to_string() } else { tii.join(", ") });
     for s in &r.services {
         println!("  {} {:?} ({:?}) {:?} subch {:?} {:?} kb/s", s.sid, s.label, s.short, s.kind, s.subchannel, s.bitrate_kbps);
     }

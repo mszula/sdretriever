@@ -1951,6 +1951,7 @@ mod tests {
                 svc(0x3312, "Plus EEP-2B", 5, true, 64, Protection::Eep { b: true, level: 1 }),
                 svc(0x3313, "MP2 UEP", 7, false, 128, Protection::Uep { index: 35 }),
             ],
+            tii: Vec::new(),
         }
     }
 

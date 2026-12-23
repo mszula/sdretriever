@@ -5,7 +5,8 @@
 //! (14.7), frequency de-interleaving (14.6.1), the 4 FIC codewords of a frame (14.4.1), depuncturing (PI 16, 15,
 //! tail; 11.1.2, 11.2.1), Viterbi on the 1/4 mother code (133, 171, 145, 133), energy dispersal (x^9 + x^5 + 1,
 //! 10.2), FIB CRC (5.2.1), and the FIGs: 0/1 sub-channels, 0/2 services, 1/0 ensemble label, 1/1 service labels.
-//! Labels use the EBU Latin repertoire of ETSI TS 101 756 (charset 0) or UTF-8 (charset 15).
+//! Labels use the EBU Latin repertoire of ETSI TS 101 756 (charset 0) or UTF-8 (charset 15). Transmitters are named by
+//! their TII signal in the null symbol (14.8).
 
 use std::collections::BTreeMap;
 
@@ -237,9 +238,22 @@ pub struct Report {
     pub ensemble_short: Option<String>,
     pub services: Vec<Service>,
     pub seconds: f32,
+    /// Transmitters named by their TII signal, strongest first.
+    pub tii: Vec<Tii>,
     /// The changes of phase between symbols 1 to 4 of the frames, each carrier against its own level.
     #[serde(skip)]
     pub constellation: Option<crate::constellation::Constellation>,
+}
+
+/// A transmitter of the ensemble, by the TII it sends in the null symbol (14.8).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tii {
+    /// The pattern number, the MainId (0 to 69).
+    pub main: u8,
+    /// The comb number, the SubId (0 to 23).
+    pub sub: u8,
+    /// Against the strongest transmitter heard, dB.
+    pub db: f32,
 }
 
 #[derive(Default)]
@@ -544,6 +558,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let (mut fibs, mut fibs_ok) = (0u32, 0u32);
     let mut offset_hz_total = 0.0;
     let mut points = Vec::new();
+    let mut seen = Vec::new();
     for &f in &nulls {
         let (dt, frac) = fine_timing(&x, f);
         let start = (f as isize + dt).max(0) as usize;
@@ -558,6 +573,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         // whole carriers come off in time too: a symbol with its prefix is 1.246 periods of 1 kHz, so each one
         // would otherwise turn the next symbol's phases by a quarter turn or so
         offset_hz_total = frac + shift as f64 * 1000.0;
+        seen.push((((f - nulls[0]) as f64 / FRAME as f64).round() as usize, start, offset_hz_total));
         let mut seg = raw.to_vec();
         Mixer::new(offset_hz_total, FS).process(&mut seg);
         let sym: Vec<Vec<Complex32>> = (0..4).map(|l| carriers(&seg, l * NS, fft.as_ref())).collect();
@@ -597,8 +613,97 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         ensemble_short,
         services,
         seconds: (iq.len() as f64 / fs) as f32,
+        tii: tii(&x, &seen, fft.as_ref()),
         constellation: crate::constellation::measure("dqpsk", 2, &points, &crate::constellation::phases(4, std::f32::consts::FRAC_PI_4)),
     })
+}
+
+// ---------- TII (14.8) ----------
+
+/// Pattern `p` of table 26: which of a comb's eight carrier pairs are on, pair 0 in the top bit. The table's rows
+/// are the 8-bit numbers with four ones, in rising order.
+fn tii_pattern(p: u8) -> Option<u8> {
+    (0u16..256).filter(|v| v.count_ones() == 4).nth(p as usize).map(|v| v as u8)
+}
+
+/// The first carrier of pair `b` of comb `c` in each quarter of the band (14.8.1, mode I); the pair is that carrier
+/// and the next one up.
+fn tii_carriers(c: usize, b: usize) -> [i32; 4] {
+    let o = 2 * c as i32 + 48 * b as i32;
+    [-768 + o, -384 + o, 1 + o, 385 + o]
+}
+
+/// Transmitters in the null symbols, strongest first. `frames`: each frame's number, where its null symbol starts
+/// and the carrier offset measured in it. A transmitter fills the null symbol of every other frame with four of the
+/// eight carrier pairs of its comb (its SubId), the four its pattern (its MainId) names, repeated in each quarter of
+/// the band; both carriers of a pair carry the phase reference's phase of the lower one. One carrier of a pair
+/// times the other's conjugate leaves only the channel between them, the same for all pairs of one transmitter, so
+/// it adds up over the four quarters and the frames, and noise does not.
+fn tii(x: &[Complex32], frames: &[(usize, usize, f64)], fft: &dyn rustfft::Fft<f32>) -> Vec<Tii> {
+    let zero = Complex32::new(0.0, 0.0);
+    let mut acc = [[[zero; 8]; 24]; 2];
+    for &(m, start, offset) in frames {
+        // the null symbol's last N samples less half a prefix: echoes of the frame's last symbol end before, the
+        // next symbol's later paths start after
+        let at = start + NNULL - N - NG / 2;
+        if at + N > x.len() {
+            continue;
+        }
+        let mut buf = x[at..at + N].to_vec();
+        Mixer::new(offset, FS).process(&mut buf);
+        fft.process(&mut buf);
+        let bin = |k: i32| buf[((k + N as i32) % N as i32) as usize];
+        for (c, comb) in acc[m % 2].iter_mut().enumerate() {
+            for (b, a) in comb.iter_mut().enumerate() {
+                *a += tii_carriers(c, b).iter().map(|&k| bin(k) * bin(k + 1).conj()).sum::<Complex32>();
+            }
+        }
+    }
+    // the frames with TII: the parity whose strongest pair stands out more from the rest
+    let levels = |p: usize| -> (Vec<[f32; 8]>, f32) {
+        let s: Vec<[f32; 8]> = acc[p].iter().map(|comb| comb.map(|a| a.norm())).collect();
+        let mut all: Vec<f32> = s.iter().flatten().copied().collect();
+        (s, median(&mut all))
+    };
+    let contrast = |(s, floor): &(Vec<[f32; 8]>, f32)| s.iter().flatten().fold(0f32, |m, &v| m.max(v)) / floor.max(1e-30);
+    let (a, b) = (levels(0), levels(1));
+    let (s, floor) = if contrast(&a) >= contrast(&b) { a } else { b };
+    if floor <= 0.0 {
+        return Vec::new();
+    }
+    let mut found: Vec<(u8, u8, f32)> = Vec::new();
+    for (c, pairs) in s.iter().enumerate() {
+        let mut order: Vec<usize> = (0..8).collect();
+        order.sort_by(|&i, &j| pairs[j].total_cmp(&pairs[i]));
+        // four pairs well above the noise, and clearly above the other four (two patterns on one comb would
+        // light more than four)
+        if pairs[order[3]] < 4.0 * floor || pairs[order[3]] < 2.0 * pairs[order[4]] {
+            continue;
+        }
+        let bits = order[..4].iter().fold(0u8, |v, &b| v | 0x80 >> b);
+        let Some(main) = (0..70u8).find(|&p| tii_pattern(p) == Some(bits)) else { continue };
+        found.push((main, c as u8, order[..4].iter().map(|&b| pairs[b]).sum::<f32>()));
+    }
+    found.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let top = found.first().map_or(1.0, |f| f.2);
+    found.into_iter().map(|(main, sub, p)| Tii { main, sub, db: 10.0 * (p / top).log10() }).collect()
+}
+
+/// The TII signal of transmitter `main`, `sub` over one null symbol, at the level the main signal's carriers have.
+pub(crate) fn tii_symbol(main: u8, sub: u8) -> Vec<Complex32> {
+    let bits = tii_pattern(main).expect("a pattern number below 70");
+    let mut buf = vec![Complex32::new(0.0, 0.0); N];
+    let bin = |k: i32| ((k + N as i32) % N as i32) as usize;
+    for b in (0..8).filter(|b| bits & 0x80 >> b != 0) {
+        for k in tii_carriers(sub as usize, b) {
+            buf[bin(k)] += prs(k);
+            buf[bin(k + 1)] += prs(k);
+        }
+    }
+    rustfft::FftPlanner::<f32>::new().plan_fft_inverse(N).process(&mut buf);
+    // its phase reference is the start of the null symbol's last N samples
+    let scale = 1.0 / (K as f32).sqrt();
+    (0..NNULL).map(|n| buf[(n + 2 * N - NNULL) % N] * scale).collect()
 }
 
 // ---------- transmitter (tests and the demo) ----------
@@ -621,6 +726,8 @@ pub struct SynthEnsemble {
     pub eid: u16,
     pub label: &'static str,
     pub services: Vec<SynthService>,
+    /// Transmitters sending TII: MainId, SubId, amplitude against the main signal and delay in samples.
+    pub tii: Vec<(u8, u8, f32, usize)>,
 }
 
 /// Text in EBU Latin, padded to 16 characters.
@@ -731,6 +838,7 @@ pub fn demo_ensemble() -> SynthEnsemble {
             svc(0x3213, "Wiadomości 24", 3, 72),
             SynthService { sid: 0x3214, label: "Klasyka MP2", subchannel: 4, dab_plus: false, bitrate_kbps: 96, protection: EEP_3A },
         ],
+        tii: vec![(12, 3, 1.0, 0), (12, 7, 0.6, 140)],
     }
 }
 
@@ -741,6 +849,7 @@ pub fn demo_second() -> SynthEnsemble {
         eid: 0x3102,
         label: "Mux lokalny",
         services: vec![svc(0x3121, "Radio Gość", 1), svc(0x3122, "Ruch Drogowy", 2)],
+        tii: vec![(40, 1, 1.0, 0)],
     }
 }
 
@@ -750,7 +859,16 @@ pub fn synth_capture(e: &SynthEnsemble, offset_hz: f64, freq_err_hz: f64, t0: f6
     let n = (FS * seconds) as usize;
     let skip = ((t0 * FS) as usize) % FRAME;
     let frames = (n + skip) / FRAME + 2;
-    let x = modulate(e, frames, seed);
+    let mut x = modulate(e, frames, seed);
+    // TII in the frames of CIFs 0 to 3 modulo 8: the even ones, counting from the first
+    for &(main, sub, gain, delay) in &e.tii {
+        let sym = tii_symbol(main, sub);
+        for m in (0..frames).step_by(2) {
+            for (v, s) in x[m * FRAME + delay..].iter_mut().zip(&sym) {
+                *v += s * gain;
+            }
+        }
+    }
     let step = 2.0 * std::f64::consts::PI * (offset_hz + freq_err_hz) / FS;
     let mut st = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut u = || {
@@ -861,6 +979,52 @@ mod tests {
         let noisy: Vec<Complex32> = x.iter().map(|v| v + Complex32::new(g.next(), g.next()) * 0.25).collect();
         let n = report(&noisy, FS, 0.0).and_then(|r| r.constellation).expect("constellation in noise");
         assert!(c.mer_db > 18.0 && n.mer_db < c.mer_db - 8.0, "{} {}", c.mer_db, n.mer_db);
+    }
+
+    #[test]
+    fn tii_patterns_and_carriers_follow_the_standard() {
+        // table 26, a few rows, pair 0 the leftmost digit
+        assert_eq!([0, 11, 34, 69].map(|p| tii_pattern(p).unwrap()), [0b0000_1111, 0b0011_0110, 0b0111_1000, 0b1111_0000]);
+        assert_eq!(tii_pattern(70), None);
+        // figure 64: comb 1, pattern 11 lights pairs 2, 3, 5 and 6
+        let firsts: Vec<i32> = [2, 3, 5, 6].iter().flat_map(|&b| tii_carriers(1, b)).collect();
+        let mut firsts = firsts;
+        firsts.sort();
+        assert_eq!(firsts, [-670, -622, -526, -478, -286, -238, -142, -94, 99, 147, 243, 291, 483, 531, 627, 675]);
+        // a symbol of it has exactly those 32 carriers, each pair with one phase
+        let sym = tii_symbol(11, 1);
+        let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(N);
+        let mut buf = sym[NNULL - N..].to_vec();
+        fft.process(&mut buf);
+        let on: Vec<i32> = (-768..=768).filter(|&k| buf[((k + N as i32) % N as i32) as usize].norm() > 1.0).collect();
+        assert_eq!(on.len(), 32);
+        for k in firsts {
+            let (a, b) = (buf[((k + N as i32) % N as i32) as usize], buf[((k + 1 + N as i32) % N as i32) as usize]);
+            assert!((a - b).norm() < 1e-3 * a.norm() && (a / a.norm() - prs(k)).norm() < 1e-3, "{k}");
+        }
+    }
+
+    #[test]
+    fn names_the_transmitters_by_their_tii() {
+        let mut e = demo_second();
+        e.tii = vec![(12, 3, 1.0, 0), (12, 17, 0.5, 120), (40, 8, 0.25, 60)];
+        for (t0, noise) in [(0.03, 0.0), (0.07, 0.1)] {
+            let mut g = crate::voice::Lcg(5);
+            let x: Vec<Complex32> = cs8_to_complex(&synth_capture(&e, 0.0, 3_300.0, t0, 1.0, 2))
+                .iter()
+                .map(|v| v + Complex32::new(g.next(), g.next()) * noise)
+                .collect();
+            let r = report(&x, FS, 0.0).expect("frames");
+            let ids: Vec<(u8, u8)> = r.tii.iter().map(|t| (t.main, t.sub)).collect();
+            assert_eq!(ids, [(12, 3), (12, 17), (40, 8)], "{t0}: {:?}", r.tii);
+            for (t, db) in r.tii.iter().zip([0.0, -6.0, -12.0]) {
+                assert!((t.db - db).abs() < 1.5, "{t0}: {:?}", r.tii);
+            }
+        }
+        // an ensemble without TII names none
+        e.tii.clear();
+        let r = report(&cs8_to_complex(&synth_capture(&e, 0.0, 3_300.0, 0.03, 1.0, 2)), FS, 0.0).expect("frames");
+        assert!(r.tii.is_empty(), "{:?}", r.tii);
     }
 
     #[test]
