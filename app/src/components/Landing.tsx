@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { playAir } from "../air.ts";
 import { getLang, tr, type Lang } from "../i18n.ts";
 import { COFFEE, REPO } from "../project.ts";
-import { knownEntries, type Entry } from "../signals.ts";
+import type { Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 import { Footer, Out, Radios, Recognises, Support } from "./About.tsx";
 import { PageKeys } from "./Glass.tsx";
@@ -15,10 +15,11 @@ import { heat } from "./Waterfall.tsx";
 
 const DEMO = `${import.meta.env.BASE_URL}?demo`;
 
-export function Landing({ entries }: { entries: Entry[] }) {
+/** `started`: a radio has worked since the page was opened, and is gone now. */
+export function Landing({ entries, started }: { entries: Entry[]; started: boolean }) {
   return (
     <main className="show">
-      <Hero entries={entries} />
+      <Hero entries={entries} started={started} />
       <Recognises />
       <Laptop />
       <Radios />
@@ -34,7 +35,7 @@ const toCoffee = (e: MouseEvent) => {
   document.getElementById("coffee")?.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
 };
 
-function Hero({ entries }: { entries: Entry[] }) {
+function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
   const snap = useStore();
   const ref = useRef<HTMLElement>(null);
   useEffect(() => playAir(ref.current!, heat(ref.current!)), [snap.lang]);
@@ -43,13 +44,12 @@ function Hero({ entries }: { entries: Entry[] }) {
     const night = getComputedStyle(ref.current!).getPropertyValue("--night").trim();
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", night);
   }, []);
-  // what was heard before stays within reach without a radio
-  const heard = knownEntries().length > 0 || store.inventory.earlierVisits().length > 0;
 
   return (
     <section className="hero" ref={ref}>
       <div>
-        {heard && <PageKeys page="overview" entries={entries} />}
+        {/* the keys belong to the app, not to this page: they stay only for the results of a radio just unplugged */}
+        {started && <PageKeys page="overview" entries={entries} />}
         <div className="hero-top">
           <Logo bare />
           <Out to={REPO} sign="github" className="with-sign">

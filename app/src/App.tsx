@@ -43,6 +43,9 @@ export function App() {
   );
   const selected = findEntry(entries, selection);
   const alone = useAlone();
+  const lit = Object.keys(snap.radios).length > 0;
+  const [started, setStarted] = useState(false);
+  if (lit && !started) setStarted(true);
 
   useEffect(() => {
     document.title = page === "overview" ? "SDRetriever" : `${title(page)} - SDRetriever`;
@@ -115,7 +118,7 @@ export function App() {
     );
   }
 
-  if (page === "overview" && !Object.keys(snap.radios).length) return <div className="app">{alone && <Landing entries={entries} />}</div>;
+  if (page === "overview" && !lit) return <div className="app">{alone && <Landing entries={entries} started={started} />}</div>;
   return (
     <div className="app">
       <Glass page={page} entries={entries} selected={selected} view={view} onView={setView} />
