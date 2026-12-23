@@ -9,7 +9,8 @@ listed here with its licences.
 
 `app/src/radio/airspy.ts` speaks the USB protocol of the Airspy R2 and Mini. The request numbers and the gain tables
 come from [airspyone_host](https://github.com/airspy/airspyone_host), `libairspy/src/airspy.c` and
-`airspy_commands.h`.
+`airspy_commands.h`. HydraSDR RFOne speaks the same protocol. What differs was read in its
+[firmware](https://github.com/hydrasdr/rfone_fw); no code comes from there.
 
 ```text
 Copyright (c) 2013, Michael Ossmann <mike@ossmann.com>

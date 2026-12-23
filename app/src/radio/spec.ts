@@ -40,6 +40,9 @@ export type RadioSpec = {
   name: string;
   /** The USB ids it comes with. */
   usb: USBDeviceFilter[];
+  /** What its USB product string says, for a radio that shares an id with another kind: it goes first where this fits, and
+   *  the one registered earlier where it doesn't. */
+  product?: RegExp;
   features: ReadonlySet<Feature>;
   sweep: SweepSpec;
   capture: CaptureSpec;

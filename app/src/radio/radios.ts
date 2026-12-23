@@ -1,6 +1,6 @@
 // The radios the app knows, by kind. A new one is registered here and nowhere else: its declaration (a RadioSpec in its
 // driver module) and its worker.
-import { AIRSPY } from "./airspy.ts";
+import { AIRSPY, HYDRASDR } from "./airspy.ts";
 import { AIRSPYHF } from "./airspyhf.ts";
 import { HACKRF } from "./hackrf.ts";
 import type { RadioId } from "./protocol.ts";
@@ -19,6 +19,7 @@ export const RADIOS = {
   rtlsdr: { ...RTLSDR, worker: () => new Worker(new URL("./rtlsdr.worker.ts", import.meta.url), { type: "module" }) },
   airspy: { ...AIRSPY, worker: () => new Worker(new URL("./airspy.worker.ts", import.meta.url), { type: "module" }) },
   airspyhf: { ...AIRSPYHF, worker: () => new Worker(new URL("./airspyhf.worker.ts", import.meta.url), { type: "module" }) },
+  hydrasdr: { ...HYDRASDR, worker: () => new Worker(new URL("./hydrasdr.worker.ts", import.meta.url), { type: "module" }) },
 } satisfies Record<string, Radio>;
 
 export type RadioKind = keyof typeof RADIOS;
@@ -36,9 +37,12 @@ export const DEMO: { kind: RadioKind; worker: () => Worker } = {
  *  lists name only the others. */
 export const DEFAULT_RADIO: RadioKind = "hackrf";
 
-/** The kind of a USB device, the first one that has its ids; null when it is none of the radios. */
-export function kindOf(d: Pick<USBDevice, "vendorId" | "productId">): RadioKind | null {
-  return RADIO_KINDS.find((k) => RADIOS[k].usb.some((f) => f.vendorId === d.vendorId && f.productId === d.productId)) ?? null;
+/** The kind of a USB device: of those that have its ids the one its product string names, or else the first; null when it
+ *  is none of the radios. */
+export function kindOf(d: Pick<USBDevice, "vendorId" | "productId"> & { productName?: string | null }): RadioKind | null {
+  const has = (f: USBDeviceFilter) => f.vendorId === d.vendorId && f.productId === d.productId;
+  const kinds = RADIO_KINDS.filter((k) => RADIOS[k].usb.some(has));
+  return kinds.find((k) => RADIOS[k].product?.test(d.productName ?? "")) ?? kinds[0] ?? null;
 }
 
 /** The kind of a radio from its id alone ("rtlsdr" for "rtlsdr-2"), as it may not be connected now; null when it is no

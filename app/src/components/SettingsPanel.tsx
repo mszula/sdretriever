@@ -140,7 +140,7 @@ function Gains() {
         </Switch>
         <p className="t-small muted">{tr("Captures, listening and decoding set the gain on their own for each frequency.")}</p>
       </Part>
-      <Part title="RTL-SDR, Airspy" note={tr("Gain applies at once, also while scanning.")}>
+      <Part title="RTL-SDR, Airspy, HydraSDR" note={tr("Gain applies at once, also while scanning.")}>
         <Switch
           checked={rtlAuto}
           onChange={(e) => setRtlGain(e.target.checked ? null : 30)}

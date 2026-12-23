@@ -23,6 +23,7 @@ body:
         - RTL-SDR
         - Airspy R2 or Mini
         - Airspy HF+
+        - HydraSDR RFOne
         - Several at once
     validations:
       required: true

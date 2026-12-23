@@ -1,6 +1,6 @@
 // node --experimental-strip-types --test src/airspy.test.ts
-// The Airspy drivers against a fake USB device (requests as libairspy and libairspyhf send them) and the real→IQ
-// conversion against what the arithmetic says it must do.
+// The Airspy drivers (one runs HydraSDR too) against a fake USB device (requests as libairspy and libairspyhf send them)
+// and the real→IQ conversion against what the arithmetic says it must do.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -109,7 +109,7 @@ test("Airspy: opens, picks a rate by index, tunes little-endian, sets linearity 
   assert.equal(a.model, "Airspy R2");
   assert.deepEqual(
     calls.map((c) => [c.dir, c.request, c.value, c.index]),
-    [["out", 1, 0, 0], ["in", 25, 0, 0], ["in", 25, 0, 2], ["in", 26, 0, 0]],
+    [["out", 1, 0, 0], ["in", 25, 0, 0], ["in", 25, 0, 2], ["in", 26, 0, 0], ["in", 10, 0, 0]],
   );
   calls.length = 0;
   await a.setSampleRate(2.5e6);
@@ -132,6 +132,43 @@ test("Airspy: reads whole IQ blocks from the 16-bit stream", async () => {
   const iq = await a.read(100_000);
   assert.equal(iq.length, 200_000);
   assert.ok(iq.every((v) => v === 0), "mid-scale words are silence");
+});
+
+test("HydraSDR RFOne: known by its USB id, its product or its firmware, and tuned with 8 bytes", async () => {
+  for (const [vendorId, product, firmware] of [
+    [0x38af, "HydraSDR RFOne", ""],
+    [0x1d50, "HYDRASDR", ""],
+    [0x1d50, "AIRSPY", "HydraSDR RFOne v1.0.0-rc2 2025-07-01"],
+  ] as const) {
+    const version = [...new TextEncoder().encode(`${firmware}\0\0`)];
+    const { usb, calls } = fakeUsb((c) => {
+      if (c.request === 10) return version;
+      return c.request !== 25 ? [1] : c.index === 0 ? u32(3) : u32(10e6, 5e6, 2.5e6);
+    }, product);
+    Object.assign(usb, { vendorId });
+    const a = await Airspy.open(usb);
+    assert.deepEqual([a.model, a.firmware, a.sampleRates], ["HydraSDR RFOne", firmware, [10e6, 5e6, 2.5e6]]);
+    calls.length = 0;
+    await a.setSampleRate(5e6);
+    await a.setFrequency(1700e6);
+    assert.deepEqual(calls[0], { dir: "in", request: 12, value: 0, index: 1, length: 1 });
+    assert.deepEqual(calls[1], { dir: "out", request: 13, value: 0, index: 0, data: u32(1_700_000_000, 0) });
+    await assert.rejects(a.setSampleRate(6e6), /HydraSDR: no 6 MS\/s/);
+  }
+});
+
+test("Airspy and HydraSDR: no centre below what the synthesiser can do at the rate", async () => {
+  for (const [rate, lowest] of [[10e6, 22_656_250], [6e6, 24_656_250], [5e6, 25_156_250], [3e6, 26_156_250], [2.5e6, 26_406_250]]) {
+    const { usb, calls } = fakeUsb((c) => (c.request === 25 ? (c.index === 0 ? u32(1) : u32(rate)) : [1]));
+    const a = await Airspy.open(usb);
+    await a.setSampleRate(rate);
+    calls.length = 0;
+    const asked = [20e6, lowest, lowest + 1];
+    const got: number[] = [];
+    for (const hz of asked) got.push(await a.setFrequency(hz));
+    assert.deepEqual(got, [lowest, lowest, lowest + 1]);
+    assert.deepEqual(calls.map((c) => c.data), [u32(lowest), u32(lowest), u32(lowest + 1)]);
+  }
 });
 
 test("Airspy HF+: LO in kHz big-endian, centre corrected by the reported delta, attenuator from gain", async () => {

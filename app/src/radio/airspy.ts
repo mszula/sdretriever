@@ -1,4 +1,6 @@
-// Airspy R2 and Airspy Mini over WebUSB: the vendor requests of libairspy (airspyone_host), bulk IN from endpoint 1.
+// Airspy R2, Airspy Mini and HydraSDR RFOne over WebUSB: the vendor requests of libairspy (airspyone_host), bulk IN from
+// endpoint 1. The RFOne descends from the R2 and differs in little: its USB id, its rates and an 8-byte frequency (facts
+// from its firmware, github.com/hydrasdr/rfone_fw). Its request 0, which an Airspy does not have, resets it.
 // The radio sends real 12-bit samples at twice the IQ rate; IqConverter turns them into IQ the way libairspy does
 // (DC removal, a shift by fs/4 and a half-band filter). Works in a window, a worker and Node, hence no imports besides
 // the declaration's.
@@ -11,6 +13,9 @@ import { SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
 export const AIRSPY_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x60a1 }, // Airspy R2, Airspy Mini
 ];
+const HYDRASDR_VENDOR = 0x38af;
+/** In the product string and the firmware's version of every HydraSDR. */
+const HYDRASDR_NAME = /hydrasdr/i;
 
 export const AIRSPY: RadioSpec = {
   name: "Airspy",
@@ -27,6 +32,14 @@ export const AIRSPY: RadioSpec = {
   },
   maxRecordFs: 2.5e6,
   clockSpurs: false,
+};
+
+export const HYDRASDR: RadioSpec = {
+  ...AIRSPY,
+  name: "HydraSDR",
+  // before firmware 1.0.2 it had Airspy's id
+  usb: [{ vendorId: HYDRASDR_VENDOR, productId: 0x0001 }, ...AIRSPY_USB_FILTERS],
+  product: HYDRASDR_NAME,
 };
 
 const REQUEST = {
@@ -47,6 +60,9 @@ const REQUEST = {
 const MODE = { off: 0, receive: 1 } as const;
 const ENDPOINT = 1;
 const TRANSFER_SIZE = 262_144; // as libairspy without packing: 65536 IQ samples
+/** The lowest the tuner's synthesiser goes: its oscillator's 1.77 GHz, divided by 64 (r820t_set_pll in Airspy's firmware,
+ *  r82x_set_pll in HydraSDR's). It runs half the IQ rate above the centre. */
+const LOWEST_LO_HZ = 1.77e9 / 64;
 
 /** Linearity gain steps 0–21 (libairspy's tables, read from the top). */
 const LINEARITY = {
@@ -161,9 +177,11 @@ export function rawLevel(raw: DataView): { rms: number; clip: number } {
 
 export class Airspy {
   readonly usb: USBDevice;
-  /** IQ sample rates the firmware offers, fastest first (R2: 10 and 2.5 MS/s, Mini: 6 and 3 MS/s). */
+  /** IQ sample rates the firmware offers, fastest first (R2: 10 and 2.5 MS/s, Mini: 6 and 3, RFOne: 10, 5 and 2.5). */
   sampleRates: number[] = [];
   sampleRate = 0;
+  /** The firmware's version string. */
+  firmware = "";
   private readonly cnv = new IqConverter();
   private receiving = false;
 
@@ -179,6 +197,7 @@ export class Airspy {
     await a.setMode(MODE.off);
     a.sampleRates = await a.readSampleRates();
     await a.in(REQUEST.setPacking, 1, 0, 0); // 16-bit words: simpler to read
+    a.firmware = await a.readFirmware().catch(() => "");
     return a;
   }
 
@@ -186,8 +205,19 @@ export class Airspy {
     return this.usb.serialNumber ?? "";
   }
 
-  /** "Airspy Mini" or "Airspy R2", from the USB product name or else from the sample rates. */
+  /** An early one has Airspy's USB id, and only its strings tell. */
+  private get hydra(): boolean {
+    return this.usb.vendorId === HYDRASDR_VENDOR || HYDRASDR_NAME.test(`${this.usb.productName} ${this.firmware}`);
+  }
+
+  /** What it is called in errors. */
+  private get maker(): string {
+    return this.hydra ? HYDRASDR.name : AIRSPY.name;
+  }
+
+  /** "HydraSDR RFOne", or "Airspy Mini" or "Airspy R2" from the USB product name or else from the sample rates. */
   get model(): string {
+    if (this.hydra) return "HydraSDR RFOne";
     const p = (this.usb.productName ?? "").toLowerCase();
     if (p.includes("mini") || this.sampleRates.includes(6_000_000)) return "Airspy Mini";
     return "Airspy R2";
@@ -198,12 +228,12 @@ export class Airspy {
       { requestType: "vendor", recipient: "device", request, value, index },
       data ?? new Uint8Array(0),
     );
-    if (r.status !== "ok") throw new Error(`Airspy: request ${request} returned ${r.status}`);
+    if (r.status !== "ok") throw new Error(`${this.maker}: request ${request} returned ${r.status}`);
   }
 
   private async in(request: number, length: number, value = 0, index = 0): Promise<DataView> {
     const r = await this.usb.controlTransferIn({ requestType: "vendor", recipient: "device", request, value, index }, length);
-    if (r.status !== "ok" || !r.data) throw new Error(`Airspy: read ${request} returned ${r.status}`);
+    if (r.status !== "ok" || !r.data) throw new Error(`${this.maker}: read ${request} returned ${r.status}`);
     return r.data;
   }
 
@@ -221,7 +251,7 @@ export class Airspy {
     return [10_000_000, 2_500_000];
   }
 
-  async firmware(): Promise<string> {
+  private async readFirmware(): Promise<string> {
     const d = await this.in(REQUEST.versionStringRead, 127);
     return new TextDecoder().decode(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)).replace(/\0.*$/s, "");
   }
@@ -233,17 +263,20 @@ export class Airspy {
   /** One of `sampleRates` (IQ samples a second); the firmware takes its index. */
   async setSampleRate(rate: number): Promise<void> {
     const i = this.sampleRates.indexOf(rate);
-    if (i < 0) throw new Error(`Airspy: no ${rate / 1e6} MS/s (it offers ${this.sampleRates.map((r) => r / 1e6).join(", ")})`);
+    if (i < 0) throw new Error(`${this.maker}: no ${rate / 1e6} MS/s (it offers ${this.sampleRates.map((r) => r / 1e6).join(", ")})`);
     await this.usb.clearHalt("in", ENDPOINT).catch(() => {});
     await this.in(REQUEST.setSampleRate, 1, 0, i);
     this.sampleRate = rate;
   }
 
-  /** Centre of the IQ stream, Hz (24–1800 MHz). */
-  async setFrequency(hz: number): Promise<void> {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setUint32(0, Math.round(hz), true);
+  /** Centres the IQ stream on `hz` or as near as the tuner gets, up to 1800 MHz; returns where. Asked for less than its
+   *  synthesiser can do at this rate (26.4 MHz at 2.5 MS/s, 22.7 at 10) the firmware would say yes and stay elsewhere. */
+  async setFrequency(hz: number): Promise<number> {
+    const centre = Math.max(Math.round(hz), Math.ceil(LOWEST_LO_HZ - this.sampleRate / 2));
+    const b = new Uint8Array(this.hydra ? 8 : 4);
+    new DataView(b.buffer).setUint32(0, centre, true);
     await this.out(REQUEST.setFreq, 0, 0, b);
+    return centre;
   }
 
   /** A linearity gain step (0–21, libairspy's airspy_set_linearity_gain), or null for the LNA and mixer on AGC. */
@@ -293,7 +326,7 @@ export class Airspy {
     while (got < out.length) {
       const want = Math.min(TRANSFER_SIZE, Math.ceil(((out.length - got) * 2) / 512) * 512);
       const r = await this.usb.transferIn(ENDPOINT, want);
-      if (r.status !== "ok" || !r.data) throw new Error(`Airspy: stream returned ${r.status}`);
+      if (r.status !== "ok" || !r.data) throw new Error(`${this.maker}: stream returned ${r.status}`);
       seen?.(r.data);
       const iq = this.convert(r.data);
       const take = Math.min(iq.length, out.length - got);

@@ -464,5 +464,5 @@ node --experimental-strip-types tools/hackrf-probe.ts 10
 node --experimental-strip-types tools/airspy-probe.ts
 ```
 
-The Airspy one takes a start and end frequency in MHz, the number of sweeps and the gain in dB (or `agc`), and prints
-the signals it finds.
+The Airspy one also runs HydraSDR. It takes a start and end frequency in MHz, the number of sweeps and the gain in dB
+(or `agc`), and prints the signals it finds.

@@ -57,6 +57,17 @@ const EXPECTED = {
     clockSpurs: false,
     worker: "airspyhf.worker.ts",
   },
+  hydrasdr: {
+    name: "HydraSDR",
+    usb: "38af:0001 1d50:60a1",
+    product: /hydrasdr/i,
+    features: EVERYTHING,
+    sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
+    capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
+    maxRecordFs: 2_500_000,
+    clockSpurs: false,
+    worker: "hydrasdr.worker.ts",
+  },
 };
 type Kind = keyof typeof EXPECTED;
 const KINDS = Object.keys(EXPECTED) as Kind[];
@@ -90,13 +101,18 @@ for (const kind of KINDS) {
 }
 
 test("a USB device is of the kind that has its ids", () => {
-  for (const kind of KINDS) for (const d of ids(EXPECTED[kind].usb)) assert.equal(kindOf(d), kind);
+  for (const kind of KINDS) for (const d of ids(EXPECTED[kind].usb)) assert.equal(kindOf({ ...d, productName: EXPECTED[kind].name }), kind);
+  // an early HydraSDR has Airspy's id: its product string tells, and without one it is an Airspy
+  const shared = { vendorId: 0x1d50, productId: 0x60a1 };
+  assert.equal(kindOf({ ...shared, productName: "HYDRASDR" }), "hydrasdr");
+  for (const productName of ["AIRSPY", "AIRSPY MINI", null]) assert.equal(kindOf({ ...shared, productName }), "airspy");
+  assert.equal(kindOf({ vendorId: 0x38af, productId: 0x0001 }), "hydrasdr");
   assert.equal(kindOf({ vendorId: 0x1d50, productId: 0x6088 }), null);
   assert.equal(kindOf({ vendorId: 0x03eb, productId: 0x6089 }), null);
 });
 
 test("Chrome's chooser and the lists of radios keep their order", () => {
-  assert.deepEqual(RADIO_KINDS.filter((k) => k in EXPECTED), ["hackrf", "rtlsdr", "airspy", "airspyhf"]);
+  assert.deepEqual(RADIO_KINDS.filter((k) => k in EXPECTED), ["hackrf", "rtlsdr", "airspy", "airspyhf", "hydrasdr"]);
 });
 
 test("a radio's id tells its kind", () => {
@@ -111,10 +127,10 @@ test("a radio's id tells its kind", () => {
 test("a fingerprint's key says the gain the radio sweeps at", () => {
   const keys = (hackrf: ScanSettings["hackrf"], rtlGain: number | null) =>
     KINDS.map((k) => RADIOS[k].sweep.gainKey({ loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf, rtlGain }));
-  assert.deepEqual(keys({ lna: 40, vga: 30, amp: false, auto: true }, null), ["32/20/0", "agc", "agc", "agc"]);
-  assert.deepEqual(keys({ lna: 40, vga: 30, amp: true, auto: true }, 30), ["auto/1", "30", "30", "30"]);
-  assert.deepEqual(keys({ lna: 24, vga: 16, amp: false, auto: false }, 0), ["24/16/0", "0", "0", "0"]);
-  assert.deepEqual(keys({ lna: 24, vga: 16, amp: true, auto: false }, 12.5), ["24/16/1", "12.5", "12.5", "12.5"]);
+  assert.deepEqual(keys({ lna: 40, vga: 30, amp: false, auto: true }, null), ["32/20/0", "agc", "agc", "agc", "agc"]);
+  assert.deepEqual(keys({ lna: 40, vga: 30, amp: true, auto: true }, 30), ["auto/1", "30", "30", "30", "30"]);
+  assert.deepEqual(keys({ lna: 24, vga: 16, amp: false, auto: false }, 0), ["24/16/0", "0", "0", "0", "0"]);
+  assert.deepEqual(keys({ lna: 24, vga: 16, amp: true, auto: false }, 12.5), ["24/16/1", "12.5", "12.5", "12.5", "12.5"]);
 });
 
 test("a range with a gap: what is reached, where to tune beside a signal, and what is left dark", () => {

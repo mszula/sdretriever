@@ -1,7 +1,7 @@
-// Runs the app's WebUSB drivers for Airspy R2 / Mini and Airspy HF+ against real hardware from Node, like
+// Runs the app's WebUSB drivers for Airspy R2 / Mini, HydraSDR and Airspy HF+ against real hardware from Node, like
 // hackrf-probe.ts: sweeps a range step by step the way airspy.worker.ts does and prints what the detector found.
-// Broadcast FM (Airspy) or the shortwave broadcast bands (HF+) should come out on their own frequencies; a station
-// mirrored around each step's centre would mean the spectrum is upside down.
+// Broadcast FM (Airspy, HydraSDR) or the shortwave broadcast bands (HF+) should come out on their own frequencies; a
+// station mirrored around each step's centre would mean the spectrum is upside down.
 //   cd app && node --experimental-strip-types tools/airspy-probe.ts [loMHz] [hiMHz] [sweeps] [gain dB | agc]
 import { readFileSync } from "node:fs";
 
@@ -10,7 +10,7 @@ import { WebUSB } from "usb";
 import { bandAt, formatFreq } from "../src/bands.ts";
 import init, { Detector, RtlSweep } from "../src/dsp/pkg/sdretriever_dsp.js";
 import type { DetectedSignal } from "../src/radio/protocol.ts";
-import { AIRSPY_GAIN_STEPS, AIRSPY_USB_FILTERS, Airspy } from "../src/radio/airspy.ts";
+import { AIRSPY_GAIN_STEPS, Airspy, HYDRASDR } from "../src/radio/airspy.ts";
 import { AIRSPYHF_RANGE, AIRSPYHF_USB_FILTERS, AirspyHf } from "../src/radio/airspyhf.ts";
 
 await init({ module_or_path: readFileSync(new URL("../src/dsp/pkg/sdretriever_dsp_bg.wasm", import.meta.url)) });
@@ -19,9 +19,9 @@ const usb = new WebUSB({ allowAllDevices: true });
 const devices = await usb.getDevices();
 const of = (filters: USBDeviceFilter[]) =>
   devices.find((d) => filters.some((f) => f.vendorId === d.vendorId && f.productId === d.productId));
-const dev = of(AIRSPY_USB_FILTERS) ?? of(AIRSPYHF_USB_FILTERS);
+const dev = of(HYDRASDR.usb /* Airspy's id too */) ?? of(AIRSPYHF_USB_FILTERS);
 if (!dev) {
-  console.error("No Airspy found. Plugged in, not held by airspy_rx, SDR# , SDR++ or a browser tab?");
+  console.error("No Airspy or HydraSDR found. Plugged in, not held by airspy_rx, SDR# , SDR++ or a browser tab?");
   process.exit(1);
 }
 const hf = of(AIRSPYHF_USB_FILTERS) === dev;
@@ -45,12 +45,12 @@ if (hf) {
 } else {
   const a = await Airspy.open(dev);
   const fs = Math.max(...a.sampleRates);
-  console.log(`${a.model}, firmware ${await a.firmware()}, serial ${a.serial}`);
+  console.log(`${a.model}, firmware ${a.firmware}, serial ${a.serial}`);
   console.log(`rates ${a.sampleRates.map((r) => r / 1e6).join(", ")} MS/s; sweeping at ${fs / 1e6}`);
   await a.setSampleRate(fs);
   await a.setGain(gainDb === null ? null : Math.round((Math.min(50, gainDb) / 50) * (AIRSPY_GAIN_STEPS - 1)));
   await a.start();
-  const tune = async (hz: number) => (await a.setFrequency(hz), Math.round(hz));
+  const tune = (hz: number) => a.setFrequency(hz);
   radio = { fs, settle: 65_536, block: 65_536, tune, read: (n) => a.read(n), close: () => a.close() };
 }
 

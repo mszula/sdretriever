@@ -104,32 +104,57 @@ abstract class FakeAirspyRadio extends FakeUsb {
 
 const u32 = (...v: number[]) => new Uint8Array(new Uint32Array(v).buffer);
 
-/** Airspy R2 or Mini: real 12-bit samples at twice the IQ rate, the band around a quarter of theirs, upside down. */
+const AIRSPY = { vendorId: 0x1d50, productId: 0x60a1 };
+const RFONE = { rates: [10_000_000, 5_000_000, 2_500_000], firmware: "HydraSDR RFOne made up", hydra: true };
+const MODELS = {
+  R2: { ...AIRSPY, productName: "AIRSPY", rates: [10_000_000, 2_500_000], firmware: "AirSpy made up", hydra: false },
+  Mini: { ...AIRSPY, productName: "AIRSPY MINI", rates: [6_000_000, 3_000_000], firmware: "AirSpy made up", hydra: false },
+  RFOne: { ...RFONE, vendorId: 0x38af, productId: 0x0001, productName: "HydraSDR RFOne" },
+  /** As its first firmware (1.0.0-rc2) made it. */
+  "early RFOne": { ...RFONE, ...AIRSPY, productName: "HYDRASDR" },
+};
+
+/** Airspy R2 or Mini, or a HydraSDR RFOne: real 12-bit samples at twice the IQ rate, the band around a quarter of theirs,
+ *  upside down. It stalls what their firmware does (airspy_usb_req.c, usb_req.c). */
 export class FakeAirspy extends FakeAirspyRadio {
   private readonly regs = { vga: 0, mixer: 0, lna: 0 };
+  private readonly model: (typeof MODELS)[keyof typeof MODELS];
 
-  constructor(clock: VirtualTime, model: "R2" | "Mini") {
-    super(clock, model === "R2" ? [10_000_000, 2_500_000] : [6_000_000, 3_000_000]);
-    this.vendorId = 0x1d50;
-    this.productId = 0x60a1;
-    this.productName = model === "R2" ? "AIRSPY" : "AIRSPY MINI";
+  constructor(clock: VirtualTime, name: keyof typeof MODELS) {
+    const model = MODELS[name];
+    super(clock, model.rates);
+    this.model = model;
+    this.vendorId = model.vendorId;
+    this.productId = model.productId;
+    this.productName = model.productName;
     this.held = 200_000; // less than the 262144 the app drops
   }
 
-  protected control({ request, value, index }: USBControlTransferParameters, out: Uint8Array | null, length: number): Uint8Array {
+  protected control({ request, value, index }: USBControlTransferParameters, out: Uint8Array | null, length: number): Uint8Array | null {
+    const { hydra } = this.model;
+    if (request === 0 && hydra) throw new DOMException("It has reset itself.", "NotFoundError");
+    if (request === 0 || request > (hydra ? 28 : 27)) return null;
     if (request === 1) {
+      if (value > 1) return null;
       this.receiving = value === 1;
       this.pump();
     } else if (request === 13 && out) {
-      this.tunings.push(new DataView(out.buffer).getUint32(0, true));
-      this.change({ hz: this.tunings[this.tunings.length - 1] });
-    } else if (request === 12) this.rate = this.rates[index];
+      // what either does with another length is not known: here it is refused
+      if (out.length !== (hydra ? 8 : 4)) return null;
+      const hz = new DataView(out.buffer).getUint32(0, true) + (hydra ? new DataView(out.buffer).getUint32(4, true) * 2 ** 32 : 0);
+      this.tunings.push(hz);
+      // half the rate above it the synthesiser has to run at 1.77 GHz / 64 or more: if not, it stays, and no error comes
+      if (hz + this.rate / 2 >= 27_656_250) this.change({ hz });
+    } else if (request === 12) {
+      if (index >= this.rates.length) return null;
+      this.rate = this.rates[index];
+    } else if (request === 26 || request === 28) return index > 2 ? null : Uint8Array.of(1);
     else if (request >= 14 && request <= 16) {
       this.regs[request === 14 ? "lna" : request === 15 ? "mixer" : "vga"] = index;
       // steps as uneven as a real tuner's
       this.change({ gain: this.regs.vga * 1.1 + this.regs.mixer * 1.1 + this.regs.lna * 1.5 });
     } else if (request === 25) return index === 0 ? u32(this.rates.length) : u32(...this.rates);
-    else if (request === 10) return new TextEncoder().encode("AirSpy made up\0");
+    else if (request === 10) return new TextEncoder().encode(`${this.model.firmware}\0`);
     return new Uint8Array(length);
   }
 

@@ -1,12 +1,13 @@
 // node --experimental-strip-types --test src/airspy-worker.test.ts
-// Airspy R2, Mini and HF+ in the shared worker (radio/software-radio.ts), through their real drivers, against made-up
-// devices that sample a made-up band at the rates their firmware lists: what comes out has to be what the app's
-// decoders read. Skipped until the WASM module is built.
+// Airspy R2, Mini and HF+ and HydraSDR RFOne in the shared worker (radio/software-radio.ts), through their real drivers,
+// against made-up devices that sample a made-up band at the rates their firmware lists: what comes out has to be what the
+// app's decoders read. Skipped until the WASM module is built.
 import assert from "node:assert/strict";
 import { afterEach, before, test } from "node:test";
 
 import type { FromIsm, ToIsm } from "./radio/ism.worker.ts";
 import type { FromRadio, Identified, ListenSettings, ScanSettings, ToRadio } from "./radio/protocol.ts";
+import { kindOf } from "./radio/radios.ts";
 import type { FakeAirspy, FakeAirspyHf } from "./testing/fake-airspy.ts";
 import { noRtl433, noWasm, WorkerHost } from "./testing/worker-host.ts";
 
@@ -19,6 +20,7 @@ const load = async () => ({
   serve: (await import("./radio/software-radio.ts")).serve,
   stepPlan: (await import("./radio/software-radio.ts")).stepPlan,
   airspy: (await import("./radio/airspy-tuner.ts")).AIRSPY_RADIO,
+  hydra: (await import("./radio/airspy-tuner.ts")).HYDRASDR_RADIO,
   hf: (await import("./radio/airspyhf-tuner.ts")).AIRSPYHF_RADIO,
 });
 let host: WorkerHost;
@@ -60,7 +62,8 @@ const capture = (centerHz: number, sampleRate: number, seconds: number, more: { 
 
 /** A radio in its worker, opened. */
 async function plug<T extends FakeAirspy | FakeAirspyHf>(radio: T): Promise<{ radio: T; opened: Extract<FromRadio, { type: "opened" }> }> {
-  on.serve(radio instanceof on.fake.FakeAirspy ? on.airspy : on.hf);
+  const kind = kindOf(radio);
+  on.serve(kind === "hydrasdr" ? on.hydra : kind === "airspy" ? on.airspy : on.hf);
   host.plug(radio);
   host.posts.length = 0;
   inUse = true;
@@ -194,7 +197,7 @@ for (const [name, model, sweepFs, native] of [
 
   test(`${name} sweeps on the grid it always had, at a gain that suits each step`, { skip }, async () => {
     const { radio, opened } = await open();
-    assert.deepEqual({ ...opened }, { type: "opened", name, detail: "AirSpy made up", minHz: 24e6, maxHz: 1800e6 });
+    assert.deepEqual({ ...opened }, { type: "opened", name, detail: "AirSpy made up", minHz: 26e6, maxHz: 1800e6 });
     radio.carriers = [{ hz: 95.03e6, amp: 0.02 }, { hz: 104.02e6, amp: 1.5 }]; // one weak, one far too loud at 30 dB
     host.send(scan({}));
     const { grid } = await host.post("grid");
@@ -415,6 +418,53 @@ for (const [name, model, sweepFs, native] of [
     radio.onAir = [];
     const later = await captured(capture(440e6, 2_280_000, 0.5));
     assert.ok(later.rms > 1.9, `RMS ${later.rms} after a burst`);
+    await unplug();
+  });
+}
+
+for (const model of ["RFOne", "early RFOne"] as const) {
+  test(`HydraSDR (${model}) sweeps, captures and plays`, { skip }, async () => {
+    const radio = new on.fake.FakeAirspy(host.clock, model);
+    const requests: string[] = [];
+    radio.log = (line) => /^(in|out) /.test(line) && requests.push(line);
+    const { opened } = await plug(radio);
+    const name = "HydraSDR RFOne";
+    assert.deepEqual({ ...opened }, { type: "opened", name, detail: `${name} made up`, minHz: 26e6, maxHz: 1800e6 });
+    radio.onAir = [SIGNALS.fm(98.0e6)];
+    radio.carriers = [{ hz: 104.02e6, amp: 0.1 }];
+    host.send(scan({}));
+    const { grid } = await host.post("grid");
+    const { row } = await wholeRow();
+    assert.equal(radio.sampleRate, 10e6);
+    const at = (hz: number) => row[Math.floor((hz - grid.startHz) / grid.binHz)];
+    assert.ok(row.every(Number.isFinite) && at(104.02e6) - at(101e6) > 15, "the carrier stands out where it is");
+    const fm = await captured(capture(98.05e6, 2_280_000, 1.5));
+    assert.equal(radio.sampleRate, 2.5e6);
+    assert.equal(identify(fm, 98.3e6, 200e3).rds?.ps, "POP FM  ");
+    host.send({ type: "listen", freqHz: 98.3e6, settings: listening({}), deemphasisUs: 50 });
+    assert.ok(rms((await host.post("audio")).samples) > 0.01);
+    host.send({ type: "stopListen" });
+    await unplug();
+    const numbers = new Set(requests.map((r) => Number(r.split(" ")[1])));
+    assert.ok([...numbers].every((n) => n > 0 && n < 28), `requests ${[...numbers]}`);
+    assert.ok(requests.filter((r) => r.startsWith("out 13 ")).every((r) => r.split(" ")[4].length === 16));
+  });
+}
+
+for (const [model, lowest] of [["R2", 26_406_250], ["Mini", 26_156_250], ["RFOne", 26_406_250]] as const) {
+  test(`${model} at the bottom of its range: a stream stays where the tuner can be, and says where`, { skip }, async () => {
+    const { radio, opened } = await plug(new on.fake.FakeAirspy(host.clock, model));
+    radio.carriers = [{ hz: opened.minHz + 10e3, amp: 0.1 }, { hz: 100.3e6, amp: 0.1 }];
+    await captured(capture(100e6, 2_280_000, 0.1)); // where it would stay
+    const c = await captured(capture(opened.minHz - 250e3, 2_280_000, 0.2));
+    assert.equal(c.centerHz, lowest);
+    assert.ok(tone(c.cs8, (opened.minHz + 10e3 - lowest) / 2_280_000).db > -20, "the carrier is where that says");
+    const narrow = await captured(capture(opened.minHz, 125_000, 0.5, { narrow: true }));
+    assert.equal(narrow.centerHz, opened.minHz);
+    assert.ok(tone(narrow.cs8, 10e3 / 125_000).db > -20);
+    host.send(scan({ loMhz: 20, hiMhz: 40 }));
+    assert.equal((await host.post("grid")).grid.startHz, opened.minHz);
+    assert.ok((await wholeRow()).row.every(Number.isFinite));
     await unplug();
   });
 }

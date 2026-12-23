@@ -38,8 +38,8 @@ export abstract class FakeUsb {
     this.clock = clock;
   }
 
-  /** Answers a control transfer: the bytes read, or nothing for a write. */
-  protected abstract control(setup: USBControlTransferParameters, out: Uint8Array | null, length: number): Uint8Array;
+  /** Answers a control transfer: the bytes read, or nothing for a write; null stalls it. */
+  protected abstract control(setup: USBControlTransferParameters, out: Uint8Array | null, length: number): Uint8Array | null;
   /** Bytes a millisecond the endpoint gives now; 0 while the radio does not stream. */
   protected abstract bytesPerMs(): number;
   /** The samples of a transfer. */
@@ -85,14 +85,15 @@ export abstract class FakeUsb {
     const b = !data ? new Uint8Array(0) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
     this.log(`out ${setup.request} ${setup.value.toString(16)} ${setup.index.toString(16)} ${hex(b)}`);
     await this.after(CONTROL_MS);
-    this.control(setup, b.slice(), 0);
+    if (!this.control(setup, b.slice(), 0)) return { status: "stall", bytesWritten: 0 } as USBOutTransferResult;
     return { status: "ok", bytesWritten: b.length } as USBOutTransferResult;
   }
 
   async controlTransferIn(setup: USBControlTransferParameters, length: number): Promise<USBInTransferResult> {
     this.log(`in ${setup.request} ${setup.value.toString(16)} ${setup.index.toString(16)} ${length}`);
     await this.after(CONTROL_MS);
-    const b = this.control(setup, null, length).slice(0, length);
+    const b = this.control(setup, null, length)?.slice(0, length);
+    if (!b) return { status: "stall" } as USBInTransferResult;
     return { status: "ok", data: new DataView(b.buffer) } as USBInTransferResult;
   }
 
