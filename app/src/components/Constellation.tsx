@@ -20,9 +20,11 @@ const NAMES: Record<Constellation["modulation"], string> = {
   psk8: "8PSK",
   qam16: "16-QAM",
   qam64: "64-QAM",
+  qam256: "256-QAM",
   fsk2: "2FSK",
   fsk4: "4FSK",
   c4fm: "C4FM",
+  vsb8: "8VSB",
 };
 
 export const modulationName = (c: Pick<Constellation, "modulation">) => NAMES[c.modulation] ?? c.modulation;
@@ -64,6 +66,9 @@ function Plot({ c, ink, label }: { c: Constellation; ink?: Ink; label: string })
     );
   }
   const ideal = pairs(c.ideal);
+  // dense constellations (64- and 256-QAM) get rings that leave room between them
+  const gap = Math.min(...ideal.flatMap(([a, b], i) => ideal.slice(i + 1).map(([x, y]) => Math.hypot(a - x, b - y))));
+  const ring = Math.min(dot * 2.6, 0.3 * gap);
   return (
     <svg className="constellation" data-fam={ink} viewBox={`${-reach} ${-reach} ${2 * reach} ${2 * reach}`} role="img" aria-label={label}>
       <line className="axis" x1={-reach} x2={reach} y1={0} y2={0} />
@@ -72,7 +77,7 @@ function Plot({ c, ink, label }: { c: Constellation; ink?: Ink; label: string })
         <circle key={k} cx={i} cy={-q} r={dot} />
       ))}
       {ideal.map(([i, q]) => (
-        <circle key={`${i},${q}`} className="ideal" cx={i} cy={-q} r={dot * 2.6} />
+        <circle key={`${i},${q}`} className="ideal" cx={i} cy={-q} r={ring} />
       ))}
     </svg>
   );

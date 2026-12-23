@@ -8,11 +8,23 @@
 //!
 //! The capture comes at 8/7 of the channel's width; ISDB-T's own rate is 512/63 MHz for a 6 MHz channel (32/27 of
 //! that), so it is resampled first.
+//!
+//! The constellation of the layer with the most segments comes from its data carriers, each symbol equalised from
+//! its scattered pilots: every 12th carrier, 3 further each symbol, boosted to 4/3. Their signs come from a sequence
+//! that starts anew in each segment, which the receiver does not hold, so it takes the square of the channel, which
+//! a sign does not change, and its square root, whose sign it does not know: a square constellation looks the same
+//! turned over. Segments are numbered from the middle out, the odd ones below (ARIB STD-B31 figure 3-2).
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::ofdm::{binary_carriers, demodulate, find_word, groups, remainder, timing};
+
+/// The segment at each place from the bottom of the channel to the top.
+pub(crate) const SEGMENTS: [usize; 13] = [11, 9, 7, 5, 3, 1, 0, 2, 4, 6, 8, 10, 12];
+/// Symbols whose data cells go into the constellation.
+const CELL_SYMBOLS: usize = 8;
 
 /// The generator without its x^82: x^77 + x^76 + x^71 + x^67 + x^66 + x^56 + x^52 + x^48 + x^40 + x^36 + x^34 +
 /// x^24 + x^22 + x^18 + x^10 + x^4 + 1.
@@ -69,6 +81,9 @@ pub struct Report {
     pub frames: u32,
     pub bandwidth_mhz: f32,
     pub seconds: f32,
+    /// The data cells of the layer with the most segments, for the card (`wasm.rs`).
+    #[serde(skip)]
+    pub cells: Option<Constellation>,
 }
 
 /// B1…B203 of a frame from its TMCC information (B20…B121, 102 bits) and its parity in the sync word's sense.
@@ -173,12 +188,15 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
     let ts = tu * (1.0 + frac(guard));
     let carriers = 96.0 * (1 << (mode - 1)) as f64;
     let mut layers = Vec::new();
+    // (modulation, segments) of each layer as the TMCC numbers them
+    let mut plan = Vec::new();
     for (i, name) in ["A", "B", "C"].iter().enumerate() {
         let at = 28 + 13 * i;
         let (m, r, ti, s) = (field(w, at, 3), field(w, at + 3, 3), field(w, at + 6, 3), field(w, at + 9, 4));
         if m as usize >= MODULATIONS.len() || r as usize >= RATES.len() || !(1..=13).contains(&s) {
             continue;
         }
+        plan.push((m as u8, s as usize));
         let bits = [2.0, 2.0, 4.0, 6.0][m as usize];
         let rate_v = frac(RATES[r as usize]);
         // I = 4, 8, 16, 32 in mode 1; half that in mode 2, a quarter in mode 3
@@ -192,6 +210,7 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
             bitrate_mbps: (s as f64 * carriers * bits * rate_v * 188.0 / 204.0 / ts / 1e6) as f32,
         });
     }
+    let cells = cells(&sym, &cs, mode, &plan);
     Some(Report {
         mode,
         guard: guard.into(),
@@ -202,12 +221,82 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
         frames: good.len() as u32,
         bandwidth_mhz: bandwidth as f32,
         seconds: (iq.len() as f64 / fs) as f32,
+        cells,
     })
 }
 
-/// An ISDB-T signal at its own rate (512/63 MHz for 6 MHz): 13 coherent segments with scattered pilots, TMCC and
-/// AC carriers (here at made-up places in each segment: the receiver does not look for them where the standard
-/// puts them), random QAM by layer, and the continual pilot at the top.
+/// The constellation of the layer with the most segments, from the demodulated symbols, the carriers that send one
+/// bit a symbol (TMCC and AC, left out) and each layer's (modulation, segments). Only when every segment is coherent:
+/// differential ones have no scattered pilots.
+fn cells(sym: &[Vec<Complex32>], binary: &[crate::ofdm::Binary], mode: u8, plan: &[(u8, usize)]) -> Option<Constellation> {
+    let n = sym.first()?.len();
+    let per_seg = 108usize << (mode - 1);
+    let kmax = 13 * per_seg;
+    if sym.len() < 8 || n <= kmax || plan.iter().map(|p| p.1).sum::<usize>() != 13 || plan.iter().any(|p| p.0 == 0) {
+        return None;
+    }
+    // where carrier 0 is: the whole carriers of frequency error, from the channel's edges
+    let power: Vec<f32> = (0..n).map(|b| sym.iter().map(|s| s[b].norm_sqr()).sum()).collect();
+    let span = ((n - kmax - 1) / 2) as i64;
+    let at = |w: i64, k: usize| (k as i64 - (kmax / 2) as i64 + w).rem_euclid(n as i64) as usize;
+    let w = (-span..=span).max_by(|&a, &b| {
+        let sum = |w: i64| (0..=kmax).map(|k| power[at(w, k)]).sum::<f32>();
+        sum(a).total_cmp(&sum(b))
+    })?;
+    let bin = |k: usize| at(w, k);
+    let mut one_bit = vec![false; n];
+    binary.iter().for_each(|b| one_bit[b.bin] = true);
+    // the layer of each segment, and the one measured
+    let mut layer_of = [0usize; 13];
+    let mut s = 0;
+    for (l, &(_, count)) in plan.iter().enumerate() {
+        layer_of[s..s + count].fill(l);
+        s += count;
+    }
+    let (chosen, &(m, _)) = plan.iter().enumerate().max_by_key(|(_, p)| p.1)?;
+    let (name, ideal) = match m {
+        1 => ("qpsk", constellation::phases(4, std::f32::consts::FRAC_PI_4)),
+        2 => ("qam16", constellation::square(16)),
+        _ => ("qam64", constellation::square(64)),
+    };
+    // which carriers hold the pilots in the first symbol: the boosted ones stand out
+    let first = (0..4)
+        .max_by(|&a, &b| {
+            let score = |c: usize| -> f32 {
+                (0..sym.len()).map(|r| (3 * ((c + r) % 4)..kmax).step_by(12).map(|k| sym[r][bin(k)].norm_sqr()).sum::<f32>()).sum()
+            };
+            score(a).total_cmp(&score(b))
+        })
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    for (r, y) in sym.iter().enumerate().take(CELL_SYMBOLS) {
+        let off = 3 * ((first + r) % 4);
+        let ks: Vec<usize> = (off..=kmax).step_by(12).collect();
+        // the channel squared at the pilots, its delay's slope taken out, smoothed between them
+        let h2: Vec<Complex32> = ks.iter().map(|&k| y[bin(k)] * y[bin(k)] * (9.0 / 16.0)).collect();
+        let turn: Complex32 = h2.windows(2).map(|v| v[1] * v[0].conj()).sum();
+        let slope = turn.arg() / 12.0;
+        let flat: Vec<Complex32> = ks.iter().zip(&h2).map(|(&k, &h)| h * Complex32::from_polar(1.0, -slope * k as f32)).collect();
+        let smooth = crate::dvbt2::smooth_channel(&flat, 12);
+        for k in 0..kmax {
+            let seg = SEGMENTS[k / per_seg];
+            if layer_of[seg] != chosen || (k + 12 - off) % 12 == 0 || one_bit[bin(k)] {
+                continue;
+            }
+            let i = k.saturating_sub(off).min(smooth.len() - 1);
+            let h = (smooth[i] * Complex32::from_polar(1.0, slope * k as f32)).sqrt();
+            if h.norm_sqr() > 0.0 {
+                out.push(y[bin(k)] / h);
+            }
+        }
+    }
+    constellation::measure(name, 2, &out, &ideal)
+}
+
+/// An ISDB-T signal at its own rate (512/63 MHz for 6 MHz): 13 coherent segments in the standard's order with
+/// scattered pilots (their signs made up), TMCC and AC carriers (here at made-up places in each segment: the
+/// receiver does not look for them where the standard puts them), random QAM by layer, and the continual pilot at
+/// the top.
 pub mod synth {
     use super::*;
     use rustfft::FftPlanner;
@@ -264,7 +353,7 @@ pub mod synth {
             }
             let mut x = vec![Complex32::default(); n];
             for k in 0..=kmax {
-                let seg = (k / per_seg).min(12);
+                let seg = SEGMENTS[(k / per_seg).min(12)];
                 let ref_sign = if (k * 7 + 3) % 5 < 2 { -1.0 } else { 1.0 };
                 let v = match kind[k] {
                     1 | 3 => {
@@ -351,6 +440,23 @@ mod tests {
         let r = report(&y, 48e6 / 7.0, Some(504.0)).expect("TMCC");
         assert_eq!((r.mode, r.guard.as_str(), r.emergency), (2, "1/4", true));
         assert_eq!(r.layers.iter().map(|l| (l.modulation.as_str(), l.segments, l.interleave)).collect::<Vec<_>>(), vec![("16-QAM", 13, 2)]);
+    }
+
+    #[test]
+    fn the_biggest_layer_measures_the_noise_on_it() {
+        let p = Params { mode: 3, den: 8, partial: true, emergency: false, layers: vec![(1, 1, 3, 1), (3, 2, 2, 12)] };
+        let mer = |noise: f32| {
+            let y = received(&p, 0.0, 0.5, -3.6, 9.0, noise, 7);
+            let c = report(&y, 48e6 / 7.0, None).expect("TMCC").cells.expect("cells");
+            assert_eq!(c.modulation, "qam64");
+            c.mer_db
+        };
+        let (clean, a, b) = (mer(0.0), mer(0.03), mer(0.05));
+        assert!(clean > 30.0, "{clean}");
+        // 1/(2σ²) on each carrier, added to what limits the clean signal: mostly what 9 ppm of clock error spills
+        // between the carriers far from the middle
+        let expected = |s: f32| -10.0 * (2.0 * s * s + 10f32.powf(-clean / 10.0)).log10();
+        assert!((a - expected(0.03)).abs() < 1.0 && (b - expected(0.05)).abs() < 1.0, "{clean} {a} {b}");
     }
 
     #[test]

@@ -51,12 +51,24 @@ an estimate.
 | 5G NR | the broadcast channel (PBCH) of the block whose MIB was read |
 | LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |
 | NB-IoT | the broadcast channel (NPBCH) on the ports the MIB was read with |
+| DRM | the QPSK of the fast access channel (FAC), from the blocks whose CRC held |
+| DVB-T | the equalised data cells of eight symbols against the constellation the TPS names, α's points when hierarchical |
+| ISDB-T | the data cells of the layer with the most segments, when every segment is coherent |
+| ATSC | the eight levels of six segments |
 | P25, YSF | the four levels of C4FM, from the frames that passed their checks |
 | NXDN, dPMR, M17 | the four levels of 4FSK, likewise |
 | POCSAG, FLEX | two levels, or FLEX's four, from batches and frames that passed their checks |
 
 One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
 signal shows only that of the carrier it is on.
+
+DVB-T equalises each symbol from its scattered pilots, whose signs come from the standard's sequence. ISDB-T's start
+anew in each segment from values the receiver does not hold, so it equalises with the square of the channel, which a
+sign does not change: the root's unknown sign turns a square constellation over onto itself. ATSC's levels are the
+real part at each symbol once the pilot is at 0 Hz and the matched filter applied. The pilot's phase, followed over
+the capture, is the carrier's, and each segment finds its own symbol timing, so a clock some ppm off does not smear
+them. In OFDM a receiver's clock error spills between the carriers far from the middle: at 9 ppm it sets a ceiling of
+about 31 dB on ISDB-T's mode 3.
 
 For frequency shift keying the levels come from the FM discriminator. What a tuning error adds and the scale are
 fitted to the nearest levels, not taken from the mean, since idle words and preambles leave the data unevenly spread.

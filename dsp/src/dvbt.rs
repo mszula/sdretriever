@@ -10,6 +10,7 @@
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{self, Constellation};
 use crate::ofdm::{binary_carriers, demodulate, find_word, groups, remainder, timing};
 
 /// Generator of the BCH code without its x^14: x^9 + x^8 + x^6 + x^5 + x^4 + x^2 + x + 1.
@@ -18,6 +19,8 @@ pub(crate) const BCH_LOW: u128 = 0x377;
 pub(crate) const SYNC: [u8; 16] = [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0];
 const RATES: [&str; 5] = ["1/2", "2/3", "3/4", "5/6", "7/8"];
 const GUARDS: [&str; 4] = ["1/32", "1/16", "1/8", "1/4"];
+/// Symbols whose data cells go into the constellation: 12 096 cells in 2K, 48 384 in 8K.
+const CELL_SYMBOLS: usize = 8;
 
 /// TPS and continual pilot carriers of 2K (EN 300 744 tables 6 and 7); 4K and 8K repeat them every 1704.
 pub(crate) const TPS_2K: [usize; 17] = [34, 50, 209, 346, 413, 569, 595, 688, 790, 901, 1073, 1219, 1262, 1286, 1469, 1594, 1687];
@@ -63,6 +66,25 @@ pub struct Report {
     pub seconds: f32,
     /// The data down to the transport stream; none when it was not tried or did not decode.
     pub data: Option<crate::dvbt_data::Data>,
+    /// The equalised data cells against the constellation the TPS names: the card has it from `wasm.rs`.
+    #[serde(skip)]
+    pub cells: Option<Constellation>,
+}
+
+/// The points of the TPS's constellation (0 QPSK, 1 16-QAM, 2 64-QAM), with a mean power of one. Hierarchical
+/// modulation moves the points of each quadrant out by α − 1 on both axes (EN 300 744 figures 9a to 9c).
+fn ideal(constellation: u32, alpha: u8) -> Option<(&'static str, Vec<Complex32>)> {
+    if constellation == 0 {
+        return Some(("qpsk", constellation::phases(4, std::f32::consts::FRAC_PI_4)));
+    }
+    let (name, side) = [("qam16", 4i32), ("qam64", 8)].get(constellation as usize - 1).copied()?;
+    let at = |i: i32| {
+        let v = (2 * i - side + 1) as f32;
+        v + v.signum() * (alpha as f32 - 1.0)
+    };
+    let pts: Vec<Complex32> = (0..side).flat_map(|q| (0..side).map(move |i| Complex32::new(at(i), at(q)))).collect();
+    let p = pts.iter().map(|v| v.norm_sqr()).sum::<f32>() / pts.len() as f32;
+    Some((name, pts.iter().map(|v| v / p.sqrt()).collect()))
 }
 
 /// The 68 bits of a TPS frame (s0 first) from its fields; `cell_byte` is the byte of the cell ID it carries.
@@ -199,6 +221,8 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits:
     let data = (max_bits > 0 && alpha.is_none() && sym[0].len() == n)
         .then(|| crate::dvbt_data::read(&sym, mode as u8, constellation as u8, cr_hp as u8, max_bits))
         .flatten();
+    let cells = ideal(constellation, alpha.unwrap_or(1))
+        .and_then(|(name, pts)| constellation::measure(name, 2, &crate::dvbt_data::cells(&sym, mode as u8, CELL_SYMBOLS), &pts));
     Some(Report {
         mode: ["2K", "8K", "4K"][mode as usize].into(),
         guard: guard_s.into(),
@@ -212,12 +236,13 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits:
         bandwidth_mhz,
         seconds: (iq.len() as f64 / fs) as f32,
         data,
+        cells,
     })
 }
 
 /// A DVB-T signal at the elementary rate of a `bw_mhz` channel: TPS, continual and scattered pilots where the
 /// standard puts them (boosted, signs from its PRBS), superframe from frame 0. The data cells carry the demo's
-/// made-up transport stream; random QAM in hierarchical modes and 4K.
+/// made-up transport stream; random QAM in hierarchical modes (on the points α moves) and 4K.
 pub mod synth {
     use super::*;
     use rustfft::FftPlanner;
@@ -251,7 +276,13 @@ pub mod synth {
         }
         let bits_per = [2usize, 4, 6][p.constellation as usize];
         let levels = 1usize << (bits_per / 2);
-        let norm = [2.0f32.sqrt(), 10.0f32.sqrt(), 42.0f32.sqrt()][p.constellation as usize];
+        let alpha = [1.0f32, 1.0, 2.0, 4.0][(p.hierarchy & 3) as usize];
+        // a level of one axis, the inner ones α from the axis
+        let axis = |i: usize| {
+            let v = (2 * i) as f32 - (levels as f32 - 1.0);
+            v + v.signum() * (alpha - 1.0)
+        };
+        let norm = (2.0 * (0..levels).map(|i| axis(i) * axis(i)).sum::<f32>() / levels as f32).sqrt();
         let mut rng = crate::ofdm::synth::Rng(seed);
         let ifft = FftPlanner::<f32>::new().plan_fft_inverse(n);
         let mut tps_state: Vec<f32> = vec![1.0; kmax + 1];
@@ -282,7 +313,7 @@ pub mod synth {
                 } else if let Some(&c) = next.next() {
                     c
                 } else {
-                    let lv = |r: f64| (2.0 * (r * levels as f64).floor() - (levels as f64 - 1.0)) as f32;
+                    let lv = |r: f64| axis(((r * levels as f64) as usize).min(levels - 1));
                     Complex32::new(lv(rng.next()), lv(rng.next())) / norm
                 };
                 let bin = (k as i64 - (kmax / 2) as i64).rem_euclid(n as i64) as usize;
@@ -357,6 +388,39 @@ mod tests {
         let r = report(&y, fs, Some(256.0)).expect("TPS");
         assert_eq!((r.mode.as_str(), r.guard.as_str(), r.constellation.as_str()), ("2K", "1/32", "16-QAM"));
         assert_eq!((r.alpha, r.code_rate.as_str(), r.code_rate_lp.as_deref(), r.cell_id), (Some(2), "1/2", Some("3/4"), None));
+    }
+
+    /// MER of a capture with noise of `sigma` per component, against what that noise alone gives: 1/(2σ²) on each
+    /// carrier, a little less for the error of a channel taken from pilots.
+    fn mer(p: &Params, bw: f64, fs: f64, sigma: f32) -> (String, f32) {
+        let x = signal(p, bw, 0.12, 5);
+        let y = received(&x, fs, 2.3 * fs / 2048.0 + 410.0, 8.0, sigma, 6);
+        let c = report_with_data(&y, fs, None, 0).expect("TPS").cells.expect("cells");
+        (c.modulation.to_string(), c.mer_db)
+    }
+
+    #[test]
+    fn the_data_cells_measure_the_noise_on_them() {
+        let p = Params { mode: 0, constellation: 2, hierarchy: 0, cr_hp: 2, cr_lp: 0, guard: 2, cell_id: None };
+        let fs = 64e6 / 7.0;
+        // with more noise, decisions on the wrong point would make the error look smaller than it is
+        for sigma in [0.03f32, 0.05] {
+            let (m, db) = mer(&p, 8.0, fs, sigma);
+            let expected = 10.0 * (1.0 / (2.0 * sigma * sigma)).log10();
+            assert_eq!(m, "qam64");
+            assert!(db < expected + 0.5 && db > expected - 1.5, "σ {sigma}: {db} dB, {expected} expected");
+        }
+        let (_, clean) = mer(&p, 8.0, fs, 0.0);
+        assert!(clean > 35.0, "{clean}");
+    }
+
+    #[test]
+    fn hierarchical_cells_on_their_own_points() {
+        let p = Params { mode: 0, constellation: 1, hierarchy: 2, cr_hp: 0, cr_lp: 2, guard: 0, cell_id: None };
+        let (m, db) = mer(&p, 7.0, 8e6, 0.04);
+        let expected = 10.0 * (1.0 / (2.0f32 * 0.04 * 0.04)).log10();
+        assert_eq!(m, "qam16");
+        assert!(db > expected - 1.5, "{db} dB, {expected} expected");
     }
 
     #[test]

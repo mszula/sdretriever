@@ -503,6 +503,9 @@ impl Identified {
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.drm.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.dvbt.as_ref().and_then(|r| r.cells.as_ref())))
+            .or_else(|| own(self.isdbt.as_ref().and_then(|r| r.cells.as_ref())))
+            .or_else(|| own(self.atsc.as_ref().and_then(|r| r.levels.as_ref())))
             .or_else(|| own(self.nbiot.as_ref().and_then(|c| c.constellation.as_ref())))
             .or_else(|| self.voice.as_ref().and_then(|r| r.constellation()))
             .or_else(|| self.pager.as_ref().and_then(|r| r.constellation()))
@@ -2380,6 +2383,8 @@ mod tv_tests {
         assert_eq!(m.classification.class, "dvbt", "{:?}", m.classification);
         let r = m.dvbt.expect("TPS");
         assert_eq!((r.mode.as_str(), r.constellation.as_str(), r.cell_id), ("8K", "64-QAM", Some(0x0E21)), "{r:?}");
+        let c = r.cells.as_ref().expect("cells");
+        assert!(c.modulation == "qam64" && c.mer_db > 20.0, "{} {}", c.modulation, c.mer_db);
         // the data down to the names of the services
         let d = r.data.expect("data");
         let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
@@ -2417,12 +2422,16 @@ mod tv_tests {
         let iq = crate::filter::resample_poly(&y, 27, 32);
         let m = multiplex(&iq, fs, 593e6).expect("ISDB-T");
         assert_eq!(m.classification.class, "isdbt", "{:?}", m.classification);
-        assert_eq!(m.isdbt.expect("TMCC").layers.len(), 2);
+        let r = m.isdbt.expect("TMCC");
+        assert_eq!(r.layers.len(), 2);
+        assert_eq!(r.cells.map(|c| c.modulation), Some("qam64"));
 
         let iq = crate::atsc::synth::signal(fs, 0.5, -2_300.0, 0.08, 5);
         let m = multiplex(&iq, fs, 575e6).expect("ATSC");
         assert_eq!(m.classification.class, "atsc", "{:?}", m.classification);
-        assert!(m.atsc.expect("field syncs").fields >= 15);
+        let r = m.atsc.expect("field syncs");
+        assert!(r.fields >= 15);
+        assert_eq!(r.levels.map(|c| (c.modulation, c.dims)), Some(("vsb8", 1)));
     }
 }
 

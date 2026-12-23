@@ -4,10 +4,17 @@
 //! looks for that repetition itself, with no copy of the sequences, so it does not depend on getting them right.
 //!
 //! Works on a capture centred on the channel at 8/7 of 6 MHz (48/7 MS/s).
+//!
+//! The eight levels for the card come from demodulating a few segments: with the pilot moved to 0 Hz, the matched
+//! root-raised-cosine and the real part at each symbol give the level with no interference from the others (A/53
+//! Part 2 annex D). The pilot's phase, followed over the capture, is the carrier's; the symbol clock is found again
+//! in each segment as the timing where the levels stand tightest.
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
+
+use crate::constellation::{self, Constellation};
 
 /// Symbol rate: 4.5 MHz × 684/286.
 pub const SYMBOL_RATE: f64 = 4.5e6 * 684.0 / 286.0;
@@ -15,6 +22,14 @@ const SEGMENT: usize = 832;
 const FIELD: usize = 313 * SEGMENT;
 /// The pilot sits a quarter of the symbol rate below the channel's centre.
 pub const PILOT_HZ: f64 = -SYMBOL_RATE / 4.0;
+/// Roll-off of the root-raised-cosine, whose symbol is twice ATSC's: the spectrum is half as wide.
+const ROLL_OFF: f64 = 0.1152;
+/// Segments demodulated for the levels, spread over the start of the capture, and timings tried in each symbol:
+/// TIMINGS over the whole symbol, then as many again between the best one's neighbours.
+const LEVEL_SEGMENTS: usize = 6;
+const TIMINGS: usize = 16;
+/// Samples of the capture in each measure of the pilot's phase.
+const PHASE_BLOCK: usize = 2048;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Report {
@@ -22,6 +37,9 @@ pub struct Report {
     pub fields: u32,
     /// Correlation of a field sync with the next one (0…1).
     pub sync_quality: f32,
+    /// The eight levels of a few segments, for the card (`wasm.rs`).
+    #[serde(skip)]
+    pub levels: Option<Constellation>,
     /// The pilot over the signal around it, in a 1 kHz bin, dB.
     pub pilot_db: f32,
     /// Where the pilot was against where it belongs: the receiver's frequency error, Hz.
@@ -106,7 +124,78 @@ pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
         return None;
     }
     let pairs = (0..k).filter(|&r| c[r * lag + d].norm() / e[r * lag + d].max(1e-20) > 0.3).count();
-    Some(Report { fields: pairs as u32 + 1, sync_quality: best, pilot_db, pilot_offset_hz, seconds: (iq.len() as f64 / fs) as f32 })
+    let levels = levels(iq, fs, PILOT_HZ + pilot_offset_hz);
+    Some(Report { fields: pairs as u32 + 1, sync_quality: best, levels, pilot_db, pilot_offset_hz, seconds: (iq.len() as f64 / fs) as f32 })
+}
+
+/// The root-raised-cosine at `t`, its symbol `tsym` long.
+fn rrc(t: f64, tsym: f64, a: f64) -> f64 {
+    let pi = std::f64::consts::PI;
+    let x = t / tsym;
+    if x.abs() < 1e-9 {
+        return 1.0 - a + 4.0 * a / pi;
+    }
+    if (x.abs() - 1.0 / (4.0 * a)).abs() < 1e-9 {
+        return a / 2f64.sqrt() * ((1.0 + 2.0 / pi) * (pi / (4.0 * a)).sin() + (1.0 - 2.0 / pi) * (pi / (4.0 * a)).cos());
+    }
+    ((pi * x * (1.0 - a)).sin() + 4.0 * a * x * (pi * x * (1.0 + a)).cos()) / (pi * x * (1.0 - (4.0 * a * x).powi(2)))
+}
+
+/// The levels of the data, the pilot at `pilot_hz` from the centre. The pilot's phase is measured in blocks and a
+/// line through them gives what is left of the frequency error and the carrier's phase at any time. The filter is
+/// narrower than the capture's rate, so its sum over the samples gives the filtered signal at any time exactly.
+fn levels(iq: &[Complex32], fs: f64, pilot_hz: f64) -> Option<Constellation> {
+    use std::f64::consts::TAU;
+    let blocks = (iq.len() / PHASE_BLOCK).min(128);
+    if blocks < 8 {
+        return None;
+    }
+    let mut phases = Vec::with_capacity(blocks);
+    for b in 0..blocks {
+        let m: Complex32 = (b * PHASE_BLOCK..(b + 1) * PHASE_BLOCK)
+            .map(|n| iq[n] * Complex32::from_polar(1.0, (-TAU * pilot_hz * n as f64 / fs).rem_euclid(TAU) as f32))
+            .sum();
+        let p = m.arg() as f64;
+        let last = phases.last().copied().unwrap_or(p);
+        phases.push(last + (p - last + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI);
+    }
+    // least squares through the middle of each block
+    let at: Vec<f64> = (0..blocks).map(|b| (b as f64 + 0.5) * PHASE_BLOCK as f64).collect();
+    let (mt, mp) = (at.iter().sum::<f64>() / blocks as f64, phases.iter().sum::<f64>() / blocks as f64);
+    let slope = at.iter().zip(&phases).map(|(t, p)| (t - mt) * (p - mp)).sum::<f64>() / at.iter().map(|t| (t - mt).powi(2)).sum::<f64>();
+    let phase = |n: f64| mp + slope * (n - mt) + TAU * pilot_hz * n / fs;
+    // the pulse on a fine grid of the capture's samples
+    const OVER: usize = 64;
+    const SPAN: i64 = 24;
+    let table: Vec<f32> = (-SPAN * OVER as i64..=SPAN * OVER as i64)
+        .map(|i| rrc(i as f64 / OVER as f64 / fs, 2.0 / SYMBOL_RATE, ROLL_OFF) as f32)
+        .collect();
+    let level = |n: f64| -> f32 {
+        let c = n.floor() as i64;
+        let mut acc = Complex32::default();
+        for m in c - SPAN + 1..=c + SPAN {
+            let i = ((n - m as f64) * OVER as f64).round() as i64 + SPAN * OVER as i64;
+            if let (Some(v), Some(&w)) = (iq.get(m as usize), table.get(i as usize)) {
+                acc += v * w;
+            }
+        }
+        (acc * Complex32::from_polar(1.0, (-phase(n)).rem_euclid(TAU) as f32)).re
+    };
+    let sps = fs / SYMBOL_RATE;
+    let span = blocks * PHASE_BLOCK;
+    let step = (span as f64 - (SEGMENT as f64 + 2.0) * sps) / LEVEL_SEGMENTS as f64;
+    let mut values = Vec::with_capacity(LEVEL_SEGMENTS * SEGMENT);
+    for s in 0..LEVEL_SEGMENTS {
+        let start = SPAN as f64 + s as f64 * step;
+        let at = |tau: f64| -> Vec<f32> { (0..SEGMENT).map(|k| level(start + (tau + k as f64) * sps)).collect() };
+        let best = |taus: &mut dyn Iterator<Item = f64>| {
+            taus.filter_map(|tau| constellation::fsk("vsb8", &at(tau), 8).map(|c| (tau, c.mer_db))).max_by(|a, b| a.1.total_cmp(&b.1))
+        };
+        let coarse = best(&mut (0..TIMINGS).map(|i| i as f64 / TIMINGS as f64))?.0;
+        let fine = best(&mut (0..=TIMINGS).map(|i| coarse + (i as f64 / TIMINGS as f64 - 0.5) * 2.0 / TIMINGS as f64))?.0;
+        values.extend(at(fine));
+    }
+    constellation::fsk("vsb8", &values, 8)
 }
 
 /// An 8VSB signal centred on its channel at `fs`: field syncs (PN511, three PN63 with the middle one inverted
@@ -128,20 +217,12 @@ pub mod synth {
             .collect()
     }
 
-    fn rrc(t: f64, tsym: f64, a: f64) -> f64 {
-        let x = t / tsym;
-        if x.abs() < 1e-9 {
-            return 1.0 - a + 4.0 * a / std::f64::consts::PI;
-        }
-        if (x.abs() - 1.0 / (4.0 * a)).abs() < 1e-9 {
-            let pi = std::f64::consts::PI;
-            return a / 2f64.sqrt() * ((1.0 + 2.0 / pi) * (pi / (4.0 * a)).sin() + (1.0 - 2.0 / pi) * (pi / (4.0 * a)).cos());
-        }
-        let pi = std::f64::consts::PI;
-        ((pi * x * (1.0 - a)).sin() + 4.0 * a * x * (pi * x * (1.0 + a)).cos()) / (pi * x * (1.0 - (4.0 * a * x).powi(2)))
+    pub fn signal(fs: f64, seconds: f64, freq_err_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+        drifting(fs, seconds, freq_err_hz, 0.0, noise, seed)
     }
 
-    pub fn signal(fs: f64, seconds: f64, freq_err_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+    /// [`signal`] through a receiver whose clock is `ppm` fast, so that the symbols come that much slower.
+    pub fn drifting(fs: f64, seconds: f64, freq_err_hz: f64, ppm: f64, noise: f32, seed: u64) -> Vec<Complex32> {
         let pn511 = pn(&[8, 6, 5, 3, 2, 0], &[0, 1, 0, 0, 0, 0, 0, 0, 0], 511);
         let pn63 = pn(&[5, 0], &[1, 0, 0, 1, 1, 1], 63);
         let mut rng = crate::ofdm::synth::Rng(seed);
@@ -165,14 +246,14 @@ pub mod synth {
         }
         // the pulse on a fine grid
         const OVER: usize = 64;
-        const SPAN: i64 = 16;
+        const SPAN: i64 = 32;
         let t2 = 2.0 / SYMBOL_RATE;
-        let table: Vec<f64> = (-(SPAN * OVER as i64)..=SPAN * OVER as i64).map(|i| rrc(i as f64 / OVER as f64 / SYMBOL_RATE, t2, 0.1152)).collect();
+        let table: Vec<f64> = (-(SPAN * OVER as i64)..=SPAN * OVER as i64).map(|i| rrc(i as f64 / OVER as f64 / SYMBOL_RATE, t2, ROLL_OFF)).collect();
         let quarter = [Complex32::new(1.0, 0.0), Complex32::new(0.0, -1.0), Complex32::new(-1.0, 0.0), Complex32::new(0.0, 1.0)];
         let len = (seconds * fs) as usize;
         let mut out = Vec::with_capacity(len);
         for m in 0..len {
-            let ts = m as f64 / fs * SYMBOL_RATE;
+            let ts = m as f64 / fs * SYMBOL_RATE / (1.0 + ppm * 1e-6);
             let c = ts.floor() as i64;
             let mut acc = Complex32::default();
             for k in (c - SPAN).max(0)..=c + SPAN {
@@ -205,6 +286,22 @@ mod tests {
         let r = report(&x, fs).expect("ATSC");
         assert!(r.fields >= 10, "{r:?}");
         assert!(r.pilot_db > 15.0 && (r.pilot_offset_hz - 4100.0).abs() < 1000.0, "{r:?}");
+    }
+
+    #[test]
+    fn eight_levels_measure_the_noise_on_them() {
+        let fs = 48e6 / 7.0;
+        let mer = |noise: f32| {
+            let x = synth::drifting(fs, 0.12, -2300.0, 3.0, noise, 4);
+            let c = report(&x, fs).expect("ATSC").levels.expect("levels");
+            assert_eq!((c.modulation, c.dims), ("vsb8", 1));
+            c.mer_db
+        };
+        let (clean, a, b) = (mer(0.0), mer(0.02), mer(0.04));
+        assert!(clean > 36.0, "{clean}");
+        // twice the noise, a quarter of the ratio (and a little of what limits the clean signal)
+        assert!(((a - b) - 6.02).abs() < 1.0, "{a} {b}");
+        assert!(b > 18.0, "{b}");
     }
 
     #[test]

@@ -191,6 +191,8 @@ pub(crate) fn demodulate(x: &[Complex32], t: &Timing) -> Vec<Vec<Complex32>> {
 /// negative: turned over), one for each symbol after the first.
 #[derive(Clone, Debug)]
 pub(crate) struct Binary {
+    /// Its bin in the symbols.
+    pub bin: usize,
     pub z: Vec<f32>,
     /// Never changes: a continual pilot (or a channel sending only ones).
     pub constant: bool,
@@ -223,7 +225,7 @@ pub(crate) fn binary_carriers(sym: &[Vec<Complex32>]) -> Vec<Binary> {
         let z: Vec<f32> = d.iter().map(|v| (v * rot).re / mean).collect();
         let pos = z.iter().filter(|&&v| v > 0.0).count();
         let constant = pos.max(z.len() - pos) as f32 >= 0.9 * z.len() as f32;
-        out.push(Binary { z, constant });
+        out.push(Binary { bin, z, constant });
     }
     out
 }

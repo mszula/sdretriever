@@ -23,7 +23,7 @@ const MOST_DB: f32 = 45.0;
 /// Symbols over which the carrier's phase is followed (an odd number, the symbol in the middle).
 const WINDOW: usize = 33;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Constellation {
     /// bpsk, qpsk, oqpsk, pi4_dqpsk, dqpsk, d8psk, sdpsk, qam16, qam64, fsk4
     pub modulation: &'static str,

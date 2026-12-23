@@ -380,6 +380,26 @@ fn frame_position(sym: &[Vec<Complex32>], lay: &Layout, bin: &dyn Fn(usize) -> u
     Some((68 - i % 68) % 68)
 }
 
+/// The equalised data cells of the first `most` symbols in carrier order, for the constellation (`constellation.rs`):
+/// as `read` takes them, before the symbol interleaver, which only reorders them. Empty when the continual pilots or
+/// the TPS do not say where the scattered ones are.
+pub(crate) fn cells(sym: &[Vec<Complex32>], mode: u8, most: usize) -> Vec<Complex32> {
+    let Some(lay) = Layout::new(mode) else { return Vec::new() };
+    if sym.len() < 8 || sym[0].len() != lay.n {
+        return Vec::new();
+    }
+    let Some(whole) = whole_offset(sym, &lay) else { return Vec::new() };
+    let (n, kc) = (lay.n as i64, (lay.kmax / 2) as i64);
+    let bin = |k: usize| (k as i64 - kc + whole).rem_euclid(n) as usize;
+    let Some(l0) = frame_position(sym, &lay, &bin) else { return Vec::new() };
+    let maps: Vec<SymbolMap> = (0..4).map(|l| lay.map(l)).collect();
+    let mut out = Vec::new();
+    for (r, y) in sym.iter().enumerate().take(most) {
+        out.extend(equalise(&maps[(l0 + r) % 4], 1.0, &|k| y[bin(k)]).into_iter().map(|(z, _)| z));
+    }
+    out
+}
+
 /// DVB-T's data from the demodulated symbols of a capture (as `ofdm::demodulate` gives them, the fractional
 /// frequency error taken out), its TPS fields as their numbers. It decodes about `max_bits` bits at most, and stops
 /// when every service has its name.
