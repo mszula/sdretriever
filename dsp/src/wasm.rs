@@ -1215,7 +1215,15 @@ pub fn synth_fm(fs: f64, seconds: f64, offsets: &[f64], ids: &[u32], seed: u32) 
         .zip(ids)
         .map(|(&o, &id)| {
             let (ps, rt, pi, pty) = NAMES[id as usize % NAMES.len()];
-            crate::rds_synth::SynthStation { offset_hz: o, pi, ps: ps.into(), rt: rt.into(), pty, level: 0.25 }
+            // RT+ marks the artist (4) and title (1) where the text names them; the first station's broadcaster
+            // has two more programmes (EON)
+            let tags = match pi {
+                0x3202 => vec![(4, 11, 14), (1, 28, 4)],
+                0x3204 => vec![(4, 0, 6), (1, 9, 20)],
+                _ => Vec::new(),
+            };
+            let others = if pi == 0x3201 { vec![(0x3211, "RADIO 2 ".into()), (0x3221, "RADIO 3 ".into())] } else { Vec::new() };
+            crate::rds_synth::SynthStation { offset_hz: o, pi, ps: ps.into(), rt: rt.into(), pty, level: 0.25, tags, others }
         })
         .collect();
     crate::rds_synth::synth_cs8(fs, seconds, &stations, 0.03, seed as u64)

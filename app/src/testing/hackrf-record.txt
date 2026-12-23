@@ -734,7 +734,7 @@
 141799.821 usb: 0 commands, 1 reads, bc8778db6a
 141857.309 rds.worker type=mpx samples=[Float32Array 52432]
 141857.309 post type=audio samples=[Float32Array 20972] rate=45600
-141857.309 post type=listenRds station=null powerDb=-17.77 open=true
+141857.309 post type=listenRds station=null powerDb=-17.78 open=true
 141857.309 usb: 0 commands, 1 reads, bc8778db6a
 141914.797 rds.worker type=mpx samples=[Float32Array 52428]
 141914.797 usb: 0 commands, 1 reads, bc8778db6a
@@ -1870,7 +1870,7 @@
 291249.138 post type=listening freqHz=100300000
 291249.138 usb: 7 commands, 6 reads, 21b3e08ef6
 291308.375 rds.worker type=mpx samples=[Float32Array 52432]
-291308.375 post type=listenRds station=null powerDb=-17.80 open=true
+291308.375 post type=listenRds station=null powerDb=-17.81 open=true
 291308.375 usb: 0 commands, 1 reads, bc8778db6a
 291365.863 rds.worker type=mpx samples=[Float32Array 52428]
 291365.863 post type=audio samples=[Float32Array 20972] rate=45600
@@ -1921,7 +1921,7 @@
 300736.326 post type=live start=194 values=[Float32Array 80]
 300736.326 rds.worker type=mpx samples=[Float32Array 52428]
 300736.326 post type=audio samples=[Float32Array 20968] rate=45600
-300736.326 post type=listenRds station=null powerDb=-17.77 open=true
+300736.326 post type=listenRds station=null powerDb=-17.78 open=true
 300736.326 usb: 0 commands, 1 reads, bc8778db6a
 300793.814 rds.worker type=mpx samples=[Float32Array 52428]
 300793.814 usb: 0 commands, 1 reads, bc8778db6a
@@ -2022,7 +2022,7 @@
 302690.909 usb: 0 commands, 1 reads, bc8778db6a
 302748.397 post type=live start=194 values=[Float32Array 80]
 302748.397 rds.worker type=mpx samples=[Float32Array 52428]
-302748.397 post type=listenRds station=null powerDb=-17.77 open=true
+302748.397 post type=listenRds station=null powerDb=-17.78 open=true
 302748.397 usb: 0 commands, 1 reads, bc8778db6a
 302805.884 rds.worker type=mpx samples=[Float32Array 52428]
 302805.884 post type=audio samples=[Float32Array 20972] rate=45600
@@ -2037,7 +2037,7 @@
 303035.835 post type=live start=194 values=[Float32Array 80]
 303035.835 rds.worker type=mpx samples=[Float32Array 52428]
 303035.835 post type=audio samples=[Float32Array 20972] rate=45600
-303035.835 post type=listenRds station=null powerDb=-17.77 open=true
+303035.835 post type=listenRds station=null powerDb=-17.78 open=true
 303035.835 usb: 0 commands, 1 reads, bc8778db6a
 303093.323 rds.worker type=mpx samples=[Float32Array 52428]
 303093.323 usb: 0 commands, 1 reads, bc8778db6a

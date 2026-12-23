@@ -372,6 +372,12 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   return (
     <Reads title={(named && rds.ps.trim()) || "RDS"}>
       {rds.rt && <p className="big">{rds.rt}</p>}
+      <Facts
+        rows={[
+          rds.artist || rds.title ? [tr("Song"), [rds.artist, rds.title].filter(Boolean).join(" – ")] : null,
+          rds.others?.length ? [tr("Other programmes"), rds.others.map((o) => o.ps).join(", ")] : null,
+        ]}
+      />
       <p className="muted">
         {joined(
           pty,

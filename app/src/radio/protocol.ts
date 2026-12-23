@@ -229,6 +229,11 @@ export type RdsStation = {
   groups: number;
   group_types: [string, number][];
   ps_complete: boolean;
+  /** RadioText+; absent in stations stored before it was read. */
+  artist?: string | null;
+  title?: string | null;
+  /** The broadcaster's other programmes (EON). */
+  others?: { pi: number; ps: string }[];
 };
 
 export type Evidence = { key: string; value: number; detail?: string };

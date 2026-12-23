@@ -1,6 +1,8 @@
 //! RDS from the FM MPX signal. The 57 kHz carrier comes from the tripled phase
 //! of the 19 kHz pilot, the bit clock too (a bit is 16 pilot periods), then biphase, differential decoding,
-//! 26-bit blocks with CRC and offset words, groups 0A/0B (name, AF), 2A/2B (RadioText), 4A (clock).
+//! 26-bit blocks with CRC and offset words, groups 0A/0B (name, AF), 2A/2B (RadioText), 4A (clock), RadioText+ (the
+//! artist and title its tags mark in the RadioText, announced in 3A) and 14A (EON: the names of the broadcaster's other
+//! programmes).
 //!
 //! This works at any MPX sample rate (filters scale with it) and does not name PTY codes:
 //! RDS (Europe) and RBDS (North America) use different tables, so naming belongs to the UI and its region.
@@ -13,6 +15,11 @@ use serde::Serialize;
 use crate::filter::{convolve_same, lowpass, taps_for};
 
 const REF_FS: f64 = 228e3; // tap counts below are for 228 kHz and scaled from there
+/// The open data application RadioText+ (RDS Forum R06/040), and the content types read from its tags.
+pub const RTPLUS_AID: u16 = 0x4BD7;
+const TITLE: u8 = 1;
+const ARTIST: u8 = 4;
+const BAND: u8 = 9;
 const PILOT_HZ: f64 = 19e3;
 
 /// EBU character set (G0) for codes 0x80–0xFF.
@@ -242,6 +249,19 @@ pub struct Station {
     pub group_types: Vec<(String, u32)>,
     /// Name complete (all four segments heard).
     pub ps_complete: bool,
+    /// What RadioText+ marks in the RadioText, while the station says an item is running and once the marked
+    /// characters came whole.
+    pub artist: Option<String>,
+    pub title: Option<String>,
+    /// The broadcaster's other programmes (EON), those whose name came whole.
+    pub others: Vec<Other>,
+}
+
+/// Another programme of the same broadcaster: its PI and name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Other {
+    pub pi: u16,
+    pub ps: String,
 }
 
 #[derive(Default)]
@@ -260,6 +280,14 @@ pub struct Accumulator {
     clock: Option<Clock>,
     types: HashMap<String, u32>,
     groups: u32,
+    /// The group that carries RT+, from its 3A announcement.
+    rtplus: Option<(u16, u16)>,
+    /// RT+ tags by content type: where in the RadioText, how long. The item toggle and running bits of the latest.
+    tags: HashMap<u8, (usize, usize)>,
+    item: Option<bool>,
+    running: bool,
+    /// Other programmes' names by PI, with the segments heard.
+    eon: std::collections::BTreeMap<u16, ([char; 8], u8)>,
 }
 
 impl Accumulator {
@@ -281,6 +309,12 @@ impl Accumulator {
                 self.tp.0 += 1
             } else {
                 self.tp.1 += 1
+            }
+            if self.rtplus == Some((t, ver)) {
+                if let (Some(c), Some(d)) = (g.c, g.d) {
+                    self.rtplus_tags(g.b, c, d);
+                }
+                continue;
             }
             match (t, ver) {
                 (0, _) => {
@@ -312,6 +346,7 @@ impl Accumulator {
                         self.rt = vec!['\0'; 64];
                         self.rt_seen = 0;
                         self.rt_end = None;
+                        self.tags.clear();
                     }
                     self.rt_ab = Some(ab);
                     let seg = (g.b & 0xF) as usize;
@@ -335,7 +370,45 @@ impl Accumulator {
                         self.clock = Some(clock(g.b, c, d));
                     }
                 }
+                (3, 0) => {
+                    // an open data application: B's last five bits name the group that carries it, D is its AID
+                    let (at, at_ver) = (g.b >> 1 & 0xF, g.b & 1);
+                    if g.d == Some(RTPLUS_AID) && !matches!(at, 0 | 2 | 3 | 4 | 14 | 15) {
+                        self.rtplus = Some((at, at_ver));
+                    }
+                }
+                (14, 0) => {
+                    // EON: variants 0-3 carry the other programme's name two characters at a time, D its PI
+                    if let (Some(c), Some(d)) = (g.c, g.d) {
+                        let seg = (g.b & 0xF) as usize;
+                        if seg < 4 && d != pi {
+                            let (ps, seen) = self.eon.entry(d).or_insert((['\0'; 8], 0));
+                            ps[2 * seg] = char_of(c >> 8);
+                            ps[2 * seg + 1] = char_of(c & 0xFF);
+                            *seen |= 1 << seg;
+                        }
+                    }
+                }
                 _ => {}
+            }
+        }
+    }
+
+    /// An RT+ group: two tags, each a content type, a start and a length less one (the second's in five bits).
+    fn rtplus_tags(&mut self, b: u16, c: u16, d: u16) {
+        let toggle = b >> 4 & 1 == 1;
+        // a new item: what the tags said about the one before no longer holds
+        if self.item.is_some_and(|x| x != toggle) {
+            self.tags.clear();
+        }
+        self.item = Some(toggle);
+        self.running = b >> 3 & 1 == 1;
+        let first = (((b & 7) << 3 | c >> 13) as u8, (c >> 7 & 0x3F) as usize, (c >> 1 & 0x3F) as usize + 1);
+        let second = (((c & 1) << 5 | d >> 11) as u8, (d >> 5 & 0x3F) as usize, (d & 0x1F) as usize + 1);
+        for (ct, start, len) in [first, second] {
+            // content type 0 is a placeholder
+            if ct != 0 && start + len <= 64 {
+                self.tags.insert(ct, (start, len));
             }
         }
     }
@@ -363,7 +436,27 @@ impl Accumulator {
             groups: self.groups,
             group_types,
             ps_complete: self.ps_seen == 0xF,
+            artist: self.tagged(ARTIST, end).or_else(|| self.tagged(BAND, end)),
+            title: self.tagged(TITLE, end),
+            others: self
+                .eon
+                .iter()
+                .filter(|(_, (_, seen))| *seen == 0xF)
+                .map(|(&pi, (ps, _))| Other { pi, ps: ps.iter().collect::<String>().trim().to_string() })
+                .filter(|o| !o.ps.is_empty())
+                .collect(),
         })
+    }
+
+    /// The RadioText an RT+ tag marks, while an item runs and once its characters all came, before the text's end.
+    fn tagged(&self, ct: u8, end: usize) -> Option<String> {
+        let &(start, len) = self.tags.get(&ct)?;
+        let chars = self.rt.get(start..start + len)?;
+        if !self.running || start + len > end || chars.contains(&'\0') {
+            return None;
+        }
+        let s = chars.iter().collect::<String>().trim().to_string();
+        (!s.is_empty()).then_some(s)
     }
 }
 
@@ -414,6 +507,74 @@ mod tests {
         assert_eq!(s.pty, Some(st.pty));
         let c = s.clock.expect("clock");
         assert_eq!(c.offset_min, 60);
+    }
+
+    #[test]
+    fn reads_the_rtplus_item_and_the_other_programmes() {
+        let fs = 2.28e6;
+        let rt = "Teraz gra: Zespol Testowy - Demo";
+        let st = SynthStation {
+            rt: rt.into(),
+            tags: vec![(ARTIST, 11, 14), (TITLE, 28, 4)],
+            others: vec![(0x3A21, "DRUGI   ".into()), (0x3A31, " TRZECI ".into())],
+            ..SynthStation::example(-250e3)
+        };
+        // the cycle is longer than a capture: two, which the app adds up as here
+        let mut acc = Accumulator::new();
+        for seed in [3, 11] {
+            let iq = cs8_to_complex(&synth_cs8(fs, 3.0, std::slice::from_ref(&st), 0.02, seed));
+            let (mpx, fs_mpx, _) = mpx_of(&iq, fs, -250e3);
+            acc.add(&decode_mpx(&mpx, fs_mpx).groups);
+        }
+        let s = acc.station().expect("RDS");
+        assert_eq!(s.rt, rt);
+        assert_eq!(s.artist.as_deref(), Some("Zespol Testowy"));
+        assert_eq!(s.title.as_deref(), Some("Demo"));
+        assert_eq!(s.others, vec![Other { pi: 0x3A21, ps: "DRUGI".into() }, Other { pi: 0x3A31, ps: "TRZECI".into() }]);
+        // a station without them says nothing of the kind
+        let iq = cs8_to_complex(&synth_cs8(fs, 3.0, &[SynthStation::example(-250e3)], 0.02, 3));
+        let (mpx, fs_mpx, _) = mpx_of(&iq, fs, -250e3);
+        let mut acc = Accumulator::new();
+        acc.add(&decode_mpx(&mpx, fs_mpx).groups);
+        let s = acc.station().expect("RDS");
+        assert_eq!((s.artist, s.title, s.others.len()), (None, None, 0));
+    }
+
+    #[test]
+    fn rtplus_waits_for_the_whole_text_and_a_running_item() {
+        let pi = 0x3A01;
+        let text = |seg: u16, s: &[u8; 4]| Group {
+            a: pi,
+            b: 2 << 12 | seg,
+            c: Some(u16::from_be_bytes([s[0], s[1]])),
+            d: Some(u16::from_be_bytes([s[2], s[3]])),
+        };
+        let announce = Group { a: pi, b: 3 << 12 | 11 << 1, c: Some(0), d: Some(RTPLUS_AID) };
+        // the artist from character 0, four long; the title from 5, three long
+        let tags = |toggle: u16, running: u16| Group {
+            a: pi,
+            b: 11 << 12 | toggle << 4 | running << 3 | (ARTIST >> 3) as u16,
+            c: Some(((ARTIST & 7) as u16) << 13 | 3 << 1 | (TITLE >> 5) as u16),
+            d: Some(((TITLE & 0x1F) as u16) << 11 | 5 << 5 | 2),
+        };
+        let mut acc = Accumulator::new();
+        // tags before the announcement mean nothing yet
+        acc.add(&[tags(0, 1), text(0, b"ABBA")]);
+        assert_eq!(acc.station().unwrap().artist, None);
+        acc.add(&[announce, tags(0, 1)]);
+        let s = acc.station().unwrap();
+        // the title's characters have not all come
+        assert_eq!((s.artist.as_deref(), s.title.as_deref()), (Some("ABBA"), None));
+        acc.add(&[text(1, b" SOS")]);
+        let s = acc.station().unwrap();
+        assert_eq!((s.artist.as_deref(), s.title.as_deref()), (Some("ABBA"), Some("SOS")));
+        // between items
+        acc.add(&[tags(0, 0)]);
+        assert_eq!(acc.station().unwrap().title, None);
+        // a new RadioText drops the tags of the one before
+        acc.add(&[tags(0, 1), Group { b: 2 << 12 | 1 << 4, ..text(0, b"NEWS") }]);
+        let s = acc.station().unwrap();
+        assert_eq!((s.artist, s.title), (None, None));
     }
 
     #[test]

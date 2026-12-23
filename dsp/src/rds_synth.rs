@@ -1,7 +1,7 @@
 //! Synthetic FM broadcast stations with stereo pilot and RDS, as int8 cs8 like HackRF records. Used by the tests
 //! and by `examples/rds_synth.rs`.
 
-use crate::rds::crc10;
+use crate::rds::{RTPLUS_AID, crc10};
 
 #[derive(Clone, Debug)]
 pub struct SynthStation {
@@ -15,6 +15,10 @@ pub struct SynthStation {
     pub pty: u8,
     /// Amplitude relative to full scale.
     pub level: f32,
+    /// RadioText+ tags (content type, start, length), up to two, sent in 11A after a 3A announcement.
+    pub tags: Vec<(u8, u8, u8)>,
+    /// The broadcaster's other programmes (PI, name of exactly 8 characters), sent in 14A.
+    pub others: Vec<(u16, String)>,
 }
 
 impl SynthStation {
@@ -26,6 +30,8 @@ impl SynthStation {
             rt: "Syntetyczna stacja do testow dekodera".into(),
             pty: 10,
             level: 0.5,
+            tags: Vec::new(),
+            others: Vec::new(),
         }
     }
 }
@@ -33,7 +39,8 @@ impl SynthStation {
 const WORDS: [u16; 4] = [0x0FC, 0x198, 0x168, 0x1B4]; // offsets A, B, C, D
 
 /// Group sequence like a real station's: the name (0A, 4 segments) interleaved with RadioText (2A, 16
-/// segments), so the name repeats four times per cycle, then the clock (4A).
+/// segments), so the name repeats four times per cycle, RT+ (3A once, 11A after every fourth segment) and EON (14A)
+/// where the station has them, then the clock (4A).
 fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
     let ps = st.ps.as_bytes();
     let mut rt: Vec<u8> = st.rt.bytes().collect();
@@ -52,6 +59,18 @@ fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
         let b = (2 << 12) | b_common | seg;
         let s = seg as usize * 4;
         g.push([st.pi, b, (rt[s] as u16) << 8 | rt[s + 1] as u16, (rt[s + 2] as u16) << 8 | rt[s + 3] as u16]);
+        if !st.tags.is_empty() && seg % 4 == 3 {
+            g.push(rtplus(st, b_common));
+        }
+    }
+    if !st.tags.is_empty() {
+        g.insert(0, [st.pi, (3 << 12) | b_common | 11 << 1, 0, RTPLUS_AID]);
+    }
+    for (pi, name) in &st.others {
+        let n = name.as_bytes();
+        for seg in 0..4 {
+            g.push([st.pi, (14 << 12) | b_common | seg as u16, (n[2 * seg] as u16) << 8 | n[2 * seg + 1] as u16, *pi]);
+        }
     }
     // 2026-12-03 12:30 UTC, local offset +60 min; MJD 61377
     let mjd: u32 = 61377;
@@ -61,6 +80,16 @@ fn groups(st: &SynthStation) -> Vec<[u16; 4]> {
     let d = (hour & 0xF) << 12 | minute << 6 | 2; // +2 × 30 min
     g.push([st.pi, b, c, d]);
     g
+}
+
+/// An RT+ group (11A) with the station's tags: item running, toggle 0.
+fn rtplus(st: &SynthStation, b_common: u16) -> [u16; 4] {
+    let tag = |i: usize| st.tags.get(i).map_or((0, 0, 0), |&(ct, s, l)| (ct as u16, s as u16, l as u16 - 1));
+    let ((ct1, s1, l1), (ct2, s2, l2)) = (tag(0), tag(1));
+    let b = (11 << 12) | b_common | 1 << 3 | ct1 >> 3;
+    let c = (ct1 & 7) << 13 | s1 << 7 | l1 << 1 | ct2 >> 5;
+    let d = (ct2 & 0x1F) << 11 | s2 << 5 | l2 & 0x1F;
+    [st.pi, b, c, d]
 }
 
 /// Differentially encoded RDS bits of the group cycle, repeated to fill `count` bits, starting `start` bits in
