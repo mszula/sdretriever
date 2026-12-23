@@ -72,7 +72,9 @@ units differ. What depends on the region goes to `app/src/region.ts`, and everyt
    This is how the other decoders are tested.
 3. Add `dsp/examples/<name>.rs`, which runs it on a `.cs8` recording, and describe it in
    [docs/decoders.md](docs/decoders.md).
-4. Try it on real recordings, also of other signals. It should stay silent on those.
+4. Try it on real recordings, also of other signals. It should stay silent on those. If you have a folder of them,
+   `cargo run --release --example recordings` shows what your change did to all of them at once
+   ([docs/decoders.md](docs/decoders.md#all-recordings-at-once)).
 5. Export it in `dsp/src/wasm.rs`, and connect it to recognition in `classify.rs` or as a listening mode in the app. One
    that follows a stream gets its session in `app/src/radio/sessions.ts`, which serves every radio.
 6. If recognition can now give a different answer for the same signal, raise `RECOGNITION_VERSION` in

@@ -1197,6 +1197,14 @@ impl Identifier {
     }
 }
 
+/// For native code, which has no JsValue (examples/recordings.rs).
+impl Identifier {
+    /// What `identify` says of each target, for serde to write.
+    pub fn recognise(&mut self, cs8: &[u8], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64], keys: Vec<String>) -> Vec<impl Serialize + use<>> {
+        self.identified(cs8, fs, center_hz, offsets, widths, keys)
+    }
+}
+
 impl Default for Identifier {
     fn default() -> Self {
         Self::new()

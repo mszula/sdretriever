@@ -16,6 +16,32 @@ cargo run --release --example identify -- FILE.cs8 2280000 98000000 98250000 200
 `identify` runs the same path as the app: features, class, then the decoders that could confirm it. Its arguments are the
 sample rate, the centre of the recording, the signal's frequency and its width, all in Hz.
 
+## All recordings at once
+
+The tests run on synthetic signals. What a change does to real ones shows in `recordings`, which takes every recording
+in `skany/` (git ignores it; `--dir` takes another folder) through the app's recognition and compares what was read with
+the last run you accepted:
+
+```bash
+cargo run --release --example recordings                # what differs, and the exit code 1 if anything does
+cargo run --release --example recordings -- 2427 dab_   # only files with one of these in their path
+cargo run --release --example recordings -- --accept    # what it reads now is right
+```
+
+A signal that lost its name is marked `LOST`, one that got a name `gained`, and any other that reads differently
+`changed`, each with the fields that differ. Measurements that moved are only counted (`--all` lists the larger moves),
+because every change to a filter moves them. The first run accepts everything, and so does a recording's first time.
+
+It reads `.cs8` files and the `.sigmf` archives that the app saves. `sdretriever.dumpCaptures()` names its files so that
+the tool knows where and how fast they were recorded. For any other `.cs8`, put a line `NAME fc=433920000 fs=2280000` in
+a `recordings.txt` beside it. The detector picks the signals to look at, once for each recording, so that later runs
+compare the same ones; `--find` picks them again.
+
+The accepted results are in `accepted.json` in the same folder. They name what was heard, cells and addresses included,
+so keep them out of the repository like the recordings. The tool runs what the app runs on a capture, and APRS. Not in it:
+rtl_433, the pulse captures of radars, and what only a followed stream gives (DAB's sound, a TV picture, Meteor's
+pictures).
+
 ## From sweep to signal
 
 - `sweep.rs` assembles the HackRF's hardware sweep the way `hackrf_sweep` does. `rtl_sweep.rs` does the same in software

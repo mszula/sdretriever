@@ -40,6 +40,7 @@ Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433
 
 ```bash
 cd dsp && cargo test --release     # always --release: the DSP tests are slow without it
+cd dsp && cargo run --release --example recordings   # what a change did to the real recordings in skany/
 cd app && npm test                 # node's test runner on src/*.test.ts
 cd app && npm run typecheck
 cd app && npm run dsp              # rebuild the WASM after a change in dsp/
