@@ -669,6 +669,8 @@ export type TsSummary = {
   services: TsService[];
   /** Seconds since 1970 from the TDT. */
   utc: number | null;
+  /** The region's offset from UTC in minutes, from the TOT. */
+  local_offset_min?: number | null;
   packets: number;
   errors: number;
 };
@@ -684,6 +686,10 @@ export type TsService = {
   streams: string[];
   /** The programme on now (EIT present/following). */
   now: string | null;
+  /** The programme on next (EIT present/following, section 1). */
+  next?: string | null;
+  /** The channel number the broadcaster gives it (NIT logical channel number descriptor). */
+  lcn?: number | null;
   scrambled: boolean;
 };
 

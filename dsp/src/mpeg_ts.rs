@@ -23,6 +23,8 @@ pub struct Summary {
     pub services: Vec<Service>,
     /// From the TDT, in seconds since 1970.
     pub utc: Option<u64>,
+    /// The region's offset from UTC in minutes, from the TOT; None when no TOT came.
+    pub local_offset_min: Option<i32>,
     pub packets: u32,
     /// Packets the demodulator flagged as broken, and continuity counters that skipped.
     pub errors: u32,
@@ -39,6 +41,10 @@ pub struct Service {
     pub streams: Vec<&'static str>,
     /// Title of the event the EIT says is on now.
     pub now: Option<String>,
+    /// Title of the event the EIT says is on next.
+    pub next: Option<String>,
+    /// Its channel number from the NIT (logical channel number descriptor), where the broadcaster gives one.
+    pub lcn: Option<u16>,
     pub scrambled: bool,
 }
 
@@ -72,6 +78,8 @@ pub struct Demux {
     programs: BTreeMap<u16, Program>,
     named: BTreeMap<u16, Named>,
     now: BTreeMap<u16, String>,
+    next: BTreeMap<u16, String>,
+    lcn: BTreeMap<u16, u16>,
     nit_pid: Option<u16>,
     s: Summary,
     /// PIDs whose packets are handed on whole (the streams of a programme being watched), and those packets.
@@ -155,9 +163,20 @@ impl Demux {
     fn section(&mut self, pid: u16, s: &[u8]) {
         let tid = s[0];
         if s[1] & 0x80 == 0 {
-            // short sections: only the TDT is of use
-            if pid == 0x14 && tid == 0x70 && s.len() >= 8 {
+            // short sections: the TDT (time) and the TOT (time plus the region's offset from UTC)
+            if pid == 0x14 && (tid == 0x70 || tid == 0x73) && s.len() >= 8 {
                 self.s.utc = mjd_utc(&s[3..8]);
+                // the TOT carries a CRC and a descriptor loop; 0x58 (local time offset) gives the offset in BCD HHMM
+                if tid == 0x73 && crc32_mpeg(s) == 0 {
+                    let dll = (s.get(8).copied().unwrap_or(0) as usize & 0x0F) << 8 | s.get(9).copied().unwrap_or(0) as usize;
+                    if let Some(d) = s.get(10..(10 + dll).min(s.len())) {
+                        if let Some((_, c)) = descriptors(d).find(|&(t, _)| t == 0x58).filter(|(_, c)| c.len() >= 6) {
+                            let bcd = |b: u8| (b >> 4) as i32 * 10 + (b & 0x0F) as i32;
+                            let mins = bcd(c[4]) * 60 + bcd(c[5]);
+                            self.s.local_offset_min = Some(if c[3] & 1 == 1 { -mins } else { mins });
+                        }
+                    }
+                }
             }
             return;
         }
@@ -208,6 +227,22 @@ impl Demux {
                         self.s.network_name = Some(dvb_text(n));
                     }
                 }
+                // the transport-stream loop that follows carries each service's channel number (descriptor 0x83)
+                if let Some(ts) = body.get(2 + len..).filter(|t| t.len() >= 2) {
+                    let tsl = ((ts[0] as usize & 0x0F) << 8 | ts[1] as usize).min(ts.len() - 2);
+                    let mut at = 2;
+                    while at + 6 <= 2 + tsl {
+                        let dl = (ts[at + 4] as usize & 0x0F) << 8 | ts[at + 5] as usize;
+                        if let Some(d) = ts.get(at + 6..at + 6 + dl) {
+                            if let Some((_, c)) = descriptors(d).find(|&(t, _)| t == 0x83) {
+                                for e in c.chunks_exact(4) {
+                                    self.lcn.insert(u16::from_be_bytes([e[0], e[1]]), u16::from_be_bytes([e[2], e[3]]) & 0x03FF);
+                                }
+                            }
+                        }
+                        at += 6 + dl;
+                    }
+                }
             }
             (0x11, 0x42) => {
                 if self.s.ts_id.is_some_and(|t| t != ext) {
@@ -235,8 +270,8 @@ impl Demux {
                     at += 5 + len;
                 }
             }
-            (0x12, 0x4E) if s[6] == 0 => {
-                // section 0 of the present/following table is the event on now
+            (0x12, 0x4E) if s[6] <= 1 => {
+                // the present/following table: section 0 is the event on now, section 1 the one on next
                 let Some(ev) = body.get(6..) else { return };
                 if ev.len() < 12 {
                     return;
@@ -246,7 +281,7 @@ impl Demux {
                 if let Some((_, se)) = descriptors(d).find(|&(t, _)| t == 0x4D) {
                     if let Some(&nl) = se.get(3) {
                         if let Some(t) = se.get(4..4 + nl as usize).map(dvb_text).filter(|s| !s.is_empty()) {
-                            self.now.insert(ext, t);
+                            if s[6] == 0 { &mut self.now } else { &mut self.next }.insert(ext, t);
                         }
                     }
                 }
@@ -297,6 +332,8 @@ impl Demux {
                     kind: n.and_then(|n| n.kind),
                     streams: p.map(|p| p.streams.iter().map(|s| s.0).collect()).unwrap_or_default(),
                     now: self.now.get(&id).cloned(),
+                    next: self.next.get(&id).cloned(),
+                    lcn: self.lcn.get(&id).copied(),
                     scrambled: p.is_some_and(|p| p.ca) || n.is_some_and(|n| n.free_ca),
                 }
             })
@@ -517,10 +554,15 @@ pub mod synth {
     use super::{crc32_mpeg, PACKET};
     use std::collections::{BTreeMap, VecDeque};
 
-    /// A long section with its CRC-32: table `tid`, table extension `ext`, version 0, one section.
+    /// A long section with its CRC-32: table `tid`, table extension `ext`, version 0, its one section numbered 0.
     pub fn section(tid: u8, ext: u16, body: &[u8]) -> Vec<u8> {
+        section_n(tid, ext, 0, body)
+    }
+
+    /// The same, with a chosen section number (used as the last section number too).
+    pub fn section_n(tid: u8, ext: u16, secnum: u8, body: &[u8]) -> Vec<u8> {
         let len = 5 + body.len() + 4;
-        let mut s = vec![tid, 0xB0 | (len >> 8) as u8, len as u8, (ext >> 8) as u8, ext as u8, 0xC1, 0, 0];
+        let mut s = vec![tid, 0xB0 | (len >> 8) as u8, len as u8, (ext >> 8) as u8, ext as u8, 0xC1, secnum, secnum];
         s.extend_from_slice(body);
         let crc = crc32_mpeg(&s);
         s.extend_from_slice(&crc.to_be_bytes());
@@ -721,19 +763,45 @@ pub mod synth {
             }
             tables.push((0x11, section(0x42, self.ts_id, &sdt)));
             let nd = desc(0x40, &text(&self.network_name));
-            tables.push((0x10, section(0x40, self.network_id, &[&[0xF0, nd.len() as u8][..], &nd, &[0xF0, 0x00]].concat())));
+            // the transport-stream loop carries each service's channel number (descriptor 0x83): here 1, 2, 3…
+            let mut lcn = Vec::new();
+            for (i, s) in self.services.iter().enumerate() {
+                lcn.extend_from_slice(&[(s.id >> 8) as u8, s.id as u8, 0xFC, i as u8 + 1]);
+            }
+            let ld = desc(0x83, &lcn);
+            let ts_entry = [
+                &[(self.ts_id >> 8) as u8, self.ts_id as u8, (self.original_network_id >> 8) as u8, self.original_network_id as u8, 0xF0 | (ld.len() >> 8) as u8, ld.len() as u8][..],
+                &ld,
+            ]
+            .concat();
+            let ts_loop = [&[0xF0 | (ts_entry.len() >> 8) as u8, ts_entry.len() as u8][..], &ts_entry].concat();
+            tables.push((0x10, section(0x40, self.network_id, &[&[0xF0, nd.len() as u8][..], &nd, &ts_loop].concat())));
             let mjd = (self.utc / 86400 + 40587) as u16;
             let bcd = |v: u64| ((v / 10) << 4 | v % 10) as u8;
             let t = self.utc % 86400;
             let time = [(mjd >> 8) as u8, mjd as u8, bcd(t / 3600), bcd(t / 60 % 60), bcd(t % 60)];
             for s in self.services.iter().filter(|s| !s.now.is_empty()) {
-                let title = text(&s.now);
-                let se = desc(0x4D, &[&b"eng"[..], &[title.len() as u8], &title, &[0]].concat());
-                let ev = [&[0x00, 0x01][..], &time, &[0x00, 0x30, 0x00, 0x80 | (se.len() >> 8) as u8, se.len() as u8], &se].concat();
                 let head = [(self.ts_id >> 8) as u8, self.ts_id as u8, (self.original_network_id >> 8) as u8, self.original_network_id as u8, 0x01, 0x4E];
-                tables.push((0x12, section(0x4E, s.id, &[&head[..], &ev].concat())));
+                // the present/following table: section 0 is what is on now, section 1 what is on next
+                for (secnum, name) in [(0u8, s.now.as_str()), (1, "Up next")] {
+                    let title = text(name);
+                    let se = desc(0x4D, &[&b"eng"[..], &[title.len() as u8], &title, &[0]].concat());
+                    let ev = [&[0x00, 0x01][..], &time[..], &[0x00, 0x30, 0x00, 0x80 | (se.len() >> 8) as u8, se.len() as u8], &se].concat();
+                    tables.push((0x12, section_n(0x4E, s.id, secnum, &[&head[..], &ev].concat())));
+                }
             }
             tables.push((0x14, [&[0x70, 0x70, 0x05][..], &time].concat()));
+            // a TOT alongside the TDT: the same time plus a +2:00 local offset (descriptor 0x58)
+            let off = desc(0x58, &[b'P', b'L', 0x00, 0x00, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0]);
+            let mut tot = vec![0x73u8, 0, 0];
+            tot.extend_from_slice(&time);
+            tot.extend_from_slice(&[0xF0 | (off.len() >> 8) as u8, off.len() as u8]);
+            tot.extend_from_slice(&off);
+            let tl = tot.len() - 3 + 4;
+            (tot[1], tot[2]) = (0x70 | (tl >> 8) as u8, tl as u8);
+            let crc = crc32_mpeg(&tot);
+            tot.extend_from_slice(&crc.to_be_bytes());
+            tables.push((0x14, tot));
             for (pid, sec) in tables {
                 let cc = self.cc.entry(pid).or_insert(0);
                 self.queue.extend(packetize(pid, &[sec], cc));
@@ -847,7 +915,10 @@ mod tests {
         assert_eq!(s.services[0].streams, ["HEVC", "E-AC-3"]);
         assert_eq!(s.services[3].streams, ["AAC"]);
         assert_eq!(s.services[0].now.as_deref(), Some("Evening news"));
+        assert_eq!(s.services[0].next.as_deref(), Some("Up next"));
+        assert_eq!((s.services[0].lcn, s.services[3].lcn), (Some(1), Some(4)));
         assert_eq!(s.utc, Some(mux.utc));
+        assert_eq!(s.local_offset_min, Some(120));
     }
 
     #[test]
