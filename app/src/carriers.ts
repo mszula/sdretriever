@@ -1,7 +1,7 @@
 // Which of the LTE and 5G carriers found in a capture a detected piece of spectrum belongs to, and what a 5G cell says
 // about where it is. A capture often holds several operators' carriers, and the sweep breaks one carrier into pieces.
 import { lteWidthMhz } from "./plmn.ts";
-import type { Classification, Constellation, Identified, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
+import type { Classification, Constellation, GsmReport, Identified, LteCarrier, LteCell, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const lteWidth = (c: LteCarrier) =>
   // the width the cell gave in its MIB, else the occupied block it was found in
@@ -55,6 +55,16 @@ export function constellationAt(r: Pick<Identified, "constellation" | "carrier_c
 /** This carrier broadcasts SIB1 (operator, cell identity): k_SSB below 24 (TS 38.213, 4.1). The others work only
  *  beside an LTE cell, which tells the phones all they need. */
 export const nrNames = (c: NrCell) => !c.mib || c.mib.k_ssb < 24;
+
+/** The LTE cell its reference signals said is the strongest on the carrier. */
+export const strongestCell = (c: LteCarrier): LteCell | null => c.cells.find((x) => x.rsrp_db === 0) ?? null;
+
+/** How clearly one capture heard a cell, in dB: the strongest LTE cell's SINR, 5G's in its synchronisation signals,
+ *  NB-IoT's and GSM's SNR. */
+export function cellQuality(r: { lte?: LteCarrier | null; nr?: NrCell | null; nbiot?: NbiotCell | null; gsm?: GsmReport | null }): number | null {
+  const lte = r.lte ? strongestCell(r.lte)?.sinr_db : null;
+  return lte ?? r.nr?.snr_db ?? r.nbiot?.snr_db ?? r.gsm?.snr_db ?? null;
+}
 
 /** An NB-IoT carrier over several captures: SIB1 takes a couple of seconds to come round, so an earlier one may have read
  *  what this one missed, and which of a site's sectors is the strongest changes. */

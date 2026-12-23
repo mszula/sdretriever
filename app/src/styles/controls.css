@@ -229,6 +229,9 @@ a { color: inherit; }
 .meter { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
 .meter i { width: 3px; height: 6px; background: color-mix(in oklab, var(--ink) 24%, transparent); }
 .meter i.on { height: 14px; background: var(--ink); }
+.trend { display: inline-block; vertical-align: -2px; margin-left: 10px; overflow: visible; }
+.trend polyline { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+.trend circle { fill: var(--ink); }
 
 .rows { container-type: inline-size; }
 .rows > li { border-top: 1px solid var(--line); }

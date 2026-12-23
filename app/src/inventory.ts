@@ -16,7 +16,7 @@ import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, typ
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
-import { mergeNbiot } from "./carriers.ts";
+import { cellQuality, mergeNbiot } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
@@ -32,7 +32,11 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 35;
+export const RECOGNITION_VERSION = 36;
+
+/** A measurement of how clearly a capture heard something, dB. */
+export type Level = { at: number; db: number };
+const QUALITY_KEPT = 40;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -46,6 +50,8 @@ export type Identity = Classification & {
   nr?: NrCell;
   /** The narrowband IoT carrier. */
   nbiot?: NbiotCell;
+  /** How clearly each capture heard the cell on this carrier (`cellQuality`), oldest first. */
+  quality?: Level[];
   ble?: BleReport & { at: number };
   /** Aircraft heard here over all captures and tracking, each with when it was last heard. */
   adsb?: AdsbHeard;
@@ -728,6 +734,8 @@ export class Inventory {
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
+    const q = cellQuality({ lte, nr, nbiot, gsm });
+    if (q !== null) e.identity.quality = [...(old?.quality ?? []), { at: now, db: q }].slice(-QUALITY_KEPT);
     // where the capture found the signal, and how wide: under an answer it did not replace, only if it saw the same
     if (fresh || c.class === e.identity.class) {
       if (freq.measured !== null) e.identity.freqHz = freq.measured;

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { carriersAt, constellationAt, mergeNbiot, nrBand, nrCentres, nrNames } from "./carriers.ts";
+import { carriersAt, cellQuality, constellationAt, mergeNbiot, nrBand, nrCentres, nrNames, strongestCell } from "./carriers.ts";
 import type { Classification, Constellation, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const cls = (c: string): Classification => ({ class: c, family: "cellular", confidence: 0.95, evidence: [] }) as Classification;
@@ -118,4 +118,21 @@ test("an NB-IoT carrier keeps what earlier captures read, whichever of its secto
   // another cell altogether (another place): nothing carries over
   const elsewhere = cell({ pci: 5 });
   assert.equal(mergeNbiot(read, elsewhere), elsewhere);
+});
+
+test("a cell's quality is the strongest LTE cell's SINR, else what 5G, NB-IoT or GSM measured", () => {
+  const measured = {
+    ...lte(806e6),
+    cells: [
+      { pci: 5, above_db: 18, rsrp_db: -7, rsrq_db: -16, sinr_db: 2 },
+      { pci: 9, above_db: 12, rsrp_db: 0, rsrq_db: -10, sinr_db: 11 },
+      { pci: 14, above_db: 10, rsrp_db: null, rsrq_db: null, sinr_db: null },
+    ],
+  } as unknown as LteCarrier;
+  assert.equal(strongestCell(measured)?.pci, 9);
+  assert.equal(cellQuality({ lte: measured, nr: nr(806e6) }), 11);
+  // stored before cells were measured, or none measurable: the 5G cell's
+  assert.equal(cellQuality({ lte: lte(806e6), nr: nr(806e6) }), 14);
+  assert.equal(cellQuality({ nbiot: { snr_db: 6 } as NbiotCell }), 6);
+  assert.equal(cellQuality({}), null);
 });

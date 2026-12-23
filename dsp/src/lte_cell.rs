@@ -1025,6 +1025,71 @@ fn subframe0_parity(y: &[Complex32], pos: usize, pci: u16, tdd: bool) -> Option<
     Some(if score >= 0.0 { first } else { first + 9600 })
 }
 
+/// Measures each cell on its port-0 reference signals in the central six resource blocks (TS 36.214, 5.1.1 and
+/// 5.1.3), at the timing of its own PSS, in the subframes that can never be MBSFN ones (0, 4, 5 and 9 in FDD; 0 and 5,
+/// downlink whatever the configuration, in TDD). A cell's power comes from the correlation of neighbouring reference
+/// signals: noise and the other cells correlate with neither, so they add nothing to it, and what they add to each
+/// signal's own power is the SINR's denominator. RSRQ divides it by the power of the whole symbols that carry them
+/// (RSSI). RSRP is given against the strongest cell measured. A cell too weak for the correlation to stand out of
+/// what the others leave in it gets no values.
+pub fn measure(y: &[Complex32], cells: &mut [crate::lte::Cell]) {
+    let Some(first) = cells.first() else { return };
+    let lay = Layout { n_rb: 6, n: 128 };
+    let stride = if first.tdd { 5 } else { 1 };
+    let mut y = y.to_vec();
+    let cfo = cfo_cp(&y, lay, (first.pos + 9600 - lay.pss_offset(first.tdd)) % (1920 * stride), stride);
+    Mixer::new(cfo, FS_1).process(&mut y);
+    let demod = Demod::new(lay);
+    let powers: Vec<Option<f32>> = cells
+        .iter_mut()
+        .map(|c| {
+            let p0 = subframe0_parity(&y, c.pos, c.pci, c.tdd)?;
+            let (s, e, rssi) = reference_power(&demod, &y, p0 - lay.pss_offset(c.tdd), c.pci, c.tdd)?;
+            c.rsrq_db = Some(10.0 * (s / (12.0 * rssi)).log10());
+            c.sinr_db = Some(10.0 * (s / (e - s).max(s * 1e-4)).log10());
+            Some(s)
+        })
+        .collect();
+    let top = powers.iter().flatten().fold(0f32, |m, &s| m.max(s));
+    for (c, s) in cells.iter_mut().zip(powers) {
+        c.rsrp_db = s.map(|s| 10.0 * (s / top).log10());
+    }
+}
+
+/// A cell's reference signal power (the correlation of neighbouring port-0 reference signals), their own power and
+/// that of the symbols carrying them, each per resource element, from its subframe 0 at `start` on.
+fn reference_power(demod: &Demod, y: &[Complex32], start: usize, pci: u16, tdd: bool) -> Option<(f32, f32, f32)> {
+    let (mut s, mut pairs) = (Complex32::default(), 0usize);
+    let (mut e, mut refs) = (0f32, 0usize);
+    let (mut p, mut res) = (0f32, 0usize);
+    let mut j = 0;
+    while let Some(g) = demod.subframe(y, start + 1920 * j) {
+        let sf = j % 10;
+        j += 1;
+        if !(sf % 5 == 0 || !tdd && sf % 5 == 4) {
+            continue;
+        }
+        for l in 0..14 {
+            let ps = crs(demod.lay, pci, 0, sf, l);
+            if ps.is_empty() {
+                continue;
+            }
+            let h: Vec<Complex32> = ps.iter().map(|&(k, v)| g[l][k] * v.conj()).collect();
+            for w in h.windows(2) {
+                s += w[0] * w[1].conj();
+            }
+            pairs += h.len() - 1;
+            e += h.iter().map(|v| v.norm_sqr()).sum::<f32>();
+            refs += h.len();
+            p += g[l].iter().map(|v| v.norm_sqr()).sum::<f32>();
+            res += g[l].len();
+        }
+    }
+    let (s, e) = (s.norm() / pairs.max(1) as f32, e / refs.max(1) as f32);
+    // what the other cells and the noise leave in the correlation is about e/√pairs
+    (pairs >= 40 && s > 3.0 * e / (pairs as f32).sqrt()).then(|| (s, e, p / res as f32))
+}
+
 /// Reads the MIB and SIB1 of cell `pci` (or of the strongest cell) on the carrier at `offset_hz`, in FDD or TDD
 /// (as `tdd` says, or as the cell's SSS does).
 pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Option<bool>) -> Option<CellInfo> {
@@ -1678,6 +1743,42 @@ mod tests {
             let (clean, noisy) = (mer(ports, 0.02), mer(ports, 0.1));
             assert!(clean > 20.0 && noisy < clean - 6.0 && noisy > 4.0, "{ports} ports: {clean} {noisy}");
         }
+    }
+
+    #[test]
+    fn reference_signal_measurements() {
+        // port 0's reference signals have unit power through a channel of gain 1: SINR 1/(2σ²) at any sample rate
+        for (noise, want) in [(0.1f32, 17.0f32), (0.2, 11.0)] {
+            for c in [cell(2, 25, false), tdd_cell(2, 2, 25, false)] {
+                let (x, fs) = synth::downlink(&c, 80, noise, 9);
+                let k = crate::lte::decode_near(&x, fs, 800e6, 0.0, 0.0).expect("a carrier");
+                let m = k.cells.iter().find(|m| m.pci == c.pci).expect("the cell");
+                let sinr = m.sinr_db.expect("SINR");
+                assert!((sinr - want).abs() < 1.5, "noise {noise}, TDD {}: SINR {sinr} dB, not {want}", c.tdd.is_some());
+                let rsrq = m.rsrq_db.expect("RSRQ");
+                assert!((-12.0..-3.0).contains(&rsrq), "noise {noise}: RSRQ {rsrq} dB");
+                assert_eq!(m.rsrp_db, Some(0.0));
+            }
+        }
+        // a second cell 6 dB weaker, from another site (its frames start 130 µs later), on other subcarriers and with
+        // the other PSS
+        let (a, fs) = synth::downlink(&cell(2, 25, false), 80, 0.05, 4);
+        let (b, _) = synth::downlink(&synth::Cell { pci: 211, ..cell(1, 25, false) }, 80, 0.0, 5);
+        let x: Vec<Complex32> = a.iter().enumerate().map(|(i, a)| a + i.checked_sub(1000).map_or(Complex32::default(), |j| b[j] * 0.5)).collect();
+        let y = to_lte_rate(&x, fs, 0.0);
+        let mut cells = crate::lte::cells(&y);
+        cells.sort_by(|a, b| b.above_db.total_cmp(&a.above_db));
+        // under a cell 6 dB stronger the weak one's SSS hardly votes: its identity is given here, its timing is found
+        let weak = cells.iter_mut().find(|c| c.n2 == 1).expect("the weak cell's PSS");
+        assert_eq!(weak.pos, 835 + 250);
+        weak.pci = 211;
+        measure(&y, &mut cells);
+        let rsrp = |pci: u16| cells.iter().find(|m| m.pci == pci).and_then(|m| m.rsrp_db).unwrap_or_else(|| panic!("{pci}: {cells:?}"));
+        assert_eq!(rsrp(405), 0.0);
+        assert!((rsrp(211) + 6.0).abs() < 1.0, "{}", rsrp(211));
+        let rsrq: Vec<f32> = [405, 211].iter().map(|p| cells.iter().find(|m| m.pci == *p).unwrap().rsrq_db.unwrap()).collect();
+        // each against the power in its own symbols, which hold other parts of the strong cell's subframes
+        assert!((rsrq[0] - rsrq[1] - 6.0).abs() < 1.5, "{rsrq:?}");
     }
 
     #[test]

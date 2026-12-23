@@ -291,6 +291,24 @@ export function Meter({ db }: { db: number }) {
   );
 }
 
+/** A small line of values in dB, oldest on the left; nothing under three of them. */
+export function Trend({ values }: { values: number[] }) {
+  if (values.length < 3) return null;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const mid = (lo + hi) / 2;
+  const span = Math.max(hi - lo, 6);
+  const [w, h] = [72, 14];
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * (w - 3) + 1.5, h - 1.5 - ((v - mid) / span + 0.5) * (h - 3)]);
+  const last = pts[pts.length - 1];
+  return (
+    <svg className="trend" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={tr("{lo} to {hi} dB over the last {n} checks", { lo: num(lo), hi: num(hi), n: values.length })}>
+      <polyline points={pts.map((p) => p.join(",")).join(" ")} />
+      <circle cx={last[0]} cy={last[1]} r={2} />
+    </svg>
+  );
+}
+
 /** Names on the left, values on the right; rows without a value are left out. */
 export function Facts({ rows }: { rows: ([string, ReactNode] | null | false | undefined)[] }) {
   const shown = rows.filter((r): r is [string, ReactNode] => !!r && r[1] !== null && r[1] !== undefined && r[1] !== "");

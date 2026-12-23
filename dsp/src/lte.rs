@@ -34,6 +34,14 @@ pub struct Cell {
     pub sss_total: u32,
     /// The SSS sat where TDD puts it.
     pub tdd: bool,
+    /// Measured on its reference signals (`lte_cell::measure`): RSRP against the strongest cell on the carrier, since
+    /// the receiver's gain is not known, RSRQ and SINR, dB.
+    pub rsrp_db: Option<f32>,
+    pub rsrq_db: Option<f32>,
+    pub sinr_db: Option<f32>,
+    /// Where its PSS starts at 1.92 MS/s.
+    #[serde(skip)]
+    pub pos: usize,
 }
 
 /// 62 values onto 128 FFT bins: −31…−1 and +1…+31 (DC empty). Returns the bins' indices too.
@@ -232,7 +240,19 @@ pub fn cells(y: &[Complex32]) -> Vec<Cell> {
                 }
             }
             if let Some((n1, n, total, tdd)) = best {
-                out.push(Cell { pci: 3 * n1 + n2 as u16, n1, n2, above_db: 10.0 * ratio.log10(), sss_votes: n, sss_total: total, tdd });
+                out.push(Cell {
+                    pci: 3 * n1 + n2 as u16,
+                    n1,
+                    n2,
+                    above_db: 10.0 * ratio.log10(),
+                    sss_votes: n,
+                    sss_total: total,
+                    tdd,
+                    rsrp_db: None,
+                    rsrq_db: None,
+                    sinr_db: None,
+                    pos,
+                });
             }
         }
     }
@@ -557,6 +577,7 @@ pub fn decode_near(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, sp
     let y = to_lte_rate(iq, fs, best - center_hz);
     let mut cs: Vec<Cell> = cells(&y).into_iter().filter(|c| c.sss_votes as f32 >= 0.4 * c.sss_total as f32).collect();
     cs.sort_by(|a, b| b.above_db.total_cmp(&a.above_db));
+    crate::lte_cell::measure(&y, &mut cs);
     let tdd = cs.first().is_some_and(|c| c.tdd);
     let e = earfcn(best, tdd);
     Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0), earfcn: e.map(|x| x.1), tdd, cells: cs, cell: None })

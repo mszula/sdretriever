@@ -235,6 +235,21 @@ export type Evidence = { key: string; value: number; detail?: string };
 /** Mirrors `classify::Classification`. */
 export type Classification = { class: string; family: string; confidence: number; evidence: Evidence[] };
 
+/** Mirrors `lte::Cell`. RSRP is against the strongest cell measured on the carrier; the measurements are absent in
+ *  identities stored before they were made, null where the cell was too weak for them. */
+export type LteCell = {
+  pci: number;
+  n1: number;
+  n2: number;
+  above_db: number;
+  sss_votes: number;
+  sss_total: number;
+  tdd?: boolean;
+  rsrp_db?: number | null;
+  rsrq_db?: number | null;
+  sinr_db?: number | null;
+};
+
 /** Mirrors `lte::Carrier`: a carrier confirmed by its PSS/SSS, with the cells heard on it. */
 export type LteCarrier = {
   freq_hz: number;
@@ -244,7 +259,7 @@ export type LteCarrier = {
   earfcn: number | null;
   /** Time division duplex (absent in identities stored before it was told apart). */
   tdd?: boolean;
-  cells: { pci: number; n1: number; n2: number; above_db: number; sss_votes: number; sss_total: number; tdd?: boolean }[];
+  cells: LteCell[];
   /** MIB and SIB1 of the strongest cell (absent in identities stored before they were read). */
   cell?: LteCellInfo | null;
 };

@@ -176,6 +176,7 @@ export const detail: Dict = {
 
   // ---------- SignalDetail.tsx: card ----------
   "Signal": "Segnale",
+  "{lo} to {hi} dB over the last {n} checks": "da {lo} a {hi} dB negli ultimi {n} controlli",
   "Not identified yet": "Non ancora identificato",
   "Close": "Chiudi",
   "Stop listening": "Ferma l'ascolto",

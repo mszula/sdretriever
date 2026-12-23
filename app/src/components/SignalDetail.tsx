@@ -13,7 +13,7 @@ import type { Segment } from "../dial.ts";
 import { droneFacts, droneName, dronesOf, type HeardDrone } from "../drones.ts";
 import { isGlider } from "../gliders.ts";
 import { ago, clock, locale, num, tr, trn } from "../i18n.ts";
-import type { SeenNetwork, Sighting } from "../inventory.ts";
+import type { Identity, SeenNetwork, Sighting } from "../inventory.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { dabSettings, guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
 import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
@@ -22,7 +22,7 @@ import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
-import { nrBand, nrNames } from "../carriers.ts";
+import { nrBand, nrNames, strongestCell } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { isRadio, videoCodec } from "../tv.ts";
 import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
@@ -55,7 +55,7 @@ import { PlayKey, Reads, Rows } from "./parts.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
 import { SondeBlock } from "./Sonde.tsx";
-import { Button, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Why } from "./ui.tsx";
+import { Button, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Trend, Why } from "./ui.tsx";
 import { Waterfall } from "./Waterfall.tsx";
 
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
@@ -145,9 +145,9 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {!identity && !snap.recognition.enabled && <p className="muted">{tr("Recognition is turned off in Settings.")}</p>}
 
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
-      {identity?.lte && <LteBlock lte={identity.lte} />}
-      {identity?.nr && <NrBlock cell={identity.nr} />}
-      {identity?.nbiot && <NbiotBlock cell={identity.nbiot} />}
+      {identity?.lte && <LteBlock lte={identity.lte} trend={trendOf(identity, "lte")} />}
+      {identity?.nr && <NrBlock cell={identity.nr} trend={trendOf(identity, "nr")} />}
+      {identity?.nbiot && <NbiotBlock cell={identity.nbiot} trend={trendOf(identity, "nbiot")} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {drones.length > 0 && <DroneBlock drones={drones} home={home} />}
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
@@ -159,7 +159,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
       {identity?.class === "ais" && <AisBlock />}
-      {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={freq} />}
+      {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={freq} trend={trendOf(identity, "gsm")} />}
       {(identity?.sonde || canSonde || (snap.sonde && Math.abs(snap.sonde.freqHz - freq) < 10e3)) && (
         <SondeBlock freq={freq} emitterId={emitter?.id} saved={identity?.sonde ?? null} canFollow={canSonde} />
       )}
@@ -382,8 +382,25 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   );
 }
 
-function LteBlock({ lte }: { lte: LteCarrier }) {
+/** The cell quality line goes with the block whose reading it follows (`cellQuality`'s order). */
+function trendOf(i: Identity, kind: "lte" | "nr" | "nbiot" | "gsm"): number[] | undefined {
+  const lte = i.lte && strongestCell(i.lte)?.sinr_db != null;
+  const source = lte ? "lte" : i.nr ? "nr" : i.nbiot ? "nbiot" : i.gsm ? "gsm" : null;
+  return source === kind ? i.quality?.map((q) => q.db) : undefined;
+}
+
+/** A cell's measurements, and how the main one changed over the checks. */
+const signal = (text: string, trend?: number[]) => (
+  <>
+    {text}
+    {trend && <Trend values={trend} />}
+  </>
+);
+
+function LteBlock({ lte, trend }: { lte: LteCarrier; trend?: number[] }) {
   const cell = lte.cell ?? null;
+  const main = strongestCell(lte);
+  const db = (v: number) => `${num(v, 0)} dB`;
   const mib = cell?.mib ?? null;
   const sib = cell?.sib1 ?? null;
   const width = mib ? lteWidthMhz(mib.n_rb) : 0;
@@ -405,7 +422,10 @@ function LteBlock({ lte }: { lte: LteCarrier }) {
           sib && ["TAC", sib.tac],
           sib && [tr("eNodeB-cell"), joined(`${sib.enb_id}-${sib.local_cell}`, sib.barred && tr("barred"))],
           sib && ["ECI", sib.cell_id],
-          lte.cells.length > 0 ? ["PCI", lte.cells.map((c) => `${c.pci} (+${num(c.above_db)} dB)`).join(", ")] : cell && ["PCI", cell.pci],
+          lte.cells.length > 0
+            ? ["PCI", [...lte.cells].sort((a, b) => (b.rsrp_db ?? -99) - (a.rsrp_db ?? -99)).map((c) => (c.rsrp_db ? `${c.pci} (${db(c.rsrp_db)})` : String(c.pci))).join(", ")]
+            : cell && ["PCI", cell.pci],
+          main?.rsrq_db != null && main.sinr_db != null && [tr("Signal"), signal(`RSRQ ${db(main.rsrq_db)}, SINR ${db(main.sinr_db)}`, trend)],
         ]}
       />
       <p className="t-small muted">
@@ -423,7 +443,7 @@ function LteBlock({ lte }: { lte: LteCarrier }) {
   );
 }
 
-function NrBlock({ cell }: { cell: NrCell }) {
+function NrBlock({ cell, trend }: { cell: NrCell; trend?: number[] }) {
   const { mib, sib1: sib } = cell;
   const carrier = sib?.carrier ?? null;
   return (
@@ -436,6 +456,7 @@ function NrBlock({ cell }: { cell: NrCell }) {
           sib?.tac != null && ["TAC", sib.tac],
           sib && ["NCI", joined(String(sib.cell_id), mib?.barred && tr("barred"))],
           ["PCI", [cell.pci, ...cell.others].join(", ")],
+          [tr("Signal"), signal(`SINR ${num(cell.snr_db)} dB`, trend)],
         ]}
       />
       <p className="t-small muted">
@@ -625,7 +646,7 @@ function GnssBlock({ gnss }: { gnss: GnssHeard }) {
   );
 }
 
-function NbiotBlock({ cell }: { cell: NbiotCell }) {
+function NbiotBlock({ cell, trend }: { cell: NbiotCell; trend?: number[] }) {
   const named = cell.plmns.length > 0;
   return (
     <Reads title={named ? `${cell.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ")}, NB-IoT` : "NB-IoT"}>
@@ -636,6 +657,7 @@ function NbiotBlock({ cell }: { cell: NbiotCell }) {
           cell.enb_id !== null && cell.cell_id !== null && [tr("eNodeB-cell"), joined(`${cell.enb_id}-${cell.cell_id % 256}`, cell.barred === true && tr("barred"))],
           ["PCI", [cell.pci, ...cell.others].join(", ")],
           cell.mode && [tr("Placement"), nbiotPlace(cell.mode)],
+          [tr("Signal"), signal(`SNR ${num(cell.snr_db)} dB`, trend)],
         ]}
       />
       <p className="t-small muted">
@@ -970,7 +992,7 @@ function estimateText(e: Estimate, from: Point, fromYou: boolean): string {
     : tr("The transmitter is about {d} {dir} of the last spot, ±{r}.", { d, dir, r });
 }
 
-function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number }) {
+function GsmBlock({ gsm, freq, trend }: { gsm: GsmReport & { at: number }; freq: number; trend?: number[] }) {
   const ch = arfcnOf(freq);
   const neighbours = gsm.neighbours.filter((n) => n !== ch);
   return (
@@ -982,12 +1004,13 @@ function GsmBlock({ gsm, freq }: { gsm: GsmReport & { at: number }; freq: number
           gsm.cell_id !== null && [tr("Cell"), gsm.cell_id],
           ch !== null && ["ARFCN", ch],
           gsm.ncc !== null && gsm.bcc !== null && ["BSIC", `${gsm.ncc}${gsm.bcc}`],
+          [tr("Signal"), signal(`SNR ${num(gsm.snr_db)} dB`, trend)],
         ]}
       />
       <p>{neighbours.length ? tr("Neighbour cells on channels {list}.", { list: neighbours.join(", ") }) : tr("No neighbour list.")}</p>
       <p className="t-small muted">{tr("LAC is the area where the network looks for a phone. The cell ID points to an antenna on the mast.")}</p>
       <p className="t-small muted">
-        {joined(`SCH ${gsm.sch_ok}`, `BCCH ${gsm.bcch_ok}/${gsm.bcch_tried}`, `SI ${gsm.system_info.join(", ")}`, `${Math.round(gsm.snr_db)} dB`, ago(gsm.at))}
+        {joined(`SCH ${gsm.sch_ok}`, `BCCH ${gsm.bcch_ok}/${gsm.bcch_tried}`, `SI ${gsm.system_info.join(", ")}`, ago(gsm.at))}
       </p>
     </Reads>
   );

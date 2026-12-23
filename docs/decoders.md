@@ -184,6 +184,15 @@ reader then skips the uplink subframes, finds the PHICH and the control region a
 and reads DCI with TDD's extra fields. SIB1 says which of the seven configurations the cell uses. TDD has been checked on
 synthetic cells only.
 
+Every LTE cell found on a carrier is measured on its own reference signals, at the timing of its own PSS, in the central
+six resource blocks of the subframes that can never be MBSFN ones (TS 36.214). Its power is the correlation of
+neighbouring reference signals, which noise and the other cells do not add to; what they do add to each signal's own
+power gives the SINR, and the power of the whole symbols gives the RSRQ. The receiver's gain is not known, so RSRP is
+shown against the strongest cell, never in dBm. A cell too weak for its correlation to stand out of what the others
+leave in it gets no values. The card also draws how the strongest cell's SINR changed over the checks (5G's SINR in
+its synchronisation signals, NB-IoT's and GSM's SNR where there is no LTE). Checked on synthetic cells, with noise and
+with a second cell from another site.
+
 5G hides its synchronisation block anywhere in the carrier, on a raster of its own, so `nr.rs` searches the raster over
 the whole capture: PSS, SSS, then the PBCH with a polar decoder. The MIB says where CORESET 0 is, a DCI there says where
 SIB1 is, and SIB1 goes through an LDPC decoder. The app covers a wide block (up to 100 MHz) with several captures and
