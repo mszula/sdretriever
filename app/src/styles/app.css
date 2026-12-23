@@ -120,6 +120,10 @@
 .reads > :is(.map, .rows, .table-wrap) { margin-top: 6px; }
 .form { display: grid; gap: 14px; }
 .reads .big { font-size: 17px; line-height: 24px; }
+.tv { margin: 0 0 8px; display: grid; gap: 6px; }
+.tv-screen { position: relative; aspect-ratio: 16 / 9; background: var(--chassis); border-radius: var(--radius-key); overflow: hidden; }
+.tv-screen canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tv-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--on-chassis-2); }
 .constellation-row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; align-items: center; margin-top: 6px; }
 .constellation { display: block; width: 100%; aspect-ratio: 1; color: var(--fam, var(--ink)); fill: currentColor; overflow: hidden; }
 .constellation.levels { aspect-ratio: 2; }

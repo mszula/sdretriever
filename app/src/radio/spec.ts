@@ -39,8 +39,9 @@ export const nearestStep = (steps: readonly number[], db: number): number =>
 /** Why a radio does not sweep, however often it is asked to. */
 export class CannotSweep extends Error {}
 
-/** What a radio can be asked to do besides sweeping. */
-export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
+/** What a radio can be asked to do besides sweeping. "tv": watch a DVB-T2 multiplex live, which takes a stream of a
+ *  TV channel's elementary rate (64/7 MS/s for 8 MHz). */
+export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais" | "tv";
 
 export type RadioSpec = {
   /** What it is called until it opens and says which model it is. */

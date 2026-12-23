@@ -193,12 +193,29 @@ impl Video {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The access units of an HEVC elementary stream in Annex B form, each beginning with its access unit delimiter.
+pub fn access_units(b: &[u8]) -> Vec<Vec<u8>> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 4 <= b.len() {
+        if b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1 && b[i + 3] >> 1 & 0x3F == 35 {
+            // a four-byte start code goes with its unit
+            starts.push(if i > 0 && b[i - 1] == 0 { i - 1 } else { i });
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    let ends = starts.iter().skip(1).copied().chain([b.len()]);
+    starts.iter().zip(ends).map(|(&s, e)| b[s..e].to_vec()).collect()
+}
+
+/// TS packets and PES packets made up (the tests and the demo).
+pub mod synth {
+    use crate::mpeg_ts::PACKET;
 
     /// TS packets carrying `pes` on `pid`, continuity counting on from `cc`.
-    fn packetize(pid: u16, pes: &[u8], cc: &mut u8) -> Vec<u8> {
+    pub fn packetize(pid: u16, pes: &[u8], cc: &mut u8) -> Vec<u8> {
         let mut out = Vec::new();
         for (i, chunk) in pes.chunks(184).enumerate() {
             let mut p = vec![0x47, (i == 0) as u8 * 0x40 | (pid >> 8) as u8, pid as u8];
@@ -222,16 +239,17 @@ mod tests {
         out
     }
 
-    fn pes(pts: u64, es: &[u8]) -> Vec<u8> {
+    pub fn pes(pts: u64, es: &[u8]) -> Vec<u8> {
         let mut p = vec![0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5];
         p.extend([0x21 | (pts >> 29 & 0x0E) as u8, (pts >> 22) as u8, (pts >> 14 | 1) as u8, (pts >> 7) as u8, (pts << 1 | 1) as u8]);
         p.extend_from_slice(es);
         p
     }
 
+
     /// An access unit: an access unit delimiter, an SPS of Main profile level 4 (made up after it), an IDR slice
     /// with `len` bytes, or a trailing picture.
-    fn access_unit(key: bool, len: usize) -> Vec<u8> {
+    pub fn access_unit(key: bool, len: usize) -> Vec<u8> {
         let mut au = vec![0, 0, 0, 1, 0x46, 0x01, 0x50];
         if key {
             // SPS: header, VPS id 0 / one sub-layer / nesting, profile space 0 tier 0 Main (1), compat Main and Main 10,
@@ -244,6 +262,12 @@ mod tests {
         au.extend((0..len).map(|i| (i % 251 + 1) as u8));
         au
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synth::*;
+    use super::*;
 
     #[test]
     fn video_units_come_out_of_packets_with_time_keys_and_codec() {

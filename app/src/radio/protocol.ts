@@ -42,6 +42,10 @@ export type ToRadio =
    *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
   | { type: "listen"; freqHz: number; settings: ListenSettings; deemphasisUs: number }
   | { type: "stopListen" }
+  /** Pause the sweep and watch a DVB-T2 multiplex: `freqHz` its channel's centre, `widthHz` its width, `service` the
+   *  programme to show by its service id (null: none yet). Another programme of the same channel needs no retuning. */
+  | { type: "watch"; freqHz: number; widthHz: number; service: number | null }
+  | { type: "stopWatch" }
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopTrack" }
@@ -115,6 +119,13 @@ export type FromRadio =
   /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
    *  when the browser's decoder refused the stream. */
   | { type: "dabStatus"; status: DabStatus; audioError: string | null }
+  | { type: "watching"; freqHz: number | null }
+  /** Twice a second while watching: the multiplex and the programme (`decodeMs`: a frame's decoding on average,
+   *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
+  | { type: "tvStatus"; status: TvStatus; decodeMs: number | null; frameMs: number | null; workers: number }
+  /** The programme's video since the last: access units end to end, `meta` three numbers each (length, 1 where
+   *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known. */
+  | { type: "tvVideo"; data: ArrayBuffer; meta: Float64Array; codec: string | null }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
@@ -657,6 +668,26 @@ export type TsService = {
   /** The programme on now (EIT present/following). */
   now: string | null;
   scrambled: boolean;
+};
+
+/** Watching a DVB-T2 multiplex (`TvWatch.status`): what its tables said, the frames joined, the programme. */
+export type TvStatus = {
+  services: TsService[];
+  network_name: string | null;
+  /** Frames joined, and of them those lost (not decoded in time, or not at all). */
+  frames: number;
+  lost: number;
+  /** FEC blocks tried and good, all PLPs together. */
+  blocks: number;
+  good: number;
+  mer_db: number | null;
+  /** The programme watched, its streams once its PMT came, and whether it is scrambled. */
+  service: number | null;
+  streams: string[];
+  scrambled: boolean;
+  /** Its video: "HEVC", "H.264"…, and the codec string once a sequence parameter set came by. */
+  video: string | null;
+  codec: string | null;
 };
 
 /** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */

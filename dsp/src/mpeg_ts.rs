@@ -587,6 +587,19 @@ pub mod synth {
         pub now: String,
     }
 
+    /// A video stream of real access units in a made-up multiplex, looped (the demo's pictures).
+    struct Feed {
+        pid: u16,
+        units: Vec<Vec<u8>>,
+        fps: f64,
+        /// Units sent so far.
+        sent: u64,
+        queue: VecDeque<Vec<u8>>,
+    }
+
+    /// How long before it is shown an access unit goes out, s.
+    const LEAD_S: f64 = 0.5;
+
     /// A made-up multiplex as an endless transport stream: a round of PAT, PMTs, SDT, NIT, EIT and TDT every `every`
     /// packets, the services' streams in between.
     pub struct Mux {
@@ -601,6 +614,9 @@ pub mod synth {
         cc: BTreeMap<u16, u8>,
         count: usize,
         queue: VecDeque<Vec<u8>>,
+        feeds: Vec<Feed>,
+        /// Packets a second, which times the feeds.
+        packets_per_s: f64,
     }
 
     impl Mux {
@@ -616,6 +632,17 @@ pub mod synth {
                 cc: BTreeMap::new(),
                 count: 0,
                 queue: VecDeque::new(),
+                feeds: Vec::new(),
+                packets_per_s: 0.0,
+            }
+        }
+
+        /// Real video on `pid`: `units` (HEVC access units) looped at `fps`, each sent as it falls due in a stream of
+        /// `packets_per_s`. Its PES packets carry no DTS, so the units must not be reordered (no B-pictures).
+        pub fn feed(&mut self, pid: u16, units: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
+            self.packets_per_s = packets_per_s;
+            if !units.is_empty() {
+                self.feeds.push(Feed { pid, units, fps, sent: 0, queue: VecDeque::new() });
             }
         }
 
@@ -722,8 +749,25 @@ pub mod synth {
             if let Some(p) = self.queue.pop_front() {
                 return p;
             }
-            // the services' streams take turns; their contents do not matter here
-            let pids: Vec<u16> = self.services.iter().flat_map(|s| s.streams.iter().map(|v| v.1)).collect();
+            let now = self.count as f64 / self.packets_per_s.max(1.0);
+            for f in &mut self.feeds {
+                if f.queue.is_empty() && f.sent as f64 / f.fps < now + LEAD_S {
+                    // shown a second after the stream began, on the 33-bit clock of 90 kHz
+                    let pts = ((f.sent as f64 * 90_000.0 / f.fps).round() as u64 + 90_000) & ((1 << 33) - 1);
+                    let unit = &f.units[(f.sent % f.units.len() as u64) as usize];
+                    let cc = self.cc.entry(f.pid).or_insert(0);
+                    let ts = crate::tv::synth::packetize(f.pid, &crate::tv::synth::pes(pts, unit), cc);
+                    f.queue.extend(ts.chunks(PACKET).map(<[u8]>::to_vec));
+                    f.sent += 1;
+                }
+            }
+            if let Some(p) = self.feeds.iter_mut().find_map(|f| f.queue.pop_front()) {
+                return p;
+            }
+            // the other streams take turns; their contents do not matter here
+            let fed: Vec<u16> = self.feeds.iter().map(|f| f.pid).collect();
+            let pids: Vec<u16> =
+                self.services.iter().flat_map(|s| s.streams.iter().map(|v| v.1)).filter(|p| !fed.contains(p)).collect();
             let pid = pids.get(self.count % pids.len().max(1)).copied().unwrap_or(0x1FFF);
             let cc = self.cc.entry(pid).or_insert(0);
             let mut p = vec![0x47, (pid >> 8) as u8 & 0x1F, pid as u8, 0x10 | *cc];

@@ -1677,7 +1677,7 @@ fn frame_groups(pre: &L1Pre, post: &L1Post, src: &mut crate::dvbt2_data::Source,
         }
     };
     for (l, xl) in x.iter().enumerate() {
-        let h = freq_permutation(n, ndata, l % 2 == 1);
+        let h = crate::dvbt2_data::permutation(n, ndata, l % 2 == 1);
         let a = interleave(xl, &h, n, l);
         let sign = if pn_chip(l) == 1 { -1.0 } else { 1.0 };
         let mut spec = vec![Complex32::default(); n];
@@ -1770,6 +1770,77 @@ pub fn synth_multiplex(pre: &L1Pre, post: &L1Post, fs: f64, offset_hz: f64, freq
         out.push((v.im * 127.0).round().clamp(-127.0, 127.0) as i8 as u8);
     }
     out
+}
+
+/// The demo's programmes on air: a light T2 multiplex (32K extended, guard interval 1/32, PP4, a T2-frame every 74 ms,
+/// one PLP of ten blocks of rotated 16-QAM at 1/2) whose first television services carry real HEVC video, as an
+/// endless cs8 stream at the elementary rate, centred on the channel, with a few kilohertz of tuning error and noise
+/// 20 dB down.
+pub struct LiveDemo {
+    pre: L1Pre,
+    post: L1Post,
+    src: crate::dvbt2_data::Source,
+    frame: u64,
+    buf: Vec<Complex32>,
+    /// The tuning error's turn so far, and its step a sample.
+    turn: rustfft::num_complex::Complex64,
+    step: rustfft::num_complex::Complex64,
+    /// Noise made once and gone through again from random places: Gaussian noise for each sample costs more than the
+    /// rest of the transmitter.
+    noise: Vec<Complex32>,
+    rng: crate::ofdm::synth::Rng,
+    seed: u64,
+}
+
+impl LiveDemo {
+    /// `clips`: the access units of each programme's video, played at `fps` in a loop.
+    pub fn new(freq_hz: u32, clips: Vec<Vec<Vec<u8>>>, fps: f64, seed: u64) -> LiveDemo {
+        let (mut pre, mut post) = example_l1(freq_hz);
+        (pre.guard, pre.num_data_symbols) = (0, 19);
+        let p = &mut post.plps[0];
+        (p.modulation, p.cod, p.blocks, p.blocks_max, p.til_length) = (1, 0, 10, 10, 1);
+        let (cod, blocks) = (p.cod, p.blocks);
+        fill_sizes(&mut pre, &post);
+        let n = fft_size(pre.s1, pre.s2).expect("a T2 FFT size");
+        let frame_s = (LEN + (np2_of(n) + pre.num_data_symbols as usize) * (n + guard_len(n, pre.guard))) as f64 / FS_8MHZ;
+        let kbch = crate::dvb_fec::NORMAL[cod as usize].kbch;
+        // high efficiency mode: a packet takes 187 bytes of a base-band frame's data field
+        let packets_per_s = blocks as f64 * (kbch - 80) as f64 / (8.0 * 187.0) / frame_s;
+        let mut mux = crate::mpeg_ts::synth::Mux::example(0);
+        let pids: Vec<u16> = mux.services.iter().filter(|s| s.kind == 0x1F).map(|s| s.streams[0].1).collect();
+        for (clip, pid) in clips.into_iter().zip(pids) {
+            mux.feed(pid, clip, fps, packets_per_s);
+        }
+        let mut src = crate::dvbt2_data::Source::new(seed);
+        src.set_mux(0, mux);
+        let mut rng = crate::ofdm::synth::Rng(seed ^ 0x7e57);
+        let noise = (0..1 << 16).map(|_| Complex32::new(rng.gauss(), rng.gauss()) * 0.0127).collect();
+        let step = rustfft::num_complex::Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * 3_500.0 / FS_8MHZ);
+        LiveDemo { pre, post, src, frame: 0, buf: Vec::new(), turn: 1.0.into(), step, noise, rng, seed }
+    }
+
+    /// The next `samples` of the stream.
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        while self.buf.len() < samples {
+            self.post.frame_idx = (self.frame % self.pre.num_t2_frames.max(1) as u64) as u8;
+            let (one, _) = frame_groups(&self.pre, &self.post, &mut self.src, self.seed.wrapping_add(self.frame));
+            self.buf.extend(one);
+            self.frame += 1;
+        }
+        let mut out = Vec::with_capacity(2 * samples);
+        let mut k = (self.rng.next() * self.noise.len() as f64) as usize;
+        for s in self.buf.drain(..samples) {
+            self.turn *= self.step;
+            let t = Complex32::new(self.turn.re as f32, self.turn.im as f32);
+            let v = s * t * 0.18 + self.noise[k];
+            k = (k + 1) & (self.noise.len() - 1);
+            // ties to even: one instruction in WebAssembly, where rounding half away from zero is a call
+            out.push((v.re * 127.0).round_ties_even().clamp(-127.0, 127.0) as i8 as u8);
+            out.push((v.im * 127.0).round_ties_even().clamp(-127.0, 127.0) as i8 as u8);
+        }
+        self.turn /= self.turn.norm();
+        out
+    }
 }
 
 /// A T2 multiplex made up for the demo and the tests: 32K extended, guard interval 1/16, PP4, one 256-QAM PLP at 2/3.

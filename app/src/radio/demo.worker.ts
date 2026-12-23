@@ -1,10 +1,11 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
+import { TvChain } from "./tv-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { LiveSpectrum } from "./live.ts";
@@ -592,6 +593,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
   const dab = settings.mode === "dab";
   tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
@@ -638,6 +640,7 @@ function sense(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(freqHz - SENSE_OFFSET, SENSE_FS);
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
   if (wpanRange(freqHz)) {
@@ -711,6 +714,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(freqHz, 2e6);
   sky = around ?? DEMO_SKY;
   const t = new AdsbTracker();
@@ -751,6 +755,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const a = new AprsListener(2e6, 300e3);
@@ -782,6 +787,7 @@ function startDmr(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(freqHz - 300e3, 2e6);
   const fs = 250e3;
   const tape = (VOICES.find((v) => Math.abs(v.hz - freqHz) < 10e3)?.synth ?? synth_dmr)(fs, 50e3, 12, 7);
@@ -817,6 +823,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopVdl2(false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const fs = 250e3;
@@ -845,6 +852,7 @@ function startVdl2(channels: number[]) {
   stopVdl2(false, false);
   stopAcars(false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(Math.min(...channels) - 200e3, 2e6);
   const fs = 250e3;
   const v = new Vdl2Listener(fs, Float64Array.from([50e3]));
@@ -872,6 +880,7 @@ function startAcars(freqHz: number) {
   stopVdl2(false);
   stopAcars(false, false);
   stopAis(false);
+  stopWatch(false);
   tuneTo(freqHz, 2e6);
   const fs = 1e6;
   const a = new AcarsListener(fs, freqHz);
@@ -909,6 +918,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopVdl2(false);
   stopAcars(false);
   stopAis(false, false);
+  stopWatch(false);
   tuneTo(freqHz - 300e3, 2e6);
   sky = around ?? DEMO_SKY;
   const fs = 1e6;
@@ -988,6 +998,78 @@ function stopListen(resume = true, announce = true) {
   untune(resume);
 }
 
+// ---------- television ----------
+
+/** The demo's TV clips (public/demo/tv-hevc.bin, scripts/tv_demo_clip.py). */
+let tvClips: Promise<Uint8Array> | null = null;
+let tvChain: TvChain | null = null;
+let tvTx: TvDemo | null = null;
+let tvTimer: ReturnType<typeof setInterval> | null = null;
+let tvToken = 0;
+/** Watching, the clips loading included. */
+let tvOn = false;
+
+/** A demo DVB-T2 multiplex on air into the TV chain, at the pace of the clock, its programmes playing the demo's
+ *  clips; another programme of the same multiplex goes on in the same stream. */
+async function startWatch(freqHz: number, widthHz: number, service: number | null) {
+  if (tvChain && tvChain.freqHz === freqHz) {
+    tvChain.select(service);
+    post({ type: "watching", freqHz });
+    return;
+  }
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopAis(false);
+  stopWatch(false, false);
+  const fs = (widthHz * 8) / 7;
+  tuneTo(freqHz, fs);
+  tvOn = true;
+  const token = ++tvToken;
+  tvClips ??= clip("tv-hevc.bin");
+  const clips = await tvClips;
+  // stopped or replaced while the clips loaded
+  if (token !== tvToken) return;
+  const tx = new TvDemo(freqHz, clips, 13);
+  const c = new TvChain(fs, freqHz, service, post);
+  [tvTx, tvChain] = [tx, c];
+  post({ type: "watching", freqHz });
+  const t0 = performance.now();
+  let made = 0;
+  tvTimer = setInterval(() => {
+    if (tvChain !== c) return;
+    let due = ((performance.now() - t0) / 1000) * fs - made;
+    // what a busy worker could not make in time is skipped, as a radio's lost transfers are
+    if (due > fs) {
+      made += due - fs / 4;
+      due = fs / 4;
+    }
+    const n = Math.floor(due / 65_536) * 65_536;
+    if (n <= 0) return;
+    c.push(tx.next(n));
+    made += n;
+  }, 25);
+}
+
+function stopWatch(resume = true, announce = true) {
+  tvToken++;
+  if (!tvOn) return;
+  tvOn = false;
+  if (tvTimer) clearInterval(tvTimer);
+  tvTimer = null;
+  tvChain?.free();
+  tvChain = null;
+  tvTx?.free();
+  tvTx = null;
+  if (announce) post({ type: "watching", freqHz: null });
+  untune(resume);
+}
+
 /** The assembler of the sweep under way, for a new clock correction. */
 let sweeping: HackrfSweep | null = null;
 
@@ -1039,6 +1121,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   // a stop the store asked for goes unannounced: the store has ended the session already, and a late "ended" would
   // end the next one of the same kind it may have started on this radio meanwhile
   else if (m.type === "stopListen") stopListen(true, false);
+  else if (m.type === "watch") void startWatch(m.freqHz, m.widthHz, m.service);
+  else if (m.type === "stopWatch") stopWatch(true, false);
   else if (m.type === "track") track(m.freqHz, m.around);
   else if (m.type === "stopTrack") stopTrack(true, false);
   else if (m.type === "sense") sense(m.freqHz);
@@ -1071,6 +1155,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopVdl2(false);
     stopAcars(false);
     stopAis(false);
+    stopWatch(false);
     lastScan = null;
     deferred = false;
     hold = false;

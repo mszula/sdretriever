@@ -270,7 +270,7 @@ pub(crate) fn equalise(map: &SymbolMap, sign: f32, at: &dyn Fn(usize) -> Complex
 }
 
 /// The frequency interleaver's permutation, kept: every symbol of a frame needs one of two.
-fn permutation(fft: usize, ndata: usize, odd: bool) -> std::rc::Rc<Vec<usize>> {
+pub(crate) fn permutation(fft: usize, ndata: usize, odd: bool) -> std::rc::Rc<Vec<usize>> {
     thread_local! {
         static KEPT: std::cell::RefCell<Vec<((usize, usize, bool), std::rc::Rc<Vec<usize>>)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -1133,6 +1133,12 @@ impl Source {
         Source { streams: Vec::new(), rng: crate::ofdm::synth::Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1) }
     }
 
+    /// PLP `plp` carries `mux` instead of the demo's made-up one.
+    pub fn set_mux(&mut self, plp: u8, mux: mpeg_ts::synth::Mux) {
+        self.streams.retain(|s| s.0 != plp);
+        self.streams.push((plp, Stream { mux, rest: Vec::new(), crc: 0 }));
+    }
+
     fn stream(&mut self, plp: u8) -> &mut Stream {
         let i = match self.streams.iter().position(|s| s.0 == plp) {
             Some(i) => i,
@@ -1254,7 +1260,6 @@ pub(crate) fn synth_symbols(pre: &L1Pre, post: &L1Post, src: &mut Source, p2_fre
     }
     let mut at = p2_free;
     let mut spectra = Vec::with_capacity(symbols);
-    let mut perms: Vec<((usize, bool), Vec<usize>)> = Vec::new();
     for (i, used) in lay.cells(symbols).enumerate().collect::<Vec<_>>() {
         let l = lay.np2 + i;
         let map = match &lay.closing {
@@ -1265,12 +1270,8 @@ pub(crate) fn synth_symbols(pre: &L1Pre, post: &L1Post, src: &mut Source, p2_fre
         let mut x = cells[at..at + used].to_vec();
         x.resize(map.data.len(), Complex32::default());
         at += used;
-        let key = (x.len(), l % 2 == 1);
-        if !perms.iter().any(|p| p.0 == key) {
-            perms.push((key, t2::freq_permutation(n, key.0, key.1)));
-        }
-        let h = &perms.iter().find(|p| p.0 == key).unwrap().1;
-        let a = t2::interleave(&x, h, n, l);
+        let h = permutation(n, x.len(), l % 2 == 1);
+        let a = t2::interleave(&x, &h, n, l);
         let mut spec = vec![Complex32::default(); lay.kmax + 1];
         for (&k, &v) in map.data.iter().zip(&a) {
             spec[k] = v;
@@ -1740,6 +1741,49 @@ mod tests {
             assert_eq!(c.modulation, ["qpsk", "qam16", "qam64", "qam256"][modulation as usize], "case {i}");
             assert!((c.mer_db - snr).abs() < 1.5, "case {i}: MER {} at {snr} dB", c.mer_db);
         }
+    }
+
+    /// The demo's programmes on air come out whole: cut, decoded frame by frame, joined, and the first programme's
+    /// pictures taken out of the stream, every access unit as it went in, from the first key frame on, 40 ms apart.
+    #[test]
+    fn the_demo_on_air_carries_its_pictures_whole() {
+        use crate::tv::synth::access_unit;
+        let clip: Vec<Vec<u8>> = (0..25).map(|i| access_unit(i % 10 == 0, 700 + 37 * i)).collect();
+        let fs = crate::dvbt2::FS_8MHZ;
+        let mut tx = crate::dvbt2::LiveDemo::new(634_000_000, vec![clip.clone()], 25.0, 5);
+        let mut cutter = Cutter::new(fs);
+        let (mut dec, mut streams) = (FrameDecoder::default(), Streams::default());
+        let (mut video, mut units, mut frames) = (None, Vec::new(), 0);
+        for _ in 0..14 {
+            let mut cuts = Vec::new();
+            cutter.push(&tx.next(800_000), &mut cuts);
+            for c in cuts {
+                let f = dec.frame(&cs8_iq(&c.cs8), fs, &c.p1, c.at);
+                assert!(f.as_ref().is_some_and(|f| f.plps[0].1.iter().all(Option::is_some)), "frame {frames}");
+                frames += 1;
+                streams.push(f.as_ref());
+                if video.is_none() {
+                    if let Some((list, false)) = streams.streams_of(0x0101) {
+                        let pid = list.iter().find(|s| s.0 == "HEVC").expect("HEVC in the PMT").1;
+                        streams.pass(&[pid]);
+                        video = Some(crate::tv::Video::new(pid, "HEVC"));
+                    }
+                }
+                if let Some(v) = &mut video {
+                    units.extend(v.push(&streams.take_passed()));
+                }
+            }
+        }
+        assert!(frames >= 12, "{frames} frames");
+        let first = units.iter().position(|u| u.key).expect("a key frame");
+        let k0 = clip.iter().position(|c| *c == units[first].data).expect("a unit of the clip");
+        assert!(units.len() - first > 15, "{} units", units.len() - first);
+        for (j, u) in units[first..].iter().enumerate() {
+            assert_eq!(u.data, clip[(k0 + j) % clip.len()], "unit {j}");
+        }
+        let t: Vec<i64> = units[first..].iter().map(|u| u.pts_us.unwrap()).collect();
+        assert!(t.windows(2).all(|w| w[1] - w[0] == 40_000), "{t:?}");
+        assert_eq!(video.unwrap().codec.as_deref(), Some("hev1.1.6.L120.90"));
     }
 
     #[test]

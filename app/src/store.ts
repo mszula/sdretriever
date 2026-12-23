@@ -64,6 +64,7 @@ import type {
   ScanSettings,
   ToAnalysis,
   ToRadio,
+  TvStatus,
 } from "./radio/protocol.ts";
 
 /** Waterfall lines kept (and shown), one at most every LINE_MS: about a quarter of a minute. */
@@ -154,8 +155,11 @@ function alive(m: FromRadio): boolean {
     case "vdl2":
     case "acars":
     case "ais":
+    case "tvStatus":
+    case "tvVideo":
       return true;
     case "listening":
+    case "watching":
     case "tracking":
     case "sensing":
     case "aprsListening":
@@ -277,6 +281,26 @@ export type Listening = {
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
 };
+
+/** Watching a DVB-T2 multiplex: its channel, the programme shown, and what the radio says twice a second. */
+export type Watching = {
+  radio: RadioId;
+  /** The channel's centre and width. */
+  freqHz: number;
+  widthHz: number;
+  emitterId?: number;
+  service: number | null;
+  status: TvStatus | null;
+  /** A frame's decoding on average, the time a frame stands for (ms), and how many workers decode them. */
+  decodeMs: number | null;
+  frameMs: number | null;
+  workers: number;
+  /** The radio confirmed it is tuned and receiving. */
+  live: boolean;
+};
+
+/** The programme's video as the radio sends it on (`tvVideo`). */
+export type TvVideoChunk = Extract<FromRadio, { type: "tvVideo" }>;
 
 export type Tracking = {
   radio: RadioId;
@@ -450,6 +474,7 @@ export type Snapshot = {
     round: { done: number; total: number };
   };
   listening: Listening | null;
+  watching: Watching | null;
   recording: Recording | null;
   /** Speaker volume, 0–1. */
   volume: number;
@@ -564,6 +589,7 @@ class Store {
       round: { done: 0, total: 0 },
     },
     listening: null,
+    watching: null,
     recording: null,
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
@@ -740,6 +766,7 @@ class Store {
       this.set({ listening: null });
       void this.audio.stop();
     }
+    if (s.watching?.radio === id) this.set({ watching: null });
     if (s.tracking?.radio === id) {
       void this.keepSky(s.tracking);
       this.set({ tracking: null });
@@ -892,6 +919,7 @@ class Store {
   busyWith(id: RadioId): Feature | null {
     const s = this.snap;
     if (s.listening?.radio === id) return "listen";
+    if (s.watching?.radio === id) return "tv";
     if (s.tracking?.radio === id) return "track";
     if (s.sensing?.radio === id) return "sense";
     if (s.aprs?.radio === id) return "aprs";
@@ -944,6 +972,7 @@ class Store {
     this.settleVisit();
     this.dropJobs(id);
     if (this.snap.listening?.radio === id && f !== "listen") void this.endListening();
+    if (this.snap.watching?.radio === id && f !== "tv") this.endWatching();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
     if (this.snap.sensing?.radio === id && f !== "sense") this.endSensing();
     if (this.snap.aprs?.radio === id && f !== "aprs") this.endAprs();
@@ -1089,6 +1118,24 @@ class Store {
         break;
       case "audio":
         if (this.snap.listening?.radio === id) this.audio.push(m.samples, m.rate, m.channels ?? 1);
+        break;
+      case "watching":
+        if (this.snap.watching?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.set({ watching: null });
+          this.freed(id);
+        } else {
+          this.set({ watching: { ...this.snap.watching, live: true } });
+        }
+        break;
+      case "tvStatus": {
+        const w = this.snap.watching;
+        if (w?.radio !== id) break;
+        this.set({ watching: { ...w, status: m.status, decodeMs: m.decodeMs, frameMs: m.frameMs, workers: m.workers } });
+        break;
+      }
+      case "tvVideo":
+        if (this.snap.watching?.radio === id) for (const f of this.tvSinks) f(m);
         break;
       case "tracking":
         if (this.snap.tracking?.radio !== id) break;
@@ -2114,6 +2161,54 @@ class Store {
     this.set({ volume: v });
   }
 
+  // ---------- television ----------
+
+  /** Shows a programme of the DVB-T2 multiplex on `freqHz` (its channel's centre, `widthHz` wide) live; that radio's
+   *  sweep pauses meanwhile. Another programme of the same channel goes on in the same stream. */
+  watch(freqHz: number, widthHz: number, service: number | null, emitterId?: number) {
+    const cur = this.snap.watching;
+    const id = this.takeRadio("tv", freqHz, cur?.radio, widthHz);
+    if (!id) return;
+    if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopWatch" });
+    const same = cur?.radio === id && cur.freqHz === freqHz;
+    this.set({
+      watching: {
+        radio: id,
+        freqHz,
+        widthHz,
+        emitterId: emitterId ?? (same ? cur.emitterId : undefined),
+        service,
+        status: same ? cur.status : null,
+        decodeMs: same ? cur.decodeMs : null,
+        frameMs: same ? cur.frameMs : null,
+        workers: same ? cur.workers : 0,
+        live: same ? cur.live : false,
+      },
+    });
+    this.toRadio(id, { type: "watch", freqHz, widthHz, service });
+  }
+
+  /** Why no radio can show the multiplex on `freqHz` (null: one can). */
+  whyNotWatch(freqHz: number, widthHz: number): string | null {
+    return this.whyNot("tv", freqHz, widthHz);
+  }
+
+  endWatching() {
+    const w = this.snap.watching;
+    if (!w) return;
+    this.toRadio(w.radio, { type: "stopWatch" });
+    this.set({ watching: null });
+    this.freed(w.radio);
+  }
+
+  private tvSinks = new Set<(c: TvVideoChunk) => void>();
+
+  /** The programme's video as it comes, for the player; returns what stops it. */
+  onTvVideo(f: (c: TvVideoChunk) => void): () => void {
+    this.tvSinks.add(f);
+    return () => void this.tvSinks.delete(f);
+  }
+
   async endListening() {
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
     this.tuneTimer = null;
@@ -2552,7 +2647,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -2797,6 +2892,7 @@ class Store {
     this.set({ scanning: false });
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
+    if (this.snap.watching) this.endWatching();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
     if (this.snap.vdl2) this.endVdl2();

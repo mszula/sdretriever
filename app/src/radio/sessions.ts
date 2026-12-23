@@ -1,11 +1,12 @@
-// The sessions that hold a radio until they are stopped: listening, and the decoders of aircraft, devices, APRS, digital
-// voice, radiosondes, VDL2, ACARS and AIS. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS and AIS. A radio runs one at a time (radio-worker.ts), and a new one ends the one
 // before. A new decoder is added here, for all radios.
 import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
+import { TvChain } from "./tv-chain.ts";
 import type {
   AcarsSummary,
   AisSummary,
@@ -27,6 +28,7 @@ import { DECODER_FS, PULSE_RMS, TARGET_RMS, type Band, type Place, type Rates, t
 /** What tells the app that a session of each kind is on, and where, or that it ended (null). */
 export const STATE = {
   listen: (freqHz: number | null): FromRadio => ({ type: "listening", freqHz }),
+  watch: (freqHz: number | null): FromRadio => ({ type: "watching", freqHz }),
   track: (freqHz: number | null): FromRadio => ({ type: "tracking", freqHz }),
   sense: (freqHz: number | null): FromRadio => ({ type: "sensing", freqHz }),
   aprs: (freqHz: number | null): FromRadio => ({ type: "aprsListening", freqHz }),
@@ -43,6 +45,7 @@ export type Kind = keyof typeof STATE;
 /** The kind a stop message ends. */
 export const STOPS = {
   stopListen: "listen",
+  stopWatch: "watch",
   stopTrack: "track",
   stopSense: "sense",
   stopAprs: "aprs",
@@ -75,6 +78,8 @@ export type Session = {
   /** Listening: what plays, and whether it can go over to what `s` plays without a new stream (it has, if so). */
   channel?: Channel;
   retune?(s: Session): boolean;
+  /** Watching television: the channel and the programme. */
+  tv?: { freqHz: number; service: number | null };
   /** Listening: the stream broke off and the radio is opened again. It begins afresh then. */
   brokeOff?(): void;
 
@@ -185,6 +190,37 @@ function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post
   };
 }
 
+/** A TV channel's elementary rate: 64/7 MS/s for 8 MHz. */
+const TV_RATE_PER_HZ = 8 / 7;
+
+/** A DVB-T2 multiplex, tuned to its centre at its elementary rate; another programme of it needs no new stream. */
+function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Session {
+  const tv = { freqHz: m.freqHz, service: m.service };
+  let chain: TvChain | null = null;
+  const stop = () => {
+    chain?.free();
+    chain = null;
+  };
+  return {
+    kind: "watch",
+    tv,
+    tuning: () => ({ fs: m.widthHz * TV_RATE_PER_HZ, centerHz: m.freqHz, rms: TARGET_RMS, bursts: false }),
+    begin({ fs }) {
+      // a stream that started over goes on into the same chain: its cutter finds the frames again
+      chain ??= new TvChain(fs, tv.freqHz, tv.service, post);
+      post(STATE.watch(tv.freqHz));
+    },
+    push: (b) => chain?.push(b),
+    retune({ tv: to }) {
+      if (!to || to.freqHz !== tv.freqHz || !chain) return false;
+      tv.service = to.service;
+      chain.select(to.service);
+      return true;
+    },
+    free: stop,
+  };
+}
+
 const SENSE_FS = 2_400_000; // ±1.08 MHz usable
 const SENSE_OFFSET_HZ = 300e3;
 /** Where to tune to monitor `freqHz` at that rate: 300 kHz below it, off the DC spike. On Europe's 868 MHz band higher
@@ -244,6 +280,8 @@ export function sessionFor(m: Asked, kit: Kit): Session {
   switch (m.type) {
     case "listen":
       return listening(m, kit);
+    case "watch":
+      return watching(m, kit);
     case "sense":
       return rates.stretch && wpanRange(m.freqHz) ? sensingWpan(m.freqHz, rates.stretch, kit) : sensing(m.freqHz, kit);
     // Mode S

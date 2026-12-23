@@ -197,6 +197,20 @@ look read, so the names come with a later one. The demo's multiplexes are made t
 transport streams. On a real multiplex with 64-QAM at 3/5, all 192 blocks of six frames decode with no errored
 packet; a 256-QAM PLP at 3/4 with an L1 MER of 8 dB does not decode.
 
+Watching a DVB-T2 programme live takes the same chain in pieces. The radio is tuned to the channel's centre at 8/7 of
+its width, and `Cutter` (`dvbt2.rs`) finds each P1 in what it sends and cuts the stream into T2-frames. A frame decodes
+on its own, its L1 and the blocks of its PLPs (`FrameDecoder`), so the radio worker hands frames to several workers of
+their own (`tv-chain.ts`, `tv-frame.worker.ts`: the processor's cores less two, from two to six) and puts what comes
+back in order. A frame that finds every worker two frames behind is dropped and counts as lost. `Streams` joins the
+frames' packets, a demultiplexer per PLP. Once the chosen programme's PMT has come, only its video PID goes on, unless
+the programme is scrambled, and `tv.rs` cuts the PES into access units with their presentation times and reads the
+codec from the sequence parameter set. The browser decodes the units itself (WebCodecs, `tv-video.ts`) from the first
+key frame on, and shows each picture 0.7 s after its presentation time, because a T2-frame brings a tenth of a second
+of video or more at once. HEVC and H.264 play wherever the browser has a decoder for them. There is no sound yet:
+multiplexes mostly send E-AC-3, and browsers don't decode it. Watching needs a radio that takes a whole channel, so
+only HackRF offers it, and it has not been tried on one yet. The demo puts a lighter multiplex on air (16-QAM at 1/2,
+ten blocks a frame) whose three programmes play clips made by `scripts/tv_demo_clip.py`.
+
 `video.rs` tells analogue video by its lines. Every standard sends 625 lines 25 times a second (15 625 Hz) or 525
 lines 29.97 or 30 times (15 734 or 15 750 Hz), each with a sync pulse 4.7 µs wide, so the video holds a comb of
 harmonics of the line rate. Broadcast TV is AM: a vision carrier stands far above the rest, and its envelope is the

@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { FrameOrder } from "./radio/frame-order.ts";
 import type { Dvbt2Report, DvbtReport, TsService } from "./radio/protocol.ts";
-import { isRadio, mergeDvbt, mergeDvbt2, videoCodec } from "./tv.ts";
+import { isRadio, mergeDvbt, mergeDvbt2, videoCodec, watchable } from "./tv.ts";
 
 const service = (id: number, name: string | null, streams: string[], now: string | null = null, kind: number | null = null): TsService => ({
   id, name, provider: null, kind, streams, now, scrambled: false,
@@ -53,4 +54,25 @@ test("a DVB-T look without data keeps the services and the cell ID read before",
   const merged = mergeDvbt(mergeDvbt(first, dvbt(null, null)), dvbt([service(0x301, null, ["H.264"]), service(0x302, "Demo Kids", ["H.264"])], null));
   assert.equal(merged.cell_id, 0x0e21);
   assert.deepEqual(merged.data?.ts.services.map((s) => s.name), ["Demo One", "Demo Kids"]);
+});
+
+test("a programme can be watched when it has a picture and is not scrambled", () => {
+  assert.equal(watchable(service(0x101, "Demo 1 HD", ["HEVC", "E-AC-3"])), true);
+  assert.equal(watchable({ ...service(0x102, "Demo Pay", ["HEVC"]), scrambled: true }), false);
+  assert.equal(watchable(service(0x104, "Demo Radio", ["AAC"], null, 0x02)), false);
+  // before its PMT came there is nothing to show
+  assert.equal(watchable(service(0x105, "Demo 3", [])), false);
+});
+
+test("frames decoded out of turn are handed on in order, a lost one keeping its place", () => {
+  const o = new FrameOrder<string>();
+  assert.deepEqual(o.done(1, "b"), []);
+  assert.deepEqual(o.done(2, null), []);
+  assert.equal(o.held, 2);
+  assert.deepEqual(o.done(0, "a"), ["a", "b", null]);
+  assert.deepEqual(o.done(4, "e"), []);
+  assert.deepEqual(o.done(3, "d"), ["d", "e"]);
+  // one that comes back after its turn went by is not handed on twice
+  assert.deepEqual(o.done(3, "d"), []);
+  assert.equal(o.held, 0);
 });

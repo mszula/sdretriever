@@ -1516,6 +1516,222 @@ impl DabDemo {
     }
 }
 
+// ---------- watching a DVB-T2 programme live ----------
+
+/// The demo's live television on `channel_hz`: a light DVB-T2 multiplex whose television services carry the demo's
+/// HEVC clips (`clips`: each after its length, u32 big-endian; 25 frames a second, looped), as an endless cs8 stream at
+/// 64/7 MS/s centred on the channel.
+#[wasm_bindgen]
+pub struct TvDemo(crate::dvbt2::LiveDemo);
+
+#[wasm_bindgen]
+impl TvDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(channel_hz: f64, clips: &[u8], seed: u32) -> Self {
+        let mut list = Vec::new();
+        let mut rest = clips;
+        while rest.len() >= 4 {
+            let n = (u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize).min(rest.len() - 4);
+            list.push(crate::tv::access_units(&rest[4..4 + n]));
+            rest = &rest[4 + n..];
+        }
+        Self(crate::dvbt2::LiveDemo::new(channel_hz as u32, list, 25.0, seed as u64))
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        self.0.next(samples)
+    }
+}
+
+
+/// Cuts the stream of a TV channel (at its elementary rate, centred on it) into T2-frames for the frame workers.
+#[wasm_bindgen]
+pub struct TvCutter {
+    cutter: crate::dvbt2_data::Cutter,
+    cuts: std::collections::VecDeque<crate::dvbt2_data::Cut>,
+    meta: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl TvCutter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64) -> Self {
+        Self { cutter: crate::dvbt2_data::Cutter::new(fs), cuts: Default::default(), meta: Vec::new() }
+    }
+
+    /// The next samples; how many frames are ready to be taken.
+    pub fn push(&mut self, cs8: &[u8]) -> usize {
+        let mut out = Vec::new();
+        self.cutter.push(cs8, &mut out);
+        self.cuts.extend(out);
+        self.cuts.len()
+    }
+
+    /// The next frame's samples, if one is ready; `meta` then tells about it.
+    pub fn take(&mut self) -> Option<Vec<u8>> {
+        let c = self.cuts.pop_front()?;
+        self.meta = vec![c.at as f64, c.p1.s1 as f64, c.p1.s2 as f64, c.p1.freq_offset_hz, c.sample as f64];
+        Some(c.cs8)
+    }
+
+    /// Of the frame last taken: where its P1 starts in its samples, S1, S2, its frequency offset (Hz), and where it
+    /// starts in the stream (samples).
+    pub fn meta(&self) -> Vec<f64> {
+        self.meta.clone()
+    }
+}
+
+/// Decodes T2-frames one at a time, in a frame worker.
+#[wasm_bindgen]
+pub struct TvFrames(crate::dvbt2_data::FrameDecoder);
+
+#[wasm_bindgen]
+impl TvFrames {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self(Default::default())
+    }
+
+    /// A frame cut by `TvCutter`, as bytes for `TvWatch.push`; empty when it did not decode.
+    pub fn frame(&mut self, cs8: &[u8], fs: f64, at: usize, s1: u8, s2: u8, freq_offset_hz: f64) -> Vec<u8> {
+        let p1 = crate::dvbt2::P1 { at_us: 0.0, s1, s2, quality: 1.0, freq_offset_hz };
+        self.0.frame(&crate::dvbt2_data::cs8_iq(cs8), fs, &p1, at).map(|f| f.to_bytes()).unwrap_or_default()
+    }
+}
+
+/// What watching a multiplex has come to (`TvWatch.status`).
+#[derive(Serialize)]
+struct TvStatus {
+    services: Vec<crate::mpeg_ts::Service>,
+    network_name: Option<String>,
+    /// Frames joined, and of them those lost (not decoded in time, or not at all).
+    frames: u32,
+    lost: u32,
+    /// FEC blocks tried and good, all PLPs together.
+    blocks: u32,
+    good: u32,
+    /// The MER of the last frame decoded, dB.
+    mer_db: Option<f32>,
+    /// The programme watched, its streams once its PMT came, and whether it is scrambled.
+    service: Option<u16>,
+    streams: Vec<&'static str>,
+    scrambled: bool,
+    /// Its video's kind and codec string, once known.
+    video: Option<&'static str>,
+    codec: Option<String>,
+}
+
+/// Joins the frames from the workers in their order into the multiplex's streams, and takes the watched programme's
+/// video out of them.
+#[wasm_bindgen]
+pub struct TvWatch {
+    streams: crate::dvbt2_data::Streams,
+    service: Option<u16>,
+    scrambled: bool,
+    streams_of: Vec<&'static str>,
+    video: Option<crate::tv::Video>,
+    units: Vec<crate::tv::Unit>,
+    meta: Vec<f64>,
+    frames: u32,
+    lost: u32,
+    mer_db: Option<f32>,
+}
+
+#[wasm_bindgen]
+impl TvWatch {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self {
+            streams: Default::default(),
+            service: None,
+            scrambled: false,
+            streams_of: Vec::new(),
+            video: None,
+            units: Vec::new(),
+            meta: Vec::new(),
+            frames: 0,
+            lost: 0,
+            mer_db: None,
+        }
+    }
+
+    /// The next frame from the workers, in order; empty for one lost or not decoded.
+    pub fn push(&mut self, frame: &[u8]) {
+        self.frames += 1;
+        let f = crate::dvbt2_data::Frame::from_bytes(frame);
+        if f.is_none() {
+            self.lost += 1;
+        }
+        if let Some(f) = &f {
+            self.mer_db = Some(f.mer_db);
+        }
+        self.streams.push(f.as_ref());
+        if let (Some(id), None) = (self.service, &self.video) {
+            if let Some((list, scrambled)) = self.streams.streams_of(id) {
+                self.streams_of = list.iter().map(|s| s.0).collect();
+                self.scrambled = scrambled;
+                // a scrambled picture would only make the decoder fail
+                let video = list.iter().find(|(k, _)| matches!(*k, "HEVC" | "H.264" | "MPEG-2"));
+                if let (Some(&(kind, pid)), false) = (video, scrambled) {
+                    self.streams.pass(&[pid]);
+                    self.video = Some(crate::tv::Video::new(pid, kind));
+                }
+            }
+        }
+        if let Some(v) = &mut self.video {
+            self.units.extend(v.push(&self.streams.take_passed()));
+        }
+    }
+
+    /// The programme to watch, by its service id; a negative one for none.
+    pub fn select(&mut self, service: i32) {
+        let id = u16::try_from(service).ok();
+        if id == self.service {
+            return;
+        }
+        (self.service, self.video, self.scrambled) = (id, None, false);
+        self.streams_of.clear();
+        self.units.clear();
+        self.streams.pass(&[]);
+    }
+
+    /// The video's access units since the last call, end to end; `unit_meta` tells them apart.
+    pub fn take_units(&mut self) -> Vec<u8> {
+        let units = std::mem::take(&mut self.units);
+        self.meta = units.iter().flat_map(|u| [u.data.len() as f64, u.key as u8 as f64, u.pts_us.map_or(f64::NAN, |t| t as f64)]).collect();
+        units.into_iter().flat_map(|u| u.data).collect()
+    }
+
+    /// For each unit last taken: its length, 1 where decoding may begin, its presentation time (µs; NaN for none).
+    pub fn unit_meta(&self) -> Vec<f64> {
+        self.meta.clone()
+    }
+
+    /// The video's codec string, once a sequence parameter set came by.
+    pub fn codec(&self) -> Option<String> {
+        self.video.as_ref().and_then(|v| v.codec.clone())
+    }
+
+    pub fn status(&self) -> Result<JsValue, JsValue> {
+        let d = self.streams.data();
+        let s = TvStatus {
+            services: d.ts.services,
+            network_name: d.ts.network_name,
+            frames: self.frames,
+            lost: self.lost,
+            blocks: d.plps.iter().map(|p| p.blocks).sum(),
+            good: d.plps.iter().map(|p| p.good).sum(),
+            mer_db: self.mer_db,
+            service: self.service,
+            streams: self.streams_of.clone(),
+            scrambled: self.scrambled,
+            video: self.video.as_ref().map(|v| v.kind),
+            codec: self.codec(),
+        };
+        s.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
 /// The demo's 5 GHz access points (OFDM beacons at 6 Mb/s) on `channel` as a cs8 capture at 20 MS/s.
 #[wasm_bindgen]
 pub fn synth_wifi5(channel: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {

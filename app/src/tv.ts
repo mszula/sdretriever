@@ -13,6 +13,11 @@ export function videoCodec(s: TsService): string | null {
   return s.streams.find((v) => VIDEO.includes(v)) ?? null;
 }
 
+/** A programme that can be watched: it has a picture, and it is not scrambled. */
+export function watchable(s: TsService): boolean {
+  return !s.scrambled && !isRadio(s) && videoCodec(s) !== null;
+}
+
 /** What a later look says about a service, over what earlier ones said: a look that missed a table keeps theirs. */
 function mergeService(old: TsService, now: TsService): TsService {
   return {

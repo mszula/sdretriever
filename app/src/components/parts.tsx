@@ -75,7 +75,10 @@ export function Rows({ items, selected }: { items: Row[]; selected?: Entry }) {
 }
 
 /** The key next to a row: plays it, or stops it. */
-export function PlayKey({ playing, name, disabled, onPlay, onStop }: { playing: boolean; name: string; disabled?: boolean; onPlay: () => void; onStop: () => void }) {
+export function PlayKey({ playing, name, disabled, watch, onPlay, onStop }: {
+  playing: boolean; name: string; disabled?: boolean; /** A programme to watch rather than listen to. */ watch?: boolean; onPlay: () => void; onStop: () => void;
+}) {
+  const label = watch ? (playing ? tr("Stop watching") : tr("Watch {name}", { name })) : playing ? tr("Stop listening") : tr("Listen to {name}", { name });
   return (
     <Key
       light
@@ -83,7 +86,7 @@ export function PlayKey({ playing, name, disabled, onPlay, onStop }: { playing: 
       icon={playing ? "stop" : "play"}
       className="lead-key"
       disabled={disabled && !playing}
-      aria-label={playing ? tr("Stop listening") : tr("Listen to {name}", { name })}
+      aria-label={label}
       onClick={playing ? onStop : onPlay}
     />
   );
