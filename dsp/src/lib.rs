@@ -76,6 +76,7 @@ pub mod sonde;
 pub mod sweep;
 pub mod tetra;
 pub mod turbo;
+pub mod tv;
 pub mod uat;
 pub mod v2x;
 pub mod video;

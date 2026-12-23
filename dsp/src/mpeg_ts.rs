@@ -52,7 +52,8 @@ struct Assembler {
 #[derive(Default)]
 struct Program {
     pmt_pid: u16,
-    streams: Vec<&'static str>,
+    /// The elementary streams of a kind we know, with their PIDs.
+    streams: Vec<(&'static str, u16)>,
     ca: bool,
 }
 
@@ -73,6 +74,9 @@ pub struct Demux {
     now: BTreeMap<u16, String>,
     nit_pid: Option<u16>,
     s: Summary,
+    /// PIDs whose packets are handed on whole (the streams of a programme being watched), and those packets.
+    pass: Vec<u16>,
+    passed: Vec<u8>,
 }
 
 impl Demux {
@@ -92,6 +96,10 @@ impl Demux {
         }
         let start = p[1] & 0x40 != 0;
         let pid = (p[1] as u16 & 0x1F) << 8 | p[2] as u16;
+        if self.pass.contains(&pid) {
+            self.passed.extend_from_slice(&p[..PACKET]);
+            return;
+        }
         let (afc, cc) = (p[3] >> 4 & 3, p[3] & 15);
         if pid == 0x1FFF || afc & 1 == 0 || p[3] & 0xC0 != 0 || !self.wanted(pid) {
             return;
@@ -187,7 +195,7 @@ impl Demux {
                         prog.ca = true;
                     }
                     if let Some(k) = stream_kind(st, d) {
-                        prog.streams.push(k);
+                        prog.streams.push((k, (body[at + 1] as u16 & 0x1F) << 8 | body[at + 2] as u16));
                     }
                     at += 5 + len;
                 }
@@ -255,6 +263,25 @@ impl Demux {
             && self.programs.keys().all(|id| self.named.get(id).is_some_and(|n| n.name.is_some()))
     }
 
+    /// The elementary streams of programme `service` the PMT has listed so far, with their PIDs, and whether it is
+    /// scrambled.
+    pub fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
+        let p = self.programs.get(&service)?;
+        let free_ca = self.named.get(&service).is_some_and(|n| n.free_ca);
+        Some((p.streams.clone(), p.ca || free_ca))
+    }
+
+    /// Hands the packets of `pids` on whole from now on, instead of the ones before.
+    pub fn pass(&mut self, pids: &[u16]) {
+        self.pass = pids.to_vec();
+        self.passed.clear();
+    }
+
+    /// The packets handed on since the last call, one after another.
+    pub fn take_passed(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.passed)
+    }
+
     /// What the tables have said so far.
     pub fn summary(&self) -> Summary {
         let mut s = self.s.clone();
@@ -268,7 +295,7 @@ impl Demux {
                     name: n.and_then(|n| n.name.clone()),
                     provider: n.and_then(|n| n.provider.clone()),
                     kind: n.and_then(|n| n.kind),
-                    streams: p.map(|p| p.streams.clone()).unwrap_or_default(),
+                    streams: p.map(|p| p.streams.iter().map(|s| s.0).collect()).unwrap_or_default(),
                     now: self.now.get(&id).cloned(),
                     scrambled: p.is_some_and(|p| p.ca) || n.is_some_and(|n| n.free_ca),
                 }

@@ -904,6 +904,180 @@ impl Streams {
     pub fn data(&self) -> Data {
         data(&self.plps, self.frames)
     }
+
+    /// The elementary streams of programme `service` with their PIDs, and whether it is scrambled, once a PMT listed
+    /// them.
+    pub fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
+        self.plps.iter().find_map(|p| p.demux.streams_of(service))
+    }
+
+    /// Hands the packets of `pids` on whole from now on (see `take_passed`).
+    pub fn pass(&mut self, pids: &[u16]) {
+        for p in &mut self.plps {
+            p.demux.pass(pids);
+        }
+    }
+
+    /// The packets of the PIDs passed, since the last call.
+    pub fn take_passed(&mut self) -> Vec<u8> {
+        self.plps.iter_mut().flat_map(|p| p.demux.take_passed()).collect()
+    }
+}
+
+impl Frame {
+    /// The frame as bytes, to go from a worker to whoever joins the streams: the MER, then for each PLP its id, its
+    /// number of blocks and each block's base-band frame with its length (0 for a block that failed).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = self.mer_db.to_le_bytes().to_vec();
+        b.push(self.plps.len() as u8);
+        for (id, blocks) in &self.plps {
+            b.push(*id);
+            b.extend((blocks.len() as u16).to_le_bytes());
+            for bb in blocks {
+                let bb = bb.as_deref().unwrap_or_default();
+                b.extend((bb.len() as u16).to_le_bytes());
+                b.extend_from_slice(bb);
+            }
+        }
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Frame> {
+        let mer_db = f32::from_le_bytes(b.get(..4)?.try_into().ok()?);
+        let mut at = 5;
+        let mut plps = Vec::new();
+        for _ in 0..*b.get(4)? {
+            let id = *b.get(at)?;
+            let n = u16::from_le_bytes(b.get(at + 1..at + 3)?.try_into().ok()?);
+            at += 3;
+            let mut blocks = Vec::new();
+            for _ in 0..n {
+                let len = u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize;
+                blocks.push((len > 0).then(|| b.get(at + 2..at + 2 + len).map(<[u8]>::to_vec)).flatten());
+                if len > 0 && blocks.last()?.is_none() {
+                    return None;
+                }
+                at += 2 + len;
+            }
+            plps.push((id, blocks));
+        }
+        Some(Frame { mer_db, plps })
+    }
+}
+
+/// Samples as signed 8-bit pairs to complex values, their mean (the radio's DC offset) taken out.
+pub fn cs8_iq(cs8: &[u8]) -> Vec<Complex32> {
+    let mut iq = crate::filter::cs8_to_complex(cs8);
+    let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
+    for v in &mut iq {
+        *v -= mean;
+    }
+    iq
+}
+
+/// A T2-frame cut out of the stream for a worker: its samples from a little before its P1 to a little past the next
+/// one, and its P1.
+pub struct Cut {
+    pub cs8: Vec<u8>,
+    /// Where the P1 starts in `cs8`, in samples.
+    pub at: usize,
+    pub p1: P1,
+    /// Where it starts in the whole stream, in samples.
+    pub sample: u64,
+}
+
+/// Cuts a stream of samples at a channel's elementary rate, centred on the channel, into its T2-frames. It looks for
+/// P1 symbols everywhere until it has found two, then only where the gaps between the last ones say the next will be;
+/// a missed one sends it back to looking everywhere.
+pub struct Cutter {
+    fs: f64,
+    /// cs8 samples from `base` on.
+    buf: Vec<u8>,
+    base: u64,
+    /// The last P1 found, whose frame is not cut yet.
+    last: Option<(u64, P1)>,
+    /// The last two gaps between P1s (frames and future extension frames may take turns).
+    gaps: [u64; 2],
+    /// How far the stream had come when it was last looked through everywhere.
+    searched: u64,
+}
+
+/// Samples kept on either side of a frame, for the timing to wander in.
+const MARGIN: usize = 500;
+/// How far from where it should be a P1 is looked for, in samples.
+const WINDOW: usize = 2_000;
+
+impl Cutter {
+    pub fn new(fs: f64) -> Cutter {
+        Cutter { fs, buf: Vec::new(), base: 0, last: None, gaps: [0; 2], searched: 0 }
+    }
+
+    fn samples(&self) -> usize {
+        self.buf.len() / 2
+    }
+
+    fn drop_before(&mut self, sample: u64) {
+        let n = (sample.saturating_sub(self.base) as usize).min(self.samples());
+        self.buf.drain(..2 * n);
+        self.base += n as u64;
+    }
+
+    /// T2 P1s in the stream's samples [from, to), with where they start in the stream.
+    fn find(&self, from: u64, to: u64) -> Vec<(u64, P1)> {
+        let (a, b) = ((from - self.base) as usize, (to - self.base) as usize);
+        let x = cs8_iq(&self.buf[2 * a..2 * b]);
+        t2::find_p1(&x, self.fs).into_iter().filter(|(_, p)| p.s1 != 2).map(|(at, p)| (from + at as u64, p)).collect()
+    }
+
+    /// The next samples; the frames they completed.
+    pub fn push(&mut self, cs8: &[u8], out: &mut Vec<Cut>) {
+        self.buf.extend_from_slice(cs8);
+        let end = self.base + self.samples() as u64;
+        // a frame lasts 250 ms at most
+        let longest = (0.25 * self.fs) as u64 + t2::LEN as u64;
+        loop {
+            let Some((at, p1)) = self.last.clone() else {
+                // a frame's worth at least, and looked through again every 50 ms until two P1s are in
+                if end - self.base < longest || end < self.searched + (0.05 * self.fs) as u64 {
+                    return;
+                }
+                self.searched = end;
+                let found = self.find(self.base, end);
+                match found.as_slice() {
+                    [a, b, ..] => {
+                        self.gaps = [b.0 - a.0; 2];
+                        self.last = Some(a.clone());
+                        self.drop_before(a.0 - MARGIN.min(a.0 as usize) as u64);
+                    }
+                    _ if end - self.base >= 2 * longest => self.drop_before(end - longest),
+                    _ => return,
+                }
+                continue;
+            };
+            let mut next = None;
+            for gap in [self.gaps[0], self.gaps[1]] {
+                let (from, to) = (at + gap - WINDOW as u64, at + gap + (t2::LEN + WINDOW) as u64);
+                if to + MARGIN as u64 > end {
+                    return;
+                }
+                if let Some(n) = self.find(from, to).into_iter().next() {
+                    next = Some(n);
+                    break;
+                }
+            }
+            let Some((nat, np1)) = next else {
+                self.last = None;
+                self.drop_before(at + t2::LEN as u64);
+                continue;
+            };
+            let from = at - MARGIN.min(at as usize) as u64;
+            let (a, b) = ((from - self.base) as usize, (nat + MARGIN as u64 - self.base) as usize);
+            out.push(Cut { cs8: self.buf[2 * a..2 * b].to_vec(), at: (at - from) as usize, p1, sample: at });
+            self.gaps = [nat - at, self.gaps[0]];
+            self.last = Some((nat, np1));
+            self.drop_before(nat - MARGIN as u64);
+        }
+    }
 }
 
 // ---------- the transmitter (tests and the demo) ----------
@@ -1549,21 +1723,32 @@ mod tests {
         let len = t2::LEN + (t2::np2_of(n) + 19) * (n + t2::guard_len(n, 0));
         let x = channel(&t2::synth_frames(&pre, &post, 0.3 * len as f64 / fs, 4.9 * len as f64 / fs, fs, 7), fs, 3_000.0, 1.0, 15.0, (30, 0.3), 7);
         let p1s = t2::find_p1(&x, fs);
-        assert!(p1s.len() >= 4, "{} P1s", p1s.len());
-        // two workers take turns, each given only its frame and a little on either side
+        assert!(p1s.len() >= 5, "{} P1s", p1s.len());
+        // the radio's samples, in transfers that end anywhere, cut into frames
+        let rms = (x.iter().map(|v| v.norm_sqr()).sum::<f32>() / x.len() as f32).sqrt();
+        let cs8: Vec<u8> = x.iter().flat_map(|v| [v.re, v.im]).map(|v| (v / rms * 30.0).round().clamp(-127.0, 127.0) as i8 as u8).collect();
+        let mut cutter = Cutter::new(fs);
+        let mut cuts = Vec::new();
+        for chunk in cs8.chunks(123_456) {
+            cutter.push(chunk, &mut cuts);
+        }
+        assert_eq!(cuts.len(), p1s.len() - 1);
+        for (c, (at, _)) in cuts.iter().zip(&p1s) {
+            assert!(c.sample.abs_diff(*at as u64) <= 2 && c.cs8.len() / 2 >= len, "cut at {} for a P1 at {at}", c.sample);
+        }
+        // two workers take turns, the frames going to the streams as bytes
         let mut workers = [FrameDecoder::default(), FrameDecoder::default()];
         let mut streams = Streams::default();
         let mut whole = 0;
-        for (k, &(at, ref p1)) in p1s.iter().enumerate() {
-            let (from, to) = (at - at.min(500), (at + len + 500).min(x.len()));
-            let f = workers[k % 2].frame(&x[from..to], fs, p1, at - from);
-            if at + len <= x.len() {
-                let f = f.as_ref().unwrap_or_else(|| panic!("frame {k} did not decode"));
-                assert!(f.mer_db > 10.0, "frame {k}: MER {} dB", f.mer_db);
-                assert!(f.plps[0].1.len() == blocks as usize && f.plps[0].1.iter().all(Option::is_some), "frame {k}");
-                whole += 1;
-            }
-            streams.push(f.as_ref());
+        for (k, c) in cuts.iter().enumerate() {
+            let f = workers[k % 2].frame(&cs8_iq(&c.cs8), fs, &c.p1, c.at);
+            let f = f.as_ref().unwrap_or_else(|| panic!("frame {k} did not decode"));
+            assert!(f.mer_db > 10.0, "frame {k}: MER {} dB", f.mer_db);
+            assert!(f.plps[0].1.len() == blocks as usize && f.plps[0].1.iter().all(Option::is_some), "frame {k}");
+            let b = Frame::from_bytes(&f.to_bytes()).unwrap();
+            assert!(b.mer_db == f.mer_db && b.plps == f.plps, "frame {k}");
+            whole += 1;
+            streams.push(Some(&b));
         }
         let d = streams.data();
         let p = &d.plps[0];
