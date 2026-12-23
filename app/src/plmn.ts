@@ -63,3 +63,20 @@ export function arfcnHz(n: number): number | null {
 export function lteWidthMhz(nRb: number): number {
   return ({ 6: 1.4, 15: 3, 25: 5, 50: 10, 75: 15, 100: 20 } as Record<number, number>)[nRb] ?? nRb * 0.2;
 }
+
+/** What a cell's scheduled SIBs broadcast (LTE, EN 36.331): the open capabilities worth naming — emergency
+ *  warnings above all (ETWS SIB10/11, CMAS SIB12), the neighbour lists and the time — with the rest left as their
+ *  numbers. The SIBs are known from SIB1's schedule; their contents are not decoded here. */
+export function sibInfoLte(sibs: number[]): string[] {
+  const has = (n: number) => sibs.includes(n);
+  const out: string[] = [];
+  if (has(4) || has(5)) out.push(tr("neighbour cells"));
+  else if (has(3)) out.push(tr("cell reselection"));
+  if (has(6) || has(7) || has(8)) out.push(tr("neighbours on other networks"));
+  if (has(10) || has(11) || has(12)) out.push(tr("emergency warnings"));
+  if (has(16)) out.push(tr("time of day"));
+  const named = new Set([2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 16]);
+  const rest = sibs.filter((n) => !named.has(n));
+  if (rest.length) out.push(`SIB ${rest.join(", ")}`);
+  return out;
+}

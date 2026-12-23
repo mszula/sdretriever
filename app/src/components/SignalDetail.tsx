@@ -21,7 +21,7 @@ import { isLora, mergeMessage } from "../lora.ts";
 import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
-import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
+import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { isRadio, videoCodec, watchable } from "../tv.ts";
@@ -478,7 +478,7 @@ function LteBlock({ lte, trend }: { lte: LteCarrier; trend?: number[] }) {
           ? joined(
               sib.q_rx_lev_min_dbm !== null && tr("threshold {dbm} dBm", { dbm: num(sib.q_rx_lev_min_dbm) }),
               sib.p_max_dbm !== null && tr("phone up to {dbm} dBm", { dbm: num(sib.p_max_dbm) }),
-              sib.sibs.length > 0 && `SIB ${sib.sibs.join(", ")}`,
+              sib.sibs.length > 0 && tr("broadcasts {what}", { what: sibInfoLte(sib.sibs).join(", ") }),
             )
           : mib
             ? tr("No operator yet, waiting for SIB1. MIB in {ok} of {frames} frames.", { ok: cell!.mib_ok, frames: cell!.frames })
