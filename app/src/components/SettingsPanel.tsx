@@ -288,7 +288,7 @@ function Clocks({ radios }: { radios: RadioState[] }) {
   if (!radios.length) return null;
   return (
     <Part title={tr("Radio clock")} id="zegar">
-      <p className="muted">{tr("How far the radio tunes off, measured on DAB ensembles and GSM cells, whose frequency is exact.")}</p>
+      <p className="muted">{tr("How far the radio tunes off, measured on DAB ensembles and GSM cells, whose frequency is exact. Tuning and the frequencies shown make up for it.")}</p>
       {radios.map((r) => {
         const ppm = clockPpm(r.clock);
         const last = r.clock.at(-1);

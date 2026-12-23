@@ -94,7 +94,7 @@ export const core: Dict = {
   "finding your position…": "recherche de votre position…",
   "Fingerprint from {date}.": "Empreinte du {date}.",
   "Radio clock": "Horloge de la radio",
-  "How far the radio tunes off, measured on DAB ensembles and GSM cells, whose frequency is exact.": "De combien la radio se décale à l'accord, mesuré sur les multiplex DAB et les cellules GSM, dont la fréquence est exacte.",
+  "How far the radio tunes off, measured on DAB ensembles and GSM cells, whose frequency is exact. Tuning and the frequencies shown make up for it.": "De combien la radio se décale à l'accord, mesuré sur les multiplex DAB et les cellules GSM, dont la fréquence est exacte. L'accord et les fréquences affichées en tiennent compte.",
   "Not measured yet.": "Pas encore mesurée.",
   "{ppm} ppm, from {n} reading, the last on {date}.": { one: "{ppm} ppm d'après {n} mesure, la dernière le {date}.", other: "{ppm} ppm d'après {n} mesures, la dernière le {date}." },
   "Fingerprint recorded. Put the antenna back on.": "Empreinte enregistrée. Remettez l’antenne.",

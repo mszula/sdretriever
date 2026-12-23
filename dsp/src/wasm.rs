@@ -62,6 +62,10 @@ impl HackrfSweep {
     pub fn take_levels(&mut self) -> Vec<f32> {
         self.0.take_levels()
     }
+    /// The radio's clock is `ppm` off (app/src/clock.ts): the rows are on the true scale from the next block on.
+    pub fn set_clock(&mut self, ppm: f64) {
+        self.0.set_clock(ppm)
+    }
 }
 
 #[wasm_bindgen]

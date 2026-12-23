@@ -14,8 +14,9 @@ export type Open = Extract<ToRadio, { type: "open" }>;
 export type NewGains = Extract<ToRadio, { type: "gains" }>;
 export type Capture = Extract<ToRadio, { type: "capture" }>;
 
-/** Where the radio is tuned for a stream, and at what gain, dB as the app counts it. */
-export type Tuned = Place & { gainDb: number };
+/** Where the radio is tuned for a stream (on the true scale), at what gain, dB as the app counts it, and with what
+ *  clock correction, ppm (clock.ts). */
+export type Tuned = Place & { gainDb: number; ppm: number };
 
 /** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up: a radio
  *  that a hub or the computer's power saving cut off for a while comes back. */
@@ -30,6 +31,10 @@ export function post(msg: FromRadio, transfer: Transferable[] = []) {
 
 export const textOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+/** What a capture says of the clock correction it was tuned with: nothing for none, so that what goes to the app stays
+ *  as it was until a radio's clock is known (hackrf-worker.test.ts and rtlsdr-worker.test.ts record it). */
+const corrected = ({ ppm }: Tuned) => (ppm ? { ppm } : {});
+
 /** `T`: what a worker keeps of a tuned radio. */
 export abstract class RadioWorker<T extends Tuned> {
   private readonly ready = init();
@@ -40,6 +45,8 @@ export abstract class RadioWorker<T extends Tuned> {
   protected readonly ism = new Ism(post);
   private rdsClient: RdsClient | null = null;
   private readonly kit: Kit;
+  /** How far the radio's clock is off, ppm (clock.ts): each tuning from now on makes up for it, and says so. */
+  protected clock = 0;
 
   constructor(rates: Rates) {
     this.kit = { rates, place: (hz, b) => this.place(hz, b), post, ism: this.ism, rds: () => (this.rdsClient ??= new RdsClient()) };
@@ -51,7 +58,11 @@ export abstract class RadioWorker<T extends Tuned> {
   abstract message(m: ToRadio): void;
 
   protected async handle(m: ToRadio): Promise<void> {
-    if (m.type === "open") await this.open(m);
+    // the app tells each radio it opens its own clock (ToRadio "clock"), the one from before is not its
+    if (m.type === "open") {
+      this.setClock(0);
+      await this.open(m);
+    }
     else if (m.type === "scan") await this.sweepOver(m.settings);
     else if (m.type === "gains") await this.changeGains(m);
     else if (m.type === "hold") await this.holdSweep(m.on);
@@ -59,6 +70,7 @@ export abstract class RadioWorker<T extends Tuned> {
     else if (m.type === "stop") await this.stop();
     else if (m.type === "close") await this.close();
     else if (m.type === "antennaPower") await this.antennaPower(m.on);
+    else if (m.type === "clock") this.setClock(m.ppm);
     else if (asksSession(m)) await this.run(sessionFor(m, this.kit));
     else await this.end(STOPS[m.type]);
   }
@@ -79,6 +91,10 @@ export abstract class RadioWorker<T extends Tuned> {
   /** DC on the antenna socket (RadioSpec.antennaPower). A radio opens with it off and keeps what it was given through
    *  whatever it does. Answers with the state the socket is in, also when the request fails. */
   protected abstract antennaPower(on: boolean): Promise<void>;
+  /** Sends nothing: the next tuning asks the radio for another frequency. */
+  protected setClock(ppm: number) {
+    this.clock = ppm;
+  }
 
   /** The USB device a message names. */
   protected async find({ vendorId, productId, serial, nth }: Open): Promise<USBDevice> {
@@ -125,7 +141,7 @@ export abstract class RadioWorker<T extends Tuned> {
       const { cs8, rms, clip } = await this.record(at, Math.round(fs * c.seconds) * 2, c.filterHz);
       // clipped (bursts the short probes missed): once more with less gain
       if (clip > CLIPPED && (await this.quieter(at, clip, tries))) continue;
-      post({ type: "capture", id: c.id, cs8: cs8.buffer, sampleRate: fs, centerHz: at.centerHz, vga: this.vga(at), rms }, [cs8.buffer]);
+      post({ type: "capture", id: c.id, cs8: cs8.buffer, sampleRate: fs, centerHz: at.centerHz, vga: this.vga(at), rms, ...corrected(at) }, [cs8.buffer]);
       return;
     }
   }
@@ -155,7 +171,7 @@ export abstract class RadioWorker<T extends Tuned> {
         return w.samples() < want;
       });
       const cs8 = w.finish().buffer as ArrayBuffer;
-      post({ type: "capture", id: c.id, cs8, sampleRate: c.sampleRate, centerHz, vga: this.vga(at), rms: 0 }, [cs8]);
+      post({ type: "capture", id: c.id, cs8, sampleRate: c.sampleRate, centerHz, vga: this.vga(at), rms: 0, ...corrected(at) }, [cs8]);
     } finally {
       w.free();
     }

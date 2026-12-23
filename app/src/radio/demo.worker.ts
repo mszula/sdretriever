@@ -1,6 +1,7 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
 import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video } from "../dsp/pkg/sdretriever_dsp.js";
+import { trueHz } from "../clock.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -148,15 +149,31 @@ function hear(centerHz: number, fs: number, n: number, res: number, on: Emitter[
   return out;
 }
 
-/** One RX_SWEEP block: header + n samples at the end (all the assembler reads). */
+/** One RX_SWEEP block: header + n samples at the end (all the assembler reads). The header is on the radio's scale,
+ *  which the assembler moves by the correction (`set_clock`); the scene is heard where that puts it. */
 function block(stepHz: number, n: number, on: Emitter[]): Uint8Array {
   const b = new Uint8Array(SWEEP.bytesPerStep);
   b[0] = 0x7f;
   b[1] = 0x7f;
   new DataView(b.buffer).setBigUint64(2, BigInt(stepHz), true);
-  b.set(hear(stepHz + SWEEP.offsetHz, SWEEP.sampleRate, n, n, on), SWEEP.bytesPerStep - 2 * n);
+  b.set(hear(trueHz(stepHz + SWEEP.offsetHz, clockPpm), SWEEP.sampleRate, n, n, on), SWEEP.bytesPerStep - 2 * n);
   return b;
 }
+
+// ---------- the clock ----------
+
+/** The demo HackRF's crystal is 12 ppm slow, and `clockPpm` of that is what the app makes up for (ToRadio "clock"),
+ *  by tuning to f / (1 + ppm) for f. What is left over shows on the GSM cells and the DAB ensembles, which the clock is
+ *  measured on: they come in 12 ppm high until the app knows, and on their channels after. The other synthesisers have
+ *  tuning errors of their own, and the scene is heard as if the correction were right, so they behave as they always
+ *  have. */
+const CRYSTAL_PPM = -12;
+let clockPpm = 0;
+/** How far up the demo HackRF hears a GSM cell or a DAB ensemble in a capture tuned to `centerHz`: asked for
+ *  centerHz / (1 + c), its crystal puts it on centerHz (1 + e) / (1 + c). */
+const offClock = (centerHz: number) => centerHz * (1 - (1 + CRYSTAL_PPM * 1e-6) / (1 + clockPpm * 1e-6));
+/** synth_dab puts its ensemble this far up by itself, which is the crystal's 12 ppm at 224 MHz: offClock has it. */
+const DAB_SYNTH_ERROR_HZ = 2_700;
 
 // ---------- the spectrum outside the sweep ----------
 // The sweep stops while the radio does something else; what it receives meanwhile goes to the map and the waterfall,
@@ -217,7 +234,7 @@ let deferred = false;
 /** A capture to the app, and what the radio heard for it to the map and the waterfall. */
 function captured(id: number, cs8: Uint8Array, fs: number, centerHz: number, rms: number) {
   hearLive(centerHz, fs);
-  post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms }, [cs8.buffer as ArrayBuffer]);
+  post({ type: "capture", id, cs8: cs8.buffer as ArrayBuffer, sampleRate: fs, centerHz, vga: 30, rms, ...(clockPpm && { ppm: clockPpm }) }, [cs8.buffer as ArrayBuffer]);
 }
 
 /** A pulse capture with no pulses (dsp/src/radar.rs `Capture::to_bytes`): seconds, overflow, count. */
@@ -388,9 +405,8 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // GSM: the demo's public cell on 952.8 MHz or the railway's on 921.6 MHz, in a capture at GSM's own rate
   const gsm = [952.8e6, 921.6e6].find((hz) => Math.abs(hz - centerHz) < fs / 2 - 150e3);
   if (Math.abs(fs - 13e6 / 6) < 1 && gsm !== undefined) {
-    // the demo HackRF's crystal is 12 ppm slow, as DAB's synthesiser has it (2.7 kHz up on 224 MHz): the cells come
-    // in high by as much, which the radio clock in the settings measures
-    const cs8 = synth_gsm(fs, gsm * (1 + 12e-6) - centerHz, seconds, gsm < 925e6, id);
+    // up by what is left of the crystal's error, which the radio clock in the settings measures
+    const cs8 = synth_gsm(fs, gsm - centerHz + offClock(centerHz), seconds, gsm < 925e6, id);
     captured(id, cs8, fs, centerHz, 20);
     return;
   }
@@ -454,7 +470,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   const dab = [223.936e6, 229.072e6].findIndex((f) => Math.abs(f - centerHz) < 0.8e6);
   if (dab >= 0 && fs === 2_048_000) {
     const ens = [223.936e6, 229.072e6][dab];
-    const cs8 = synth_dab(dab, ens - centerHz, (performance.now() / 1000) % 10, seconds, id);
+    const cs8 = synth_dab(dab, ens - centerHz + offClock(centerHz) - DAB_SYNTH_ERROR_HZ, (performance.now() / 1000) % 10, seconds, id);
     captured(id, cs8, fs, centerHz, 20);
     return;
   }
@@ -972,6 +988,9 @@ function stopListen(resume = true, announce = true) {
   untune(resume);
 }
 
+/** The assembler of the sweep under way, for a new clock correction. */
+let sweeping: HackrfSweep | null = null;
+
 async function scan(s: ScanSettings, resume = false) {
   await ready;
   lastScan = s;
@@ -979,6 +998,8 @@ async function scan(s: ScanSettings, resume = false) {
   const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), 20);
   const n = fft_size(SWEEP.sampleRate, s.binHz);
   const asm = new HackrfSweep(lo, hi, n, SWEEP.sampleRate);
+  asm.set_clock(clockPpm);
+  sweeping = asm;
   const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
   if (!resume) post({ type: "grid", grid });
   live.setGrid(grid);
@@ -1003,6 +1024,7 @@ async function scan(s: ScanSettings, resume = false) {
 onmessage = async (e: MessageEvent<ToRadio>) => {
   const m = e.data;
   if (m.type === "open") {
+    clockPpm = 0;
     await ready;
     post({ type: "opened", name: "HackRF (demo)", detail: msg("synthetic data"), minHz: 1e6, maxHz: 6000e6 });
   } else if (m.type === "scan") {
@@ -1035,6 +1057,10 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAis") stopAis(true, false);
   // nothing to power: it says what a HackRF would
   else if (m.type === "antennaPower") post({ type: "antennaPower", on: m.on });
+  else if (m.type === "clock") {
+    clockPpm = m.ppm;
+    sweeping?.set_clock(m.ppm);
+  }
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);

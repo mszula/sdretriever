@@ -29,6 +29,8 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
   private lastRow: Float32Array | null = null;
   /** For a range that begins below what the board receives. */
   private bottom: SweepBottom | null = null;
+  /** How far the radio's clock is off, ppm: the firmware sweeps its own scale, the rows are put on the true one. */
+  private clockPpm = 0;
 
   get on(): boolean {
     return this.asm !== null;
@@ -45,6 +47,11 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
     const grid = gridOf(asm);
     asm.free();
     return grid;
+  }
+
+  setClock(ppm: number) {
+    this.clockPpm = ppm;
+    this.asm?.set_clock(ppm);
   }
 
   above(gainDb: number, s: ScanSettings | null): number {
@@ -71,6 +78,7 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
     const sameGrid = this.on && this.key === key;
     this.asm?.free();
     const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, s.binHz), SWEEP.sampleRate);
+    asm.set_clock(this.clockPpm);
     this.asm = asm;
     if (this.key !== key) {
       this.lastRow = null;

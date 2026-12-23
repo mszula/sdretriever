@@ -2,6 +2,7 @@
 // by step and builds rows in Rust/WASM. The radio does one thing at a time: a loop takes the next piece of work each
 // round (a capture for recognition, a session, or one step of the sweep), so the sweep stops where it is for the others
 // and carries on from the same step afterwards.
+import { radioHz, trueHz } from "../clock.ts";
 import { RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
 import { openRetrying, type ScanSettings, type ToRadio } from "./protocol.ts";
 import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
@@ -51,6 +52,11 @@ function toCs8(b: Uint8Array) {
     for (let i = 0; i < words; i++) w[i] ^= 0x80808080;
   }
   for (let i = words * 4; i < b.length; i++) b[i] ^= 0x80;
+}
+
+/** Tunes for `hz` a radio whose clock is `ppm` off (clock.ts); where the middle of its samples really is. */
+async function tuneFor(t: Tuner, hz: number, ppm: number): Promise<number> {
+  return trueHz(await t.tune(radioHz(hz, ppm)), ppm);
 }
 
 /** Makes this worker the owner of one `radio`. */
@@ -229,13 +235,13 @@ class SoftwareWorker extends RadioWorker<At> {
     return { fs: b.fs, centerHz: aside(this.range, hz, b.offsetHz) };
   }
 
-  /** Sets the radio up to stream `fs` around `centerHz`; returns where it really is. */
-  private async set(t: Tuner, fs: number, centerHz: number): Promise<number> {
+  /** Sets the radio up to stream `fs` around `centerHz`, on a clock `ppm` off; returns where it really is. */
+  private async set(t: Tuner, fs: number, centerHz: number, ppm: number): Promise<number> {
     const { label, rates } = this.radio;
     if (fs > rates.max) throw new Error(`${fs / 1e6} MS/s is more than ${label} delivers`);
     if (inGap(this.range, centerHz)) throw new Error(`${label} does not tune to ${centerHz / 1e6} MHz`);
     await t.setRate(fs);
-    return t.tune(centerHz);
+    return tuneFor(t, centerHz, ppm);
   }
 
   // ---------- the loop ----------
@@ -353,7 +359,7 @@ class SoftwareWorker extends RadioWorker<At> {
       await t.setGain(g);
       this.sweepAt = g;
     }
-    const tuned = await t.tune(f);
+    const tuned = await tuneFor(t, f, this.clock);
     const step = await t.readStep(this.gain.setting === null);
     if (w !== this.sw || this.discard) return;
     if (!step) return; // a short read: the same step again
@@ -413,8 +419,9 @@ class SoftwareWorker extends RadioWorker<At> {
   protected async tune({ fs, centerHz, rms, bursts }: Tuning): Promise<At> {
     const tuner = await this.device();
     this.sweepReady = false;
-    const tuned = await this.set(tuner, fs, centerHz);
-    return { tuner, fs, centerHz: tuned, gainDb: await this.gain.forStream(tuner, tuned, rms, bursts) };
+    const ppm = this.clock;
+    const tuned = await this.set(tuner, fs, centerHz, ppm);
+    return { tuner, fs, centerHz: tuned, gainDb: await this.gain.forStream(tuner, tuned, rms, bursts), ppm };
   }
 
   /** Reads the radio without gaps until `onData` returns false: several transfers are queued, and transfers of one

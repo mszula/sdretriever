@@ -67,6 +67,9 @@ pub struct SweepAssembler {
     /// The gain the radio is at.
     tier: u8,
     levels: Vec<StepLevel>,
+    /// True hertz per hertz of the radio, 1 + its clock error (app/src/clock.ts): the firmware tunes and labels its
+    /// blocks on the radio's own scale, the row is on the true one.
+    scale: f64,
 }
 
 impl SweepAssembler {
@@ -98,7 +101,14 @@ impl SweepAssembler {
             tiers: vec![0; steps],
             tier: 0,
             levels: vec![StepLevel::default(); steps],
+            scale: 1.0,
         }
+    }
+
+    /// The radio's clock is `ppm` off: what it says is on f lies on f (1 + ppm), and goes there in the row. At 0 the
+    /// row is the same as without.
+    pub fn set_clock(&mut self, ppm: f64) {
+        self.scale = 1.0 + ppm * 1e-6;
     }
 
     /// The radio starts sweeping anew at a gain `offset_db` above the scale of the rows: the usual one over the whole
@@ -254,6 +264,9 @@ impl SweepAssembler {
     }
 
     fn place(&mut self, lo: u64, src: usize, count: usize) {
+        if self.scale != 1.0 {
+            return self.place_scaled(lo, src, count);
+        }
         let i0 = ((lo as f64 - self.start_hz as f64) / self.bin_hz).round();
         if i0 < 0.0 {
             return;
@@ -262,6 +275,25 @@ impl SweepAssembler {
         for i in 0..count {
             if i0 + i < self.bins {
                 self.row[i0 + i] = self.power[src + i];
+            }
+        }
+    }
+
+    /// `place` for a radio whose clock is off: each bin of the row takes the bin of the block its middle falls in, so
+    /// the quarters still meet without a gap. At the ends of the range the nearest bin stands for the few that the
+    /// radio, tuned beside, never saw.
+    fn place_scaled(&mut self, lo: u64, src: usize, count: usize) {
+        let (start, bin, s) = (self.start_hz as f64, self.bin_hz, self.scale);
+        let first_quarter = lo == self.start_hz;
+        let last_quarter = (lo as f64 + count as f64 * bin - (start + self.bins as f64 * bin)).abs() < bin / 2.0;
+        let from = if first_quarter { 0 } else { ((lo as f64 * s - start) / bin).floor().max(0.0) as usize };
+        let to = if last_quarter { self.bins } else { (from + count + 2).min(self.bins) };
+        for i in from..to {
+            let j = (((start + (i as f64 + 0.5) * bin) / s - lo as f64) / bin).floor();
+            let j = if first_quarter { j.max(0.0) } else { j };
+            let j = if last_quarter { j.min(count as f64 - 1.0) } else { j };
+            if j >= 0.0 && j < count as f64 {
+                self.row[i] = self.power[src + j as usize];
             }
         }
     }
@@ -340,6 +372,40 @@ mod tests {
         assert!((f_k - tone).abs() < s.bin_hz(), "peak at {f_k} instead of {tone}");
         let floor = row.iter().copied().fold(f32::INFINITY, f32::min);
         assert!(row[k] - floor > 30.0, "tone well above the noise");
+    }
+
+    #[test]
+    fn a_radio_whose_clock_is_off_has_its_rows_moved_onto_the_true_scale() {
+        let n = fft_size(FS, 100_000.0);
+        // what the radio takes for 2412.3 MHz
+        let said = 2_412_300_000.0;
+        let row = |ppm: Option<f64>| {
+            let mut s = SweepAssembler::new(2400, 2440, n, FS);
+            if let Some(ppm) = ppm {
+                s.set_clock(ppm);
+            }
+            let mut seed = 5;
+            for _ in 0..2 {
+                let data: Vec<u8> = steps(2_400_000_000, 2_440_000_000).into_iter().flat_map(|f| block(f, said, &mut seed)).collect();
+                s.push(&data);
+            }
+            (s.take_row().expect("a sweep"), s.start_hz(), s.bin_hz())
+        };
+        let (plain, start, bin) = row(None);
+        // at 0 nothing moves, to the bit
+        assert_eq!(row(Some(0.0)).0, plain);
+        for ppm in [100.0, -100.0] {
+            let (r, _, _) = row(Some(ppm));
+            assert!(r.iter().all(|x| x.is_finite()), "{ppm} ppm: the quarters meet and the ends are filled");
+            let k = r.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+            let f_k = start + (k as f64 + 0.5) * bin;
+            let truth = said * (1.0 + ppm * 1e-6);
+            assert!((f_k - truth).abs() < bin, "{ppm} ppm: peak at {f_k} instead of {truth}");
+            assert!((f_k - said).abs() > bin, "{ppm} ppm: moved off where the radio said");
+            // the row is the same spectrum, shifted
+            let floor = r.iter().copied().fold(f32::INFINITY, f32::min);
+            assert!(r[k] - floor > 30.0);
+        }
     }
 
     #[test]

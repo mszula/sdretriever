@@ -33,7 +33,7 @@ import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setAct
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
-import { clockReading, withReading, type ClockReading } from "./clock.ts";
+import { clockPpm, clockReading, withReading, type ClockReading } from "./clock.ts";
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
@@ -521,8 +521,9 @@ class Store {
   /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
   private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number; radio: RadioId }>();
   private nextRecordingId = 1_000_000;
-  /** Captures handed to a radio's recognition worker and not answered yet: their target keys, and since when. */
-  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number; visit?: number }>();
+  /** Captures handed to a radio's recognition worker and not answered yet: their target keys, since when, and the clock
+   *  correction they were tuned with, ppm. */
+  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number; visit?: number; ppm: number }>();
   /** Analyses come back and are being written down. */
   private applying = 0;
   private nextJobId = 1;
@@ -969,6 +970,8 @@ class Store {
     switch (m.type) {
       case "opened":
         this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz, gap: m.gap, lna: m.lna });
+        // its clock as measured before, from the first sweep on
+        this.sendClock(id, r.clock);
         if (this.snap.scanning) this.toRadio(id, { type: "scan", settings: this.sweepSettings() });
         break;
       case "grid": {
@@ -1056,7 +1059,7 @@ class Store {
           if (this.dumps.length > 6) this.dumps.shift();
         }
         if (job) {
-          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id });
+          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id, ppm: m.ppm ?? 0 });
           this.identifierOf(id)?.postMessage(
             { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses } satisfies ToAnalysis,
             [m.cs8],
@@ -1324,7 +1327,7 @@ class Store {
       else this.analyzing.delete(m.id);
       if (!elsewhere) {
         this.applying++;
-        void this.applyIdentified(m.results, id).finally(() => this.applying--);
+        void this.applyIdentified(m.results, id, a?.ppm ?? null).finally(() => this.applying--);
       }
       // the round may have been waiting for the analysis to catch up
       if (this.rounds.has(id)) this.runNextJob(id);
@@ -1794,19 +1797,29 @@ class Store {
     this.setRecognition();
   }
 
-  /** A capture of a transmitter whose frequency is known exactly: what it says about the radio's clock. */
-  private clockFrom(r: Identified, radio: RadioId) {
-    const reading = clockReading(r, Date.now());
+  /** A capture of a transmitter whose frequency is known exactly: what it says about the radio's clock. `ppm`: the
+   *  correction the capture was tuned with, null when that is not known (its record went with a restart of the
+   *  analysis). */
+  private clockFrom(r: Identified, radio: RadioId, ppm: number | null) {
+    const reading = ppm === null ? null : clockReading(r, Date.now(), ppm);
     const state = this.snap.radios[radio];
     if (!reading || !state) return;
     const clock = withReading(state.clock, reading);
     this.setRadio(radio, { clock });
     if (typeof localStorage !== "undefined") localStorage.setItem(CLOCK_KEY, JSON.stringify({ ...savedClocks(), [radio]: clock }));
+    if (clockPpm(clock) !== clockPpm(state.clock)) this.sendClock(radio, clock);
   }
 
-  private async applyIdentified(results: Identified[], radio: RadioId) {
+  /** The radio tunes with its clock error made up for, once it is known: the readings are of the radio's own error, so
+   *  the correction never counts itself. */
+  private sendClock(radio: RadioId, readings: readonly ClockReading[]) {
+    const ppm = clockPpm(readings);
+    if (ppm !== null) this.toRadio(radio, { type: "clock", ppm });
+  }
+
+  private async applyIdentified(results: Identified[], radio: RadioId, ppm: number | null) {
     for (const r of results) {
-      this.clockFrom(r, radio);
+      this.clockFrom(r, radio, ppm);
       // a merged target ("e12+e15") speaks for every piece it was made of
       for (const key of r.key.split("+")) {
         let id: number | undefined;

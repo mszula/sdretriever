@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { afterEach, before, test } from "node:test";
 
+import { clockReading } from "./clock.ts";
 import type { FromIsm, ToIsm } from "./radio/ism.worker.ts";
 import type { FromRadio, Identified, ListenSettings, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import { kindOf } from "./radio/radios.ts";
@@ -611,4 +612,37 @@ test("the step plan leaves out what was asked and what can't be tuned to", { ski
   assert.deepEqual(on.stepPlan(29.4e6, 60e6, 1e6, [], [], [31e6, 60e6]).centers, [29.9e6, 30.5e6]);
   assert.deepEqual(on.stepPlan(29e6, 63e6, 1e6, [[60, 61]], [], [31e6, 60e6]), { centers: [60.5e6], gaps: true });
   assert.deepEqual(on.stepPlan(88e6, 91e6, 1e6, [], [[88.9, 90.2]]), { centers: [88.5e6, 90.5e6], gaps: true });
+});
+
+// Last in the file: the tests here share one virtual clock, and some of them depend on what ran before them.
+test("a radio told its clock error tunes beside to land on the channel, and keeps measuring its whole error", { skip }, async () => {
+  const { radio } = await plug(new on.fake.FakeAirspy(host.clock, "R2"));
+  // a radio 15 ppm fast hears a cell on 947.4 MHz where this one, exact, hears it 15 ppm lower
+  const ppm = 15;
+  radio.onAir = [SIGNALS.gsm(947.4e6 / (1 + ppm * 1e-6))];
+  const before = await captured(capture(947.15e6, 13e6 / 6, 2));
+  const plain = radio.tunings.at(-1)!;
+  assert.equal(before.ppm, undefined);
+  const off = clockReading(identify(before, 947.4e6, 200e3), 0);
+  assert.ok(off && Math.abs(off.ppm - ppm) < 0.3, JSON.stringify(off));
+  host.send({ type: "clock", ppm });
+  const after = await captured(capture(947.15e6, 13e6 / 6, 2));
+  // asked for 14.2 kHz less, to be on 947.15 MHz, which the capture says
+  assert.ok(Math.abs(plain - radio.tunings.at(-1)! - (947.15e6 * ppm * 1e-6) / (1 + ppm * 1e-6)) < 2, String(radio.tunings.at(-1)));
+  assert.equal(after.ppm, ppm);
+  assert.ok(Math.abs(after.centerHz - 947.15e6) < 1, String(after.centerHz));
+  const r = identify(after, 947.4e6, 200e3);
+  assert.ok(r.gsm && Math.abs(r.freq_hz! - 947.4e6) < 50, `on ${r.freq_hz}`);
+  // the correction is added to what is left over, not counted twice
+  const still = clockReading(r, 0, after.ppm);
+  assert.ok(still && Math.abs(still.ppm - ppm) < 0.3, JSON.stringify(still));
+  // closed and opened again by the same worker, it tunes as asked until the app tells it its clock
+  host.send({ type: "close" });
+  await host.post("closed");
+  host.send({ type: "open", vendorId: radio.vendorId, productId: radio.productId, serial: "fake" });
+  await host.post("opened");
+  const reopened = await captured(capture(947.15e6, 13e6 / 6, 0.5));
+  assert.equal(reopened.ppm, undefined);
+  assert.equal(radio.tunings.at(-1), plain);
+  await unplug();
 });

@@ -254,3 +254,24 @@ test("a Pro is sent no request that a One is not", { skip }, async () => {
   }
   assert.deepEqual(requests[PRO], requests[ONE]);
 });
+
+test("told its clock error, a HackRF's rows move onto the true scale without starting over, and captures tune beside", { skip }, async () => {
+  const { radio } = await plug(ONE);
+  // this one is exact; one 100 ppm fast would see the line 100 ppm lower, so the line is 100 ppm higher than it says
+  radio.lines = [{ hz: 2412.3e6, rms: 5 }];
+  host.send(scan({ loMhz: 2400, hiMhz: 2440, hackrf: byHand(24, 16) }));
+  const peak = ({ row, startHz, binHz }: Row) => startHz + (row.indexOf(Math.max(...row.filter(Number.isFinite))) + 0.5) * binHz;
+  const before = peak(await wholeRow(2));
+  assert.ok(Math.abs(before - 2412.3e6) < 100e3, String(before));
+  const grids = host.posts.filter((m) => m.type === "grid").length;
+  const requests = usb.length;
+  host.send({ type: "clock", ppm: 100 });
+  const after = peak(await wholeRow(2));
+  assert.ok(Math.abs(after - 2412.3e6 * (1 + 100e-6)) < 100e3, `${before} → ${after}`);
+  assert.equal(host.posts.filter((m) => m.type === "grid").length, grids, "the same grid: the detector's history goes on");
+  assert.deepEqual(usb.slice(requests), [], "nothing sent to the radio in the middle of its sweep");
+  host.send({ type: "capture", id: 1, centerHz: 150e6, sampleRate: 2_280_000, seconds: 0.1 });
+  const c = await host.post("capture");
+  assert.deepEqual([c.centerHz, c.ppm], [150e6, 100]);
+  assert.ok(Math.abs(tuned().at(-1)! - 150e6 / (1 + 100e-6)) < 1, String(tuned().at(-1)));
+});

@@ -3,6 +3,7 @@
 // are handled one at a time, each to its end: a capture never overlaps a restart of the sweep. Captures and sessions
 // pause the sweep, which goes on after them. A sweep that breaks off, or does not start, is brought back in its turn too
 // (`sweepFailed`).
+import { radioHz } from "../clock.ts";
 import { openRetrying, type FromRadio, type Grid, type ScanSettings, type ToRadio } from "./protocol.ts";
 import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
 import { filling, settled, settlingBytes, type Band, type Level, type OnData, type Rates, type Tuning } from "./reception.ts";
@@ -61,6 +62,9 @@ export interface HardwareSweep<D extends Driver> {
   wholeGrid(): Grid;
   /** How far something received at `gainDb` is above the scale of the rows a sweep with these settings gives. */
   above(gainDb: number, s: ScanSettings | null): number;
+  /** The radio's clock is `ppm` off (clock.ts): the rows go on the true scale from now on. Sends nothing to the radio,
+   *  which sweeps on as it was told. */
+  setClock(ppm: number): void;
 }
 
 /** Where a sweep's results go, and how it gets its turn. */
@@ -403,8 +407,14 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
 
   protected async tune({ fs, centerHz, rms }: Tuning): Promise<Tuned> {
     const bytes = Math.round(fs * PROBE_S) * 2 - settlingBytes(fs);
-    const gainDb = await this.radio.findGain(centerHz, rms, (g) => this.record({ fs, centerHz, gainDb: g }, bytes));
-    return { fs, centerHz, gainDb };
+    const ppm = this.clock;
+    const gainDb = await this.radio.findGain(centerHz, rms, (g) => this.record({ fs, centerHz, gainDb: g, ppm }, bytes));
+    return { fs, centerHz, gainDb, ppm };
+  }
+
+  protected setClock(ppm: number) {
+    super.setClock(ppm);
+    this.radio.sweep.setClock(ppm);
   }
 
   protected async quieter(at: Tuned, clip: number, tries: number): Promise<boolean> {
@@ -429,7 +439,8 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     const { sweep } = this.radio;
     const offsetDb = sweep.above(at.gainDb, this.lastScan);
     this.live.needGrid(() => sweep.wholeGrid());
-    return this.radio.receive(r, at, (d) => {
+    // the radio is asked for where it has to be to land on at.centerHz; the samples are labelled with that
+    return this.radio.receive(r, { ...at, centerHz: radioHz(at.centerHz, at.ppm) }, (d) => {
       const cs8 = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
       this.live.pushCs8(cs8, at.centerHz, at.fs, offsetDb);
       onData(cs8);

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CLOCK_KEPT, clockPpm, clockReading, withReading } from "./clock.ts";
+import { CLOCK_KEPT, clockPpm, clockReading, radioHz, trueHz, withReading } from "./clock.ts";
 import type { DabReport, GsmReport } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -32,4 +32,26 @@ test("the clock error is the median of the latest readings", () => {
   for (let i = 0; i < 20; i++) r = withReading(r, { at: NOW + 10 + i, ppm: 1, on: "gsm" });
   assert.equal(r.length, CLOCK_KEPT);
   assert.equal(clockPpm(r), 1);
+});
+
+test("a reading from a corrected radio is its whole error, not what is left over", () => {
+  // the radio is 12 ppm slow and was tuned with 10 of them made up for: the cell comes in 2 ppm high
+  const g = clockReading({ dab: null, gsm, freq_hz: 952.8e6 * (1 - 10e-6) / (1 - 12e-6), channel_hz: 952.8e6 }, NOW, -10)!;
+  assert.ok(Math.abs(g.ppm + 12) < 1e-6, String(g.ppm));
+  // with all of it made up for, the cell is on its raster and the reading stays where it was
+  const d = clockReading({ dab, gsm: null, freq_hz: 223.936e6, channel_hz: 223.936e6 }, NOW, -12)!;
+  assert.ok(Math.abs(d.ppm + 12) < 1e-9, String(d.ppm));
+});
+
+test("a radio off by e ppm is asked for f / (1 + e) and what it reports is multiplied back", () => {
+  // 0 changes nothing, to the bit: RTL-SDR and HackRF traffic is compared with a record
+  for (const hz of [0.1e6, 433.92e6, 1090e6, 5800.123456e6]) {
+    assert.equal(radioHz(hz, 0), hz);
+    assert.equal(trueHz(hz, 0), hz);
+  }
+  // a radio 20 ppm fast tunes 20 ppm high: asked for less, it lands on 1 GHz
+  const asked = radioHz(1e9, 20);
+  assert.ok(Math.abs(asked * (1 + 20e-6) - 1e9) < 1e-3, String(asked));
+  assert.ok(Math.abs(trueHz(asked, 20) - 1e9) < 1e-3);
+  assert.ok(Math.abs(1e9 - asked - 20e3) < 1, String(1e9 - asked));
 });

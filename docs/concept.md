@@ -80,8 +80,15 @@ What follows from this:
 7. **Clock error.** A crystal without temperature control is off by a few to a few dozen ppm, so the radio tunes
    beside the frequency asked for: 20 ppm is 18 kHz at 900 MHz. Transmitters whose frequency is exact measure it
    (`clock.ts`): a DAB ensemble that gave its FIC sits on its block's centre, a GSM cell whose SCH decoded on its
-   200 kHz raster. Each radio keeps its last readings and the settings show their median. Nothing is corrected
-   with it yet.
+   200 kHz raster. Each radio keeps its last readings and the settings show their median.
+   The median is made up for in the radio's worker, where the radio meets everything else: a radio off by e is asked
+   for f / (1 + e) to be on f, and what it says about its frequencies is multiplied by (1 + e). A software sweep
+   retunes so, a HackRF's sweep goes on over its own range and the assembler moves its blocks onto the true scale.
+   Above the workers everything counts in true hertz, so two radios with different errors put a signal on one
+   frequency, and channel rasters match. Each capture says which correction it was tuned with, and its reading adds
+   that to what is left over: the readings stay the radio's whole error, which the correction never counts twice.
+   Offsets within the samples stay on the radio's scale, e of the offset: 120 Hz at 10 MHz and 12 ppm. A
+   fingerprint of the radio's own lines recorded before the clock was known is off by e of its frequency.
 
 ## Interface
 

@@ -70,7 +70,10 @@ export type ToRadio =
   | { type: "stopAis" }
   /** DC on the antenna socket (RadioSpec.antennaPower). A radio opens with it off and keeps it through everything it
    *  does until told otherwise; it answers with `antennaPower`. */
-  | { type: "antennaPower"; on: boolean };
+  | { type: "antennaPower"; on: boolean }
+  /** How far the radio's clock is off, ppm (clock.ts): from the next tuning on it is asked for f / (1 + ppm) to be on f,
+   *  and everything it reports is on the true scale. Sends nothing to the radio by itself. */
+  | { type: "clock"; ppm: number };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab";
@@ -103,7 +106,8 @@ export type FromRadio =
   /** Whether the antenna socket has DC now, after a request to change it, also when the request failed. */
   | { type: "antennaPower"; on: boolean }
   | { type: "error"; message: string }
-  | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number }
+  /** `centerHz` on the true scale; `ppm`: the clock correction it was tuned with, absent for none. */
+  | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number; ppm?: number }
   | { type: "captureFailed"; id: number; message: string }
   | { type: "listening"; freqHz: number | null }
   /** `channels`: 2 for interleaved stereo (DAB), else mono. */
