@@ -77,6 +77,8 @@ export const detail: Dict = {
   "SIB1 decoded, {detail}": "SIB1 decodificado, {detail}",
   "{n} DVB-T2 P1 symbol": { one: "{n} símbolo P1 DVB-T2", other: "{n} símbolos P1 DVB-T2" },
   "T2 frame every {ms} ms": "quadro T2 a cada {ms} ms",
+  "{ok} of {total} transport stream packets error-free": "{ok} de {total} pacotes do fluxo de transporte sem erros",
+  "{ok} of {total} PLP blocks error-free": "{ok} de {total} blocos PLP sem erros",
   "{n} DAB frame every 96 ms": { one: "{n} quadro DAB a cada 96 ms", other: "{n} quadros DAB a cada 96 ms" },
   "{ok} of {total} FIC blocks error-free": "{ok} de {total} blocos FIC sem erros",
   "{n} FIC block error-free": { one: "{n} bloco FIC sem erros", other: "{n} blocos FIC sem erros" },
@@ -242,6 +244,8 @@ export const detail: Dict = {
   "Block {block}, EId {eid}, at {time}.": "Bloco {block}, EId {eid}, às {time}.",
   "Block {block}, at {time}.": "Bloco {block}, às {time}.",
   "No station names yet.": "Ainda sem nomes de estações.",
+  "No programme names yet.": "Ainda sem nomes de programas.",
+  "scrambled": "codificado",
   "{n} frame, FIC {ok}/{total}, offset {offset} kHz": {
     one: "{n} quadro, FIC {ok}/{total}, offset {offset} kHz",
     other: "{n} quadros, FIC {ok}/{total}, offset {offset} kHz",

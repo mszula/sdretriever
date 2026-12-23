@@ -104,8 +104,8 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 |---|---|---|
 | FM and RDS: name, RadioText, PI, alternative frequencies | `fm.rs`, `rds.rs` | `rds` |
 | DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames | `dab.rs`, `dab_audio.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
-| DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate | `dvbt2.rs`, `dvb_fec.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel) |
-| DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate | `dvbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
+| DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names and streams, the programme on now | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
+| DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names and streams, the programme on now | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
 
@@ -122,6 +122,19 @@ sync word, which the frame before sent the same. ATSC is found by its field sync
 the data between never repeats. ATSC 3.0 is not recognised. All three have been checked on synthetic signals only:
 the multiplexes heard so far were DVB-T2, and the new decoders find nothing in them.
 
+`dvbt_data.rs` decodes DVB-T's data once the TPS are read. Here the standard's tables are needed: the continual
+pilots, which keep their phase from symbol to symbol, give the whole carriers of frequency error, and the TPS
+carriers give each symbol's place in its frame. A whole-carrier error also turns every carrier's phase by the same
+angle from one symbol to the next, through the guard interval; the continual pilots show that angle, and it comes off
+the TPS bits. Each symbol is equalised from its own scattered pilots, as DVB-T2's are. Then the receiver undoes the
+symbol interleaver (even and odd symbols the other way round), the six bit interleavers and the demultiplexer, and
+the punctured code goes through a Viterbi decoder that runs on from symbol to symbol. The sync bytes come every 204
+bytes through the convolutional interleaver, which sends them with no delay, so they show where the packets are.
+RS (204,188) corrects each packet, and the energy dispersal, which starts again after every inverted sync byte, comes
+off. A look decodes about 4 million bits at most and stops when every service and the network have their names.
+Hierarchical modulation and the 4K mode are not decoded past the TPS. This too has been checked on synthetic signals
+only.
+
 DVB-T2 sends its L1 signalling in the P2 symbols right after the P1. The P1 gives the FFT size, so the receiver tries
 the guard intervals it allows, best cyclic prefix first, takes the fine frequency from the prefixes and the whole
 carriers from the P1, and finds the window's last whole-carrier error by where the P2 pilots agree. The channel comes
@@ -130,8 +143,22 @@ noise out of the estimate, and what was taken out gives the noise level each cel
 frequency interleaver is undone, then L1-pre (BPSK, 16K LDPC at rate 1/4, shortened and punctured as clause 7.3.2 says)
 and L1-post (BPSK to 64-QAM, rate 1/2) go through belief propagation and BCH's place in the codeword. Each counts only
 when its CRC-32 holds. Normal and extended carrier modes are both tried. MISO frames and FEF parts are not read past
-the P1. On two real multiplexes, one with 64-QAM L1-post at about 9 dB SNR, both parts decode. The PLPs themselves,
-and so the programme names, are not decoded.
+the P1. On two real multiplexes, one with 64-QAM L1-post at about 9 dB SNR, both parts decode.
+
+L1 says where each PLP's cells are, so `dvbt2_data.rs` takes them from the P2 and data symbols and the frame closing
+symbol. Every data symbol is equalised from its own scattered pilots, as the P2 was. Then the receiver undoes what
+clause 6 did, in reverse: the time interleaver, the cell interleaver, the constellation's rotation and Q delay (a
+rotated cell is demapped in two dimensions, every point against both coordinates), the demultiplexer and the bit
+interleaver, all as one bit order per code rate and constellation. Each 64K LDPC block goes through layered
+normalised min-sum, which hands the few blocks it leaves almost right to belief propagation, and then through BCH.
+The base-band frame is descrambled and its header checked by its CRC-8. Its user packets become transport stream
+packets again: in normal mode the CRC-8 of each one stands where the next one's sync byte was, and a packet whose CRC
+fails is marked as errored. `mpeg_ts.rs` reads the PAT, the PMTs, the SDT, the NIT, the EIT's present programme and
+the TDT, a demultiplexer per PLP. A look decodes at most 96 blocks and stops when every service has its name or a
+PLP's first four blocks all failed. The SDT comes every second or two, so a look may miss it; the app keeps what each
+look read, so the names come with a later one. The demo's multiplexes are made the same way forwards, from made-up
+transport streams. On a real multiplex with 64-QAM at 3/5, all 192 blocks of six frames decode with no errored
+packet; a 256-QAM PLP at 3/4 with an L1 MER of 8 dB does not decode.
 
 ## Cellular
 

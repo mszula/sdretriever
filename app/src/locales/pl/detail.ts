@@ -92,6 +92,8 @@ export const detail: Dict = {
     other: "{n} symbolu P1 DVB-T2",
   },
   "T2 frame every {ms} ms": "ramka T2 co {ms} ms",
+  "{ok} of {total} transport stream packets error-free": "{ok} z {total} pakietów strumienia bez błędów",
+  "{ok} of {total} PLP blocks error-free": "{ok} z {total} bloków PLP bez błędów",
   "{n} DAB frame every 96 ms": {
     one: "{n} ramka DAB co 96 ms",
     few: "{n} ramki DAB co 96 ms",
@@ -324,6 +326,8 @@ export const detail: Dict = {
   "Block {block}, EId {eid}, at {time}.": "Blok {block}, EId {eid}, o {time}.",
   "Block {block}, at {time}.": "Blok {block}, o {time}.",
   "No station names yet.": "Nazw stacji jeszcze nie ma.",
+  "No programme names yet.": "Nazw programów jeszcze nie ma.",
+  "scrambled": "kodowany",
   "{n} frame, FIC {ok}/{total}, offset {offset} kHz": {
     one: "{n} ramka, FIC {ok}/{total}, odchyłka {offset} kHz",
     few: "{n} ramki, FIC {ok}/{total}, odchyłka {offset} kHz",

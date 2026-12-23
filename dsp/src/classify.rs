@@ -738,6 +738,11 @@ pub fn confirm_dvbt2(c: &mut Classification, r: &crate::dvbt2::Report) {
         let plps = l1.plps.iter().map(|p| [p.modulation, p.code_rate].into_iter().flatten().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
         c.evidence.push(ev_d("dvbt2_l1", l1.plps.len() as f32, if plps.is_empty() { l1.guard.to_string() } else { plps.join(", ") }));
     }
+    // PLP blocks whose LDPC and BCH checks held: the data itself came through
+    if let Some(d) = r.data.as_ref().filter(|d| d.plps.iter().any(|p| p.good > 0)) {
+        let (good, tried) = d.plps.iter().fold((0, 0), |(g, t), p| (g + p.good, t + p.blocks));
+        c.evidence.push(ev_d("dvbt2_fec", good as f32, tried.to_string()));
+    }
 }
 
 /// DVB-T's TPS: frames whose sync word and BCH check agree, and what they say about the multiplex.
@@ -746,6 +751,10 @@ pub fn confirm_dvbt(c: &mut Classification, r: &crate::dvbt::Report) {
     c.family = "tv";
     c.confidence = 0.99;
     c.evidence.push(ev_d("dvbt_tps", r.frames as f32, format!("{}, {}, {}", r.mode, r.constellation, r.code_rate)));
+    // transport stream packets whose RS check held: the data itself came through
+    if let Some(d) = r.data.as_ref().filter(|d| d.packets > 0) {
+        c.evidence.push(ev_d("dvbt_packets", d.packets as f32, (d.packets + d.bad_packets).to_string()));
+    }
 }
 
 /// ISDB-T's TMCC: frames whose parity checks, and the layers they describe.

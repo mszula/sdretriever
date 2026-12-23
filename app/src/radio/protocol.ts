@@ -580,6 +580,44 @@ export type Dvbt2Report = {
   seconds: number;
   /** The L1 signalling of the first T2-frame whose CRC held; null when only P1 symbols were read. */
   l1: Dvbt2L1 | null;
+  /** The PLPs decoded down to their transport streams; null when L1 did not decode or no PLP was tried. */
+  data: Dvbt2Data | null;
+};
+
+/** What a DVB-T2 multiplex's PLPs gave (`dvbt2_data::Data`). */
+export type Dvbt2Data = {
+  /** FEC blocks tried and those whose LDPC and BCH held; transport stream packets out and those whose CRC-8 failed. */
+  plps: { id: number; blocks: number; good: number; packets: number; bad_packets: number }[];
+  /** The tables of the transport streams, all PLPs together. */
+  ts: TsSummary;
+  frames: number;
+};
+
+/** The PSI and SI tables of a transport stream, as far as a look got (`mpeg_ts::Summary`). */
+export type TsSummary = {
+  ts_id: number | null;
+  original_network_id: number | null;
+  network_id: number | null;
+  network_name: string | null;
+  services: TsService[];
+  /** Seconds since 1970 from the TDT. */
+  utc: number | null;
+  packets: number;
+  errors: number;
+};
+
+/** One service of a transport stream (`mpeg_ts::Service`): its name from the SDT, its streams from the PMT. */
+export type TsService = {
+  id: number;
+  name: string | null;
+  provider: string | null;
+  /** service_type: 0x01 television, 0x02 radio, 0x19 H.264 HD, 0x1F HEVC and so on. */
+  kind: number | null;
+  /** "HEVC", "H.264", "MPEG-2", "AAC", "E-AC-3", "teletext"… */
+  streams: string[];
+  /** The programme on now (EIT present/following). */
+  now: string | null;
+  scrambled: boolean;
 };
 
 /** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */
@@ -643,6 +681,17 @@ export type DvbtReport = {
   frames: number;
   bandwidth_mhz: number;
   seconds: number;
+  /** The data decoded down to the transport stream; null when it was not tried or did not decode. */
+  data: DvbtData | null;
+};
+
+/** What DVB-T's data gave (`dvbt_data::Data`). */
+export type DvbtData = {
+  symbols: number;
+  /** Transport stream packets that RS found right or corrected, and those it could not. */
+  packets: number;
+  bad_packets: number;
+  ts: TsSummary;
 };
 
 /** ISDB-T from its TMCC (`isdbt::Report`). */

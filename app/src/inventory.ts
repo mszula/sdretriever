@@ -11,6 +11,7 @@ import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
+import { mergeDvbt, mergeDvbt2 } from "./tv.ts";
 import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
@@ -31,7 +32,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 33;
+export const RECOGNITION_VERSION = 34;
 
 /** `v`: RECOGNITION_VERSION that produced it. `ble` is the latest capture that heard advertisements, with its own time: a later capture that caught none
  *  does not erase it. */
@@ -684,9 +685,8 @@ export class Inventory {
       e.identity.nbiot = mergeNbiot(old?.nbiot, nbiot);
     }
     if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
-    if (dvbt2) e.identity.dvbt2 = dvbt2;
-    // the cell ID takes TPS frames of both parities, which a short capture may not hold
-    if (more.dvbt) e.identity.dvbt = { ...more.dvbt, cell_id: more.dvbt.cell_id ?? old?.dvbt?.cell_id ?? null };
+    if (dvbt2) e.identity.dvbt2 = mergeDvbt2(old?.dvbt2, dvbt2);
+    if (more.dvbt) e.identity.dvbt = mergeDvbt(old?.dvbt, more.dvbt);
     if (more.isdbt) e.identity.isdbt = more.isdbt;
     if (more.atsc) e.identity.atsc = more.atsc;
     // a reading without the name keeps the name an earlier one heard

@@ -2,7 +2,8 @@
 //! (8/7 of its width: 64/7 MS/s for 8 MHz, 8 for 7, 48/7 for 6), centred on the channel:
 //!   cargo run --release --example tv -- capture.cs8 [6|7|8]
 //! With `--synth dvbt|isdbt|atsc` instead of a file it makes the signal itself (with noise, a frequency error and a
-//! drifting clock), to time the decoders.
+//! drifting clock), to time the decoders. DVB-T's data is decoded down to the services, BITS=n bits out of Viterbi
+//! at most (4 million unless set).
 use rustfft::num_complex::Complex32;
 use sdretriever_dsp::filter::{cs8_to_complex, resample_poly};
 use sdretriever_dsp::{atsc, dvbt, isdbt};
@@ -36,8 +37,22 @@ fn main() {
     let tu = sdretriever_dsp::features::analyze(&iq, fs, 0.0, width).ofdm.map(|o| o.tu_us);
     println!("OFDM symbol from the features: {tu:?} µs");
     let t = std::time::Instant::now();
-    match dvbt::report(&iq, fs, tu) {
-        Some(r) => println!("DVB-T {r:?}"),
+    let bits = std::env::var("BITS").ok().and_then(|v| v.parse().ok()).unwrap_or(4_000_000);
+    match dvbt::report_with_data(&iq, fs, tu, bits) {
+        Some(mut r) => {
+            let data = r.data.take();
+            println!("DVB-T {r:?}");
+            match data {
+                Some(d) => {
+                    println!("  {} symbols, {} packets, {} uncorrectable", d.symbols, d.packets, d.bad_packets);
+                    println!("  network {:?}", d.ts.network_name);
+                    for s in &d.ts.services {
+                        println!("  {:#06x} {:?} {:?} {:?} {:?}", s.id, s.name, s.provider, s.streams, s.now);
+                    }
+                }
+                None => println!("  data not decoded"),
+            }
+        }
         None => println!("no TPS"),
     }
     println!("  {} ms", t.elapsed().as_millis());

@@ -274,6 +274,10 @@ export function evidenceText(e: Evidence): string | null {
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_l1":
       return tr("L1 signalling decoded, {detail}", { detail: e.detail ?? "" });
+    case "dvbt_packets":
+      return tr("{ok} of {total} transport stream packets error-free", { ok: num(e.value), total: e.detail ?? "" });
+    case "dvbt2_fec":
+      return tr("{ok} of {total} PLP blocks error-free", { ok: num(e.value), total: e.detail ?? "" });
     case "dvbt2_frame_ms":
       return tr("T2 frame every {ms} ms", { ms: num(e.value, 1) });
     case "dab_frames":

@@ -295,11 +295,17 @@ struct Multiplex {
     atsc: Option<crate::atsc::Report>,
 }
 
+/// FEC blocks a look at a DVB-T2 multiplex decodes at most, on the way to the names of its services: about a second
+/// in the browser. A look that misses the SDT names fewer; the next one may catch it.
+const T2_BLOCKS: usize = 96;
+/// The same for DVB-T, in bits out of Viterbi: about as many as T2's blocks carry.
+const DVBT_BITS: usize = 4_000_000;
+
 /// The TV multiplex in a capture at a TV channel's elementary rate (8/7 of the channel's width), centred on the
 /// channel. The sweep breaks a multiplex into a dozen narrow pieces: one look at the channel answers for them all.
 fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
     let width = [6e6, 7e6, 8e6].into_iter().find(|w| (fs - w * 8.0 / 7.0).abs() < 10.0)?;
-    let dvbt2 = crate::dvbt2::report(iq, fs, 0.0);
+    let dvbt2 = crate::dvbt2::report_with_data(iq, fs, 0.0, T2_BLOCKS);
     let features = features::analyze(iq, fs, 0.0, width * 0.95);
     let mut classification = classify::classify(&features);
     let (mut dvbt, mut isdbt, mut atsc) = (None, None, None);
@@ -307,7 +313,7 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
         classify::confirm_dvbt2(&mut classification, r);
     } else if classification.class == "ofdm_dvbt" {
         let tu = features.ofdm.as_ref().map(|o| o.tu_us);
-        dvbt = crate::dvbt::report(iq, fs, tu);
+        dvbt = crate::dvbt::report_with_data(iq, fs, tu, DVBT_BITS);
         if let Some(r) = &dvbt {
             classify::confirm_dvbt(&mut classification, r);
         } else {
@@ -1332,7 +1338,8 @@ pub fn synth_wifi(channel: u8, offset_hz: f64, t0: f64, seconds: f64, lat: f64, 
 
 /// A DVB-T2 multiplex on `channel_hz` (T2-SISO, 32K, made-up network, system and cell IDs) as a cs8 capture at
 /// 64/7 MS/s, `offset_hz` from the centre, `t0` seconds in (the demo). `variant` 1 is a second, more robust
-/// multiplex: guard interval 19/256, 64-QAM at 3/5 in two PLPs.
+/// multiplex: guard interval 19/256, 64-QAM at 3/5 and 16-QAM at 1/2 in two PLPs. Each PLP carries a made-up
+/// transport stream with service names.
 #[wasm_bindgen]
 pub fn synth_dvbt2(channel_hz: f64, variant: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let (mut pre, mut post) = crate::dvbt2::example_l1(channel_hz as u32);
@@ -1340,9 +1347,10 @@ pub fn synth_dvbt2(channel_hz: f64, variant: u8, offset_hz: f64, t0: f64, second
         (pre.s2, pre.guard, pre.num_data_symbols, pre.cell_id) = (0b1110, 6, 60, 0x0A02);
         post.plps[0].modulation = 2;
         post.plps[0].cod = 1;
-        post.plps[0].blocks = 120;
+        (post.plps[0].blocks, post.plps[0].blocks_max) = (110, 110);
         let mut second = post.plps[0].clone();
-        (second.id, second.blocks, second.modulation, second.cod) = (1, 24, 1, 0);
+        // the second PLP's cells follow the first one's 110 blocks of 10 800
+        (second.id, second.blocks, second.blocks_max, second.modulation, second.cod, second.start) = (1, 24, 24, 1, 0, 110 * 10_800);
         post.plps.push(second);
         crate::dvbt2::fill_sizes(&mut pre, &post);
     }
@@ -2301,6 +2309,11 @@ mod tv_tests {
         assert_eq!(m.classification.class, "dvbt", "{:?}", m.classification);
         let r = m.dvbt.expect("TPS");
         assert_eq!((r.mode.as_str(), r.constellation.as_str(), r.cell_id), ("8K", "64-QAM", Some(0x0E21)), "{r:?}");
+        // the data down to the names of the services
+        let d = r.data.expect("data");
+        let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
+        assert_eq!(names, ["Demo One", "Demo Kids", "Demo FM"], "{d:?}");
+        assert!(m.classification.evidence.iter().any(|e| e.key == "dvbt_packets"), "{:?}", m.classification);
     }
 
     #[test]
@@ -2309,9 +2322,18 @@ mod tv_tests {
             let iq = cs8_to_complex(&synth_dvbt2(hz, variant, 0.0, 7.3, 0.5, 7));
             let m = multiplex(&iq, 64e6 / 7.0, hz).expect("multiplex");
             assert_eq!(m.classification.class, "dvbt2", "{:?}", m.classification);
-            let l1 = m.dvbt2.and_then(|r| r.l1).expect("L1");
+            let r = m.dvbt2.expect("DVB-T2");
+            let l1 = r.l1.expect("L1");
             assert_eq!((l1.plps.len(), l1.frequencies_hz.as_slice()), (1 + variant as usize, &[hz][..]), "{l1:?}");
             assert!(m.classification.evidence.iter().any(|e| e.key == "dvbt2_l1"));
+            // the PLPs down to the names of the services
+            let d = r.data.expect("PLPs");
+            let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
+            let want: &[&str] = if variant == 0 { &["Demo 1 HD", "Demo 2 HD", "Demo Sport", "Demo Radio"] } else {
+                &["Demo 1 HD", "Demo 2 HD", "Demo Sport", "Demo Radio", "Demo Mobile", "Demo Jazz"]
+            };
+            assert_eq!(names, want, "{:?}", d.plps);
+            assert!(d.plps.iter().all(|p| p.good == p.blocks && p.bad_packets == 0), "{:?}", d.plps);
         }
     }
 

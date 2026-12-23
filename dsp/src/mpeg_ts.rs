@@ -1,0 +1,876 @@
+//! MPEG transport stream, as DVB-T, DVB-T2, ISDB-T and ATSC carry it: packets, PSI sections and the service
+//! information that names what a multiplex carries.
+//!
+//! [`Demux`] takes 188-byte packets and keeps what the tables say: the services of the multiplex with their names
+//! and providers (SDT), the kind of each elementary stream (PMT), the network's name (NIT), the title of what each
+//! service is showing (EIT present/following) and the broadcaster's clock (TDT). Every section with a CRC is checked.
+//! Names are decoded from the character tables of EN 300 468 annex A: ISO/IEC 6937, the parts of ISO/IEC 8859 in use
+//! for broadcast, UCS-2 and UTF-8.
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+pub const PACKET: usize = 188;
+
+/// What the tables of a multiplex said.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Summary {
+    pub ts_id: Option<u16>,
+    pub original_network_id: Option<u16>,
+    pub network_id: Option<u16>,
+    pub network_name: Option<String>,
+    /// Ordered by service ID.
+    pub services: Vec<Service>,
+    /// From the TDT, in seconds since 1970.
+    pub utc: Option<u64>,
+    pub packets: u32,
+    /// Packets the demodulator flagged as broken, and continuity counters that skipped.
+    pub errors: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Service {
+    pub id: u16,
+    pub name: Option<String>,
+    pub provider: Option<String>,
+    /// service_type of EN 300 468 table 87: 0x01 and 0x16..0x1F are television, 0x02 and 0x0A radio.
+    pub kind: Option<u8>,
+    /// From the PMT, in its order.
+    pub streams: Vec<&'static str>,
+    /// Title of the event the EIT says is on now.
+    pub now: Option<String>,
+    pub scrambled: bool,
+}
+
+#[derive(Default)]
+struct Assembler {
+    buf: Vec<u8>,
+    cc: Option<u8>,
+    open: bool,
+}
+
+#[derive(Default)]
+struct Program {
+    pmt_pid: u16,
+    streams: Vec<&'static str>,
+    ca: bool,
+}
+
+#[derive(Default)]
+struct Named {
+    name: Option<String>,
+    provider: Option<String>,
+    kind: Option<u8>,
+    free_ca: bool,
+}
+
+/// Collects PSI and SI from packets.
+#[derive(Default)]
+pub struct Demux {
+    pids: BTreeMap<u16, Assembler>,
+    programs: BTreeMap<u16, Program>,
+    named: BTreeMap<u16, Named>,
+    now: BTreeMap<u16, String>,
+    nit_pid: Option<u16>,
+    s: Summary,
+}
+
+impl Demux {
+    pub fn new() -> Self {
+        Demux::default()
+    }
+
+    /// Takes one packet, starting with its sync byte.
+    pub fn push(&mut self, p: &[u8]) {
+        if p.len() < PACKET || p[0] != 0x47 {
+            return;
+        }
+        self.s.packets += 1;
+        if p[1] & 0x80 != 0 {
+            self.s.errors += 1;
+            return;
+        }
+        let start = p[1] & 0x40 != 0;
+        let pid = (p[1] as u16 & 0x1F) << 8 | p[2] as u16;
+        let (afc, cc) = (p[3] >> 4 & 3, p[3] & 15);
+        if pid == 0x1FFF || afc & 1 == 0 || p[3] & 0xC0 != 0 || !self.wanted(pid) {
+            return;
+        }
+        let mut at = 4;
+        if afc & 2 != 0 {
+            at += 1 + p[4] as usize;
+        }
+        if at >= PACKET {
+            return;
+        }
+        let a = self.pids.entry(pid).or_default();
+        if a.cc == Some(cc) {
+            return; // a repeated packet
+        }
+        if a.cc.is_some_and(|c| (c + 1) & 15 != cc) {
+            self.s.errors += 1;
+            a.open = false;
+        }
+        a.cc = Some(cc);
+        let pay = &p[at..PACKET];
+        let mut done = Vec::new();
+        if start {
+            let ptr = pay[0] as usize;
+            if 1 + ptr > pay.len() {
+                a.open = false;
+                return;
+            }
+            if a.open {
+                a.buf.extend_from_slice(&pay[1..1 + ptr]);
+                take_sections(&mut a.buf, &mut done);
+            }
+            a.buf.clear();
+            a.buf.extend_from_slice(&pay[1 + ptr..]);
+            a.open = true;
+        } else if a.open {
+            a.buf.extend_from_slice(pay);
+        }
+        if a.open {
+            take_sections(&mut a.buf, &mut done);
+        }
+        for sec in done {
+            self.section(pid, &sec);
+        }
+    }
+
+    fn wanted(&self, pid: u16) -> bool {
+        matches!(pid, 0x00 | 0x10 | 0x11 | 0x12 | 0x14)
+            || Some(pid) == self.nit_pid
+            || self.programs.values().any(|p| p.pmt_pid == pid)
+    }
+
+    fn section(&mut self, pid: u16, s: &[u8]) {
+        let tid = s[0];
+        if s[1] & 0x80 == 0 {
+            // short sections: only the TDT is of use
+            if pid == 0x14 && tid == 0x70 && s.len() >= 8 {
+                self.s.utc = mjd_utc(&s[3..8]);
+            }
+            return;
+        }
+        if s.len() < 12 || crc32_mpeg(s) != 0 || s[5] & 1 == 0 {
+            return; // broken, or the next version of a table
+        }
+        let ext = u16::from_be_bytes([s[3], s[4]]);
+        let body = &s[8..s.len() - 4];
+        match (pid, tid) {
+            (0x00, 0x00) => {
+                self.s.ts_id = Some(ext);
+                for e in body.chunks_exact(4) {
+                    let (prog, p) = (u16::from_be_bytes([e[0], e[1]]), (e[2] as u16 & 0x1F) << 8 | e[3] as u16);
+                    if prog == 0 {
+                        self.nit_pid = Some(p);
+                    } else {
+                        self.programs.entry(prog).or_default().pmt_pid = p;
+                    }
+                }
+            }
+            (_, 0x02) => {
+                let Some(prog) = self.programs.get_mut(&ext).filter(|p| p.pmt_pid == pid) else { return };
+                if body.len() < 4 {
+                    return;
+                }
+                let info = (body[2] as usize & 15) << 8 | body[3] as usize;
+                let Some(pd) = body.get(4..4 + info) else { return };
+                prog.ca = descriptors(pd).any(|(t, _)| t == 0x09);
+                prog.streams.clear();
+                let mut at = 4 + info;
+                while at + 5 <= body.len() {
+                    let (st, len) = (body[at], (body[at + 3] as usize & 15) << 8 | body[at + 4] as usize);
+                    let Some(d) = body.get(at + 5..at + 5 + len) else { break };
+                    if descriptors(d).any(|(t, _)| t == 0x09) {
+                        prog.ca = true;
+                    }
+                    if let Some(k) = stream_kind(st, d) {
+                        prog.streams.push(k);
+                    }
+                    at += 5 + len;
+                }
+            }
+            (p, 0x40) if p == 0x10 || Some(p) == self.nit_pid => {
+                self.s.network_id = Some(ext);
+                let len = (body.first().copied().unwrap_or(0) as usize & 15) << 8 | *body.get(1).unwrap_or(&0) as usize;
+                if let Some(d) = body.get(2..2 + len) {
+                    if let Some((_, n)) = descriptors(d).find(|&(t, _)| t == 0x40) {
+                        self.s.network_name = Some(dvb_text(n));
+                    }
+                }
+            }
+            (0x11, 0x42) => {
+                if self.s.ts_id.is_some_and(|t| t != ext) {
+                    return;
+                }
+                self.s.original_network_id = Some(u16::from_be_bytes([body[0], body[1]]));
+                let mut at = 3;
+                while at + 5 <= body.len() {
+                    let id = u16::from_be_bytes([body[at], body[at + 1]]);
+                    let free_ca = body[at + 3] & 0x10 != 0;
+                    let len = (body[at + 3] as usize & 15) << 8 | body[at + 4] as usize;
+                    let Some(d) = body.get(at + 5..at + 5 + len) else { break };
+                    let n = self.named.entry(id).or_default();
+                    n.free_ca = free_ca;
+                    if let Some((_, sd)) = descriptors(d).find(|&(t, _)| t == 0x48) {
+                        if sd.len() >= 2 {
+                            let pl = sd[1] as usize;
+                            n.kind = Some(sd[0]);
+                            n.provider = sd.get(2..2 + pl).map(dvb_text).filter(|s| !s.is_empty());
+                            if let Some(&sl) = sd.get(2 + pl) {
+                                n.name = sd.get(3 + pl..3 + pl + sl as usize).map(dvb_text).filter(|s| !s.is_empty());
+                            }
+                        }
+                    }
+                    at += 5 + len;
+                }
+            }
+            (0x12, 0x4E) if s[6] == 0 => {
+                // section 0 of the present/following table is the event on now
+                let Some(ev) = body.get(6..) else { return };
+                if ev.len() < 12 {
+                    return;
+                }
+                let len = (ev[10] as usize & 15) << 8 | ev[11] as usize;
+                let Some(d) = ev.get(12..12 + len) else { return };
+                if let Some((_, se)) = descriptors(d).find(|&(t, _)| t == 0x4D) {
+                    if let Some(&nl) = se.get(3) {
+                        if let Some(t) = se.get(4..4 + nl as usize).map(dvb_text).filter(|s| !s.is_empty()) {
+                            self.now.insert(ext, t);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Every programme of the PAT has its name from the SDT and the NIT has named the network: more packets would
+    /// add nothing but events.
+    pub fn complete(&self) -> bool {
+        self.s.network_name.is_some()
+            && !self.programs.is_empty()
+            && self.programs.keys().all(|id| self.named.get(id).is_some_and(|n| n.name.is_some()))
+    }
+
+    /// What the tables have said so far.
+    pub fn summary(&self) -> Summary {
+        let mut s = self.s.clone();
+        let ids: std::collections::BTreeSet<u16> = self.programs.keys().chain(self.named.keys()).copied().collect();
+        s.services = ids
+            .into_iter()
+            .map(|id| {
+                let (n, p) = (self.named.get(&id), self.programs.get(&id));
+                Service {
+                    id,
+                    name: n.and_then(|n| n.name.clone()),
+                    provider: n.and_then(|n| n.provider.clone()),
+                    kind: n.and_then(|n| n.kind),
+                    streams: p.map(|p| p.streams.clone()).unwrap_or_default(),
+                    now: self.now.get(&id).cloned(),
+                    scrambled: p.is_some_and(|p| p.ca) || n.is_some_and(|n| n.free_ca),
+                }
+            })
+            .collect();
+        s
+    }
+}
+
+/// Moves the whole sections at the front of `buf` to `out`; stuffing ends the packet's sections.
+fn take_sections(buf: &mut Vec<u8>, out: &mut Vec<Vec<u8>>) {
+    loop {
+        if buf.first() == Some(&0xFF) {
+            buf.clear();
+            return;
+        }
+        if buf.len() < 3 {
+            return;
+        }
+        let n = 3 + ((buf[1] as usize & 15) << 8 | buf[2] as usize);
+        if buf.len() < n {
+            return;
+        }
+        out.push(buf.drain(..n).collect());
+    }
+}
+
+/// The descriptors of a loop as (tag, contents).
+fn descriptors(d: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let (t, n) = (*d.get(at)?, *d.get(at + 1)? as usize);
+        let c = d.get(at + 2..at + 2 + n)?;
+        at += 2 + n;
+        Some((t, c))
+    })
+}
+
+/// What an elementary stream carries, from its stream_type and descriptors; None for data.
+fn stream_kind(st: u8, d: &[u8]) -> Option<&'static str> {
+    Some(match st {
+        0x01 | 0x02 => "MPEG-2",
+        0x1B => "H.264",
+        0x24 => "HEVC",
+        0x33 => "VVC",
+        0x03 | 0x04 => "MPEG audio",
+        0x0F | 0x11 => "AAC",
+        0x81 => "AC-3",
+        0x87 => "E-AC-3",
+        0x06 => {
+            let mut k = None;
+            for (t, c) in descriptors(d) {
+                k = match t {
+                    0x6A => Some("AC-3"),
+                    0x7A => Some("E-AC-3"),
+                    0x7C => Some("AAC"),
+                    0x7F if c.first() == Some(&0x15) => Some("AC-4"),
+                    0x56 => Some("teletext"),
+                    0x59 => Some("subtitles"),
+                    _ => continue,
+                };
+                break;
+            }
+            return k;
+        }
+        _ => return None,
+    })
+}
+
+/// A 40-bit MJD and BCD time (EN 300 468 annex C) as seconds since 1970.
+fn mjd_utc(b: &[u8]) -> Option<u64> {
+    let mjd = u16::from_be_bytes([b[0], b[1]]) as u64;
+    let bcd = |x: u8| -> Option<u64> { (x >> 4 < 10 && x & 15 < 10).then(|| (x >> 4) as u64 * 10 + (x & 15) as u64) };
+    let (h, m, s) = (bcd(b[2])?, bcd(b[3])?, bcd(b[4])?);
+    (mjd >= 40587 && h < 24 && m < 60 && s < 61).then(|| (mjd - 40587) * 86400 + h * 3600 + m * 60 + s)
+}
+
+/// CRC-32 of ISO/IEC 13818-1 annex A; a whole section with its CRC gives 0.
+pub fn crc32_mpeg(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= (b as u32) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 { crc << 1 ^ 0x04C1_1DB7 } else { crc << 1 };
+        }
+    }
+    crc
+}
+
+/// Text of EN 300 468 annex A: an optional table selector, then the characters. Control codes are dropped, a line
+/// break becomes a space.
+pub fn dvb_text(b: &[u8]) -> String {
+    let (table, rest): (u8, &[u8]) = match b.first() {
+        None => return String::new(),
+        Some(&0x10) if b.len() >= 3 => (b[2], &b[3..]),
+        Some(&0x15) => return String::from_utf8_lossy(&b[1..]).chars().filter(|c| !c.is_control()).collect(),
+        Some(&0x11) => {
+            let u: Vec<u16> = b[1..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            return String::from_utf16_lossy(&u).chars().filter(|c| !c.is_control()).collect();
+        }
+        Some(&c) if c < 0x20 => (
+            match c {
+                0x01 => 5,
+                0x03 => 7,
+                0x05 => 9,
+                0x0B => 15,
+                _ => 0xFF,
+            },
+            &b[1..],
+        ),
+        Some(_) => (0, b),
+    };
+    let upper: Option<&[u16; 96]> = match table {
+        2 => Some(&ISO8859_2),
+        5 => Some(&ISO8859_5),
+        7 => Some(&ISO8859_7),
+        9 => Some(&ISO8859_9),
+        15 => Some(&ISO8859_15),
+        _ => None,
+    };
+    let mut out = String::new();
+    let mut mark: Option<char> = None;
+    for &c in rest {
+        let ch = match c {
+            0x8A => Some(' '),
+            0x00..=0x1F | 0x7F..=0x9F => None,
+            0x20..=0x7E => Some(c as char),
+            _ if table == 1 => char::from_u32(c as u32),
+            _ if table == 0 => {
+                if (0xC1..=0xCF).contains(&c) {
+                    mark = char::from_u32(COMBINING_6937[(c - 0xC1) as usize] as u32).filter(|&m| m != '\0');
+                    continue;
+                }
+                char::from_u32(UPPER_6937[(c - 0xA0) as usize] as u32).filter(|&m| m != '\0')
+            }
+            _ => upper.and_then(|t| char::from_u32(t[(c - 0xA0) as usize] as u32)).filter(|&m| m != '\u{FFFD}'),
+        };
+        if let Some(ch) = ch {
+            out.push(ch);
+            // ISO/IEC 6937 sends the accent first; Unicode puts the combining mark after its letter
+            if let Some(m) = mark.take() {
+                out.push(m);
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Combining marks for 0xC1..0xCF of ISO/IEC 6937 (0 where none).
+const COMBINING_6937: [u16; 15] = [
+    0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0x0306, 0x0307, 0x0308, 0, 0x030A, 0x0327, 0, 0x030B, 0x0328, 0x030C,
+];
+
+/// 0xA0..0xFF of ISO/IEC 6937 as DVB uses it (0 where unassigned; 0xC1..0xCF are the accents).
+const UPPER_6937: [u16; 96] = [
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x20AC, 0x00A5, 0, 0x00A7, 0x00A4, 0x2018, 0x201C, 0x00AB,
+    0x2190, 0x2191, 0x2192, 0x2193, 0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00D7, 0x00B5, 0x00B6, 0x00B7,
+    0x00F7, 0x2019, 0x201D, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x2015, 0x00B9, 0x00AE, 0x00A9, 0x2122, 0x266A, 0x00AC, 0x00A6, 0, 0, 0, 0,
+    0x215B, 0x215C, 0x215D, 0x215E, 0x2126, 0x00C6, 0x0110, 0x00AA, 0x0126, 0, 0x0132, 0x013F,
+    0x0141, 0x00D8, 0x0152, 0x00BA, 0x00DE, 0x0166, 0x014A, 0x0149, 0x0138, 0x00E6, 0x0111, 0x00F0,
+    0x0127, 0x0131, 0x0133, 0x0140, 0x0142, 0x00F8, 0x0153, 0x00DF, 0x00FE, 0x0167, 0x014B, 0x00AD,
+];
+
+const ISO8859_2: [u16; 96] = [
+    0x00A0, 0x0104, 0x02D8, 0x0141, 0x00A4, 0x013D, 0x015A, 0x00A7, 0x00A8, 0x0160, 0x015E, 0x0164,
+    0x0179, 0x00AD, 0x017D, 0x017B, 0x00B0, 0x0105, 0x02DB, 0x0142, 0x00B4, 0x013E, 0x015B, 0x02C7,
+    0x00B8, 0x0161, 0x015F, 0x0165, 0x017A, 0x02DD, 0x017E, 0x017C, 0x0154, 0x00C1, 0x00C2, 0x0102,
+    0x00C4, 0x0139, 0x0106, 0x00C7, 0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+    0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7, 0x0158, 0x016E, 0x00DA, 0x0170,
+    0x00DC, 0x00DD, 0x0162, 0x00DF, 0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
+    0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F, 0x0111, 0x0144, 0x0148, 0x00F3,
+    0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
+];
+const ISO8859_5: [u16; 96] = [
+    0x00A0, 0x0401, 0x0402, 0x0403, 0x0404, 0x0405, 0x0406, 0x0407, 0x0408, 0x0409, 0x040A, 0x040B,
+    0x040C, 0x00AD, 0x040E, 0x040F, 0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417,
+    0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F, 0x0420, 0x0421, 0x0422, 0x0423,
+    0x0424, 0x0425, 0x0426, 0x0427, 0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B,
+    0x043C, 0x043D, 0x043E, 0x043F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447,
+    0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F, 0x2116, 0x0451, 0x0452, 0x0453,
+    0x0454, 0x0455, 0x0456, 0x0457, 0x0458, 0x0459, 0x045A, 0x045B, 0x045C, 0x00A7, 0x045E, 0x045F,
+];
+const ISO8859_7: [u16; 96] = [
+    0x00A0, 0x2018, 0x2019, 0x00A3, 0x20AC, 0x20AF, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x037A, 0x00AB,
+    0x00AC, 0x00AD, 0xFFFD, 0x2015, 0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x0384, 0x0385, 0x0386, 0x00B7,
+    0x0388, 0x0389, 0x038A, 0x00BB, 0x038C, 0x00BD, 0x038E, 0x038F, 0x0390, 0x0391, 0x0392, 0x0393,
+    0x0394, 0x0395, 0x0396, 0x0397, 0x0398, 0x0399, 0x039A, 0x039B, 0x039C, 0x039D, 0x039E, 0x039F,
+    0x03A0, 0x03A1, 0xFFFD, 0x03A3, 0x03A4, 0x03A5, 0x03A6, 0x03A7, 0x03A8, 0x03A9, 0x03AA, 0x03AB,
+    0x03AC, 0x03AD, 0x03AE, 0x03AF, 0x03B0, 0x03B1, 0x03B2, 0x03B3, 0x03B4, 0x03B5, 0x03B6, 0x03B7,
+    0x03B8, 0x03B9, 0x03BA, 0x03BB, 0x03BC, 0x03BD, 0x03BE, 0x03BF, 0x03C0, 0x03C1, 0x03C2, 0x03C3,
+    0x03C4, 0x03C5, 0x03C6, 0x03C7, 0x03C8, 0x03C9, 0x03CA, 0x03CB, 0x03CC, 0x03CD, 0x03CE, 0xFFFD,
+];
+const ISO8859_9: [u16; 96] = [
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB,
+    0x00AC, 0x00AD, 0x00AE, 0x00AF, 0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+    0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF, 0x00C0, 0x00C1, 0x00C2, 0x00C3,
+    0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+    0x011E, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB,
+    0x00DC, 0x0130, 0x015E, 0x00DF, 0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7,
+    0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF, 0x011F, 0x00F1, 0x00F2, 0x00F3,
+    0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x0131, 0x015F, 0x00FF,
+];
+const ISO8859_15: [u16; 96] = [
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x20AC, 0x00A5, 0x0160, 0x00A7, 0x0161, 0x00A9, 0x00AA, 0x00AB,
+    0x00AC, 0x00AD, 0x00AE, 0x00AF, 0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x017D, 0x00B5, 0x00B6, 0x00B7,
+    0x017E, 0x00B9, 0x00BA, 0x00BB, 0x0152, 0x0153, 0x0178, 0x00BF, 0x00C0, 0x00C1, 0x00C2, 0x00C3,
+    0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+    0x00D0, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB,
+    0x00DC, 0x00DD, 0x00DE, 0x00DF, 0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7,
+    0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF, 0x00F0, 0x00F1, 0x00F2, 0x00F3,
+    0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
+];
+
+/// Transport streams for the tests and the demo: sections, packets and a made-up multiplex.
+pub mod synth {
+    use super::{crc32_mpeg, PACKET};
+    use std::collections::{BTreeMap, VecDeque};
+
+    /// A long section with its CRC-32: table `tid`, table extension `ext`, version 0, one section.
+    pub fn section(tid: u8, ext: u16, body: &[u8]) -> Vec<u8> {
+        let len = 5 + body.len() + 4;
+        let mut s = vec![tid, 0xB0 | (len >> 8) as u8, len as u8, (ext >> 8) as u8, ext as u8, 0xC1, 0, 0];
+        s.extend_from_slice(body);
+        let crc = crc32_mpeg(&s);
+        s.extend_from_slice(&crc.to_be_bytes());
+        s
+    }
+
+    /// Packets of one PID carrying `secs` back to back, with the pointer field wherever a section starts.
+    pub fn packetize(pid: u16, secs: &[Vec<u8>], cc: &mut u8) -> Vec<Vec<u8>> {
+        let (mut data, mut starts) = (Vec::new(), Vec::new());
+        for s in secs {
+            starts.push(data.len());
+            data.extend_from_slice(s);
+        }
+        let (mut out, mut pos) = (Vec::new(), 0);
+        while pos < data.len() {
+            let mut p = vec![0x47, (pid >> 8) as u8 & 0x1F, pid as u8, 0x10 | *cc];
+            *cc = (*cc + 1) & 15;
+            if let Some(s) = starts.iter().copied().find(|&s| s >= pos && s < pos + 183) {
+                p[1] |= 0x40;
+                p.push((s - pos) as u8);
+            }
+            let end = (pos + 188 - p.len()).min(data.len());
+            p.extend_from_slice(&data[pos..end]);
+            pos = end;
+            p.resize(PACKET, 0xFF);
+            out.push(p);
+        }
+        out
+    }
+
+    pub fn desc(tag: u8, c: &[u8]) -> Vec<u8> {
+        [&[tag, c.len() as u8][..], c].concat()
+    }
+
+    /// An elementary stream of a PMT.
+    pub fn es(st: u8, pid: u16, d: &[u8]) -> Vec<u8> {
+        [&[st, 0xE0 | (pid >> 8) as u8, pid as u8, 0xF0 | (d.len() >> 8) as u8, d.len() as u8][..], d].concat()
+    }
+
+    /// The body of a PMT whose PCR travels on PID 0x100.
+    pub fn pmt(d: &[u8], streams: &[Vec<u8>]) -> Vec<u8> {
+        [&[0xE1, 0x00, 0xF0 | (d.len() >> 8) as u8, d.len() as u8][..], d, &streams.concat()].concat()
+    }
+
+    pub fn sdt_entry(id: u16, free_ca: bool, kind: u8, provider: &[u8], name: &[u8]) -> Vec<u8> {
+        let sd = desc(0x48, &[&[kind, provider.len() as u8][..], provider, &[name.len() as u8], name].concat());
+        let b3 = 0x80 | (free_ca as u8) << 4 | (sd.len() >> 8) as u8;
+        [&[(id >> 8) as u8, id as u8, 0xFD, b3, sd.len() as u8][..], &sd].concat()
+    }
+
+    /// Text in DVB's character tables: as it is when ASCII, else as UTF-8 behind its selector.
+    pub fn text(s: &str) -> Vec<u8> {
+        if s.is_ascii() { s.as_bytes().to_vec() } else { [&[0x15][..], s.as_bytes()].concat() }
+    }
+
+    /// One service of a made-up multiplex: its streams as (stream type, PID), the first one carrying the PCR.
+    #[derive(Clone, Debug)]
+    pub struct Service {
+        pub id: u16,
+        pub name: String,
+        pub provider: String,
+        pub kind: u8,
+        pub streams: Vec<(u8, u16)>,
+        pub now: String,
+    }
+
+    /// A made-up multiplex as an endless transport stream: a round of PAT, PMTs, SDT, NIT, EIT and TDT every `every`
+    /// packets, the services' streams in between.
+    pub struct Mux {
+        pub ts_id: u16,
+        pub original_network_id: u16,
+        pub network_id: u16,
+        pub network_name: String,
+        pub services: Vec<Service>,
+        pub every: usize,
+        /// Seconds since 1970 in the TDT.
+        pub utc: u64,
+        cc: BTreeMap<u16, u8>,
+        count: usize,
+        queue: VecDeque<Vec<u8>>,
+    }
+
+    impl Mux {
+        pub fn new(ts_id: u16, network_id: u16, network_name: &str, services: Vec<Service>, every: usize, utc: u64) -> Mux {
+            Mux {
+                ts_id,
+                original_network_id: network_id,
+                network_id,
+                network_name: network_name.into(),
+                services,
+                every: every.max(20),
+                utc,
+                cc: BTreeMap::new(),
+                count: 0,
+                queue: VecDeque::new(),
+            }
+        }
+
+        /// The demo's multiplex for PLP `plp`: in PLP 0 three television services and a radio station, in any other
+        /// one a television service and a radio station; every name made up.
+        pub fn example(plp: u8) -> Mux {
+            let tv = |id: u16, name: &str, now: &str, base: u16| Service {
+                id,
+                name: name.into(),
+                provider: "Demo".into(),
+                kind: 0x1F,
+                streams: vec![(0x24, base + 1), (0x06, base + 2)],
+                now: now.into(),
+            };
+            let radio = |id: u16, name: &str, pid: u16| Service {
+                id,
+                name: name.into(),
+                provider: "Demo".into(),
+                kind: 0x02,
+                streams: vec![(0x0F, pid)],
+                now: String::new(),
+            };
+            let (ts_id, services) = match plp {
+                0 => (0x0F01, vec![
+                    tv(0x0101, "Demo 1 HD", "Evening news", 0x110),
+                    tv(0x0102, "Demo 2 HD", "Nature", 0x210),
+                    tv(0x0103, "Demo Sport", "Football", 0x310),
+                    radio(0x0104, "Demo Radio", 0x411),
+                ]),
+                _ => (0x0F02, vec![tv(0x0201, "Demo Mobile", "Weather", 0x510), radio(0x0202, "Demo Jazz", 0x611)]),
+            };
+            Mux::new(ts_id, 0x3E80, "Demo T2", services, 300, 1_797_942_896)
+        }
+
+        /// The demo's DVB-T multiplex: two television services in H.264 and a radio station, every name made up.
+        pub fn example_dvbt() -> Mux {
+            let service = |id: u16, name: &str, now: &str, kind: u8, streams: Vec<(u8, u16)>| Service {
+                id,
+                name: name.into(),
+                provider: "Demo".into(),
+                kind,
+                streams,
+                now: now.into(),
+            };
+            let services = vec![
+                service(0x0301, "Demo One", "Morning show", 0x19, vec![(0x1B, 0x111), (0x03, 0x112)]),
+                service(0x0302, "Demo Kids", "Cartoons", 0x19, vec![(0x1B, 0x211), (0x03, 0x212)]),
+                service(0x0303, "Demo FM", "", 0x02, vec![(0x03, 0x311)]),
+            ];
+            Mux::new(0x0E01, 0x3E80, "Demo T", services, 300, 1_797_942_896)
+        }
+
+        fn pmt_pid(i: usize) -> u16 {
+            0x100 * (i as u16 + 1)
+        }
+
+        fn tables(&mut self) {
+            let mut pat = vec![0, 0, 0xE0, 0x10];
+            for (i, s) in self.services.iter().enumerate() {
+                let pid = Self::pmt_pid(i);
+                pat.extend_from_slice(&[(s.id >> 8) as u8, s.id as u8, 0xE0 | (pid >> 8) as u8, pid as u8]);
+            }
+            let mut tables = vec![(0x00, section(0x00, self.ts_id, &pat))];
+            for (i, s) in self.services.iter().enumerate() {
+                // private data is told apart by its descriptor: here E-AC-3
+                let streams: Vec<Vec<u8>> =
+                    s.streams.iter().map(|&(st, pid)| es(st, pid, &if st == 0x06 { desc(0x7A, &[0]) } else { Vec::new() })).collect();
+                let mut body = pmt(&[], &streams);
+                let pcr = s.streams.first().map_or(0x1FFF, |v| v.1);
+                (body[0], body[1]) = (0xE0 | (pcr >> 8) as u8, pcr as u8);
+                tables.push((Self::pmt_pid(i), section(0x02, s.id, &body)));
+            }
+            let mut sdt = vec![(self.original_network_id >> 8) as u8, self.original_network_id as u8, 0xFF];
+            for s in &self.services {
+                sdt.extend(sdt_entry(s.id, false, s.kind, &text(&s.provider), &text(&s.name)));
+            }
+            tables.push((0x11, section(0x42, self.ts_id, &sdt)));
+            let nd = desc(0x40, &text(&self.network_name));
+            tables.push((0x10, section(0x40, self.network_id, &[&[0xF0, nd.len() as u8][..], &nd, &[0xF0, 0x00]].concat())));
+            let mjd = (self.utc / 86400 + 40587) as u16;
+            let bcd = |v: u64| ((v / 10) << 4 | v % 10) as u8;
+            let t = self.utc % 86400;
+            let time = [(mjd >> 8) as u8, mjd as u8, bcd(t / 3600), bcd(t / 60 % 60), bcd(t % 60)];
+            for s in self.services.iter().filter(|s| !s.now.is_empty()) {
+                let title = text(&s.now);
+                let se = desc(0x4D, &[&b"eng"[..], &[title.len() as u8], &title, &[0]].concat());
+                let ev = [&[0x00, 0x01][..], &time, &[0x00, 0x30, 0x00, 0x80 | (se.len() >> 8) as u8, se.len() as u8], &se].concat();
+                let head = [(self.ts_id >> 8) as u8, self.ts_id as u8, (self.original_network_id >> 8) as u8, self.original_network_id as u8, 0x01, 0x4E];
+                tables.push((0x12, section(0x4E, s.id, &[&head[..], &ev].concat())));
+            }
+            tables.push((0x14, [&[0x70, 0x70, 0x05][..], &time].concat()));
+            for (pid, sec) in tables {
+                let cc = self.cc.entry(pid).or_insert(0);
+                self.queue.extend(packetize(pid, &[sec], cc));
+            }
+        }
+
+        /// The next packet of the stream.
+        pub fn packet(&mut self) -> Vec<u8> {
+            if self.count % self.every == 0 && self.queue.is_empty() {
+                self.tables();
+            }
+            self.count += 1;
+            if let Some(p) = self.queue.pop_front() {
+                return p;
+            }
+            // the services' streams take turns; their contents do not matter here
+            let pids: Vec<u16> = self.services.iter().flat_map(|s| s.streams.iter().map(|v| v.1)).collect();
+            let pid = pids.get(self.count % pids.len().max(1)).copied().unwrap_or(0x1FFF);
+            let cc = self.cc.entry(pid).or_insert(0);
+            let mut p = vec![0x47, (pid >> 8) as u8 & 0x1F, pid as u8, 0x10 | *cc];
+            *cc = (*cc + 1) & 15;
+            p.extend((0..PACKET - 4).map(|i| (i as u8).wrapping_mul(37) ^ self.count as u8));
+            p
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::synth::*;
+    use super::*;
+
+
+    /// A made-up multiplex: two services, one of them a radio station behind conditional access.
+    fn multiplex() -> Vec<Vec<u8>> {
+        let pat = section(0x00, 0x2A31, &[0, 0, 0xE0, 0x10, 0x01, 0x01, 0xE1, 0x00, 0x01, 0x02, 0xE2, 0x00]);
+        let pmt1 = section(0x02, 0x0101, &pmt(&[], &[
+            es(0x24, 0x111, &[]),
+            es(0x11, 0x112, &desc(0x0A, b"pol\0")),
+            es(0x06, 0x113, &desc(0x7A, &[0])),
+            es(0x06, 0x114, &desc(0x56, &[b'p', b'o', b'l', 0x09, 0x00])),
+            es(0x05, 0x115, &[]),
+        ]));
+        let pmt2 = section(0x02, 0x0102, &pmt(&desc(0x09, &[0x0B, 0x00, 0xE3, 0x00]), &[es(0x03, 0x211, &[])]));
+        let mut name1 = vec![0x10, 0x00, 0x02];
+        name1.extend_from_slice(b"Przyk\xb3ad HD");
+        let sdt_body = [
+            &[0x7F, 0xF0, 0xFF][..],
+            &sdt_entry(0x0101, false, 0x1F, b"Example", &name1),
+            &sdt_entry(0x0102, true, 0x02, b"", b"Radio Testowe"),
+        ]
+        .concat();
+        let sdt = section(0x42, 0x2A31, &sdt_body);
+        let nd = desc(0x40, b"Example Network");
+        let nit = section(0x40, 0x3E80, &[&[0xF0, nd.len() as u8][..], &nd, &[0xF0, 0x00]].concat());
+        let mut title = vec![0x10, 0x00, 0x02];
+        title.extend_from_slice(b"Wiadomo\xb6ci");
+        let se = desc(0x4D, &[&b"pol"[..], &[title.len() as u8], &title, &[0]].concat());
+        let ev = [&[0x00, 0x01, 0xEF, 0xD4, 0x12, 0x00, 0x00, 0x00, 0x30, 0x00, 0x80 | (se.len() >> 8) as u8][..], &[se.len() as u8], &se].concat();
+        let eit = section(0x4E, 0x0101, &[&[0x2A, 0x31, 0x7F, 0xF0, 0x01, 0x4E][..], &ev].concat());
+        let tdt = vec![0x70, 0x70, 0x05, 0xEF, 0xD4, 0x12, 0x34, 0x56];
+        let mut cc = [0u8; 8];
+        let mut out = Vec::new();
+        for (i, (pid, secs)) in [
+            (0x00u16, vec![pat]),
+            (0x100, vec![pmt1]),
+            (0x200, vec![pmt2]),
+            (0x11, vec![sdt]),
+            (0x10, vec![nit]),
+            (0x12, vec![eit]),
+            (0x14, vec![tdt]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            out.extend(packetize(pid, &secs, &mut cc[i]));
+        }
+        out
+    }
+
+    #[test]
+    fn the_made_up_multiplex_comes_back_whole() {
+        let mut mux = Mux::example(0);
+        let mut d = Demux::new();
+        for _ in 0..700 {
+            d.push(&mux.packet());
+        }
+        assert!(d.complete());
+        let s = d.summary();
+        assert_eq!(s.errors, 0);
+        assert_eq!(s.network_name.as_deref(), Some("Demo T2"));
+        assert_eq!(s.services.len(), 4);
+        assert_eq!(s.services[0].name.as_deref(), Some("Demo 1 HD"));
+        assert_eq!(s.services[0].streams, ["HEVC", "E-AC-3"]);
+        assert_eq!(s.services[3].streams, ["AAC"]);
+        assert_eq!(s.services[0].now.as_deref(), Some("Evening news"));
+        assert_eq!(s.utc, Some(mux.utc));
+    }
+
+    #[test]
+    fn names_the_services_and_their_streams() {
+        let mut d = Demux::new();
+        for p in multiplex() {
+            d.push(&p);
+        }
+        let s = d.summary();
+        assert_eq!((s.ts_id, s.original_network_id, s.network_id), (Some(0x2A31), Some(0x7FF0), Some(0x3E80)));
+        assert_eq!(s.network_name.as_deref(), Some("Example Network"));
+        assert_eq!(s.utc, Some(1_797_942_896));
+        assert_eq!(s.errors, 0);
+        assert_eq!(s.services.len(), 2);
+        let (a, b) = (&s.services[0], &s.services[1]);
+        assert_eq!(a.name.as_deref(), Some("Przykład HD"));
+        assert_eq!(a.provider.as_deref(), Some("Example"));
+        assert_eq!(a.kind, Some(0x1F));
+        assert_eq!(a.streams, ["HEVC", "AAC", "E-AC-3", "teletext"]);
+        assert_eq!(a.now.as_deref(), Some("Wiadomości"));
+        assert!(!a.scrambled);
+        assert_eq!((b.name.as_deref(), b.provider.as_deref(), b.kind), (Some("Radio Testowe"), None, Some(0x02)));
+        assert_eq!(b.streams, ["MPEG audio"]);
+        assert!(b.scrambled);
+    }
+
+    #[test]
+    fn sections_spanning_packets_and_sharing_them_come_back() {
+        let mut long = Vec::new();
+        for i in 0..12u16 {
+            long.extend(sdt_entry(0x0200 + i, false, 0x01, b"Example", format!("Service number {i}").as_bytes()));
+        }
+        let pat = section(0x00, 7, &[0x02, 0x00, 0xE3, 0x00]);
+        let pmt1 = section(0x02, 0x0200, &pmt(&[], &[es(0x1B, 0x301, &[])]));
+        let sdt = section(0x42, 7, &[&[0x00, 0x01, 0xFF][..], &long].concat());
+        assert!(sdt.len() > 2 * 184);
+        let mut cc = [0u8; 3];
+        let mut d = Demux::new();
+        // two sections in a row on one PID: the second starts inside a packet, behind the pointer field
+        let other = section(0x46, 9, &[0; 20]);
+        for p in packetize(0x00, &[pat], &mut cc[0])
+            .into_iter()
+            .chain(packetize(0x300, &[pmt1], &mut cc[1]))
+            .chain(packetize(0x11, &[other, sdt], &mut cc[2]))
+        {
+            d.push(&p);
+        }
+        let s = d.summary();
+        assert_eq!(s.services.len(), 12);
+        assert_eq!(s.services[11].name.as_deref(), Some("Service number 11"));
+        assert_eq!(s.services[0].streams, ["H.264"]);
+    }
+
+    #[test]
+    fn broken_sections_are_dropped() {
+        let mut d = Demux::new();
+        let mut ps = multiplex();
+        // a bit error in the SDT, and the NIT's first packet flagged as broken by the demodulator
+        let sdt = ps.iter().position(|p| p[2] == 0x11).unwrap();
+        ps[sdt][40] ^= 4;
+        let nit = ps.iter().position(|p| p[2] == 0x10).unwrap();
+        ps[nit][1] |= 0x80;
+        for p in &ps {
+            d.push(p);
+        }
+        let s = d.summary();
+        assert!(s.services.iter().all(|v| v.name.is_none()));
+        assert_eq!(s.network_name, None);
+        assert_eq!(s.errors, 1);
+        assert_eq!(s.services[0].streams.len(), 4);
+        // a skipped continuity counter in the middle of a section loses that section
+        let mut long = Vec::new();
+        for i in 0..20u16 {
+            long.extend(sdt_entry(i + 1, false, 0x01, b"", format!("Name {i}").as_bytes()));
+        }
+        let sdt = section(0x42, 0x2A31, &[&[0x00, 0x01, 0xFF][..], &long].concat());
+        let mut ps = packetize(0x11, &[sdt], &mut 0);
+        assert!(ps.len() >= 2);
+        ps.remove(1);
+        let mut d = Demux::new();
+        for p in &ps {
+            d.push(p);
+        }
+        assert!(d.summary().services.is_empty());
+    }
+
+    #[test]
+    fn text_follows_the_character_tables() {
+        assert_eq!(dvb_text(b"Caf\xC2e"), "Cafe\u{301}");
+        assert_eq!(dvb_text(b"\xE8\xC2od\xC2z"), "Ło\u{301}dz\u{301}");
+        assert_eq!(dvb_text(b"\x01\xBC\xD8\xE0"), "Мир");
+        assert_eq!(dvb_text(b"\x15Gr\xC3\xBC\xC3\x9Fe"), "Grüße");
+        assert_eq!(dvb_text(b"\x11\x00A\x04\x16"), "AЖ");
+        assert_eq!(dvb_text(b"\x86Two\x87\x8Alines "), "Two lines");
+        assert_eq!(dvb_text(b"\x10\x00\x01Fran\xE7ais"), "Français");
+    }
+}

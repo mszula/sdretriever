@@ -59,7 +59,7 @@ station while the HackRF keeps scanning.
 | Group | Signals | What you see |
 |---|---|---|
 | Radio | FM with RDS, DAB and DAB+ | station names, what is playing, live audio |
-| TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0 | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate |
+| TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0 | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; DVB-T and DVB-T2 programme names |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, connections nearby |
 | Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF and VDL2, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |

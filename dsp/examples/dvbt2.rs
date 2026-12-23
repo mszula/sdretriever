@@ -1,7 +1,8 @@
 //! DVB-T2 P1 symbols and the L1 signalling in a cs8 capture at a channel's elementary rate (64/7 MS/s for 8 MHz,
 //! 8 MS/s for 7 MHz), centred on the channel (SHOW_IDS=1 prints the network, system and cell IDs):
 //!   cargo run --release --example dvbt2 -- capture.cs8 [7]
-use sdretriever_dsp::dvbt2::{FS_7MHZ, FS_8MHZ, report};
+//! BLOCKS=n also decodes the PLPs, n FEC blocks at most, and lists the services of the transport stream.
+use sdretriever_dsp::dvbt2::{FS_7MHZ, FS_8MHZ, report_with_data};
 use sdretriever_dsp::filter::cs8_to_complex;
 use rustfft::num_complex::Complex32;
 
@@ -14,7 +15,8 @@ fn main() {
         *v -= mean;
     }
     let t = std::time::Instant::now();
-    let Some(r) = report(&iq, fs, 0.0) else {
+    let blocks = std::env::var("BLOCKS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let Some(r) = report_with_data(&iq, fs, 0.0, blocks) else {
         println!("no P1 ({} ms)", t.elapsed().as_millis());
         return;
     };
@@ -47,5 +49,20 @@ fn main() {
             p.id, p.kind, p.payload, p.modulation, p.code_rate, if p.rotated { " rotated" } else { "" }, p.fec, p.blocks,
             p.frame_interval, if p.hem { " HEM" } else { "" }, p.bitrate_mbps.unwrap_or(0.0)
         );
+    }
+    let Some(d) = &r.data else {
+        if blocks > 0 {
+            println!("no data symbols decoded");
+        }
+        return;
+    };
+    println!("data: {} frames, {} ms", d.frames, t.elapsed().as_millis());
+    for p in &d.plps {
+        println!("  PLP {}: {}/{} FEC blocks, {} packets, {} with a bad CRC-8", p.id, p.good, p.blocks, p.packets, p.bad_packets);
+    }
+    let ts = &d.ts;
+    println!("  TS {:?} network {:?} {:?}, {} packets, {} errors, UTC {:?}", ts.ts_id.map(|_| "****"), ts.network_id.map(id), ts.network_name, ts.packets, ts.errors, ts.utc);
+    for s in &ts.services {
+        println!("  service {:5} {:?} by {:?} type {:?} {:?}{} now {:?}", s.id, s.name, s.provider, s.kind, s.streams, if s.scrambled { " scrambled" } else { "" }, s.now);
     }
 }

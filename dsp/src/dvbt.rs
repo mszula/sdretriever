@@ -13,11 +13,33 @@ use serde::Serialize;
 use crate::ofdm::{binary_carriers, demodulate, find_word, groups, remainder, timing};
 
 /// Generator of the BCH code without its x^14: x^9 + x^8 + x^6 + x^5 + x^4 + x^2 + x + 1.
-const BCH_LOW: u128 = 0x377;
+pub(crate) const BCH_LOW: u128 = 0x377;
 /// s1…s16 of frames 1 and 3; frames 2 and 4 send it inverted.
 pub(crate) const SYNC: [u8; 16] = [0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0];
 const RATES: [&str; 5] = ["1/2", "2/3", "3/4", "5/6", "7/8"];
 const GUARDS: [&str; 4] = ["1/32", "1/16", "1/8", "1/4"];
+
+/// TPS and continual pilot carriers of 2K (EN 300 744 tables 6 and 7); 4K and 8K repeat them every 1704.
+pub(crate) const TPS_2K: [usize; 17] = [34, 50, 209, 346, 413, 569, 595, 688, 790, 901, 1073, 1219, 1262, 1286, 1469, 1594, 1687];
+pub(crate) const CP_2K: [usize; 45] = [
+    0, 48, 54, 87, 141, 156, 192, 201, 255, 279, 282, 333, 432, 450, 483, 525, 531, 618, 636, 714, 759, 765, 780, 804,
+    873, 888, 918, 939, 942, 969, 984, 1050, 1101, 1107, 1110, 1137, 1140, 1146, 1206, 1269, 1323, 1377, 1491, 1683,
+    1704,
+];
+
+/// The reference PRBS w_k (x^11 + x^2 + 1, all ones at the start), w_0 on carrier 0.
+pub(crate) fn prbs(len: usize) -> Vec<u8> {
+    let mut reg = [1u8; 11];
+    (0..len)
+        .map(|_| {
+            let out = reg[10];
+            let fb = reg[10] ^ reg[8];
+            reg.rotate_right(1);
+            reg[0] = fb;
+            out
+        })
+        .collect()
+}
 
 /// What the TPS of a multiplex says.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -39,6 +61,8 @@ pub struct Report {
     pub frames: u32,
     pub bandwidth_mhz: f32,
     pub seconds: f32,
+    /// The data down to the transport stream; none when it was not tried or did not decode.
+    pub data: Option<crate::dvbt_data::Data>,
 }
 
 /// The 68 bits of a TPS frame (s0 first) from its fields; `cell_byte` is the byte of the cell ID it carries.
@@ -112,6 +136,11 @@ fn bitrate(n: usize, bits: u32, rate: f64, alpha_lp: Option<f64>, tu_s: f64, gua
 /// TPS of the DVB-T multiplex at the centre of a capture at the channel's elementary rate `fs`. `tu_us`, when the
 /// features measured the symbol, narrows the modes tried.
 pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
+    report_with_data(iq, fs, tu_us, 0)
+}
+
+/// [`report`], and the data down to the transport stream, about `max_bits` decoded bits at most.
+pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits: usize) -> Option<Report> {
     let bandwidth_mhz = [6.0, 7.0, 8.0f64].into_iter().find(|w| (fs - w * 8e6 / 7.0).abs() < 10.0)? as f32;
     let sizes: Vec<usize> = [2048usize, 4096, 8192]
         .into_iter()
@@ -167,6 +196,9 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
         let tu = n as f64 / fs;
         bitrate(n, b, frac(&code_rate), code_rate_lp.as_deref().map(frac), tu, frac(guard_s)) as f32
     });
+    let data = (max_bits > 0 && alpha.is_none() && sym[0].len() == n)
+        .then(|| crate::dvbt_data::read(&sym, mode as u8, constellation as u8, cr_hp as u8, max_bits))
+        .flatten();
     Some(Report {
         mode: ["2K", "8K", "4K"][mode as usize].into(),
         guard: guard_s.into(),
@@ -179,11 +211,13 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
         frames: good.len() as u32,
         bandwidth_mhz,
         seconds: (iq.len() as f64 / fs) as f32,
+        data,
     })
 }
 
 /// A DVB-T signal at the elementary rate of a `bw_mhz` channel: TPS, continual and scattered pilots where the
-/// standard puts them (boosted, signs from its PRBS), random QAM on the rest, superframe from frame 0.
+/// standard puts them (boosted, signs from its PRBS), superframe from frame 0. The data cells carry the demo's
+/// made-up transport stream; random QAM in hierarchical modes and 4K.
 pub mod synth {
     use super::*;
     use rustfft::FftPlanner;
@@ -199,28 +233,6 @@ pub mod synth {
         /// 0: 1/32 … 3: 1/4.
         pub guard: u8,
         pub cell_id: Option<u16>,
-    }
-
-    /// TPS and continual pilot carriers of 2K (EN 300 744 tables 6 and 7); 4K and 8K repeat them every 1704.
-    const TPS_2K: [usize; 17] = [34, 50, 209, 346, 413, 569, 595, 688, 790, 901, 1073, 1219, 1262, 1286, 1469, 1594, 1687];
-    const CP_2K: [usize; 45] = [
-        0, 48, 54, 87, 141, 156, 192, 201, 255, 279, 282, 333, 432, 450, 483, 525, 531, 618, 636, 714, 759, 765, 780, 804,
-        873, 888, 918, 939, 942, 969, 984, 1050, 1101, 1107, 1110, 1137, 1140, 1146, 1206, 1269, 1323, 1377, 1491, 1683,
-        1704,
-    ];
-
-    /// The reference PRBS w_k (x^11 + x^2 + 1, all ones at the start).
-    fn prbs(len: usize) -> Vec<u8> {
-        let mut reg = [1u8; 11];
-        (0..len)
-            .map(|_| {
-                let out = reg[10];
-                let fb = reg[10] ^ reg[8];
-                reg.rotate_right(1);
-                reg[0] = fb;
-                out
-            })
-            .collect()
     }
 
     pub fn signal(p: &Params, bw_mhz: f64, seconds: f64, seed: u64) -> Vec<Complex32> {
@@ -243,6 +255,9 @@ pub mod synth {
         let mut rng = crate::ofdm::synth::Rng(seed);
         let ifft = FftPlanner::<f32>::new().plan_fft_inverse(n);
         let mut tps_state: Vec<f32> = vec![1.0; kmax + 1];
+        let mut source = (p.hierarchy == 0)
+            .then(|| crate::dvbt_data::Source::new(crate::mpeg_ts::synth::Mux::example_dvbt(), p.mode, p.constellation, p.cr_hp))
+            .flatten();
         let mut out = Vec::with_capacity(total + n + g);
         let mut frame_bits = Vec::new();
         let mut idx = 0usize;
@@ -253,6 +268,8 @@ pub mod synth {
                 let byte = p.cell_id.map(|c| if f % 2 == 0 { (c >> 8) as u8 } else { c as u8 });
                 frame_bits = tps_bits(f, p.constellation, p.hierarchy, p.cr_hp, p.cr_lp, p.guard, p.mode, byte);
             }
+            let cells = source.as_mut().map(|s| s.symbol(l));
+            let mut next = cells.iter().flatten();
             let mut x = vec![Complex32::default(); n];
             for k in 0..=kmax {
                 let ref_sign = 1.0 - 2.0 * w[k] as f32;
@@ -262,6 +279,8 @@ pub mod synth {
                     Complex32::new(s, 0.0)
                 } else if kind[k] == 2 || (k % 12 == 3 * (l % 4)) {
                     Complex32::new(4.0 / 3.0 * ref_sign, 0.0)
+                } else if let Some(&c) = next.next() {
+                    c
                 } else {
                     let lv = |r: f64| (2.0 * (r * levels as f64).floor() - (levels as f64 - 1.0)) as f32;
                     Complex32::new(lv(rng.next()), lv(rng.next())) / norm

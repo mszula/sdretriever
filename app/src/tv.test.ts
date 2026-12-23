@@ -1,0 +1,56 @@
+// node --experimental-strip-types --test src/tv.test.ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Dvbt2Report, DvbtReport, TsService } from "./radio/protocol.ts";
+import { isRadio, mergeDvbt, mergeDvbt2, videoCodec } from "./tv.ts";
+
+const service = (id: number, name: string | null, streams: string[], now: string | null = null, kind: number | null = null): TsService => ({
+  id, name, provider: null, kind, streams, now, scrambled: false,
+});
+
+const look = (services: TsService[], network_name: string | null = null): Dvbt2Report => ({
+  p1: [], preamble: "T2-SISO", fft: "32K", guards: null, mixed: false, frame_ms: 74.1, bandwidth_mhz: 8, seconds: 0.5, l1: null,
+  data: {
+    plps: [{ id: 0, blocks: 32, good: 32, packets: 680, bad_packets: 0 }],
+    ts: { ts_id: 0x0f01, original_network_id: null, network_id: null, network_name, services, utc: null, packets: 680, errors: 0 },
+    frames: 1,
+  },
+});
+
+test("names heard once stay when a later look misses the SDT", () => {
+  const first = look([service(0x101, "Demo 1 HD", ["HEVC", "E-AC-3"], "Evening news"), service(0x102, null, ["HEVC"])], "Demo T2");
+  const second = look([service(0x101, null, ["HEVC", "E-AC-3"], "Weather"), service(0x102, "Demo 2 HD", []), service(0x104, null, ["AAC"])]);
+  const merged = mergeDvbt2(first, second).data!.ts;
+  assert.deepEqual(merged.services.map((s) => [s.id, s.name, s.now, s.streams.join("+")]), [
+    [0x101, "Demo 1 HD", "Weather", "HEVC+E-AC-3"],
+    [0x102, "Demo 2 HD", null, "HEVC"],
+    [0x104, null, null, "AAC"],
+  ]);
+  assert.equal(merged.network_name, "Demo T2");
+});
+
+test("a look without data keeps the services read before", () => {
+  const first = look([service(0x101, "Demo 1 HD", ["HEVC"])]);
+  const merged = mergeDvbt2(first, { ...look([]), data: null });
+  assert.equal(merged.data?.ts.services[0].name, "Demo 1 HD");
+});
+
+test("radio stations by their type or by having no picture", () => {
+  assert.equal(isRadio(service(1, "R", ["AAC"])), true);
+  assert.equal(isRadio(service(2, "R", [], null, 0x02)), true);
+  assert.equal(isRadio(service(3, "T", ["H.264", "AAC"])), false);
+  assert.equal(videoCodec(service(3, "T", ["AAC", "H.264"])), "H.264");
+});
+
+test("a DVB-T look without data keeps the services and the cell ID read before", () => {
+  const dvbt = (services: TsService[] | null, cell_id: number | null): DvbtReport => ({
+    mode: "8K", guard: "1/4", constellation: "64-QAM", alpha: null, code_rate: "2/3", code_rate_lp: null, cell_id, bitrate_mbps: 19.9,
+    frames: 4, bandwidth_mhz: 8, seconds: 0.5,
+    data: services && { symbols: 20, packets: 280, bad_packets: 0, ts: { ...look([]).data!.ts, services } },
+  });
+  const first = mergeDvbt(undefined, dvbt([service(0x301, "Demo One", ["H.264", "MPEG audio"])], 0x0e21));
+  const merged = mergeDvbt(mergeDvbt(first, dvbt(null, null)), dvbt([service(0x301, null, ["H.264"]), service(0x302, "Demo Kids", ["H.264"])], null));
+  assert.equal(merged.cell_id, 0x0e21);
+  assert.deepEqual(merged.data?.ts.services.map((s) => s.name), ["Demo One", "Demo Kids"]);
+});

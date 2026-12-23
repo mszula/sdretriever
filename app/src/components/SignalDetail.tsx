@@ -24,7 +24,8 @@ import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
-import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VorReport } from "../radio/protocol.ts";
+import { isRadio, videoCodec } from "../tv.ts";
+import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
@@ -695,21 +696,47 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
   );
 }
 
-/** What every digital TV block ends with: the channel's width and the frames checked. */
-function TvFooter({ bw, frames }: { bw: number; frames: string }) {
+/** The services a multiplex's transport stream named, or that it named none yet. */
+function TvServices({ ts }: { ts: TsSummary | undefined }) {
+  const named = (ts?.services ?? []).filter((s) => s.name);
+  if (!named.length) return <p className="muted">{tr("No programme names yet.")}</p>;
+  return (
+    <Rows
+      items={named.map((s) => {
+        const radio = isRadio(s);
+        return {
+          key: String(s.id),
+          kind: radio ? "fm" : "tv",
+          ink: radio ? "radio" : "tv",
+          name: s.name,
+          sub: joined(s.now, s.scrambled && tr("scrambled")) || s.provider || undefined,
+          side: videoCodec(s) ?? undefined,
+        };
+      })}
+    />
+  );
+}
+
+/** What every digital TV block ends with: the channel's width and the frames checked; `names` where the decoder reads
+ *  programme names, which then say for themselves whether they came. */
+function TvFooter({ bw, frames, names }: { bw: number; frames: string; names?: boolean }) {
   return (
     <p className="t-small muted">
-      {joined(tr("{bw} MHz channel", { bw }), frames)}. {tr("Programme names aren't decoded yet.")}
+      {joined(tr("{bw} MHz channel", { bw }), frames)}.{!names && ` ${tr("Programme names aren't decoded yet.")}`}
     </p>
   );
 }
 
 function DvbtBlock({ r, freq }: { r: DvbtReport; freq: number }) {
   const ch = tvChannel(freq);
+  // hierarchical modulation is not decoded past the TPS
+  const decoded = r.alpha === null && r.mode !== "4K";
   return (
     <Reads title={ch ? tr("{system}, channel {ch}", { system: "DVB-T", ch }) : "DVB-T"}>
+      {decoded && <TvServices ts={r.data?.ts} />}
       <Facts
         rows={[
+          [tr("Network"), r.data?.ts.network_name],
           [tr("Modulation"), joined(r.mode, r.constellation, r.alpha !== null && `α = ${r.alpha}`)],
           [tr("Code rate"), r.code_rate_lp ? `HP ${r.code_rate}, LP ${r.code_rate_lp}` : r.code_rate],
           [tr("Guard interval"), r.guard],
@@ -717,7 +744,7 @@ function DvbtBlock({ r, freq }: { r: DvbtReport; freq: number }) {
           r.cell_id !== null && [tr("Cell ID"), r.cell_id],
         ]}
       />
-      <TvFooter bw={r.bandwidth_mhz} frames={trn(r.frames, "{n} TPS frame", "{n} TPS frames")} />
+      <TvFooter bw={r.bandwidth_mhz} frames={trn(r.frames, "{n} TPS frame", "{n} TPS frames")} names={decoded} />
     </Reads>
   );
 }
@@ -758,10 +785,13 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
     // one PLP is the whole multiplex; several get a line each
     const one = l1.plps.length === 1 ? l1.plps[0] : null;
     const rate = (p: Dvbt2Plp) => (p.bitrate_mbps !== null ? `${num(p.bitrate_mbps, 1)} Mbit/s` : null);
+    const ts = t2.data?.ts;
     return (
       <Reads title={title}>
+        <TvServices ts={ts} />
         <Facts
           rows={[
+            [tr("Network"), ts?.network_name],
             one ? [tr("Modulation"), joined(t2.fft, one.modulation)] : ["FFT", t2.fft],
             one && [tr("Code rate"), one.code_rate],
             [tr("Guard interval"), l1.guard],
@@ -771,7 +801,7 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
             [tr("Network ID"), l1.network_id],
           ]}
         />
-        <TvFooter bw={t2.bandwidth_mhz} frames={tr("T2 frame every {ms} ms", { ms: num(l1.frame_ms, 1) })} />
+        <TvFooter bw={t2.bandwidth_mhz} frames={tr("T2 frame every {ms} ms", { ms: num(l1.frame_ms, 1) })} names />
       </Reads>
     );
   }
@@ -788,7 +818,7 @@ function Dvbt2Block({ t2, freq }: { t2: Dvbt2Report; freq: number }) {
         )}
       </p>
       <p className="t-small muted">
-        {trn(t2.p1.length, "{n} P1 symbol, {pct}% match.", "{n} P1 symbols, {pct}% match.", { pct: Math.round(quality * 100) })} {tr("Programme names aren't decoded yet.")}
+        {trn(t2.p1.length, "{n} P1 symbol, {pct}% match.", "{n} P1 symbols, {pct}% match.", { pct: Math.round(quality * 100) })} {tr("No programme names yet.")}
       </p>
     </Reads>
   );

@@ -77,6 +77,8 @@ export const detail: Dict = {
   "SIB1 decoded, {detail}": "SIB1 décodé, {detail}",
   "{n} DVB-T2 P1 symbol": { one: "{n} symbole P1 DVB-T2", other: "{n} symboles P1 DVB-T2" },
   "T2 frame every {ms} ms": "trame T2 toutes les {ms} ms",
+  "{ok} of {total} transport stream packets error-free": "{ok} paquets du flux de transport sur {total} sans erreur",
+  "{ok} of {total} PLP blocks error-free": "{ok} blocs PLP sur {total} sans erreur",
   "{n} DAB frame every 96 ms": { one: "{n} trame DAB toutes les 96 ms", other: "{n} trames DAB toutes les 96 ms" },
   "{ok} of {total} FIC blocks error-free": "{ok} blocs FIC sur {total} sans erreur",
   "{n} FIC block error-free": { one: "{n} bloc FIC sans erreur", other: "{n} blocs FIC sans erreur" },
@@ -234,6 +236,8 @@ export const detail: Dict = {
   "Block {block}, EId {eid}, at {time}.": "Bloc {block}, EId {eid}, à {time}.",
   "Block {block}, at {time}.": "Bloc {block}, à {time}.",
   "No station names yet.": "Pas encore de noms de stations.",
+  "No programme names yet.": "Pas encore de noms de programmes.",
+  "scrambled": "crypté",
   "{n} frame, FIC {ok}/{total}, offset {offset} kHz": { one: "{n} trame, FIC {ok}/{total}, écart {offset} kHz", other: "{n} trames, FIC {ok}/{total}, écart {offset} kHz" },
   "Listen (DAB)": "Écouter (DAB)",
 
