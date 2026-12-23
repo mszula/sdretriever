@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+import { staticLanding } from "./tools/static-landing.ts";
+
 // Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers. "credentialless"
 // rather than "require-corp", so map tiles (served without CORP headers) still load, just without cookies.
 // The published app gets the same from public/_headers.
@@ -55,31 +57,12 @@ const licences: Plugin = {
   },
 };
 
-// The picture a pasted link shows (public/social.png) needs a full address, which only the build knows: SITE_URL, for
-// example https://sdretriever.example. Without it a link shows the name and the description.
-const site = process.env.SITE_URL?.replace(/\/+$/, "");
-const social: Plugin = {
-  name: "sdretriever-social",
-  transformIndexHtml: () => {
-    if (!site) return [];
-    const meta = (attrs: Record<string, string>) => ({ tag: "meta", attrs, injectTo: "head" as const });
-    return [
-      meta({ property: "og:url", content: `${site}/` }),
-      meta({ property: "og:image", content: `${site}/social.png` }),
-      meta({ property: "og:image:width", content: "1200" }),
-      meta({ property: "og:image:height", content: "630" }),
-      meta({ property: "og:image:alt", content: "The SDRetriever logo under a dial with the names of radio signals" }),
-      meta({ name: "twitter:card", content: "summary_large_image" }),
-    ];
-  },
-};
-
 export default defineConfig({
   plugins: [
     react(),
-    social,
     dumps,
     licences,
+    staticLanding(process.env.SITE_URL?.replace(/\/+$/, "")),
     VitePWA({
       registerType: "autoUpdate",
       manifest: {
@@ -87,6 +70,9 @@ export default defineConfig({
         short_name: "SDRetriever",
         description: "See what transmits around you, with a HackRF, RTL-SDR or Airspy in the browser",
         lang: "en",
+        // installed, it opens the app; the id is the address it had before the landing page took it
+        id: "/",
+        start_url: "/app",
         display: "standalone",
         background_color: "#f3f0f5",
         theme_color: "#d8d0de",
@@ -99,7 +85,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ["**/*.{js,css,html,wasm,woff2,svg}"],
         // the font's scripts that no translation uses load only when a network's name needs them
-        globIgnores: ["**/radio-canada-{canadian-aboriginal,vietnamese}-*"],
+        // the landing page in other languages is for whoever comes from a search: offline, index.html stands in for it
+        globIgnores: ["**/radio-canada-{canadian-aboriginal,vietnamese}-*", "*/index.html"],
         maximumFileSizeToCacheInBytes: 8_000_000,
         // the service worker answers every other address with the app
         navigateFallbackDenylist: [/\/licences\.txt$/],

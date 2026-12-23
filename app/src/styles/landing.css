@@ -1,5 +1,5 @@
-/* The first page before there is a radio, and "About the project": a night of their own in both themes. The picture on
-   top is drawn by air.ts, the drawings are in components/Pictures.tsx. */
+/* The landing page: a night of its own in both themes. The picture on top is drawn by air.ts, the drawings are in
+   components/Pictures.tsx. */
 .show {
   --page: var(--night); --surface: var(--night); --ink: var(--night-ink); --ink-2: var(--night-ink-2); --line: var(--night-line); --line-strong: var(--night-ink-2);
   --key: var(--night-ink); --on-key: var(--dog-ink); --key-edge: var(--case-light-2); --focus: var(--dog);
@@ -9,7 +9,6 @@
 }
 .show :is(h1, h2) { font-weight: 700; letter-spacing: -0.02em; line-height: 1.02; text-wrap: balance; }
 .show h2 { font-size: clamp(34px, 4.6vw, 64px); }
-.show > h1 { padding: 40px var(--side) 32px; font-size: clamp(34px, 4.6vw, 64px); }
 .show .small { font-size: 15px; line-height: 22px; }
 .show .link { font-weight: 600; color: inherit; }
 .show .sign { flex: none; width: 20px; height: 20px; fill: currentColor; }
@@ -31,7 +30,6 @@
   display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto minmax(220px, 33svh); min-height: max(100svh, 640px);
 }
 .hero > div:first-child { position: relative; z-index: 6; min-width: 0; }
-.hero .pages { --glass: var(--dog); --glass-ink: var(--dog-ink); --glass-ink-2: var(--dog-ink); --surface: var(--night-2); padding: 0 var(--side); }
 .hero-top { display: flex; align-items: center; gap: 8px 28px; padding: 18px var(--side); }
 .hero-top .logo { margin-right: auto; font-size: 25px; }
 .hero-say { position: relative; z-index: 6; align-self: center; display: grid; gap: clamp(14px, 2.2svh, 28px); justify-items: start; max-width: min(56%, 860px); padding: 4px var(--side) calc(4.2 * var(--u)); }
@@ -75,6 +73,7 @@
 
 /* three pieces: behind the head, over the stick, over the waterfall */
 .air-needle { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--show-red); pointer-events: none; will-change: transform; }
+.hero:not(.live) .air-needle { visibility: hidden; }
 .air-needle.over { top: auto; bottom: 100%; height: calc(13 * var(--u)); }
 .air-needle span { position: absolute; bottom: 12px; left: 4px; padding: 8px 12px; background: var(--show-red-2); color: white; font-size: 22px; line-height: 1; font-weight: 700; font-stretch: 75%; white-space: nowrap; }
 .air-needle.flip span { left: auto; right: 4px; }
@@ -177,6 +176,10 @@
 .source { background: var(--plum); }
 .source .back { position: absolute; z-index: -1; right: -7%; bottom: -16%; width: min(58%, 420px); fill: var(--plum-2); }
 
+.tongues { display: flex; flex-wrap: wrap; gap: 4px 26px; padding: 26px var(--side) 18px; }
+.tongues a { display: inline-flex; align-items: center; min-height: 32px; color: var(--ink-2); font-size: 15px; text-decoration: none; }
+.tongues a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.tongues a[aria-current] { color: var(--ink); font-weight: 700; }
 .show .foot { border-color: var(--line); padding-inline: var(--side); }
 .show .foot .link { font-weight: 400; }
 

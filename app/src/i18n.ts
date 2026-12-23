@@ -45,7 +45,15 @@ export function pickLang(wanted: readonly string[]): Lang {
   return "en";
 }
 
+/** The language in the address of a landing page (/de/, /pt-br/). It counts for that visit only and is not kept. */
+export function langOfPath(pathname: string): Lang | undefined {
+  const last = pathname.split("/").filter(Boolean).at(-1)?.toLowerCase();
+  return LANGS.find((l) => l.id.toLowerCase() === last)?.id;
+}
+
 function detect(): Lang {
+  const named = typeof location !== "undefined" ? langOfPath(location.pathname) : undefined;
+  if (named) return named;
   const stored = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
   const known = LANGS.find((l) => l.id === stored);
   if (known) return known.id;
@@ -76,6 +84,11 @@ export async function setLang(l: Lang): Promise<void> {
   formats.clear();
   if (typeof localStorage !== "undefined") localStorage.setItem(KEY, l);
   if (typeof document !== "undefined") document.documentElement.lang = l;
+}
+
+/** Keeps the language of a landing page (/de/) for somebody who goes on into the app, where the address has none. */
+export function keepLang() {
+  if (!localStorage.getItem(KEY) && lang !== pickLang(navigator.languages)) localStorage.setItem(KEY, lang);
 }
 
 /** The locale for Intl formatting. */

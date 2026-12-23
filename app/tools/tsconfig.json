@@ -1,7 +1,7 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["w3c-web-usb", "node"]
+    "types": ["w3c-web-usb", "node", "vite/client"]
   },
   "include": ["."]
 }

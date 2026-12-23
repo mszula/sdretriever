@@ -1,10 +1,13 @@
 import type { Dict } from "../../i18n.ts";
 
-// The project: the first page, "About the project" and the line at the bottom of every page.
+// The project: the landing page and the line at the bottom of every page.
 export const project: Dict = {
   "Made by {name}": "Créé par {name}",
   "Buy me a coffee": "Offrez-moi un café",
   "About the project": "À propos du projet",
+  "SDR scanner in the browser, for HackRF and RTL-SDR": "scanner SDR dans le navigateur, pour HackRF et RTL-SDR",
+  "Back to the app": "Revenir à l’application",
+  "Earlier results": "Résultats précédents",
   "Open the demo": "Ouvrir la démo",
   "What it recognises": "Ce qu’il reconnaît",
   "FM with RDS, DAB+, AM, DRM": "FM avec RDS, DAB+, AM, DRM",

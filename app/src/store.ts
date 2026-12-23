@@ -32,6 +32,7 @@ import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
+import { isDemo } from "./router.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
 import { sondeName } from "./sonde.ts";
@@ -538,6 +539,8 @@ const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
+/** Set once a radio has been used here: it may open again by itself, so index.html waits before it shows the landing page. */
+const RADIO_KEY = "sdretriever.radio";
 
 class Store {
   readonly inventory = new Inventory();
@@ -670,17 +673,20 @@ class Store {
     void this.gps.resume();
     this.bump({ inventoryVersion: 1 });
     // the demo stands in for the HackRF: leave real radios alone (another tab or tool may be using them)
-    if (new URLSearchParams(location.search).has("demo")) return this.attachDemo();
+    if (isDemo()) this.attachDemo();
     if (!this.snap.usbSupported) return;
-    // reopen radios this origin already has permission for
-    for (const d of await navigator.usb.getDevices()) void this.attach(d);
-    navigator.usb.addEventListener("connect", (e) => void this.attach((e as USBConnectionEvent).device));
+    navigator.usb.addEventListener("connect", (e) => {
+      if (!isDemo()) void this.attach((e as USBConnectionEvent).device);
+    });
     navigator.usb.addEventListener("disconnect", (e) => {
       const d = (e as USBConnectionEvent).device;
       const id = this.devices.get(d);
       this.devices.delete(d);
       if (id) this.detach(id);
     });
+    if (isDemo()) return;
+    // reopen radios this origin already has permission for
+    await Promise.all((await navigator.usb.getDevices()).map((d) => this.attach(d)));
   }
 
   subscribe = (l: () => void) => {
@@ -741,6 +747,7 @@ class Store {
     if (!kind || this.devices.has(d)) return;
     const id = this.newId(kind);
     this.devices.set(d, id);
+    localStorage.setItem(RADIO_KEY, "yes");
     // identical sticks share ids and often the serial too: the worker picks the same one by its place in the list
     const same = (await navigator.usb.getDevices()).filter(
       (x) => x.vendorId === d.vendorId && x.productId === d.productId && x.serialNumber === d.serialNumber,
@@ -752,7 +759,8 @@ class Store {
   }
 
   /** ?demo: a synthetic radio, for working on the app without hardware. */
-  private attachDemo() {
+  attachDemo() {
+    if (this.workers.has(DEMO.kind)) return;
     this.spawn(DEMO.kind, DEMO.kind, DEMO.worker(), { type: "open", vendorId: 0, productId: 0, serial: "" }, clockOwner("demo", 0, 0, ""));
   }
 
@@ -3284,5 +3292,6 @@ export const store = new Store();
 if (import.meta.env.DEV) (globalThis as { sdretriever?: Store }).sdretriever = store;
 
 export function useStore(): Snapshot {
-  return useSyncExternalStore(store.subscribe, () => store.snap);
+  const now = () => store.snap;
+  return useSyncExternalStore(store.subscribe, now, now);
 }

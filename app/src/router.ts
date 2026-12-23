@@ -1,18 +1,22 @@
-// Pages as real addresses: /radio, /cellular, /settings… and the open signal card as ?s=hackrf:104500, so the
-// back button closes it. The demo flag (?demo) travels with every link. The paths are English on purpose: they
-// stay the same whatever language the interface is in.
+// Pages as real addresses: the landing page at / (and in one language at /de/, /pl/…), the app at /app, /radio,
+// /cellular, /settings… and the open signal card as ?s=hackrf:104500, so the back button closes it. The demo flag
+// (?demo) travels with every link. The paths are English on purpose: they stay the same whatever language the
+// interface is in.
 import { useSyncExternalStore, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 
 import { kindOfId } from "./radio/radios.ts";
 import type { ScreenId } from "./screens.ts";
 import type { Selection } from "./signals.ts";
 
-/** The home page ("Around you"), the spectrum (the expert's view with every signal), a group's page, the journal,
- *  the settings, about the project. Unknown signals live on the spectrum page; /unknown leads there. */
-export type Page = "overview" | "spectrum" | Exclude<ScreenId, "unknown"> | "journal" | "settings" | "about";
+/** The landing page, about the project; and the app: its first page ("Around you"), the spectrum (the expert's view with
+ *  every signal), a group's page, the journal, the settings. Unknown signals live on the spectrum page; /unknown leads
+ *  there. */
+export type Page = "landing" | "overview" | "spectrum" | Exclude<ScreenId, "unknown"> | "journal" | "settings";
 
 const PATHS: Record<Page, string> = {
-  overview: "",
+  landing: "",
+  overview: "app",
   spectrum: "spectrum",
   radio: "radio",
   tv: "tv",
@@ -23,39 +27,78 @@ const PATHS: Record<Page, string> = {
   devices: "devices",
   journal: "journal",
   settings: "settings",
-  about: "about",
 };
 
-const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
-const CHANGE = "sdretriever:navigate";
+// neither is there under the test runner, and there is no address where the landing page is drawn for the build
+const BASE = (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
+const here = () => (typeof location === "undefined" ? `${BASE}/` : location.pathname + location.search);
+
+/** The address on show. It follows the browser's, a moment later where the change is animated. */
+let shown = here();
+const listeners = new Set<() => void>();
 
 function subscribe(onChange: () => void) {
-  window.addEventListener("popstate", onChange);
-  window.addEventListener(CHANGE, onChange);
-  return () => {
-    window.removeEventListener("popstate", onChange);
-    window.removeEventListener(CHANGE, onChange);
-  };
+  listeners.add(onChange);
+  return () => void listeners.delete(onChange);
 }
 
-const snapshot = () => location.pathname + location.search;
+const routeOf = (at: string): Route => {
+  const i = at.indexOf("?");
+  return parse(i < 0 ? at : at.slice(0, i), i < 0 ? "" : at.slice(i));
+};
+
+let crossing: ViewTransition | null = null;
+
+/** Shows the page of the browser's address. Between the landing page and the app the retriever shrinks into the logo and
+ *  its stick becomes the dial, or the other way round (styles/crossing.css). `also` happens together with the change. */
+function arrive({ also, top }: { also?: () => void; top?: boolean } = {}) {
+  const change = () => {
+    shown = here();
+    also?.();
+    for (const l of listeners) l();
+    if (top) window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const root = document.documentElement;
+  const across = (routeOf(shown).page === "landing") !== (routeOf(here()).page === "landing");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches || root.dataset.wait !== undefined;
+  if (!across || still || !("startViewTransition" in document)) return change();
+  root.dataset.crossing = routeOf(here()).page === "landing" ? "out" : "in";
+  const mine = (crossing = document.startViewTransition(() => flushSync(change)));
+  const over = () => {
+    if (crossing === mine) delete root.dataset.crossing;
+  };
+  mine.ready.catch(() => {}); // skipped: the page changes all the same
+  mine.finished.then(over, over);
+}
+
+if (typeof window !== "undefined") window.addEventListener("popstate", () => arrive());
+
+/** Started from the landing page, without loading the page again: it lasts, whatever address a step back leads to. */
+let demo = false;
 
 /** The app on a synthetic radio (?demo). */
-export const isDemo = (): boolean => new URLSearchParams(location.search).has("demo");
+export const isDemo = (): boolean => demo || (typeof location !== "undefined" && new URLSearchParams(location.search).has("demo"));
 
 export type Route = { page: Page; selection: Selection };
 
 export function parse(pathname: string, search: string): Route {
   const slug = pathname.slice(BASE.length).replace(/^\/+|\/+$/g, "");
-  const page = slug === "unknown" ? "spectrum" : ((Object.keys(PATHS) as Page[]).find((p) => PATHS[p] === slug) ?? "overview");
-  const m = /^(.+):(\d+)$/.exec(new URLSearchParams(search).get("s") ?? "");
+  const query = new URLSearchParams(search);
+  const page: Page = slug === "unknown" ? "spectrum" : ((Object.keys(PATHS) as Page[]).find((p) => PATHS[p] === slug) ?? "landing");
+  const m = /^(.+):(\d+)$/.exec(query.get("s") ?? "");
   return { page, selection: m && kindOfId(m[1]) ? { radio: m[1], freq: Number(m[2]) * 1e3 } : null };
 }
 
 export function useRoute(): Route {
-  const at = useSyncExternalStore(subscribe, snapshot);
-  const i = at.indexOf("?");
-  return parse(i < 0 ? at : at.slice(0, i), i < 0 ? "" : at.slice(i));
+  const now = () => shown;
+  return routeOf(useSyncExternalStore(subscribe, now, now));
+}
+
+/** The app used to live at /: its old addresses, /?demo and /?s=…, still open it. */
+export function moveOldAddress() {
+  if (routeOf(here()).page !== "landing" || !/[?&](demo|s=)/.test(location.search)) return;
+  history.replaceState(null, "", `${BASE}/${PATHS.overview}${location.search}`);
+  shown = here();
 }
 
 /** The address of a page, with a signal card open or not. */
@@ -69,11 +112,25 @@ export function href(page: Page, selection: Selection = null): string {
 
 export function go(page: Page, selection: Selection = null, replace = false) {
   const to = href(page, selection);
-  if (to === snapshot()) return;
+  if (to === here()) return;
   if (replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
-  window.dispatchEvent(new Event(CHANGE));
-  if (!selection && !replace) window.scrollTo({ top: 0 });
+  arrive({ top: !selection && !replace });
+}
+
+/** Opens the app on the synthetic radio, without loading the page again; `start` connects it. */
+export function goDemo(start: () => void) {
+  demo = true;
+  history.pushState(null, "", `${BASE}/${PATHS.overview}?demo`);
+  arrive({ also: start, top: true });
+}
+
+/** The landing page in a language of its own; English is at the root. */
+export const landingIn = (lang: string): string => `${BASE}/${lang === "en" ? "" : `${lang.toLowerCase()}/`}`;
+
+export function goLanding(lang: string) {
+  history.replaceState(null, "", landingIn(lang) + location.search);
+  arrive();
 }
 
 /** Opens a signal card on the current page. Opening one from none is a step back can undo; switching between
@@ -85,10 +142,10 @@ export function select(selection: Selection) {
     return;
   }
   const to = href(page, selection);
-  if (to === snapshot()) return;
+  if (to === here()) return;
   if (open || !selection) history.replaceState(selection ? { card: true } : null, "", to);
   else history.pushState({ card: true }, "", to);
-  window.dispatchEvent(new Event(CHANGE));
+  arrive();
 }
 
 /** onClick for an <a href> that navigates in place (a plain click; modified clicks open a new tab as usual). */

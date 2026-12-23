@@ -1,30 +1,49 @@
-// The first page before there is a radio: the retriever with the dial in its mouth and what it hears, live (air.ts),
-// the keys that connect a radio or open the demo, and below them what the project is.
+// The landing page: the retriever with the dial in its mouth and what it hears, live (air.ts), the keys that lead into the
+// app, and below them what the project is. The build draws it to HTML in every language (tools/static-landing.ts), so
+// nothing here may need the store, a browser or a radio to render: App.tsx says what depends on them.
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
-import { playAir } from "../air.ts";
+import { bareStick, playAir } from "../air.ts";
+import { heat } from "../heat.ts";
 import { getLang, tr, type Lang } from "../i18n.ts";
 import { COFFEE, REPO } from "../project.ts";
-import type { Entry } from "../signals.ts";
-import { store, useStore } from "../store.ts";
-import { Footer, Out, Radios, Recognises, Support } from "./About.tsx";
-import { PageKeys } from "./Glass.tsx";
-import { CHIN, EAR, HEAD, Logo, MUZZLE, NOSE } from "./Mark.tsx";
+import { href, linkTo } from "../router.ts";
+import { Footer, Languages, Out, Radios, Recognises, Support } from "./About.tsx";
+import { CHIN, EAR, HEAD, Logo, Mark, MUZZLE, NOSE } from "./Mark.tsx";
 import { Sign, Stick } from "./Pictures.tsx";
-import { heat } from "./Waterfall.tsx";
 
-const DEMO = `${import.meta.env.BASE_URL}?demo`;
+export type Ways = {
+  /** Whether the browser can talk to a radio. */
+  usb: boolean;
+  /** What is there to go back to: the app with a radio at work, or only what it heard before. */
+  back: "app" | "results" | false;
+  onConnect?: () => void;
+  onDemo?: () => void;
+};
 
-/** `started`: a radio has worked since the page was opened, and is gone now. */
-export function Landing({ entries, started }: { entries: Entry[]; started: boolean }) {
+export const landingTitle = (): string => `SDRetriever: ${tr("SDR scanner in the browser, for HackRF and RTL-SDR")}`;
+export const landingText = (): string =>
+  tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.");
+
+/** For a click that does something in place; with a modifier the link opens as links do. */
+const inPlace = (act?: () => void) => (e: MouseEvent) => {
+  if (!act || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  act();
+};
+
+export function Landing({ onLang, ...ways }: Ways & { onLang?: (l: Lang) => void }) {
+  // whoever comes back from the app has just seen the retriever arrive: it doesn't jump in once more
+  const [arrived] = useState(() => typeof document !== "undefined" && document.documentElement.dataset.crossing !== undefined);
   return (
-    <main className="show">
-      <Hero entries={entries} started={started} />
+    <main className="show" data-arrived={arrived || undefined}>
+      <Hero {...ways} arrived={arrived} />
       <Recognises />
-      <Laptop />
+      <Laptop {...ways} />
       <Radios />
       <Support />
-      <Footer page="overview" />
+      <Languages onPick={onLang} />
+      <Footer page="landing" />
     </main>
   );
 }
@@ -35,10 +54,26 @@ const toCoffee = (e: MouseEvent) => {
   document.getElementById("coffee")?.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
 };
 
-function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
-  const snap = useStore();
+const BARE_STICK = { __html: bareStick() };
+
+/** The way into the demo, or back to whatever runs already. */
+function DemoKey({ back, onDemo, className, text }: Ways & { className: string; text: string }) {
+  return back === "app" ? (
+    <a className={className} href={href("overview")} onClick={linkTo("overview")}>
+      {tr("Back to the app")}
+    </a>
+  ) : (
+    <a className={className} href={`${import.meta.env.BASE_URL}app?demo`} onClick={inPlace(onDemo)}>
+      <Sign name="play" />
+      {text}
+    </a>
+  );
+}
+
+function Hero({ arrived, ...ways }: Ways & { arrived: boolean }) {
+  const { usb, back, onConnect } = ways;
   const ref = useRef<HTMLElement>(null);
-  useEffect(() => playAir(ref.current!, heat(ref.current!)), [snap.lang]);
+  useEffect(() => playAir(ref.current!, heat(ref.current!), arrived), []);
   useEffect(() => {
     // the browser's own bar takes the colour of the page
     const night = getComputedStyle(ref.current!).getPropertyValue("--night").trim();
@@ -48,8 +83,6 @@ function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
   return (
     <section className="hero" ref={ref}>
       <div>
-        {/* the keys belong to the app, not to this page: they stay only for the results of a radio just unplugged */}
-        {started && <PageKeys page="overview" entries={entries} />}
         <div className="hero-top">
           <Logo bare />
           <Out to={REPO} sign="github" className="with-sign">
@@ -65,20 +98,22 @@ function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
       </div>
       <div className="hero-say">
         <h1>{tr("What's on the air around you")}</h1>
-        <p>{tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}</p>
+        <p>{landingText()}</p>
         <div className="acts">
-          {snap.usbSupported && (
-            <button type="button" className="key gold" onClick={() => void store.connect().catch(() => {})}>
+          {usb && back !== "app" && (
+            <button type="button" className="key gold" onClick={onConnect}>
               <Sign name="usb" />
               {tr("Connect a radio")}
             </button>
           )}
-          <a className={`key ${snap.usbSupported ? "outline" : "gold"}`} href={DEMO}>
-            <Sign name="play" />
-            {tr("Try the demo")}
-          </a>
+          <DemoKey {...ways} className={`key ${usb && back !== "app" ? "outline" : "gold"}`} text={tr("Try the demo")} />
+          {back === "results" && (
+            <a className="link" href={href("overview")} onClick={linkTo("overview")}>
+              {tr("Earlier results")}
+            </a>
+          )}
         </div>
-        {!snap.usbSupported && <p className="small">{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>}
+        {!usb && back !== "app" && <p className="small">{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>}
       </div>
       <div className="air-band" aria-hidden="true">
         <canvas className="air-peaks" />
@@ -92,7 +127,7 @@ function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
           <path className="chin" d={CHIN} />
         </svg>
         <div className="air-stick">
-          <svg preserveAspectRatio="none" />
+          <svg viewBox="0 0 1000 100" preserveAspectRatio="none" dangerouslySetInnerHTML={BARE_STICK} />
         </div>
         <div className="air-needle" />
         <svg className="air-dog mark" viewBox="-28 -26 56 50">
@@ -107,6 +142,9 @@ function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
             </g>
           </g>
         </svg>
+        <div className="air-whole">
+          <Mark size={400} />
+        </div>
       </div>
       <div className="air-fall" aria-hidden="true">
         <canvas />
@@ -119,11 +157,11 @@ function Hero({ entries, started }: { entries: Entry[]; started: boolean }) {
   );
 }
 
-/** Pictures of the app at ?demo, two minutes into a scan, 1280 by 800 at a scale of 1.25. */
+/** Pictures of the app at /app?demo, two minutes into a scan, 1280 by 800 at a scale of 1.25. */
 const picture = (lang: Lang) => `${import.meta.env.BASE_URL}landing/${lang}.webp`;
 
 /** The demo on a laptop, in the language of the page, or in English where a new language has no picture yet. */
-function Laptop() {
+function Laptop(ways: Ways) {
   const lang = getLang();
   const [missing, setMissing] = useState<Lang>();
   return (
@@ -132,10 +170,7 @@ function Laptop() {
         <h2>{tr("You don't need to know the frequencies")}</h2>
         <div>
           <p>{tr("SDRetriever goes through the whole band by itself and recognises the signals one by one. You get a list of what's on the air.")}</p>
-          <a className="key dark" href={DEMO}>
-            <Sign name="play" />
-            {tr("Open the demo")}
-          </a>
+          <DemoKey {...ways} className="key dark" text={tr("Open the demo")} />
         </div>
       </header>
       <div className="machine">

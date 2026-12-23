@@ -29,6 +29,9 @@ describes each decoder.
 - `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to
   check next, `visits.ts` splits results into sessions, `region.ts` holds what depends on the country.
 - `app/src/components/`: the interface. `app/src/locales/`: translations.
+- `app/src/router.ts`: the addresses. The landing page (`components/Landing.tsx`) is at `/` and in one language at `/de/`,
+  `/pl/`…, the app at `/app`. `app/tools/static-landing.ts` draws the landing page to HTML at build time, so what it
+  renders may not import the store or touch the browser outside an effect.
 - `scripts/dab_demo_clip.py`: makes the demo's DAB audio with ffmpeg.
 
 Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433/` (`npm run rtl433`).
@@ -45,7 +48,7 @@ cd app && npm run build
 ```
 
 `.claude/launch.json` has the dev server as `sdretriever-app`. It runs Vite only, so build the WASM modules first.
-Check changes in the interface at `http://localhost:5180/?demo`, which needs no radio.
+Check changes in the interface at `http://localhost:5180/app?demo`, which needs no radio.
 
 On the dev server the browser console has the store as `sdretriever`. `sdretriever.dumpCaptures()` writes the latest IQ
 captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.

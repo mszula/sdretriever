@@ -97,11 +97,18 @@ export function hang<T extends { x: number; w: number }>(names: T[], width: numb
 
 // ---------- the picture ----------
 
+/** The colours of the stick, 1000 by 100: what the page shows until playAir knows its width and adds the numbers. */
+export const bareStick = (): string =>
+  BANDS.filter(([, hi]) => hi > LO)
+    .map(([lo, hi, ink]) => [ink, Math.max(0, at(lo) * 1000), at(hi) * 1000] as const)
+    .map(([ink, from, to]) => `<rect data-fam="${ink}" x="${from.toFixed(1)}" width="${(to - from + 0.6).toFixed(1)}" height="100"/>`)
+    .join("") + `<rect class="shade" y="84" width="1000" height="16"/>`;
+
 /** Pixels a cell of the waterfall takes. */
 const CELL = 3;
 
 /** Brings the picture inside `hero` (components/Landing.tsx) to life. Returns what stops it. */
-export function playAir(hero: HTMLElement, ramp: Uint8Array): () => void {
+export function playAir(hero: HTMLElement, ramp: Uint8Array, full = false): () => void {
   const $ = <T extends Element>(s: string) => hero.querySelector<T>(s)!;
   const band = $<HTMLElement>(".air-band");
   const fall = $<HTMLElement>(".air-fall");
@@ -377,15 +384,21 @@ export function playAir(hero: HTMLElement, ramp: Uint8Array): () => void {
   const start = () => {
     if (signal.aborted) return;
     measure();
+    hero.classList.add("live");
     resized.observe(hero);
     eye.observe(hero);
     if (still) return settle();
+    if (full) {
+      for (let i = 0; i < rows; i++) pour();
+      drawPeaks();
+    }
     run(seen);
     late = window.setTimeout(() => row || settle(), 900);
   };
   // the widths of the names depend on the font, but the page doesn't wait for it long
-  const font = document.fonts.load('700 19px "Radio Canada Variable"');
-  void Promise.race([font, new Promise((r) => setTimeout(r, 1500))]).then(start, start);
+  const font = '700 19px "Radio Canada Variable"';
+  if (full && document.fonts.check(font)) start();
+  else void Promise.race([document.fonts.load(font), new Promise((r) => setTimeout(r, 1500))]).then(start, start);
 
   return () => {
     done.abort();

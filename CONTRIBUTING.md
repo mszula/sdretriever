@@ -20,7 +20,7 @@ npm install
 npm run dev
 ```
 
-You don't need a radio for most of the work. <http://localhost:5180/?demo> runs the whole app on a synthetic HackRF:
+You don't need a radio for most of the work. <http://localhost:5180/app?demo> runs the whole app on a synthetic HackRF:
 the sweep, the detector, recognition and the decoders are the real ones.
 
 After a change in `dsp/`, run `npm run dsp` to rebuild the WASM module. `npm run serve` starts Vite alone, without
@@ -55,9 +55,9 @@ The source strings are English and sit in the code, wrapped in `tr("...")`, `trn
 from `app/src/i18n.ts`. Each needs a translation in every folder of `app/src/locales/`, and a test fails if one is
 missing. Translate it into the languages you speak, name the others in the pull request, and someone will add them.
 
-To add a language, copy one of the folders, translate it, and register it in `app/src/i18n.ts`. The font has only the
-Latin script, so other scripts show in the system's font. If a translation sounds wrong to you, fix it: apart from
-English and Polish, native speakers have not read them yet.
+To add a language, copy one of the folders, translate it, and register it in `app/src/i18n.ts` and in the script of
+`app/index.html`. The font has only the Latin script, so other scripts show in the system's font. If a translation
+sounds wrong to you, fix it: apart from English and Polish, native speakers have not read them yet.
 
 ### Anywhere in the world
 

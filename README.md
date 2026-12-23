@@ -36,7 +36,7 @@ npm run dev
 ```
 
 The first run takes a few minutes, because it downloads rtl_433 and compiles it to WebAssembly. Then open
-<http://localhost:5180/?demo> for the demo, or <http://localhost:5180> with a radio plugged in, and press Scan.
+<http://localhost:5180/app?demo> for the demo, or <http://localhost:5180> with a radio plugged in, and press Scan.
 
 A real radio needs Chrome, Edge or another Chromium browser, as Firefox and Safari have no WebUSB. The app has been
 tested on macOS. On Linux you need udev rules that give you access to the device, and on Windows an RTL-SDR needs the
@@ -120,7 +120,8 @@ settings, under Secrets and variables → Actions:
 
 - the variable `CLOUDFLARE_ACCOUNT_ID`
 - the secret `CLOUDFLARE_API_TOKEN`, a token made from the "Edit Cloudflare Workers" template
-- optionally the variable `SITE_URL`, the address of the app, so that a link to it shows a picture
+- optionally the variable `SITE_URL`, the address of the app: with it a link to the app shows a picture, and search
+  engines get a sitemap and know which language is where
 
 The build contains rtl_433 and other open source packages. Their licences go out with it in `licences.txt`, linked from
 the bottom of every page next to the source code. If you publish a changed version, point that link to your code (`REPO`

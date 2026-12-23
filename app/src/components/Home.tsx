@@ -1,4 +1,4 @@
-// "Around you": the first page once a radio is connected (Landing.tsx is the one before): what is on the air, by group,
+// "Around you", the first page of the app: what is on the air, by group,
 // in names (stations, networks, aircraft, sensors) rather than frequencies, and what changed lately. The spectrum with
 // every raw signal is a page of its own.
 import { useMemo, useState } from "react";
@@ -75,6 +75,8 @@ export function Home({ entries }: { entries: Entry[] }) {
                 ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
                 : snap.scanning
                   ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
+                  : !radios.length
+                    ? tr("Connect a HackRF or an RTL-SDR to start.")
                   : onlySticks
                     ? tr("The radio is ready. RTL-SDR retunes step by step, so a sweep of its whole range takes over a minute. Then it recognises the signals it found, one by one.")
                     : tr("The radio is ready. It sweeps the band for about half a minute, then recognises the signals it found, one by one.")}

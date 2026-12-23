@@ -9,6 +9,19 @@
       const t = localStorage.getItem("sdretriever.theme");
       document.documentElement.dataset.theme =
         t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      // the build draws the landing page into every copy of this file (tools/static-landing.ts). It stays hidden until
+      // main.tsx is here where it would only flash: on the pages of the app, in another language than the browser's, or
+      // when a radio used before may open the app by itself
+      {
+        const known = /^(en|de|es|fr|it|pl|pt)\b/i;
+        const at = location.pathname.split("/").filter(Boolean).pop() ?? "";
+        const saved = localStorage.getItem("sdretriever.lang") ?? "";
+        const lang = [at, saved, ...navigator.languages, "en"].find((l) => known.test(l)).slice(0, 2).toLowerCase();
+        const landing = (!at || known.test(at)) && !/[?&](demo|s=)/.test(location.search);
+        const root = document.documentElement;
+        if (landing && localStorage.getItem("sdretriever.radio")) root.dataset.wait = "radio";
+        else if (!landing || lang !== root.lang.slice(0, 2)) root.dataset.wait = "app";
+      }
     </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>SDRetriever</title>

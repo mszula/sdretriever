@@ -1,13 +1,12 @@
-// What the project is, for the first page and for "About the project": what it recognises, with which radios, how to
-// support it and where the code is. The line at the bottom of every page says who makes it.
+// What the project is, on the landing page: what it recognises, with which radios, how to support it and where the code
+// is. The line at the bottom of every page says who makes it. As in Landing.tsx, nothing here may need the store.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { along, BANDS } from "../air.ts";
-import { getLang, LANGS, msg, num, tr } from "../i18n.ts";
-import { inkOfScreen, type Ink } from "../inks.ts";
+import { getLang, LANGS, msg, num, tr, type Lang } from "../i18n.ts";
+import type { Ink } from "../inks.ts";
 import { AUTHOR, COFFEE, REPO } from "../project.ts";
-import { href, linkTo, type Page } from "../router.ts";
-import { SCREENS, type ScreenId } from "../screens.ts";
+import { href, landingIn, linkTo, type Page } from "../router.ts";
 import { Device, Flow, Mug, Picture, Sign, type DeviceName, type SignName } from "./Pictures.tsx";
 
 export function Out({ to, sign, className = "link", children }: { to: string; sign?: SignName; className?: string; children: ReactNode }) {
@@ -20,8 +19,6 @@ export function Out({ to, sign, className = "link", children }: { to: string; si
 }
 
 export function Footer({ page }: { page: Page }) {
-  // the first page has no keys of the other pages, and the same sections as "About the project"
-  const first = page === "overview";
   const inside = (to: Page, text: string) => (
     <a className="link" href={href(to)} onClick={linkTo(to)}>
       {text}
@@ -32,7 +29,7 @@ export function Footer({ page }: { page: Page }) {
       <span>{tr("Made by {name}", { name: AUTHOR })}</span>
       <Out to={REPO}>GitHub</Out>
       {COFFEE.length > 0 && <Out to={COFFEE[0].url}>{tr("Buy me a coffee")}</Out>}
-      {first ? inside("settings", tr("Settings")) : page !== "about" && inside("about", tr("About the project"))}
+      {page === "landing" ? inside("settings", tr("Settings")) : inside("landing", tr("About the project"))}
       <a className="link" href={`${import.meta.env.BASE_URL}licences.txt`} target="_blank">
         {tr("Licences")}
       </a>
@@ -42,14 +39,15 @@ export function Footer({ page }: { page: Page }) {
 
 // ---------- what it recognises ----------
 
-const KINDS: [ScreenId, string][] = [
-  ["radio", msg("FM with RDS, DAB+, AM, DRM")],
-  ["tv", "DVB-T2, DVB-T, ISDB-T, ATSC"],
-  ["cellular", "5G, LTE, NB-IoT, GSM"],
-  ["wireless", msg("networks, channels, Bluetooth LE devices")],
-  ["aviation", msg("aircraft, radiosondes, VOR, ACARS")],
-  ["voice", "TETRA, DMR, AIS, APRS"],
-  ["devices", msg("sensors, LoRaWAN, Meshtastic, Zigbee")],
+/** The pages of the app, by ink; the names are those of screens.ts. */
+const KINDS: [ink: Ink, name: string, what: string][] = [
+  ["radio", msg("Radio"), msg("FM with RDS, DAB+, AM, DRM")],
+  ["tv", msg("TV"), "DVB-T2, DVB-T, ISDB-T, ATSC"],
+  ["cell", msg("Cellular"), "5G, LTE, NB-IoT, GSM"],
+  ["wifi", msg("Wi-Fi and Bluetooth"), msg("networks, channels, Bluetooth LE devices")],
+  ["air", msg("Aviation"), msg("aircraft, radiosondes, VOR, ACARS")],
+  ["voice", msg("Radio comms"), "TETRA, DMR, AIS, APRS"],
+  ["data", msg("Devices"), msg("sensors, LoRaWAN, Meshtastic, Zigbee")],
 ];
 
 export function Recognises() {
@@ -66,7 +64,7 @@ export function Recognises() {
   return (
     <section aria-label={tr("What it recognises")}>
       <ul className="fields">
-        {KINDS.map(([id, what]) => field(inkOfScreen(id), tr(SCREENS.find((s) => s.id === id)!.label), tr(what)))}
+        {KINDS.map(([ink, name, what]) => field(ink, tr(name), tr(what)))}
         {field(undefined, tr("Everything else"), tr("listening by hand, recording to SigMF"))}
       </ul>
     </section>
@@ -185,14 +183,28 @@ export function Support() {
   );
 }
 
-/** The page "About the project": what the first page has below its picture, for when a radio is connected. */
-export function About() {
+// ---------- the languages ----------
+
+/** The landing page in the other languages, each at an address of its own, where a search finds it. */
+export function Languages({ onPick }: { onPick?: (l: Lang) => void }) {
   return (
-    <>
-      <h1>{tr("About the project")}</h1>
-      <Recognises />
-      <Radios />
-      <Support />
-    </>
+    <nav className="tongues" aria-label={tr("Language")}>
+      {LANGS.map(({ id, label }) => (
+        <a
+          key={id}
+          href={landingIn(id)}
+          hrefLang={id}
+          lang={id}
+          aria-current={id === getLang() ? "true" : undefined}
+          onClick={(e) => {
+            if (!onPick || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            onPick(id);
+          }}
+        >
+          {label}
+        </a>
+      ))}
+    </nav>
   );
 }

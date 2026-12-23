@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { About, Footer } from "./components/About.tsx";
+import { Footer } from "./components/About.tsx";
 import { DEFAULT_VIEW, fullView, type View } from "./components/Dial.tsx";
 import { Glass } from "./components/Glass.tsx";
 import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
-import { Landing } from "./components/Landing.tsx";
+import { Landing, landingTitle } from "./components/Landing.tsx";
 import { Receiver } from "./components/Receiver.tsx";
 import { ScreenHeader, ScreenSummary } from "./components/Screens.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
@@ -14,11 +14,11 @@ import { SignalList } from "./components/SignalList.tsx";
 import { More, PageHead, Switch } from "./components/ui.tsx";
 import { Waterfall } from "./components/Waterfall.tsx";
 import { dronesOf } from "./drones.ts";
-import { tr, trn } from "./i18n.ts";
+import { keepLang, tr, trn } from "./i18n.ts";
 import { heardDevices } from "./ism.ts";
-import { go, isDemo, select, useRoute, type Page } from "./router.ts";
+import { go, goDemo, goLanding, select, useRoute, type Page } from "./router.ts";
 import { SCREENS, screenOf } from "./screens.ts";
-import { currentEntries, findEntry, type Entry } from "./signals.ts";
+import { currentEntries, findEntry, knownEntries, type Entry } from "./signals.ts";
 import { store, useStore } from "./store.ts";
 
 function title(page: Page): string {
@@ -26,7 +26,6 @@ function title(page: Page): string {
   if (page === "spectrum") return tr("Spectrum");
   if (page === "journal") return tr("Journal");
   if (page === "settings") return tr("Settings");
-  if (page === "about") return tr("About the project");
   return tr(SCREENS.find((s) => s.id === page)!.label);
 }
 
@@ -42,13 +41,12 @@ export function App() {
     [snap.radios, snap.sessionStart, snap.inventoryVersion, snap.bandPlan],
   );
   const selected = findEntry(entries, selection);
-  const alone = useAlone();
   const lit = Object.keys(snap.radios).length > 0;
-  const [started, setStarted] = useState(false);
-  if (lit && !started) setStarted(true);
+  useWayIn(page, lit);
 
   useEffect(() => {
-    document.title = page === "overview" ? "SDRetriever" : `${title(page)} - SDRetriever`;
+    if (page !== "landing") keepLang();
+    document.title = page === "landing" ? landingTitle() : page === "overview" ? "SDRetriever" : `${title(page)} - SDRetriever`;
   }, [page, snap.lang]);
 
   // Esc closes the card (the dial and the receiver's digits handle their own keys first)
@@ -104,9 +102,7 @@ export function App() {
         <SettingsPanel />
       </>
     );
-  } else if (page === "about") {
-    content = <About />;
-  } else {
+  } else if (page !== "landing") {
     const mine = entries.filter((e) => screenOf(e) === page);
     const devices = heardDevices(entries, store.devicesBeside());
     content = (
@@ -118,12 +114,12 @@ export function App() {
     );
   }
 
-  if (page === "overview" && !lit) return <div className="app">{alone && <Landing entries={entries} started={started} />}</div>;
+  if (page === "landing") return <Front lit={lit} />;
   return (
     <div className="app">
       <Glass page={page} entries={entries} selected={selected} view={view} onView={setView} />
       <div className="desk" data-card={selected ? "open" : undefined}>
-        <main className={page === "about" ? "show" : "main"} key={page}>
+        <main className="main" key={page}>
           {content}
         </main>
         {selected && (
@@ -138,17 +134,40 @@ export function App() {
   );
 }
 
-/** Whether no radio is about to connect by itself, as the demo and the radios allowed earlier do a moment after the page
- *  opens. Until then there is nothing to show: the first page would only flash. */
-function useAlone(): boolean {
-  const [alone, setAlone] = useState(false);
+/** From the landing page into the app as soon as a radio connects, whether the user picked it, plugged it in or it opened by
+ *  itself. Whoever comes back to the landing page while a radio works stays there. */
+function useWayIn(page: Page, lit: boolean) {
+  const was = useRef(false);
   useEffect(() => {
-    const yes = () => setAlone(true);
-    const late = setTimeout(yes, 1500);
-    if (!isDemo()) void Promise.resolve(navigator.usb?.getDevices()).then((d) => d?.length || yes(), yes);
-    return () => clearTimeout(late);
-  }, []);
-  return alone;
+    // a page that opens straight into the app leaves no step back to where nobody has been
+    if (lit && !was.current && page === "landing") go("overview", null, !navigator.userActivation?.hasBeenActive);
+    was.current = lit;
+  }, [page, lit]);
+}
+
+/** The landing page. The build has drawn it already, for everybody the same (tools/static-landing.ts), so the first render
+ *  on top of that has to be the same too, and what depends on the browser and on the radios comes right after. */
+function Front({ lit }: { lit: boolean }) {
+  const snap = useStore();
+  const drawn = useSyncExternalStore(
+    () => () => {},
+    () => false,
+    () => true,
+  );
+  const heard = !drawn && !lit && (knownEntries().length > 0 || store.inventory.earlierVisits().length > 0);
+  return (
+    <div className="app">
+      <Landing
+        key={snap.lang}
+        usb={drawn || snap.usbSupported}
+        back={!drawn && (lit ? "app" : heard && "results")}
+        onConnect={() => void store.connect().catch(() => {})}
+        onDemo={() => goDemo(() => store.attachDemo())}
+        onLang={(l) => void store.setLang(l).then(() => goLanding(l))}
+      />
+      <Receiver />
+    </div>
+  );
 }
 
 const WATERFALL_KEY = "sdretriever.waterfall";

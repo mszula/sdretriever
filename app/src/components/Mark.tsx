@@ -44,10 +44,10 @@ export function Mark({ size = 40, tile, title }: { size?: number; tile?: boolean
   );
 }
 
-/** The mark and the name, leading home. `bare`: without the badge, on a dark ground. */
+/** The mark and the name, leading to the landing page. `bare`: without the badge, on a dark ground. */
 export function Logo({ size = 44, bare, children }: { size?: number; bare?: boolean; children?: ReactNode }) {
   return (
-    <a className="logo" href={href("overview")} onClick={linkTo("overview")}>
+    <a className="logo" href={href("landing")} onClick={linkTo("landing")}>
       <Mark size={size} tile={!bare} />
       <span>SDRetriever</span>
       {children}

@@ -1,0 +1,23 @@
+/* From the landing page into the app and back (router.ts): the retriever shrinks into the logo, and its stick becomes the
+   dial. While that lasts, <html> has data-crossing. */
+[data-wait] body { visibility: hidden; }
+
+/* the retriever in one piece, with a stick of its own: on the landing page the long stick runs between its head and its
+   muzzle, and pictures of the two halves would come apart on the way */
+.air-whole { display: none; position: absolute; left: calc(var(--nose) - 29.09 * var(--u)); top: calc(-38.09 * var(--u)); width: calc(58.18 * var(--u)); }
+.air-whole .mark { display: block; width: 100%; height: auto; }
+[data-crossing] .air-whole { display: block; }
+[data-crossing] .air-dog { visibility: hidden; }
+[data-crossing] :is(.air-whole, .top .logo .mark) { view-transition-name: retriever; }
+[data-crossing] :is(.air-stick, .glass .scale) { view-transition-name: dial; }
+
+[data-arrived] :is(.air-dog, .air-stick) { animation: none; }
+
+::view-transition-group(*) { animation-duration: 0.6s; animation-timing-function: cubic-bezier(0.5, 0, 0.1, 1); }
+::view-transition-old(root) { animation-duration: 0.25s; }
+::view-transition-new(root) { animation-duration: 0.45s; }
+/* in the header the retriever sits on a dark badge, which shows only while it is small */
+::view-transition-old(retriever), ::view-transition-new(retriever) { animation-duration: 0.15s; animation-delay: 0.32s; }
+html[data-crossing="out"]::view-transition-old(retriever), html[data-crossing="out"]::view-transition-new(retriever) { animation-delay: 0s; }
+::view-transition-group(dial) { z-index: 1; }
+::view-transition-group(retriever) { z-index: 2; }

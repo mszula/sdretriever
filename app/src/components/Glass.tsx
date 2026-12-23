@@ -56,7 +56,7 @@ export function Glass({ page, entries, selected, view, onView }: Props) {
         <div className="top">
           <Logo size={small ? 36 : 44} />
           <RadioStatus />
-          <ScanKey page={page} />
+          <ScanKey />
         </div>
         <div className="scale">
           <Dial
@@ -195,12 +195,11 @@ function scanText(snap: Snapshot): string {
   return loMhz <= 1 ? tr("Scan up to {hi} MHz", { hi: num(hiMhz) }) : tr("Scan {lo}–{hi} MHz", { lo: num(loMhz, loMhz % 1 ? 1 : 0), hi: num(hiMhz, hiMhz % 1 ? 1 : 0) });
 }
 
-function ScanKey({ page }: { page: Page }) {
+function ScanKey() {
   const snap = useStore();
   const radios = Object.values(snap.radios);
   if (!radios.length) {
-    // the first page has the keys for connecting, one per kind of radio
-    if (page === "overview" || !snap.usbSupported) return null;
+    if (!snap.usbSupported) return null;
     return <Key onClick={() => void store.connect().catch(() => {})}>{tr("Connect a radio")}</Key>;
   }
   // the whole band is what the connected radios receive together
@@ -259,7 +258,7 @@ function Readout({ hover, view, onView }: { hover: Hover | null; view: View; onV
 
 // ---------- the pages ----------
 
-export function PageKeys({ page, entries }: { page: Page; entries: Entry[] }) {
+function PageKeys({ page, entries }: { page: Page; entries: Entry[] }) {
   const snap = useStore();
   const ref = useRef<HTMLElement>(null);
   const counted = entries.filter((e) => !e.spur && !e.emitter?.hidden);
