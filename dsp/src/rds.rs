@@ -17,6 +17,8 @@ use crate::filter::{convolve_same, lowpass, taps_for};
 const REF_FS: f64 = 228e3; // tap counts below are for 228 kHz and scaled from there
 /// The open data application RadioText+ (RDS Forum R06/040), and the content types read from its tags.
 pub const RTPLUS_AID: u16 = 0x4BD7;
+/// The AID a station puts in a 3A group to say its 8A groups carry the TMC traffic service (Alert-C).
+const TMC_AID: u16 = 0xCD46;
 const TITLE: u8 = 1;
 const ARTIST: u8 = 4;
 const BAND: u8 = 9;
@@ -243,6 +245,15 @@ pub struct Station {
     pub pty: Option<u8>,
     pub tp: bool,
     pub ta: bool,
+    /// Extended country code (RDS, group 1A), with the PI's country nibble it names the country; None when not sent.
+    pub ecc: Option<u8>,
+    /// Programme type name (group 10A), the station's own words for its format; None when not sent.
+    pub pty_name: Option<String>,
+    /// The station carries the TMC traffic service (group 8A, announced in 3A with AID 0xCD46). The messages
+    /// themselves need a licensed location database to name roads and places, so only their presence is read.
+    pub tmc: bool,
+    /// How many 8A traffic groups came by.
+    pub tmc_messages: u32,
     pub af_mhz: Vec<f32>,
     pub clock: Option<Clock>,
     pub groups: u32,
@@ -276,6 +287,11 @@ pub struct Accumulator {
     pty: HashMap<u8, u32>,
     tp: (u32, u32),
     ta: (u32, u32),
+    ecc: HashMap<u8, u32>,
+    ptyn: [char; 8],
+    ptyn_seen: u8,
+    tmc: bool,
+    tmc_messages: u32,
     af: std::collections::BTreeSet<u16>,
     clock: Option<Clock>,
     types: HashMap<String, u32>,
@@ -376,6 +392,33 @@ impl Accumulator {
                     if g.d == Some(RTPLUS_AID) && !matches!(at, 0 | 2 | 3 | 4 | 14 | 15) {
                         self.rtplus = Some((at, at_ver));
                     }
+                    if g.d == Some(TMC_AID) {
+                        self.tmc = true;
+                    }
+                }
+                (1, 0) => {
+                    // slow labelling: block C, variant 0 (its top three bits) carries the extended country code
+                    if let Some(c) = g.c
+                        && c >> 12 & 7 == 0
+                        && c & 0xFF != 0
+                    {
+                        *self.ecc.entry((c & 0xFF) as u8).or_default() += 1;
+                    }
+                }
+                (8, 0) => {
+                    // a TMC traffic message; we count it and note the service, but do not name roads or events
+                    self.tmc = true;
+                    self.tmc_messages += 1;
+                }
+                (10, 0) => {
+                    // programme type name: eight characters in two segments, like the station name
+                    if let (Some(c), Some(d)) = (g.c, g.d) {
+                        let seg = (g.b & 1) as usize;
+                        for (j, ch) in [c >> 8, c & 0xFF, d >> 8, d & 0xFF].into_iter().enumerate() {
+                            self.ptyn[seg * 4 + j] = char_of(ch);
+                        }
+                        self.ptyn_seen |= 1 << seg;
+                    }
                 }
                 (14, 0) => {
                     // EON: variants 0-3 carry the other programme's name two characters at a time, D its PI
@@ -431,6 +474,10 @@ impl Accumulator {
             pty: self.pty.iter().max_by_key(|(_, n)| **n).map(|(p, _)| *p),
             tp: self.tp.0 > self.tp.1,
             ta: self.ta.0 > self.ta.1,
+            ecc: self.ecc.iter().max_by_key(|(_, n)| **n).map(|(e, _)| *e),
+            pty_name: (self.ptyn_seen != 0).then(|| self.ptyn.iter().map(|&c| if c == '\0' { ' ' } else { c }).collect::<String>().trim().to_string()).filter(|s| !s.is_empty()),
+            tmc: self.tmc,
+            tmc_messages: self.tmc_messages,
             af_mhz: self.af.iter().map(|&c| 87.5 + 0.1 * c as f32).collect(),
             clock: self.clock.clone(),
             groups: self.groups,
@@ -575,6 +622,34 @@ mod tests {
         acc.add(&[tags(0, 1), Group { b: 2 << 12 | 1 << 4, ..text(0, b"NEWS") }]);
         let s = acc.station().unwrap();
         assert_eq!((s.artist, s.title), (None, None));
+    }
+
+    #[test]
+    fn reads_country_code_programme_type_name_and_the_traffic_service() {
+        let pi = 0x3A01;
+        let g = |b: u16, c: u16, d: u16| Group { a: pi, b, c: Some(c), d: Some(d) };
+        let mut acc = Accumulator::new();
+        acc.add(&[
+            // 1A, block C variant 0: extended country code 0xE2
+            g(1 << 12, 0x00E2, 0x1234),
+            // 3A announces TMC (AID 0xCD46) on the 8A groups
+            g(3 << 12 | 8 << 1, 0, TMC_AID),
+            // an 8A traffic message, its contents left unread
+            g(8 << 12, 0xDEAD, 0xBEEF),
+            // 10A programme type name "ROCK" over its two segments
+            g(10 << 12, u16::from_be_bytes([b'R', b'O']), u16::from_be_bytes([b'C', b'K'])),
+            g(10 << 12 | 1, u16::from_be_bytes([b' ', b' ']), u16::from_be_bytes([b' ', b' '])),
+        ]);
+        let s = acc.station().expect("RDS");
+        assert_eq!(s.ecc, Some(0xE2));
+        assert_eq!(s.pty_name.as_deref(), Some("ROCK"));
+        assert!(s.tmc);
+        assert_eq!(s.tmc_messages, 1);
+        // a station that sends none of these says so
+        let mut bare = Accumulator::new();
+        bare.add(&[g(0, 0, 0)]);
+        let s = bare.station().expect("RDS");
+        assert_eq!((s.ecc, s.pty_name, s.tmc), (None, None, false));
     }
 
     #[test]

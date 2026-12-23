@@ -6,7 +6,7 @@ import { isAprs } from "../aprs.ts";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
-import { classLabel, confidenceLabel, evidenceText, ptyName } from "../classes.ts";
+import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
 import { audioServices, dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
 import type { Segment } from "../dial.ts";
@@ -414,7 +414,10 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
       <p className="muted">
         {joined(
           pty,
+          rds.pty_name?.trim() ? `“${rds.pty_name.trim()}”` : null,
+          rdsCountry(rds.pi, rds.ecc),
           rds.tp && tr("traffic announcements"),
+          rds.tmc && tr("traffic info (TMC)"),
           rds.af_mhz.length > 0 && tr("also on {freqs} MHz", { freqs: rds.af_mhz.map((f) => num(f, 1)).join(" / ") }),
           `PI ${rds.pi.toString(16).toUpperCase().padStart(4, "0")}`,
         )}

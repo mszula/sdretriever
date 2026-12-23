@@ -215,6 +215,7 @@ export const detail: Dict = {
 
   // ---------- SignalDetail.tsx: decoded services ----------
   "traffic announcements": "avisos de tráfico",
+  "traffic info (TMC)": "información de tráfico (TMC)",
   "also on {freqs} MHz": "también en {freqs} MHz",
   "unlisted band": "banda fuera de la tabla",
   "{n} antenna": { one: "{n} antena", other: "{n} antenas" },

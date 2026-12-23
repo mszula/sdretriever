@@ -540,3 +540,12 @@ export function ptyName(code: number | null, rbds: boolean): string | null {
   if (code === null) return null;
   return (rbds ? ptyRbds() : ptyRds())[code] ?? null;
 }
+
+/** An RDS station's country, from its PI country code and the extended country code (IEC 62106), in the user's
+ *  language. Seeded with the combinations we are sure of; an unknown pair shows no country rather than a guess. */
+const RDS_ISO: Record<string, string> = { "3-e2": "PL" };
+export function rdsCountry(pi: number, ecc?: number | null): string | null {
+  if (ecc == null) return null;
+  const iso = RDS_ISO[`${(pi >> 12).toString(16)}-${ecc.toString(16)}`];
+  return iso ? (new Intl.DisplayNames([getLang()], { type: "region" }).of(iso) ?? iso) : null;
+}

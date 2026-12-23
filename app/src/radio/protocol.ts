@@ -244,6 +244,13 @@ export type RdsStation = {
   pty: number | null;
   tp: boolean;
   ta: boolean;
+  /** Extended country code (group 1A); with the PI it names the country. Absent in stations stored before it was read. */
+  ecc?: number | null;
+  /** Programme type name (group 10A), the station's own words for its format. */
+  pty_name?: string | null;
+  /** The station carries the TMC traffic service (group 8A); the messages themselves are not decoded. */
+  tmc?: boolean;
+  tmc_messages?: number;
   af_mhz: number[];
   clock: { utc_ms: number; offset_min: number } | null;
   groups: number;
