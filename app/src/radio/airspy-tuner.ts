@@ -34,8 +34,7 @@ export const AIRSPY_RADIO: SoftwareRadio = {
       setGain: (db) => a.setGain(airspyStep(db)),
       tune: (hz) => a.setFrequency(hz),
       level: rawLevel,
-      // a HydraSDR, also one with Airspy's USB id, has none here
-      antennaPower: a.biasTee ? (on) => a.setRfBias(on) : undefined,
+      antennaPower: (on) => a.setRfBias(on),
     });
   },
 };

@@ -42,8 +42,8 @@ export const HYDRASDR: RadioSpec = {
   // before firmware 1.0.2 it had Airspy's id
   usb: [{ vendorId: HYDRASDR_VENDOR, productId: 0x0001 }, ...AIRSPY_USB_FILTERS],
   product: HYDRASDR_NAME,
-  // its bias tee (on ANT only, libhydrasdr's hydrasdr_set_rf_bias) is not Airspy's GPIO, and nothing here switches it
-  antennaPower: null,
+  // 4.5 V, up to 300 mA, on ANT only (setRfBias)
+  antennaPower: { volts: 4.5 },
 };
 
 const REQUEST = {
@@ -57,6 +57,7 @@ const REQUEST = {
   setVgaGain: 16,
   setLnaAgc: 17,
   setMixerAgc: 18,
+  setRfBias: 20,
   gpioWrite: 21,
   getSampleRates: 25,
   setPacking: 26,
@@ -303,15 +304,12 @@ export class Airspy {
     await this.in(REQUEST.setLnaGain, 1, 0, LINEARITY.lna[i]);
   }
 
-  /** It has Airspy's bias tee. A HydraSDR's is another request, which nothing here sends. */
-  get biasTee(): boolean {
-    return !this.hydra;
-  }
-
-  /** DC on the antenna socket (the bias tee), as libairspy's airspy_set_rf_bias: a GPIO the firmware keeps as set. */
+  /** DC on the antenna socket (the bias tee), a pin the firmware keeps as set. On an Airspy a GPIO write, as libairspy's
+   *  airspy_set_rf_bias; a HydraSDR, also an early one, has a request of its own with on or off in the index, as
+   *  libhydrasdr's hydrasdr_set_rf_bias. */
   async setRfBias(on: boolean): Promise<void> {
-    if (!this.biasTee) throw new Error(`${this.maker} can't power an antenna`);
-    await this.out(REQUEST.gpioWrite, on ? 1 : 0, RF_BIAS_GPIO);
+    if (this.hydra) await this.out(REQUEST.setRfBias, 0, on ? 1 : 0);
+    else await this.out(REQUEST.gpioWrite, on ? 1 : 0, RF_BIAS_GPIO);
   }
 
   /** Starts the stream (as airspy_start_rx: off, clear the endpoint, on). */

@@ -119,7 +119,7 @@ const MODELS = {
 export class FakeAirspy extends FakeAirspyRadio {
   private readonly regs = { vga: 0, mixer: 0, lna: 0 };
   private readonly model: (typeof MODELS)[keyof typeof MODELS];
-  /** DC on the antenna socket: GPIO port 1, pin 13. */
+  /** DC on the antenna socket (ANT on a HydraSDR): GPIO port 1, pin 13, which a HydraSDR also sets by its request 20. */
   biasTee = false;
   /** Every value written to it. */
   readonly biasTeeWrites: boolean[] = [];
@@ -158,6 +158,7 @@ export class FakeAirspy extends FakeAirspyRadio {
       // steps as uneven as a real tuner's
       this.change({ gain: this.regs.vga * 1.1 + this.regs.mixer * 1.1 + this.regs.lna * 1.5 });
     } else if (request === 21 && index === ((1 << 5) | 13)) this.biasTeeWrites.push((this.biasTee = value === 1));
+    else if (request === 20 && hydra) this.biasTeeWrites.push((this.biasTee = index === 1));
     else if (request === 25) return index === 0 ? u32(this.rates.length) : u32(...this.rates);
     else if (request === 10) return new TextEncoder().encode(`${this.model.firmware}\0`);
     return new Uint8Array(length);
