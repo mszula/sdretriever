@@ -50,6 +50,7 @@ import { AisBlock } from "./Ais.tsx";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
 import { ConstellationBlock } from "./Constellation.tsx";
+import { ReachBlock } from "./Reach.tsx";
 import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
 import { PlayKey, Reads, Rows } from "./parts.tsx";
@@ -544,6 +545,7 @@ function UatBlock({ uat, home }: { uat: AdsbHeard & { uplinks: number; stations:
       <p className="muted">{trn(uat.aircraft.length, "{n} aircraft heard here, the last at {time}.", "{n} aircraft heard here, the last at {time}.", { time: clock(uat.at) })}</p>
       {onMap.length > 0 && <AircraftMap aircraft={onMap} home={home} />}
       {uat.aircraft.length > 0 && <AircraftTable aircraft={uat.aircraft} home={home} />}
+      <ReachBlock aircraft={uat.aircraft} home={home} />
       {uat.uplinks > 0 && <p className="t-small muted">{trn(uat.stations, "Weather and traffic from {n} ground station.", "Weather and traffic from {n} ground stations.")}</p>}
     </Reads>
   );
@@ -1270,6 +1272,8 @@ function AdsbBlock({ tracking, snapshot, home, emitterId, freq }: AdsbProps) {
       </p>
       {(tracking || placed.length > 0) && <AircraftMap aircraft={onMap} home={home} />}
       {aircraft.length > 0 && <AircraftTable aircraft={aircraft} home={home} now={tracking?.seconds} />}
+      {/* all heard here, the live ones too */}
+      <ReachBlock aircraft={[...(snapshot?.aircraft ?? []), ...(tracking?.aircraft ?? [])]} home={home} />
       <JobKey running={!!tracking} start={tr("Track aircraft")} end={tr("Stop tracking")} onStart={() => store.track(1090e6, emitterId)} onEnd={() => store.endTracking()} />
       {!tracking && (
         <p className="t-small muted">{tr("The scan stops and the radio stays on {freq}.", { freq: formatFreq(Math.abs(freq - 1090e6) < 3e6 ? 1090e6 : freq, 3) })}</p>

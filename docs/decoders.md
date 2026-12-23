@@ -319,6 +319,10 @@ and an emergency. The replies have been checked on synthetic signals among Mode 
 1090 MHz here, which have no transponder close enough, the rule of six times the noise keeps out the false codes that
 noise peaks made before.
 
+With the location on, the aircraft card and the aviation page draw how far the antenna hears: the farthest place an
+aircraft was heard at, in each 10° sector of the compass, from the aircraft kept for the visit (`reach.ts`). A position
+more than 600 km away is taken for a bad decode, not reach.
+
 VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
 fly.
 

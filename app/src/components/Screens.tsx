@@ -42,6 +42,7 @@ import { AircraftMap } from "./AircraftMap.tsx";
 import { AisSection } from "./Ais.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { openCard, PlayKey, Rows, Tool, type Row } from "./parts.tsx";
+import { ReachBlock } from "./Reach.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
 import { sondeFacts } from "./Sonde.tsx";
 import { Empty, Key, LinkButton, PageHead, Part } from "./ui.tsx";
@@ -521,11 +522,13 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
         />
         {(snap.tracking || marks.length > 0 || sky.some((a) => a.lat !== null)) && <AircraftMap aircraft={[...sky, ...marks]} home={home} />}
         {sky.length > 0 && <AircraftTable aircraft={sky} home={home} now={snap.tracking?.seconds} />}
+        <ReachBlock aircraft={[...(adsb?.identity?.adsb?.aircraft ?? []), ...sky]} home={home} />
       </Part>
       {uat && (
         <Part title={tr("Aircraft on 978 MHz (UAT)")} note={trn(uat.identity!.uat!.aircraft.length, "{n} aircraft", "{n} aircraft")}>
           {uatSky.some((a) => a.lat !== null) && <AircraftMap aircraft={uatSky} home={home} />}
           <AircraftTable aircraft={uat.identity!.uat!.aircraft} home={home} />
+          <ReachBlock aircraft={uat.identity!.uat!.aircraft} home={home} />
           {uat.identity!.uat!.uplinks > 0 && (
             <p className="t-small muted">{trn(uat.identity!.uat!.stations, "Weather and traffic from {n} ground station.", "Weather and traffic from {n} ground stations.")}</p>
           )}
