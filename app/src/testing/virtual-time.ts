@@ -1,7 +1,7 @@
 // A clock for tests of the radio workers: timers and performance.now() run on made-up time, so minutes of a radio's
 // work take seconds and always happen in the same order. Only between two events does real time pass, for promises to
 // settle.
-type Event = { at: number; seq: number; fn: () => void };
+type Event = { at: number; seq: number; fn: () => void; timer?: number };
 
 export class VirtualTime {
   now = 0;
@@ -18,14 +18,14 @@ export class VirtualTime {
         if (this.cancelled.has(id)) return;
         fn();
         every(fn, ms, id);
-      });
+      }, id);
     };
     const cancel = (id?: number) => {
       if (id !== undefined) this.cancelled.add(id);
     };
     g.setTimeout = (fn: () => void, ms = 0) => {
       const id = ++this.seq;
-      this.add(ms, () => this.cancelled.has(id) || fn());
+      this.add(ms, () => this.cancelled.has(id) || fn(), id);
       return id;
     };
     g.setInterval = (fn: () => void, ms = 0) => {
@@ -40,9 +40,14 @@ export class VirtualTime {
     performance.now = () => this.now;
   }
 
-  /** `fn` in `ms` from now. */
-  add(ms: number, fn: () => void) {
-    this.events.push({ at: this.now + Math.max(0, ms), seq: ++this.seq, fn });
+  /** `fn` in `ms` from now; `timer`: the id it can be cancelled by. */
+  add(ms: number, fn: () => void, timer?: number) {
+    this.events.push({ at: this.now + Math.max(0, ms), seq: ++this.seq, fn, timer });
+  }
+
+  /** How much is still to happen: timers that were not cancelled, and what the devices are at. */
+  get pending(): number {
+    return this.events.filter((e) => e.timer === undefined || !this.cancelled.has(e.timer)).length;
   }
 
   /** Promises that are ready to go on do. */

@@ -36,6 +36,9 @@ export function unreached(ranges: Range[]): [number, number][] {
 export const nearestStep = (steps: readonly number[], db: number): number =>
   steps.reduce((a, b) => (Math.abs(b - db) <= Math.abs(a - db) ? b : a));
 
+/** Why a radio does not sweep, however often it is asked to. */
+export class CannotSweep extends Error {}
+
 /** What a radio can be asked to do besides sweeping. */
 export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
 

@@ -4,7 +4,7 @@
 // and carries on from the same step afterwards.
 import { RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
 import { openRetrying, type ScanSettings, type ToRadio } from "./protocol.ts";
-import { post, RadioWorker, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
+import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
 import { filling, PULSE_RMS, settled, type Band, type OnData, type Tuning } from "./reception.ts";
 import { STATE, type Kind, type Session } from "./sessions.ts";
 import { aside, inGap, SOFTWARE_FROM_HZ, type Range } from "./spec.ts";
@@ -15,9 +15,6 @@ const PREVIEW_MS = 500;
 const OPEN_TIMEOUT_MS = 6000; // init and tuner calibration, a few hundred transfers
 /** Bins of the grid that spectra land on before any sweep. */
 const LIVE_BIN_HZ = 25_000;
-/** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up: a radio
- *  that a hub or the computer's power saving cut off for a while comes back. */
-const SWEEP_RETRY_S = [2, 5, 15, 30, 60];
 
 /** A tuned radio, and by which tuner: a radio opened again gets a new one. */
 type At = Tuned & { tuner: Tuner };

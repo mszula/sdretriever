@@ -1,7 +1,7 @@
 // HackRF driver over WebUSB: the same vendor requests as libhackrf, bulk IN from endpoint 0x81.
 // Works in a window, a worker and Node (the `usb` package exposes a WebUSB-compatible API), hence no imports besides the
 // declaration's.
-import { GSM_SPAN, NARROW, type RadioSpec } from "./spec.ts";
+import { CannotSweep, GSM_SPAN, NARROW, type RadioSpec } from "./spec.ts";
 
 export const HACKRF_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x6089 }, // HackRF One, also a PortaPack in HackRF mode
@@ -211,7 +211,7 @@ export class HackRF {
 
   /** Ranges in MHz (up to 10), each a whole number of 20 MHz steps long. */
   private async initSweep(rangesMhz: [number, number][]): Promise<void> {
-    if (this.api < 0x0102) throw new Error(`firmware too old for sweep mode (API ${this.api.toString(16)})`);
+    if (this.api < 0x0102) throw new CannotSweep(`firmware too old for sweep mode (API ${this.api.toString(16)})`);
     const d = new DataView(new ArrayBuffer(9 + rangesMhz.length * 4));
     d.setUint32(0, SWEEP.stepHz, true);
     d.setUint32(4, SWEEP.offsetHz, true);

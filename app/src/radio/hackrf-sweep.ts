@@ -99,7 +99,8 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
       asm.set_tiers(g?.tiers() ?? new Uint8Array());
       asm.restart(g?.offsetDb(t) ?? 0, t);
       await r.startSweep(t ? joinSteps(g!.stepsAt(t).map((k) => lo + k * STEP_MHZ)) : ranges, g?.gains(t) ?? this.byHand(s.hackrf), onData);
-      r.done().catch((err) => to.failed(err));
+      // a transfer that fails leaves the others, and when they all do nothing comes any more, which the worker notices
+      r.done().catch(() => {});
     };
     /** The same from the stream itself, unless a message to come has ended the sweep. */
     let restarting = false;
@@ -113,6 +114,7 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
 
     const onData = (d: DataView) => {
       if (this.asm !== asm) return;
+      to.heard();
       const rows = asm.push(new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
       const now = performance.now();
       if (tier > 0) {

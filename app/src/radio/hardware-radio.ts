@@ -1,12 +1,14 @@
 // Runs one radio that sweeps on its own, whichever it is (a HardwareRadio is what it needs of it). Such a radio sends
 // what it receives by itself, sweeping or tuned to one place, until it is stopped. So the messages wait in a queue and
 // are handled one at a time, each to its end: a capture never overlaps a restart of the sweep. Captures and sessions
-// pause the sweep, which goes on after them.
+// pause the sweep, which goes on after them. A sweep that breaks off, or does not start, is brought back in its turn too
+// (`sweepFailed`).
 import { openRetrying, type FromRadio, type Grid, type ScanSettings, type ToRadio } from "./protocol.ts";
-import { post, RadioWorker, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
+import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
 import { filling, settled, settlingBytes, type Band, type Level, type OnData, type Rates, type Tuning } from "./reception.ts";
 import { asksSession, STATE, type Kind, type Session } from "./sessions.ts";
-import { aside, type Range } from "./spec.ts";
+import { aside, CannotSweep, type Range } from "./spec.ts";
+import { deadline } from "./tuner.ts";
 
 /** What the worker needs of the driver of such a radio. */
 export type Driver = {
@@ -25,6 +27,7 @@ export interface HardwareRadio<D extends Driver> {
   readonly rates: Rates;
   /** The noise's level in a radar capture (RadioWorker.radarRms). */
   readonly radarRms: number;
+  /** Also again, after `close`, when the sweep is in trouble. */
   open(usb: USBDevice): Promise<D>;
   /** The model, what else it says about itself, its range, and the steps of its LNA where they are its own. */
   about(r: D): Promise<{ name: string; detail: string; lna?: readonly number[] } & Range>;
@@ -49,7 +52,8 @@ export interface HardwareRadio<D extends Driver> {
 export interface HardwareSweep<D extends Driver> {
   /** It was started and has not been ended. */
   readonly on: boolean;
-  /** Starts, or with `resume` starts again on the same grid without telling the app. */
+  /** Starts, or with `resume` starts again on the same grid without telling the app. Fails with CannotSweep if trying
+   *  again is no use. */
   start(r: D, s: ScanSettings, resume: boolean, to: SweepOut): Promise<void>;
   /** What still comes goes nowhere; the caller stops the radio. */
   end(): void;
@@ -64,8 +68,9 @@ export type SweepOut = {
   post(m: FromRadio, transfer: Transferable[]): void;
   /** The grid of the rows to come; `tell`: it is new to the app. */
   grid(g: Grid, tell: boolean): void;
-  failed(err: unknown): void;
-  /** Something to do with the radio, between the messages. */
+  /** Something came from the radio: a sweep of which nothing comes is started again. */
+  heard(): void;
+  /** Something the sweep has to do with the radio, between the messages. If it fails, the sweep is started again. */
   between(job: () => Promise<void>): void;
 };
 
@@ -74,6 +79,7 @@ export type SweepOut = {
 type Watched = { kind: Kind; start: () => Promise<void>; token: object | null; at: number; restarted: number };
 
 const STALL_MS = 3000;
+const SILENCE = `no data for ${STALL_MS / 1000} s`;
 /** A probe of the level, its unsettled beginning included. */
 const PROBE_S = 0.03;
 
@@ -81,6 +87,18 @@ const PROBE_S = 0.03;
 export function serve<D extends Driver>(radio: HardwareRadio<D>) {
   const worker = new HardwareWorker(radio);
   onmessage = (e: MessageEvent<ToRadio>) => worker.message(e.data);
+}
+
+/** Calls `check` every second. `late`: the worker was held up (a busy page), which says nothing about the radio: the next
+ *  check decides. */
+function everySecond(check: (now: number, late: boolean) => void) {
+  let last = performance.now();
+  return setInterval(() => {
+    const now = performance.now();
+    const late = now - last > 2500;
+    last = now;
+    check(now, late);
+  }, 1000);
 }
 
 /** How loud int8 IQ is. */
@@ -100,16 +118,25 @@ function level(cs8: Uint8Array): Level {
 class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   private readonly radio: HardwareRadio<D>;
   private driver: D | null = null;
+  private usb: USBDevice | null = null;
+  /** The radio is closed after trouble with the sweep: what needs it next opens it again (`device`). */
+  private down = false;
   private range: Range = { minHz: 0, maxHz: Infinity };
-  /** DC on the antenna socket as last asked for: off when the radio opens. */
+  /** DC on the antenna socket as last asked for: off when the radio opens, the same again when it is reopened. */
   private antenna = false;
   private queue: Promise<void> = Promise.resolve();
 
   /** The sweep to come back to after a capture or a session. */
   private lastScan: ScanSettings | null = null;
-  /** A sweep was asked for while a session held the radio: it starts afresh (its grid to the app) when the session
-   *  ends. */
+  /** The app asked for a sweep that has not started yet, as a session holds the radio or it is in trouble: it is to
+   *  start afresh, its grid to the app. */
   private deferred = false;
+  /** When something of the sweep came last, and what watches that. */
+  private sweptAt = 0;
+  private sweepWatch: ReturnType<typeof setInterval> | undefined;
+  /** How many times the sweep has failed since its last whole row, and the next try, after a pause. */
+  private failures = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
   /** Recognition goes through its list: no sweeping between its captures. */
   private hold = false;
   /** The newest gains asked for: a slider being dragged sends many. */
@@ -119,15 +146,17 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
 
   private watched: Watched | null = null;
   private watchdog: ReturnType<typeof setInterval> | undefined;
-  private lastCheck = 0;
   /** The stretch of a session being received, between two searches. */
   private stretch: Promise<Uint8Array | null> | null = null;
 
   private readonly out: SweepOut = {
-    post,
+    post: (m, transfer) => {
+      if (m.type === "row" && !m.partial) this.failures = 0;
+      post(m, transfer);
+    },
     grid: (g, tell) => this.useGrid(g, tell),
-    failed: (err) => this.trouble(err),
-    between: (job) => this.enqueue(job),
+    heard: () => (this.sweptAt = performance.now()),
+    between: (job) => this.enqueue(() => job().catch((err) => this.sweepFailed(err))),
   };
 
   constructor(radio: HardwareRadio<D>) {
@@ -157,6 +186,27 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     return this.driver;
   }
 
+  /** The radio, opened again if it is down. The app is not told: it is the same radio. */
+  private async device(): Promise<D> {
+    const r = this.opened();
+    if (!this.down) return r;
+    const usb = this.usb!;
+    const again = async () => {
+      const d = await this.radio.open(usb);
+      // off is still off
+      if (this.antenna) await this.radio.setAntennaPower?.(d, true);
+      return d;
+    };
+    try {
+      this.driver = await deadline(again());
+      this.down = false;
+      return this.driver;
+    } catch (err) {
+      await usb.close().catch(() => {});
+      throw err;
+    }
+  }
+
   // ---------- messages ----------
 
   message(m: ToRadio) {
@@ -175,6 +225,9 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   protected async open(m: Open) {
     const usb = await this.find(m);
     this.driver = await openRetrying(usb, () => this.radio.open(usb));
+    this.usb = usb;
+    this.down = false;
+    this.forgetTrouble();
     // whatever the program before left
     this.antenna = false;
     await this.radio.setAntennaPower?.(this.driver, false);
@@ -184,8 +237,13 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   }
 
   protected async close() {
+    this.forgetTrouble();
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
+    this.watched = null;
     await this.driver?.close();
     this.driver = null;
+    this.down = false;
     post({ type: "closed" });
   }
 
@@ -193,6 +251,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     this.lastScan = null;
     this.deferred = false;
     this.hold = false;
+    this.forgetTrouble();
     await this.endSession();
     await this.pauseSweep();
     post({ type: "stopped" });
@@ -200,23 +259,19 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
 
   // ---------- sweep ----------
 
-  private async scan(s: ScanSettings, resume: boolean) {
-    const r = this.opened();
-    this.lastScan = s;
-    await this.radio.sweep.start(r, s, resume, this.out);
-  }
-
   /** While a session holds the radio the sweep waits until it ends, as the app says, rather than cut it off. */
   protected async sweepOver(s: ScanSettings) {
-    if (!this.session) return this.scan(s, false);
+    this.opened();
+    this.forgetTrouble();
     this.lastScan = s;
     this.deferred = true;
+    if (!this.session) await this.backToSweep();
   }
 
   /** For the sweep under way; captures and sessions set their own and come back to these. */
   protected async changeGains(g: NewGains) {
     if (this.lastScan) this.lastScan = { ...this.lastScan, hackrf: g.hackrf, rtlGain: g.rtlGain };
-    if (this.radio.sweep.on && this.lastScan && g === this.newestGains) await this.scan(this.lastScan, true);
+    if (this.radio.sweep.on && g === this.newestGains) await this.backToSweep();
   }
 
   protected holdSweep(on: boolean) {
@@ -230,38 +285,110 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     if (!this.hold && !this.radio.sweep.on && this.driver && !this.session) await this.backToSweep();
   }
 
-  /** The sweep again: afresh if one was asked for during a session, else where it left off. */
+  /** The sweep again: afresh if one was asked for, else where it left off. Between two tries it waits for the next one,
+   *  whatever else the radio has done meanwhile. */
   private async backToSweep() {
-    if (!this.lastScan) return;
+    if (!this.lastScan || this.retry !== undefined) return;
+    this.opened();
+    try {
+      const started = this.startSweep(this.lastScan);
+      // a transfer has no timeout of its own: a try that hangs has failed
+      await (this.failures ? deadline(started) : started);
+    } catch (err) {
+      await this.sweepFailed(err);
+    }
+  }
+
+  private async startSweep(s: ScanSettings) {
+    const r = await this.device();
     const fresh = this.deferred;
     this.deferred = false;
-    await this.scan(this.lastScan, !fresh);
+    await this.radio.sweep.start(r, s, !fresh, this.out);
+    if (!this.radio.sweep.on) return; // too late: it was given up on
+    this.sweptAt = performance.now();
+    this.sweepWatch ??= everySecond((now, late) => this.checkSweep(now, late));
+  }
+
+  private checkSweep(now: number, late: boolean) {
+    if (late) this.sweptAt = now;
+    if (now - this.sweptAt < STALL_MS) return;
+    this.enqueue(async () => {
+      // unless what was asked for before this ended the sweep, or started it again
+      if (this.radio.sweep.on && performance.now() - this.sweptAt >= STALL_MS) await this.sweepFailed(new Error(SILENCE));
+    });
+  }
+
+  /** The sweep did not start, or nothing comes of it. The first time it starts again at once, as a session does. If that
+   *  was no help the radio is closed, and tried again after a pause; after the last one it gives up. */
+  private async sweepFailed(err: unknown) {
+    if (!this.driver) return; // closed meanwhile
+    this.endSweep();
+    const useless = err instanceof CannotSweep;
+    if (this.failures++ === 0 && !useless) return this.backToSweep();
+    this.trouble(err);
+    const pause = useless ? undefined : SWEEP_RETRY_S[this.failures - 2];
+    if (pause === undefined) this.lastScan = null;
+    else {
+      this.retry = setTimeout(() => {
+        this.retry = undefined;
+        this.enqueue(() => this.resumeSweep());
+      }, pause * 1000);
+    }
+    if (useless || this.down) return;
+    this.down = true;
+    const closed = this.driver.close();
+    await deadline(closed).catch(async () => {
+      // closing the device ends whatever hung in it. The driver goes on from there and closes it once more, which must
+      // not happen to a radio opened again
+      await this.usb!.close().catch(() => {});
+      await deadline(closed).catch(() => {});
+    });
+  }
+
+  private endSweep() {
+    this.unwatchSweep();
+    this.radio.sweep.end();
+  }
+
+  private unwatchSweep() {
+    clearInterval(this.sweepWatch);
+    this.sweepWatch = undefined;
+  }
+
+  /** For a sweep that begins anew, or is not wanted any more. */
+  private forgetTrouble() {
+    this.unwatchSweep();
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    this.failures = 0;
   }
 
   protected async antennaPower(on: boolean) {
     try {
-      const r = this.opened();
+      // a radio that is closed gives none, and is to give none when it opens again, whenever that is
+      if (this.down && !on) {
+        this.antenna = false;
+        return;
+      }
+      const r = await this.device();
       if (!this.radio.setAntennaPower) throw new Error(`${this.radio.label} can't power an antenna`);
       // a request in the middle of a sweep can stop it, as a gain does: the sweep stops, and starts again with it
       const sweeping = this.radio.sweep.on && this.lastScan !== null;
-      if (sweeping) await this.pauseSweep();
       try {
+        if (sweeping) await this.pauseSweep();
         await this.radio.setAntennaPower(r, on);
         this.antenna = on;
       } finally {
-        if (sweeping && this.lastScan) await this.scan(this.lastScan, true);
+        if (sweeping) await this.backToSweep();
       }
     } finally {
       post({ type: "antennaPower", on: this.antenna });
     }
   }
 
-  private async pauseSweep(): Promise<boolean> {
-    const { sweep } = this.radio;
-    const was = sweep.on;
-    sweep.end();
+  private async pauseSweep() {
+    this.endSweep();
     await this.driver!.stop();
-    return was;
   }
 
   // ---------- receiving ----------
@@ -340,20 +467,21 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   }
 
   private silence(): string {
-    return `${this.radio.label}: no data for ${STALL_MS / 1000} s`;
+    return `${this.radio.label}: ${SILENCE}`;
   }
 
   // ---------- captures ----------
 
   protected async take(c: Capture) {
     try {
-      this.opened();
+      await this.device();
       if (this.session) throw new Error(`${this.radio.label} is busy listening`);
-      const resume = await this.pauseSweep();
+      const resume = this.radio.sweep.on;
       try {
+        await this.pauseSweep();
         await this.capture(c);
       } finally {
-        if (resume && this.lastScan && !this.hold) await this.scan(this.lastScan, true);
+        if (resume && !this.hold) await this.backToSweep();
       }
     } catch (err) {
       post({ type: "captureFailed", id: c.id, message: textOf(err) });
@@ -363,7 +491,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   // ---------- sessions ----------
 
   protected async run(s: Session) {
-    const r = this.opened();
+    const r = await this.device();
     if (this.session?.retune?.(s)) return;
     await this.endSession(this.session?.kind !== s.kind);
     await this.pauseSweep();
@@ -392,8 +520,11 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   /** From a session of this kind, if one is on, back to the sweep. */
   private async leave(kind: Kind, announce: boolean) {
     if (this.session?.kind !== kind) return;
-    await this.endSession(announce);
-    await this.backToSweep();
+    try {
+      await this.endSession(announce);
+    } finally {
+      await this.backToSweep();
+    }
   }
 
   /** `announce`: tells the app that it ended (not when one of the same kind replaces it at once). */
@@ -435,16 +566,11 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     };
     this.watched = w;
     await w.start();
-    this.lastCheck = performance.now();
-    this.watchdog ??= setInterval(() => this.checkStream(), 1000);
+    this.watchdog ??= everySecond((now, late) => this.checkStream(now, late));
   }
 
-  private checkStream() {
+  private checkStream(now: number, late: boolean) {
     const w = this.watched;
-    const now = performance.now();
-    // a worker that was held up (a busy page) says nothing about the radio: the next check decides
-    const late = now - this.lastCheck > 2500;
-    this.lastCheck = now;
     // ended, or the radio went on to something else: the session's own stop, the sweep
     if (!w || this.driver?.streaming !== w.token) {
       this.watched = null;

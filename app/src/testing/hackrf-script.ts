@@ -266,9 +266,8 @@ export async function hackRfScript(h: WorkerHost, onAir: OnAir[], part: (name: s
   }
   radio.loses = 3;
   await captured(433.92e6, 4_560_000, 0.1);
-  radio.turnsDown = 1;
-  capture(433.92e6, 4_560_000, 0.1);
-  await h.post("captureFailed");
+  radio.turnsDown = 1; // the sweep that starts again after it, which tries once more: the capture came out
+  await captured(433.92e6, 4_560_000, 0.1);
   await rows(2);
 
   part("listening: FM, retuned within the band and out of it");

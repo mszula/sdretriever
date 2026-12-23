@@ -69,11 +69,14 @@ export class FakeHackRf extends FakeUsb {
   turnsDown = 0;
   /** How many of the next writes to it end with an error. */
   balks = 0;
-  /** How many of the next releases leave the transfers without an answer. */
+  /** How many of the next releases, or closings, leave the transfers without an answer. */
   loses = 0;
+  /** How many of the next writes to it are never answered, until it is closed. */
+  ignores = 0;
   /** Power on the antenna port: request 23, and off whenever it goes idle, as its firmware does. */
   antenna = false;
   private gone = false;
+  private ignored: ((e: unknown) => void)[] = [];
   private mode = 0;
   private fs = 0;
   private hz = 0;
@@ -108,6 +111,15 @@ export class FakeHackRf extends FakeUsb {
     if (this.gone) throw new DOMException("The device was disconnected.", "NotFoundError");
   }
 
+  override async close() {
+    for (const reject of this.ignored.splice(0)) reject(new DOMException("The device was closed.", "AbortError"));
+    if (this.loses > 0) {
+      this.loses--;
+      this.cancel(true);
+    }
+    await super.close();
+  }
+
   override async claimInterface(n: number) {
     await super.claimInterface(n);
     this.there();
@@ -127,6 +139,10 @@ export class FakeHackRf extends FakeUsb {
   override async controlTransferOut(setup: USBControlTransferParameters, data?: BufferSource): Promise<USBOutTransferResult> {
     const r = await super.controlTransferOut(setup, data);
     this.there();
+    if (this.ignores > 0) {
+      this.ignores--;
+      await new Promise((_, reject) => this.ignored.push(reject));
+    }
     if (this.balks <= 0) return r;
     this.balks--;
     return { status: "stall", bytesWritten: 0 } as USBOutTransferResult;

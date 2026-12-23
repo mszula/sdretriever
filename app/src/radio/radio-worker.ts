@@ -17,6 +17,10 @@ export type Capture = Extract<ToRadio, { type: "capture" }>;
 /** Where the radio is tuned for a stream, and at what gain, dB as the app counts it. */
 export type Tuned = Place & { gainDb: number };
 
+/** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up: a radio
+ *  that a hub or the computer's power saving cut off for a while comes back. */
+export const SWEEP_RETRY_S = [2, 5, 15, 30, 60];
+
 /** The share of clipped samples past which a capture is taken again. */
 const CLIPPED = 0.005;
 
