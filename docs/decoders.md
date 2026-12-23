@@ -52,6 +52,7 @@ an estimate.
 | LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |
 | NB-IoT | the broadcast channel (NPBCH) on the ports the MIB was read with |
 | DRM | the QPSK of the fast access channel (FAC), from the blocks whose CRC held |
+| DVB-T2 | the first cells of the PLP with the richest constellation that a block held in, a rotated one turned back with its imaginary part from the cell that carried it |
 | DVB-T | the equalised data cells of eight symbols against the constellation the TPS names, α's points when hierarchical |
 | ISDB-T | the data cells of the layer with the most segments, when every segment is coherent |
 | ATSC | the eight levels of six segments |

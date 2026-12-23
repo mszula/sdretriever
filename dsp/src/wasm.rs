@@ -507,6 +507,7 @@ impl Identified {
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.drm.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.dvbt2.as_ref().and_then(|r| r.data.as_ref()?.constellation.as_ref())))
             .or_else(|| own(self.dvbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.isdbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.atsc.as_ref().and_then(|r| r.levels.as_ref())))
@@ -2414,6 +2415,9 @@ mod tv_tests {
             };
             assert_eq!(names, want, "{:?}", d.plps);
             assert!(d.plps.iter().all(|p| p.good == p.blocks && p.bad_packets == 0), "{:?}", d.plps);
+            // the richest PLP's cells: 256-QAM rotated in the first, 64-QAM in the second
+            let c = d.constellation.as_ref().expect("constellation");
+            assert!(c.modulation == ["qam256", "qam64"][variant as usize] && c.mer_db > 20.0, "{} {}", c.modulation, c.mer_db);
         }
     }
 

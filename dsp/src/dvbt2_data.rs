@@ -28,7 +28,14 @@ pub struct Data {
     pub ts: mpeg_ts::Summary,
     /// T2-frames whose data symbols were demodulated.
     pub frames: u32,
+    /// The cells of the richest PLP that a block of held in, for the card (`wasm.rs`): a rotated constellation
+    /// turned back, its imaginary part taken from the cell that carried it.
+    #[serde(skip)]
+    pub constellation: Option<crate::constellation::Constellation>,
 }
+
+/// Cells of each PLP kept for its constellation.
+const SEEN_CELLS: usize = 8_100;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PlpRead {
@@ -566,6 +573,8 @@ struct PlpFec {
     points: Vec<Complex32>,
     /// LLRs of blocks waiting to be decoded together.
     pending: Vec<Vec<f32>>,
+    /// Its first cells as the points they stand for.
+    seen: Vec<Complex32>,
 }
 
 fn eta_of(modulation: u8) -> Option<usize> {
@@ -608,6 +617,7 @@ impl PlpFec {
             l0: cell_permutation(ncells),
             points,
             pending: Vec::new(),
+            seen: Vec::new(),
         })
     }
 
@@ -655,6 +665,7 @@ impl PlpFec {
             for (r, &p) in cell_shifts(self.ncells, nf).iter().enumerate() {
                 let d = &ti[r * self.ncells..(r + 1) * self.ncells];
                 let g: Vec<(Complex32, f32)> = self.l0.iter().map(|&l| d[(l + p) % self.ncells]).collect();
+                self.see(&g);
                 self.block(&g);
                 if self.pending.len() == dvb_fec::LANES && !self.decode(sink) {
                     return;
@@ -662,6 +673,23 @@ impl PlpFec {
             }
         }
         self.decode(sink);
+    }
+
+    /// The cells of one FEC block, for the constellation, until there are enough.
+    fn see(&mut self, g: &[(Complex32, f32)]) {
+        let n = g.len();
+        let back = rotation(self.eta).conj();
+        for q in 0..n.min(SEEN_CELLS.saturating_sub(self.seen.len())) {
+            self.seen.push(if self.rotated { Complex32::new(g[q].0.re, g[(q + 1) % n].0.im) * back } else { g[q].0 });
+        }
+    }
+
+    /// The constellation of the cells seen, against the PLP's points unrotated.
+    fn constellation(&self) -> Option<crate::constellation::Constellation> {
+        let name = ["qpsk", "qam16", "qam64", "qam256"].get(self.eta / 2 - 1)?;
+        let back = if self.rotated { rotation(self.eta).conj() } else { Complex32::new(1.0, 0.0) };
+        let ideal: Vec<Complex32> = self.points.iter().map(|p| p * back).collect();
+        crate::constellation::measure(name, 2, &self.seen, &ideal)
     }
 
     /// One FEC block's cells to LLRs, waiting to be decoded with the next ones.
@@ -754,7 +782,7 @@ fn data(streams: &[PlpStream], frames: u32) -> Data {
         }
     }
     let plps = streams.iter().map(|p| PlpRead { packets: p.packets.out, bad_packets: p.packets.bad, ..p.read.clone() }).collect();
-    Data { plps, ts, frames }
+    Data { plps, ts, frames, constellation: None }
 }
 
 /// Demodulates T2-frames to their cells, keeping the layout and the FFT plans from one frame to the next.
@@ -818,7 +846,9 @@ pub(crate) fn read(x: &[Complex32], fs: f64, p1s: &[(usize, &P1)], max_blocks: u
             }
         }
     }
-    (frames > 0).then(|| data(&streams, frames))
+    let held = |f: &&PlpFec| streams.iter().any(|s| s.read.id == f.id && s.read.good > 0);
+    let constellation = fecs.iter().filter(held).max_by_key(|f| f.eta).and_then(PlpFec::constellation);
+    (frames > 0).then(|| Data { constellation, ..data(&streams, frames) })
 }
 
 // ---------- live: frames decoded apart, streams joined in order ----------
@@ -1705,6 +1735,10 @@ mod tests {
             let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
             assert_eq!(names, ["Demo 1 HD", "Demo 2 HD", "Demo Sport", "Demo Radio"], "case {i}");
             assert_eq!(d.ts.network_name.as_deref(), Some("Demo T2"), "case {i}");
+            // the cells measure the noise on them, a rotated constellation turned back
+            let c = d.constellation.as_ref().unwrap_or_else(|| panic!("case {i}: no constellation"));
+            assert_eq!(c.modulation, ["qpsk", "qam16", "qam64", "qam256"][modulation as usize], "case {i}");
+            assert!((c.mer_db - snr).abs() < 1.5, "case {i}: MER {} at {snr} dB", c.mer_db);
         }
     }
 
