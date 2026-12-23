@@ -915,6 +915,14 @@ export type LoraAprs = {
 
 export type LoraReport = { packets: LoraPacket[]; seconds: number };
 
+/** dsp/src/wmbus.rs: Readings (a water meter's registers, from a Diehl/IZAR PRIOS telegram, scrambled with a
+ *  published key, not encrypted). Litres; the printed dial is m³ = litres/1000. */
+export type MeterReadings = {
+  total_l: number;
+  /** The meter's earlier stored register (its last billing reading); null when the telegram is short. */
+  prev_l: number | null;
+};
+
 /** dsp/src/wmbus.rs: Telegram (a Wireless M-Bus meter introducing itself). */
 export type MeterTelegram = {
   at_s: number;
@@ -926,6 +934,8 @@ export type MeterTelegram = {
   kind: number;
   /** null: the telegram does not say. */
   encrypted: boolean | null;
+  /** Only from a Diehl/IZAR PRIOS telegram a published key unscrambles; null/absent otherwise. */
+  readings?: MeterReadings | null;
   snr_db: number;
 };
 

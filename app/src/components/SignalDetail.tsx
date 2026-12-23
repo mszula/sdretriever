@@ -18,7 +18,7 @@ import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
 import { dabSettings, guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
 import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
 import { isLora, mergeMessage } from "../lora.ts";
-import { isMeter } from "../meters.ts";
+import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
@@ -58,7 +58,7 @@ import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
 import { SondeBlock } from "./Sonde.tsx";
-import { Button, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Trend, Why } from "./ui.tsx";
+import { Button, Checkbox, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Trend, Why } from "./ui.tsx";
 import { Waterfall } from "./Waterfall.tsx";
 
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
@@ -1174,7 +1174,7 @@ function withSaved(saved: IsmDevice[], live: IsmDevice[]): IsmDevice[] {
 /** Where the devices on the card come from. */
 function sourceOf(messages: IsmEvent[]): string {
   if (messages.every(isLora)) return tr("Read from LoRa packets.");
-  if (messages.every(isMeter)) return tr("Read from Wireless M-Bus telegrams. SDRetriever leaves the readings out.");
+  if (messages.every(isMeter)) return tr("Read from Wireless M-Bus telegrams. A meter's reading shows only when you mark it as your own.");
   if (messages.every(isWpan)) return tr("Read from the headers of IEEE 802.15.4 frames. What the devices say is encrypted.");
   if (messages.every(isZwave)) return tr("Read from the headers of Z-Wave frames. SDRetriever leaves out what the devices say.");
   if (messages.every(isBtc)) return tr("Read from the codes and headers that begin Bluetooth packets. What they carry stays unread.");
@@ -1188,6 +1188,8 @@ type IsmProps = { sensing: Sensing | null; saved: { devices: IsmDevice[]; at: nu
 function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
   // listening again does not blank what the card already had: this session's devices go on top of it
   const devices = sensing ? withSaved(saved?.devices ?? [], sensing.devices) : (saved?.devices ?? []);
+  // marking a meter as one's own changes what its readings show; re-render when it does
+  const [, forceOwn] = useState(0);
   return (
     <Reads title={sensing ? tr("Listening for devices") : tr("Devices")}>
       <p className="muted">
@@ -1220,6 +1222,20 @@ function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
                 <li>
                   <p className="t-small muted">{tr("A flex decoder for rtl_433 to start from")}</p>
                   <code className="code">rtl_433 -X '{String(d.message.flex)}'</code>
+                </li>
+              )}
+              {isMeter(d.message) && hasReadings(d.message) && (
+                <li>
+                  <Checkbox
+                    checked={ownMeters().has(String(d.message.id))}
+                    onChange={(e) => {
+                      setOwnMeter(String(d.message.id), e.currentTarget.checked);
+                      forceOwn((n) => n + 1);
+                    }}
+                    hint={SHOW_ALL_READINGS ? tr("The local build shows every meter's reading in any case.") : undefined}
+                  >
+                    {tr("This is my meter — show its reading")}
+                  </Checkbox>
                 </li>
               )}
             </Fragment>

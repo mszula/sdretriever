@@ -322,7 +322,9 @@ export const detail: Dict = {
   "Scan paused.": "Escaneo en pausa.",
   "Read from LoRa packets.": "Leído de paquetes LoRa.",
   "The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.": "La red propia del ferrocarril: por ella hablan maquinistas y controladores, y viajan los datos de control de los trenes.",
-  "Read from Wireless M-Bus telegrams. SDRetriever leaves the readings out.": "Leído de telegramas Wireless M-Bus. SDRetriever omite las lecturas.",
+  "Read from Wireless M-Bus telegrams. A meter's reading shows only when you mark it as your own.": "Leído de telegramas Wireless M-Bus. La lectura del contador solo se muestra cuando lo marcas como tuyo.",
+  "This is my meter — show its reading": "Este contador es mío — mostrar su lectura",
+  "The local build shows every meter's reading in any case.": "La versión local muestra la lectura de todos los contadores de todos modos.",
   "Decoded by SDRetriever and rtl_433.": "Decodificado por SDRetriever y rtl_433.",
   "Decoded by rtl_433.": "Decodificado por rtl_433.",
   "No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.":

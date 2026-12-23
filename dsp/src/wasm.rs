@@ -1939,7 +1939,10 @@ pub fn add_lora(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
 #[wasm_bindgen]
 pub fn add_meter(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
     let mut x = cs8_to_complex(cs8);
-    crate::wmbus::add_demo(&mut x, fs, crate::wmbus::CHANNEL_HZ - center_hz, t0);
+    let off = crate::wmbus::CHANNEL_HZ - center_hz;
+    crate::wmbus::add_demo(&mut x, fs, off, t0);
+    // a second, Diehl/IZAR meter whose readings the app can show, 40 kHz up the same channel
+    crate::wmbus::add_demo_prios(&mut x, fs, off + 40e3, t0);
     for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;

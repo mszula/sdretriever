@@ -76,6 +76,13 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - Never commit recordings or anything from `skany/`.
 - From networks that are not public, read only the open signalling. From Meshtastic's public channel, show names,
   hardware, battery and sensors, but not text messages or positions.
+- Wireless M-Bus meter readings are the deliberate exception (decided 2026-12-23). Diehl/IZAR water meters in the
+  PRIOS format scramble their payload with a long-published key, not real encryption, so `wmbus.rs` decodes the two
+  volume registers. A reading is still somebody's consumption, so the interface shows it only in the local/dev build
+  (`import.meta.env.DEV`), or for a meter the user has marked as their own; the published build shows everyone else's
+  meters as metadata only, exactly as before. There is no server, so no reading ever leaves the machine that heard
+  it; the gate (`readingsVisible` in `meters.ts`) is only about what goes on screen. Other meters (real AES
+  encryption, or formats we don't parse) keep their readings out.
 
 ## Working with real hardware
 

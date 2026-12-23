@@ -167,6 +167,9 @@ export const misc: Dict = {
   "Wireless M-Bus, mode {mode}": "Wireless M-Bus, modo {mode}",
   "readings encrypted": "leituras criptografadas",
   "readings not encrypted": "leituras sem criptografia",
+  "{value} m³": "{value} m³",
+  "reads {value}": "leitura {value}",
+  "earlier {value}": "antes {value}",
 
   // drones (Remote ID)
   "Drone": "Drone",

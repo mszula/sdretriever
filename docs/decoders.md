@@ -535,10 +535,15 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
   rtl_433's pulse analyser.
 - Utility meters on wireless M-Bus (EN 13757-4), modes T and C on 868.95 MHz and mode N on the six 12.5 kHz channels
   of 169.40625-169.46875 MHz (2.4 or 4.8 kbit/s, GFSK): `wmbus.rs`, tried with `wmbus -- FILE.cs8 868.7 4.56e6`. It
-  reads who the meter is (maker, number, what it measures) and whether it encrypts, and leaves the readings out. Mode
-  N's channels and rates follow Analog Devices' AN-1285 and TI's SWRA423; its 19.2 kbit/s 4-GFSK variant on 50 kHz is
-  not read. Mode S comes from rtl_433, and the app drops the readings there too. Mode N has been checked on synthetic
-  telegrams only: the recordings of 169 MHz here have none.
+  reads who the meter is (maker, number, what it measures) and whether it encrypts. Readings stay out, with one
+  exception: Diehl/IZAR water meters in the PRIOS format do not encrypt, only scramble the payload with a key
+  published for years (as in wmbusmeters, GPL-3.0-or-later), so `wmbus.rs` reads the two volume registers. Because a
+  reading is still someone's consumption, the interface shows it only in the local build or for a meter the user
+  marked as their own (`readingsVisible` in `meters.ts`); the published build shows every other meter as metadata
+  only. There is no server, so no reading leaves the machine either way. Mode N's channels and rates follow Analog
+  Devices' AN-1285 and TI's SWRA423; its 19.2 kbit/s 4-GFSK variant on 50 kHz is not read. Mode S comes from rtl_433,
+  and the app drops the readings there too. Mode N has been checked on synthetic telegrams only: the recordings of
+  169 MHz here have none.
 - Zigbee and Thread in 2.4 GHz (IEEE 802.15.4): `wpan.rs`, tried with `wpan -- FILE.cs8 2472.5 20e6`. It reads the MAC
   headers and beacons, which go out in the clear: the network's number and name, its channel and how many devices talk.
   What the devices say is encrypted. The app searches Wi-Fi captures for it, and its monitor goes over the whole band

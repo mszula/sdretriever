@@ -1,8 +1,11 @@
 //! Wireless M-Bus meters (EN 13757-4): water, heat, gas and electricity meters that call out every few seconds to
 //! minutes. Modes T and C on 868.95 MHz, 100 kchip/s 2-FSK, ±50 kHz; mode N in six 12.5 kHz channels at 169.4 MHz,
 //! 2.4 or 4.8 kbit/s GFSK, ±2.4 kHz, where gas meters go farther. Read here: who made the meter, its number and what
-//! it measures, which the link layer always sends in the clear, and whether the rest is encrypted. What the meter
-//! shows is somebody's consumption, so it is not decoded even where a meter sends it openly.
+//! it measures, which the link layer always sends in the clear, and whether the rest is encrypted. A meter's reading
+//! is somebody's consumption; where a telegram carries it with real encryption, or in a format we do not parse, it
+//! stays out. Diehl/IZAR water meters in the PRIOS format are the exception: their payload is not encrypted, only
+//! scrambled with one of two long-published keys, so `prios` unscrambles it (volume, last month, battery, alarms).
+//! The DSP decodes it; whether to show it is the app's decision, because it is still somebody's consumption.
 //!
 //! The way in: the channel's discriminator, the end of the preamble and the sync word by correlation at a few chip
 //! rates (mode T allows a tenth either way), chips averaged over their middle with the timing tracked on the edges,
@@ -96,7 +99,27 @@ pub struct Telegram {
     pub kind: u8,
     /// None when the telegram does not say (a maker's own format) or the rest of it was lost.
     pub encrypted: Option<bool>,
+    /// What the meter measured, when the telegram is a Diehl/IZAR PRIOS one that a published key unscrambles. None
+    /// otherwise: a telegram with real (AES) encryption, a format we do not read, or a key we do not have. The DSP
+    /// always fills this in where it can; whether to show it is the app's call (its owner's business).
+    pub readings: Option<Readings>,
     pub snr_db: f32,
+}
+
+/// What a water meter measured, from a Diehl/IZAR PRIOS telegram. This is the maker's own format, not real
+/// encryption: its payload is scrambled with an LFSR from one of two long-published keys, so anyone can read it.
+/// Volumes in litres (the printed dial is m³, i.e. litres/1000).
+///
+/// Only the two cumulative registers are read. The telegram also carries a billing date, a battery estimate, a
+/// transmit period and alarm bits, but on real meters here the date came out wrong and the rest went unverified, so
+/// they are left out rather than shown as something the decoder cannot stand behind.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Readings {
+    /// The cumulative volume on the dial now, litres.
+    pub total_l: u32,
+    /// The cumulative volume at the meter's stored earlier reading (its last billing date), litres; None when the
+    /// telegram is too short to carry it.
+    pub prev_l: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -287,6 +310,51 @@ fn encrypted(b: &[u8]) -> Option<bool> {
     }
 }
 
+fn be32(b: &[u8], i: usize) -> u32 {
+    u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+/// Diehl/IZAR PRIOS keys, long published (wmbusmeters ships them): a meter with no key of its own uses one of these.
+/// Each is the first four bytes of the 8-byte key XOR the last four, as the scrambler folds it.
+const PRIOS_KEYS: [u32; 2] = [0xDFD1_09E8, 0xB71F_0AE8];
+
+/// The PRIOS LFSR from its seed: eight steps a byte, feedback over bits 1, 2, 11 and 31, the low byte the output.
+fn prios_stream(mut state: u32, n: usize) -> Vec<u8> {
+    (0..n)
+        .map(|_| {
+            for _ in 0..8 {
+                let fb = (state >> 1 ^ state >> 2 ^ state >> 11 ^ state >> 31) & 1;
+                state = state << 1 | fb;
+            }
+            (state & 0xFF) as u8
+        })
+        .collect()
+}
+
+/// The seed: a key folded in with the frame's address and the head of its payload (EN frame bytes 2..14).
+fn prios_seed(frame: &[u8], key: u32) -> u32 {
+    key ^ be32(frame, 2) ^ be32(frame, 6) ^ be32(frame, 10)
+}
+
+/// The scrambled payload (from frame byte 15) unscrambled with `key`, if the first byte comes out 0x4B as it must.
+fn prios_descramble(frame: &[u8], key: u32) -> Option<Vec<u8>> {
+    let n = frame.len().checked_sub(15).filter(|&n| n > 0)?;
+    let ks = prios_stream(prios_seed(frame, key), n);
+    let out: Vec<u8> = frame[15..].iter().zip(&ks).map(|(a, b)| a ^ b).collect();
+    (out.first() == Some(&0x4B)).then_some(out)
+}
+
+/// Readings from a Diehl/IZAR PRIOS water-meter telegram (CI 0xA0..=0xA7), or None when it is not one or no
+/// published key fits. `frame` is the de-CRC'd link-layer frame, starting at the length byte.
+fn prios(frame: &[u8]) -> Option<Readings> {
+    if !(0xA0..=0xA7).contains(frame.get(10)?) {
+        return None;
+    }
+    let d = PRIOS_KEYS.iter().find_map(|&k| prios_descramble(frame, k))?;
+    let le = |i: usize| u32::from_le_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+    Some(Readings { total_l: le(1), prev_l: (d.len() > 8).then(|| le(5)) })
+}
+
 /// Who calls: from the link layer's address, or the long header's when a separate radio speaks for the meter.
 fn telegram(first: &[u8], rest: &[u8]) -> Telegram {
     let (m, a) = match rest {
@@ -294,6 +362,8 @@ fn telegram(first: &[u8], rest: &[u8]) -> Telegram {
         _ => ([first[2], first[3]], [first[4], first[5], first[6], first[7], first[8], first[9]]),
     };
     let m = u16::from_le_bytes(m);
+    // the whole de-CRC'd frame (length byte first), for the PRIOS reader, which needs the address and payload head
+    let frame: Vec<u8> = first.iter().chain(rest).copied().collect();
     Telegram {
         at_s: 0.0,
         offset_hz: 0.0,
@@ -303,6 +373,7 @@ fn telegram(first: &[u8], rest: &[u8]) -> Telegram {
         version: a[4],
         kind: a[5],
         encrypted: encrypted(rest),
+        readings: prios(&frame),
         snr_db: 0.0,
     }
 }
@@ -568,6 +639,38 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, offset_hz: f64, t0: f64) {
     }
 }
 
+/// A Diehl/IZAR PRIOS water-meter body: CI, a header we do not read, and the two registers scrambled with the first
+/// published key, so our reader gets them back. For the demo and the test.
+pub fn prios_body(address: &[u8], total_l: u32, prev_l: u32) -> Vec<u8> {
+    let plain: Vec<u8> = std::iter::once(0x4B).chain(total_l.to_le_bytes()).chain(prev_l.to_le_bytes()).chain([0, 0]).collect();
+    let header = [0xA2u8, 0x01, 0x1A, 0x00, 0x00]; // CI then frame bytes 11..15
+    // the seed reads frame bytes 2..14: the address (8), the CI and the first three header bytes
+    let mut head = vec![0u8, 0x44];
+    head.extend_from_slice(address);
+    head.extend_from_slice(&header[..4]);
+    let ks = prios_stream(prios_seed(&head, PRIOS_KEYS[0]), plain.len());
+    [&header[..], &plain.iter().zip(&ks).map(|(a, b)| a ^ b).collect::<Vec<u8>>()].concat()
+}
+
+/// The demo's second water meter: a Diehl/IZAR one in the PRIOS format, whose readings the app can show (123.456 m³
+/// now, 123.000 m³ before). A made-up number; the maker code is Diehl's, so it reads as one.
+pub const DEMO_PRIOS: Meter = Meter { maker: *b"SAP", number: 20_262_223, version: 0xCC, kind: 0x01 };
+
+/// Adds the PRIOS demo meter, `offset_hz` from the centre, a telegram every 8 s at 5, 13, 21…
+pub fn add_demo_prios(x: &mut [Complex32], fs: f64, offset_hz: f64, t0: f64) {
+    if offset_hz.abs() + 100e3 > fs / 2.0 {
+        return;
+    }
+    let packet = modulate(&chips_t(&DEMO_PRIOS.frame_a(&prios_body(&DEMO_PRIOS.address(), 123_456, 123_000))), fs, offset_hz, 1.0, 0.3);
+    let mut at = 5.0 + ((t0 - 5.0) / 8.0).ceil() * 8.0;
+    while at < t0 + x.len() as f64 / fs {
+        for (o, v) in x.iter_mut().skip(((at - t0) * fs) as usize).zip(&packet) {
+            *o += *v;
+        }
+        at += 8.0;
+    }
+}
+
 /// The demo's gas meter, in mode N.
 pub const DEMO_GAS: Meter = Meter { maker: *b"XQZ", number: 20_261_222, version: 0x30, kind: 0x03 };
 
@@ -671,6 +774,30 @@ mod tests {
         let got = scan(&x, fs, 0.0);
         assert_eq!(got.len(), 1);
         assert_eq!((&got[0].maker[..], &got[0].number[..], got[0].kind, got[0].encrypted), ("HEA", "01234567", 4, Some(true)));
+    }
+
+    #[test]
+    fn a_prios_water_meter_reads_its_registers() {
+        let body = prios_body(&DEMO_PRIOS.address(), 123_456, 123_000);
+        // noise, a frequency offset and clock drift, as the project asks of a decoder
+        for (fs, rate, off) in [(2.4e6, 1.0, -300e3), (1e6, 1.05, 60e3), (4e6, 0.95, 0.2 * 4e6)] {
+            let x = capture(&modulate(&chips_t(&DEMO_PRIOS.frame_a(&body)), fs, off + 15e3, rate, 0.3), 4, fs, 13.0, 7);
+            let got = scan(&x, fs, off);
+            assert!(!got.is_empty(), "{fs} {rate}");
+            let r = got[0].readings.as_ref().expect("readings");
+            assert_eq!((r.total_l, r.prev_l), (123_456, Some(123_000)), "{fs} {rate}");
+        }
+    }
+
+    #[test]
+    fn an_encrypted_meter_yields_no_readings() {
+        // the plain demo meter sends a real-encryption header, not PRIOS: no readings come out
+        let short = [vec![0x7A, 0x01, 0x00, 0x00, 0x05], vec![0x5A; 27]].concat();
+        let fs = 2e6;
+        let x = capture(&modulate(&chips_t(&DEMO.frame_a(&short)), fs, 20e3, 1.0, 0.3), 3, fs, 14.0, 4);
+        let got = scan(&x, fs, 0.0);
+        assert!(!got.is_empty());
+        assert!(got.iter().all(|m| m.readings.is_none()), "{got:?}");
     }
 
     #[test]
