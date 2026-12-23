@@ -242,15 +242,43 @@ pub(crate) fn equalise(map: &SymbolMap, sign: f32, at: &dyn Fn(usize) -> Complex
     let noise = (residual * a * a).max(1e-12);
     let first = map.grid[0].0;
     let last = smooth.len() - 1;
+    // the turn put back, carrier by carrier: the data carriers come in order
+    let (mut turn, mut kt) = (Complex32::new(1.0, 0.0), 0usize);
+    let step_turn = Complex32::from_polar(1.0, slope);
     map.data
         .iter()
         .map(|&k| {
+            if k < kt || k - kt > 64 {
+                (turn, kt) = (Complex32::from_polar(1.0, slope * k as f32), k);
+            }
+            while kt < k {
+                (turn, kt) = (turn * step_turn, kt + 1);
+            }
             let i = k.saturating_sub(first).min(last);
-            let h = smooth[i] * Complex32::from_polar(1.0, slope * k as f32);
+            let h = smooth[i] * turn;
             let w = h.norm_sqr();
             (if w > 0.0 { at(k) / h } else { Complex32::default() }, w / noise)
         })
         .collect()
+}
+
+/// The frequency interleaver's permutation, kept: every symbol of a frame needs one of two.
+fn permutation(fft: usize, ndata: usize, odd: bool) -> std::rc::Rc<Vec<usize>> {
+    thread_local! {
+        static KEPT: std::cell::RefCell<Vec<((usize, usize, bool), std::rc::Rc<Vec<usize>>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        if let Some((_, h)) = k.iter().find(|(key, _)| *key == (fft, ndata, odd)) {
+            return h.clone();
+        }
+        let h = std::rc::Rc::new(t2::freq_permutation(fft, ndata, odd));
+        if k.len() >= 8 {
+            k.remove(0);
+        }
+        k.push(((fft, ndata, odd), h.clone()));
+        h
+    })
 }
 
 /// The cells of a frame that PLPs may use, in the order of their addresses (clause 8.3.6.2): what is left of the P2
@@ -270,14 +298,20 @@ fn frame_cells(x: &[Complex32], fs: f64, lock: &Lock, lay: &DataLayout, fft: &Ar
     }
     let tau = 2.0 * std::f64::consts::PI;
     let mut y = vec![Complex32::default(); n];
+    // the window starts a quarter of the guard early: each carrier turns by as much
+    let early: Vec<Complex32> =
+        (0..n).map(|k| Complex32::from_polar(1.0, (tau * back as f64 * (k as f64 - lay.kc as f64) / n as f64) as f32)).collect();
+    let dw = rustfft::num_complex::Complex64::from_polar(1.0, -tau * lock.freq_hz / fs);
     for l in np2..lf {
         let s = lock.start + l * (n + tg) + tg - back;
-        for (i, v) in y.iter_mut().enumerate() {
-            *v = x[s + i] * Complex32::from_polar(1.0, (-tau * lock.freq_hz * (s + i) as f64 / fs) as f32);
+        let mut w = rustfft::num_complex::Complex64::from_polar(1.0, -tau * lock.freq_hz * s as f64 / fs);
+        for (v, &xi) in y.iter_mut().zip(&x[s..s + n]) {
+            *v = xi * Complex32::new(w.re as f32, w.im as f32);
+            w *= dw;
         }
         fft.process(&mut y);
         let bin = |k: usize| (k as i64 - lay.kc as i64 + lock.whole).rem_euclid(n as i64) as usize;
-        let at = |k: usize| y[bin(k)] * Complex32::from_polar(1.0, (tau * back as f64 * (k as f64 - lay.kc as f64) / n as f64) as f32);
+        let at = |k: usize| y[bin(k)] * early[k.min(n - 1)];
         let sign = if pn_chip(l) { -1.0 } else { 1.0 };
         let (map, used) = match &lay.closing {
             Some((m, cfc)) if l == lf - 1 => (m, *cfc),
@@ -287,7 +321,7 @@ fn frame_cells(x: &[Complex32], fs: f64, lock: &Lock, lay: &DataLayout, fft: &Ar
             }
         };
         let cells = equalise(map, sign, &at);
-        let h = t2::freq_permutation(n, cells.len(), l % 2 == 1);
+        let h = permutation(n, cells.len(), l % 2 == 1);
         let mut c = t2::deinterleave(&cells, &h, n, l);
         c.truncate(used);
         out.extend(c);
@@ -404,22 +438,21 @@ fn rotation(eta: usize) -> Complex32 {
 }
 
 /// LLRs of a rotated cell whose real and imaginary parts came through different carriers: each axis has its own
-/// signal-to-noise ratio. Exact over every point of the constellation.
+/// signal-to-noise ratio. Max-log over every point of the constellation: the nearest point with the bit 1 against the
+/// nearest with 0, which decodes as well as the exact sum and costs no logarithms.
 fn demap_rotated(re: (f32, f32), im: (f32, f32), points: &[Complex32], eta: usize, out: &mut [f32], m: &mut [f32]) {
-    let mut top = f32::NEG_INFINITY;
-    for (mm, p) in m.iter_mut().zip(points) {
-        *mm = -re.1 * (re.0 - p.re) * (re.0 - p.re) - im.1 * (im.0 - p.im) * (im.0 - p.im);
-        top = top.max(*mm);
+    for (d, p) in m.iter_mut().zip(points) {
+        *d = re.1 * (re.0 - p.re) * (re.0 - p.re) + im.1 * (im.0 - p.im) * (im.0 - p.im);
     }
-    for v in m.iter_mut() {
-        *v = (*v - top).exp();
-    }
+    // bit i of the point's index is 0 in runs of 2^(eta-1-i) points, 1 in the next run
     for (i, o) in out.iter_mut().enumerate().take(eta) {
-        let (mut s0, mut s1) = (0f32, 0f32);
-        for (s, &e) in m.iter().enumerate() {
-            if s >> (eta - 1 - i) & 1 == 0 { s0 += e } else { s1 += e }
+        let run = 1 << (eta - 1 - i);
+        let (mut d0, mut d1) = (f32::INFINITY, f32::INFINITY);
+        for pair in m.chunks_exact(2 * run) {
+            d0 = pair[..run].iter().fold(d0, |a, &b| a.min(b));
+            d1 = pair[run..].iter().fold(d1, |a, &b| a.min(b));
         }
-        *o = s0.max(1e-30).ln() - s1.max(1e-30).ln();
+        *o = d1 - d0;
     }
 }
 
@@ -535,6 +568,8 @@ struct PlpDecoder {
     packets: Packets,
     demux: Demux,
     read: PlpRead,
+    /// LLRs of blocks waiting to be decoded together.
+    pending: Vec<Vec<f32>>,
 }
 
 fn eta_of(modulation: u8) -> Option<usize> {
@@ -576,6 +611,7 @@ impl PlpDecoder {
             packets: Packets::default(),
             demux: Demux::new(),
             read: PlpRead { id: c.id, ..Default::default() },
+            pending: Vec::new(),
         })
     }
 
@@ -610,8 +646,10 @@ impl PlpDecoder {
                 self.block(&g);
             }
         }
+        self.decode();
     }
 
+    /// One FEC block's cells to LLRs, decoded with the next ones.
     fn block(&mut self, g: &[(Complex32, f32)]) {
         if self.done() {
             return;
@@ -632,20 +670,35 @@ impl PlpDecoder {
                 llr[self.order[q * eta + i] as usize] = v.clamp(-50.0, 50.0);
             }
         }
-        self.read.blocks += 1;
-        let ok = self.dec.decode_fast(&mut llr, 50);
-        let bits: Vec<u8> = llr[..self.code.k].iter().map(|&v| (v < 0.0) as u8).collect();
-        let kbch = self.code.kbch;
-        if !ok || self.code.bch_parity(&bits[..kbch]) != bits[kbch..] {
-            self.packets.lost(&mut self.demux);
+        self.pending.push(llr);
+        if self.pending.len() == dvb_fec::LANES {
+            self.decode();
+        }
+    }
+
+    /// The waiting blocks, all at once, through to packets in their order.
+    fn decode(&mut self) {
+        if self.pending.is_empty() {
             return;
         }
-        self.read.good += 1;
-        let mut bb = bits[..kbch].to_vec();
-        for (b, s) in bb.iter_mut().zip(dvb_fec::bb_scrambler()) {
-            *b ^= s;
+        let mut blocks = std::mem::take(&mut self.pending);
+        let mut lanes: Vec<&mut [f32]> = blocks.iter_mut().map(Vec::as_mut_slice).collect();
+        let ok = self.dec.decode_lanes(&mut lanes, 50);
+        let kbch = self.code.kbch;
+        for (llr, ok) in blocks.iter().zip(ok) {
+            self.read.blocks += 1;
+            let bits: Vec<u8> = llr[..self.code.k].iter().map(|&v| (v < 0.0) as u8).collect();
+            if !ok || self.code.bch_parity(&bits[..kbch]) != bits[kbch..] {
+                self.packets.lost(&mut self.demux);
+                continue;
+            }
+            self.read.good += 1;
+            let mut bb = bits[..kbch].to_vec();
+            for (b, s) in bb.iter_mut().zip(dvb_fec::bb_scrambler()) {
+                *b ^= s;
+            }
+            self.packets.frame(&bb, &mut self.demux);
         }
-        self.packets.frame(&bb, &mut self.demux);
     }
 }
 

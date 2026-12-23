@@ -1388,21 +1388,27 @@ pub(crate) fn smooth_channel(reg: &[Complex32], step: usize) -> Vec<Complex32> {
     }
     let l = 2 * m - 2;
     let mut cir: Vec<Complex32> = reg.iter().copied().chain(reg[1..m - 1].iter().rev().copied()).collect();
-    let mut planner = rustfft::FftPlanner::<f32>::new();
-    planner.plan_fft_inverse(l).process(&mut cir);
+    // the plans are kept: planning an FFT whose length is not a power of two costs more than running it
+    thread_local! {
+        static PLANNER: std::cell::RefCell<rustfft::FftPlanner<f32>> = std::cell::RefCell::new(rustfft::FftPlanner::new());
+    }
+    let (inverse, forward) = PLANNER.with(|p| {
+        let mut p = p.borrow_mut();
+        (p.plan_fft_inverse(l), p.plan_fft_forward(l * step))
+    });
+    inverse.process(&mut cir);
     let power: Vec<f32> = cir.iter().map(|v| v.norm_sqr()).collect();
     let mut sorted = power.clone();
-    sorted.sort_by(f32::total_cmp);
     // most taps hold only noise, so the median tells its level; a noise tap passes 10 times the median once in a
     // thousand
-    let keep = sorted[l / 2] * 10.0;
+    let keep = *sorted.select_nth_unstable_by(l / 2, f32::total_cmp).1 * 10.0;
     let mut full = vec![Complex32::default(); l * step];
     for (i, (&v, &p)) in cir.iter().zip(&power).enumerate() {
         if p > keep {
             full[if i < l / 2 { i } else { i + l * (step - 1) }] = v / l as f32;
         }
     }
-    planner.plan_fft_forward(l * step).process(&mut full);
+    forward.process(&mut full);
     full.truncate((m - 1) * step + 1);
     full
 }

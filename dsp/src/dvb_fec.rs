@@ -303,6 +303,354 @@ impl Decoder {
     }
 }
 
+// ---------- many codewords at once ----------
+
+/// Codewords [`Decoder::decode_lanes`] decodes side by side, one in each 16-bit lane of two 128-bit vectors.
+pub const LANES: usize = 16;
+
+/// The LLR the 16-bit decoder's step stands for.
+const LANE_SCALE: f32 = 16.0;
+
+/// Offset min-sum: what each check-to-bit message loses, in steps (3/8 of an LLR unit). On the blocks of a real DVB-T2
+/// multiplex with 12 % of its bits wrong before decoding, 3/16 to 1/2 decoded every block where float normalised
+/// min-sum lost one in twenty; and 8-bit values, saturating as the beliefs grew, lost half of them.
+const LANE_OFFSET: i16 = 6;
+
+/// The most bits one parity check of any code holds.
+const MAX_DEGREE: usize = 64;
+
+/// Eight 16-bit lanes, in the vector instructions of the target: NEON, WebAssembly's SIMD128, or plain arrays.
+mod w {
+    #[cfg(target_arch = "aarch64")]
+    mod imp {
+        use core::arch::aarch64::*;
+
+        #[derive(Clone, Copy)]
+        pub struct W(int16x8_t);
+
+        #[allow(unused_unsafe)]
+        impl W {
+            #[inline(always)]
+            pub fn new(a: [i16; 8]) -> W {
+                W(unsafe { core::mem::transmute::<[i16; 8], int16x8_t>(a) })
+            }
+            #[inline(always)]
+            pub fn lanes(self) -> [i16; 8] {
+                unsafe { core::mem::transmute::<int16x8_t, [i16; 8]>(self.0) }
+            }
+            #[inline(always)]
+            pub fn splat(x: i16) -> W {
+                W(unsafe { vdupq_n_s16(x) })
+            }
+            #[inline(always)]
+            pub fn adds(self, b: W) -> W {
+                W(unsafe { vqaddq_s16(self.0, b.0) })
+            }
+            #[inline(always)]
+            pub fn subs(self, b: W) -> W {
+                W(unsafe { vqsubq_s16(self.0, b.0) })
+            }
+            #[inline(always)]
+            pub fn sub(self, b: W) -> W {
+                W(unsafe { vsubq_s16(self.0, b.0) })
+            }
+            /// |x|, saturating.
+            #[inline(always)]
+            pub fn abs(self) -> W {
+                W(unsafe { vqabsq_s16(self.0) })
+            }
+            #[inline(always)]
+            pub fn min(self, b: W) -> W {
+                W(unsafe { vminq_s16(self.0, b.0) })
+            }
+            #[inline(always)]
+            pub fn max(self, b: W) -> W {
+                W(unsafe { vmaxq_s16(self.0, b.0) })
+            }
+            /// All ones where self < b.
+            #[inline(always)]
+            pub fn lt(self, b: W) -> W {
+                W(unsafe { vreinterpretq_s16_u16(vcltq_s16(self.0, b.0)) })
+            }
+            #[inline(always)]
+            pub fn eq(self, b: W) -> W {
+                W(unsafe { vreinterpretq_s16_u16(vceqq_s16(self.0, b.0)) })
+            }
+            /// `a` where the mask is set, else `b`.
+            #[inline(always)]
+            pub fn select(mask: W, a: W, b: W) -> W {
+                W(unsafe { vbslq_s16(vreinterpretq_u16_s16(mask.0), a.0, b.0) })
+            }
+            #[inline(always)]
+            pub fn xor(self, b: W) -> W {
+                W(unsafe { veorq_s16(self.0, b.0) })
+            }
+            #[inline(always)]
+            pub fn or(self, b: W) -> W {
+                W(unsafe { vorrq_s16(self.0, b.0) })
+            }
+            /// All ones in a negative lane, else zero.
+            #[inline(always)]
+            pub fn sign(self) -> W {
+                W(unsafe { vshrq_n_s16::<15>(self.0) })
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    mod imp {
+        use core::arch::wasm32::*;
+
+        #[derive(Clone, Copy)]
+        pub struct W(v128);
+
+        impl W {
+            #[inline(always)]
+            pub fn new(a: [i16; 8]) -> W {
+                W(i16x8(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]))
+            }
+            #[inline(always)]
+            pub fn lanes(self) -> [i16; 8] {
+                // SAFETY: a v128 is 16 bytes of any bit pattern
+                unsafe { core::mem::transmute::<v128, [i16; 8]>(self.0) }
+            }
+            #[inline(always)]
+            pub fn splat(x: i16) -> W {
+                W(i16x8_splat(x))
+            }
+            #[inline(always)]
+            pub fn adds(self, b: W) -> W {
+                W(i16x8_add_sat(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn subs(self, b: W) -> W {
+                W(i16x8_sub_sat(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn sub(self, b: W) -> W {
+                W(i16x8_sub(self.0, b.0))
+            }
+            /// |x|, saturating: the abs of -32768 would stay negative.
+            #[inline(always)]
+            pub fn abs(self) -> W {
+                W(i16x8_abs(i16x8_max(self.0, i16x8_splat(-i16::MAX))))
+            }
+            #[inline(always)]
+            pub fn min(self, b: W) -> W {
+                W(i16x8_min(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn max(self, b: W) -> W {
+                W(i16x8_max(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn lt(self, b: W) -> W {
+                W(i16x8_lt(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn eq(self, b: W) -> W {
+                W(i16x8_eq(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn select(mask: W, a: W, b: W) -> W {
+                W(v128_bitselect(a.0, b.0, mask.0))
+            }
+            #[inline(always)]
+            pub fn xor(self, b: W) -> W {
+                W(v128_xor(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn or(self, b: W) -> W {
+                W(v128_or(self.0, b.0))
+            }
+            #[inline(always)]
+            pub fn sign(self) -> W {
+                W(i16x8_shr(self.0, 15))
+            }
+        }
+    }
+
+    #[cfg(not(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128"))))]
+    mod imp {
+        #[derive(Clone, Copy)]
+        pub struct W([i16; 8]);
+
+        #[inline(always)]
+        fn map(a: W, b: W, f: impl Fn(i16, i16) -> i16) -> W {
+            W(core::array::from_fn(|i| f(a.0[i], b.0[i])))
+        }
+
+        impl W {
+            pub fn new(a: [i16; 8]) -> W {
+                W(a)
+            }
+            pub fn lanes(self) -> [i16; 8] {
+                self.0
+            }
+            pub fn splat(x: i16) -> W {
+                W([x; 8])
+            }
+            pub fn adds(self, b: W) -> W {
+                map(self, b, i16::saturating_add)
+            }
+            pub fn subs(self, b: W) -> W {
+                map(self, b, i16::saturating_sub)
+            }
+            pub fn sub(self, b: W) -> W {
+                map(self, b, i16::wrapping_sub)
+            }
+            pub fn abs(self) -> W {
+                map(self, self, |a, _| a.saturating_abs())
+            }
+            pub fn min(self, b: W) -> W {
+                map(self, b, i16::min)
+            }
+            pub fn max(self, b: W) -> W {
+                map(self, b, i16::max)
+            }
+            pub fn lt(self, b: W) -> W {
+                map(self, b, |a, b| -((a < b) as i16))
+            }
+            pub fn eq(self, b: W) -> W {
+                map(self, b, |a, b| -((a == b) as i16))
+            }
+            pub fn select(mask: W, a: W, b: W) -> W {
+                W(core::array::from_fn(|i| (mask.0[i] & a.0[i]) | (!mask.0[i] & b.0[i])))
+            }
+            pub fn xor(self, b: W) -> W {
+                map(self, b, |a, b| a ^ b)
+            }
+            pub fn or(self, b: W) -> W {
+                map(self, b, |a, b| a | b)
+            }
+            pub fn sign(self) -> W {
+                map(self, self, |a, _| a >> 15)
+            }
+        }
+    }
+
+    pub use imp::W;
+}
+
+use w::W;
+
+/// One bit, or one edge, of [`LANES`] codewords.
+#[derive(Clone, Copy)]
+struct V([W; 2]);
+
+impl V {
+    fn zero() -> V {
+        V([W::splat(0); 2])
+    }
+
+    fn lanes(&self) -> [i16; LANES] {
+        let (a, b) = (self.0[0].lanes(), self.0[1].lanes());
+        core::array::from_fn(|i| if i < 8 { a[i] } else { b[i - 8] })
+    }
+}
+
+/// Every one of the first `lanes` lanes has its sign bit clear.
+fn lanes_clear(v: &V, lanes: usize) -> bool {
+    v.lanes()[..lanes].iter().all(|&x| x >= 0)
+}
+
+impl Decoder {
+    /// Layered offset min-sum on up to [`LANES`] codewords at once, in saturating 16-bit arithmetic on SIMD vectors:
+    /// each step does the same to every codeword, so one pass over the checks serves them all. `blocks` hold LLRs as
+    /// [`Decoder::decode`] takes them (no wider than ±2 000). A block whose checks all hold gets its a-posteriori values
+    /// back (their signs are the bits); the others are left as they were. Says which.
+    pub fn decode_lanes(&self, blocks: &mut [&mut [f32]], max_iter: usize) -> Vec<bool> {
+        let (n, lanes) = (self.n, blocks.len());
+        assert!(lanes <= LANES);
+        let mut llr = vec![V::zero(); n];
+        let mut q = [0i16; LANES];
+        for (k, v) in llr.iter_mut().enumerate() {
+            for (l, b) in blocks.iter().enumerate() {
+                q[l] = (b[k] * LANE_SCALE).round().clamp(-32_000.0, 32_000.0) as i16;
+            }
+            *v = V([W::new(q[..8].try_into().unwrap()), W::new(q[8..].try_into().unwrap())]);
+        }
+        let mut r = vec![V::zero(); self.vars.len()];
+        let mut q = [V::zero(); MAX_DEGREE];
+        let (zero, off, top) = (W::splat(0), W::splat(LANE_OFFSET), W::splat(i16::MAX));
+        for _ in 0..max_iter {
+            // the sign bit of each lane: some check failed in it as the check was left
+            let mut fail = V::zero();
+            for j in 0..self.start.len() - 1 {
+                let (a, b) = (self.start[j] as usize, self.start[j + 1] as usize);
+                let (bits, msgs) = (&self.vars[a..b], &mut r[a..b]);
+                let q = &mut q[..bits.len()];
+                // the two smallest magnitudes, where the smallest is, and the parity of the signs
+                let (mut min1, mut min2, mut at, mut sign) = ([top; 2], [top; 2], [zero; 2], [zero; 2]);
+                for (t, ((&v, m), x)) in bits.iter().zip(msgs.iter()).zip(q.iter_mut()).enumerate() {
+                    let tt = W::splat(t as i16);
+                    let p = &llr[v as usize];
+                    for h in 0..2 {
+                        let xh = p.0[h].subs(m.0[h]);
+                        x.0[h] = xh;
+                        let mag = xh.abs();
+                        let lt1 = mag.lt(min1[h]);
+                        min2[h] = W::select(lt1, min1[h], mag.min(min2[h]));
+                        min1[h] = mag.min(min1[h]);
+                        at[h] = W::select(lt1, tt, at[h]);
+                        sign[h] = sign[h].xor(xh);
+                    }
+                }
+                let mut odd = [zero; 2];
+                for (t, ((&v, m), x)) in bits.iter().zip(msgs.iter_mut()).zip(q.iter()).enumerate() {
+                    let tt = W::splat(t as i16);
+                    let mut post = V::zero();
+                    for h in 0..2 {
+                        let mag = W::select(at[h].eq(tt), min2[h], min1[h]).subs(off).max(zero);
+                        // negated where the other bits' signs multiply to minus
+                        let neg = sign[h].xor(x.0[h]).sign();
+                        let new = mag.xor(neg).sub(neg);
+                        m.0[h] = new;
+                        post.0[h] = x.0[h].adds(new);
+                        odd[h] = odd[h].xor(post.0[h]);
+                    }
+                    llr[v as usize] = post;
+                }
+                for h in 0..2 {
+                    fail.0[h] = fail.0[h].or(odd[h]);
+                }
+            }
+            // each check held as it was left; whether all still do after the later ones changed their bits
+            if lanes_clear(&fail, lanes) && lanes_clear(&self.lanes_failing(&llr), lanes) {
+                break;
+            }
+        }
+        let bad = self.lanes_failing(&llr).lanes();
+        let mut ok = vec![false; lanes];
+        for (l, b) in blocks.iter_mut().enumerate() {
+            if bad[l] >= 0 {
+                ok[l] = true;
+                for (x, v) in b.iter_mut().zip(&llr) {
+                    *x = v.lanes()[l] as f32 / LANE_SCALE;
+                }
+            }
+        }
+        ok
+    }
+
+    /// The sign bit of each lane: some check fails in it.
+    fn lanes_failing(&self, llr: &[V]) -> V {
+        let mut bad = V::zero();
+        for j in 0..self.start.len() - 1 {
+            let mut odd = V::zero();
+            for &v in &self.vars[self.start[j] as usize..self.start[j + 1] as usize] {
+                for h in 0..2 {
+                    odd.0[h] = odd.0[h].xor(llr[v as usize].0[h]);
+                }
+            }
+            for h in 0..2 {
+                bad.0[h] = bad.0[h].or(odd.0[h]);
+            }
+        }
+        bad
+    }
+}
+
 /// The polynomials g1..g12 of the short FECFRAME's BCH codes (table 7(b)), as their exponents with coefficient 1.
 const BCH_SHORT: [&[u8]; 12] = [
     &[0, 1, 3, 5, 14],
@@ -1294,6 +1642,40 @@ mod tests {
             assert!(dec.decode_fast(&mut fast, 50));
             assert!(fast.iter().zip(&cw).all(|(&l, &b)| (l < 0.0) == (b == 1)));
         }
+    }
+
+    #[test]
+    fn lanes_decode_side_by_side_and_leave_what_they_cannot() {
+        let code = &NORMAL[1];
+        let dec = code.decoder();
+        let words: Vec<Vec<u8>> = (0..5u64)
+            .map(|w| {
+                let mut st = w * 7 + 3;
+                let info: Vec<u8> = (0..code.k)
+                    .map(|_| {
+                        st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (st >> 33) as u8 & 1
+                    })
+                    .collect();
+                code.encode(&info)
+            })
+            .collect();
+        // four a little above the threshold, the third far below it
+        let sent: Vec<Vec<f32>> =
+            words.iter().enumerate().map(|(w, cw)| noisy(cw, if w == 2 { 1.4 } else { 0.68 }, 20 + w as u64)).collect();
+        let mut got = sent.clone();
+        let mut lanes: Vec<&mut [f32]> = got.iter_mut().map(Vec::as_mut_slice).collect();
+        let ok = dec.decode_lanes(&mut lanes, 50);
+        assert_eq!(ok, [true, true, false, true, true]);
+        for w in [0, 1, 3, 4] {
+            assert!(got[w].iter().zip(&words[w]).all(|(&l, &b)| (l < 0.0) == (b == 1)), "{w}");
+        }
+        assert_eq!(got[2], sent[2]);
+        // a full set of lanes
+        let mut many: Vec<Vec<f32>> = (0..LANES).map(|w| noisy(&words[w % 5], 0.6, 40 + w as u64)).collect();
+        let mut lanes: Vec<&mut [f32]> = many.iter_mut().map(Vec::as_mut_slice).collect();
+        assert!(dec.decode_lanes(&mut lanes, 50).iter().all(|&ok| ok));
+        assert!(many.iter().enumerate().all(|(w, l)| l.iter().zip(&words[w % 5]).all(|(&l, &b)| (l < 0.0) == (b == 1))));
     }
 
     fn noisy(cw: &[u8], sigma: f32, seed: u64) -> Vec<f32> {
