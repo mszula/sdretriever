@@ -45,7 +45,7 @@ export function settingsFor(mode: ListenMode, prev?: ListenSettings): ListenSett
 const FM_CLASSES = new Set(["fm_broadcast", "fm_broadcast_mono", "fm_wide"]);
 /** Analogue two-way radio, as decoders heard it. */
 const NFM_CLASSES = new Set(["fm_voice"]);
-const AM_CLASSES = new Set(["am", "am_voice", "carrier"]);
+const AM_CLASSES = new Set(["am", "am_voice", "am_broadcast", "carrier"]);
 
 /** A first guess at how to listen to a signal: what recognition says, else its width. */
 export function guessMode(e: Entry): ListenMode {

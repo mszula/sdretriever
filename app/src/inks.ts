@@ -129,6 +129,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   ofdm_dvbt: "tv",
   am: "am",
   am_voice: "am",
+  am_broadcast: "am",
   carrier: "carrier",
   narrow_constant: "cw",
   narrow_constant_bursts: "cw",

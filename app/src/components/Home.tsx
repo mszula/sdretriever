@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 
 import { dmeName } from "../analogue.ts";
+import { drmName } from "../drm.ts";
 import { isBtc } from "../btc.ts";
 import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
@@ -354,6 +355,8 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
         const n = e.identity!.dab!.services.filter((s) => s.label).length;
         one(e, e.identity!.dab!.ensemble ?? tr("DAB ensemble"), n ? trn(n, "{n} station", "{n} stations") : "DAB+");
       }
+      for (const e of entries.filter((x) => x.identity?.drm)) one(e, e.emitter?.label || drmName(e.identity!.drm!) || freqText(shownFreq(e)), "DRM");
+      for (const e of entries.filter((x) => x.identity?.class === "am_broadcast").sort(byStrength)) one(e, e.emitter?.label || freqText(shownFreq(e)), "AM");
       return { headline: trn(items.length, "{n} station", "{n} stations"), items };
     }
     case "tv": {

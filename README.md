@@ -60,7 +60,7 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, DAB and DAB+, DRM | station names, what is playing, live audio (not DRM's) |
+| Radio | FM with RDS, DAB and DAB+, AM, DRM | station names, what is playing, live audio (not DRM's) |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0 | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; DVB-T and DVB-T2 programme names |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, connections nearby |

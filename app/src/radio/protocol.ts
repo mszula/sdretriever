@@ -483,6 +483,10 @@ export type AmReport = {
   modulation: number;
   rhythm: number;
   dropouts: number;
+  /** Audio power per hertz low (150–2000 Hz) over high (2.5–3.5 kHz): programme ≳ 3, a bare carrier's noise ≈ 1. */
+  tilt: number;
+  /** Share of the audio power in its strongest line: a beacon's tone ≈ 1. */
+  tonal: number;
   speech: boolean;
   seconds: number;
 };

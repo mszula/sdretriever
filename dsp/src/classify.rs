@@ -255,6 +255,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
         // VHF, is not read)
         "drm" => &[(0.148, 26.2)],
+        "am_broadcast" => &[(0.148, 26.2)],
         // 9600 bit/s packet: the amateur bands from 2 m up, where satellites send their telemetry too
         "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
@@ -682,9 +683,22 @@ pub fn confirm_dect(c: &mut Classification, r: &crate::dect::Report) {
     c.evidence.push(ev_d("dect_sync", r.syncs as f32, format!("{}", r.crc_ok)));
 }
 
-/// An AM channel looked at for speech: audio power with the rhythm of syllables and pauses makes it voice.
-pub fn confirm_am(c: &mut Classification, r: &crate::am::Report) {
-    if r.speech {
+/// AM broadcasting exists only on the long, medium and short waves, up to the 11 m band.
+const AM_BROADCAST_MAX_HZ: f64 = 26.1e6;
+
+/// An AM channel looked at for speech: audio power with the rhythm of syllables and pauses makes it voice. Below
+/// 26.1 MHz a carrier that never drops, with speech on it or audio that lies low as music's does and is no lone tone (a
+/// beacon's Morse), and that varies as programme does, is a broadcaster; above, AM is voice (the airband, CB).
+pub fn confirm_am(c: &mut Classification, r: &crate::am::Report, hz: f64) {
+    let steady = r.carrier_share >= 0.99 && r.dropouts < 0.1 && r.carrier_line > 0.3;
+    let music = r.modulation > 0.05 && r.tilt > 3.0 && r.tonal < 0.5 && r.rhythm > 0.3;
+    if hz < AM_BROADCAST_MAX_HZ && steady && (r.speech || music) {
+        c.class = "am_broadcast";
+        c.family = "broadcast";
+        c.confidence = 0.85;
+        c.evidence.push(if r.speech { ev("am_speech", r.modulation) } else { ev("am_audio", r.modulation) });
+        c.evidence.push(ev("am_carrier_share", r.carrier_share));
+    } else if r.speech {
         c.class = "am_voice";
         c.family = "voice";
         c.confidence = 0.85;

@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -28,6 +28,7 @@ const SCENE: Emitter[] = [
     db: 34 - (i % 4) * 5,
     duty: 1,
   })),
+  { mhz: 9.42, widthKhz: 9, db: 25, duty: 1 }, // an AM broadcaster on short wave, music
   { mhz: 13.81, widthKhz: 10, db: 22, duty: 1 }, // a DRM station on short wave, from far away
   { mhz: 109.3, widthKhz: 25, db: 22, duty: 1 }, // ILS localizer "IDM"
   { mhz: 113.75, widthKhz: 25, db: 26, duty: 1 }, // VOR "DMO"
@@ -247,6 +248,7 @@ const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: numbe
 ];
 const DFM_HZ = 405.3e6;
 const DRM_HZ = 13.81e6;
+const AM_STATION_HZ = 9.42e6;
 /** Just before the demo meter calls (every 8 s, from the third second on). */
 const METER_T0 = 2.8;
 /** Just before the demo gas meter calls (every 15 s, from the sixth second on). */
@@ -274,6 +276,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // the vehicles on 5.9 GHz, in a capture of their channel at its own rate
   if (fs === 10e6 && Math.abs(5900e6 - centerHz) < 1e3) {
     captured(id, synth_v2x(5900e6 - centerHz, seconds, id), fs, centerHz, 20);
+    return;
+  }
+  // an AM broadcaster on short wave
+  if (Math.abs(AM_STATION_HZ - centerHz) < fs / 2 - 20e3) {
+    captured(id, synth_am_station(fs, AM_STATION_HZ - centerHz, seconds, true, id), fs, centerHz, 20);
     return;
   }
   // a DRM broadcaster on short wave

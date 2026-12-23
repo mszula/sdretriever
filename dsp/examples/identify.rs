@@ -64,7 +64,7 @@ fn main() {
         None
     };
     if let Some(r) = &am {
-        confirm_am(&mut c, r);
+        confirm_am(&mut c, r, target);
     }
     // as wasm.rs: the 2.4 GHz channel nearest the target (the app tries its neighbours too)
     let wifi = if adsb.is_none() && ble.is_none() && (fs - 20e6).abs() < 1.0 && (2400e6..2500e6).contains(&target) {

@@ -525,4 +525,7 @@ export const decoders: Dict = {
   "{n} FAC block": { one: "{n} blocco FAC", other: "{n} blocchi FAC" },
   "{n} SDC block": { one: "{n} blocco SDC", other: "{n} blocchi SDC" },
   "mode {mode}": "modo {mode}",
+  "AM radio": "Radio AM",
+  "audio, {pct}% modulation": "audio, modulazione {pct}%",
+  "AM stations": "Stazioni AM",
 };

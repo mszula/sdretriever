@@ -1,7 +1,9 @@
-//! AM voice (airband 118–137 MHz and elsewhere), with a test for speech.
+//! AM voice (airband 118–137 MHz and elsewhere) and AM broadcasting, with a test for speech and one for programme.
 //! The signal is moved to zero, decimated to 24 kS/s, filtered to ±4 kHz (8.33 kHz channels) and its envelope
 //! taken. Speech is told by its rhythm: the
-//! audio power of syllables and pauses varies a lot from one 20 ms window to the next, noise does not.
+//! audio power of syllables and pauses varies a lot from one 20 ms window to the next, noise does not. Speech and
+//! music both put most of their power below 2 kHz, where the noise on a bare carrier spreads evenly up to the
+//! filter's edge, and neither is one steady tone, as a beacon's Morse is.
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
@@ -84,6 +86,12 @@ pub struct Report {
     /// their sidebands (a narrow channel filter turns FM's deviation into a ripple of the envelope that would pass
     /// for AM; in its pauses the carrier is bare).
     pub carrier_line: f32,
+    /// Audio power per hertz in 150–2000 Hz over that in 2.5–3.5 kHz, while the carrier is up: speech and music ≳ 3,
+    /// the noise on a bare carrier ≈ 1.
+    pub tilt: f32,
+    /// Share of the audio power in 150–4000 Hz that lies in its strongest line: a tone (a beacon's Morse, a test
+    /// tone) ≈ 1, speech and music much less.
+    pub tonal: f32,
     pub speech: bool,
     pub seconds: f32,
 }
@@ -186,7 +194,8 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     }
     let seconds = (iq.len() as f64 / fs) as f32;
     if powers.len() < 10 {
-        return Some(Report { carrier_share, modulation: 0.0, rhythm: 0.0, dropouts: 0.0, carrier_line: 0.0, speech: false, seconds });
+        let (tilt, tonal) = (0.0, 0.0);
+        return Some(Report { carrier_share, modulation: 0.0, rhythm: 0.0, dropouts: 0.0, carrier_line: 0.0, tilt, tonal, speech: false, seconds });
     }
     let (mut low, mut all) = (0usize, 0usize);
     for (i, c) in env.chunks_exact(w100).enumerate().filter(|(i, _)| up[*i]) {
@@ -205,7 +214,35 @@ pub fn analyse(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let goes_on = keyed || spread(&tenths[2..].concat()) > 0.35;
     let carrier_line = carrier_line(&z[skip..], w100, &up);
     let speech = rhythm > 0.7 && modulation > 0.08 && dropouts < 0.1 && pauses && goes_on && carrier_line > 0.3;
-    Some(Report { carrier_share, modulation, rhythm, dropouts, carrier_line, speech, seconds })
+    let (tilt, tonal) = audio_shape(env, &levels, w100, &up, rate);
+    Some(Report { carrier_share, modulation, rhythm, dropouts, carrier_line, tilt, tonal, speech, seconds })
+}
+
+/// The spectrum of the audio (the envelope over its 100 ms mean) while the carrier is up: how much more of it lies
+/// low than high (`Report::tilt`), and how much in one line (`Report::tonal`).
+fn audio_shape(env: &[f32], levels: &[f32], w100: usize, up: &[bool], rate: f64) -> (f32, f32) {
+    const N: usize = 1024;
+    let fft = rustfft::FftPlanner::new().plan_fft_forward(N);
+    let win = crate::sweep::hann(N);
+    let mut p = vec![0f64; N / 2];
+    for (i, c) in env.chunks_exact(w100).enumerate().filter(|(i, _)| up[*i]) {
+        let m = levels[i].max(1e-9);
+        for b in c.chunks_exact(N) {
+            let mut buf: Vec<Complex32> = b.iter().zip(&win).map(|(&e, &w)| Complex32::new((e - m) / m * w, 0.0)).collect();
+            fft.process(&mut buf);
+            for (k, v) in buf[..N / 2].iter().enumerate() {
+                p[k] += v.norm_sqr() as f64;
+            }
+        }
+    }
+    let bin = |hz: f64| ((hz / rate * N as f64).round() as usize).min(N / 2 - 1);
+    let mean = |lo: f64, hi: f64| p[bin(lo)..=bin(hi)].iter().sum::<f64>() / (bin(hi) - bin(lo) + 1) as f64;
+    let tilt = mean(150.0, 2000.0) / mean(2500.0, 3500.0).max(1e-30);
+    let band = &p[bin(150.0)..=bin(4000.0)];
+    let k = (0..band.len()).max_by(|&a, &b| band[a].total_cmp(&band[b])).unwrap_or(0);
+    let line: f64 = band[k.saturating_sub(1)..(k + 2).min(band.len())].iter().sum();
+    let tonal = line / band.iter().sum::<f64>().max(1e-30);
+    (tilt as f32, tonal as f32)
 }
 
 /// The share of power in the strongest line (its bin and two either side) in the 100 ms windows of `z` where the
@@ -306,11 +343,60 @@ pub fn synth_voice(rate: f64, seconds: f64, seed: u64) -> Vec<f32> {
     out
 }
 
+/// Something like music at `rate`: chords of plucked notes with their overtones, a new chord every half second or so,
+/// a bass line under them, and the level held even as a broadcaster's processing holds it.
+pub fn synth_music(rate: f64, seconds: f64, seed: u64) -> Vec<f32> {
+    let mut rng = Lcg(seed ^ 0x3C);
+    let n = (rate * seconds) as usize;
+    let mut out = vec![0f32; n];
+    let mut t = 0usize;
+    while t < n {
+        let len = ((0.35 + rng.next() * 0.3) * rate as f32) as usize;
+        let root = 110.0 * 2f32.powf((rng.next() * 12.0).floor() / 12.0);
+        // a triad an octave or two up, and the root in the bass
+        let notes = [root * 0.5, root * 2.0, root * 2.0 * 2f32.powf(4.0 / 12.0), root * 2.0 * 2f32.powf(7.0 / 12.0), root * 4.0];
+        for k in 0..len.min(n - t) {
+            let time = k as f32 / rate as f32;
+            let mut v = 0.0;
+            for (j, &f) in notes.iter().enumerate() {
+                let decay = (-time * (2.0 + j as f32)).exp();
+                for h in 1..=4 {
+                    v += decay / h as f32 * (2.0 * std::f32::consts::PI * f * h as f32 * time + j as f32).sin();
+                }
+            }
+            out[t + k] = v;
+        }
+        t += len;
+    }
+    // the processing: an automatic gain that keeps the level up between the attacks, and a soft limiter on the peaks
+    let a = (-1.0 / (0.05 * rate as f32)).exp();
+    let mut level = out.iter().take((0.05 * rate) as usize).map(|v| v.abs()).sum::<f32>() / (0.05 * rate as f32);
+    for v in &mut out {
+        level = a * level + (1.0 - a) * v.abs();
+        *v = (*v / (3.0 * level.max(1e-6))).tanh();
+    }
+    let peak = out.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-9);
+    out.iter_mut().for_each(|v| *v /= peak);
+    out
+}
+
+/// An AM broadcaster at `fs`, `offset_hz` from the centre: a carrier that never stops, with music (or speech) at 80%
+/// peak modulation, over noise of `noise` (int8 levels).
+pub fn synth_station(fs: f64, offset_hz: f64, seconds: f64, music: bool, noise: f32, seed: u64) -> Vec<u8> {
+    let audio = if music { synth_music(AUDIO_RATE_TARGET, seconds + 0.1, seed) } else { synth_voice(AUDIO_RATE_TARGET, seconds + 0.1, seed) };
+    modulate(fs, offset_hz, seconds, &audio, 1.0, 0.0, noise, seed)
+}
+
 /// An AM channel at `fs`, `offset_hz` from the centre: a keyed transmission (carrier on for `on_s`, off for
 /// `off_s`, repeating) of synthetic speech at 80% peak modulation, over noise of `noise` (int8 levels).
 pub fn synth_capture(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f64, noise: f32, seed: u64) -> Vec<u8> {
+    let voice = synth_voice(AUDIO_RATE_TARGET, seconds + 0.1, seed);
+    modulate(fs, offset_hz, seconds, &voice, on_s, off_s, noise, seed)
+}
+
+/// `audio` (at 24 kHz) on a carrier keyed as `synth_capture` says.
+fn modulate(fs: f64, offset_hz: f64, seconds: f64, voice: &[f32], on_s: f64, off_s: f64, noise: f32, seed: u64) -> Vec<u8> {
     let rate = AUDIO_RATE_TARGET;
-    let voice = synth_voice(rate, seconds + 0.1, seed);
     let n = (fs * seconds) as usize;
     let mut rng = Lcg(seed ^ 0x5A);
     let step = 2.0 * std::f64::consts::PI * offset_hz / fs;
@@ -353,6 +439,40 @@ mod tests {
         }
         let r = analyse(&cs8_to_complex(&flat), fs, 200e3).unwrap();
         assert!(!r.speech && r.modulation < 0.05, "{r:?}");
+    }
+
+    /// A broadcaster's programme is told from the noise on a bare carrier and from a beacon's keyed tone, music as well
+    /// as speech.
+    #[test]
+    fn programme_lies_low_and_is_no_tone() {
+        let fs = 2.28e6;
+        for music in [true, false] {
+            for seed in 1..4 {
+                let r = analyse(&cs8_to_complex(&synth_station(fs, 200e3, 2.0, music, 3.0, seed)), fs, 200e3).unwrap();
+                // the made-up voice keeps one pitch a syllable, so its harmonics stand out more than a person's do
+                assert!(r.carrier_share == 1.0 && r.tilt > 3.0 && (!music || r.tonal < 0.3), "music {music}, seed {seed}: {r:?}");
+                assert!(r.speech != music, "music {music}, seed {seed}: {r:?}");
+            }
+        }
+        // a weak bare carrier: its noise is audio of a kind, but flat
+        let mut rng = Lcg(5);
+        let carrier: Vec<Complex32> = (0..(fs * 2.0) as usize)
+            .map(|i| Complex32::from_polar(0.03, (2.0 * std::f64::consts::PI * (200e3 * i as f64 / fs).fract()) as f32) + Complex32::new(0.04 * rng.gauss(), 0.04 * rng.gauss()))
+            .collect();
+        let r = analyse(&carrier, fs, 200e3).unwrap();
+        assert!(r.modulation > 0.05 && r.tilt < 1.5, "{r:?}");
+        // a non-directional beacon: a steady carrier and its name in Morse on a 1020 Hz tone
+        let morse = [1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0]; // dots and dashes of 100 ms
+        let beacon: Vec<Complex32> = (0..(fs * 2.0) as usize)
+            .map(|i| {
+                let t = i as f64 / fs;
+                let key = morse[(t / 0.1) as usize % morse.len()] as f64;
+                let a = 0.3 * (1.0 + 0.5 * key * (2.0 * std::f64::consts::PI * 1020.0 * t).sin());
+                Complex32::from_polar(a as f32, (2.0 * std::f64::consts::PI * (200e3 * t).fract()) as f32) + Complex32::new(0.01 * rng.gauss(), 0.01 * rng.gauss())
+            })
+            .collect();
+        let r = analyse(&beacon, fs, 200e3).unwrap();
+        assert!(r.tonal > 0.7, "{r:?}");
     }
 
     #[test]

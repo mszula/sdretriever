@@ -108,6 +108,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names and streams, the programme on now | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
+| AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 
 RadioText+ tags parts of the RadioText, such as the artist and the title, in a group that a 3A group announces.
@@ -178,6 +179,14 @@ PLP's first four blocks all failed. The SDT comes every second or two, so a look
 look read, so the names come with a later one. The demo's multiplexes are made the same way forwards, from made-up
 transport streams. On a real multiplex with 64-QAM at 3/5, all 192 blocks of six frames decode with no errored
 packet; a 256-QAM PLP at 3/4 with an L1 MER of 8 dB does not decode.
+
+AM broadcasting exists only up to 26.1 MHz, so `am.rs` names an AM signal a broadcaster only below that, and only
+when its carrier stays up for the whole capture: two-way radio keys off between overs, and CB, just above, is voice.
+Speech on it is told as for voice. Music has no rhythm of syllables, so it counts when the audio (the envelope over
+its mean) puts at least three times more power per hertz below 2 kHz than in 2.5 to 3.5 kHz, as speech and music do,
+while the noise on a bare carrier spreads evenly; when no single line holds half of it, as a beacon's Morse tone
+would; and when its loudness varies more than noise does. A transmission of two-way radio longer than the capture still
+passes for a broadcaster. Checked on synthetic speech and music, a bare carrier and a beacon only.
 
 DRM (ETSI ES 201 980) is OFDM in a broadcast channel of 4.5 to 20 kHz. `drm.rs` brings the signal to 48 kHz, where
 every mode's symbol is a whole number of samples, and finds it by the three tones every mode sends 750, 2250 and 3000

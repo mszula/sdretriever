@@ -6,6 +6,7 @@ import { categoryLabel } from "../ble.ts";
 import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
+import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
 import { droneFacts, droneName, type HeardDrone } from "../drones.ts";
@@ -140,7 +141,9 @@ function RadioSummary({ entries, selected }: Props) {
   const channel = useChannelRow();
   const fm = entries.filter((e) => e.identity?.class.startsWith("fm_broadcast")).sort(byFreq);
   const dab = entries.filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab").sort(byFreq);
-  if (!fm.length && !dab.length) return <Nothing idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />;
+  const am = entries.filter((e) => e.identity?.class === "am_broadcast").sort(byFreq);
+  const drm = entries.filter((e) => e.identity?.drm).sort(byFreq);
+  if (!fm.length && !dab.length && !am.length && !drm.length) return <Nothing idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />;
   return (
     <>
       {fm.length > 0 && (
@@ -152,6 +155,22 @@ function RadioSummary({ entries, selected }: Props) {
       {dab.map((e) => (
         <Ensemble key={e.key} e={e} selected={selected} />
       ))}
+      {am.length > 0 && (
+        <Part title={tr("AM stations")} note={trn(am.length, "{n} station", "{n} stations")}>
+          <Rows selected={selected} items={am.map((e) => ({ ...channel(e, "am", e.emitter?.label || freqText(shownFreq(e))), side: e.emitter?.label ? freqText(shownFreq(e)) : undefined }))} />
+        </Part>
+      )}
+      {drm.length > 0 && (
+        <Part title="DRM" note={trn(drm.length, "{n} station", "{n} stations")}>
+          <Rows
+            selected={selected}
+            items={drm.map((e) => {
+              const name = e.emitter?.label || drmName(e.identity!.drm!) || freqText(shownFreq(e));
+              return { ...rowOf(e), name, sub: e.identity!.drm!.services.map(serviceName).filter((n) => n !== name).join(", ") || undefined };
+            })}
+          />
+        </Part>
+      )}
     </>
   );
 }

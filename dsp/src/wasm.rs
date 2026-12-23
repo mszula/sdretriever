@@ -724,7 +724,7 @@ impl Identifier {
             let am_at = (tetra.is_none() && drm.is_none() && am_candidate(&classification, &f)).then(|| crate::am::carrier_offset(&iq, fs, *off));
             let am = am_at.and_then(|at| crate::am::analyse(&iq, fs, at));
             if let Some(r) = &am {
-                classify::confirm_am(&mut classification, r);
+                classify::confirm_am(&mut classification, r, center_hz + am_at.unwrap_or(*off));
             }
             let wifi = if adsb.is_none() && ble.is_none() { wifi_report(&iq, fs, center_hz, center_hz + off) } else { None };
             if let Some(r) = &wifi {
@@ -1094,6 +1094,11 @@ impl Identifier {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
+                // broadcasters sit on whole kilohertz: 9 or 10 kHz apart on the medium waves, 5 on the short
+                "am_broadcast" => {
+                    let f0 = am_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 1e3, 300.0)))
+                }
                 _ => (None, None),
             };
             // where the features found a narrow signal, for one that no decoder placed; and its width, where that is
@@ -1347,6 +1352,12 @@ impl NarrowListener {
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
+}
+
+/// A made-up AM broadcaster: a carrier that never stops, with music on it (`music`) or speech.
+#[wasm_bindgen]
+pub fn synth_am_station(fs: f64, offset_hz: f64, seconds: f64, music: bool, seed: u32) -> Vec<u8> {
+    crate::am::synth_station(fs, offset_hz, seconds, music, 3.0, seed as u64)
 }
 
 /// The demo's DRM station as a cs8 capture at `fs`, its reference frequency `offset_hz` from the centre.
@@ -2433,6 +2444,29 @@ mod demo_tests {
         let cs8 = synth_am(fs, 11.9e6 - centre, 1.5, 3);
         let out = Identifier::new().identified(&cs8, fs, centre, &[11.9e6 - centre], &[20e3], vec!["am".into()]);
         assert!(out[0].drm.is_none() && out[0].classification.class != "drm", "{:?}", out[0].classification);
+    }
+
+    /// AM broadcasters on the short waves, music or speech, are named so from a capture beside the sweep's target; the
+    /// same station above 26.1 MHz, where no broadcaster is, and a keyed transmission on the short waves stay voice.
+    #[test]
+    fn an_am_broadcaster_is_told_from_am_voice() {
+        let (fs, centre) = (2.28e6, 9.5e6);
+        for (music, at) in [(true, 9.42e6), (false, 9.635e6)] {
+            let cs8 = synth_am_station(fs, at - centre, 1.5, music, 4);
+            let out = Identifier::new().identified(&cs8, fs, centre, &[at + 20e3 - centre], &[20e3], vec!["am".into()]);
+            let c = &out[0].classification;
+            assert!(c.class == "am_broadcast" && c.family == "broadcast", "music {music}: {c:?} {:?}", out[0].am);
+            assert_eq!(out[0].channel_hz, Some(at), "music {music}");
+        }
+        let centre = 27.1e6;
+        let cs8 = synth_am_station(fs, 27.185e6 - centre, 1.5, false, 4);
+        let out = Identifier::new().identified(&cs8, fs, centre, &[27.185e6 - centre], &[20e3], vec!["am".into()]);
+        assert_eq!(out[0].classification.class, "am_voice", "{:?}", out[0].am);
+        // two-way radio keys off between the overs: that has to happen within the capture
+        let centre = 11.9e6;
+        let keyed = crate::am::synth_capture(fs, 0.1e6, 1.5, 0.8, 0.4, 3.0, 3);
+        let out = Identifier::new().identified(&keyed, fs, centre, &[0.1e6], &[20e3], vec!["am".into()]);
+        assert_eq!(out[0].classification.class, "am_voice", "{:?}", out[0].am);
     }
 
     /// A gas meter in mode N and a POCSAG pager 180 kHz from it, in one capture: each target keeps its own name. The

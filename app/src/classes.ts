@@ -109,6 +109,7 @@ const CLASS_LABELS: Record<string, string> = {
   get psk_continuous() { return tr("Continuous PSK"); },
   am: "AM",
   get am_voice() { return tr("AM voice"); },
+  get am_broadcast() { return tr("AM radio"); },
   get carrier() { return tr("Unmodulated carrier"); },
   get narrow_constant() { return tr("Narrow FM (voice or data)"); },
   get narrow_constant_bursts() { return tr("Narrow bursts (FM or FSK)"); },
@@ -306,6 +307,8 @@ export function evidenceText(e: Evidence): string | null {
       });
     case "am_speech":
       return tr("speech, {pct}% modulation", { pct: num(e.value * 100) });
+    case "am_audio":
+      return tr("audio, {pct}% modulation", { pct: num(e.value * 100) });
     case "am_carrier_share":
       return e.value < 0.95 ? tr("carrier only while talking ({pct}% of the time)", { pct: num(e.value * 100) }) : tr("carrier always on");
     case "am_no_speech":
