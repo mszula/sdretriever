@@ -70,7 +70,8 @@ station while the HackRF keeps scanning.
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
-USB, LSB or CW, or recorded to [SigMF](https://sigmf.org).
+USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). While you listen, the receiver can show the level large,
+with its peak, the last minute and a beep that rises with it, to walk towards the transmitter.
 
 [docs/decoders.md](docs/decoders.md) describes each decoder, with a command to run it on a recording.
 

@@ -1,5 +1,6 @@
 // The receiver while something plays: digits to tune by (the wheel, the arrows, or typed in), mode, channel width,
-// squelch with the level of the channel, volume. It stays at the bottom whatever page is open.
+// squelch with the level of the channel, volume, and the level writ large to find a transmitter by. It stays at the
+// bottom whatever page is open.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
@@ -16,6 +17,10 @@ const MAX_HZ = 6e9;
 /** The range of the level scale, dB full scale. */
 const LEVEL_LO = -110;
 const LEVEL_HI = -10;
+
+/** How much of the level the finder keeps: a reading comes every 250 ms (listen-chain.ts). */
+const FIND_READINGS = 240;
+const FIND_EVERY_S = 0.25;
 
 /** The digits from 1 GHz down to 1 Hz, as place values. */
 const PLACES = [1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1e3, 1e2, 1e1, 1];
@@ -78,6 +83,7 @@ function Tuner({ l }: { l: Listening }) {
   const station = l.station?.ps.trim();
   const state = !l.live ? tr("Tuning…") : wide ? station || tr("FM station") : l.open ? tr("Hearing a signal") : tr("Silence");
   const level = l.powerDb === null ? null : Math.min(LEVEL_HI, Math.max(LEVEL_LO, l.powerDb));
+  const [finding, setFinding] = useState(false);
   return (
     <>
       <div className="freq">
@@ -148,9 +154,89 @@ function Tuner({ l }: { l: Listening }) {
           </>
         )}
         <Volume />
+        <Key light on={finding} icon="lamp" aria-pressed={finding} onClick={() => setFinding(!finding)}>
+          {tr("Find the transmitter")}
+        </Key>
       </div>
+      {/* another frequency, mode or width is another level: the finder starts over */}
+      {finding && <Finder key={`${l.freqHz}|${s.mode}|${s.bandwidthHz}`} level={l.live ? level : null} />}
     </>
   );
+}
+
+/** The level of the channel large, with its peak and the last minute, and a beep that rises with it: walking about
+ *  with the radio, it grows towards the transmitter. The radio picks its gain when it tunes and keeps it while it
+ *  listens there, so the readings compare. */
+function Finder({ level }: { level: number | null }) {
+  const { volume } = useStore();
+  const [readings, setReadings] = useState<number[]>([]);
+  const [peak, setPeak] = useState<number | null>(null);
+  const [beep, setBeep] = useState(false);
+  const latest = useRef(level);
+  latest.current = level;
+  useEffect(() => {
+    if (level === null) return;
+    setReadings((r) => [...r, level].slice(-FIND_READINGS));
+    setPeak((p) => (p === null ? level : Math.max(p, level)));
+  }, [level]);
+  useBeep(beep, latest, volume);
+  return (
+    <div className="finder">
+      <b className="level">{level === null ? "–" : `${num(level)} dB`}</b>
+      <span>
+        {peak !== null && tr("peak {db} dB", { db: num(peak) })}{" "}
+        <LinkButton onClick={() => setPeak(level)}>{tr("Reset")}</LinkButton>
+      </span>
+      <LevelTrace values={readings} />
+      <Key light on={beep} icon="lamp" aria-pressed={beep} onClick={() => setBeep(!beep)}>
+        {tr("Beep")}
+      </Key>
+    </div>
+  );
+}
+
+/** The readings, oldest on the left, on a scale that fits them (at least 20 dB), so a few dB of walking show. */
+function LevelTrace({ values }: { values: number[] }) {
+  const [w, h] = [240, 40];
+  const mid = (Math.min(...values) + Math.max(...values)) / 2;
+  const span = Math.max(20, Math.max(...values) - Math.min(...values) + 6);
+  const y = (v: number) => h / 2 - ((v - mid) / span) * (h - 4);
+  const pts = values.map((v, i) => `${(w - 2 - (values.length - 1 - i) * ((w - 4) / (FIND_READINGS - 1))).toFixed(1)},${y(v).toFixed(1)}`);
+  return (
+    <svg className="trace" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={tr("Level over the last {s} s", { s: num(FIND_READINGS * FIND_EVERY_S) })}>
+      {pts.length > 1 && <polyline points={pts.join(" ")} />}
+    </svg>
+  );
+}
+
+/** Short beeps four times a second, higher the stronger the channel: 300 Hz at the bottom of the scale, 1800 at the
+ *  top. Beside the audio, at its volume. */
+function useBeep(on: boolean, level: { current: number | null }, volume: number) {
+  const loud = useRef(volume);
+  loud.current = volume;
+  useEffect(() => {
+    if (!on) return;
+    const ctx = new AudioContext();
+    const timer = setInterval(() => {
+      const v = level.current;
+      if (v === null || ctx.state !== "running") return;
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      osc.frequency.value = 300 + ((v - LEVEL_LO) / (LEVEL_HI - LEVEL_LO)) * 1500;
+      amp.gain.setValueAtTime(0, t);
+      amp.gain.linearRampToValueAtTime(0.15 * loud.current, t + 0.005);
+      amp.gain.setValueAtTime(0.15 * loud.current, t + 0.07);
+      amp.gain.linearRampToValueAtTime(0, t + 0.08);
+      osc.connect(amp).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.09);
+    }, 250);
+    return () => {
+      clearInterval(timer);
+      void ctx.close();
+    };
+  }, [on, level]);
 }
 
 /** A DAB ensemble: the station and what is on, the ensemble's other stations to switch to (no retuning), how the
