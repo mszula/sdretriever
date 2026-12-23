@@ -1,7 +1,8 @@
 // Airspy R2, Airspy Mini and HydraSDR RFOne for software-radio.ts.
 import { AIRSPY_GAIN_STEPS, Airspy, rawLevel } from "./airspy.ts";
 import { FloatTuner } from "./float-tuner.ts";
-import { WIDE_RATES, type SoftwareRadio } from "./tuner.ts";
+import { WIDE_RATES } from "./reception.ts";
+import type { SoftwareRadio } from "./tuner.ts";
 
 /** The app keeps one tuner gain for the software-swept radios: dB as on an RTL-SDR, 0–50 over the linearity steps. */
 const MAX_GAIN = 50;

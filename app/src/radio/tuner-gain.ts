@@ -1,12 +1,8 @@
 // The gain of a radio without a hardware sweep: set by hand, or automatic, chosen for each step of the sweep from how
 // loud the step was and for a capture or a stream from short probes.
+import { PULSE_RMS, TARGET_RMS } from "./reception.ts";
 import type { GainScale, Tuner } from "./tuner.ts";
 
-/** Streaming level aimed at, RMS of the u8 samples around 127.5: about -16 dBFS, as HackRF's captures. */
-export const TARGET_RMS = 20;
-/** For pulses between long quiet stretches (aircraft, sensors, APRS, DMR, sondes): noise this low leaves them 20 dB
- *  of headroom. */
-export const PULSE_RMS = 6;
 /** Clipped samples a level probe tolerates. */
 const CLIP = 0.002;
 /** Clipping hides how loud it really is: down by at least this much, dB. */

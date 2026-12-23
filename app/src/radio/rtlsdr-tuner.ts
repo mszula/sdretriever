@@ -3,8 +3,9 @@
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
 
+import { WIDE_RATES, type Level } from "./reception.ts";
 import type { Range } from "./spec.ts";
-import { deadline, level, WIDE_RATES, type Level, type SoftwareRadio, type Step, type Tuner } from "./tuner.ts";
+import { deadline, level, type SoftwareRadio, type Step, type Tuner } from "./tuner.ts";
 
 const SWEEP_FS = 2_400_000;
 const FFT = 256;

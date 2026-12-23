@@ -73,7 +73,8 @@ units differ. What depends on the region goes to `app/src/region.ts`, and everyt
 3. Add `dsp/examples/<name>.rs`, which runs it on a `.cs8` recording, and describe it in
    [docs/decoders.md](docs/decoders.md).
 4. Try it on real recordings, also of other signals. It should stay silent on those.
-5. Export it in `dsp/src/wasm.rs`, and connect it to recognition in `classify.rs` or as a listening mode in the app.
+5. Export it in `dsp/src/wasm.rs`, and connect it to recognition in `classify.rs` or as a listening mode in the app. One
+   that follows a stream gets its session in `app/src/radio/sessions.ts`, which serves every radio.
 6. If recognition can now give a different answer for the same signal, raise `RECOGNITION_VERSION` in
    `app/src/inventory.ts`.
 
@@ -88,14 +89,17 @@ as in "there is no FM broadcasting at 1.9 GHz anywhere in the world".
    frequency and gain, and hands over samples. `float-tuner.ts` has most of it for radios with more than 8 bits and a
    few fixed rates. The worker is then one line, `serve(MY_RADIO)`, and `software-radio.ts` does the rest: the sweep,
    captures, listening, the decoders and starting again after a stall. A radio that sweeps on its own, as HackRF does,
-   needs its own worker, which answers the messages in `protocol.ts`.
+   gets a `HardwareRadio` instead (`hardware-radio.ts` has the type and runs it; `hackrf-radio.ts` is the example): how
+   it streams, how its gain is found, and its sweep.
 3. Register the declaration and the worker in `app/src/radio/radios.ts`. The rest of the app reads the declaration and
    never asks which radio it is.
 4. Test the driver against a fake USB device, as in `airspy.test.ts`, and the whole worker, as in
    `airspy-worker.test.ts`. Then try it on the real radio.
 
-A change to `software-radio.ts` or to the RTL-SDR's tuner must not change what goes to the stick, which is easily wedged.
-`rtlsdr-worker.test.ts` compares it with a record, and says how to make a new one if the change is meant.
+A change to the workers' shared code (`radio-worker.ts`, `sessions.ts`, `software-radio.ts`, `hardware-radio.ts`) or to
+the parts of RTL-SDR and HackRF must not change what goes to these two, which hang on some sequences of requests.
+`rtlsdr-worker.test.ts` and `hackrf-worker.test.ts` compare it with a record, and say how to make a new one if the change
+is meant.
 
 ## What we don't accept
 

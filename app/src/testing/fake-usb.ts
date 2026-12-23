@@ -1,9 +1,9 @@
 // A USB device made up for tests: control transfers answered at once, a bulk endpoint that fills at the speed the
 // radio samples, and the ways a real one fails. What a particular radio does with its registers is in the classes
-// that extend this one (fake-rtlsdr.ts, fake-airspy.ts).
+// that extend this one (fake-rtlsdr.ts, fake-airspy.ts, fake-hackrf.ts).
 import type { VirtualTime } from "./virtual-time.ts";
 
-/** How a bulk transfer can go wrong: never coming back (until the device is closed), a stalled endpoint, a status
+/** How a bulk transfer can go wrong: never coming back (until it is cancelled), a stalled endpoint, a status
  *  that is an error, Chrome's NetworkError, nothing but zeros, half of what was asked for. */
 export type Fault = "hang" | "stall" | "babble" | "fail" | "zeros" | "short";
 
@@ -59,9 +59,16 @@ export abstract class FakeUsb {
   async close() {
     this.log("close");
     this.opened = false;
-    this.busy = false;
-    for (const p of this.pending.splice(0)) p.reject(new DOMException("The transfer was cancelled.", "AbortError"));
+    this.cancel();
     await this.after(1);
+  }
+
+  /** The transfers under way end without their data, or (`lost`) are never heard of again. */
+  protected cancel(lost = false) {
+    this.busy = false;
+    this.hung = false;
+    this.end = 0;
+    for (const p of this.pending.splice(0)) if (!lost) p.reject(new DOMException("The transfer was cancelled.", "AbortError"));
   }
 
   async selectConfiguration(n: number) {

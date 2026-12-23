@@ -2,8 +2,9 @@
 // software-radio.ts (Airspy R2 and Mini, Airspy HF+): a stream at any rate up to theirs and brought to a good level in
 // 8 bits, and what they still hold from before a pause or a retune left out.
 import { Resampler, RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
+import type { Level } from "./reception.ts";
 import type { Range } from "./spec.ts";
-import { deadline, type Level, type Step, type Tuner } from "./tuner.ts";
+import { deadline, type Step, type Tuner } from "./tuner.ts";
 
 /** What the tuner needs of a driver. */
 type Driver = {

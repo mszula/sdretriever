@@ -207,9 +207,10 @@ Everything in one Chrome tab, the heavy work in Web Workers:
 ```
 Chrome, localhost (Vite)
  ├─ UI thread: React + TS, WebGL (spectrum, band map), MapLibre (map), Web Audio (sound)
- ├─ HackRF radio worker: WebUSB, sweep mode and IQ reception
- ├─ RTL-SDR, Airspy, HydraSDR and Airspy HF+ radio workers: one implementation (software-radio.ts) with a tuner for each;
- │  WebUSB through @jtarrio/webrtlsdr (RTL-SDR) and our own drivers based on libairspy and libairspyhf
+ ├─ radio workers, one for each radio: WebUSB, the sweep, captures and sessions (radio-worker.ts, sessions.ts)
+ │   ├─ HackRF sweeps on its own (hardware-radio.ts); our own driver based on libhackrf
+ │   └─ RTL-SDR, Airspy, HydraSDR and Airspy HF+ sweep by retuning (software-radio.ts), with a tuner for each;
+ │      @jtarrio/webrtlsdr (RTL-SDR) and our own drivers based on libairspy and libairspyhf
  ├─ coordinator: scheduler, candidate queue, assignment of tasks to radios
  ├─ DSP workers: signal detector, identifiers, decoders (Rust → WASM, one instance per worker)
  └─ storage: IndexedDB (emitters, observations, events, labels), OPFS (IQ slices in SigMF)

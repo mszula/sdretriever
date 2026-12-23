@@ -44,11 +44,13 @@ export class WorkerHost {
   helper: (name: string, m: unknown) => void = () => {};
   private devices: FakeUsb[] = [];
   private running: Helper | null = null;
+  private readonly helpers = new Map<string, { onmessage: Helper | null }>();
 
   constructor() {
     const g = globalThis as unknown as Record<string, unknown>;
     const note = (line: string) => this.log(line);
     const helper = (name: string, m: unknown) => this.helper(name, m);
+    const { helpers } = this;
     g.self = globalThis;
     g.onmessage = null;
     g.postMessage = (m: FromRadio) => {
@@ -57,8 +59,10 @@ export class WorkerHost {
     };
     g.Worker = class {
       private readonly name: string;
+      onmessage: Helper | null = null;
       constructor(url: string | URL) {
         this.name = String(url).replace(/^.*\/|\.ts$/g, "");
+        helpers.set(this.name, this);
         note(`${this.name} starts`);
       }
       postMessage(m: unknown) {
@@ -106,6 +110,12 @@ export class WorkerHost {
     } finally {
       Object.assign(g, { onmessage, postMessage });
     }
+  }
+
+  /** What a worker that the radio's one started says to it, made up. */
+  answer(name: string, data: unknown) {
+    this.log(`${name} answers ${describe(data)}`);
+    this.helpers.get(name)?.onmessage?.({ data });
   }
 
   plug(d: FakeUsb) {

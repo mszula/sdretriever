@@ -17,9 +17,13 @@ describes each decoder.
 - `app/src/radio/`: the USB drivers and the workers that run them, `demo.worker.ts` (a synthetic HackRF) and
   `protocol.ts` (the messages between workers and the store). Each driver module declares what the app needs to know
   about its radio (`RadioSpec` in `spec.ts`), and `radios.ts` registers it with its worker. A new radio is added there.
-- `app/src/radio/software-radio.ts`: the one worker of all radios that sweep by retuning (RTL-SDR, Airspy, HydraSDR,
-  Airspy HF+): the sweep, captures, listening, decoder sessions (`sessions.ts`), recovery. What differs between them is
-  a tuner (`tuner.ts`, `*-tuner.ts`). `hackrf.worker.ts` is on its own, since HackRF sweeps in hardware.
+- `app/src/radio/radio-worker.ts`: what the worker of any radio does with the messages, and the captures.
+  `sessions.ts` has listening and the decoders that follow a stream, `reception.ts` the rates and levels. A new message
+  or decoder goes there, for all radios. Two workers build on it and decide when the radio does what:
+  - `software-radio.ts` for radios that sweep by retuning (RTL-SDR, Airspy, HydraSDR, Airspy HF+): a loop with one
+    piece of work a round. What differs between them is a tuner (`tuner.ts`, `*-tuner.ts`).
+  - `hardware-radio.ts` for radios that sweep on their own (HackRF): a queue of messages, and a watch over the stream.
+    HackRF's own part is `hackrf-radio.ts` (gain, rates) and `hackrf-sweep.ts`.
 - `app/src/testing/`: made-up radios at the level of USB, and a clock, to run those workers in Node.
 - `app/src/store.ts`: the state of the app, the pool of radios and who does what.
 - `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to

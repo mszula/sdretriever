@@ -1,7 +1,11 @@
-// The decoders that follow a stream from a radio without a hardware sweep: aircraft, devices, APRS, digital voice,
-// radiosondes, VDL2, ACARS, AIS. software-radio.ts runs one at a time, as on HackRF; a new one ends the one before.
+// The sessions that hold a radio until they are stopped: listening, and the decoders of aircraft, devices, APRS, digital
+// voice, radiosondes, VDL2, ACARS and AIS. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// before. A new decoder is added here, for all radios.
 import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
+import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
+import { ListenChain } from "./listen-chain.ts";
 import type {
   AcarsSummary,
   AisSummary,
@@ -11,18 +15,76 @@ import type {
   DmrBurst,
   DmrSummary,
   FromRadio,
+  ListenSettings,
   Sonde,
   ToRadio,
   Vdl2Summary,
   VoiceReport,
 } from "./protocol.ts";
-import { DECODER_FS, type Band, type Rates } from "./tuner.ts";
+import type { RdsClient } from "./rds-client.ts";
+import { DECODER_FS, PULSE_RMS, TARGET_RMS, type Band, type Place, type Rates, type Tuning } from "./reception.ts";
 
-/** The device monitor's rate: ±1.08 MHz usable around where the radio tunes (see senseCenter). */
-const SENSE_FS = 2_400_000;
-const SENSE_OFFSET_HZ = 300e3;
+/** What tells the app that a session of each kind is on, and where, or that it ended (null). */
+export const STATE = {
+  listen: (freqHz: number | null): FromRadio => ({ type: "listening", freqHz }),
+  track: (freqHz: number | null): FromRadio => ({ type: "tracking", freqHz }),
+  sense: (freqHz: number | null): FromRadio => ({ type: "sensing", freqHz }),
+  aprs: (freqHz: number | null): FromRadio => ({ type: "aprsListening", freqHz }),
+  dmr: (freqHz: number | null): FromRadio => ({ type: "dmrListening", freqHz }),
+  sonde: (freqHz: number | null): FromRadio => ({ type: "sondeListening", freqHz }),
+  vdl2: (freqHz: number | null): FromRadio => ({ type: "vdl2Listening", on: freqHz !== null }),
+  acars: (freqHz: number | null): FromRadio => ({ type: "acarsListening", freqHz }),
+  ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
+};
 
-type Post = (m: FromRadio) => void;
+/** A kind of session: the type of the message that asks for it. */
+export type Kind = keyof typeof STATE;
+
+/** The kind a stop message ends. */
+export const STOPS = {
+  stopListen: "listen",
+  stopTrack: "track",
+  stopSense: "sense",
+  stopAprs: "aprs",
+  stopDmr: "dmr",
+  stopSonde: "sonde",
+  stopVdl2: "vdl2",
+  stopAcars: "acars",
+  stopAis: "ais",
+} satisfies Partial<Record<ToRadio["type"], Kind>>;
+
+type Asked = Extract<ToRadio, { type: Kind }>;
+/** Whether a message asks for a session. */
+export const asksSession = (m: ToRadio): m is Asked => m.type in STATE;
+
+type Channel = { freqHz: number; settings: ListenSettings };
+
+export type Session = {
+  kind: Kind;
+  /** Where to receive it and how loud: asked for each time a stream is to start. */
+  tuning(): Tuning;
+  /** Sets the decoder up and tells the app the session is on; `at`: where the radio really tuned. Called again when the
+   *  stream had to start over: the same decoder carries on then, with what it heard. */
+  begin(at: Place): void;
+  push(cs8: Uint8Array): void;
+  /** Every second: what it heard so far, unless it says so as it goes. */
+  report?(): void;
+  /** Frees the decoder. `replaced`: another session of the kind follows at once. */
+  free(replaced?: boolean): void;
+
+  /** Listening: what plays, and whether it can go over to what `s` plays without a new stream (it has, if so). */
+  channel?: Channel;
+  retune?(s: Session): boolean;
+  /** Listening: the stream broke off and the radio is opened again. It begins afresh then. */
+  brokeOff?(): void;
+
+  /** For what no computer keeps up with: instead of a stream, `seconds` at a time are received whole, each at the next
+   *  `tuning`, and searched before the next. */
+  stretch?: { seconds: number; search(cs8: Uint8Array, at: Place): Promise<FromRadio> };
+};
+
+type Post = (m: FromRadio, transfer?: Transferable[]) => void;
+
 /** The decoders of devices, in a worker that starts when it is first needed. */
 export class Ism {
   private worker: IsmClient | null = null;
@@ -41,256 +103,217 @@ export class Ism {
   }
 }
 
-/** How fast to sample, and where to tune. */
-type Place = { fs: number; centerHz: number };
-
-export type Session = Place & {
-  kind: "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
-  /** Sets the decoder up and tells the UI the session is on; `tunedHz`: where the radio really tuned. Only the first
-   *  time: after a stall the radio is reopened and the same decoder carries on with what it heard. */
-  begin(tunedHz: number): void;
-  push(cs8: Uint8Array): void;
-  /** Every second: what it heard so far. */
-  report(): void;
-  /** Frees the decoder; `announce`: tells the UI it is off (not when a session of the same kind replaced it, which
-   *  the UI already shows). */
-  end(announce: boolean): void;
+/** What the sessions need of the worker they run in. */
+export type Kit = {
+  rates: Rates;
+  /** The rate of `b`, tuned to one side of `hz`. */
+  place(hz: number, b: Band): Place;
+  post: Post;
+  ism: Ism;
+  rds(): RdsClient;
 };
 
-/** Aircraft on 1090 MHz (ADS-B). */
-function trackSession(freqHz: number, post: Post): Session {
-  let t: AdsbTracker | null = null;
+/** Pulses with quiet between them. */
+const pulses = (p: Place): Tuning => ({ ...p, rms: PULSE_RMS, bursts: true });
+/** Aircraft and ships beyond the horizon arrive a little over the noise and need the full level. */
+const faint = (p: Place): Tuning => ({ ...p, rms: TARGET_RMS, bursts: true });
+
+/** What a decoder of a stream comes down to. */
+type Decoding<D> = {
+  tuning(): Tuning;
+  make(at: Place): D;
+  /** What it has to say every second. */
+  heard(d: D): FromRadio;
+};
+
+/** A session of one decoder. */
+function decoding<D extends { push(cs8: Uint8Array): void; free(): void }>({ post }: Kit, kind: Kind, freqHz: number, { tuning, make, heard }: Decoding<D>): Session {
+  let d: D | null = null;
   return {
-    kind: "track",
-    centerHz: freqHz,
-    fs: DECODER_FS,
-    begin() {
-      if (t) return;
-      t = new AdsbTracker();
-      post({ type: "tracking", freqHz });
+    kind,
+    tuning,
+    begin(at) {
+      if (d) return;
+      d = make(at);
+      post(STATE[kind](freqHz));
     },
-    push: (b) => t?.push(b),
+    push: (b) => d?.push(b),
     report() {
-      if (t) post({ type: "aircraft", aircraft: t.aircraft(60) as Aircraft[], frames: t.frames(), seconds: t.seconds() });
+      if (d) post(heard(d));
     },
-    end(announce) {
-      t?.free();
-      t = null;
-      if (announce) post({ type: "tracking", freqHz: null });
+    free() {
+      d?.free();
+      d = null;
     },
   };
 }
 
-/** Where the radio tunes to monitor `freqHz`: 300 kHz below it, off the DC spike. On Europe's 868 MHz band higher
- *  up instead, so the window (867.8–869.9 MHz) holds both LoRaWAN's 868.1–868.5 MHz and Meshtastic's 869.525 MHz,
- *  which HackRF's 4 MS/s around 868.0 MHz reaches too. */
+const DAB_FS = 2_048_000; // DAB's own rate: 2048 samples a symbol
+
+function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post, rds }: Kit): Session {
+  const on: Channel = { freqHz: m.freqHz, settings: m.settings };
+  let chain: ListenChain | DabChain | null = null;
+  const stop = () => {
+    chain?.free();
+    chain = null;
+  };
+  return {
+    kind: "listen",
+    channel: on,
+    tuning() {
+      const { mode } = on.settings;
+      // tuned to the block centre: its middle carrier is empty, so the DC spike costs nothing
+      if (mode === "dab") return { fs: DAB_FS, centerHz: on.freqHz, rms: TARGET_RMS, bursts: false };
+      // a broadcast is always there, a voice comes and goes
+      const fm = mode === "wfm";
+      return { ...place(on.freqHz, fm ? rates.fm : rates.voice), rms: TARGET_RMS, bursts: !fm };
+    },
+    begin({ fs, centerHz }) {
+      const { freqHz, settings } = on;
+      chain = settings.mode === "dab" ? new DabChain(fs, centerHz, freqHz, settings, post) : new ListenChain(fs, centerHz, freqHz, settings, m.deemphasisUs, rds, post);
+      post(STATE.listen(freqHz));
+    },
+    push: (b) => chain?.push(b),
+    retune({ channel: to }) {
+      if (!to || !chain?.retune(to.freqHz, to.settings)) return false;
+      Object.assign(on, to);
+      post(STATE.listen(on.freqHz));
+      return true;
+    },
+    brokeOff: stop,
+    free: stop,
+  };
+}
+
+const SENSE_FS = 2_400_000; // ±1.08 MHz usable
+const SENSE_OFFSET_HZ = 300e3;
+/** Where to tune to monitor `freqHz` at that rate: 300 kHz below it, off the DC spike. On Europe's 868 MHz band higher
+ *  up instead, so the window (867.8–869.9 MHz) holds both LoRaWAN's 868.1–868.5 MHz and Meshtastic's 869.525 MHz. */
 const senseCenter = (freqHz: number) => (freqHz >= 863e6 && freqHz <= 870e6 ? 868.85e6 : freqHz - SENSE_OFFSET_HZ);
 
 /** Sensors, remotes and LoRa nodes around `freqHz` (433/868 MHz…): rtl_433 and the LoRa decoder in their own
  *  worker, which reports as it decodes. */
-function senseSession(freqHz: number, post: Post, ism: Ism): Session {
+function sensing(freqHz: number, { rates, post, ism }: Kit): Session {
   let on = false;
   return {
     kind: "sense",
-    centerHz: senseCenter(freqHz),
-    fs: SENSE_FS,
-    begin(tunedHz) {
+    tuning: () => pulses(rates.sense?.(freqHz) ?? { fs: SENSE_FS, centerHz: senseCenter(freqHz) }),
+    begin({ fs, centerHz }) {
       if (on) return;
       on = true;
-      ism.client().start(SENSE_FS, freqHz - tunedHz, freqHz);
-      post({ type: "sensing", freqHz });
+      ism.client().start(fs, freqHz - centerHz, freqHz);
+      post(STATE.sense(freqHz));
     },
     push: (b) => ism.client().push(b),
-    report() {},
-    end(announce) {
+    free(replaced) {
       // another frequency starts the decoder over by itself
-      if (!announce) return;
-      ism.stop();
-      post({ type: "sensing", freqHz: null });
+      if (!replaced) ism.stop();
     },
   };
 }
 
-/** APRS packets (144.800 MHz in Europe). */
-function aprsSession(freqHz: number, { fs, centerHz }: Place, post: Post): Session {
-  let a: AprsListener | null = null;
+/** Zigbee and Thread: a stretch of 20 MHz at a time (four channels), because no computer keeps up with 20 MS/s of it.
+ *  Their networks say something every few seconds. */
+function sensingWpan(freqHz: number, fs: number, { post, ism }: Kit): Session {
+  const centers = wpanStretches(freqHz);
+  let next = 0;
+  let began = 0;
   return {
-    kind: "aprs",
-    centerHz,
-    fs,
-    begin(tunedHz) {
-      if (a) return;
-      a = new AprsListener(fs, freqHz - tunedHz);
-      post({ type: "aprsListening", freqHz });
+    kind: "sense",
+    tuning: () => pulses({ fs, centerHz: centers[next++ % centers.length] }),
+    begin() {
+      ism.client();
+      began = performance.now();
+      post(STATE.sense(freqHz));
     },
-    push: (b) => a?.push(b),
-    report() {
-      if (a) post({ type: "aprs", stations: a.stations(86_400) as AprsStation[], log: a.log() as AprsHeard[], packets: a.packets(), seconds: a.seconds() });
+    push() {},
+    stretch: {
+      seconds: WPAN_STRETCH_S,
+      async search(cs8, at) {
+        const seconds = (performance.now() - began) / 1000;
+        return { type: "ismEvents", events: await ism.client().wpan(cs8, fs, at.centerHz, seconds), seconds };
+      },
     },
-    end(announce) {
-      a?.free();
-      a = null;
-      if (announce) post({ type: "aprsListening", freqHz: null });
-    },
+    free: () => ism.stop(),
   };
 }
 
-/** DMR bursts on one channel. */
-function dmrSession(freqHz: number, { fs, centerHz }: Place, post: Post): Session {
-  let d: { bursts: DmrListener; voice: VoiceListener } | null = null;
-  return {
-    kind: "dmr",
-    centerHz,
-    fs,
-    begin(tunedHz) {
-      if (d) return;
-      d = { bursts: new DmrListener(fs, freqHz - tunedHz), voice: new VoiceListener(fs, freqHz - tunedHz) };
-      post({ type: "dmrListening", freqHz });
-    },
-    push(b) {
-      d?.bursts.push(b);
-      d?.voice.push(b);
-    },
-    report() {
-      if (d) post({ type: "dmr", summary: d.bursts.summary() as DmrSummary, recent: d.bursts.recent() as DmrBurst[], voice: d.voice.summary() as VoiceReport, seconds: d.bursts.seconds() });
-    },
-    end(announce) {
-      d?.bursts.free();
-      d?.voice.free();
-      d = null;
-      if (announce) post({ type: "dmrListening", freqHz: null });
-    },
-  };
-}
-
-/** Radiosondes (400–406 MHz). */
-function sondeSession(freqHz: number, { fs, centerHz }: Place, post: Post): Session {
-  let so: SondeListener | null = null;
-  return {
-    kind: "sonde",
-    centerHz,
-    fs,
-    begin(tunedHz) {
-      if (so) return;
-      so = new SondeListener(fs, freqHz - tunedHz);
-      post({ type: "sondeListening", freqHz });
-    },
-    push: (b) => so?.push(b),
-    report() {
-      if (so) post({ type: "sondes", sondes: so.sondes() as Sonde[], unnamed: so.unnamed() ?? null, frames: so.frames(), seconds: so.seconds() });
-    },
-    end(announce) {
-      so?.free();
-      so = null;
-      if (announce) post({ type: "sondeListening", freqHz: null });
-    },
-  };
-}
-
-/** VDL2 on the region's channels (136.65–136.975 MHz in Europe), all in one stream. */
-function vdl2Session(channels: number[], { fs, centerHz }: Place, post: Post): Session {
-  let v: Vdl2Listener | null = null;
-  return {
-    kind: "vdl2",
-    centerHz,
-    fs,
-    begin(tunedHz) {
-      if (v) return;
-      v = new Vdl2Listener(fs, Float64Array.from(channels, (c) => c - tunedHz));
-      post({ type: "vdl2Listening", on: true });
-    },
-    push: (b) => v?.push(b),
-    report() {
-      if (v) post({ type: "vdl2", summary: v.summary() as Vdl2Summary, seconds: v.seconds() });
-    },
-    end(announce) {
-      v?.free();
-      v = null;
-      if (announce) post({ type: "vdl2Listening", on: false });
-    },
-  };
-}
-
-/** ACARS on every channel within 1 MHz of `freqHz`, which is on their 25 kHz raster, as on HackRF. */
-function acarsSession(freqHz: number, post: Post): Session {
-  let a: AcarsListener | null = null;
-  return {
-    kind: "acars",
-    centerHz: freqHz,
-    fs: DECODER_FS,
-    begin(tunedHz) {
-      if (a) return;
-      a = new AcarsListener(DECODER_FS, tunedHz);
-      post({ type: "acarsListening", freqHz });
-    },
-    push: (b) => a?.push(b),
-    report() {
-      if (a) post({ type: "acars", summary: a.summary() as AcarsSummary, seconds: a.seconds() });
-    },
-    end(announce) {
-      a?.free();
-      a = null;
-      if (announce) post({ type: "acarsListening", freqHz: null });
-    },
-  };
-}
-
-/** AIS on both channels, `freqHz` halfway between them. */
-function aisSession(freqHz: number, { fs, centerHz }: Place, post: Post): Session {
-  let a: AisListener | null = null;
-  return {
-    kind: "ais",
-    centerHz,
-    fs,
-    begin(tunedHz) {
-      if (a) return;
-      a = new AisListener(fs, tunedHz);
-      post({ type: "aisListening", freqHz });
-    },
-    push: (b) => a?.push(b),
-    report() {
-      if (a) post({ type: "ais", summary: a.summary() as AisSummary, seconds: a.seconds() });
-    },
-    end(announce) {
-      a?.free();
-      a = null;
-      if (announce) post({ type: "aisListening", freqHz: null });
-    },
-  };
-}
-
-/** The session a message asks for, if it asks for one; `place`: the rate for a channel, and where to tune for it. */
-export function sessionFor(m: ToRadio, rates: Rates, place: (hz: number, b: Band) => Place, post: Post, ism: Ism): Session | null {
+/** The session a message asks for. */
+export function sessionFor(m: Asked, kit: Kit): Session {
+  const { rates, place } = kit;
   switch (m.type) {
-    case "track":
-      return trackSession(m.freqHz, post);
+    case "listen":
+      return listening(m, kit);
     case "sense":
-      return senseSession(m.freqHz, post, ism);
+      return rates.stretch && wpanRange(m.freqHz) ? sensingWpan(m.freqHz, rates.stretch, kit) : sensing(m.freqHz, kit);
+    // Mode S
+    case "track":
+      return decoding(kit, "track", m.freqHz, {
+        tuning: () => pulses({ fs: DECODER_FS, centerHz: m.freqHz }),
+        make: () => new AdsbTracker(),
+        heard: (t) => ({ type: "aircraft", aircraft: t.aircraft(60) as Aircraft[], frames: t.frames(), seconds: t.seconds() }),
+      });
     case "aprs":
-      return aprsSession(m.freqHz, place(m.freqHz, rates.decoder), post);
+      return decoding(kit, "aprs", m.freqHz, {
+        tuning: () => pulses(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new AprsListener(fs, m.freqHz - centerHz),
+        heard: (a) => ({ type: "aprs", stations: a.stations(86_400) as AprsStation[], log: a.log() as AprsHeard[], packets: a.packets(), seconds: a.seconds() }),
+      });
     case "dmr":
-      return dmrSession(m.freqHz, place(m.freqHz, rates.decoder), post);
+      return decoding(kit, "dmr", m.freqHz, {
+        tuning: () => pulses(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new DigitalVoice(fs, m.freqHz - centerHz),
+        heard: ({ bursts: b, voice }) => ({
+          type: "dmr", summary: b.summary() as DmrSummary, recent: b.recent() as DmrBurst[], voice: voice.summary() as VoiceReport, seconds: b.seconds(),
+        }),
+      });
     case "sonde":
-      return sondeSession(m.freqHz, place(m.freqHz, rates.decoder), post);
+      return decoding(kit, "sonde", m.freqHz, {
+        tuning: () => pulses(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new SondeListener(fs, m.freqHz - centerHz),
+        heard: (s) => ({ type: "sondes", sondes: s.sondes() as Sonde[], unnamed: s.unnamed() ?? null, frames: s.frames(), seconds: s.seconds() }),
+      });
+    // all of the region's channels in one stream
     case "vdl2":
-      return vdl2Session(m.channels, rates.vdl2(m.channels), post);
+      return decoding(kit, "vdl2", m.channels[0], {
+        tuning: () => faint(rates.vdl2(m.channels)),
+        make: ({ fs, centerHz }) => new Vdl2Listener(fs, Float64Array.from(m.channels, (c) => c - centerHz)),
+        heard: (v) => ({ type: "vdl2", summary: v.summary() as Vdl2Summary, seconds: v.seconds() }),
+      });
+    // every channel within 1 MHz of the frequency, which has to be on their 25 kHz raster
     case "acars":
-      return acarsSession(m.freqHz, post);
+      return decoding(kit, "acars", m.freqHz, {
+        tuning: () => faint({ fs: DECODER_FS, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new AcarsListener(fs, centerHz),
+        heard: (a) => ({ type: "acars", summary: a.summary() as AcarsSummary, seconds: a.seconds() }),
+      });
+    // both channels, the frequency halfway between them
     case "ais":
-      return aisSession(m.freqHz, place(m.freqHz, rates.decoder), post);
-    default:
-      return null;
+      return decoding(kit, "ais", m.freqHz, {
+        tuning: () => faint(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new AisListener(fs, centerHz),
+        heard: (a) => ({ type: "ais", summary: a.summary() as AisSummary, seconds: a.seconds() }),
+      });
   }
 }
 
-/** The session kind a stop message ends. */
-export const STOPS: Partial<Record<ToRadio["type"], Session["kind"]>> = {
-  stopTrack: "track",
-  stopSense: "sense",
-  stopAprs: "aprs",
-  stopDmr: "dmr",
-  stopSonde: "sonde",
-  stopVdl2: "vdl2",
-  stopAcars: "acars",
-  stopAis: "ais",
-};
+/** One monitor of digital voice for DMR and the other modes: a card cannot tell beforehand which one it is. */
+class DigitalVoice {
+  readonly bursts: DmrListener;
+  readonly voice: VoiceListener;
+
+  constructor(fs: number, offsetHz: number) {
+    this.bursts = new DmrListener(fs, offsetHz);
+    this.voice = new VoiceListener(fs, offsetHz);
+  }
+
+  push(cs8: Uint8Array) {
+    this.bursts.push(cs8);
+    this.voice.push(cs8);
+  }
+
+  free() {
+    this.bursts.free();
+    this.voice.free();
+  }
+}

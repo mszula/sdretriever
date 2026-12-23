@@ -1,30 +1,27 @@
 // Runs one radio that has no hardware sweep, whichever it is (tuner.ts is what it needs of it): the sweep retunes step
 // by step and builds rows in Rust/WASM. The radio does one thing at a time: a loop takes the next piece of work each
-// round (a capture for recognition, listening, a decoder session, or one step of the sweep), so the sweep stops where
-// it is for the others and carries on from the same step afterwards.
-import init, { NarrowCapture, PulseCapture, RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
-import { DabChain } from "./dab-chain.ts";
-import { ListenChain } from "./listen-chain.ts";
-import { LiveSpectrum } from "./live.ts";
-import { findDevice, openRetrying, type FromRadio, type ListenSettings, type ScanSettings, type ToRadio } from "./protocol.ts";
-import { RdsClient } from "./rds-client.ts";
-import { scope } from "./scope.ts";
-import { Ism, sessionFor, STOPS, type Session } from "./sessions.ts";
+// round (a capture for recognition, a session, or one step of the sweep), so the sweep stops where it is for the others
+// and carries on from the same step afterwards.
+import { RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
+import { openRetrying, type ScanSettings, type ToRadio } from "./protocol.ts";
+import { post, RadioWorker, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
+import { filling, PULSE_RMS, settled, type Band, type OnData, type Tuning } from "./reception.ts";
+import { STATE, type Kind, type Session } from "./sessions.ts";
 import { aside, inGap, type Range } from "./spec.ts";
-import { deadline, level, STEP_TIMEOUT_MS, Stalled, type Band, type SoftwareRadio, type Tuner } from "./tuner.ts";
-import { PULSE_RMS, TARGET_RMS, TunerGain } from "./tuner-gain.ts";
+import { deadline, level, STEP_TIMEOUT_MS, Stalled, type SoftwareRadio, type Tuner } from "./tuner.ts";
+import { TunerGain } from "./tuner-gain.ts";
 
 const PREVIEW_MS = 500;
 const OPEN_TIMEOUT_MS = 6000; // init and tuner calibration, a few hundred transfers
 /** Bins of the grid that spectra land on before any sweep. */
 const LIVE_BIN_HZ = 25_000;
-const DAB_FS = 2_048_000; // DAB's own rate: 2048 samples a symbol
 /** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up: a radio
  *  that a hub or the computer's power saving cut off for a while comes back. */
 const SWEEP_RETRY_S = [2, 5, 15, 30, 60];
 
-type Capture = Extract<ToRadio, { type: "capture" }>;
-type Listen = { freqHz: number; settings: ListenSettings; deemphasisUs: number };
+/** A tuned radio, and by which tuner: a radio opened again gets a new one. */
+type At = Tuned & { tuner: Tuner };
+
 type Sweep = {
   /** The grid (range and bin width): a new one starts a new detector history. */
   key: string;
@@ -42,10 +39,6 @@ type Sweep = {
   done: number;
   lastRow: Float32Array | null;
 };
-
-function post(msg: FromRadio, transfer: Transferable[] = []) {
-  scope.postMessage(msg, transfer);
-}
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -65,47 +58,40 @@ function toCs8(b: Uint8Array) {
 
 /** Makes this worker the owner of one `radio`. */
 export function serve(radio: SoftwareRadio) {
-  const worker = new RadioWorker(radio);
+  const worker = new SoftwareWorker(radio);
   onmessage = (e: MessageEvent<ToRadio>) => worker.message(e.data);
 }
 
-class RadioWorker {
+class SoftwareWorker extends RadioWorker<At> {
   private readonly radio: SoftwareRadio;
-  private readonly ready = init();
   private tuner: Tuner | null = null;
   private usb: USBDevice | null = null;
   private range: Range = { minHz: 0, maxHz: 0 };
 
-  // What is wanted, set by messages; the loop does it.
+  // What is wanted, set by messages (and `session`); the loop does it.
   private scan: ScanSettings | null = null;
   private hold = false;
   private readonly captures: Capture[] = [];
-  private listen: Listen | null = null;
-  private session: Session | null = null;
 
   private readonly gain: TunerGain;
+  protected readonly radarRms = PULSE_RMS;
   /** The gain the radio is at while it sweeps; null when something else set it. */
   private sweepAt: number | null = null;
   private sw: Sweep | null = null;
   private gridPosted = false;
-  /** What the radio receives outside the sweep, for the map and the waterfall (on the grid last sent). */
-  private readonly live = new LiveSpectrum(post);
   /** The sweep state goes once the loop is between two pieces of work (a step may be half way). */
   private discard = false;
-  /** The radio is set up for the sweep (sample rate, gain); captures and listening change both. */
+  /** The radio is set up for the sweep (sample rate, gain); captures and sessions change both. */
   private sweepReady = false;
   private sweepFs = 0;
   private sweepFailures = 0;
   private retryAt = 0;
 
-  private chain: ListenChain | DabChain | null = null;
-  private rdsClient: RdsClient | null = null;
-  private readonly ism = new Ism(post);
-
   private wake: (() => void) | null = null;
   private loop: Promise<void> = Promise.resolve();
 
   constructor(radio: SoftwareRadio) {
+    super(radio.rates);
     this.radio = radio;
     this.gain = new TunerGain(radio.gain);
   }
@@ -114,66 +100,58 @@ class RadioWorker {
 
   async message(m: ToRadio) {
     try {
-      if (m.type === "open") await this.open(m.vendorId, m.productId, m.serial, m.nth);
-      else if (m.type === "scan") {
-        this.scan = m.settings;
-        this.sweepFailures = 0;
-        this.retryAt = 0;
-        this.gain.setting = m.settings.rtlGain;
-        this.sweepReady = false;
-        this.poke();
-      } else if (m.type === "gains") {
-        this.gain.setting = m.rtlGain;
-        this.sweepReady = false; // taken at the next step of the sweep
-      } else if (m.type === "hold") {
-        this.hold = m.on;
-        this.poke();
-      } else if (m.type === "capture") {
-        this.captures.push(m);
-        this.poke();
-      } else if (m.type === "listen") {
-        // within the band already streaming: only the demodulator changes
-        if (this.listen && this.chain?.retune(m.freqHz, m.settings)) {
-          this.listen.freqHz = m.freqHz;
-          this.listen.settings = m.settings;
-          post({ type: "listening", freqHz: m.freqHz });
-        } else {
-          // one session at a time, as on HackRF: a new one ends the others
-          this.session = null;
-          this.listen = { freqHz: m.freqHz, settings: m.settings, deemphasisUs: m.deemphasisUs };
-          this.poke();
-        }
-      } else if (m.type === "stopListen") {
-        this.listen = null;
-        this.poke();
-      } else if (STOPS[m.type]) {
-        // only the kind it names: a stop that crossed a newer session of another kind leaves that one on
-        if (this.session?.kind === STOPS[m.type]) {
-          this.session = null;
-          this.poke();
-        }
-      } else if (m.type === "stop") {
-        this.scan = null;
-        this.hold = false;
-        this.listen = null;
-        this.session = null;
-        // an IQ recording among them would wait for ever
-        for (const c of this.captures) post({ type: "captureFailed", id: c.id, message: `${this.radio.label}: stopped before it began` });
-        this.captures.length = 0;
-        this.discard = true;
-        this.poke();
-        post({ type: "stopped" });
-      } else if (m.type === "close") await this.close();
-      else {
-        const s = sessionFor(m, this.radio.rates, (hz, b) => this.place(hz, b), post, this.ism);
-        if (!s) return;
-        this.listen = null;
-        this.session = s;
-        this.poke();
-      }
+      await this.handle(m);
     } catch (err) {
-      post({ type: "error", message: err instanceof Error ? err.message : String(err) });
+      post({ type: "error", message: textOf(err) });
     }
+  }
+
+  protected sweepOver(s: ScanSettings) {
+    this.scan = s;
+    this.sweepFailures = 0;
+    this.retryAt = 0;
+    this.gain.setting = s.rtlGain;
+    this.sweepReady = false;
+    this.poke();
+  }
+
+  protected changeGains(g: NewGains) {
+    this.gain.setting = g.rtlGain;
+    this.sweepReady = false; // taken at the next step of the sweep
+  }
+
+  protected holdSweep(on: boolean) {
+    this.hold = on;
+    this.poke();
+  }
+
+  protected take(c: Capture) {
+    this.captures.push(c);
+    this.poke();
+  }
+
+  protected run(s: Session) {
+    if (this.session?.retune?.(s)) return;
+    this.session = s;
+    this.poke();
+  }
+
+  protected end(kind: Kind) {
+    if (this.session?.kind !== kind) return;
+    this.session = null;
+    this.poke();
+  }
+
+  protected stop() {
+    this.scan = null;
+    this.hold = false;
+    this.session = null;
+    // an IQ recording among them would wait for ever
+    for (const c of this.captures) post({ type: "captureFailed", id: c.id, message: `${this.radio.label}: stopped before it began` });
+    this.captures.length = 0;
+    this.discard = true;
+    this.poke();
+    post({ type: "stopped" });
   }
 
   private poke() {
@@ -184,9 +162,8 @@ class RadioWorker {
 
   // ---------- the radio ----------
 
-  private async open(vendorId: number, productId: number, serial: string, nth?: number) {
-    await this.ready;
-    const u = await findDevice(vendorId, productId, serial, nth);
+  protected async open(m: Open) {
+    const u = await this.find(m);
     this.usb = u;
     const t = await openRetrying(u, async () => {
       await deadline(u.open());
@@ -214,9 +191,8 @@ class RadioWorker {
     return this.tuner ?? (await this.reopen());
   }
 
-  private async close() {
+  protected async close() {
     this.scan = null;
-    this.listen = null;
     this.session = null;
     this.captures.length = 0;
     const u = this.usb;
@@ -229,8 +205,7 @@ class RadioWorker {
     post({ type: "closed" });
   }
 
-  /** The rate of `b`, tuned to one side of `hz`. */
-  private place(hz: number, b: Band) {
+  protected place(hz: number, b: Band) {
     return { fs: b.fs, centerHz: aside(this.range, hz, b.offsetHz) };
   }
 
@@ -256,12 +231,11 @@ class RadioWorker {
         this.discard = false;
       }
       const capture = this.captures.shift();
-      const listen = this.listen;
       // the session it works on: one that ends with an error ends here, not one that replaced it meanwhile
       const s = this.session;
       const scan = this.scan;
       // a sweep with nothing in reach (another page's bands) waits: the UI tells why, from the radio's range
-      const job = capture ? "capture" : listen ? "listen" : s ? "session" : scan && !this.hold && this.sweepSpan(scan) ? "sweep" : null;
+      const job = capture ? "capture" : s ? "session" : scan && !this.hold && this.sweepSpan(scan) ? "sweep" : null;
       if (!job) {
         await new Promise<void>((r) => (this.wake = r));
         continue;
@@ -273,8 +247,7 @@ class RadioWorker {
         continue;
       }
       try {
-        if (capture) await this.runCapture(capture);
-        else if (listen) await this.runListen(listen);
+        if (capture) await this.capture(capture);
         else if (s) await this.runSession(s);
         else if (scan) await this.sweepStep(scan);
         stalls = 0;
@@ -288,16 +261,13 @@ class RadioWorker {
           continue;
         }
         stalls = 0;
-        const message = err instanceof Error ? err.message : String(err);
+        const message = textOf(err);
         if (capture) post({ type: "captureFailed", id: capture.id, message });
         else {
-          if (job === "listen") {
-            this.listen = null;
-            post({ type: "listening", freqHz: null });
-          } else if (job === "session") {
+          if (job === "session") {
             if (s && this.session === s) {
               this.session = null;
-              s.end(true);
+              this.ended(s);
             }
           } else if (this.usb && this.sweepFailures < SWEEP_RETRY_S.length) {
             const wait = SWEEP_RETRY_S[this.sweepFailures++];
@@ -353,9 +323,7 @@ class RadioWorker {
       w.asm.take_row();
     }
     if (!this.gridPosted) {
-      const grid = { startHz: w.asm.start_hz(), binHz: w.asm.bin_hz(), bins: w.asm.bins() };
-      post({ type: "grid", grid });
-      this.live.setGrid(grid);
+      this.useGrid({ startHz: w.asm.start_hz(), binHz: w.asm.bin_hz(), bins: w.asm.bins() });
       this.gridPosted = true;
     }
     const t0 = performance.now();
@@ -408,23 +376,30 @@ class RadioWorker {
 
   // ---------- live spectrum ----------
 
-  /** The spectrum of `iq` (a stream's u8, tuned to `centerHz` at `fs`, at gain `g`) for the map and the waterfall
-   *  while the radio does something other than sweep. Before any sweep it gets a grid over the radio's whole range. */
-  private liveSpectrum(t: Tuner, iq: Uint8Array, centerHz: number, fs: number, g: number, now = false) {
+  /** The spectrum of `iq` (a stream's u8) for the map and the waterfall while the radio does something other than
+   *  sweep. Before any sweep it gets a grid over the radio's whole range. */
+  private liveSpectrum({ tuner, centerHz, fs, gainDb }: At, iq: Uint8Array, now = false) {
     this.live.needGrid(() => {
-      const asm = new RtlSweep(this.range.minHz, this.range.maxHz, LIVE_BIN_HZ, t.fft);
+      const asm = new RtlSweep(this.range.minHz, this.range.maxHz, LIVE_BIN_HZ, tuner.fft);
       const grid = { startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() };
       asm.free();
       return grid;
     });
-    this.live.push(iq, centerHz, fs, this.gain.above(g) + t.scaledDb, now);
+    this.live.push(iq, centerHz, fs, this.gain.above(gainDb) + tuner.scaledDb, now);
   }
 
-  // ---------- streaming: captures, listening and decoders ----------
+  // ---------- streaming: captures and sessions ----------
+
+  protected async tune({ fs, centerHz, rms, bursts }: Tuning): Promise<At> {
+    const tuner = await this.device();
+    this.sweepReady = false;
+    const tuned = await this.set(tuner, fs, centerHz);
+    return { tuner, fs, centerHz: tuned, gainDb: await this.gain.forStream(tuner, tuned, rms, bursts) };
+  }
 
   /** Reads the radio without gaps until `onData` returns false: several transfers are queued, and transfers of one
    *  endpoint finish in the order they were queued, so the samples come in order. */
-  private async stream(t: Tuner, onData: (b: Uint8Array) => boolean): Promise<void> {
+  private async read(t: Tuner, onData: OnData): Promise<void> {
     const u = this.usb;
     if (!u || !this.tuner) throw new Error(`${this.radio.label} is not open`);
     const { bytes, queued } = this.radio.transfer;
@@ -463,156 +438,57 @@ class RadioWorker {
     }
   }
 
-  /** A stream at `fs` without its first 10 ms, which are unsettled after tuning. */
-  private settled(t: Tuner, fs: number, onData: (b: Uint8Array) => boolean): Promise<void> {
-    let skip = Math.round(fs * 0.01) * 2;
-    return this.stream(t, (b) => {
-      if (skip > 0) {
-        const k = Math.min(skip, b.length);
-        b = b.subarray(k);
-        skip -= k;
-      }
-      return onData(b);
-    });
+  /** What a stream gives as the decoders take it; the map sees it too. */
+  private heard(at: At, b: Uint8Array): Uint8Array {
+    this.liveSpectrum(at, b);
+    toCs8(b);
+    return b;
   }
 
-  private async runCapture(c: Capture) {
-    const t = await this.device();
-    this.sweepReady = false;
-    if (c.pulses) return this.pulseCapture(t, c);
-    if (c.narrow) return this.narrowCapture(t, c);
-    const fs = c.sampleRate;
-    const centerHz = await this.set(t, fs, c.centerHz);
-    const bytes = Math.round(fs * c.seconds) * 2;
-    let g = await this.gain.forStream(t, centerHz);
-    for (let tries = 0; ; tries++) {
-      const body = new Uint8Array(bytes);
-      let filled = 0;
-      await this.settled(t, fs, (b) => {
-        const n = Math.min(b.length, bytes - filled);
-        body.set(b.subarray(0, n), filled);
-        filled += n;
-        return filled < bytes;
-      });
-      this.liveSpectrum(t, body, centerHz, fs, g, true);
-      const { rms, clip: shown } = level(body);
-      const clip = Math.max(shown, t.clipped?.() ?? 0);
-      // clipped (bursts the short probes missed): once more with less gain, by how much it clipped
-      if (clip > 0.005 && tries < 2 && (g > 0 || t.fit)) {
-        g = await this.gain.backOff(t, centerHz, g, clip);
-        continue;
-      }
-      toCs8(body);
-      post({ type: "capture", id: c.id, cs8: body.buffer, sampleRate: fs, centerHz, vga: g, rms }, [body.buffer]);
-      return;
-    }
+  protected stream(at: At, onData: OnData): Promise<void> {
+    return this.read(at.tuner, settled(at.fs, (b) => onData(this.heard(at, b))));
   }
 
-  /** A long capture of a narrow band, moved to zero and decimated in WASM as it comes. */
-  private async narrowCapture(t: Tuner, c: Capture) {
-    const { fs, centerHz } = this.place(c.centerHz, this.radio.rates.narrow);
-    const tuned = await this.set(t, fs, centerHz);
-    const g = await this.gain.forStream(t, tuned);
-    const nc = new NarrowCapture(fs, c.centerHz - tuned, Math.round(fs / c.sampleRate));
-    try {
-      const want = Math.round(c.sampleRate * c.seconds);
-      await this.settled(t, fs, (b) => {
-        this.liveSpectrum(t, b, tuned, fs, g);
-        toCs8(b);
-        nc.push(b);
-        return nc.samples() < want;
-      });
-      const cs8 = nc.finish();
-      const buf = cs8.buffer as ArrayBuffer;
-      post({ type: "capture", id: c.id, cs8: buf, sampleRate: c.sampleRate, centerHz: c.centerHz, vga: g, rms: 0 }, [buf]);
-    } finally {
-      nc.free();
-    }
+  protected async record(at: At, bytes: number) {
+    const cs8 = new Uint8Array(bytes);
+    await this.read(at.tuner, settled(at.fs, filling(cs8)));
+    this.liveSpectrum(at, cs8, true);
+    const { rms, clip } = level(cs8);
+    toCs8(cs8);
+    return { cs8, rms, clip: Math.max(clip, at.tuner.clipped?.() ?? 0) };
   }
 
-  /** Several seconds of a radar's band, of which only the pulses are kept (dsp/src/radar.rs), tuned to the target: the
-   *  detector takes out the DC spike. */
-  private async pulseCapture(t: Tuner, c: Capture) {
-    const fs = c.sampleRate;
-    const centerHz = await this.set(t, fs, c.centerHz);
-    // low: the noise a few levels up, so that the beam's pulses, 30 dB over the sidelobes, are not cut off
-    const g = await this.gain.forStream(t, centerHz, PULSE_RMS, true);
-    const pc = new PulseCapture(fs);
-    try {
-      const want = Math.round(fs * c.seconds);
-      await this.settled(t, fs, (b) => {
-        this.liveSpectrum(t, b, centerHz, fs, g);
-        toCs8(b);
-        pc.push(b);
-        return pc.samples() < want;
-      });
-      const bytes = pc.finish();
-      const buf = bytes.buffer as ArrayBuffer;
-      post({ type: "capture", id: c.id, cs8: buf, sampleRate: fs, centerHz, vga: g, rms: 0 }, [buf]);
-    } finally {
-      pc.free();
-    }
-  }
-
-  private readonly rds = () => (this.rdsClient ??= new RdsClient());
-
-  private async runListen(req: Listen) {
-    const t = await this.device();
-    this.sweepReady = false;
-    const { mode } = req.settings;
-    const { rates } = this.radio;
-    // DAB tuned to the block centre: its middle carrier is empty, so the DC spike costs nothing
-    const dab = mode === "dab";
-    const { fs, centerHz } = dab ? { fs: DAB_FS, centerHz: req.freqHz } : this.place(req.freqHz, mode === "wfm" ? rates.fm : rates.voice);
-    const center = await this.set(t, fs, centerHz);
-    // a broadcast is always there, a voice comes and goes
-    const g = await this.gain.forStream(t, center, TARGET_RMS, !dab && mode !== "wfm");
-    const c = dab ? new DabChain(fs, center, req.freqHz, req.settings, post) : new ListenChain(fs, center, req.freqHz, req.settings, req.deemphasisUs, this.rds, post);
-    this.chain = c;
-    post({ type: "listening", freqHz: req.freqHz });
-    try {
-      await this.stream(t, (b) => {
-        if (this.listen !== req || !this.usb) return false;
-        this.liveSpectrum(t, b, center, fs, g);
-        toCs8(b);
-        c.push(b);
-        return true;
-      });
-    } finally {
-      this.chain = null;
-      c.free();
-      // stopped, not replaced by another channel
-      if (!this.listen) post({ type: "listening", freqHz: null });
-    }
+  protected async quieter(at: At, clip: number, tries: number): Promise<boolean> {
+    if (tries === 2 || (at.gainDb <= 0 && !at.tuner.fit)) return false;
+    at.gainDb = await this.gain.backOff(at.tuner, at.centerHz, at.gainDb, clip);
+    return true;
   }
 
   /** The radio tuned for `s`, its samples to the decoder until a stop or another session replaces it. */
   private async runSession(s: Session) {
     try {
-      const t = await this.device();
-      this.sweepReady = false;
-      const centerHz = await this.set(t, s.fs, s.centerHz);
-      // VDL2's aircraft arrive a little over the noise and need the full level; the rest are pulses with quiet between
-      const g = await this.gain.forStream(t, centerHz, ["vdl2", "acars", "ais"].includes(s.kind) ? TARGET_RMS : PULSE_RMS, true);
+      const at = await this.tune(s.tuning());
       if (this.session !== s) return;
-      s.begin(centerHz);
-      let last = performance.now();
-      await this.stream(t, (b) => {
+      s.begin(at);
+      const feed = this.feed(s);
+      await this.read(at.tuner, (b) => {
         if (this.session !== s || !this.usb) return false;
-        this.liveSpectrum(t, b, centerHz, s.fs, g);
-        toCs8(b);
-        s.push(b);
-        const now = performance.now();
-        if (now - last >= 1000) {
-          last = now;
-          s.report();
-        }
+        feed(this.heard(at, b));
         return true;
       });
     } finally {
       // stopped or replaced; a stall leaves it on, for the loop to try again after reopening the radio
-      if (this.session !== s) s.end(this.session?.kind !== s.kind);
+      if (this.session === s) s.brokeOff?.();
+      else this.ended(s);
     }
+  }
+
+  /** Frees a session that is over, and tells the app (not when one of the same kind replaced it, which the app already
+   *  shows). */
+  private ended(s: Session) {
+    const replaced = this.session?.kind === s.kind;
+    s.free(replaced);
+    if (!replaced) post(STATE[s.kind](null));
   }
 }
 
