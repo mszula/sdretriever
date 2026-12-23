@@ -752,10 +752,15 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
   // the same monitors hear aircraft and Bluetooth connections, which have their own pages
   const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
   const devices = all.filter((x) => !elsewhere(x.d.message));
-  const lora = devices.filter((x) => isLora(x.d.message));
-  const meters = devices.filter((x) => isMeter(x.d.message));
-  const networks = devices.filter((x) => isWpan(x.d.message) || isZwave(x.d.message));
-  const sensors = devices.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message) && !isWpan(x.d.message) && !isZwave(x.d.message));
+  const sensing = snap.sensing;
+  // what the monitor hears is listed right under its keys, not somewhere among the older devices, which go by kind
+  const hearing = new Set(sensing?.devices.map((d) => d.key));
+  const here = devices.filter((x) => hearing.has(x.d.key));
+  const older = devices.filter((x) => !hearing.has(x.d.key));
+  const lora = older.filter((x) => isLora(x.d.message));
+  const meters = older.filter((x) => isMeter(x.d.message));
+  const networks = older.filter((x) => isWpan(x.d.message) || isZwave(x.d.message));
+  const sensors = older.filter((x) => !isLora(x.d.message) && !isMeter(x.d.message) && !isWpan(x.d.message) && !isZwave(x.d.message));
   const r = region();
   // the region's short-range bands: 433 and 868 MHz in Europe, 315 and 915 in North America…; and where its LoRa
   // channels are, when no sensor band's monitor already covers them; Zigbee's 2.4 GHz last
@@ -765,8 +770,6 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
     ...(r.ism.some((hz) => Math.abs(hz - r.lora) < 150e3) ? [] : [{ hz: r.lora, name: `LoRa ${mhz(r.lora)}` }]),
     { hz: WPAN_HZ, name: `Zigbee ${num(2.4, 1)} GHz` },
   ].map((b) => ({ ...b, whyNot: store.whyNot("sense", b.hz) }));
-  const sensing = snap.sensing;
-  const here = sensing?.devices.filter((d) => !elsewhere(d.message)) ?? [];
   const links = sensing?.devices.filter((d) => isBtc(d.message)).length ?? 0;
   const flying = sensing?.devices.filter((d) => isGlider(d.message)).length ?? 0;
   // one reason for every key, or the reason of the ones that are off
@@ -817,6 +820,7 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
               {reason}
             </p>
           ))}
+        {here.length > 0 && <Rows selected={selected} items={rows(here)} />}
       </Part>
       {lora.length > 0 && (
         <Part title={tr("LoRa: Meshtastic, MeshCore, LoRaWAN and APRS")} note={trn(lora.length, "{n} device", "{n} devices")}>
