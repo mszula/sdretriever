@@ -202,19 +202,36 @@ its width, and `Cutter` (`dvbt2.rs`) finds each P1 in what it sends and cuts the
 on its own, its L1 and the blocks of its PLPs (`FrameDecoder`), so the radio worker hands frames to several workers of
 their own (`tv-chain.ts`, `tv-frame.worker.ts`: the processor's cores less two, from two to six) and puts what comes
 back in order. A frame that finds every worker two frames behind is dropped and counts as lost. `Streams` joins the
-frames' packets, a demultiplexer per PLP. Once the chosen programme's PMT has come, only its video PID goes on, unless
-the programme is scrambled, and `tv.rs` cuts the PES into access units with their presentation times and reads the
-codec from the sequence parameter set. The browser decodes the units itself (WebCodecs, `tv-video.ts`) from the first
-key frame on, and shows each picture 0.7 s after its presentation time, because a T2-frame brings a tenth of a second
-of video or more at once. That pace is set by the newest picture and set again whenever a picture would have to go
-before its time, since only so many decoded pictures can be held. HEVC and H.264 play wherever the browser has a decoder for them. There is no sound yet:
-multiplexes mostly send E-AC-3, and browsers don't decode it. Watching needs a radio that takes a whole channel, so
-only HackRF offers it, and it has not been tried on one yet. The TV page lists the programmes of every multiplex heard
-as channels (`channels.ts`), a programme carried by two transmitters once, from the stronger one. It shows the
-picture above them, and its keys, or the arrow and page keys on the picture, go to the channel before or after,
-retuning when the next one is on another multiplex. Scrambled programmes and those of DVB-T are listed without a key.
-The demo puts lighter multiplexes on air (16-QAM at 1/2, ten blocks a frame; the second one with four more in a
-second PLP) whose programmes play clips made by `scripts/tv_demo_clip.py`.
+frames' packets, a demultiplexer per PLP. Once the chosen programme's PMT has come, only its video PID and its first
+E-AC-3 or AC-3 audio PID go on, unless the programme is scrambled. `tv.rs` cuts the video PES into access units with
+their presentation times and reads the codec from the sequence parameter set. The browser decodes the units itself
+(WebCodecs, `tv-video.ts`) from the first key frame on, and shows each picture 0.7 s after its presentation time,
+because a T2-frame brings a tenth of a second of video or more at once. That pace is set by the newest picture and set
+again whenever a picture would have to go before its time, since only so many decoded pictures can be held. HEVC and
+H.264 play wherever the browser has a decoder for them. Browsers decode neither AC-3 nor E-AC-3, which multiplexes
+mostly send, so the sound is decoded in the radio worker (`eac3.rs`): `tv.rs` finds the sync frames in the audio PES and
+gives each the time of the PES it starts in, or the time of the frame before it plus that frame's length, and the page
+plays the PCM through Web Audio (`tv-audio.ts`) on the picture's clock. A sound in another coding (AAC, MPEG audio) is
+not played. Watching needs a radio that takes a whole channel, so only HackRF offers it, and it has not been tried on
+one yet. The TV page lists the programmes of every multiplex heard as channels (`channels.ts`), a programme carried by
+two transmitters once, from the stronger one. It shows the picture above them, and its keys, or the arrow and page keys
+on the picture, go to the channel before or after, retuning when the next one is on another multiplex. Scrambled
+programmes and those of DVB-T are listed without a key. The demo puts lighter multiplexes on air (16-QAM at 1/2, ten
+blocks a frame; the second one with four more in a second PLP) whose programmes play clips and E-AC-3 tones made by
+`scripts/tv_demo_clip.py`.
+
+`eac3.rs` decodes AC-3 and E-AC-3 (ETSI TS 102 366) to stereo. A sync frame counts only when both its CRCs hold; the
+first covers the first 5/8 of the frame, so a frame is checked before anything in it is decoded. Then come the
+exponents, the parametric bit allocation with its delta bit allocation, the mantissas with dither, coupling,
+rematrixing, dynamic range and the IMDCT with block switching and the KBD window, and the channels come down to Lo/Ro.
+Of E-AC-3 it reads the frame's exponent strategies, spectral extension and the adaptive hybrid transform with its
+vector and gain-adaptive quantisation, as broadcasters use them. Without mixing metadata, E-AC-3's centre and surround
+come down at -4.5 and -6 dB. Enhanced coupling drops the frame, transient pre-noise processing is skipped, and so are
+dependent substreams (channels past 5.1) and other independent ones. The LFE stays out of the stereo. Checked against
+ffmpeg's decoder on tones that ffmpeg encoded at 32 to 48 kHz, mono to 5.1, with and without coupling and
+rematrixing: 60 to 85 dB apart, and at low bit rates as close as two dither seeds are to each other. On a real
+broadcast's E-AC-3 with the hybrid transform, spectral extension and coupling, the levels match ffmpeg's.
+`eac3 -- FILE.ec3 out.wav` decodes an elementary stream.
 
 `video.rs` tells analogue video by its lines. Every standard sends 625 lines 25 times a second (15 625 Hz) or 525
 lines 29.97 or 30 times (15 734 or 15 750 Hz), each with a sync pulse 4.7 µs wide, so the video holds a comb of

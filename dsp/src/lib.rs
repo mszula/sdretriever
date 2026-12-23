@@ -30,6 +30,7 @@ pub mod mpeg_ts;
 pub mod dvbt2;
 pub mod dvbt2_data;
 pub mod dvbt_data;
+pub mod eac3;
 pub mod eot;
 pub mod detector;
 pub mod features;

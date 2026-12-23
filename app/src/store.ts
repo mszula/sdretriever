@@ -157,6 +157,7 @@ function alive(m: FromRadio): boolean {
     case "ais":
     case "tvStatus":
     case "tvVideo":
+    case "tvAudio":
       return true;
     case "listening":
     case "watching":
@@ -299,8 +300,9 @@ export type Watching = {
   live: boolean;
 };
 
-/** The programme's video as the radio sends it on (`tvVideo`). */
+/** The programme's video and sound as the radio sends them on (`tvVideo`, `tvAudio`). */
 export type TvVideoChunk = Extract<FromRadio, { type: "tvVideo" }>;
+export type TvAudioChunk = Extract<FromRadio, { type: "tvAudio" }>;
 
 export type Tracking = {
   radio: RadioId;
@@ -1135,6 +1137,7 @@ class Store {
         break;
       }
       case "tvVideo":
+      case "tvAudio":
         if (this.snap.watching?.radio === id) for (const f of this.tvSinks) f(m);
         break;
       case "tracking":
@@ -2201,10 +2204,10 @@ class Store {
     this.freed(w.radio);
   }
 
-  private tvSinks = new Set<(c: TvVideoChunk) => void>();
+  private tvSinks = new Set<(c: TvVideoChunk | TvAudioChunk) => void>();
 
-  /** The programme's video as it comes, for the player; returns what stops it. */
-  onTvVideo(f: (c: TvVideoChunk) => void): () => void {
+  /** The programme's video and sound as they come, for the player; returns what stops it. */
+  onTv(f: (c: TvVideoChunk | TvAudioChunk) => void): () => void {
     this.tvSinks.add(f);
     return () => void this.tvSinks.delete(f);
   }

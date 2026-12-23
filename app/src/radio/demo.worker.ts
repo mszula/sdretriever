@@ -1003,8 +1003,8 @@ function stopListen(resume = true, announce = true) {
 
 // ---------- television ----------
 
-/** The demo's TV clips (public/demo/tv-hevc.bin, scripts/tv_demo_clip.py). */
-let tvClips: Promise<Uint8Array> | null = null;
+/** The demo's TV clips and their sounds (public/demo/tv-hevc.bin and tv-eac3.bin, scripts/tv_demo_clip.py). */
+let tvClips: Promise<[Uint8Array, Uint8Array]> | null = null;
 let tvChain: TvChain | null = null;
 let tvTx: TvDemo | null = null;
 let tvTimer: ReturnType<typeof setInterval> | null = null;
@@ -1034,12 +1034,12 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   tuneTo(freqHz, fs);
   tvOn = true;
   const token = ++tvToken;
-  tvClips ??= clip("tv-hevc.bin");
-  const clips = await tvClips;
+  tvClips ??= Promise.all([clip("tv-hevc.bin"), clip("tv-eac3.bin")]);
+  const [clips, sounds] = await tvClips;
   // stopped or replaced while the clips loaded
   if (token !== tvToken) return;
   // the multiplex the sweep finds there: the second one has a second PLP
-  const tx = new TvDemo(freqHz, Math.max(0, T2_MUXES.findIndex((f) => Math.abs(f - freqHz) < 4e6)), clips, 13);
+  const tx = new TvDemo(freqHz, Math.max(0, T2_MUXES.findIndex((f) => Math.abs(f - freqHz) < 4e6)), clips, sounds, 13);
   const c = new TvChain(fs, freqHz, service, post);
   [tvTx, tvChain] = [tx, c];
   post({ type: "watching", freqHz });

@@ -629,9 +629,10 @@ pub mod synth {
         pub now: String,
     }
 
-    /// A video stream of real access units in a made-up multiplex, looped (the demo's pictures).
+    /// A stream of real access units in a made-up multiplex, looped: the demo's pictures, or its sound.
     struct Feed {
         pid: u16,
+        sound: bool,
         units: Vec<Vec<u8>>,
         fps: f64,
         /// Units sent so far.
@@ -684,7 +685,16 @@ pub mod synth {
         pub fn feed(&mut self, pid: u16, units: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
             if !units.is_empty() {
-                self.feeds.push(Feed { pid, units, fps, sent: 0, queue: VecDeque::new() });
+                self.feeds.push(Feed { pid, sound: false, units, fps, sent: 0, queue: VecDeque::new() });
+            }
+        }
+
+        /// Real sound on `pid`: AC-3 or E-AC-3 sync `frames` looped at `fps` frames a second, a PES packet each, timed
+        /// on the same clock as the video, so that both loops begin together when they last as long.
+        pub fn feed_sound(&mut self, pid: u16, frames: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
+            self.packets_per_s = packets_per_s;
+            if !frames.is_empty() {
+                self.feeds.push(Feed { pid, sound: true, units: frames, fps, sent: 0, queue: VecDeque::new() });
             }
         }
 
@@ -824,7 +834,8 @@ pub mod synth {
                     let pts = ((f.sent as f64 * 90_000.0 / f.fps).round() as u64 + 90_000) & ((1 << 33) - 1);
                     let unit = &f.units[(f.sent % f.units.len() as u64) as usize];
                     let cc = self.cc.entry(f.pid).or_insert(0);
-                    let ts = crate::tv::synth::packetize(f.pid, &crate::tv::synth::pes(pts, unit), cc);
+                    let pes = (if f.sound { crate::tv::synth::audio_pes } else { crate::tv::synth::pes })(pts, unit);
+                    let ts = crate::tv::synth::packetize(f.pid, &pes, cc);
                     f.queue.extend(ts.chunks(PACKET).map(<[u8]>::to_vec));
                     f.sent += 1;
                 }

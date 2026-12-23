@@ -1518,9 +1518,20 @@ impl DabDemo {
 
 // ---------- watching a DVB-T2 programme live ----------
 
+/// Pieces each after its length (u32 big-endian).
+fn length_prefixed(mut rest: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    while rest.len() >= 4 {
+        let n = (u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize).min(rest.len() - 4);
+        out.push(&rest[4..4 + n]);
+        rest = &rest[4 + n..];
+    }
+    out
+}
+
 /// The demo's live television on `channel_hz`: a light DVB-T2 multiplex whose television services carry the demo's
-/// HEVC clips (`clips`: each after its length, u32 big-endian; 25 frames a second, looped), as an endless cs8 stream at
-/// 64/7 MS/s centred on the channel.
+/// HEVC clips (`clips`: each after its length, u32 big-endian; 25 frames a second, looped) and their sounds (`sounds`:
+/// E-AC-3 sync frames, the same way), as an endless cs8 stream at 64/7 MS/s centred on the channel.
 #[wasm_bindgen]
 pub struct TvDemo(crate::dvbt2::LiveDemo);
 
@@ -1528,15 +1539,20 @@ pub struct TvDemo(crate::dvbt2::LiveDemo);
 impl TvDemo {
     #[wasm_bindgen(constructor)]
     /// `variant`: 0 or 1, as `synth_dvbt2`'s.
-    pub fn new(channel_hz: f64, variant: u8, clips: &[u8], seed: u32) -> Self {
-        let mut list = Vec::new();
-        let mut rest = clips;
-        while rest.len() >= 4 {
-            let n = (u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize).min(rest.len() - 4);
-            list.push(crate::tv::access_units(&rest[4..4 + n]));
-            rest = &rest[4 + n..];
-        }
-        Self(crate::dvbt2::LiveDemo::new(channel_hz as u32, variant, list, 25.0, seed as u64))
+    pub fn new(channel_hz: f64, variant: u8, clips: &[u8], sounds: &[u8], seed: u32) -> Self {
+        let list = length_prefixed(clips).into_iter().map(crate::tv::access_units).collect();
+        let sounds = length_prefixed(sounds)
+            .into_iter()
+            .map(|mut s| {
+                let mut frames = Vec::new();
+                while let Some(i) = crate::eac3::info(s).filter(|i| i.len <= s.len()) {
+                    frames.push(s[..i.len].to_vec());
+                    s = &s[i.len..];
+                }
+                frames
+            })
+            .collect();
+        Self(crate::dvbt2::LiveDemo::new(channel_hz as u32, variant, list, 25.0, sounds, seed as u64))
     }
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
@@ -1620,19 +1636,28 @@ struct TvStatus {
     /// Its video's kind and codec string, once known.
     video: Option<&'static str>,
     codec: Option<String>,
+    /// Its sound's kind when it is one decoded here (AC-3, E-AC-3), and its frames decoded and dropped.
+    audio: Option<&'static str>,
+    sound_frames: u32,
+    sound_dropped: u32,
 }
 
 /// Joins the frames from the workers in their order into the multiplex's streams, and takes the watched programme's
-/// video out of them.
+/// video and sound out of them.
 #[wasm_bindgen]
 pub struct TvWatch {
     streams: crate::dvbt2_data::Streams,
     service: Option<u16>,
     scrambled: bool,
     streams_of: Vec<&'static str>,
+    /// Whether the programme's PMT came by.
+    found: bool,
     video: Option<crate::tv::Video>,
     units: Vec<crate::tv::Unit>,
     meta: Vec<f64>,
+    audio: Option<crate::tv::Audio>,
+    sounds: Vec<crate::tv::Sound>,
+    sound_meta: Vec<f64>,
     frames: u32,
     lost: u32,
     mer_db: Option<f32>,
@@ -1647,9 +1672,13 @@ impl TvWatch {
             service: None,
             scrambled: false,
             streams_of: Vec::new(),
+            found: false,
             video: None,
             units: Vec::new(),
             meta: Vec::new(),
+            audio: None,
+            sounds: Vec::new(),
+            sound_meta: Vec::new(),
             frames: 0,
             lost: 0,
             mer_db: None,
@@ -1667,20 +1696,29 @@ impl TvWatch {
             self.mer_db = Some(f.mer_db);
         }
         self.streams.push(f.as_ref());
-        if let (Some(id), None) = (self.service, &self.video) {
+        if let (Some(id), false) = (self.service, self.found) {
             if let Some((list, scrambled)) = self.streams.streams_of(id) {
+                self.found = true;
                 self.streams_of = list.iter().map(|s| s.0).collect();
                 self.scrambled = scrambled;
-                // a scrambled picture would only make the decoder fail
+                // a scrambled picture or sound would only make the decoders fail; of several sounds, the first
                 let video = list.iter().find(|(k, _)| matches!(*k, "HEVC" | "H.264" | "MPEG-2"));
-                if let (Some(&(kind, pid)), false) = (video, scrambled) {
-                    self.streams.pass(&[pid]);
-                    self.video = Some(crate::tv::Video::new(pid, kind));
+                let audio = list.iter().find(|(k, _)| matches!(*k, "E-AC-3" | "AC-3"));
+                if !scrambled {
+                    self.streams.pass(&[video, audio].iter().flatten().map(|s| s.1).collect::<Vec<_>>());
+                    self.video = video.map(|&(kind, pid)| crate::tv::Video::new(pid, kind));
+                    self.audio = audio.map(|&(kind, pid)| crate::tv::Audio::new(pid, kind));
                 }
             }
         }
-        if let Some(v) = &mut self.video {
-            self.units.extend(v.push(&self.streams.take_passed()));
+        if self.video.is_some() || self.audio.is_some() {
+            let passed = self.streams.take_passed();
+            if let Some(v) = &mut self.video {
+                self.units.extend(v.push(&passed));
+            }
+            if let Some(a) = &mut self.audio {
+                self.sounds.extend(a.push(&passed));
+            }
         }
     }
 
@@ -1690,9 +1728,10 @@ impl TvWatch {
         if id == self.service {
             return;
         }
-        (self.service, self.video, self.scrambled) = (id, None, false);
+        (self.service, self.found, self.video, self.audio, self.scrambled) = (id, false, None, None, false);
         self.streams_of.clear();
         self.units.clear();
+        self.sounds.clear();
         self.streams.pass(&[]);
     }
 
@@ -1706,6 +1745,22 @@ impl TvWatch {
     /// For each unit last taken: its length, 1 where decoding may begin, its presentation time (µs; NaN for none).
     pub fn unit_meta(&self) -> Vec<f64> {
         self.meta.clone()
+    }
+
+    /// The sound decoded since the last call, stereo interleaved, end to end; `sound_meta` tells its frames apart.
+    pub fn take_sound(&mut self) -> Vec<f32> {
+        let sounds = std::mem::take(&mut self.sounds);
+        self.sound_meta = sounds
+            .iter()
+            .flat_map(|s| [s.pts_us.map_or(f64::NAN, |t| t as f64), s.rate as f64, (s.samples.len() / 2) as f64])
+            .collect();
+        sounds.into_iter().flat_map(|s| s.samples).collect()
+    }
+
+    /// For each frame of sound last taken: the presentation time of its first sample (µs; NaN for none), its sample
+    /// rate, and its samples a channel.
+    pub fn sound_meta(&self) -> Vec<f64> {
+        self.sound_meta.clone()
     }
 
     /// The video's codec string, once a sequence parameter set came by.
@@ -1728,6 +1783,9 @@ impl TvWatch {
             scrambled: self.scrambled,
             video: self.video.as_ref().map(|v| v.kind),
             codec: self.codec(),
+            audio: self.audio.as_ref().map(|a| a.kind),
+            sound_frames: self.audio.as_ref().map_or(0, |a| a.frames),
+            sound_dropped: self.audio.as_ref().map_or(0, |a| a.dropped),
         };
         s.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }

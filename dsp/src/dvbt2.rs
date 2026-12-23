@@ -1773,9 +1773,9 @@ pub fn synth_multiplex(pre: &L1Pre, post: &L1Post, fs: f64, offset_hz: f64, freq
 }
 
 /// The demo's programmes on air: a light T2 multiplex (32K extended, guard interval 1/32, PP4, a T2-frame every 74 ms,
-/// one PLP of ten blocks of rotated 16-QAM at 1/2) whose first television services carry real HEVC video, as an
-/// endless cs8 stream at the elementary rate, centred on the channel, with a few kilohertz of tuning error and noise
-/// 20 dB down.
+/// one PLP of ten blocks of rotated 16-QAM at 1/2) whose first television services carry real HEVC video and E-AC-3
+/// sound, as an endless cs8 stream at the elementary rate, centred on the channel, with a few kilohertz of tuning
+/// error and noise 20 dB down.
 pub struct LiveDemo {
     pre: L1Pre,
     post: L1Post,
@@ -1793,9 +1793,10 @@ pub struct LiveDemo {
 }
 
 impl LiveDemo {
-    /// `clips`: the access units of each programme's video, played at `fps` in a loop. `variant` 1 is the demo's
-    /// second multiplex, which has a second PLP with the programme for small screens (`Mux::example(1)`).
-    pub fn new(freq_hz: u32, variant: u8, clips: Vec<Vec<Vec<u8>>>, fps: f64, seed: u64) -> LiveDemo {
+    /// `clips`: the access units of each programme's video, played at `fps` in a loop; `sounds`: the AC-3 or E-AC-3
+    /// sync frames of each programme's sound, looped too. `variant` 1 is the demo's second multiplex, which has a
+    /// second PLP with the programme for small screens (`Mux::example(1)`).
+    pub fn new(freq_hz: u32, variant: u8, clips: Vec<Vec<Vec<u8>>>, fps: f64, sounds: Vec<Vec<Vec<u8>>>, seed: u64) -> LiveDemo {
         let (mut pre, mut post) = example_l1(freq_hz);
         (pre.guard, pre.num_data_symbols) = (0, 19);
         let p = &mut post.plps[0];
@@ -1815,12 +1816,17 @@ impl LiveDemo {
             // high efficiency mode: a packet takes 187 bytes of a base-band frame's data field
             let packets_per_s = p.blocks as f64 * (kbch - 80) as f64 / (8.0 * 187.0) / frame_s;
             let mut mux = crate::mpeg_ts::synth::Mux::example(p.id);
-            let pids: Vec<u16> = mux.services.iter().filter(|s| s.kind == 0x1F).map(|s| s.streams[0].1).collect();
-            // the first PLP's programmes play the clips in turn, the second one's the second clip
-            for (i, pid) in pids.into_iter().enumerate() {
-                if let Some(clip) = clips.get((i + p.id as usize) % clips.len().max(1)) {
-                    mux.feed(pid, clip.clone(), fps, packets_per_s);
+            let pids: Vec<(u16, Option<u16>)> =
+                mux.services.iter().filter(|s| s.kind == 0x1F).map(|s| (s.streams[0].1, s.streams.get(1).map(|v| v.1))).collect();
+            // the first PLP's programmes play the clips and their sounds in turn, the second one's the second clip
+            for (i, (video, audio)) in pids.into_iter().enumerate() {
+                let k = i + p.id as usize;
+                if let Some(clip) = clips.get(k % clips.len().max(1)) {
+                    mux.feed(video, clip.clone(), fps, packets_per_s);
                 }
+                let (Some(pid), Some(frames)) = (audio, sounds.get(k % sounds.len().max(1))) else { continue };
+                let Some(info) = frames.first().and_then(|f| crate::eac3::info(f)) else { continue };
+                mux.feed_sound(pid, frames.clone(), info.rate as f64 / (info.blocks * crate::eac3::BLOCK) as f64, packets_per_s);
             }
             src.set_mux(p.id, mux);
         }

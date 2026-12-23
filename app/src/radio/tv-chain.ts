@@ -1,7 +1,8 @@
 // Watching a DVB-T2 programme live, in a radio worker: the channel's stream is cut into T2-frames (TvCutter), each
 // frame decoded in one of a few workers of its own (tv-frame.worker.ts), since one core does not keep up with a
 // multiplex, the frames joined again in their order (TvWatch) into the multiplex's streams, and the programme's video
-// sent on to the main thread, whose decoder (WebCodecs) shows it.
+// sent on to the main thread, whose decoder (WebCodecs) shows it, with its sound, decoded here (browsers decode neither
+// AC-3 nor E-AC-3).
 import { TvCutter, TvWatch } from "../dsp/pkg/sdretriever_dsp.js";
 import { FrameOrder } from "./frame-order.ts";
 import type { FromRadio, TvStatus } from "./protocol.ts";
@@ -95,6 +96,11 @@ export class TvChain {
   private joined(frames: (Uint8Array | null)[]) {
     if (!frames.length) return;
     for (const f of frames) this.watch.push(f ?? EMPTY);
+    const samples = this.watch.take_sound();
+    if (samples.length) {
+      const meta = this.watch.sound_meta();
+      this.post({ type: "tvAudio", samples, meta }, [samples.buffer, meta.buffer]);
+    }
     const data = this.watch.take_units();
     if (!data.length) return;
     const meta = this.watch.unit_meta();

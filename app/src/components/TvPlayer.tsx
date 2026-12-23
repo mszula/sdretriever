@@ -1,23 +1,36 @@
-// The picture of the programme being watched, on its multiplex's card, and a line on how the reception keeps up.
+// The picture of the programme being watched, on its multiplex's card, its sound, and a line on how the reception
+// keeps up.
 import { useEffect, useRef, useState } from "react";
 import { num, tr } from "../i18n.ts";
 import { store, type Watching } from "../store.ts";
-import { TvVideo, type TvPicture } from "../tv-video.ts";
+import { TvAudio } from "../tv-audio.ts";
+import { TvClock, TvVideo, type TvPicture } from "../tv-video.ts";
+import { Key } from "./ui.tsx";
 
 export function TvPlayer({ w }: { w: Watching }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [picture, setPicture] = useState<TvPicture>("waiting");
+  const [sound, setSound] = useState(true);
+  const audio = useRef<TvAudio | null>(null);
+  const soundRef = useRef(sound);
+  soundRef.current = sound;
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     setPicture("waiting");
-    const video = new TvVideo(canvas, setPicture);
-    const off = store.onTvVideo((c) => video.push(c));
+    const clock = new TvClock();
+    const video = new TvVideo(canvas, clock, setPicture);
+    const a = new TvAudio(clock, !soundRef.current);
+    audio.current = a;
+    const off = store.onTv((c) => (c.type === "tvVideo" ? video.push(c) : a.push(c)));
     return () => {
       off();
       video.close();
+      a.close();
+      audio.current = null;
     };
   }, [w.radio, w.freqHz, w.service]);
+  useEffect(() => audio.current?.setMuted(!sound), [sound]);
   const st = w.status;
   const name = st?.services.find((s) => s.id === w.service)?.name ?? null;
   const lost = st?.frames ? st.lost / st.frames : 0;
@@ -37,7 +50,8 @@ export function TvPlayer({ w }: { w: Watching }) {
     st?.mer_db != null && `MER ${num(st.mer_db, 0)} dB`,
     lost >= 0.01 && tr("{pct}% of frames lost", { pct: Math.round(lost * 100) }),
     behind && tr("The computer doesn't keep up."),
-    tr("Picture only, without sound."),
+    // a sound this radio does not decode (AAC, MPEG audio), or none
+    st && st.streams.length > 0 && !st.scrambled && !st.audio && tr("Picture only, without sound."),
   ].filter(Boolean);
   return (
     <figure className="tv">
@@ -45,7 +59,14 @@ export function TvPlayer({ w }: { w: Watching }) {
         <canvas ref={ref} aria-label={name ? tr("Picture of {name}", { name }) : tr("Picture")} />
         {note && <p className="tv-note">{note}</p>}
       </div>
-      <figcaption className="t-small muted">{facts.join(", ")}</figcaption>
+      <figcaption className="tv-foot">
+        {st?.audio && (
+          <Key light on={sound} icon="lamp" aria-pressed={sound} onClick={() => setSound(!sound)}>
+            {tr("Sound")}
+          </Key>
+        )}
+        {facts.length > 0 && <span className="t-small muted">{facts.join(", ")}</span>}
+      </figcaption>
     </figure>
   );
 }

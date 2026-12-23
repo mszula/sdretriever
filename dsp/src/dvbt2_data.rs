@@ -1744,16 +1744,26 @@ mod tests {
     }
 
     /// The demo's programmes on air come out whole: cut, decoded frame by frame, joined, and the first programme's
-    /// pictures taken out of the stream, every access unit as it went in, from the first key frame on, 40 ms apart.
+    /// pictures taken out of the stream, every access unit as it went in, from the first key frame on, 40 ms apart;
+    /// and its sound, the demo's tone (scripts/tv_demo_clip.py) decoded from E-AC-3, 32 ms a frame on the same clock.
     #[test]
-    fn the_demo_on_air_carries_its_pictures_whole() {
+    fn the_demo_on_air_carries_its_pictures_and_sound_whole() {
         use crate::tv::synth::access_unit;
         let clip: Vec<Vec<u8>> = (0..25).map(|i| access_unit(i % 10 == 0, 700 + 37 * i)).collect();
+        let tone = include_bytes!("../tests/data/tv-eac3.bin");
+        let n = u32::from_be_bytes([tone[0], tone[1], tone[2], tone[3]]) as usize;
+        let mut sound = Vec::new();
+        let mut rest = &tone[4..4 + n];
+        while let Some(i) = crate::eac3::info(rest) {
+            sound.push(rest[..i.len].to_vec());
+            rest = &rest[i.len..];
+        }
         let fs = crate::dvbt2::FS_8MHZ;
-        let mut tx = crate::dvbt2::LiveDemo::new(634_000_000, 0, vec![clip.clone()], 25.0, 5);
+        let mut tx = crate::dvbt2::LiveDemo::new(634_000_000, 0, vec![clip.clone()], 25.0, vec![sound], 5);
         let mut cutter = Cutter::new(fs);
         let (mut dec, mut streams) = (FrameDecoder::default(), Streams::default());
         let (mut video, mut units, mut frames) = (None, Vec::new(), 0);
+        let (mut audio, mut sounds) = (None, Vec::new());
         for _ in 0..14 {
             let mut cuts = Vec::new();
             cutter.push(&tx.next(800_000), &mut cuts);
@@ -1765,15 +1775,37 @@ mod tests {
                 if video.is_none() {
                     if let Some((list, false)) = streams.streams_of(0x0101) {
                         let pid = list.iter().find(|s| s.0 == "HEVC").expect("HEVC in the PMT").1;
-                        streams.pass(&[pid]);
+                        let apid = list.iter().find(|s| s.0 == "E-AC-3").expect("E-AC-3 in the PMT").1;
+                        streams.pass(&[pid, apid]);
                         video = Some(crate::tv::Video::new(pid, "HEVC"));
+                        audio = Some(crate::tv::Audio::new(apid, "E-AC-3"));
                     }
                 }
-                if let Some(v) = &mut video {
-                    units.extend(v.push(&streams.take_passed()));
+                if let (Some(v), Some(a)) = (&mut video, &mut audio) {
+                    let passed = streams.take_passed();
+                    units.extend(v.push(&passed));
+                    sounds.extend(a.push(&passed));
                 }
             }
         }
+        let a = audio.unwrap();
+        assert!(sounds.len() >= 12 && a.dropped == 0, "{} frames of sound, {} dropped", sounds.len(), a.dropped);
+        let t: Vec<i64> = sounds.iter().map(|s| s.pts_us.unwrap()).collect();
+        assert!(t.windows(2).all(|w| w[1] - w[0] == 32_000) && (t[0] - 1_000_000) % 32_000 == 0, "{t:?}");
+        // 0.1 s of the left channel, past the first frame and clear of the pips each second: 440 Hz at 0.15
+        let pcm: Vec<f32> = sounds.iter().flat_map(|s| s.samples.iter().step_by(2).copied()).collect();
+        let mut from = t[0] + 64_000;
+        if !(100_000..880_000).contains(&((from - 1_000_000) % 1_000_000)) {
+            from += 200_000;
+        }
+        let at = ((from - t[0]) * 48 / 1000) as usize;
+        let x = &pcm[at..at + 4800];
+        let (c, s) = x.iter().enumerate().fold((0.0f64, 0.0f64), |(c, s), (n, &v)| {
+            let a = 2.0 * std::f64::consts::PI * 440.0 * n as f64 / 48_000.0;
+            (c + v as f64 * a.cos(), s + v as f64 * a.sin())
+        });
+        let amp = 2.0 * c.hypot(s) / x.len() as f64;
+        assert!((amp / 0.15 - 1.0).abs() < 0.02, "440 Hz at {amp}");
         assert!(frames >= 12, "{frames} frames");
         let first = units.iter().position(|u| u.key).expect("a key frame");
         let k0 = clip.iter().position(|c| *c == units[first].data).expect("a unit of the clip");
@@ -1791,7 +1823,7 @@ mod tests {
         use crate::tv::synth::access_unit;
         let clips: Vec<Vec<Vec<u8>>> = (0..2).map(|k| (0..25).map(|i| access_unit(i % 10 == 0, 600 + 100 * k + 29 * i)).collect()).collect();
         let fs = crate::dvbt2::FS_8MHZ;
-        let mut tx = crate::dvbt2::LiveDemo::new(626_000_000, 1, clips.clone(), 25.0, 9);
+        let mut tx = crate::dvbt2::LiveDemo::new(626_000_000, 1, clips.clone(), 25.0, Vec::new(), 9);
         let mut cutter = Cutter::new(fs);
         let (mut dec, mut streams) = (FrameDecoder::default(), Streams::default());
         let (mut video, mut units) = (None, Vec::new());

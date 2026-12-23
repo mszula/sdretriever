@@ -1,14 +1,20 @@
-// Shows a programme's video as the radio sends it on (store.onTvVideo): the browser's decoder (WebCodecs) takes its
-// access units from the first key frame on, and its pictures go onto a canvas at the pace of their presentation
-// times, a little behind them, since the frames of a multiplex come in bursts.
+// Shows a programme's video as the radio sends it on (store.onTv): the browser's decoder (WebCodecs) takes its access
+// units from the first key frame on, and its pictures go onto a canvas at the pace of their presentation times, a
+// little behind them, since the frames of a multiplex come in bursts. The sound (tv-audio.ts) keeps the same clock.
 import type { TvVideoChunk } from "./store.ts";
 
 /** Waiting for the codec and a key frame, showing pictures, or not possible in this browser. */
 export type TvPicture = "waiting" | "playing" | "unsupported";
 
-/** How far behind its presentation time a picture is shown: a T2-frame brings a tenth of a second or more at once,
- *  and the workers finish frames out of turn. */
-const DELAY_MS = 700;
+/** How far behind its presentation time a picture is shown, or a sound played: a T2-frame brings a tenth of a second
+ *  or more at once, and the workers finish frames out of turn. */
+export const DELAY_MS = 700;
+
+/** The programme's clock, which its picture and sound share: when a presentation time comes, as performance.now()
+ *  minus it (ms), set by whichever comes first, and again when the picture is far off it or loses it. */
+export class TvClock {
+  offset: number | null = null;
+}
 /** Pictures kept decoded at most: a decoder has only so many, and stalls while all are held. */
 const KEEP = 24;
 /** Errors of the decoder before any picture came out, after which it counts as unable. */
@@ -20,17 +26,17 @@ export class TvVideo {
   private keyed = false;
   private lastPts = 0;
   private frames: VideoFrame[] = [];
-  /** performance.now() minus a picture's presentation time (ms): when it is shown. */
-  private offset: number | null = null;
   private failures = 0;
   private shown = false;
   private raf = 0;
   private state: TvPicture = "waiting";
   private readonly canvas: HTMLCanvasElement;
+  private readonly clock: TvClock;
   private readonly onState: (s: TvPicture) => void;
 
-  constructor(canvas: HTMLCanvasElement, onState: (s: TvPicture) => void) {
+  constructor(canvas: HTMLCanvasElement, clock: TvClock, onState: (s: TvPicture) => void) {
     this.canvas = canvas;
+    this.clock = clock;
     this.onState = onState;
     // the last picture of a programme watched before
     canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
@@ -103,7 +109,8 @@ export class TvVideo {
     while (this.frames.length > KEEP) {
       const old = this.frames.shift()!;
       // gone before its time: the pace is further behind than the pictures kept, and starts again
-      if (this.offset !== null && old.timestamp / 1000 + this.offset > performance.now()) this.offset = null;
+      const { clock } = this;
+      if (clock.offset !== null && old.timestamp / 1000 + clock.offset > performance.now()) clock.offset = null;
       old.close();
     }
   }
@@ -119,11 +126,12 @@ export class TvVideo {
     const last = this.frames.at(-1);
     if (!last) return;
     const now = performance.now();
-    const due = (f: VideoFrame) => f.timestamp / 1000 + (this.offset ?? 0);
+    const clock = this.clock;
+    const due = (f: VideoFrame) => f.timestamp / 1000 + (clock.offset ?? 0);
     // the first pictures, a pace lost, or pictures far off it (the stream started over): the pace starts again from
     // the newest, since the older ones may be gone before a pace set by them comes to them (the first drawing came
     // late, the page was hidden)
-    if (this.offset === null || due(last) < now - 1000 || due(last) > now + 5000) this.offset = now + DELAY_MS - last.timestamp / 1000;
+    if (clock.offset === null || due(last) < now - 1000 || due(last) > now + 5000) clock.offset = now + DELAY_MS - last.timestamp / 1000;
     let show: VideoFrame | null = null;
     while (this.frames.length && due(this.frames[0]) <= now) {
       show?.close();

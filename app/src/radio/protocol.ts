@@ -126,6 +126,9 @@ export type FromRadio =
   /** The programme's video since the last: access units end to end, `meta` three numbers each (length, 1 where
    *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known. */
   | { type: "tvVideo"; data: ArrayBuffer; meta: Float64Array; codec: string | null }
+  /** The programme's sound since the last, decoded (AC-3, E-AC-3): stereo interleaved, frame after frame, `meta`
+   *  three numbers a frame (presentation time of its first sample in µs or NaN, sample rate, samples a channel). */
+  | { type: "tvAudio"; samples: Float32Array; meta: Float64Array }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
@@ -711,6 +714,10 @@ export type TvStatus = {
   /** Its video: "HEVC", "H.264"…, and the codec string once a sequence parameter set came by. */
   video: string | null;
   codec: string | null;
+  /** Its sound when it is one the radio decodes ("E-AC-3", "AC-3"), and its frames decoded and dropped. */
+  audio: string | null;
+  sound_frames: number;
+  sound_dropped: number;
 };
 
 /** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */

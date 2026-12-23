@@ -126,6 +126,7 @@
 .tv-watch { display: grid; gap: 4px; max-width: 760px; border-radius: var(--radius-key); }
 .tv-keys { display: flex; gap: 8px; align-items: center; }
 .tv-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--on-chassis-2); }
+.tv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .constellation-row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; align-items: center; margin-top: 6px; }
 .constellation { display: block; width: 100%; aspect-ratio: 1; color: var(--fam, var(--ink)); fill: currentColor; overflow: hidden; }
 .constellation.levels { aspect-ratio: 2; }
