@@ -5,7 +5,7 @@ Thanks for wanting to help. Useful things, from small to large:
 - a bug report, with the radio and browser you used
 - a signal that SDRetriever names wrongly or cannot name
 - a translation of the interface
-- testing on hardware nobody has tried yet (Airspy, HydraSDR, Windows, Linux)
+- testing on hardware nobody has tried yet (HackRF Pro, Airspy, HydraSDR, Windows, Linux)
 - a new decoder
 
 For anything bigger than a fix, open an issue first, so that we agree on the approach before you put the hours in.

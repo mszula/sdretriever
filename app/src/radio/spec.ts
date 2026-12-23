@@ -10,8 +10,8 @@ export const inGap = ({ gap }: Range, hz: number): boolean => gap !== undefined 
 export const reaches = (r: Range, hz: number): boolean => hz >= r.minHz && hz <= r.maxHz && !inGap(r, hz);
 
 /** Where to tune to have `hz` off the middle of the band, away from the DC spike: `by` below it, or above where the radio
- *  cannot tune below. */
-export const aside = (r: Range, hz: number, by: number): number => (inGap(r, hz - by) ? hz + by : hz - by);
+ *  cannot tune below (nothing tunes below 0 Hz). */
+export const aside = (r: Range, hz: number, by: number): number => (hz < by || inGap(r, hz - by) ? hz + by : hz - by);
 
 /** The nearest frequency to `hz` that the radio receives. */
 export function nearest(r: Range, hz: number): number {
@@ -31,6 +31,10 @@ export function unreached(ranges: Range[]): [number, number][] {
   }
   return [...out, [top, Number.POSITIVE_INFINITY]];
 }
+
+/** The step nearest to `db`, the higher of two as near. */
+export const nearestStep = (steps: readonly number[], db: number): number =>
+  steps.reduce((a, b) => (Math.abs(b - db) <= Math.abs(a - db) ? b : a));
 
 /** What a radio can be asked to do besides sweeping. */
 export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "ais";
@@ -56,6 +60,9 @@ export type RadioSpec = {
    *  (`clock_spur`); on a radio without them they are transmitters (a station on 90.0 MHz), not to be hidden or put
    *  last. */
   clockSpurs: boolean;
+  /** The steps of its LNA, dB, where the settings have one for it (`HackrfGains`). A model with others says so when it
+   *  opens. */
+  lna?: readonly number[];
 };
 
 /** How a radio sweeps, and what its sweeps are worth. */
@@ -93,6 +100,9 @@ export type CaptureSpec = {
   /** Takes a capture in the middle of a session, which goes on after it (an IQ recording while listening). */
   inSession: boolean;
 };
+
+/** Where software sweeps begin at the lowest, Hz: nobody has tried them below, on the radios that tune there. */
+export const SOFTWARE_FROM_HZ = 1e6;
 
 /** A software sweep: its rows already average ~128 FFTs per step on RTL-SDR (Airspy 64, HF+ 128). */
 export const SOFTWARE_SWEEP: SweepSpec = {

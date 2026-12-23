@@ -85,5 +85,5 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - On RTL-SDR the length passed to `readSamples` has to be a multiple of 256 samples, or the transfer fails.
 - What goes to an RTL-SDR is compared with a record (`rtlsdr-worker.test.ts`). Make a new record only for a change that
   is meant to be seen on the wire.
-- Nobody has tried Airspy, Airspy HF+ or HydraSDR on hardware yet. Their tests use made-up radios, so don't call them
-  tested.
+- Nobody has tried HackRF Pro, Airspy, Airspy HF+ or HydraSDR on hardware yet. Their tests use made-up radios, so don't
+  call them tested.

@@ -10,13 +10,14 @@ import { INKS, inkOfCategory } from "../inks.ts";
 import { entryInk, flagName } from "../names.ts";
 import { region } from "../region.ts";
 import { shownFreq, type Entry, type Selection } from "../signals.ts";
+import { sweepsFrom } from "../radio/radios.ts";
 import { unreached } from "../radio/spec.ts";
 import { liveBands, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
 
 export type View = { lo: number; hi: number };
-/** Zoom-out limit. */
-export const FULL_VIEW: View = { lo: 1e6, hi: 6e9 };
+/** Zoom-out limit: down to 1 MHz, or to where a radio that receives below it begins. */
+export const fullView = (): View => ({ lo: Math.min(1e6, sweepsFrom(Object.values(store.snap.radios))), hi: 6e9 });
 /** Start and reset view: below ~24 MHz little is heard, and on a log axis it would take 40% of the width. */
 export const DEFAULT_VIEW: View = { lo: 24e6, hi: 6e9 };
 
@@ -485,13 +486,14 @@ function clampView(v: View, anchor?: number): View {
     hi = f * 1.00025;
   }
   const span = hi / lo;
-  if (lo < FULL_VIEW.lo) {
-    lo = FULL_VIEW.lo;
-    hi = Math.min(FULL_VIEW.hi, lo * span);
+  const full = fullView();
+  if (lo < full.lo) {
+    lo = full.lo;
+    hi = Math.min(full.hi, lo * span);
   }
-  if (hi > FULL_VIEW.hi) {
-    hi = FULL_VIEW.hi;
-    lo = Math.max(FULL_VIEW.lo, hi / span);
+  if (hi > full.hi) {
+    hi = full.hi;
+    lo = Math.max(full.lo, hi / span);
   }
   return { lo, hi };
 }

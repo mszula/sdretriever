@@ -4,6 +4,8 @@
 // (tiers, 12 dB apart) for the steps that clip at it. Every few seconds the sweep visits only those steps, at their
 // gains; in the rows between they keep what it saw (dsp/src/sweep.rs puts the rows together).
 // Pure, for tests: the worker does what `SweepGain` says.
+import { LNA_STEPS } from "./hackrf.ts";
+import { nearestStep } from "./spec.ts";
 
 /** Rows come out on the scale of 52 dB (LNA 32 + VGA 20, the app's gain before this one), whatever gain they were
  *  received at, so the map and the detector's history stay put. */
@@ -15,8 +17,8 @@ const START_GAIN = 52;
 const START_GAIN_AMP = 44;
 const MAX_GAIN = 72;
 /** LNA goes no higher in the sweep: past it strong transmitters outside the filter, which the converter does not
- *  show as clipping, make false ones (README). */
-const MAX_LNA = 32;
+ *  show as clipping, make false ones (README). HackRF One stops at 32, a step before its last, a Pro at 33, its last. */
+const MAX_LNA = 33;
 /** A step with more clipped samples than this is too loud (as RTL-SDR's). */
 const CLIP = 0.002;
 /** Noise RMS of quiet steps aimed at, int8 levels: at 1 the converter's rounding hides weak signals. */
@@ -40,16 +42,16 @@ type Loud = {
   fresh: boolean;
 };
 
-/** LNA (8 dB steps) and VGA (2 dB steps) for a total gain: 52 is 32 + 20, 72 is 32 + 40. */
-export function splitSweepGain(total: number): { lna: number; vga: number } {
-  const lna = Math.max(0, Math.min(MAX_LNA, Math.round((total * 0.6) / 8) * 8));
+/** LNA (one of its `steps`) and VGA (2 dB steps) for a total gain: on HackRF One 52 is 32 + 20, 72 is 32 + 40. */
+export function splitSweepGain(total: number, steps: readonly number[] = LNA_STEPS): { lna: number; vga: number } {
+  const lna = nearestStep(steps.filter((db) => db <= MAX_LNA), total * 0.6);
   return { lna, vga: Math.max(0, Math.min(62, Math.floor((total - lna) / 2) * 2)) };
 }
 
 const even = (db: number) => Math.round(db / 2) * 2;
 
 export class SweepGain {
-  /** LNA + VGA of the usual gain, dB. */
+  /** LNA + VGA of the usual gain, dB: what is aimed at, `gains` has what the steps make of it. */
   high: number;
   /** Loud steps (20 MHz, counted from the bottom of the range). */
   readonly loud = new Map<number, Loud>();
@@ -57,12 +59,15 @@ export class SweepGain {
   readonly swept: Uint8Array;
   readonly steps: number;
   readonly amp: boolean;
+  private readonly lna: readonly number[];
   private ceiling = MAX_GAIN;
   private visitedAt = -Infinity;
 
-  constructor(steps: number, amp: boolean) {
+  /** `lna`: the steps of the radio's LNA, dB. */
+  constructor(steps: number, amp: boolean, lna: readonly number[] = LNA_STEPS) {
     this.steps = steps;
     this.amp = amp;
+    this.lna = lna;
     this.high = amp ? START_GAIN_AMP : START_GAIN;
     this.swept = new Uint8Array(steps).fill(1);
   }
@@ -78,7 +83,7 @@ export class SweepGain {
 
   /** LNA, VGA and amplifier for the usual gain (tier 0) or a lower one. */
   gains(tier: number) {
-    return { ...splitSweepGain(this.total(tier)), amp: this.amp };
+    return { ...splitSweepGain(this.total(tier), this.lna), amp: this.amp };
   }
 
   /** How far a gain is above the rows' scale, dB. */

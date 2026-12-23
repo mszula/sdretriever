@@ -309,7 +309,7 @@ export const core: Dict = {
   "TETRA emergency services (UL)": "TETRA Behördenfunk (UL)",
   "TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.": "Hier erscheinen TETRA, DMR, D-STAR, P25, DECT, Pager und Schiffe. Starte den Scan.",
   "The first signals show up after a dozen seconds or so.": "Die ersten Signale erscheinen nach gut zehn Sekunden.",
-  "The range must fit in 1–6000 MHz and span at least 20 MHz.": "Der Bereich muss innerhalb von 1–6000 MHz liegen und mindestens 20 MHz umfassen.",
+  "The range must fit in {lo}–6000 MHz and span at least 20 MHz.": "Der Bereich muss innerhalb von {lo}–6000 MHz liegen und mindestens 20 MHz umfassen.",
   "The receiver works and is looking for satellites. Indoors this can take a few minutes, best by a window.": "Der Empfänger läuft und sucht Satelliten. Drinnen kann das ein paar Minuten dauern, am besten am Fenster.",
   "The region sets the APRS channel ({aprs}), VDL2 channels, TV channel numbers and the band plan: {plan}.": "Die Region bestimmt den APRS-Kanal ({aprs}), die VDL2-Kanäle, die TV-Kanalnummern und den Bandplan: {plan}.",
   "The scan waits until you finish.": "Der Scan wartet, bis du fertig bist.",

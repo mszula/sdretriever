@@ -25,7 +25,7 @@ if (!dev) {
 }
 
 const h = await HackRF.open(dev);
-console.log(`${await h.board()}, firmware ${await h.firmware()}, USB API ${h.api.toString(16)}, serial ${h.serial}`);
+console.log(`${(await h.board()).name}, firmware ${await h.firmware()}, USB API ${h.api.toString(16)}, serial ${h.serial}`);
 
 const [lo, hi] = sweep_range_mhz(1, 6000, 20);
 const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, 100_000), SWEEP.sampleRate);

@@ -2,10 +2,10 @@
 // driver module) and its worker.
 import { AIRSPY, HYDRASDR } from "./airspy.ts";
 import { AIRSPYHF } from "./airspyhf.ts";
-import { HACKRF } from "./hackrf.ts";
+import { HACKRF, LNA_STEPS } from "./hackrf.ts";
 import type { RadioId } from "./protocol.ts";
 import { RTLSDR } from "./rtlsdr.ts";
-import type { RadioSpec } from "./spec.ts";
+import { SOFTWARE_FROM_HZ, type RadioSpec } from "./spec.ts";
 
 /** A radio's declaration, and how to start its worker. The worker is not in the driver module because the worker imports
  *  that one: its bundle would have to contain itself. Vite bundles a worker only when `new Worker(new URL(…))` is
@@ -43,6 +43,22 @@ export function kindOf(d: Pick<USBDevice, "vendorId" | "productId"> & { productN
   const has = (f: USBDeviceFilter) => f.vendorId === d.vendorId && f.productId === d.productId;
   const kinds = RADIO_KINDS.filter((k) => RADIOS[k].usb.some(has));
   return kinds.find((k) => RADIOS[k].product?.test(d.productName ?? "")) ?? kinds[0] ?? null;
+}
+
+/** A connected radio, as it says it is once it opens (`maxHz` is 0 until then). */
+type Connected = { kind: RadioKind; minHz: number; maxHz: number; lna?: readonly number[] };
+
+/** Where the whole band begins for these radios together, Hz: at the lowest that one of them sweeps. */
+export function sweepsFrom(radios: Connected[]): number {
+  const from = radios.filter((r) => r.maxHz).map((r) => (RADIOS[r.kind].sweep.software ? Math.max(SOFTWARE_FROM_HZ, r.minHz) : r.minHz));
+  return from.length ? Math.min(...from) : SOFTWARE_FROM_HZ;
+}
+
+/** The steps to offer for the gain of the LNA, dB. The radios share the setting and each takes its own step nearest to it,
+ *  so these are the steps of the one that has the most: each of them does something. */
+export function lnaSteps(radios: Connected[]): readonly number[] {
+  const steps = radios.map((r) => r.lna ?? RADIOS[r.kind].lna).filter((s) => s !== undefined);
+  return steps.sort((a, b) => b.length - a.length)[0] ?? LNA_STEPS;
 }
 
 /** The kind of a radio from its id alone ("rtlsdr" for "rtlsdr-2"), as it may not be connected now; null when it is no

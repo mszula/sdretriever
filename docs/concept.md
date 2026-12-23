@@ -55,6 +55,10 @@ history and lets you label. This is the place for SDRetriever.
 | Sweep | hardware sweep mode, about 8 GHz/s, power only | none, only in software, retuning every 2 MHz or so | none, in software every 7.6 MHz or so | none, in software every 0.3-0.6 MHz |
 | Role in SDRetriever | scout and wide captures | constant listener | second scout, and what RTL-SDR does (not tested on hardware) | shortwave and narrow signals (not tested on hardware) |
 
+HackRF Pro does what a HackRF One does and receives from 0.1 MHz. Its first amplifier (LNA) has three gains, 0, 17 and
+33 dB, where a One's has six. It needs firmware 2026.01.3 or newer, because older ones now and then deliver an inverted
+spectrum. Nobody has tried it on hardware yet.
+
 What follows from this:
 
 1. **The scheduler is the core.** No radio hears everything at once, so the app divides the devices over time and

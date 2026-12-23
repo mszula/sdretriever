@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ScanSettings } from "./radio/protocol.ts";
-import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS } from "./radio/radios.ts";
-import { aside, nearest, reaches, unreached, type Range } from "./radio/spec.ts";
+import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, lnaSteps, RADIO_KINDS, RADIOS, sweepsFrom } from "./radio/radios.ts";
+import { aside, nearest, nearestStep, reaches, unreached, type Range } from "./radio/spec.ts";
 
 const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"];
 const RTL_IDS =
@@ -24,6 +24,7 @@ const EXPECTED = {
     capture: { narrow: { sampleRate: 4_560_000, seconds: 1.5, span: 2_000_000 }, gsmSpan: 1_400_000, wide: true, inSession: false },
     maxRecordFs: 20_000_000,
     clockSpurs: true,
+    lna: [0, 8, 16, 24, 32, 40],
     worker: "hackrf.worker.ts",
   },
   rtlsdr: {
@@ -140,10 +141,25 @@ test("a range with a gap: what is reached, where to tune beside a signal, and wh
   assert.equal(aside(hf, 100e6, 150e3), 99.85e6);
   assert.equal(aside(hf, 60.1e6, 150e3), 60.25e6, "above, where it does not tune below");
   assert.equal(aside(stick, 40.1e6, 150e3), 39.95e6);
+  assert.equal(aside(hf, 100e3, 150e3), 250e3, "nor below 0 Hz");
   assert.deepEqual([1e3, 7e6, 40e6, 50e6, 300e6].map((hz) => nearest(hf, hz)), [10e3, 7e6, 31e6, 60e6, 260e6]);
   assert.equal(nearest(stick, 40e6), 40e6);
   assert.deepEqual(unreached([hf]), [[0, 10e3], [31e6, 60e6], [260e6, Infinity]]);
   assert.deepEqual(unreached([hf, stick]), [[0, 10e3], [1766e6, Infinity]], "the stick fills the gap");
+});
+
+test("several radios: where the whole band begins, and the steps of the LNA that do something", () => {
+  const one = { kind: "hackrf", minHz: 1e6, maxHz: 6000e6 } as const;
+  const pro = { ...one, minHz: 100e3, lna: [0, 17, 33] };
+  const stick = { kind: "rtlsdr", minHz: 24e6, maxHz: 1766e6 } as const;
+  const hf = { kind: "airspyhf", minHz: 10e3, maxHz: 260e6 } as const;
+  const opening = { kind: "hackrf", minHz: 0, maxHz: 0 } as const;
+  const all = [[], [opening], [one], [pro], [stick], [hf], [stick, one], [pro, one, stick, opening]];
+  assert.deepEqual(all.map(sweepsFrom), [1e6, 1e6, 1e6, 100e3, 24e6, 1e6, 1e6, 100e3]);
+  const usual = [0, 8, 16, 24, 32, 40];
+  assert.deepEqual([[], [stick], [one], [pro], [pro, stick], [pro, one], [one, pro]].map(lnaSteps), [usual, usual, usual, pro.lna, pro.lna, usual, usual]);
+  // what a Pro does with the steps of a One
+  assert.deepEqual(usual.map((db) => nearestStep(pro.lna, db)), [0, 0, 17, 17, 33, 33]);
 });
 
 test("the demo and results without a radio are HackRF's", () => {

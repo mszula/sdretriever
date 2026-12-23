@@ -51,6 +51,18 @@ test("LNA and VGA steps the radio takes, the old default at 52 dB", () => {
   }
 });
 
+test("a Pro's LNA has three gains: only those, counted as they are", () => {
+  const lna = [0, 17, 33];
+  for (let t = 0; t <= 72; t += 2) {
+    const g = splitSweepGain(t, lna);
+    assert.ok(lna.includes(g.lna) && g.vga % 2 === 0, `${t}: ${g.lna} + ${g.vga}`);
+    assert.ok(Math.abs(total(g) - t) <= 1, `${t}: ${g.lna} + ${g.vga}`);
+  }
+  const g = new SweepGain(20, false, lna);
+  assert.deepEqual([0, 1, 2, 3].map((tier) => [g.gains(tier).lna, g.gains(tier).vga]), [[33, 18], [17, 22], [17, 10], [17, 0]]);
+  assert.deepEqual([0, 1, 2, 3].map((tier) => g.offsetDb(tier)), [-1, -13, -25, -35]);
+});
+
 test("quiet band: up until the noise shows, then it stays", () => {
   const g = new SweepGain(300, false);
   const { visits, changes } = run(g, Array(300).fill(0.9), 30);

@@ -7,7 +7,7 @@ import { openRetrying, type ScanSettings, type ToRadio } from "./protocol.ts";
 import { post, RadioWorker, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
 import { filling, PULSE_RMS, settled, type Band, type OnData, type Tuning } from "./reception.ts";
 import { STATE, type Kind, type Session } from "./sessions.ts";
-import { aside, inGap, type Range } from "./spec.ts";
+import { aside, inGap, SOFTWARE_FROM_HZ, type Range } from "./spec.ts";
 import { deadline, level, STEP_TIMEOUT_MS, Stalled, type SoftwareRadio, type Tuner } from "./tuner.ts";
 import { TunerGain } from "./tuner-gain.ts";
 
@@ -290,7 +290,7 @@ class SoftwareWorker extends RadioWorker<At> {
   /** What of the scan's range the radio reaches, or null for nothing. */
   private sweepSpan(s: ScanSettings): [number, number] | null {
     const { minHz, maxHz, gap } = this.range;
-    const lo = Math.max(minHz, Math.floor(s.loMhz) * 1e6);
+    const lo = Math.max(minHz, SOFTWARE_FROM_HZ, Math.floor(s.loMhz) * 1e6);
     const hi = Math.min(maxHz, Math.ceil(s.hiMhz) * 1e6);
     return hi > lo && !(gap && lo >= gap[0] && hi <= gap[1]) ? [lo, hi] : null;
   }

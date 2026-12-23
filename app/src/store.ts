@@ -30,7 +30,7 @@ import { visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
-import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, type RadioKind } from "./radio/radios.ts";
+import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockReading, withReading, type ClockReading } from "./clock.ts";
@@ -184,6 +184,8 @@ export type RadioState = {
   maxHz: number;
   /** A stretch between the two that it cannot tune to. */
   gap?: [number, number];
+  /** The steps of its LNA, dB, where it has others than its kind. */
+  lna?: readonly number[];
   grid?: Grid;
   /** The latest level of every bin: the last sweep, with the steps of a software sweep in progress and what the
    *  radio receives meanwhile (captures, listening, decoders) laid over it. */
@@ -218,16 +220,17 @@ export type RadioState = {
 /** A scan preset; `label` is English, tr() where shown. */
 export type Preset = { id: string; label: string; settings: ScanSettings };
 
+/** From 0: each radio begins where it can, HackRF One at 1 MHz, a Pro at 0.1. */
 export const PRESETS: Preset[] = [
   {
     id: "all",
     label: msg("Whole band, 1–6000 MHz"),
-    settings: { loMhz: 1, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false, auto: true }, rtlGain: null },
+    settings: { loMhz: 0, hiMhz: 6000, binHz: 100_000, hackrf: { lna: 32, vga: 20, amp: false, auto: true }, rtlGain: null },
   },
   {
     id: "low",
     label: msg("Up to 1100 MHz, more sensitive"),
-    settings: { loMhz: 1, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true, auto: true }, rtlGain: null },
+    settings: { loMhz: 0, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 40, vga: 30, amp: true, auto: true }, rtlGain: null },
   },
   {
     id: "ism",
@@ -962,7 +965,7 @@ class Store {
     if (r.status === "error" && alive(m)) this.setRadio(id, { status: "ready", error: undefined });
     switch (m.type) {
       case "opened":
-        this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz, gap: m.gap });
+        this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz, gap: m.gap, lna: m.lna });
         if (this.snap.scanning) this.toRadio(id, { type: "scan", settings: this.sweepSettings() });
         break;
       case "grid": {
@@ -1327,8 +1330,10 @@ class Store {
     // nor one of the sweeps before another visit began (clearView)
     if (r && r.sweeps === 0) return;
     // the detector's clock-line guess (a narrow steady line on a multiple of 10 MHz) is about the radio's own clock: on
-    // one whose clock does not show, such a line is a transmitter, not to be hidden or put last
-    const signals = r && RADIOS[r.kind].clockSpurs ? m.signals : m.signals.map((s) => (s.clock_spur ? { ...s, clock_spur: false } : s));
+    // one whose clock does not show, such a line is a transmitter, not to be hidden or put last. So it is near 0 Hz,
+    // which the detector takes for a multiple too
+    const own = (s: DetectedSignal) => r && RADIOS[r.kind].clockSpurs && s.freq > 5e6;
+    const signals = m.signals.map((s) => (s.clock_spur && !own(s) ? { ...s, clock_spur: false } : s));
     this.setRadio(id, { mean: m.mean, max: m.max, floor: m.floor, signals, held: this.keepHeard(id, signals) });
     // a round is about to begin: every signal goes on record, for its result to have somewhere to go
     const round = !this.beginning.has(id) && this.due(id) !== null;
@@ -2677,12 +2682,12 @@ class Store {
     const st = this.snap.settings;
     // what the radios reach of the range: an RTL-SDR alone scans 24–1766 MHz of "the whole band"
     const rs = radios.map((k) => this.snap.radios[k]);
-    const lo = Math.max(st.loMhz, Math.min(...rs.map((r) => r.minHz / 1e6)));
+    const lo = Math.max(st.loMhz, sweepsFrom(rs) / 1e6);
     const hi = Math.min(st.hiMhz, Math.max(...rs.map((r) => (r.maxHz || st.hiMhz * 1e6) / 1e6)));
     void this.log({
       at: Date.now(),
       kind: "session_start",
-      detail: `${rs.map((r) => r.name).join(", ")}, ${Math.round(lo)}–${Math.round(hi)} MHz`,
+      detail: `${rs.map((r) => r.name).join(", ")}, ${lo < 1 ? lo : Math.round(lo)}–${Math.round(hi)} MHz`,
     });
     for (const k of radios) {
       this.setRadio(k, { error: undefined });

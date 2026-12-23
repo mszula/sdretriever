@@ -47,6 +47,7 @@ WinUSB driver (Zadig installs it).
 | Radio | Range | What works |
 |---|---|---|
 | HackRF One | 1-6000 MHz, a full sweep in under a second | everything |
+| HackRF Pro | 0.1-6000 MHz, not tested on hardware yet | the same as HackRF One. It needs firmware 2026.01.3 or newer: older ones now and then deliver an inverted spectrum |
 | RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or digital TV decoding |
 | Airspy R2 and Mini | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |

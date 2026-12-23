@@ -5,7 +5,7 @@
 export type RadioId = string;
 
 /** `auto`: LNA and VGA set by the sweep itself (sweep-gain.ts); `lna` and `vga` wait for when it is off. The
- *  amplifier is always the user's. */
+ *  amplifier is always the user's. Every HackRF gets the same ones: each takes the step of its LNA nearest to `lna`. */
 export type HackrfGains = { lna: number; vga: number; amp: boolean; auto: boolean };
 
 export type ScanSettings = {
@@ -85,8 +85,9 @@ export type ListenSettings = {
 };
 
 export type FromRadio =
-  /** `gap`: a stretch between the two that it cannot tune to. */
-  | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number; gap?: [number, number] }
+  /** `gap`: a stretch between the two that it cannot tune to. `lna`: the steps of its LNA, dB, where the model has
+   *  others than its kind (RadioSpec). */
+  | { type: "opened"; name: string; detail: string; minHz: number; maxHz: number; gap?: [number, number]; lna?: readonly number[] }
   | { type: "grid"; grid: Grid }
   /** `partial`: a software sweep still in progress (preview only, not fed to the detector), `progress` of it
    *  done so far (0–1), the step it is at `atHz`. */

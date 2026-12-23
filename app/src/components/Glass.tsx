@@ -9,12 +9,13 @@ import type { GeoState } from "../geo.ts";
 import { num, tr } from "../i18n.ts";
 import { inkOfScreen } from "../inks.ts";
 import { entryName, freqText } from "../names.ts";
+import { sweepsFrom } from "../radio/radios.ts";
 import { href, isDemo, linkTo, select, type Page } from "../router.ts";
 import { NAV_SCREENS, SCREENS, dialOf, screenOf, type ScreenId } from "../screens.ts";
 import { kindShort, shownFreq, type Entry } from "../signals.ts";
 import { liveBands, PRESETS, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
-import { DEFAULT_VIEW, Dial, FULL_VIEW, zoomed, type Hover, type View } from "./Dial.tsx";
+import { DEFAULT_VIEW, Dial, fullView, zoomed, type Hover, type View } from "./Dial.tsx";
 import { Logo } from "./Mark.tsx";
 import { IconButton, Key, LinkButton, SplitKey, Tag } from "./ui.tsx";
 
@@ -90,14 +91,15 @@ function useBrowserColour(ref: React.RefObject<HTMLElement | null>, lit: boolean
 function useSegments(page: Page, entries: Entry[], radios: RadioState[], view: View): Segment[] {
   const region = useStore().region.id;
   const top = Math.max(0, ...radios.map((r) => r.maxHz)) || DEFAULT_VIEW.hi;
-  const low = entries.some((e) => e.s.freq < DEFAULT_VIEW.lo);
+  const full = fullView();
+  const lo = entries.some((e) => e.s.freq < DEFAULT_VIEW.lo) ? full.lo : DEFAULT_VIEW.lo;
   const mine = isService(page) ? entries.filter((e) => e.identity && !e.spur && !e.emitter?.hidden && screenOf(e) === page).map(shownFreq) : [];
   const key = mine.map((hz) => Math.round(hz / 1e5)).sort((a, b) => a - b).join(",");
   return useMemo(() => {
     if (page === "spectrum") return [view];
     if (isService(page)) return withOutliers(dialOf(page), mine);
-    return [{ lo: low ? FULL_VIEW.lo : DEFAULT_VIEW.lo, hi: Math.min(FULL_VIEW.hi, top) }];
-  }, [page, view.lo, view.hi, key, low, top, region]);
+    return [{ lo, hi: Math.min(full.hi, top) }];
+  }, [page, view.lo, view.hi, key, lo, top, region]);
 }
 
 // ---------- what the radios are doing ----------
@@ -202,7 +204,8 @@ function ScanKey({ page }: { page: Page }) {
     return <Key onClick={() => void store.connect().catch(() => {})}>{tr("Connect a radio")}</Key>;
   }
   // the whole band is what the connected radios receive together
-  const lo = Math.round(Math.max(1, Math.min(...radios.map((r) => r.minHz || Infinity)) / 1e6));
+  const from = sweepsFrom(radios) / 1e6;
+  const lo = from < 1 ? num(from, 1) : Math.round(from);
   const hi = Math.round(Math.min(6000, Math.max(...radios.map((r) => r.maxHz || 0)) / 1e6));
   const known = radios.some((r) => r.maxHz);
   const focus = snap.focus ? SCREENS.find((s) => s.id === snap.focus) : undefined;

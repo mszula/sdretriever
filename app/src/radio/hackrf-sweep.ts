@@ -1,20 +1,24 @@
 // HackRF's own sweep (hardware-radio.ts runs it): 20 MHz steps in at most 10 ranges, its blocks built into rows in
 // Rust/WASM. With automatic gain the loud steps are swept again at lower gains (sweep-gain.ts).
 import { fft_size, HackrfSweep, sweep_range_mhz } from "../dsp/pkg/sdretriever_dsp.js";
-import { SWEEP, type Gains, type HackRF } from "./hackrf.ts";
+import { HACKRF_ONE, SWEEP, type Gains, type HackRF } from "./hackrf.ts";
 import type { HardwareSweep, SweepOut } from "./hardware-radio.ts";
 import type { Grid, HackrfGains, ScanSettings } from "./protocol.ts";
+import { nearestStep } from "./spec.ts";
+import { SweepBottom } from "./sweep-bottom.ts";
 import { AMP_DB, REF_GAIN, SweepGain } from "./sweep-gain.ts";
 
 /** The sweep goes on after this many ms at a lower gain, even without some of its steps. */
 const TIER_MS = 1000;
 const STEP_MHZ = 20;
+const TOP_MHZ = 6000;
 const MAX_RANGES = 10; // what HackRF's sweep mode takes
 
 const totalDb = (g: Gains) => g.lna + g.vga + (g.amp ? AMP_DB : 0);
 const gridOf = (asm: HackrfSweep): Grid => ({ startHz: asm.start_hz(), binHz: asm.bin_hz(), bins: asm.bins() });
 
 export class HackrfSweeper implements HardwareSweep<HackRF> {
+  board = HACKRF_ONE;
   private asm: HackrfSweep | null = null;
   private key = "";
   private count = 0;
@@ -23,6 +27,8 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
   private autoKey = "";
   /** The last whole row, for the bins a row comes without (bands left out, loud steps). */
   private lastRow: Float32Array | null = null;
+  /** For a range that begins below what the board receives. */
+  private bottom: SweepBottom | null = null;
 
   get on(): boolean {
     return this.asm !== null;
@@ -34,7 +40,7 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
   }
 
   wholeGrid(): Grid {
-    const [lo, hi] = sweep_range_mhz(1, 6000, STEP_MHZ);
+    const [lo, hi] = this.range(0, TOP_MHZ);
     const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, 100_000), SWEEP.sampleRate);
     const grid = gridOf(asm);
     asm.free();
@@ -43,20 +49,34 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
 
   above(gainDb: number, s: ScanSettings | null): number {
     if (!s) return 0;
-    return gainDb - (s.hackrf.auto ? REF_GAIN : totalDb(s.hackrf));
+    return gainDb - (s.hackrf.auto ? REF_GAIN : totalDb(this.byHand(s.hackrf)));
+  }
+
+  /** What the sweep covers of a range, MHz. It goes in whole MHz, so from 0 on a board that receives from 0.1 MHz. */
+  private range(loMhz: number, hiMhz: number): number[] {
+    const bottom = Math.floor(this.board.minHz / 1e6);
+    return Array.from(sweep_range_mhz(Math.max(bottom, Math.floor(loMhz)), Math.min(TOP_MHZ, Math.ceil(hiMhz)), STEP_MHZ));
+  }
+
+  /** The gains set by hand, as this board makes them. */
+  private byHand({ lna, vga, amp }: HackrfGains): Gains {
+    return { lna: nearestStep(this.board.lna, lna), vga, amp };
   }
 
   async start(r: HackRF, s: ScanSettings, resume: boolean, to: SweepOut) {
-    const [lo, hi] = sweep_range_mhz(Math.max(1, Math.floor(s.loMhz)), Math.min(6000, Math.ceil(s.hiMhz)), STEP_MHZ);
+    const [lo, hi] = this.range(s.loMhz, s.hiMhz);
     const ranges = sweepRanges(lo, hi, s.skipMhz ?? [], s.focusMhz ?? []);
     // a restart on the same grid (other bands skipped) keeps the detector's history
     const key = `${lo}|${hi}|${s.binHz}`;
     const sameGrid = this.on && this.key === key;
-    if (this.key !== key) this.lastRow = null;
-    this.key = key;
     this.asm?.free();
     const asm = new HackrfSweep(lo, hi, fft_size(SWEEP.sampleRate, s.binHz), SWEEP.sampleRate);
     this.asm = asm;
+    if (this.key !== key) {
+      this.lastRow = null;
+      this.bottom = lo * 1e6 < this.board.minHz ? new SweepBottom(this.board.minHz, asm.bin_hz()) : null;
+    }
+    this.key = key;
     const g = (this.auto = this.chooseGain(s.hackrf, lo, hi));
     if (g) {
       g.swept.fill(0);
@@ -78,7 +98,7 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
       lastBytes = 0;
       asm.set_tiers(g?.tiers() ?? new Uint8Array());
       asm.restart(g?.offsetDb(t) ?? 0, t);
-      await r.startSweep(t ? joinSteps(g!.stepsAt(t).map((k) => lo + k * STEP_MHZ)) : ranges, g?.gains(t) ?? s.hackrf, onData);
+      await r.startSweep(t ? joinSteps(g!.stepsAt(t).map((k) => lo + k * STEP_MHZ)) : ranges, g?.gains(t) ?? this.byHand(s.hackrf), onData);
       r.done().catch((err) => to.failed(err));
     };
     /** The same from the stream itself, unless a message to come has ended the sweep. */
@@ -123,6 +143,7 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
         if (g || ranges.length > 1) this.lastRow = fillGaps(row, this.lastRow);
         this.count++;
       }
+      this.bottom?.clear(row);
       to.post({ type: "row", row, partial, sweep: this.count, sweepMs, mbps }, [row.buffer]);
     };
     await start(g?.due() ?? 0);
@@ -132,7 +153,7 @@ export class HackrfSweeper implements HardwareSweep<HackRF> {
   private chooseGain(g: HackrfGains, lo: number, hi: number): SweepGain | null {
     if (!g.auto) return null;
     const key = `${lo}|${hi}|${g.amp}`;
-    const known = this.auto && this.autoKey === key ? this.auto : new SweepGain((hi - lo) / STEP_MHZ, g.amp);
+    const known = this.auto && this.autoKey === key ? this.auto : new SweepGain((hi - lo) / STEP_MHZ, g.amp, this.board.lna);
     this.autoKey = key;
     return known;
   }

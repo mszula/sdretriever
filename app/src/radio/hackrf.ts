@@ -9,6 +9,9 @@ export const HACKRF_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0xcc15 }, // rad1o
 ];
 
+/** The steps of the LNA, dB, on all boards but the Pro. */
+export const LNA_STEPS = [0, 8, 16, 24, 32, 40] as const;
+
 export const HACKRF: RadioSpec = {
   name: "HackRF",
   usb: HACKRF_USB_FILTERS,
@@ -32,6 +35,7 @@ export const HACKRF: RadioSpec = {
   capture: { narrow: NARROW, gsmSpan: GSM_SPAN, wide: true, inSession: false },
   maxRecordFs: 20e6,
   clockSpurs: true,
+  lna: LNA_STEPS,
 };
 
 const REQUEST = {
@@ -50,14 +54,25 @@ const REQUEST = {
 
 export const MODE = { off: 0, receive: 1, receiveSweep: 5 } as const;
 
-const BOARDS: Record<number, string> = {
-  0: "Jellybean",
-  1: "Jawbreaker",
-  2: "HackRF One",
-  3: "rad1o",
-  4: "HackRF One",
-  5: "HackRF One r9",
+/** What the boards differ in. `lna`: the gains its LNA has, dB. `offsetTuning`: it sets its oscillators beside the frequency
+ *  it is given, how far depends on the sample rate. */
+export type Board = { name: string; minHz: number; lna: readonly number[]; offsetTuning?: boolean };
+
+const older = (name: string): Board => ({ name, minHz: 1e6, lna: LNA_STEPS });
+
+/** By the id the firmware gives (platform_detect.h). A Pro has another transceiver (MAX2831), whose LNA has three gains:
+ *  asked for 0 or 8 dB it gives the first, for 16 or 24 the second, for 32 or 40 the third (max2831.c). */
+const BOARDS: Record<number, Board> = {
+  0: older("Jellybean"),
+  1: older("Jawbreaker"),
+  2: older("HackRF One"),
+  3: older("rad1o"),
+  4: older("HackRF One r9"),
+  5: { name: "HackRF Pro", minHz: 0.1e6, lna: [0, 17, 33], offsetTuning: true },
 };
+
+/** What a HackRF is taken for until it says. */
+export const HACKRF_ONE = BOARDS[2];
 
 /** MAX2837 baseband filters, Hz. */
 const BASEBAND_FILTERS = [
@@ -84,6 +99,7 @@ export const SWEEP = {
 const TRANSFER_SIZE = 262_144; // 16 blocks of 16384 B, as libhackrf
 const IN_FLIGHT = 6; // transfers queued at once so the radio never waits for the host
 
+/** `lna`: one of the board's. */
 export type Gains = { lna: number; vga: number; amp: boolean };
 
 export class HackRF {
@@ -134,9 +150,9 @@ export class HackRF {
     return r.data;
   }
 
-  async board(): Promise<string> {
+  async board(): Promise<Board> {
     const id = (await this.in(REQUEST.boardIdRead, 1)).getUint8(0);
-    return BOARDS[id] ?? `board ${id}`;
+    return BOARDS[id] ?? older(`board ${id}`);
   }
 
   async firmware(): Promise<string> {
@@ -170,7 +186,7 @@ export class HackRF {
   }
 
   async setGains(g: Gains): Promise<void> {
-    const lna = Math.max(0, Math.min(40, g.lna)) & ~7;
+    const lna = Math.max(0, Math.min(40, g.lna)) & ~7; // a Pro gives its 17 dB for 16, its 33 for 32
     const vga = Math.max(0, Math.min(62, g.vga)) & ~1;
     if ((await this.in(REQUEST.setLnaGain, 1, 0, lna)).getUint8(0) === 0) throw new Error("HackRF rejected LNA gain");
     if ((await this.in(REQUEST.setVgaGain, 1, 0, vga)).getUint8(0) === 0) throw new Error("HackRF rejected VGA gain");

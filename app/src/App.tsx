@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { DEFAULT_VIEW, FULL_VIEW, type View } from "./components/Dial.tsx";
+import { DEFAULT_VIEW, fullView, type View } from "./components/Dial.tsx";
 import { Glass } from "./components/Glass.tsx";
 import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
@@ -58,7 +58,8 @@ export function App() {
 
   const showOnDial = (e: Entry) => {
     const w = Math.max(e.s.freq_hi - e.s.freq_lo, 200e3);
-    setView({ lo: Math.max(FULL_VIEW.lo, e.s.freq_lo - w * 4), hi: Math.min(FULL_VIEW.hi, e.s.freq_hi + w * 4) });
+    const full = fullView();
+    setView({ lo: Math.max(full.lo, e.s.freq_lo - w * 4), hi: Math.min(full.hi, e.s.freq_hi + w * 4) });
     go("spectrum", { radio: e.radio, freq: e.s.freq });
     window.scrollTo({ top: 0 });
   };

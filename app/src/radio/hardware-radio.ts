@@ -6,7 +6,7 @@ import { openRetrying, type FromRadio, type Grid, type ScanSettings, type ToRadi
 import { post, RadioWorker, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
 import { filling, settled, settlingBytes, type Band, type Level, type OnData, type Rates, type Tuning } from "./reception.ts";
 import { asksSession, STATE, type Kind, type Session } from "./sessions.ts";
-import type { Range } from "./spec.ts";
+import { aside, type Range } from "./spec.ts";
 
 /** What the worker needs of the driver of such a radio. */
 export type Driver = {
@@ -26,8 +26,8 @@ export interface HardwareRadio<D extends Driver> {
   /** The noise's level in a radar capture (RadioWorker.radarRms). */
   readonly radarRms: number;
   open(usb: USBDevice): Promise<D>;
-  /** The model, what else it says about itself, and its range. */
-  about(r: D): Promise<{ name: string; detail: string } & Range>;
+  /** The model, what else it says about itself, its range, and the steps of its LNA where they are its own. */
+  about(r: D): Promise<{ name: string; detail: string; lna?: readonly number[] } & Range>;
 
   /** Streams int8 IQ from there at that gain. */
   receive(r: D, at: Tuned, onData: (d: DataView) => void, filterHz?: number): Promise<void>;
@@ -97,6 +97,7 @@ function level(cs8: Uint8Array): Level {
 class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   private readonly radio: HardwareRadio<D>;
   private driver: D | null = null;
+  private range: Range = { minHz: 0, maxHz: Infinity };
   private queue: Promise<void> = Promise.resolve();
 
   /** The sweep to come back to after a capture or a session. */
@@ -169,7 +170,9 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   protected async open(m: Open) {
     const usb = await this.find(m);
     this.driver = await openRetrying(usb, () => this.radio.open(usb));
-    post({ type: "opened", ...(await this.radio.about(this.driver)) });
+    const about = await this.radio.about(this.driver);
+    this.range = about;
+    post({ type: "opened", ...about });
   }
 
   protected async close() {
@@ -238,7 +241,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   // ---------- receiving ----------
 
   protected place(hz: number, b: Band) {
-    return { fs: b.fs, centerHz: hz - b.offsetHz };
+    return { fs: b.fs, centerHz: aside(this.range, hz, b.offsetHz) };
   }
 
   protected vga(at: Tuned): number {

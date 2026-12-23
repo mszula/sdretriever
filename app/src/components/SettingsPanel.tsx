@@ -6,6 +6,8 @@ import { country } from "../countries.ts";
 import type { GpsState } from "../gps.ts";
 import { dateTime, LANGS, num, tr, trn, type Lang } from "../i18n.ts";
 import type { RadioId, ScanSettings } from "../radio/protocol.ts";
+import { lnaSteps, sweepsFrom } from "../radio/radios.ts";
+import { nearestStep } from "../radio/spec.ts";
 import { aprsHz, regionById, REGIONS, type RegionId } from "../region.ts";
 import { store, useStore, type RadioState } from "../store.ts";
 import { setTheme, themeChoice, type Theme } from "../theme.ts";
@@ -15,6 +17,8 @@ const BIN_CHOICES = [25_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
 
 export function SettingsPanel() {
   const snap = useStore();
+  // the range is set in whole MHz: from 0 for a radio that receives below 1 MHz
+  const from = Math.min(1, Math.floor(sweepsFrom(Object.values(snap.radios)) / 1e6));
   return (
     <>
       <Part title={tr("Language")}>
@@ -22,7 +26,7 @@ export function SettingsPanel() {
       </Part>
       <Appearance />
       {/* a preset picked on the glass is a new starting point for the fields */}
-      <ScanRange key={`${snap.presetId}:${snap.settings.loMhz}:${snap.settings.hiMhz}:${snap.settings.binHz}`} />
+      <ScanRange from={from} key={`${from}:${snap.presetId}:${snap.settings.loMhz}:${snap.settings.hiMhz}:${snap.settings.binHz}`} />
       <RegionSettings />
       <Gains />
       <Part title={tr("Recognition")}>
@@ -76,13 +80,14 @@ function Appearance() {
 }
 
 /** The range and resolution wait for "Apply": they change the grid of the scan. */
-function ScanRange() {
+function ScanRange({ from }: { from: number }) {
   const cur = useStore().settings;
-  const [s, setS] = useState({ loMhz: cur.loMhz, hiMhz: cur.hiMhz, binHz: cur.binHz });
+  const lo = Math.max(from, cur.loMhz);
+  const [s, setS] = useState({ loMhz: lo, hiMhz: cur.hiMhz, binHz: cur.binHz });
   const set = (patch: Partial<typeof s>) => setS({ ...s, ...patch });
-  const valid = s.loMhz >= 1 && s.hiMhz <= 6000 && s.hiMhz - s.loMhz >= 20;
-  const changed = s.loMhz !== cur.loMhz || s.hiMhz !== cur.hiMhz || s.binHz !== cur.binHz;
-  const why = !valid ? tr("The range must fit in 1–6000 MHz and span at least 20 MHz.") : !changed ? tr("This is the range in use. A finer resolution makes a slower sweep.") : null;
+  const valid = s.loMhz >= from && s.hiMhz <= 6000 && s.hiMhz - s.loMhz >= 20;
+  const changed = s.loMhz !== lo || s.hiMhz !== cur.hiMhz || s.binHz !== cur.binHz;
+  const why = !valid ? tr("The range must fit in {lo}–6000 MHz and span at least 20 MHz.", { lo: from }) : !changed ? tr("This is the range in use. A finer resolution makes a slower sweep.") : null;
   return (
     <Part title={tr("Scan range")}>
       <form
@@ -93,7 +98,7 @@ function ScanRange() {
         }}
       >
         <div className="line">
-          <Field label={tr("From")} unit="MHz" width={140} type="number" min={1} max={5980} value={s.loMhz} onChange={(e) => set({ loMhz: +e.target.value })} />
+          <Field label={tr("From")} unit="MHz" width={140} type="number" min={from} max={5980} value={s.loMhz} onChange={(e) => set({ loMhz: +e.target.value })} />
           <Field label={tr("To")} unit="MHz" width={140} type="number" min={21} max={6000} value={s.hiMhz} onChange={(e) => set({ hiMhz: +e.target.value })} />
           <Select
             label={tr("Resolution")}
@@ -115,12 +120,14 @@ function ScanRange() {
 
 /** Gains apply at once, also while scanning. */
 function Gains() {
-  const { settings: s } = useStore();
+  const { settings: s, radios } = useStore();
   const setHackrf = (patch: Partial<ScanSettings["hackrf"]>) => store.setGains({ ...s.hackrf, ...patch }, s.rtlGain);
   const setRtlGain = (g: number | null) => store.setGains(s.hackrf, g);
   const auto = s.hackrf.auto;
   const rtlAuto = s.rtlGain === null;
   const dB = (v: number) => `${num(v)} dB`;
+  const lna = lnaSteps(Object.values(radios));
+  const at = lna.indexOf(nearestStep(lna, s.hackrf.lna));
   return (
     <>
       <Part title="HackRF" note={tr("Gain applies at once, also while scanning.")}>
@@ -133,7 +140,7 @@ function Gains() {
         </Switch>
         {!auto && (
           <>
-            <SliderField label={tr("{stage} gain", { stage: "LNA" })} min={0} max={40} step={8} value={s.hackrf.lna} text={dB(s.hackrf.lna)} onChange={(lna) => setHackrf({ lna })} />
+            <SliderField label={tr("{stage} gain", { stage: "LNA" })} min={0} max={lna.length - 1} step={1} value={at} text={dB(lna[at])} onChange={(i) => setHackrf({ lna: lna[i] })} />
             <SliderField label={tr("{stage} gain", { stage: "VGA" })} min={0} max={62} step={2} value={s.hackrf.vga} text={dB(s.hackrf.vga)} onChange={(vga) => setHackrf({ vga })} />
           </>
         )}
