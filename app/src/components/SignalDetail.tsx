@@ -29,6 +29,7 @@ import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Repor
 import { reaches } from "../radio/spec.ts";
 import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
+import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
 import type { GnssHeard, IridiumHeard, MeteorHeard, OrbcommHeard } from "../satellites.ts";
@@ -61,10 +62,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -151,6 +152,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {drones.length > 0 && <DroneBlock drones={drones} home={home} />}
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
+      {identity?.drm && <DrmBlock drm={identity.drm} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} />}
       {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} />}
@@ -490,6 +492,15 @@ function EotBlock({ eot }: { eot: EotHeard }) {
     <Reads title={tr("End of train")}>
       <Facts rows={eot.units.slice(0, 8).map((u): [string, string] => [String(u.unit), [...eotFacts(u), ago(u.seen)].join(", ")])} />
       <p className="t-small muted">{tr("The box on the last car of a freight train. It tells the locomotive the brake pressure.")}</p>
+    </Reads>
+  );
+}
+
+function DrmBlock({ drm }: { drm: DrmHeard }) {
+  return (
+    <Reads title="DRM">
+      <Facts rows={drm.services.map((s): [string, string] => [serviceName(s), joined(...drmFacts(s))])} />
+      <p className="t-small muted">{joined(tr("mode {mode}", { mode: drm.mode }), formatWidth(drm.bandwidth_hz), drm.msc)}</p>
     </Reads>
   );
 }

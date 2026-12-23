@@ -108,6 +108,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names and streams, the programme on now | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
+| DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 
 DAB audio is decoded by the browser through WebCodecs. The crate only delivers the access units and Layer II frames.
 
@@ -172,6 +173,22 @@ PLP's first four blocks all failed. The SDT comes every second or two, so a look
 look read, so the names come with a later one. The demo's multiplexes are made the same way forwards, from made-up
 transport streams. On a real multiplex with 64-QAM at 3/5, all 192 blocks of six frames decode with no errored
 packet; a 256-QAM PLP at 3/4 with an L1 MER of 8 dB does not decode.
+
+DRM (ETSI ES 201 980) is OFDM in a broadcast channel of 4.5 to 20 kHz. `drm.rs` brings the signal to 48 kHz, where
+every mode's symbol is a whole number of samples, and finds it by the three tones every mode sends 750, 2250 and 3000
+Hz above the reference frequency. The flat spectrum around them shows how wide the channel is, and the rest is filtered
+out, so that an AM station beside it does not drown the guard interval. The guard interval's repetition gives the mode
+and the symbols' timing, the time references in the first symbol of each frame give the frames, and the gain
+references, whose phases the standard computes from small tables, give the channel. The pilots that are the same in
+every spectrum occupancy are enough for the FAC: 65 QPSK cells a frame, rate 3/5, a CRC-8. Its channel parameters give
+the occupancy, so the SDC, in the first symbols of every third frame, is read with all the pilots: 4-QAM or 16-QAM,
+the latter decoded level by level, with a CRC-16. A lone FAC block counts only when an SDC block bears it out: 1 in
+256 noises passes a CRC-8. The SDC's data entities give the labels (type 1) and how the audio is coded (type 9). A
+station spreads what does not fit in one SDC block over several super frames of 1.2 s, and the app keeps what each
+capture read. The audio itself (AAC or xHE-AAC in the MSC) is not decoded, and neither is mode E, DRM+ on VHF. DRM
+has been checked on synthetic signals only, in every mode and occupancy, through an echo, a clock 100 ppm off, a
+frequency error and noise down to about 2 dB over the whole 48 kHz, and beside an AM station 15 dB stronger. The
+recordings of 13.7 MHz hold no DRM station.
 
 ## Cellular
 

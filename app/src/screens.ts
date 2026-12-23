@@ -24,6 +24,8 @@ export const SCREENS: Screen[] = [
     label: msg("Radio"),
     about: msg("FM stations and DAB+ ensembles in range."),
     bands: [
+      // DRM on the medium and short waves, from where the radios begin
+      [1, 30],
       [64, 110],
       [174, 240],
     ],

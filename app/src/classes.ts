@@ -95,6 +95,7 @@ const CLASS_LABELS: Record<string, string> = {
   get wifi() { return tr("Wi-Fi"); },
   wifi_dsss: "Wi-Fi 802.11b",
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
+  get drm() { return tr("Digital DRM radio"); },
   get dab() { return tr("DAB+ multiplex"); },
   dvbt2: "DVB-T2",
   dvbt: "DVB-T",
@@ -341,6 +342,8 @@ export function evidenceText(e: Evidence): string | null {
     }
     case "ais_messages":
       return `${trn(e.value, "{n} AIS message", "{n} AIS messages")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
+    case "drm_blocks":
+      return `${trn(e.value, "{n} FAC block", "{n} FAC blocks")}, ${trn(Number(e.detail), "{n} SDC block", "{n} SDC blocks")}`;
     case "dsc_calls":
       return `${trn(e.value, "{n} DSC call", "{n} DSC calls")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
     case "packet_frames": {

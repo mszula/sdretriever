@@ -1826,6 +1826,7 @@ class Store {
           v2x: r.v2x,
           dsc: r.dsc,
           packet: r.packet,
+          drm: r.drm,
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,

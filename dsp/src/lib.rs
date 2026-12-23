@@ -21,6 +21,7 @@ pub mod dfm;
 pub mod dme;
 pub mod dmr;
 pub mod dpmr;
+pub mod drm;
 pub mod dsc;
 pub mod dstar;
 pub mod dvbt;

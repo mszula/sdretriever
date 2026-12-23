@@ -9,6 +9,7 @@ import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
+import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeDvbt, mergeDvbt2 } from "./tv.ts";
@@ -32,7 +33,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 37;
+export const RECOGNITION_VERSION = 38;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -108,12 +109,14 @@ export type Identity = Classification & {
   dsc?: DscHeard;
   /** Packet radio at 9600 bit/s: stations and whom they sent to. */
   packet?: PacketHeard;
+  /** A DRM multiplex: its services, their labels and how their audio is coded. */
+  drm?: DrmHeard;
   /** Where the symbols lay in the latest capture a decoder read. */
   constellation?: Constellation & { at: number };
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "dsc" | "packet">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "dsc" | "packet" | "drm">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -733,6 +736,7 @@ export class Inventory {
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
+    if (more.drm) e.identity.drm = mergeDrm(old?.drm, more.drm, now);
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
     const q = cellQuality({ lte, nr, nbiot, gsm });
     if (q !== null) e.identity.quality = [...(old?.quality ?? []), { at: now, db: q }].slice(-QUALITY_KEPT);

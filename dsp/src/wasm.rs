@@ -399,6 +399,8 @@ struct Identified {
     dsc: Option<crate::dsc::Report>,
     /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
     packet: Option<crate::g3ruh::Report>,
+    /// DRM on the long, medium and short waves: the multiplex and its services' labels.
+    drm: Option<crate::drm::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -457,6 +459,7 @@ impl Identified {
             v2x: None,
             dsc: None,
             packet: None,
+            drm: None,
             freq_hz: None,
             channel_hz: None,
             width_hz: None,
@@ -487,6 +490,7 @@ impl Identified {
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.drm.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.nbiot.as_ref().and_then(|c| c.constellation.as_ref())))
             .or_else(|| self.voice.as_ref().and_then(|r| r.constellation()))
             .or_else(|| self.pager.as_ref().and_then(|r| r.constellation()))
@@ -710,7 +714,14 @@ impl Identifier {
             if let Some(r) = &dect {
                 classify::confirm_dect(&mut classification, r);
             }
-            let am_at = (tetra.is_none() && am_candidate(&classification, &f)).then(|| crate::am::carrier_offset(&iq, fs, *off));
+            // DRM where broadcasters use it, before AM: an OFDM channel up to 20 kHz wide with three pilot tones, then
+            // the CRCs of its FAC and SDC
+            let drm_at = *off + f.centre_hz.unwrap_or(0.0) as f64;
+            let drm = if center_hz + off < 30e6 && f.width_hz < 40e3 && iq.len() as f64 / fs >= 0.8 { crate::drm::report(&iq, fs, drm_at) } else { None };
+            if let Some(r) = &drm {
+                classify::confirm_drm(&mut classification, r);
+            }
+            let am_at = (tetra.is_none() && drm.is_none() && am_candidate(&classification, &f)).then(|| crate::am::carrier_offset(&iq, fs, *off));
             let am = am_at.and_then(|at| crate::am::analyse(&iq, fs, at));
             if let Some(r) = &am {
                 classify::confirm_am(&mut classification, r);
@@ -1038,6 +1049,11 @@ impl Identifier {
                     (f0, n.or(Some(crate::wmbus::CHANNEL_HZ)))
                 }
                 "dsc" => (Some(crate::dsc::CHANNEL_HZ), Some(crate::dsc::CHANNEL_HZ)),
+                // the reference frequency, on a whole kHz as broadcasters announce it
+                "drm" => {
+                    let f0 = drm.as_ref().map(|r| center_hz + r.reference_offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 1e3, 300.0)))
+                }
                 "packet" => (packet_at.map(|a| center_hz + a), None),
                 "zwave" => {
                     let best = zwave.as_ref().and_then(|r| r.networks.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
@@ -1091,7 +1107,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, freq_hz, channel_hz, width_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, freq_hz, channel_hz, width_hz });
         }
         out
     }
@@ -1323,6 +1339,12 @@ impl NarrowListener {
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
+}
+
+/// The demo's DRM station as a cs8 capture at `fs`, its reference frequency `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_drm(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::drm::synth_capture(fs, offset_hz, seconds, seed as u64)
 }
 
 /// The demo's access points (802.11b beacons) on 2.4 GHz `channel` as a cs8 capture at 20 MS/s, the channel
@@ -2381,6 +2403,28 @@ mod demo_tests {
         let r = crate::adsb::report(&iq, 4.56e6, 0.0).expect("ADS-B");
         let codes: Vec<&str> = r.mode_ac.iter().map(|m| m.code.as_str()).collect();
         assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
+    }
+
+    /// The demo's DRM station on short wave at the rates the radios that reach it capture narrow signals with
+    /// (HackRF, an RTL-SDR, Airspy HF+), the sweep's target beside it and wider; an AM station is not taken for it.
+    #[test]
+    fn the_demo_drm_station_is_read_and_am_stays_am() {
+        let centre = 13.7e6;
+        for fs in [4.56e6, 2.28e6, 912e3] {
+            let at = 13.81e6;
+            let cs8 = synth_drm(fs, at - centre, 1.5, 7);
+            let out = Identifier::new().identified(&cs8, fs, centre, &[at + 22e3 - centre], &[60e3], vec!["drm".into()]);
+            let r = out[0].drm.as_ref().unwrap_or_else(|| panic!("{fs}: {:?}", out[0].classification));
+            assert_eq!(out[0].classification.class, "drm");
+            assert_eq!(out[0].channel_hz, Some(at), "{:?}", out[0].freq_hz);
+            let labels: Vec<_> = r.services.iter().filter_map(|s| s.label.as_deref()).collect();
+            assert_eq!(labels, ["Demo World", "Demo Music"], "{fs}");
+            assert!(out[0].constellation().is_some());
+        }
+        let fs = 2.28e6;
+        let cs8 = synth_am(fs, 11.9e6 - centre, 1.5, 3);
+        let out = Identifier::new().identified(&cs8, fs, centre, &[11.9e6 - centre], &[20e3], vec!["am".into()]);
+        assert!(out[0].drm.is_none() && out[0].classification.class != "drm", "{:?}", out[0].classification);
     }
 
     /// A gas meter in mode N and a POCSAG pager 180 kHz from it, in one capture: each target keeps its own name. The

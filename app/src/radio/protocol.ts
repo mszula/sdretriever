@@ -989,6 +989,46 @@ export type EotUnit = {
 
 export type EotReport = { units: EotUnit[]; packets: number; seconds: number };
 
+/** dsp/src/drm.rs: Service, one of the (up to four) services of a DRM multiplex. */
+export type DrmService = {
+  /** The service identifier, 24 bits. */
+  id: number;
+  short_id: number;
+  /** From the SDC; a station may need several super frames to send them all. */
+  label: string | null;
+  audio: boolean;
+  /** ISO 639-1, when the FAC names one of its fourteen languages. */
+  language: string | null;
+  /** Programme type of an audio service (RDS's list), the application of a data service. */
+  descriptor: number;
+  /** Conditional access: not for every receiver. */
+  scrambled: boolean;
+  codec: string | null;
+  stereo: boolean | null;
+  sample_rate: number | null;
+};
+
+/** dsp/src/drm.rs: Report, a DRM multiplex on the long, medium or short waves (robustness modes A to D). */
+export type DrmReport = {
+  mode: "A" | "B" | "C" | "D";
+  /** Spectrum occupancy 0 to 5, and the channel it makes. */
+  occupancy: number;
+  bandwidth_hz: number;
+  /** The reference frequency (carrier 0) against the centre of the capture. */
+  reference_offset_hz: number;
+  msc: string;
+  sdc: string;
+  /** Time interleaving of the audio: 2 s, or 400 ms. */
+  long_interleaving: boolean;
+  audio_services: number;
+  data_services: number;
+  services: DrmService[];
+  fac_ok: number;
+  fac_total: number;
+  sdc_ok: number;
+  sdc_total: number;
+};
+
 /** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70; never a distress position or time. */
 export type DscCall = {
   at_s: number;
@@ -1168,6 +1208,7 @@ export type Identified = {
   v2x: V2xReport | null;
   dsc: DscReport | null;
   packet: PacketReport | null;
+  drm: DrmReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

@@ -252,6 +252,9 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ais" => &[(161.9, 162.1)],
         // VHF channel 70
         "dsc" => &[(156.5, 156.55)],
+        // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
+        // VHF, is not read)
+        "drm" => &[(0.148, 26.2)],
         // 9600 bit/s packet: the amateur bands from 2 m up, where satellites send their telemetry too
         "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
@@ -301,7 +304,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -442,6 +445,14 @@ pub fn confirm_dsc(c: &mut Classification, r: &crate::dsc::Report) {
     stations.sort_unstable();
     stations.dedup();
     c.evidence.push(ev_d("dsc_calls", r.calls.len() as f32, stations.len().to_string()));
+}
+
+/// DRM: FAC blocks whose CRC-8 held and that agree with each other, or one borne out by an SDC block's CRC-16.
+pub fn confirm_drm(c: &mut Classification, r: &crate::drm::Report) {
+    c.class = "drm";
+    c.family = "broadcast";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("drm_blocks", r.fac_ok as f32, r.sdc_ok.to_string()));
 }
 
 /// Packet radio at 9600 bit/s: AX.25 frames, descrambled, whose FCS held.

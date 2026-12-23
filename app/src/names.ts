@@ -8,6 +8,7 @@ import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { gsmName, operatorName } from "./plmn.ts";
 import { eotFacts, pagerFacts, pagerName } from "./paging.ts";
 import { station } from "./dsc.ts";
+import { drmName, serviceName } from "./drm.ts";
 import { dmeFacts, dmeName, fmVoiceFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
@@ -70,6 +71,7 @@ export function flagName(e: Entry): string | null {
   if (i.dme) return dmeName(i.dme);
   if (i.v2x) return v2xName(i.v2x);
   if (i.eot?.units.length === 1) return tr("End of train {unit}", { unit: i.eot.units[0].unit });
+  if (i.drm) return drmName(i.drm) ?? "DRM";
   if (i.class === "btc") return "Bluetooth";
   if (i.ism?.devices.length) {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
@@ -85,7 +87,7 @@ export function flagName(e: Entry): string | null {
 /** The full name of an entry, or null when nobody recognised or named it. The dial's name where it says as much. */
 export function entryName(e: Entry): string | null {
   const i = e.identity;
-  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.dab?.ensemble || e.family === "tv"))) return flagName(e);
+  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.dab?.ensemble || (i.drm && drmName(i.drm)) || e.family === "tv"))) return flagName(e);
   return i ? classLabel(i, e.rds) : null;
 }
 
@@ -129,6 +131,8 @@ function readings(e: Entry): string {
   if (i.eot) return i.eot.units.map((u) => `${u.unit} ${eotFacts(u)[0]}`).join(", ");
   if (i.dsc) return [...new Set(i.dsc.calls.map((c) => station(c.from)))].join(", ");
   if (i.packet) return i.packet.stations.map((s) => s.call).join(", ");
+  // the first label is the name already
+  if (i.drm) return ["DRM", ...i.drm.services.map(serviceName).filter((n) => n !== drmName(i.drm!))].join(", ");
   if (i.meteor) return trn(i.meteor.apids.length, "{n} instrument channel", "{n} instrument channels");
   if (i.orbcomm) return trn(i.orbcomm.satellites.length, "satellite {list}", "satellites {list}", { list: i.orbcomm.satellites.join(", ") });
   if (i.iridium?.satellites.length) return trn(i.iridium.satellites.length, "satellite {list}", "satellites {list}", { list: i.iridium.satellites.map((s) => s.id).join(", ") });

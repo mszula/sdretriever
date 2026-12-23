@@ -513,4 +513,8 @@ export const decoders: Dict = {
   "all ships": "a todos los barcos",
   "ships in an area": "barcos de una zona",
   "test": "prueba",
+  "Digital DRM radio": "Radio digital DRM",
+  "{n} FAC block": { one: "{n} bloque FAC", other: "{n} bloques FAC" },
+  "{n} SDC block": { one: "{n} bloque SDC", other: "{n} bloques SDC" },
+  "mode {mode}": "modo {mode}",
 };
