@@ -22,6 +22,9 @@ type Emitter = {
   duty: number;
 };
 
+/** The demo's DVB-T2 multiplexes, each as `synth_dvbt2`'s variant of its index. */
+const T2_MUXES = [554e6, 626e6];
+
 // a plausible Polish suburb
 const SCENE: Emitter[] = [
   ...[88.4, 89.9, 91.5, 93.7, 96.0, 98.8, 101.3, 102.3, 104.5, 106.8].map((mhz, i) => ({
@@ -455,9 +458,9 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     return;
   }
   // DVB-T2: the scene's multiplexes on channels 31 and 39 when the capture is at the 8 MHz elementary rate
-  const t2 = [554e6, 626e6].findIndex((f) => Math.abs(f - centerHz) < 4e6);
+  const t2 = T2_MUXES.findIndex((f) => Math.abs(f - centerHz) < 4e6);
   if (t2 >= 0 && Math.abs(fs - 64e6 / 7) < 10) {
-    const hz = [554e6, 626e6][t2];
+    const hz = T2_MUXES[t2];
     const cs8 = synth_dvbt2(hz, t2, hz - centerHz, (performance.now() / 1000) % 10, seconds, id);
     captured(id, cs8, fs, centerHz, 20);
     return;
@@ -1035,7 +1038,8 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   const clips = await tvClips;
   // stopped or replaced while the clips loaded
   if (token !== tvToken) return;
-  const tx = new TvDemo(freqHz, clips, 13);
+  // the multiplex the sweep finds there: the second one has a second PLP
+  const tx = new TvDemo(freqHz, Math.max(0, T2_MUXES.findIndex((f) => Math.abs(f - freqHz) < 4e6)), clips, 13);
   const c = new TvChain(fs, freqHz, service, post);
   [tvTx, tvChain] = [tx, c];
   post({ type: "watching", freqHz });

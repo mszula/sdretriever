@@ -1,9 +1,10 @@
 // A page per group of services: what is there in a form that suits it (stations to play, cells, aircraft,
 // devices), above the plain list of the group's signals.
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 
 import { categoryLabel } from "../ble.ts";
 import { nrBand } from "../carriers.ts";
+import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { drmName, serviceName } from "../drm.ts";
@@ -26,7 +27,7 @@ import { region } from "../region.ts";
 import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
-import { DAB_WIDTH_HZ, skyOf, store, useStore } from "../store.ts";
+import { DAB_WIDTH_HZ, skyOf, store, useStore, type Watching } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
@@ -45,7 +46,8 @@ import { openCard, PlayKey, Rows, Tool, type Row } from "./parts.tsx";
 import { ReachBlock } from "./Reach.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
 import { sondeFacts } from "./Sonde.tsx";
-import { Empty, Key, LinkButton, PageHead, Part } from "./ui.tsx";
+import { TvPlayer } from "./TvPlayer.tsx";
+import { Empty, IconButton, Key, LinkButton, PageHead, Part } from "./ui.tsx";
 import { useSmall } from "./Glass.tsx";
 import { Vdl2Section } from "./Vdl2.tsx";
 
@@ -233,11 +235,86 @@ function Ensemble({ e, selected }: { e: Entry; selected?: Entry }) {
 }
 
 function TvSummary({ entries, selected }: Props) {
+  const { watching } = useStore();
   const tv = entries.filter((e) => e.identity && e.family === "tv").sort(byFreq);
-  if (!tv.length) return <Nothing idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
+  const channels = channelsOf(tv);
+  if (!tv.length && !watching) return <Nothing idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
   return (
-    <Part title={tr("Multiplexes")} note={trn(tv.length, "{n} multiplex", "{n} multiplexes")}>
-      <Rows selected={selected} items={tv.map((e) => ({ ...rowOf(e), name: tvName(e), sub: classLabel(e.identity!, e.rds), side: freqText((e.s.freq_lo + e.s.freq_hi) / 2) }))} />
+    <>
+      {watching && <OnTv w={watching} channels={channels} />}
+      {channels.length > 0 && <Channels channels={channels} watching={watching} />}
+      {tv.length > 0 && (
+        <Part title={tr("Multiplexes")} note={trn(tv.length, "{n} multiplex", "{n} multiplexes")}>
+          <Rows selected={selected} items={tv.map((e) => ({ ...rowOf(e), name: tvName(e), sub: classLabel(e.identity!, e.rds), side: freqText((e.s.freq_lo + e.s.freq_hi) / 2) }))} />
+        </Part>
+      )}
+    </>
+  );
+}
+
+const watches = (w: Watching | null, c: Channel) => !!w && w.service === c.service.id && Math.abs(w.freqHz - c.hz) < 1e6;
+const watch = (c: Channel) => store.watch(c.hz, c.widthHz, c.service.id, c.entry.emitter?.id);
+
+/** The programme being watched, and keys to the channel before and after it, as on a set: over the whole list,
+ *  from one multiplex to the next. The arrow and page keys do the same while the picture has the focus. */
+function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
+  const ch = channelAt(channels, w.freqHz, w.service);
+  // what the stream says now, over what recognition saved
+  const live = w.status?.services.find((s) => s.id === w.service);
+  const step = (n: number) => {
+    const c = stepChannel(channels, w.freqHz, w.service, n);
+    if (c) watch(c);
+  };
+  const more = channels.filter((c) => c.live).length > 1;
+  const keys = (e: KeyboardEvent) => {
+    const n = e.key === "ArrowUp" || e.key === "PageUp" ? -1 : e.key === "ArrowDown" || e.key === "PageDown" ? 1 : 0;
+    if (!n || !more) return;
+    e.preventDefault();
+    step(n);
+  };
+  const name = live?.name ?? ch?.service.name ?? tr("TV");
+  return (
+    <Part title={name} note={[live?.now ?? ch?.service.now, ch ? tvName(ch.entry) : freqText(w.freqHz)].filter(Boolean).join(", ")}>
+      <div className="tv-watch" tabIndex={0} role="group" aria-label={name} onKeyDown={keys}>
+        <TvPlayer w={w} />
+        <div className="tv-keys">
+          {more && <IconButton icon="up" label={tr("Previous channel")} onClick={() => step(-1)} />}
+          {more && <IconButton icon="down" label={tr("Next channel")} onClick={() => step(1)} />}
+          <Key light on icon="stop" onClick={() => store.endWatching()}>
+            {tr("Stop watching")}
+          </Key>
+        </div>
+      </div>
+    </Part>
+  );
+}
+
+/** Every programme heard, each with a key to watch it; another one switches, retuning if it is on another
+ *  multiplex. One that can't be watched (scrambled, or DVB-T) is listed without a key. */
+function Channels({ channels, watching }: { channels: Channel[]; watching: Watching | null }) {
+  const live = channels.filter((c) => c.live);
+  // said once over the list, not at every key
+  const why = live.length && !watching ? store.whyNotWatch(live[0].hz, live[0].widthHz) : null;
+  return (
+    <Part title={tr("Channels")} note={trn(channels.length, "{n} channel", "{n} channels")}>
+      {why && <p className="t-small muted">{why}</p>}
+      <Rows
+        items={channels.map((c) => {
+          const playing = watches(watching, c);
+          const name = c.service.name ?? String(c.service.id);
+          return {
+            key: c.key,
+            kind: "tv",
+            ink: "tv",
+            name,
+            sub: [c.service.now, c.service.scrambled && tr("scrambled")].filter(Boolean).join(", ") || undefined,
+            side: tvName(c.entry),
+            now: playing || undefined,
+            dim: !c.live || undefined,
+            lead: c.live ? <PlayKey watch playing={playing} name={name} disabled={!!why} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,
+          };
+        })}
+      />
     </Part>
   );
 }

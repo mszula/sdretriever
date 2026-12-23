@@ -100,7 +100,12 @@ export class TvVideo {
 
   private output(f: VideoFrame) {
     this.frames.push(f);
-    while (this.frames.length > KEEP) this.frames.shift()!.close();
+    while (this.frames.length > KEEP) {
+      const old = this.frames.shift()!;
+      // gone before its time: the pace is further behind than the pictures kept, and starts again
+      if (this.offset !== null && old.timestamp / 1000 + this.offset > performance.now()) this.offset = null;
+      old.close();
+    }
   }
 
   private set(s: TvPicture) {
@@ -111,13 +116,14 @@ export class TvVideo {
 
   private draw = () => {
     this.raf = requestAnimationFrame(this.draw);
-    const first = this.frames[0];
-    if (!first) return;
+    const last = this.frames.at(-1);
+    if (!last) return;
     const now = performance.now();
     const due = (f: VideoFrame) => f.timestamp / 1000 + (this.offset ?? 0);
-    // the first picture, or one far off the pace (the stream started over, the page was hidden): the pace starts
-    // again from it
-    if (this.offset === null || due(first) < now - 1000 || due(first) > now + 5000) this.offset = now + DELAY_MS - first.timestamp / 1000;
+    // the first pictures, a pace lost, or pictures far off it (the stream started over): the pace starts again from
+    // the newest, since the older ones may be gone before a pace set by them comes to them (the first drawing came
+    // late, the page was hidden)
+    if (this.offset === null || due(last) < now - 1000 || due(last) > now + 5000) this.offset = now + DELAY_MS - last.timestamp / 1000;
     let show: VideoFrame | null = null;
     while (this.frames.length && due(this.frames[0]) <= now) {
       show?.close();

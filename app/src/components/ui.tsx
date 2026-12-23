@@ -18,6 +18,7 @@ const ICONS = {
   record: <circle className="f" cx="10" cy="10" r="6" />,
   lamp: <circle className="lamp" cx="10" cy="10" r="6" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
+  up: <path d="M5 12l5-5 5 5" />,
   down: <path d="M5 8l5 5 5-5" />,
   right: <path d="M8 5l5 5-5 5" />,
   star: <path d="M10 2.5l2.3 4.9 5.2.7-3.8 3.7 1 5.3-4.7-2.6-4.7 2.6 1-5.3L2.5 8.1l5.2-.7z" />,

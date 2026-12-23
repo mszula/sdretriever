@@ -1793,26 +1793,37 @@ pub struct LiveDemo {
 }
 
 impl LiveDemo {
-    /// `clips`: the access units of each programme's video, played at `fps` in a loop.
-    pub fn new(freq_hz: u32, clips: Vec<Vec<Vec<u8>>>, fps: f64, seed: u64) -> LiveDemo {
+    /// `clips`: the access units of each programme's video, played at `fps` in a loop. `variant` 1 is the demo's
+    /// second multiplex, which has a second PLP with the programme for small screens (`Mux::example(1)`).
+    pub fn new(freq_hz: u32, variant: u8, clips: Vec<Vec<Vec<u8>>>, fps: f64, seed: u64) -> LiveDemo {
         let (mut pre, mut post) = example_l1(freq_hz);
         (pre.guard, pre.num_data_symbols) = (0, 19);
         let p = &mut post.plps[0];
         (p.modulation, p.cod, p.blocks, p.blocks_max, p.til_length) = (1, 0, 10, 10, 1);
-        let (cod, blocks) = (p.cod, p.blocks);
+        if variant == 1 {
+            let mut second = post.plps[0].clone();
+            // its cells follow the first PLP's ten 16-QAM blocks of 16 200
+            (second.id, second.blocks, second.blocks_max, second.start) = (1, 4, 4, 10 * 16_200);
+            post.plps.push(second);
+        }
         fill_sizes(&mut pre, &post);
         let n = fft_size(pre.s1, pre.s2).expect("a T2 FFT size");
         let frame_s = (LEN + (np2_of(n) + pre.num_data_symbols as usize) * (n + guard_len(n, pre.guard))) as f64 / FS_8MHZ;
-        let kbch = crate::dvb_fec::NORMAL[cod as usize].kbch;
-        // high efficiency mode: a packet takes 187 bytes of a base-band frame's data field
-        let packets_per_s = blocks as f64 * (kbch - 80) as f64 / (8.0 * 187.0) / frame_s;
-        let mut mux = crate::mpeg_ts::synth::Mux::example(0);
-        let pids: Vec<u16> = mux.services.iter().filter(|s| s.kind == 0x1F).map(|s| s.streams[0].1).collect();
-        for (clip, pid) in clips.into_iter().zip(pids) {
-            mux.feed(pid, clip, fps, packets_per_s);
-        }
         let mut src = crate::dvbt2_data::Source::new(seed);
-        src.set_mux(0, mux);
+        for p in &post.plps {
+            let kbch = crate::dvb_fec::NORMAL[p.cod as usize].kbch;
+            // high efficiency mode: a packet takes 187 bytes of a base-band frame's data field
+            let packets_per_s = p.blocks as f64 * (kbch - 80) as f64 / (8.0 * 187.0) / frame_s;
+            let mut mux = crate::mpeg_ts::synth::Mux::example(p.id);
+            let pids: Vec<u16> = mux.services.iter().filter(|s| s.kind == 0x1F).map(|s| s.streams[0].1).collect();
+            // the first PLP's programmes play the clips in turn, the second one's the second clip
+            for (i, pid) in pids.into_iter().enumerate() {
+                if let Some(clip) = clips.get((i + p.id as usize) % clips.len().max(1)) {
+                    mux.feed(pid, clip.clone(), fps, packets_per_s);
+                }
+            }
+            src.set_mux(p.id, mux);
+        }
         let mut rng = crate::ofdm::synth::Rng(seed ^ 0x7e57);
         let noise = (0..1 << 16).map(|_| Complex32::new(rng.gauss(), rng.gauss()) * 0.0127).collect();
         let step = rustfft::num_complex::Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * 3_500.0 / FS_8MHZ);

@@ -1750,7 +1750,7 @@ mod tests {
         use crate::tv::synth::access_unit;
         let clip: Vec<Vec<u8>> = (0..25).map(|i| access_unit(i % 10 == 0, 700 + 37 * i)).collect();
         let fs = crate::dvbt2::FS_8MHZ;
-        let mut tx = crate::dvbt2::LiveDemo::new(634_000_000, vec![clip.clone()], 25.0, 5);
+        let mut tx = crate::dvbt2::LiveDemo::new(634_000_000, 0, vec![clip.clone()], 25.0, 5);
         let mut cutter = Cutter::new(fs);
         let (mut dec, mut streams) = (FrameDecoder::default(), Streams::default());
         let (mut video, mut units, mut frames) = (None, Vec::new(), 0);
@@ -1784,6 +1784,42 @@ mod tests {
         let t: Vec<i64> = units[first..].iter().map(|u| u.pts_us.unwrap()).collect();
         assert!(t.windows(2).all(|w| w[1] - w[0] == 40_000), "{t:?}");
         assert_eq!(video.unwrap().codec.as_deref(), Some("hev1.1.6.L120.90"));
+    }
+
+    #[test]
+    fn the_demo_s_second_multiplex_carries_a_programme_in_its_second_plp() {
+        use crate::tv::synth::access_unit;
+        let clips: Vec<Vec<Vec<u8>>> = (0..2).map(|k| (0..25).map(|i| access_unit(i % 10 == 0, 600 + 100 * k + 29 * i)).collect()).collect();
+        let fs = crate::dvbt2::FS_8MHZ;
+        let mut tx = crate::dvbt2::LiveDemo::new(626_000_000, 1, clips.clone(), 25.0, 9);
+        let mut cutter = Cutter::new(fs);
+        let (mut dec, mut streams) = (FrameDecoder::default(), Streams::default());
+        let (mut video, mut units) = (None, Vec::new());
+        for _ in 0..10 {
+            let mut cuts = Vec::new();
+            cutter.push(&tx.next(800_000), &mut cuts);
+            for c in cuts {
+                let f = dec.frame(&cs8_iq(&c.cs8), fs, &c.p1, c.at);
+                assert!(f.as_ref().is_some_and(|f| f.plps.len() == 2 && f.plps.iter().all(|p| p.1.iter().all(Option::is_some))));
+                streams.push(f.as_ref());
+                if video.is_none() {
+                    if let Some((list, false)) = streams.streams_of(0x0201) {
+                        let pid = list.iter().find(|s| s.0 == "HEVC").expect("HEVC in the PMT").1;
+                        streams.pass(&[pid]);
+                        video = Some(crate::tv::Video::new(pid, "HEVC"));
+                    }
+                }
+                if let Some(v) = &mut video {
+                    units.extend(v.push(&streams.take_passed()));
+                }
+            }
+        }
+        let first = units.iter().position(|u| u.key).expect("a key frame");
+        assert!(units.len() - first > 10, "{} units", units.len() - first);
+        // the second clip, as the demo gives it
+        assert!(units[first..].iter().all(|u| clips[1].contains(&u.data)));
+        let names: Vec<_> = streams.data().ts.services.iter().filter_map(|s| s.name.clone()).collect();
+        assert!(names.iter().any(|n| n == "Demo Mobile") && names.iter().any(|n| n == "Demo 1 HD"), "{names:?}");
     }
 
     #[test]

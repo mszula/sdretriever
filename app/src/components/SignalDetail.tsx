@@ -27,6 +27,7 @@ import { PULSES } from "../pulses.ts";
 import { isRadio, videoCodec, watchable } from "../tv.ts";
 import type { AtscReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
+import { useRoute } from "../router.ts";
 import { aircraftCategory, aircraftQuality, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
@@ -880,6 +881,8 @@ function VideoBlock({ v, freq }: { v: VideoReport & { at: number }; freq: number
 }
 
 function Dvbt2Block({ t2, freq, tv }: { t2: Dvbt2Report; freq: number; tv: TvWatch }) {
+  // the TV page shows the picture itself, over its channels
+  const elsewhere = useRoute().page !== "tv";
   const ch = tvChannel(freq);
   const title = ch ? tr("DVB-T2, channel {ch}", { ch }) : "DVB-T2";
   const l1 = t2.l1;
@@ -890,7 +893,7 @@ function Dvbt2Block({ t2, freq, tv }: { t2: Dvbt2Report; freq: number; tv: TvWat
     const ts = t2.data?.ts;
     return (
       <Reads title={title}>
-        {tv?.here && <TvPlayer w={tv.here} />}
+        {tv?.here && elsewhere && <TvPlayer w={tv.here} />}
         <TvServices ts={ts} tv={tv} />
         <Facts
           rows={[

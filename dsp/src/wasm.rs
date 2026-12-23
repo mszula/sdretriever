@@ -1527,7 +1527,8 @@ pub struct TvDemo(crate::dvbt2::LiveDemo);
 #[wasm_bindgen]
 impl TvDemo {
     #[wasm_bindgen(constructor)]
-    pub fn new(channel_hz: f64, clips: &[u8], seed: u32) -> Self {
+    /// `variant`: 0 or 1, as `synth_dvbt2`'s.
+    pub fn new(channel_hz: f64, variant: u8, clips: &[u8], seed: u32) -> Self {
         let mut list = Vec::new();
         let mut rest = clips;
         while rest.len() >= 4 {
@@ -1535,7 +1536,7 @@ impl TvDemo {
             list.push(crate::tv::access_units(&rest[4..4 + n]));
             rest = &rest[4 + n..];
         }
-        Self(crate::dvbt2::LiveDemo::new(channel_hz as u32, list, 25.0, seed as u64))
+        Self(crate::dvbt2::LiveDemo::new(channel_hz as u32, variant, list, 25.0, seed as u64))
     }
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {

@@ -466,4 +466,8 @@ export const core: Dict = {
   "{volts} V, only on models with a bias tee.": "{volts} V, só em modelos com bias tee.",
   "{volts} V on the antenna socket.": "{volts} V no conector da antena.",
   "{radio} can't power an antenna.": "{radio} não alimenta antenas.",
+  "Previous channel": "Canal anterior",
+  "Next channel": "Próximo canal",
+  "Channels": "Canais",
+  "{n} channel": { one: "{n} canal", other: "{n} canais" },
 };

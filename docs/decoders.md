@@ -206,10 +206,15 @@ frames' packets, a demultiplexer per PLP. Once the chosen programme's PMT has co
 the programme is scrambled, and `tv.rs` cuts the PES into access units with their presentation times and reads the
 codec from the sequence parameter set. The browser decodes the units itself (WebCodecs, `tv-video.ts`) from the first
 key frame on, and shows each picture 0.7 s after its presentation time, because a T2-frame brings a tenth of a second
-of video or more at once. HEVC and H.264 play wherever the browser has a decoder for them. There is no sound yet:
+of video or more at once. That pace is set by the newest picture and set again whenever a picture would have to go
+before its time, since only so many decoded pictures can be held. HEVC and H.264 play wherever the browser has a decoder for them. There is no sound yet:
 multiplexes mostly send E-AC-3, and browsers don't decode it. Watching needs a radio that takes a whole channel, so
-only HackRF offers it, and it has not been tried on one yet. The demo puts a lighter multiplex on air (16-QAM at 1/2,
-ten blocks a frame) whose three programmes play clips made by `scripts/tv_demo_clip.py`.
+only HackRF offers it, and it has not been tried on one yet. The TV page lists the programmes of every multiplex heard
+as channels (`channels.ts`), a programme carried by two transmitters once, from the stronger one. It shows the
+picture above them, and its keys, or the arrow and page keys on the picture, go to the channel before or after,
+retuning when the next one is on another multiplex. Scrambled programmes and those of DVB-T are listed without a key.
+The demo puts lighter multiplexes on air (16-QAM at 1/2, ten blocks a frame; the second one with four more in a
+second PLP) whose programmes play clips made by `scripts/tv_demo_clip.py`.
 
 `video.rs` tells analogue video by its lines. Every standard sends 625 lines 25 times a second (15 625 Hz) or 525
 lines 29.97 or 30 times (15 734 or 15 750 Hz), each with a sync pulse 4.7 µs wide, so the video holds a comb of
