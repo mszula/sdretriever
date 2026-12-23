@@ -80,6 +80,38 @@ export function selectedAltitude(a: Aircraft): string | null {
   return tr("set to {m} m", { m: num(a.selected_altitude_ft * 0.3048, 0, true) }) + qnh;
 }
 
+const EMERGENCY: Record<NonNullable<Aircraft["emergency"]>, () => string> = {
+  general: () => tr("emergency"),
+  medical: () => tr("medical emergency"),
+  fuel: () => tr("minimum fuel"),
+  radio: () => tr("radio failure"),
+  unlawful: () => tr("hijacking"),
+  downed: () => tr("downed aircraft"),
+};
+
+/** The emergency an aircraft declares, or its code stands for. */
+export const aircraftAlarm = (a: Aircraft): string | null => (a.emergency ? EMERGENCY[a.emergency]() : ((a.squawk && SPECIAL[a.squawk]?.()) ?? null)) || null;
+
+/** All its speeds in knots: "450 kt GS", "280 kt IAS", "Mach 0.78". */
+export function aircraftSpeeds(a: Aircraft): string[] {
+  const kt = (v: number | null | undefined, kind: string) => v != null && `${num(v, 0, true)} kt ${kind}`.trim();
+  return [
+    kt(a.speed_kt, a.speed_kind),
+    a.speed_kind !== "IAS" && kt(a.indicated_kt, "IAS"),
+    a.speed_kind !== "TAS" && kt(a.true_kt, "TAS"),
+    a.mach != null && `Mach ${num(a.mach, 2)}`,
+  ].filter((v): v is string => !!v);
+}
+
+/** Where it points, which the wind sets apart from where it goes, what the autopilot is set to, and its bank. */
+export function aircraftAttitude(a: Aircraft): string[] {
+  return [
+    a.heading_deg != null && tr("magnetic heading {deg}°", { deg: num(a.heading_deg) }),
+    a.selected_heading_deg != null && tr("set to {deg}°", { deg: num(a.selected_heading_deg) }),
+    a.roll_deg != null && Math.abs(a.roll_deg) >= 2 && tr("banked {deg}°", { deg: num(Math.abs(a.roll_deg)) }),
+  ].filter((v): v is string => !!v);
+}
+
 /** The aircraft heard shortly before the latest report. */
 export function recent(h: AdsbHeard): SeenAircraft[] {
   return h.aircraft.filter((a) => (a.seen ?? h.at) >= h.at - RECENT_MS);

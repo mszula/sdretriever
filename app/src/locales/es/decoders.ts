@@ -517,6 +517,9 @@ export const decoders: Dict = {
   // ---------- dsc.ts, packet.ts, transponder codes ----------
   "hijacking": "secuestro",
   "radio failure": "fallo de radio",
+  "medical emergency": "emergencia médica",
+  "minimum fuel": "combustible mínimo",
+  "downed aircraft": "aeronave accidentada",
   "or {m} m": "o {m} m",
   "{n} reply": { one: "{n} respuesta", other: "{n} respuestas" },
   "Ship calls (DSC)": "Llamadas de barcos (DSC)",
@@ -533,6 +536,8 @@ export const decoders: Dict = {
   "urgency": "urgencia",
   "distress": "socorro",
   "distress alert": "alerta de socorro",
+  "ship in distress: {mmsi}": "buque en peligro: {mmsi}",
+  "{place} at {time} UTC": "{place} a las {time} UTC",
   "all ships": "a todos los barcos",
   "ships in an area": "barcos de una zona",
   "test": "prueba",

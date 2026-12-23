@@ -1,8 +1,8 @@
 //! Digital selective calling on VHF channel 70 (ITU-R M.493): ships and coast stations call one station, a group,
 //! the ships of an area or all ships, and send distress alerts, on 156.525 MHz everywhere. 1200 bit/s, the audio
 //! switching between 2100 Hz (B, 0) and 1300 Hz (Y, 1) over FM. Read here: the kind of call, its category, who calls
-//! (an MMSI, as public as in AIS), whom, the nature of a distress, the telecommands and the working channel
-//! proposed. Not read: where and when a ship in distress was, which only the rescue needs.
+//! (an MMSI, as public as in AIS), whom, the nature of a distress, where the ship in distress was and when, the
+//! telecommands and the working channel proposed.
 //!
 //! The way in: the channel's discriminator, each tone's strength over a bit, every bit phase tried, the phasing
 //! sequence found by its characters, each character from its first (DX) or second (RX) copy, whichever the ten-bit
@@ -26,7 +26,7 @@ const NONE: u8 = 126;
 /// More characters than any call has.
 const MAX_CHARS: usize = 40;
 
-/// One call: what kind, from whom, to whom; never the position or time of a distress.
+/// One call: what kind, from whom, to whom.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Call {
     /// Its phasing, seconds from the start of the capture.
@@ -44,6 +44,11 @@ pub struct Call {
     pub distress_of: Option<String>,
     /// 100 fire or explosion … 110 man overboard, 111 EPIRB.
     pub nature: Option<u8>,
+    /// Where the ship in distress is, to a minute of arc, when its radio knows.
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    /// When it was there, "14:05" UTC.
+    pub utc: Option<String>,
     /// 100 any telephony, 101 duplex telephony, 103 polling, 104 unable to comply, 105 end of call, 106 data,
     /// 109 J3E telephony, 110 distress acknowledgement, 112 distress relay, 113 and 115 teleprinter, 118 test,
     /// 121 position update.
@@ -102,6 +107,25 @@ fn channel(c: &[u8]) -> Option<u16> {
     (ch > 0).then_some(ch)
 }
 
+/// A place in five characters: the quadrant (0 NE, 1 NW, 2 SE, 3 SW), then degrees and minutes of latitude and of
+/// longitude. Ten nines when the ship does not know.
+fn place(c: &[u8]) -> Option<(f64, f64)> {
+    let c = c.get(..5).filter(|c| c.iter().all(|&v| v <= 99))?;
+    let d: Vec<u32> = c.iter().flat_map(|&v| [v as u32 / 10, v as u32 % 10]).collect();
+    let (lat, lat_min) = (d[1] * 10 + d[2], d[3] * 10 + d[4]);
+    let (lon, lon_min) = (d[5] * 100 + d[6] * 10 + d[7], d[8] * 10 + d[9]);
+    let of = |deg: u32, min: u32, south_or_west: bool| (deg as f64 + min as f64 / 60.0) * if south_or_west { -1.0 } else { 1.0 };
+    let at = (of(lat, lat_min, d[0] >= 2), of(lon, lon_min, d[0] % 2 == 1));
+    (d[0] <= 3 && lat_min < 60 && lon_min < 60 && at.0.abs() <= 90.0 && at.1.abs() <= 180.0).then_some(at)
+}
+
+/// The nature of a distress, the place and the time (8888 when it is not known), which come one after another.
+fn distress_facts(call: &mut Call, c: &[u8]) {
+    call.nature = c.first().copied().filter(|n| (100..=111).contains(n));
+    (call.lat, call.lon) = c.get(1..).and_then(place).unzip();
+    call.utc = c.get(6..8).filter(|t| t[0] < 24 && t[1] < 60).map(|t| format!("{:02}:{:02}", t[0], t[1]));
+}
+
 fn told(v: Option<&u8>) -> Option<u8> {
     v.copied().filter(|&v| v != NONE)
 }
@@ -116,6 +140,9 @@ fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
         to: None,
         distress_of: None,
         nature: None,
+        lat: None,
+        lon: None,
+        utc: None,
         telecommand: None,
         telecommand2: None,
         channel: None,
@@ -125,7 +152,7 @@ fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
     let at = match format {
         112 => {
             call.from = mmsi(c)?;
-            call.nature = c.get(5).copied().filter(|n| (100..=111).contains(n));
+            distress_facts(&mut call, &c[5..]);
             return Some(call);
         }
         116 => 0,
@@ -142,9 +169,9 @@ fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
     call.telecommand = told(c.get(at + 6));
     let rest = c.get(at + 7..).unwrap_or(&[]);
     if call.category == Some(112) {
-        // a relay or an acknowledgement: who is in distress (126 five times when nobody knows), and why
+        // a relay or an acknowledgement: who is in distress (126 five times when nobody knows), why, where and when
         call.distress_of = mmsi(rest);
-        call.nature = rest.get(5).copied().filter(|n| (100..=111).contains(n));
+        distress_facts(&mut call, rest.get(5..).unwrap_or(&[]));
     } else {
         call.telecommand2 = told(rest.first());
         call.channel = rest.get(1..).and_then(channel);
@@ -284,12 +311,13 @@ pub fn all_ships(from: &str, category: u8, ch: u16) -> Vec<u8> {
     c
 }
 
-/// A distress alert without a position (9 ten times) or time (8888), as a radio without a GPS sends it.
-pub fn distress(from: &str, nature: u8) -> Vec<u8> {
+/// A distress alert; `fix`: where in five characters and when in two, or as a radio without a GPS sends it.
+pub fn distress(from: &str, nature: u8, fix: Option<[u8; 7]>) -> Vec<u8> {
     let mut c = vec![112];
     c.extend(mmsi_chars(from));
     c.push(nature);
-    c.extend([99, 99, 99, 99, 99, 88, 88, 100, 127]);
+    c.extend(fix.unwrap_or([99, 99, 99, 99, 99, 88, 88]));
+    c.extend([100, 127]);
     c
 }
 
@@ -396,12 +424,39 @@ mod tests {
     #[test]
     fn a_distress_alert_and_a_safety_call() {
         let fs = 96e3;
-        let mut x = on_air(&distress("538999903", 101), fs, -2e3, 12.0, -15.0, 5);
+        let mut x = on_air(&distress("538999903", 101, None), fs, -2e3, 12.0, -15.0, 5);
         x.extend(on_air(&all_ships("002619999", 108, 16), fs, -2e3, 12.0, -15.0, 6));
         let calls = scan(&x, fs, 0.0);
         assert_eq!(calls.len(), 2, "{calls:?}");
         assert_eq!((calls[0].format, calls[0].from.as_str(), calls[0].nature, calls[0].category), (112, "538999903", Some(101), None));
+        assert_eq!((calls[0].lat, calls[0].lon, calls[0].utc.as_deref()), (None, None, None));
         assert_eq!((calls[1].format, calls[1].category, calls[1].from.as_str(), calls[1].channel), (116, Some(108), "002619999", Some(16)));
+    }
+
+    #[test]
+    fn where_and_when_a_ship_is_in_distress() {
+        // 10°30′ S, 120°15′ W at 14:05 (3 10 30 120 15, 14 05), in the alert and in a coast station's acknowledgement
+        let fix = [31, 3, 1, 20, 15, 14, 5];
+        let fs = 96e3;
+        let mut ack = vec![116, 112];
+        ack.extend(mmsi_chars("002619999"));
+        ack.push(110);
+        ack.extend(mmsi_chars("538999903"));
+        ack.push(101);
+        ack.extend(fix);
+        ack.extend([100, 127]);
+        let mut x = on_air(&distress("538999903", 101, Some(fix)), fs, 1e3, 12.0, 10.0, 7);
+        x.extend(on_air(&ack, fs, 1e3, 12.0, 10.0, 8));
+        let calls = scan(&x, fs, 0.0);
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        for c in &calls {
+            assert_eq!((c.nature, c.lat, c.lon, c.utc.as_deref()), (Some(101), Some(-10.5), Some(-120.25), Some("14:05")), "{c:?}");
+        }
+        assert_eq!((calls[1].from.as_str(), calls[1].distress_of.as_deref()), ("002619999", Some("538999903")));
+        // north-east, then no such quadrant and no such minute
+        assert_eq!(place(&[1, 3, 0, 0, 0]), Some((10.5, 0.0)));
+        assert_eq!(place(&[41, 3, 1, 20, 15]), None);
+        assert_eq!(place(&[31, 6, 1, 20, 15]), None);
     }
 
     #[test]

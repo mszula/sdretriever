@@ -6,6 +6,7 @@ import { compass, formatDistance, offset } from "./locate.ts";
 import type { AdslReport, Aircraft, Fanet, IsmDevice, IsmEvent } from "./radio/protocol.ts";
 import { region } from "./region.ts";
 import type { Entry } from "./signals.ts";
+import { latestText, mergeTexts } from "./texts.ts";
 
 type Point = { lat: number; lon: number };
 
@@ -61,6 +62,7 @@ export function fanetFields(f: Fanet): Partial<IsmEvent> {
     wind_dir_deg: f.wind_deg === null ? null : Math.round(f.wind_deg),
     // a call for help, or a pilot looking for a ride home
     ground: f.state,
+    text: f.text,
   });
 }
 
@@ -101,12 +103,12 @@ export function adslEvents(r: AdslReport, at = 0): IsmEvent[] {
 const IN_FLIGHT = ["lat", "lon", "alt_m", "speed_ms", "climb_ms", "track_deg"];
 
 /** Later packets go on top of earlier ones. One that flies again is no longer on the ground with its thumb out, and
- *  one that landed is no longer where it flew. */
+ *  one that landed is no longer where it flew, unless it says where it stands. */
 export function mergeGlider(old: IsmEvent, ev: IsmEvent): IsmEvent {
   const kept = { ...old };
   if (ev.airborne === true) delete kept.ground;
   if (ev.airborne === false) for (const k of IN_FLIGHT) delete kept[k];
-  return { ...kept, ...ev };
+  return { ...kept, ...ev, ...mergeTexts(old, ev) };
 }
 
 /** "Demo pilot, DE:2A3B": the pilot's or the station's name when it said it, and its address. */
@@ -180,6 +182,7 @@ export function gliderFacts(ev: IsmEvent, home: Point | null = null): string[] {
     speed !== null && speed >= 0.5 && track !== null && tr("heading {direction} at {speed} km/h", { direction: compass(track), speed: num(speed * 3.6) }),
     climb !== null && Math.abs(climb) >= 0.5 && (climb > 0 ? tr("climbing {rate} m/s", { rate: num(climb, 1) }) : tr("sinking {rate} m/s", { rate: num(-climb, 1) })),
     o && tr("{distance} {direction} of you", { distance: formatDistance(o.m), direction: compass(o.deg) }),
+    latestText(ev),
   ].filter((s): s is string => !!s);
 }
 

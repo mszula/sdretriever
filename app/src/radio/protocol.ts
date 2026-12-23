@@ -448,6 +448,13 @@ export type Drone = {
   speed_ms: number | null;
   climb_ms: number | null;
   heading_deg: number | null;
+  /** The operator; absent from results saved before it was read. */
+  operator_lat?: number | null;
+  operator_lon?: number | null;
+  operator_place?: "takeoff" | "live" | "fixed" | null;
+  operator_id?: string | null;
+  /** What the operator says of the flight. */
+  note?: string | null;
 };
 
 /** One aircraft from Mode S / ADS-B (`adsb::Aircraft`). */
@@ -471,6 +478,18 @@ export type Aircraft = {
   selected_altitude_ft?: number | null;
   /** The barometric pressure setting (QNH), hPa. */
   qnh_hpa?: number | null;
+  /** The heading set in the autopilot, magnetic. */
+  selected_heading_deg?: number | null;
+  /** The transponder's code, four octal digits. */
+  squawk?: string | null;
+  emergency?: "general" | "medical" | "fuel" | "radio" | "unlawful" | "downed" | null;
+  /** Where the nose points, magnetic; `track_deg` is where the aircraft goes. */
+  heading_deg?: number | null;
+  indicated_kt?: number | null;
+  true_kt?: number | null;
+  mach?: number | null;
+  /** Positive with the right wing down. */
+  roll_deg?: number | null;
   lat: number | null;
   lon: number | null;
   position_s: number;
@@ -880,13 +899,22 @@ export type Mesh = {
   temperature: number | null;
   humidity: number | null;
   pressure: number | null;
+  /** To everybody on the public channel. */
+  text: string | null;
+  lat: number | null;
+  lon: number | null;
+  altitude_m: number | null;
+  /** How far off a position rounded on purpose may be, m. */
+  precision_m: number | null;
 };
 
-/** dsp/src/lora_mac.rs: MeshCore (a packet's type and route; a node, when it is that node's advert). */
+/** dsp/src/lora_mac.rs: MeshCore (a packet's type and route; a node, when it is that node's advert; a text, when it
+ *  is on the public channel). */
 export type MeshCorePacket = {
   kind: string;
   hops: number | null;
-  node: { id: string; role: "companion" | "repeater" | "room" | "sensor" | null; name: string | null; position: boolean } | null;
+  node: { id: string; role: "companion" | "repeater" | "room" | "sensor" | null; name: string | null; lat: number | null; lon: number | null } | null;
+  text: string | null;
 };
 
 /** dsp/src/lora.rs: Packet. */
@@ -935,6 +963,8 @@ export type Fanet = {
   wind_deg: number | null;
   /** On the ground: what the pilot's device says ("walking", "needs_ride", "distress"…). */
   state: string | null;
+  /** A message to everybody around. */
+  text: string | null;
 };
 
 /** dsp/src/lora_mac.rs: LoraAprs (a radio amateur's station). */
@@ -942,7 +972,10 @@ export type LoraAprs = {
   call: string;
   kind: AprsPacket["kind"];
   symbol: string | null;
-  position: boolean;
+  lat: number | null;
+  lon: number | null;
+  ambiguity_m: number | null;
+  altitude_m: number | null;
   weather: AprsWeather | null;
   comment: string;
   device: "tracker" | "gateway" | null;
@@ -1148,7 +1181,7 @@ export type DrmReport = {
   sdc_total: number;
 };
 
-/** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70; never a distress position or time. */
+/** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70. */
 export type DscCall = {
   at_s: number;
   /** 112 distress alert, 116 all ships, 114 a group, 120 one station, 123 one station (automatic), 102 an area. */
@@ -1159,6 +1192,10 @@ export type DscCall = {
   to: string | null;
   distress_of: string | null;
   nature: number | null;
+  /** Where and when ("14:05" UTC) the ship in distress was; absent from results saved before it was read. */
+  lat?: number | null;
+  lon?: number | null;
+  utc?: string | null;
   telecommand: number | null;
   telecommand2: number | null;
   channel: number | null;
@@ -1167,8 +1204,18 @@ export type DscCall = {
 
 export type DscReport = { calls: DscCall[]; seconds: number };
 
-/** dsp/src/g3ruh.rs: Packet, an AX.25 frame at 9600 bit/s: who to whom, not what. */
-export type Packet = { at_s: number; source: string; dest: string; via: string[]; kind: "UI" | "I" | "S" | "U"; bytes: number };
+/** dsp/src/g3ruh.rs: Packet, an AX.25 frame at 9600 bit/s: who to whom, and what a frame to everybody (UI)
+ *  says, as `text` or as `data` in hex. */
+export type Packet = {
+  at_s: number;
+  source: string;
+  dest: string;
+  via: string[];
+  kind: "UI" | "I" | "S" | "U";
+  bytes: number;
+  text: string | null;
+  data: string | null;
+};
 
 export type PacketReport = { packets: Packet[]; seconds: number };
 

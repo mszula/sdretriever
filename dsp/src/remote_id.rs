@@ -1,7 +1,9 @@
 //! Remote ID: the number plate drones broadcast over Bluetooth LE and Wi-Fi beacons (ASTM F3411, EN 4709-002; the
 //! layout follows opendroneid-core-c). Messages of 25 octets: which drone it is, where it flies and how, and several
-//! at once in a pack. Read here: the drone's identity, type, status and flight. Where its operator stands, the
-//! operator's registration and the free text are somebody's private matter and stay unread.
+//! at once in a pack. Read here: the drone's identity, type, status and flight, where its operator stands, the
+//! operator's registration and the description of the flight. All of it is sent in the clear for anybody around, which
+//! is what the rules on Remote ID ask for. The last three characters of a European registration are the operator's
+//! secret and should not be sent at all; when they are, they are left out here.
 //!
 //! Not heard: Wi-Fi NAN and Bluetooth's long range, the other two ways the standard allows.
 
@@ -33,6 +35,25 @@ pub struct Drone {
     pub speed_ms: Option<f32>,
     pub climb_ms: Option<f32>,
     pub heading_deg: Option<f32>,
+    pub operator_lat: Option<f64>,
+    pub operator_lon: Option<f64>,
+    /// What that place is: "takeoff", "live" (where the operator is now) or "fixed".
+    pub operator_place: Option<&'static str>,
+    pub operator_id: Option<String>,
+    /// What the operator says of the flight, or of an emergency.
+    pub note: Option<String>,
+}
+
+/// Text padded with zeros or spaces, when it is text.
+fn text(b: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(b).ok()?.trim_end_matches('\0').trim();
+    (!s.is_empty() && !s.chars().any(char::is_control)).then(|| s.to_string())
+}
+
+/// A place in units of 1e-7 degrees; zeros are one nobody knows.
+fn place(b: &[u8]) -> Option<(f64, f64)> {
+    let at = |i: usize| i32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as f64 * 1e-7;
+    Some((at(0), at(4))).filter(|&(lat, lon)| (lat != 0.0 || lon != 0.0) && lat.abs() <= 90.0 && lon.abs() <= 180.0)
 }
 
 impl Drone {
@@ -66,7 +87,6 @@ impl Drone {
             }
             Some(1) if b.len() >= MESSAGE => {
                 let bit = |i: u8| b[1] >> i & 1 == 1;
-                let i32_at = |i: usize| i32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as f64 * 1e-7;
                 // half metres from −1000 m; zero means unknown
                 let metres = |i: usize| Some(u16::from_le_bytes([b[i], b[i + 1]])).filter(|&v| v != 0).map(|v| v as f32 * 0.5 - 1000.0);
                 self.status = match b[1] >> 4 {
@@ -79,16 +99,32 @@ impl Drone {
                 self.heading_deg = Some(b[2] as f32 + if bit(1) { 180.0 } else { 0.0 }).filter(|d| *d < 360.0);
                 self.speed_ms = Some(if bit(0) { b[3] as f32 * 0.75 + 63.75 } else { b[3] as f32 * 0.25 }).filter(|v| *v < 255.0);
                 self.climb_ms = Some(b[4] as i8 as f32 * 0.5).filter(|v| v.abs() <= 62.0);
-                let (lat, lon) = (i32_at(5), i32_at(9));
-                let placed = (lat != 0.0 || lon != 0.0) && lat.abs() <= 90.0 && lon.abs() <= 180.0;
-                (self.lat, self.lon) = (placed.then_some(lat), placed.then_some(lon));
+                (self.lat, self.lon) = place(&b[5..13]).unzip();
                 self.altitude_m = metres(15);
                 self.height_m = metres(17);
                 self.height_over = self.height_m.map(|_| if bit(2) { "ground" } else { "takeoff" });
                 true
             }
-            // authentication, the description, the operator: not read
-            Some(2..=5) => b.len() >= MESSAGE,
+            Some(3) if b.len() >= MESSAGE => {
+                self.note = text(&b[2..MESSAGE]);
+                true
+            }
+            Some(4) if b.len() >= MESSAGE => {
+                (self.operator_lat, self.operator_lon) = place(&b[2..10]).unzip();
+                let kinds = ["takeoff", "live", "fixed"];
+                self.operator_place = self.operator_lat.and_then(|_| kinds.get((b[1] & 3) as usize).copied());
+                true
+            }
+            Some(5) if b.len() >= MESSAGE => {
+                // "FIN87astrdge12k8-xyz": sixteen characters, and after a dash the secret
+                self.operator_id = text(&b[2..22]).map(|id| match id.split_once('-') {
+                    Some((open, secret)) if open.len() == 16 && secret.len() == 3 => open.to_string(),
+                    _ => id,
+                });
+                true
+            }
+            // authentication: a signature, nothing to show
+            Some(2) => b.len() >= MESSAGE,
             _ => false,
         }
     }
@@ -127,6 +163,23 @@ pub fn location(lat: f64, lon: f64, height: f32, heading: f32, speed: f32) -> [u
     m[5..9].copy_from_slice(&((lat * 1e7).round() as i32).to_le_bytes());
     m[9..13].copy_from_slice(&((lon * 1e7).round() as i32).to_le_bytes());
     m[17..19].copy_from_slice(&(((height + 1000.0) * 2.0) as u16).to_le_bytes());
+    m
+}
+
+/// Where the operator stands now.
+pub fn operator_at(lat: f64, lon: f64) -> [u8; MESSAGE] {
+    let mut m = [0u8; MESSAGE];
+    (m[0], m[1]) = (0x42, 1);
+    m[2..6].copy_from_slice(&((lat * 1e7).round() as i32).to_le_bytes());
+    m[6..10].copy_from_slice(&((lon * 1e7).round() as i32).to_le_bytes());
+    m
+}
+
+/// The operator's registration (type 5) or a description of the flight (type 3).
+pub fn words(kind: u8, s: &str) -> [u8; MESSAGE] {
+    let mut m = [0u8; MESSAGE];
+    m[0] = kind << 4 | 2;
+    m[2..2 + s.len()].copy_from_slice(s.as_bytes());
     m
 }
 
@@ -172,12 +225,20 @@ mod tests {
     }
 
     #[test]
-    fn a_pack_leaves_the_operator_out() {
-        let mut operator = [0x33u8; MESSAGE];
-        operator[0] = 0x42;
-        let v = wifi_element(9, &[basic_id(2, DEMO_SERIAL), location(10.5, -20.25, 42.5, 90.0, 5.0), operator]);
+    fn a_pack_with_its_operator() {
+        // the registration is made up in the form of a European one, its secret end included
+        let more = [operator_at(10.49, -20.25), words(5, "XXX00demo0000000-abc"), words(3, "Roof inspection")];
+        let v = wifi_element(9, &[&[basic_id(2, DEMO_SERIAL), location(10.5, -20.25, 42.5, 90.0, 5.0)][..], &more].concat());
         let d = Drone::from_wifi(&v[2..]).expect("pack");
         assert_eq!((d.id.as_deref(), d.lat, d.heading_deg), (Some(DEMO_SERIAL), Some(10.5), Some(90.0)));
+        assert_eq!((d.operator_lat, d.operator_lon, d.operator_place), (Some(10.49), Some(-20.25), Some("live")));
+        assert_eq!((d.operator_id.as_deref(), d.note.as_deref()), (Some("XXX00demo0000000"), Some("Roof inspection")));
+        // an operator nobody knows the place of, and words that are none
+        let d = Drone::from_ble(Some(d), &ble_body(0, &operator_at(0.0, 0.0))).unwrap();
+        assert_eq!((d.operator_lat, d.operator_place), (None, None));
+        let mut m = words(3, "");
+        m[2] = 0xFF;
+        assert_eq!(Drone::from_ble(None, &ble_body(0, &m)), Some(Drone::default()));
         // cut short, another maker's element, a pack of packs
         assert_eq!(Drone::from_wifi(&v[2..9]), None);
         assert_eq!(Drone::from_wifi(&[0x00, 0x50, 0xF2, 0x01, 1, 0, 0]), None);

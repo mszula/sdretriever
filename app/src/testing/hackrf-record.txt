@@ -926,7 +926,7 @@
 147255.145 usb: 23 commands, 14 reads, d17178f808
 147390.467 post type=tracking freqHz=1090000000
 147390.467 usb: 7 commands, 21 reads, 4f3d64ce73
-148440.793 post type=aircraft aircraft=… frames=21 seconds=1.049
+148440.793 post type=aircraft aircraft=… frames=29 seconds=1.049
 148440.793 usb: 0 commands, 5 reads, 7c6a3abb2e
 148755.145 send {"type":"aprs","freqHz":144800000,"around":null}
 148755.145 usb: 3 commands, 0 reads, d75b5555c7

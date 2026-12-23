@@ -172,8 +172,8 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot | our own (`atsc.rs`), after A/53 | H | exists, checked on synthetic signals |
 | AM, shortwave | 0.5-30 | stations, audio, FT8/WSPR | our own (`am.rs`), ft8_lib (C) | R (V4) | hard because of hardware |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
-| ADS-B | 1090 | callsign, altitude, position → map; Mode A/C codes (squawk or altitude) | our own (`adsb.rs`) | R H | exists; Mode A/C checked on synthetic signals |
-| ADS-L, FANET | 868.2, 868.4, 869.525 (FANET elsewhere 920.8, 923.2 or 866.2) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
+| ADS-B, Mode S | 1090 | callsign, altitude, position → map; squawk, heading, air speeds and autopilot settings from replies to radars; Mode A/C codes (squawk or altitude) | our own (`adsb.rs`) | R H | exists; Mode A/C and the replies to radars checked on synthetic signals |
+| ADS-L, FANET | 868.2, 868.4, 869.525 (FANET elsewhere 920.8, 923.2 or 866.2) | gliders, paragliders, light aircraft, drones: kind, position, height, climb; pilots' messages to everybody; weather stations | our own (`adsl.rs`, `lora_mac.rs`), after EASA's specification and fanet-stm32 | R H | exists, checked on synthetic signals |
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | our own (`dme.rs`), after ICAO Annex 10 | H R | exists, checked on synthetic signals |
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | our own (`radar.rs`) | H R (R to 1400) | exists, checked on synthetic signals |
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
@@ -184,16 +184,16 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | our own (`nfm.rs`) | R H | exists, checked on synthetic signals |
 | POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | our own (`pocsag.rs`, `flex.rs`, `pager.rs`) | R H | exists, checked on synthetic signals |
-| DSC | 156.525 (VHF channel 70) | ships and coast stations: who calls whom, category, working channel (no distress positions) | our own (`dsc.rs`), after ITU-R M.493 | R H | exists, checked on synthetic signals |
-| Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters (not what) | our own (`g3ruh.rs`, `aprs.rs`) | R H | exists, checked on synthetic signals |
+| DSC | 156.525 (VHF channel 70) | ships and coast stations: who calls whom, category, working channel; place and time of a distress | our own (`dsc.rs`), after ITU-R M.493 | R H | exists, checked on synthetic signals |
+| Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters, what beacons say | our own (`g3ruh.rs`, `aprs.rs`) | R H | exists, checked on synthetic signals |
 | End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | our own (`eot.rs`) | R H | exists, checked on synthetic signals |
 | UAT | 978 (North America) | aircraft like ADS-B's; ground station uplinks counted | our own (`uat.rs`, `rs.rs`) | H R | exists, checked on synthetic signals |
 | Orbcomm | 137.2-137.8 | satellite number, packets | our own (`orbcomm.rs`, `psk.rs`) | R H | exists, checked on synthetic signals |
 | ISM 433/868 | 433.92, 868 | weather sensors, remotes, TPMS, alarms (over 200 protocols) | rtl_433 (C99, no official WASM) | R H | medium |
-| LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic on the public channel and MeshCore adverts: nodes, hardware, battery (no messages or coordinates); LoRa APRS: stations and their weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
+| LoRa, LoRaWAN, Meshtastic, MeshCore, LoRa APRS | 433, 868, 915 (Meshtastic 869.525 in Europe, LoRa APRS 433.775) | chirp detection, SF/BW; LoRaWAN headers; Meshtastic and MeshCore: nodes, hardware, battery, positions, texts on the public channels; LoRa APRS: stations, positions, weather | our own (`lora.rs`, `lora_mac.rs`, `aprs.rs`) | R H | exists |
 | wM-Bus | 868.95, 169.4 | meter number, maker, what it measures; for Diehl/IZAR water meters (PRIOS) also the volume, shown only locally or for your own meter | our own (`wmbus.rs`) for modes T and C on 868.95 and mode N on 169.4, rtl_433 for mode S | R H | exists; mode N checked on synthetic signals |
 | V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings; no positions or identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
-| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed (not the operator) | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
+| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
 | LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |
 | NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | our own (`nbiot.rs`) | R H | exists |
@@ -280,21 +280,31 @@ Chrome, localhost (Vite)
 ## Legal scope
 
 The rule: we fully decode public and broadcast systems (radio, TV, ADS-B, AIS, APRS, amateur radio, radiosondes,
-weather satellites). Non-public systems (5G, LTE, NB-IoT, GSM, TETRA, DMR, P25, NXDN, dPMR, pagers, LoRaWAN, wM-Bus,
-Bluetooth, Zigbee, Thread, Z-Wave) only to the level of open broadcast metadata, without content, because the secrecy
-of communications under the Polish Electronic Communications Law (Prawo komunikacji elektronicznej) applies. This is
-not legal advice, only a safe default. A grey area that needs a deliberate decision: content from the public Meshtastic
-channel (the default key is public by design). Decision from 2026-12-06: from the public channel we read what a node
-says about itself (name, board, role, battery, sensor readings and the fact that it shares its position), but without
-the content of text messages and without coordinates. For private channels we stay with the open header.
+weather satellites). From all other systems we read what they send in the clear or under a published key, the data
+included: meter readings, sensors, the state of devices, positions, and texts sent to everybody. This is a decision from
+2026-12-23. Before it, non-public systems (5G, LTE, NB-IoT, GSM, TETRA, DMR, P25, NXDN, dPMR, pagers, LoRaWAN, wM-Bus,
+Bluetooth, Zigbee, Thread, Z-Wave) were read only to the level of open broadcast metadata, and most of their decoders
+still do no more than that.
 
-A second deliberate decision, from 2026-12-23: Wireless M-Bus meter readings. Diehl/IZAR water meters in the PRIOS
-format do not encrypt their payload, only scramble it with a key published for years (wmbusmeters ships it), so anyone
-can read the volume on the dial. A reading is still someone's consumption, and consumption shows when a home is empty,
-so we do not put every neighbour's meter on screen. The decoder reads the two volume registers; the interface shows
-them only in the local build (for the developer's own use) or, in the published build, for a meter the user has marked
-as their own — every other meter stays metadata only. The app has no server, so no reading leaves the machine that
-heard it in any case. Meters with real encryption, or in formats we do not parse, keep their readings out as before.
+What stays out: breaking encryption or using a key nobody published, voice calls, messages addressed to a person or a
+closed group (pagers, SMS, the short data of radio networks, direct messages), and tracking people. That is what the
+secrecy of communications protects, in Poland under the Electronic Communications Law (Prawo komunikacji
+elektronicznej). What machines send in the clear is a grey area, which we chose to read; the rules differ between
+countries. This is not legal advice.
+
+The public channel of Meshtastic has a key that is public by design. From 2026-12-06 we read there what a node says about
+itself (name, board, role, battery, sensor readings), and since 2026-12-23 also its position and the texts sent to the
+whole channel. MeshCore's public channel, whose key is in the project's FAQ, is read the same way. The app keeps only the
+last position of a node, so nobody's way can be followed. For private channels and messages to one node we stay with the
+open header.
+
+Wireless M-Bus meter readings, also from 2026-12-23. Diehl/IZAR water meters in the PRIOS format do not encrypt their
+payload, only scramble it with a key published for years (wmbusmeters ships it), so anyone can read the volume on the
+dial. A reading is still someone's consumption, and consumption shows when a home is empty, so we do not put every
+neighbour's meter on screen. The decoder reads the two volume registers; the interface shows them only in the local
+build (for the developer's own use) or, in the published build, for a meter the user has marked as their own. Every other
+meter stays metadata only. The app has no server, so no reading leaves the machine that heard it in any case. Meters with
+real encryption keep their readings; other formats sent in the clear can be added behind the same gate.
 
 ## Sources
 

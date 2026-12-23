@@ -387,7 +387,6 @@ export const core: Dict = {
   "LoRa: Meshtastic, MeshCore, LoRaWAN and APRS": "LoRa: Meshtastic, MeshCore, LoRaWAN e APRS",
   "Utility meters": "Contatori delle utenze",
   "Drones (Remote ID)": "Droni (Remote ID)",
-  "A drone also says where its operator stands. SDRetriever doesn't show that.": "Un drone indica anche dove si trova il suo operatore. SDRetriever non lo mostra.",
   "GSM-R, the railway's network": "GSM-R, la rete ferroviaria",
   "{n} meter": { one: "{n} contatore", other: "{n} contatori" },
   "{n} drone": { one: "{n} drone", other: "{n} droni" },

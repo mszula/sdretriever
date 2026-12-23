@@ -6,7 +6,13 @@
 //!
 //! DF17/18: callsign, altitude, speed and track, position from an even/odd CPR pair of the same aircraft (no
 //! receiver position needed), then locally from the aircraft's last position. DF11 with its interrogator code.
-//! DF0/4/5/16/20/21 only counted, when the address recovered from their parity is an aircraft already known.
+//! DF0/4/5/16/20/21, the answers to radars and to other aircraft, carry the address in their parity instead of a check
+//! of their own, so they are read only when it is an aircraft already known: the altitude (DF0/4/16/20), the squawk
+//! (DF5/21) and what the radar asked the aircraft's computer for (Comm-B, in DF20/21): the call sign (register 2,0),
+//! the altitude set in the autopilot (4,0), track and true air speed (5,0), heading, indicated air speed and Mach (6,0).
+//! Nothing in a Comm-B message says which register it is; that comes from its status bits, the bits that must be zero
+//! and values an aircraft can have, and a message that fits two registers is left out. The layouts were checked on the
+//! sample frames of pyModeS (Junzi Sun), whose way of telling the registers apart this follows; the code is our own.
 //!
 //! Replies in modes A and C, which every transponder sends to the older secondary radars: two framing pulses
 //! 20.3 µs apart and twelve code positions on a 1.45 µs grid between them, the same twelve bits a squawk code
@@ -82,12 +88,14 @@ pub struct Frame {
     pub level_db: f32,
 }
 
-/// A frame whose parity carries an address (DF0/4/5/16/20/21): counted only for aircraft already known.
+/// A frame whose parity carries an address (DF0/4/5/16/20/21): read only for aircraft already known.
 #[derive(Clone, Copy, Debug)]
 pub struct AddressParity {
     pub at: u64,
     pub df: u8,
     pub address: u32,
+    /// The frame; a short one (DF0/4/5) fills the first seven.
+    pub bytes: [u8; 14],
 }
 
 fn preamble(m: &[f32], j: usize) -> bool {
@@ -210,7 +218,7 @@ impl Demodulator {
                         break;
                     }
                     if DF_AP.contains(&df) {
-                        ap.push(AddressParity { at, df, address: syn });
+                        ap.push(AddressParity { at, df, address: syn, bytes: b });
                     }
                 }
             }
@@ -236,12 +244,26 @@ impl Demodulator {
 
 // ---------------------------------------------------------------- fields
 
+/// The altitude of a position message: 12 bits, those of a reply without the one for metres.
 fn altitude_ac12(ac: u64) -> Option<i32> {
-    // with the Q bit the step is 25 ft; Gillham-coded altitudes are left out
-    if ac == 0 || ac & 0x10 == 0 {
+    altitude_ac13((ac & 0xFC0) << 1 | ac & 0x3F)
+}
+
+/// The altitude of a reply (DF0/4/16/20): 13 bits in the order of a mode C reply's pulses. With the Q bit, where D1
+/// would be, the rest counts 25 ft steps; without it, it is Gillham's code. Metres (the M bit) are not used.
+fn altitude_ac13(ac: u64) -> Option<i32> {
+    if ac == 0 || ac & 0x40 != 0 {
         return None;
     }
-    Some((((ac & 0xFE0) >> 1 | ac & 0x0F) as i32) * 25 - 1000)
+    if ac & 0x10 != 0 {
+        return Some((((ac & 0x1F80) >> 2 | (ac & 0x20) >> 1 | ac & 0x0F) as i32) * 25 - 1000);
+    }
+    gillham_ft(code13(ac)).filter(|&ft| ft <= CEILING_FT)
+}
+
+/// Thirteen bits in the order of a mode A reply's pulses as its code, 0xABCD.
+fn code13(id: u64) -> u16 {
+    AC_ORDER.iter().enumerate().filter(|&(k, _)| id >> (12 - k) & 1 == 1).fold(0, |c, (_, &bit)| c | bit)
 }
 
 fn nl(lat: f64) -> u32 {
@@ -352,6 +374,101 @@ fn category(tc: u8, ca: u8) -> Option<&'static str> {
     })
 }
 
+// ---------------------------------------------------------------- Comm-B
+
+/// What the message field of a DF20 or DF21 reply turned out to be.
+#[derive(Clone, Debug, PartialEq)]
+enum Register {
+    /// 2,0
+    Callsign(String),
+    /// 4,0: the altitude set in the autopilot (or the flight computer's) and the pressure setting.
+    Selected { altitude_ft: Option<i32>, qnh_hpa: Option<f32> },
+    /// 5,0
+    Track { roll_deg: Option<f32>, track_deg: f32, ground_kt: f32, true_kt: f32 },
+    /// 6,0: the heading is magnetic; the vertical rate the barometric one, or else the inertial.
+    Heading { heading_deg: f32, indicated_kt: f32, mach: f32, vertical_fpm: Option<i32> },
+}
+
+/// A field of a register with its status bit in front: None when it breaks the rule that a field without a value is
+/// all zeros, Some(None) without a value.
+fn stated(b: &[u8], status: usize, len: usize) -> Option<Option<u64>> {
+    let v = me(b, status + 1, len);
+    match me(b, status, 1) {
+        1 => Some(Some(v)),
+        _ => (v == 0).then_some(None),
+    }
+}
+
+/// The same for a field whose first bit is its sign (two's complement).
+fn signed(b: &[u8], status: usize, len: usize) -> Option<Option<i32>> {
+    Some(stated(b, status, len)?.map(|v| if v >> (len - 1) == 1 { v as i32 - (1 << len) } else { v as i32 }))
+}
+
+fn register_40(b: &[u8]) -> Option<Register> {
+    if me(b, 39, 8) != 0 || me(b, 51, 2) != 0 {
+        return None;
+    }
+    let (mcp, fms, qnh) = (stated(b, 0, 12)?, stated(b, 13, 12)?, stated(b, 26, 12)?);
+    let altitude_ft = mcp.or(fms).map(|v| v as i32 * 16);
+    let qnh_hpa = qnh.map(|v| 800.0 + v as f32 * 0.1);
+    let fits = (altitude_ft.is_some() || qnh_hpa.is_some())
+        && [mcp, fms].iter().flatten().all(|&v| v * 16 <= 50_000)
+        && qnh_hpa.is_none_or(|q| (900.0..=1080.0).contains(&q));
+    fits.then_some(Register::Selected { altitude_ft, qnh_hpa })
+}
+
+fn register_50(b: &[u8]) -> Option<Register> {
+    let roll_deg = signed(b, 0, 10)?.map(|v| v as f32 * 45.0 / 256.0);
+    let (track, ground, rate, air) = (signed(b, 11, 11)?, stated(b, 23, 10)?, signed(b, 34, 10)?, stated(b, 45, 10)?);
+    let (track_deg, ground_kt, true_kt) = ((track? as f32 * 90.0 / 512.0).rem_euclid(360.0), ground? as f32 * 2.0, air? as f32 * 2.0);
+    let fits = roll_deg.is_none_or(|r| r.abs() <= 50.0)
+        && rate.is_none_or(|r| (r as f32 * 8.0 / 256.0).abs() <= 8.0)
+        && (40.0..=700.0).contains(&ground_kt)
+        && (40.0..=600.0).contains(&true_kt)
+        && (ground_kt - true_kt).abs() <= 200.0;
+    fits.then_some(Register::Track { roll_deg, track_deg, ground_kt, true_kt })
+}
+
+/// The calibrated air speed of a Mach number at a pressure altitude in the standard atmosphere, kt.
+fn calibrated_kt(mach: f32, altitude_ft: i32) -> f32 {
+    let h = altitude_ft as f32 * 0.3048;
+    let p = if h < 11_000.0 { (1.0 - 2.25577e-5 * h).powf(5.25588) } else { 0.22336 * (-(h - 11_000.0) / 6341.6).exp() };
+    let ram = p * ((1.0 + 0.2 * mach * mach).powf(3.5) - 1.0);
+    661.47 * (5.0 * ((ram + 1.0).powf(2.0 / 7.0) - 1.0)).sqrt()
+}
+
+fn register_60(b: &[u8], altitude_ft: Option<i32>) -> Option<Register> {
+    let (heading, ias, mach) = (signed(b, 0, 11)?, stated(b, 12, 10)?, stated(b, 23, 10)?);
+    let rate = |status: usize| Some(signed(b, status, 10)?.map(|v| v * 32));
+    let (baro, inertial) = (rate(34)?, rate(45)?);
+    let (heading_deg, indicated_kt, mach) = ((heading? as f32 * 90.0 / 512.0).rem_euclid(360.0), ias? as f32, mach? as f32 * 2.048 / 512.0);
+    let fits = (40.0..=500.0).contains(&indicated_kt)
+        && (0.05..=1.0).contains(&mach)
+        && [baro, inertial].iter().flatten().all(|v| v.abs() <= 6000)
+        // both speeds are the same air's, so with the altitude one gives the other
+        && altitude_ft.is_none_or(|alt| (calibrated_kt(mach, alt) - indicated_kt).abs() <= 30.0);
+    fits.then_some(Register::Heading { heading_deg, indicated_kt, mach, vertical_fpm: baro.or(inertial) })
+}
+
+/// Which register a DF20 or DF21 reply carries, when exactly one fits.
+fn register(b: &[u8], altitude_ft: Option<i32>) -> Option<Register> {
+    // 1,0 and 3,0 say so themselves; an empty register, or 1,7 (what the aircraft can send), ends in zeros
+    if [0x10, 0x30].contains(&b[4]) || me(b, 28, 28) == 0 {
+        return None;
+    }
+    if b[4] == 0x20 {
+        let good = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b' ';
+        let name: Vec<u8> = (0..8).map(|k| CHARS[me(b, 8 + 6 * k, 6) as usize]).collect();
+        // letters and digits, then spaces to the end
+        let len = name.iter().rposition(|&c| c != b' ').map_or(0, |i| i + 1);
+        if len >= 2 && name.iter().all(|&c| good(c)) && !name[..len].contains(&b' ') {
+            return Some(Register::Callsign(String::from_utf8_lossy(&name[..len]).into_owned()));
+        }
+    }
+    let mut fits = [register_40(b), register_50(b), register_60(b, altitude_ft)].into_iter().flatten();
+    fits.next().filter(|_| fits.next().is_none())
+}
+
 // ---------------------------------------------------------------- aircraft
 
 #[derive(Clone, Debug, Serialize, Default)]
@@ -373,10 +490,24 @@ pub struct Aircraft {
     pub nav_accuracy: Option<u8>,
     /// The ADS-B version the aircraft announces (0, 1 or 2).
     pub adsb_version: Option<u8>,
-    /// The altitude set in the autopilot/FMS, feet, from a target-state message.
+    /// The altitude set in the autopilot/FMS, feet, from a target-state message or register 4,0.
     pub selected_altitude_ft: Option<i32>,
     /// The barometric pressure setting (QNH), hPa, from a target-state message.
     pub qnh_hpa: Option<f32>,
+    /// The heading set in the autopilot, magnetic, from a target-state message.
+    pub selected_heading_deg: Option<f32>,
+    /// Four octal digits, from replies to radars (heard twice alike) or an emergency message.
+    pub squawk: Option<String>,
+    /// "general", "medical", "fuel", "radio", "unlawful" or "downed", from an emergency message; None when it says
+    /// that there is none.
+    pub emergency: Option<&'static str>,
+    /// Where the nose points, magnetic; `track_deg` is where it goes.
+    pub heading_deg: Option<f32>,
+    pub indicated_kt: Option<f32>,
+    pub true_kt: Option<f32>,
+    pub mach: Option<f32>,
+    /// Positive to the right.
+    pub roll_deg: Option<f32>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     /// Seconds (stream time) of the last position.
@@ -393,12 +524,85 @@ pub struct Aircraft {
     pub trail: Vec<[f64; 3]>,
     #[serde(skip)]
     cpr: [Option<(f64, u32, u32)>; 2],
+    /// When `altitude_ft` and the ADS-B velocity were last said, s.
+    #[serde(skip)]
+    altitude_s: Option<f64>,
+    #[serde(skip)]
+    velocity_s: Option<f64>,
+    /// The latest squawk and altitude from replies, and their sample, until another reply agrees.
+    #[serde(skip)]
+    heard_code: Option<(u64, u16)>,
+    #[serde(skip)]
+    heard_altitude: Option<(u64, i32)>,
 }
+
+/// What an aircraft last said itself holds against replies for so long, s.
+const FRESH_S: f64 = 30.0;
 
 impl Aircraft {
     /// A new record, for the decoders of other links (UAT) that fill it themselves.
     pub(crate) fn heard(icao: String, first_s: f64, level_db: f32) -> Self {
         Self { icao, first_s, last_s: first_s, level_db, ..Default::default() }
+    }
+
+    /// A reply with this aircraft's address in its parity. Of the many tries a second that are only noise, one now and
+    /// then comes to a known address, so a value counts when something else speaks for it: a second reply, or what is
+    /// known of the aircraft.
+    fn reply(&mut self, a: &AddressParity, fs: f64) {
+        let (b, t) = (&a.bytes, a.at as f64 / fs);
+        // the same transmission is often found at two neighbouring samples
+        let another = |at: u64| a.at.abs_diff(at) > 100;
+        let mut altitude = None;
+        if [5, 21].contains(&a.df) {
+            let code = code13(field(b, 19, 13));
+            if self.heard_code.is_some_and(|(at, c)| c == code && another(at)) {
+                self.squawk = Some(format!("{code:04x}"));
+            }
+            if self.heard_code.is_none_or(|(at, _)| another(at)) {
+                self.heard_code = Some((a.at, code));
+            }
+        } else if let Some(alt) = altitude_ac13(field(b, 19, 13)) {
+            // no aircraft climbs faster than 150 ft/s
+            let near = |was: i32, since: f64| (alt - was).abs() as f64 <= 300.0 + 150.0 * since.abs();
+            let known = self.altitude_ft.zip(self.altitude_s).is_some_and(|(was, at)| t - at < FRESH_S && near(was, t - at));
+            if known || self.heard_altitude.is_some_and(|(at, was)| another(at) && near(was, (a.at.abs_diff(at)) as f64 / fs)) {
+                (self.altitude_ft, self.altitude_s) = (Some(alt), Some(t));
+                altitude = Some(alt);
+            }
+            if self.heard_altitude.is_none_or(|(at, _)| another(at)) {
+                self.heard_altitude = Some((a.at, alt));
+            }
+        }
+        if ![20, 21].contains(&a.df) || (a.df == 20 && altitude.is_none()) {
+            return;
+        }
+        let said = |at: Option<f64>| at.is_some_and(|at| t - at < FRESH_S);
+        let altitude = altitude.or(self.altitude_ft.filter(|_| said(self.altitude_s)));
+        match register(b, altitude) {
+            Some(Register::Callsign(name)) => self.callsign = Some(name),
+            Some(Register::Selected { altitude_ft, qnh_hpa }) => {
+                self.selected_altitude_ft = altitude_ft.or(self.selected_altitude_ft);
+                self.qnh_hpa = qnh_hpa.or(self.qnh_hpa);
+            }
+            Some(Register::Track { roll_deg, track_deg, ground_kt, true_kt }) => {
+                // it has to go with the velocity the aircraft sends by itself, if it does
+                if said(self.velocity_s) {
+                    if self.speed_kind == "GS" && self.speed_kt.is_some_and(|v| (v - ground_kt).abs() > 60.0) {
+                        return;
+                    }
+                } else {
+                    (self.speed_kt, self.speed_kind, self.track_deg) = (Some(ground_kt), "GS", Some(track_deg));
+                }
+                (self.true_kt, self.roll_deg) = (Some(true_kt), roll_deg);
+            }
+            Some(Register::Heading { heading_deg, indicated_kt, mach, vertical_fpm }) => {
+                (self.heading_deg, self.indicated_kt, self.mach) = (Some(heading_deg), Some(indicated_kt), Some(mach));
+                if !said(self.velocity_s) {
+                    self.vertical_rate_fpm = vertical_fpm.or(self.vertical_rate_fpm);
+                }
+            }
+            None => {}
+        }
     }
 }
 
@@ -430,6 +634,7 @@ impl Tracker {
             let key = format!("{:06X}", a.address);
             if let Some(ac) = self.aircraft.get_mut(&key) {
                 ac.address_parity += 1;
+                ac.reply(a, fs);
             }
         }
     }
@@ -462,7 +667,9 @@ impl Tracker {
             9..=18 | 20..=22 => {
                 let alt = altitude_ac12(me(b, 8, 12));
                 if tc <= 18 {
-                    ac.altitude_ft = alt.or(ac.altitude_ft);
+                    if alt.is_some() {
+                        (ac.altitude_ft, ac.altitude_s) = (alt, Some(t));
+                    }
                 } else {
                     ac.gnss_altitude_ft = alt.or(ac.gnss_altitude_ft);
                 }
@@ -509,11 +716,20 @@ impl Tracker {
                     ac.speed_kt = speed;
                     ac.track_deg = track;
                     ac.speed_kind = kind;
+                    ac.velocity_s = Some(t);
                 }
                 ac.vertical_rate_fpm = vertical.or(ac.vertical_rate_fpm);
             }
+            28 => {
+                // aircraft status, subtype 1: an emergency and the squawk
+                if me(b, 5, 3) == 1 {
+                    ac.emergency = [None, Some("general"), Some("medical"), Some("fuel"), Some("radio"), Some("unlawful"), Some("downed"), None][me(b, 8, 3) as usize];
+                    ac.squawk = Some(code13(me(b, 11, 13))).filter(|&c| c != 0).map(|c| format!("{c:04x}")).or(ac.squawk.take());
+                }
+            }
             29 => {
-                // target state and status, subtype 1 (airborne): selected altitude, pressure setting, position quality
+                // target state and status, subtype 1 (airborne): selected altitude and heading, pressure setting,
+                // position quality
                 if me(b, 5, 2) == 1 {
                     let sel = me(b, 9, 11);
                     if sel != 0 {
@@ -523,7 +739,10 @@ impl Tracker {
                     if qnh != 0 {
                         ac.qnh_hpa = Some(800.0 + (qnh as f32 - 1.0) * 0.8);
                     }
-                    let nacp = me(b, 40, 4) as u8;
+                    if me(b, 29, 1) == 1 {
+                        ac.selected_heading_deg = Some(me(b, 30, 9) as f32 * 180.0 / 256.0);
+                    }
+                    let nacp = me(b, 39, 4) as u8;
                     if nacp != 0 {
                         ac.nav_accuracy = Some(nacp);
                     }
@@ -832,7 +1051,8 @@ fn ac12(alt: i32) -> u64 {
 }
 
 /// The frames an aircraft sends: identification, even and odd airborne position, velocity, GNSS altitude,
-/// DF11 all-call replies (interrogator codes 0 and 3) and a DF4 with the address in its parity.
+/// DF11 all-call replies (interrogator codes 0 and 3), a DF4 with the address in its parity, a target state, an
+/// operational status, and replies with the squawk (DF5) and registers 4,0, 5,0 and 6,0 (DF20/21).
 pub fn frames_of(a: &SynthAircraft, t: f64) -> Vec<Vec<u8>> {
     let (lat, lon, alt) = a.at(t);
     let head = |df: u64| vec![(df, 5), (5, 3), (a.icao as u64, 24)];
@@ -871,8 +1091,34 @@ pub fn frames_of(a: &SynthAircraft, t: f64) -> Vec<Vec<u8>> {
         (0, 7),
     ]);
     let df11 = |ic: u32| with_parity(pack(&head(11)), ic);
-    let df4 = with_parity(pack(&[(4, 5), (0, 3), (0, 5), (0, 6), (0, 13)]), a.icao);
-    vec![es(id), pos(0, 11, alt), pos(1, 11, alt), vel, pos(0, 20, alt + 500), df11(0), df11(3), df4]
+    let reply = |df: u64, said: u64, register: &[(u64, usize)]| {
+        with_parity(pack(&[&[(df, 5), (0, 3), (0, 5), (0, 6), (said, 13)][..], register].concat()), a.icao)
+    };
+    let ac13 = (ac12(alt) & 0xFC0) << 1 | ac12(alt) & 0x3F;
+    // without a squawk of its own an aircraft in Mode S airspace has 1000
+    let squawk = if a.squawk == 0 { 0x1000 } else { a.squawk };
+    let id13 = AC_ORDER.iter().fold(0u64, |v, &bit| v << 1 | (squawk & bit != 0) as u64);
+    let qnh = ((a.qnh_hpa - 800.0) / 0.8).round() as u64 + 1;
+    let heading = (a.track_deg.rem_euclid(360.0) * 256.0 / 180.0) as u64;
+    let state = es(vec![
+        (29, 5), (1, 2), (0, 1), (0, 1), ((a.selected_altitude_ft / 32 + 1) as u64, 11), (qnh, 9), (1, 1), (heading, 9), (a.nacp as u64, 4), (0, 13),
+    ]);
+    let ops = es(vec![(31, 5), (0, 3), (0, 32), (a.adsb_version as u64, 3), (0, 1), (a.nacp as u64, 4), (0, 8)]);
+    // still air: the true air speed is the ground speed, and the nose points along the track
+    let sound_kt = 38.967854 * (288.15 - 0.0019812 * (alt as f64).min(36_089.0)).sqrt();
+    let mach = a.speed_kt / sound_kt;
+    let angle = |bits: u32| (a.track_deg.rem_euclid(360.0) * 512.0 / 90.0) as u64 & ((1 << bits) - 1);
+    let r40 = [(1, 1), (a.selected_altitude_ft as u64 / 16, 12), (0, 13), (1, 1), (((a.qnh_hpa - 800.0) * 10.0).round() as u64, 12), (0, 17)];
+    let kt2 = (a.speed_kt / 2.0) as u64;
+    let r50 = [(1, 1), (0, 10), (1, 1), (angle(11), 11), (1, 1), (kt2, 10), (1, 1), (0, 10), (1, 1), (kt2, 10)];
+    let rate = (vr / 32) as u64 & 0x3FF;
+    let r60 = [
+        (1, 1), (angle(11), 11), (1, 1), (calibrated_kt(mach as f32, alt).round() as u64, 10), (1, 1), ((mach * 250.0).round() as u64, 10), (1, 1), (rate, 10), (1, 1), (rate, 10),
+    ];
+    vec![
+        es(id), pos(0, 11, alt), pos(1, 11, alt), vel, pos(0, 20, alt + 500), df11(0), df11(3), reply(4, ac13, &[]),
+        state, ops, reply(5, id13, &[]), reply(20, ac13, &r40), reply(21, id13, &r50), reply(20, ac13, &r60),
+    ]
 }
 
 /// PPM at 20 MS/s (a 0.5 µs pulse = 10 samples), a carrier offset, low-passed like HackRF's front end and taken
@@ -948,7 +1194,7 @@ impl Lcg {
 }
 
 /// `seconds` of 2 MS/s cs8 from `t0` (seconds of flight): each aircraft sends its frames about six times a
-/// second at random moments, over Gaussian noise of `noise` int8 levels.
+/// second at random moments and answers radars as often, over Gaussian noise of `noise` int8 levels.
 pub fn synth_cs8(aircraft: &[SynthAircraft], t0: f64, seconds: f64, noise: f32, seed: u64) -> Vec<u8> {
     let n = (FS * seconds) as usize;
     let mut rng = Lcg(seed ^ 0x1090);
@@ -956,12 +1202,14 @@ pub fn synth_cs8(aircraft: &[SynthAircraft], t0: f64, seconds: f64, noise: f32, 
     for a in aircraft {
         let per_s = 6.0;
         let count = (per_s * seconds + rng.next()).floor() as usize;
-        for _ in 0..count {
+        for k in 0..2 * count {
             let start = (rng.next() * n.saturating_sub(300) as f64) as usize;
             let t = t0 + start as f64 / FS;
             let frames = frames_of(a, t);
             // position and velocity more often than identification and the rest, as real transponders do
-            let pick = [1, 2, 3, 1, 2, 3, 0, 4, 5, 7][(rng.next() * 10.0) as usize % 10];
+            let own = [1, 2, 3, 1, 2, 3, 0, 4, 8, 9];
+            let answers = [5, 7, 7, 10, 10, 11, 11, 12, 13, 13];
+            let pick = if k < count { own } else { answers }[(rng.next() * 10.0) as usize % 10];
             let y = modulate(&frames[pick], a.amplitude, rng.next(), (rng.next() - 0.5) * 100e3, rng.next() * 6.28);
             for (i, v) in y.iter().enumerate() {
                 if start + i < n {
@@ -1079,7 +1327,7 @@ mod tests {
         let a = test_aircraft(1.0);
         for f in frames_of(&a, 0.0) {
             let df = f[0] >> 3;
-            assert!([4, 11, 17].contains(&df));
+            assert!([4, 5, 11, 17, 20, 21].contains(&df));
             if df == 17 {
                 assert_eq!(syndrome(&f), 0);
             }
@@ -1152,8 +1400,9 @@ mod tests {
             }
             mk17(m)
         };
-        // target state (TC29 subtype 1): selected altitude 36000 ft (N=1126), QNH 1013.6 (N=268), NACp 9
-        let ts = mk17(vec![(29, 5), (1, 2), (0, 1), (0, 1), (1126, 11), (268, 9), (0, 1), (0, 1), (0, 9), (9, 4), (0, 1), (0, 2), (0, 9)]);
+        // target state (TC29 subtype 1): selected altitude 36000 ft (N=1126), QNH 1013.6 (N=268), heading 66.8° (95),
+        // NACp 9
+        let ts = mk17(vec![(29, 5), (1, 2), (0, 1), (0, 1), (1126, 11), (268, 9), (1, 1), (95, 9), (9, 4), (0, 1), (0, 2), (0, 10)]);
         // operational status (TC31 subtype 0): ADS-B version 2, NACp 9
         let ops = mk17(vec![(31, 5), (0, 3), (0, 16), (0, 16), (2, 3), (0, 1), (9, 4), (0, 2), (0, 2), (0, 1), (0, 1), (0, 1), (0, 1)]);
         // through the full chain: modulation, a frequency offset, noise, demodulation
@@ -1174,8 +1423,83 @@ mod tests {
         let list = t.aircraft(1.0, f64::INFINITY);
         let ac = list.iter().find(|a| a.icao == "48AB12").expect("aircraft");
         assert_eq!((ac.category, ac.adsb_version, ac.nav_accuracy), (Some("heavy"), Some(2), Some(9)), "{ac:?}");
-        assert_eq!(ac.selected_altitude_ft, Some(36000), "{ac:?}");
+        assert_eq!((ac.selected_altitude_ft, ac.selected_heading_deg), (Some(36000), Some(66.796875)), "{ac:?}");
         assert!((ac.qnh_hpa.unwrap() - 1013.6).abs() < 0.5, "{:?}", ac.qnh_hpa);
+    }
+
+    #[test]
+    fn known_replies_decode() {
+        // sample frames of pyModeS, one for each register
+        let read = |h: &str, alt: Option<i32>| {
+            let b = hex(h);
+            assert!(DF_AP.contains(&(field(&b, 0, 5) as u8)), "{h}");
+            register(&b, alt)
+        };
+        assert_eq!(read("A000083E202CC371C31DE0AA1CCF", None), Some(Register::Callsign("KLM1017".into())));
+        assert_eq!(read("A000029C85E42F313000007047D3", None), Some(Register::Selected { altitude_ft: Some(3008), qnh_hpa: Some(1020.0) }));
+        let Some(Register::Track { roll_deg, track_deg, ground_kt, true_kt }) = read("A000139381951536E024D4CCF6B5", None) else { panic!("5,0") };
+        assert_eq!((roll_deg, track_deg, ground_kt, true_kt), (Some(2.109375), 114.2578125, 438.0, 424.0));
+        let Some(Register::Heading { heading_deg, indicated_kt, mach, vertical_fpm }) = read("A00004128F39F91A7E27C46ADC21", None) else { panic!("6,0") };
+        assert_eq!((heading_deg, indicated_kt, vertical_fpm), (42.71484375, 252.0, Some(-1920)));
+        assert!((mach - 0.42).abs() < 1e-3);
+        // altitude and squawk of a reply
+        let b = hex("A02014B400000000000000F9D514");
+        assert_eq!(altitude_ac13(field(&b, 19, 13)), Some(32300));
+        assert_eq!(format!("{:04x}", code13(field(&hex("A800292DFFBBA9383FFCEB903D01"), 19, 13))), "1346");
+        // Gillham's code in a reply says what it says in mode C; metres are left out
+        let code = gillham_code(12_300).unwrap();
+        let ac = AC_ORDER.iter().fold(0u64, |v, &bit| v << 1 | (code & bit != 0) as u64);
+        assert_eq!((altitude_ac13(ac), altitude_ac13(ac | 0x40)), (Some(12_300), None));
+    }
+
+    #[test]
+    fn replies_fill_what_adsb_does_not_send() {
+        // no ADS-B at all: DF11 names the aircraft, the replies say the rest; noise, frequency offsets, any phase
+        let a = SynthAircraft { squawk: 0x2615, amplitude: 40.0, ..test_aircraft(0.0) };
+        let frames = frames_of(&a, 0.0);
+        let mut rng = Lcg(11);
+        let mut x: Vec<Complex32> = (0..1_000_000).map(|_| Complex32::new(4.0 * rng.gauss(), 4.0 * rng.gauss())).collect();
+        for k in 0..40 {
+            let y = modulate(&frames[[5, 7, 10, 11, 12, 13][k % 6]], 40.0, rng.next(), (rng.next() - 0.5) * 300e3, rng.next() * 6.28);
+            let at = 2000 + 20_000 * k + (rng.next() * 5000.0) as usize;
+            y.iter().enumerate().for_each(|(i, v)| x[at + i] += *v);
+        }
+        let (f, ap) = Demodulator::new().push(&x);
+        let mut t = Tracker::new();
+        t.add(&f, &ap, FS);
+        let list = t.aircraft(1.0, f64::INFINITY);
+        assert_eq!(list.len(), 1, "{list:?}");
+        let ac = &list[0];
+        assert_eq!((ac.squawk.as_deref(), ac.altitude_ft, ac.selected_altitude_ft), (Some("2615"), Some(35000), Some(36000)), "{ac:?}");
+        assert!((ac.qnh_hpa.unwrap() - 1013.6).abs() < 0.06 && ac.speed_kind == "GS" && ac.vertical_rate_fpm == Some(1024), "{ac:?}");
+        for (got, want, by) in [(ac.speed_kt, 452.0, 2.0), (ac.true_kt, 452.0, 2.0), (ac.track_deg, 123.0, 0.3), (ac.heading_deg, 123.0, 0.3), (ac.mach, 0.784, 0.01)] {
+            assert!((got.unwrap() - want).abs() <= by, "{got:?} {want} {ac:?}");
+        }
+        assert!((calibrated_kt(ac.mach.unwrap(), 35000) - ac.indicated_kt.unwrap()).abs() < 3.0, "{ac:?}");
+    }
+
+    #[test]
+    fn a_chance_address_changes_nothing() {
+        // random replies that happen to carry a known aircraft's address: seldom does one agree with what is known
+        let a = test_aircraft(40.0);
+        let mut t = Tracker::new();
+        let own: Vec<Frame> = frames_of(&a, 0.0).into_iter().filter(|f| f[0] >> 3 == 17).map(|bytes| Frame { at: 1000, bytes, level_db: 20.0 }).collect();
+        t.add(&own, &[], FS);
+        let before = t.aircraft(1.0, f64::INFINITY)[0].clone();
+        let mut rng = Lcg(21);
+        let mut changed = 0;
+        for k in 0..2000u64 {
+            let mut t2 = Tracker { aircraft: t.aircraft.clone(), frames: 0 };
+            let mut bytes: [u8; 14] = std::array::from_fn(|_| (rng.next() * 256.0) as u8);
+            let df = DF_AP[k as usize % 6];
+            bytes[0] = df << 3 | bytes[0] & 7;
+            t2.add(&[], &[AddressParity { at: 400_000 + k, df, address: a.icao, bytes }], FS);
+            let ac = &t2.aircraft(1.0, f64::INFINITY)[0];
+            assert_eq!(ac.squawk, None, "one reply is no squawk");
+            changed += (ac.altitude_ft != before.altitude_ft || ac.heading_deg.is_some() || ac.roll_deg.is_some() || ac.true_kt.is_some()
+                || ac.callsign != before.callsign || ac.qnh_hpa != before.qnh_hpa) as u32;
+        }
+        assert!(changed <= 20, "{changed} of 2000");
     }
 
     #[test]

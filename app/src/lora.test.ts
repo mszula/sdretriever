@@ -3,8 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cutShort, GATEWAY, LORA_APRS, LORAWAN, MESHCORE, MESHTASTIC, hwName, loraEvents, loraFacts, loraIdentity, loraSpan, mergeMessage } from "./lora.ts";
+import { cutShort, GATEWAY, LORA_APRS, LORAWAN, MESHCORE, MESHTASTIC, hwName, isPlaced, loraEvents, loraFacts, loraIdentity, loraSpan, mergeMessage } from "./lora.ts";
 import type { LoraPacket, Mesh } from "./radio/protocol.ts";
+import { textsOf } from "./texts.ts";
+
+const HOME = { lat: 10, lon: 20 };
 
 const base: LoraPacket = {
   at_s: 0.25,
@@ -47,6 +50,11 @@ const mesh = (m: Partial<Mesh>): Mesh => ({
   temperature: null,
   humidity: null,
   pressure: null,
+  text: null,
+  lat: null,
+  lon: null,
+  altitude_m: null,
+  precision_m: null,
   ...m,
 });
 
@@ -67,6 +75,35 @@ test("a Meshtastic node: its name from node info, its battery from telemetry", (
   assert.ok(facts.includes("battery 87%"), facts.join("; "));
   assert.ok(facts.includes("1 hop away"), facts.join("; "));
   assert.ok(facts.includes("public channel LongFast"), facts.join("; "));
+});
+
+test("texts to everybody stay, the last few of them, and copies count once", () => {
+  const say = (text: string) => loraEvents([{ ...base, mesh: mesh({ port: 1, text }) }], 869.52e6)[0];
+  const said = ["one", "two", "two", "three", "four", "five", "six"].map(say).reduce(mergeMessage);
+  assert.deepEqual(textsOf(said), ["two", "three", "four", "five", "six"]);
+  assert.equal(loraFacts(said)[0], "“six”");
+  // a message between two nodes says nothing here, and what was said before stays
+  assert.equal(textsOf(mergeMessage(said, loraEvents([{ ...base, mesh: mesh({ port: 1, broadcast: false }) }], 869.52e6)[0])).length, 5);
+});
+
+test("a node's latest place replaces the one before, accuracy and all", () => {
+  const at = (m: Partial<Mesh>) => loraEvents([{ ...base, mesh: mesh({ port: 3, ...m }) }], 869.52e6)[0];
+  const rough = at({ lat: 10.02, lon: 20, precision_m: 2918.2, altitude_m: 140 });
+  assert.deepEqual([rough.accuracy_m, rough.alt_m, isPlaced(rough)], [2918, 140, true]);
+  assert.ok(loraFacts(rough, HOME).includes("2.2 km north (±2.9 km)"), loraFacts(rough, HOME).join("; "));
+  const exact = mergeMessage(rough, at({ lat: 10.01, lon: 20 }));
+  assert.deepEqual([exact.lat, exact.accuracy_m, exact.alt_m], [10.01, undefined, undefined]);
+  assert.ok(loraFacts(exact, HOME).includes("1.1 km north of you"));
+  // told to one node only: that it has one
+  const told = at({ broadcast: false });
+  assert.ok(!isPlaced(told) && loraFacts(told, HOME).includes("shares its position"));
+});
+
+test("MeshCore's public channel has a line of its own", () => {
+  const core = { kind: "channel_message", hops: 1, node: null, text: "Demo Alice: hello" };
+  const ev = loraEvents([{ ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core }], 869.6e6)[0];
+  assert.deepEqual([ev.id, ev.channel, loraIdentity(ev)], [undefined, "public", "public channel"]);
+  assert.deepEqual(loraFacts(ev), ["“Demo Alice: hello”", "SF8, 62.5 kHz"]);
 });
 
 test("a packet on a private channel says so", () => {
@@ -116,26 +153,30 @@ test("a packet's time on the air covers its preamble and payload", () => {
 });
 
 test("a MeshCore node by its advert, and the traffic of a network nobody signs", () => {
-  const node = { id: "a1b2c3d4", role: "repeater" as const, name: "Hilltop", position: true };
+  const node = { id: "a1b2c3d4", role: "repeater" as const, name: "Hilltop", lat: 10.02, lon: 20 };
   const [ev, other] = loraEvents(
     [
-      { ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core: { kind: "advert", hops: 2, node } },
-      { ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core: { kind: "message", hops: null, node: null } },
+      { ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core: { kind: "advert", hops: 2, node, text: null } },
+      { ...base, sf: 8, bw_hz: 62.5e3, sync_word: 0x12, core: { kind: "message", hops: null, node: null, text: null } },
     ],
     869.6e6,
   );
   assert.deepEqual([ev.model, ev.id, loraIdentity(ev)], [MESHCORE, "a1b2c3d4", "Hilltop, a1b2c3d4"]);
   assert.deepEqual(loraFacts(ev), ["repeater", "2 hops away", "shares its position", "SF8, 62.5 kHz"]);
+  assert.deepEqual(loraFacts(ev, HOME)[2], "2.2 km north of you");
   assert.deepEqual([other.model, other.id, loraIdentity(other)], [MESHCORE, undefined, ""]);
   assert.deepEqual(loraFacts(other), ["traffic between nodes", "SF8, 62.5 kHz"]);
 });
 
-test("a LoRa APRS station: who it is, its weather and comment, no position", () => {
+test("a LoRa APRS station: who it is, where, its weather and comment", () => {
   const aprs = {
     call: "DEMOWX-13",
     kind: "weather" as const,
     symbol: "weather",
-    position: true,
+    lat: 10.02,
+    lon: 20,
+    ambiguity_m: 900,
+    altitude_m: 151.7,
     weather: { wind_dir: 90, wind_kmh: 8, gust_kmh: 19.3, temp_c: 5, humidity: 85, pressure_hpa: 1013.2, rain_1h_mm: null },
     comment: "LoRa demo",
     device: "gateway" as const,
@@ -147,7 +188,9 @@ test("a LoRa APRS station: who it is, its weather and comment, no position", () 
   const facts = loraFacts(ev).join("; ");
   assert.ok(facts.includes("LoRa demo") && facts.includes("5") && facts.includes("SF12, 125 kHz"), facts);
   assert.ok(facts.includes("shares its position"), facts);
-  assert.ok(!Object.keys(ev).some((k) => /lat|lon/.test(k)));
+  assert.deepEqual([ev.lat, ev.lon, ev.accuracy_m, ev.alt_m], [10.02, 20, 900, 152]);
+  const near = loraFacts(ev, HOME);
+  assert.ok(near.includes("2.2 km north (±900 m)") && near.includes("152 m above sea level"), near.join("; "));
 });
 
 test("a packet the capture's end cut off is known by its missing CRC", () => {

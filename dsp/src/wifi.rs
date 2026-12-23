@@ -658,8 +658,9 @@ pub fn demo_cafe(channel: u8) -> Vec<SynthAp> {
 
 /// A drone's Remote ID beacon on the demo's channel, 600 m north-east of a place and coming back.
 pub fn demo_drone(channel: u8, lat: f64, lon: f64) -> SynthAp {
-    use crate::remote_id::{DEMO_SERIAL, basic_id, location, wifi_element};
-    let elements = wifi_element(0, &[basic_id(2, DEMO_SERIAL), location(lat + 0.004, lon + 0.006, 62.0, 215.0, 8.5)]);
+    use crate::remote_id::{DEMO_SERIAL, basic_id, location, operator_at, wifi_element, words};
+    let flight = [basic_id(2, DEMO_SERIAL), location(lat + 0.004, lon + 0.006, 62.0, 215.0, 8.5)];
+    let elements = wifi_element(0, &[&flight[..], &[operator_at(lat + 0.002, lon + 0.006), words(3, "Demo flight")]].concat());
     SynthAp { bssid: [0x62, 0x60, 0x1F, 0x00, 0x00, 0x01], ssid: "RID-DEMO0001".into(), channel, security: "open", level: 0.12, phase_ms: 90.0, elements }
 }
 

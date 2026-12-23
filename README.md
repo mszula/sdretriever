@@ -77,14 +77,15 @@ with its peak, the last minute and a beep that rises with it, to walk towards th
 
 ## Receive only
 
-SDRetriever does not transmit. From systems that are not meant for the public (5G, LTE, NB-IoT, GSM, TETRA, DMR, P25,
-NXDN, dPMR, DECT, LoRaWAN, Bluetooth, Zigbee, Z-Wave) it reads only the open signalling a network uses to introduce
-itself. It does not decode calls or message contents, break encryption or track subscribers. From the public Meshtastic
-channel and from MeshCore adverts it shows what a node says about itself, but not text messages or coordinates. It
-shows which meter is on the air, but not its readings, how many pages a pager network or an Iridium satellite sends,
-but not to whom or what, which vehicles and traffic lights are on 5.9 GHz, but not where they are or who, and where a
-drone flies, but not where its operator stands. It shows a paraglider in the air and the name its pilot gave it, but
-not the pilot's messages or where they are on the ground, and an aircraft that hides its address stays hidden.
+SDRetriever does not transmit. It reads what is sent in the clear or under a published key. It does not break encryption,
+decode calls, show messages addressed to a person or track subscribers.
+
+Many decoders read less than that so far. From systems that are not meant for the public (5G, LTE, NB-IoT, GSM, TETRA,
+DMR, P25, NXDN, dPMR, DECT, LoRaWAN, Bluetooth, Zigbee, Z-Wave) they read only the open signalling a network uses to
+introduce itself. From the public channels of Meshtastic and MeshCore it shows the texts and where the nodes are, but
+messages to one node are only counted. It shows which meter is on the air, but its readings only if you mark it as
+yours, how many pages a pager network or an Iridium satellite sends, but not to whom or what, and which vehicles and
+traffic lights are on 5.9 GHz, but not where they are or who. An aircraft that hides its address stays hidden.
 
 What you may receive, record and share depends on where you live, so check the rules in your country.
 

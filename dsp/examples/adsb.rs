@@ -66,5 +66,21 @@ fn main() {
             x.first_s,
             x.last_s
         );
+        // from replies to radars, for the most part
+        let ft = |v: Option<i32>| v.map_or("-".into(), |v| format!("{v} ft"));
+        let one = |v: Option<f32>, unit: &str| v.map_or("-".into(), |v| format!("{v:.1}{unit}"));
+        println!(
+            "         squawk {}  set to {} {} QNH {}  heading {}  IAS {}  TAS {}  Mach {}  roll {}  {}",
+            x.squawk.as_deref().unwrap_or("-"),
+            ft(x.selected_altitude_ft),
+            one(x.selected_heading_deg, "°"),
+            one(x.qnh_hpa, " hPa"),
+            one(x.heading_deg, "°"),
+            one(x.indicated_kt, " kt"),
+            one(x.true_kt, " kt"),
+            x.mach.map_or("-".into(), |v| format!("{v:.3}")),
+            one(x.roll_deg, "°"),
+            x.emergency.unwrap_or("")
+        );
     }
 }

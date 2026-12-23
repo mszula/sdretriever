@@ -348,7 +348,7 @@
 19494.973 usb: 33 commands, 2 reads, 6dda1f65f0
 19583.351 post type=tracking freqHz=1090000000
 19583.351 usb: 2 commands, 34 reads, 0b89cbfe60
-20599.659 post type=aircraft aircraft=… frames=22 seconds=1.016
+20599.659 post type=aircraft aircraft=… frames=26 seconds=1.016
 20599.659 usb: 0 commands, 22 reads, 85223325c7
 21289.733 send {"type":"sense","freqHz":433920000}
 21418.859 post type=tracking freqHz=null

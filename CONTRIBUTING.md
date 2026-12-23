@@ -104,8 +104,9 @@ is meant.
 ## What we don't accept
 
 - Transmitting. SDRetriever only receives.
-- Decoding calls or messages of people, breaking encryption, or tracking subscribers. From networks that are not for
-  the public we read only what the network says about itself.
+- Decoding calls, or messages addressed to a person or a closed group, breaking encryption, or tracking subscribers.
+  Data sent in the clear or under a published key is welcome: sensors, meters, the state of devices, texts sent to
+  everybody. Meter readings go behind `readingsVisible` in `meters.ts`.
 
 ## Recordings and privacy
 

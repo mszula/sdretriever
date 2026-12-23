@@ -74,15 +74,21 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - Never put real cell IDs, BSSIDs, network names, DECT identities or coordinates in code, tests, docs or commits. Use
   made-up ones.
 - Never commit recordings or anything from `skany/`.
-- From networks that are not public, read only the open signalling. From Meshtastic's public channel, show names,
-  hardware, battery and sensors, but not text messages or positions.
-- Wireless M-Bus meter readings are the deliberate exception (decided 2026-12-23). Diehl/IZAR water meters in the
-  PRIOS format scramble their payload with a long-published key, not real encryption, so `wmbus.rs` decodes the two
-  volume registers. A reading is still somebody's consumption, so the interface shows it only in the local/dev build
-  (`import.meta.env.DEV`), or for a meter the user has marked as their own; the published build shows everyone else's
-  meters as metadata only, exactly as before. There is no server, so no reading ever leaves the machine that heard
-  it; the gate (`readingsVisible` in `meters.ts`) is only about what goes on screen. Other meters (real AES
-  encryption, or formats we don't parse) keep their readings out.
+- Read the data, not only the signalling (decided 2026-12-23; before that, networks that are not public were read only
+  for their open signalling). Whatever is sent in the clear, or under a key that is published, may be decoded and
+  shown: meter readings, sensors, the state of devices, positions, and texts sent to everybody (GSM Cell Broadcast, the
+  public channels of Meshtastic and MeshCore, radio amateurs, FANET).
+- Still out: breaking encryption or using a key nobody published, voice calls, messages addressed to a person or a
+  closed group (pagers, SMS, the short data of radio networks, direct messages), and following a person around.
+- Never work out or show where the listener is (a GNSS fix, the position of an Iridium beam).
+- Many decoders are older than this rule and still leave data out. Their comments, `docs/decoders.md`, the README and the
+  texts in the interface say what a decoder does today, so change them together with the decoder.
+- Meter readings are somebody's consumption, so the interface shows them only in the local/dev build
+  (`import.meta.env.DEV`), or for a meter the user has marked as their own (`readingsVisible` in `meters.ts`); the
+  published build shows everyone else's meters as metadata only. There is no server, so no reading ever leaves the
+  machine that heard it; the gate is only about what goes on screen. Today `wmbus.rs` reads one format, Diehl/IZAR water
+  meters (PRIOS), which scrambles its payload with a long-published key. Another format goes behind the same gate, and
+  so does other data that shows whether somebody is at home (Z-Wave's locks and lamps).
 
 ## Working with real hardware
 

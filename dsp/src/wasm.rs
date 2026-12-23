@@ -1999,17 +1999,17 @@ pub fn add_wpan(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
 }
 
 /// The demo's LoRa transmitters (two Meshtastic nodes on 869.525 MHz, a LoRaWAN sensor on 868.1 MHz) in a cs8
-/// capture centred on `center_hz`, `t0` seconds into the demo.
+/// capture centred on `center_hz`, `t0` seconds into the demo, around `lat`, `lon`.
 #[wasm_bindgen]
-pub fn synth_lora(fs: f64, center_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    crate::lora::synth_demo(fs, center_hz, t0, seconds, seed as u64)
+pub fn synth_lora(fs: f64, center_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    crate::lora::synth_demo(fs, center_hz, t0, seconds, (lat, lon), seed as u64)
 }
 
 /// The same transmitters added onto a cs8 buffer that already holds the scene's other signals.
 #[wasm_bindgen]
-pub fn add_lora(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+pub fn add_lora(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64, lat: f64, lon: f64) {
     let mut x = cs8_to_complex(cs8);
-    crate::lora::add_demo(&mut x, fs, center_hz, t0);
+    crate::lora::add_demo(&mut x, fs, center_hz, t0, (lat, lon));
     for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;

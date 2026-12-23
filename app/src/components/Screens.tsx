@@ -17,7 +17,7 @@ import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
 import { dabSettings, guessMode, settingsFor } from "../listen.ts";
-import { isLora } from "../lora.ts";
+import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entrySignature, freqText, tvName } from "../names.ts";
@@ -40,6 +40,7 @@ import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
+import { LoraMap } from "./LoraMap.tsx";
 import { AisSection } from "./Ais.tsx";
 import { AprsSection } from "./Aprs.tsx";
 import { openCard, PlayKey, Rows, Tool, type Row } from "./parts.tsx";
@@ -650,7 +651,6 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
               entry: d.entry,
             }))}
           />
-          <p className="t-small muted">{tr("A drone also says where its operator stands. SDRetriever doesn't show that.")}</p>
         </Part>
       )}
       <Vdl2Section />
@@ -830,6 +830,9 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
   const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
   const devices = all.filter((x) => !elsewhere(x.d.message));
   const sensing = snap.sensing;
+  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const placed = devices.filter((x) => isLora(x.d.message) && isPlaced(x.d.message));
+  const map = placed.length > 0 && <LoraMap devices={placed} home={home} />;
   // what the monitor hears is listed right under its keys, not somewhere among the older devices, which go by kind
   const hearing = new Set(sensing?.devices.map((d) => d.key));
   const here = devices.filter((x) => hearing.has(x.d.key));
@@ -857,7 +860,7 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
       kind: isLora(d.message) ? "lora" : "sensor",
       ink: "data",
       name: [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" "),
-      sub: ismFacts(d.message).join(", ") || tr("no readings"),
+      sub: ismFacts(d.message, home).join(", ") || tr("no readings"),
       side: when(d.last),
       entry,
     }));
@@ -898,9 +901,11 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
             </p>
           ))}
         {here.length > 0 && <Rows selected={selected} items={rows(here)} />}
+        {lora.length === 0 && map}
       </Part>
       {lora.length > 0 && (
         <Part title={tr("LoRa: Meshtastic, MeshCore, LoRaWAN and APRS")} note={trn(lora.length, "{n} device", "{n} devices")}>
+          {map}
           <Rows selected={selected} items={rows(lora)} />
         </Part>
       )}

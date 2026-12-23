@@ -1,7 +1,8 @@
 //! Packet radio at 9600 bit/s (G3RUH): AX.25 frames sent as two-level FSK straight onto the FM carrier, ±3 kHz,
 //! scrambled by 1 + x¹² + x¹⁷ so that the levels keep changing. Amateur satellites send their telemetry this way on
 //! 70 cm and 2 m, and so do packet nodes and some APRS. Read here: who sends to whom, through which digipeaters,
-//! and the kind of frame; call signs are public, and the content is left alone.
+//! the kind of frame, and what a UI frame says: beacons and telemetry are sent to everybody. What two stations say to
+//! each other over a connection, or in an APRS message, is left alone.
 //!
 //! The way in: the channel's discriminator, a running mean over a bit against the noise, every bit phase tried,
 //! the descrambler, NRZI and HDLC as for APRS, and the frame's FCS.
@@ -27,6 +28,10 @@ pub struct Packet {
     /// acknowledgements), U (setting up or ending one).
     pub kind: &'static str,
     pub bytes: usize,
+    /// A UI frame's content when it is text, on one line.
+    pub text: Option<String>,
+    /// Otherwise its octets in hex; every satellite has a layout of its own.
+    pub data: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -35,7 +40,20 @@ pub struct Report {
     pub seconds: f64,
 }
 
-/// The addresses and the kind of an AX.25 frame without its FCS.
+/// What a UI frame carries, as text or in hex.
+fn content(info: &[u8]) -> (Option<String>, Option<String>) {
+    // ":N0CALL-9 :hello": an APRS message for one station, unless it is a bulletin
+    if info.is_empty() || (info[0] == b':' && info.get(10) == Some(&b':') && !info[1..].starts_with(b"BLN")) {
+        return (None, None);
+    }
+    let text = std::str::from_utf8(info).ok().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "));
+    match text.filter(|s| !s.is_empty() && !s.chars().any(char::is_control)) {
+        Some(s) => (Some(s), None),
+        None => (None, Some(info.iter().map(|v| format!("{v:02x}")).collect())),
+    }
+}
+
+/// The addresses, the kind and the content of an AX.25 frame without its FCS.
 fn read(f: &[u8]) -> Option<Packet> {
     let mut calls = Vec::new();
     let mut i = 0;
@@ -63,6 +81,8 @@ fn read(f: &[u8]) -> Option<Packet> {
     } else {
         "U"
     };
+    // after the control field and the protocol identifier
+    let (text, data) = if kind == "UI" { content(f.get(i + 2..).unwrap_or(&[])) } else { (None, None) };
     Some(Packet {
         at_s: 0.0,
         dest: calls[0].0.clone(),
@@ -70,6 +90,8 @@ fn read(f: &[u8]) -> Option<Packet> {
         via: calls[2..].iter().map(|(c, h)| if *h { format!("{c}*") } else { c.clone() }).collect(),
         kind,
         bytes: f.len(),
+        text,
+        data,
     })
 }
 
@@ -176,14 +198,12 @@ pub fn modulate(frame_with_fcs: &[u8], fs: f64, offset_hz: f64, rate: f64, amp: 
         .collect()
 }
 
-/// The demo's satellite: a telemetry beacon to CQ every 10 s, at 2, 12…, a few hundred bytes of nothing in
-/// particular, made up as its call sign is.
+/// The demo's satellite: a telemetry beacon to CQ every 10 s, at 2, 12…, made up as its call sign is.
 pub fn add_demo(x: &mut [Complex32], fs: f64, offset_hz: f64, t0: f64) {
     if offset_hz.abs() + HALF_WIDTH_HZ > fs / 2.0 {
         return;
     }
-    let info: Vec<u8> = (0..120u32).map(|i| (i * 73 + 11) as u8).collect();
-    let packet = modulate(&frame("CQ", "DEMSAT", &[], 0x03, &info), fs, offset_hz, 1.0, 0.3);
+    let packet = modulate(&frame("CQ", "DEMSAT", &[], 0x03, b"DEMSAT telemetry: battery 7.9 V, 12 C, panels 1.8 W, up 41 days"), fs, offset_hz, 1.0, 0.3);
     let mut at = 2.0 + ((t0 - 2.0) / 10.0).ceil() * 10.0;
     while at < t0 + x.len() as f64 / fs {
         for (o, v) in x.iter_mut().skip(((at - t0) * fs) as usize).zip(&packet) {
@@ -224,7 +244,23 @@ mod tests {
         let got = scan(&x, fs, 20e3);
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!((got[0].source.as_str(), got[0].dest.as_str(), got[0].kind, got[0].bytes), ("DEMSAT", "CQ", "UI", 216));
+        let hex: String = telemetry.iter().map(|v| format!("{v:02x}")).collect();
+        assert_eq!((got[0].text.as_deref(), got[0].data.as_deref()), (None, Some(hex.as_str())));
         assert_eq!((got[1].source.as_str(), got[1].via.clone(), got[1].kind), ("DEMO-7", vec!["NODE-2".to_string()], "I"));
+        // what the two say to each other is theirs
+        assert_eq!((&got[1].text, &got[1].data), (&None, &None));
+    }
+
+    #[test]
+    fn content_is_text_when_it_reads_as_text() {
+        let say = |s: &str| (Some(s.to_string()), None);
+        assert_eq!(content(b"DEMSAT  7.9 V\r\n12 C\r"), say("DEMSAT 7.9 V 12 C"));
+        assert_eq!(content(&[0x01, b'A', 0xFF]), (None, Some("0141ff".into())));
+        assert_eq!(content(b""), (None, None));
+        // APRS at 9600: a position, a bulletin, a message to one station
+        assert_eq!(content(b"!0000.00N/00000.00E>"), say("!0000.00N/00000.00E>"));
+        assert_eq!(content(b":BLN1     :net at 20:00"), say(":BLN1 :net at 20:00"));
+        assert_eq!(content(b":N0CALL-9 :hello{1"), (None, None));
     }
 
     #[test]

@@ -160,6 +160,9 @@ export const misc: Dict = {
   "shares its position": "udostępnia pozycję",
   "private channel": "kanał prywatny",
   "public channel {name}": "kanał publiczny {name}",
+  "public channel": "kanał publiczny",
+  "“{text}”": "„{text}”",
+  "Map of LoRa nodes": "Mapa węzłów LoRa",
   "private network": "sieć prywatna",
   "frame {n}": "ramka {n}",
   "port {n}": "port {n}",
@@ -202,6 +205,10 @@ export const misc: Dict = {
   "Remote ID failure": "awaria Remote ID",
   "{height} m above the ground": "{height} m nad ziemią",
   "{height} m above take-off": "{height} m nad miejscem startu",
+  "{distance} {direction} of the drone": "{distance} od drona na {direction}",
+  "operator: {place}": "operator: {place}",
+  "take-off point: {place}": "miejsce startu: {place}",
+  "operator's registration {id}": "rejestracja operatora {id}",
 
   // rtl_433 readings
   "temperature {value} °C": "temperatura {value} °C",

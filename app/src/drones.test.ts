@@ -19,6 +19,15 @@ test("a drone in words, and where it is when we know where we are", () => {
   assert.equal(droneName({ ...drone, id: "a1b2", id_kind: "session" }), "Drone");
 });
 
+test("its operator: where, as whom, and what for", () => {
+  const d: Drone = { ...drone, operator_lat: 10.005, operator_lon: 20, operator_place: "live", operator_id: "XXX00demo0000000", note: "Roof inspection" };
+  assert.deepEqual(droneFacts(d, null).slice(-3), ["operator: 550 m south of the drone", "operator's registration XXX00demo0000000", "“Roof inspection”"]);
+  assert.equal(droneFacts(d, { lat: 10, lon: 20 }).at(-3), "operator: 550 m north of you");
+  assert.equal(droneFacts({ ...d, operator_place: "takeoff" }, null).at(-3), "take-off point: 550 m south of the drone");
+  // neither the drone's place nor ours to tell it from
+  assert.ok(!droneFacts({ ...d, lat: null, lon: null }, null).some((f) => f.startsWith("operator:")));
+});
+
 test("heard over Wi-Fi and Bluetooth it is one drone, as last heard", () => {
   const entry = (identity: object) => ({ identity }) as unknown as Entry;
   const wifi = entry({ wifi: { at: 5, networks: [{ bssid: "02:00:00:00:00:01", ssid: "RID", last: 5, level_db: -20, drone }, { bssid: "02:00:00:00:00:02", ssid: "Home", last: 5, level_db: -60 }] } });

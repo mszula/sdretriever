@@ -365,7 +365,7 @@ put real ones in issues or tests.
 | 802.11a/g beacons (OFDM, 6-54 Mb/s) | `wifi_ofdm.rs` | the same |
 | Bluetooth LE advertisements | `ble.rs` | `ble -- FILE.cs8 2404 8e6 2402` |
 | Bluetooth Classic: connections and what kind they are | `btc.rs` | `btc -- FILE.cs8 2422` (20 MS/s) |
-| Drones' Remote ID (ASTM F3411): serial number, type, position, height, speed | `remote_id.rs` | the two above |
+| Drones' Remote ID (ASTM F3411): serial number, type, position, height, speed, the operator's place and registration | `remote_id.rs` | the two above |
 
 Bluetooth Classic hops over 79 channels, so a capture hears a share of a connection's packets. `btc.rs` reads their
 access code and header and never the payload: which part of the address the device in charge shows, on how many
@@ -374,15 +374,17 @@ file), other data or nothing at the moment. The address byte that the headers on
 clock fits them all. It has read connections in recordings of the real band, though not calls. The example numbers the
 connections instead of printing addresses.
 
-Drones put Remote ID in Wi-Fi beacons and in Bluetooth advertisements, and the app shows them with the aircraft. The
-decoder skips the messages that say who the operator is and where they stand. It does not hear Remote ID sent as Wi-Fi
-NAN or Bluetooth long range.
+Drones put Remote ID in Wi-Fi beacons and in Bluetooth advertisements, and the app shows them with the aircraft. It
+reads who flies them as well: where the operator stands or took off, the registration and the description of the
+flight. A European registration ends with three characters that are the operator's secret and should not be sent; if
+they are, the decoder drops them. It does not read the authentication messages, and it does not hear Remote ID sent as
+Wi-Fi NAN or Bluetooth long range.
 
 ## Aviation
 
 | Signal | Source | Example |
 |---|---|---|
-| ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position, emitter category, how good the position is (NACp) and the ADS-B version, the autopilot's selected altitude and pressure setting; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
+| ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position, emitter category, how good the position is (NACp) and the ADS-B version, the autopilot's selected altitude, heading and pressure setting, a declared emergency; from replies to radars the squawk, altitude, magnetic heading, air speeds, Mach number and bank; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
 | VDL Mode 2 on 136 MHz with ACARS messages | `vdl2.rs` | `vdl2 -- FILE.cs8 134 8e6` |
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
@@ -407,12 +409,22 @@ A sonde's channel goes to all three decoders at once, because only the frames sa
 for each: number, position, height, climb, drift and a rough landing spot. A DFM spells its serial number over half a
 minute, so until then the app says only that a DFM is there. All four have been checked on synthetic frames only.
 
-ADS-L is how light aircraft in Europe tell everybody around where they are (EASA's ADS-L 4 SRD-860, Issue 2). `adsl.rs`
-reads its three ways of sending, all of them FSK, and counts only packets whose check held. An aircraft in privacy mode
-is counted without its address and place. FLARM shares the channels, but it is proprietary, so nothing in its frames is
-read. FANET does the same for paragliders over LoRa, and its weather stations tell the wind at launch sites. Of a FANET
-message the app says only that it was sent, and of a pilot on the ground how they are, not where. The device monitor
-hears both. They have been checked on synthetic packets only: none of the recordings here has a real one.
+ADS-L is how light aircraft in Europe tell everybody around where they are (EASA's ADS-L 4 SRD-860, Issue 2).
+`adsl.rs` reads its three ways of sending, all of them FSK, and counts only packets whose check held. An aircraft in
+privacy mode is counted without its address and place. FLARM shares the channels, but it is proprietary, so nothing in
+its frames is read. FANET does the same for paragliders over LoRa, and its weather stations tell the wind at launch
+sites. Pilots on the ground say how they are and where, and write to everybody around; of a message to one receiver
+the app says only that it was sent. The device monitor hears both systems. They have been checked on synthetic packets
+only: none of the recordings here has a real one.
+
+Radars ask Mode S transponders for more than ADS-B tells everybody, and the answers can be heard too. `adsb.rs` reads
+the altitude (DF0, 4, 16 and 20), the squawk (DF5 and 21) and four of the registers that DF20 and 21 carry: the
+callsign (2,0), what the autopilot is set to (4,0), track, bank and speeds (5,0), and heading, air speeds and Mach
+number (6,0). Two things in an answer have to be guessed. The address is mixed with the checksum, so only aircraft
+that were heard with a good checksum before count. And nothing says which register came, so a register counts only
+when exactly one layout fits, its values are possible for an aircraft and they agree with the altitude and speed known
+already. A squawk has to come twice. The layouts were checked on published sample frames and on synthetic
+signals. The two recordings of 1090 MHz here have no aircraft close enough, and give no false one.
 
 Transponders without Mode S still answer secondary radar in modes A and C: two framing pulses 20.3 µs apart and up
 to twelve code pulses between them, a squawk set by the pilot or, in reply to mode C, the altitude in Gillham's Gray
@@ -528,8 +540,8 @@ real one.
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
-| Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
-| Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
+| Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
+| Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
 | Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, never where or who | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
 
 Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
@@ -573,18 +585,21 @@ the recordings scanned here had none.
 Ships and coast stations call each other on VHF channel 70 before they talk on another channel, with digital selective
 calling (ITU-R M.493): FSK at 1200 bit/s, 2100 and 1300 Hz, over FM. Each character is a 7-bit symbol with a 3-bit
 count of its zeros, sent twice, the second copy a few characters after the first, and a call ends with a check
-character over all of them. `dsc.rs` finds the phasing sequence, takes each character from whichever copy holds, and keeps a call only when
-its format agrees in two copies and the check character holds. What comes out is who calls (nine digits, a coast
-station's with 00 in front), whom or which ships, the category (routine, safety, urgency, distress), what is proposed
-and the working channel. A distress alert also carries the ship's position and the time: neither is read. It has been
-checked on synthetic calls only, and on the recordings here for false finds.
+character over all of them. `dsc.rs` finds the phasing sequence, takes each character from whichever copy holds, and
+keeps a call only when its format agrees in two copies and the check character holds. What comes out is who calls
+(nine digits, a coast station's with 00 in front), whom or which ships, the category (routine, safety, urgency,
+distress), what is proposed and the working channel. A distress alert, and the relays and acknowledgements that follow
+it, also say where the ship is, to a minute of arc, and when it was there. It has been checked on synthetic calls
+only, and on the recordings here for false finds.
 
 Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
 frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the
 discriminator, the bit clock from transitions, descrambles, and hands the bits to the HDLC reader that APRS uses. A
 frame counts when its FCS holds. Of a frame the app shows who sent it, to whom, through which digipeaters and of which
-kind, not what it carries. It has been checked on synthetic frames with Doppler and clock drift, and on the
-recordings of 2 m and 70 cm here for false finds.
+kind. What a UI frame says goes to everybody, so it is shown too: as text when it is text, otherwise in hex, because
+every satellite packs its telemetry in its own way. What two stations send each other over a connection, or in an APRS
+message, stays out. It has been checked on synthetic frames with Doppler and clock drift, and on the recordings of 2 m
+and 70 cm here for false finds.
 
 Cars, buses, trams and traffic lights talk on 5.9 GHz with 802.11p, which is 802.11a's OFDM at half the clock in
 10 MHz channels: `wifi_ofdm.rs` reads it at 10 MS/s as it reads Wi-Fi at 20, and only frames with a good FCS count.
@@ -625,10 +640,14 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
   frame only goes into the checksum. Z-Wave Long Range is something else and is not read. It has been checked on
   synthetic frames only.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
-  LoRaWAN, Meshtastic and MeshCore headers, the public Meshtastic channel and MeshCore's adverts (a node's name and
-  type, not its coordinates). Radio amateurs' LoRa APRS goes on to `aprs.rs`: call sign, weather and comment, and only
-  the fact that a station shares its position. Its packets take seconds, so the monitor joins the ones that its 6 s pieces
-  cut in half. Try a recording with `lora -- FILE.cs8 869.5 4.56e6`. To measure its sensitivity:
+  LoRaWAN, Meshtastic and MeshCore headers, and what the two mesh networks send to everybody: the nodes' names, types
+  and places, sensor readings, and the texts on the public channels, whose keys their projects publish. A Meshtastic
+  position is often rounded on purpose, and then the map shows how far off it may be. Messages to one node and other
+  channels are only counted. The app keeps a node's last place and its last five texts. Radio amateurs' LoRa APRS goes
+  on to `aprs.rs`: call sign, place, weather, comment and bulletins, not messages to one station. The texts, places
+  and MeshCore's cipher have been checked on synthetic packets and on one encrypted with OpenSSL. LoRa APRS packets
+  take seconds, so the monitor joins the ones that its 6 s pieces cut in half. Try a recording with
+  `lora -- FILE.cs8 869.5 4.56e6`. To measure its sensitivity:
   `cargo test --release lora::tests::sensitivity -- --ignored --nocapture`.
 
 ## Drivers without a browser

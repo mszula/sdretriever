@@ -12,7 +12,7 @@ import { REGIONS } from "./region.ts";
 
 const fanet = (o: Partial<Fanet> = {}): Fanet => ({
   address: "DE:2A3B", kind: "tracking", category: "paraglider", name: null, lat: 10.02, lon: 20, alt_m: 1240.4, speed_ms: 9.72, climb_ms: 1.52, track_deg: 90.3,
-  temp_c: null, humidity: null, pressure_hpa: null, wind_ms: null, gust_ms: null, wind_deg: null, state: null, ...o,
+  temp_c: null, humidity: null, pressure_hpa: null, wind_ms: null, gust_ms: null, wind_deg: null, state: null, text: null, ...o,
 });
 const nothing = { category: null, lat: null, lon: null, alt_m: null, speed_ms: null, climb_ms: null, track_deg: null };
 const packet = (f: Fanet, at_s = 0.5): LoraPacket => ({
@@ -49,6 +49,14 @@ test("landed and back in the air", () => {
   assert.deepEqual(gliderFacts(landed, { lat: 10, lon: 20 }), ["paraglider", "needs a ride"]);
   assert.equal(gliderMark(heard(landed)), null);
   assert.ok(!ismFacts(mergeMessage(landed, event(fanet()))).includes("needs a ride"));
+});
+
+test("on the ground it may say where it stands, and it writes to everybody around", () => {
+  const down = event(fanet({ kind: "ground", state: "needs_ride", ...nothing, lat: 10.01, lon: 20 }));
+  const landed = mergeMessage(event(fanet()), down);
+  assert.deepEqual(gliderFacts(landed, { lat: 10, lon: 20 }), ["paraglider", "needs a ride", "1.1 km north of you"]);
+  const wrote = mergeMessage(landed, event(fanet({ kind: "message", text: "wind is picking up", ...nothing })));
+  assert.deepEqual([wrote.lat, gliderFacts(wrote).at(-1)], [10.01, "“wind is picking up”"]);
 });
 
 test("a thermal it reports is not where it is", () => {

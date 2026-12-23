@@ -437,14 +437,14 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   if (Math.abs(station - centerHz) < fs / 2 - 200e3) {
     // half a second before the station's next packet, so the capture catches one
     const cs8 = synth_ism(fs, station - centerHz, 15.5, seconds, id);
-    add_lora(cs8, fs, centerHz, loraT0);
+    add_lora(cs8, fs, centerHz, loraT0, sky.lat, sky.lon);
     add_meter(cs8, fs, centerHz, METER_T0);
     add_zwave(cs8, fs, centerHz, ZWAVE_T0);
     captured(id, cs8, fs, centerHz, 6);
     return;
   }
   if (Math.abs(869.85e6 - centerHz) < fs / 2 - 100e3 || Math.abs(869.525e6 - centerHz) < fs / 2 - 150e3 || Math.abs(868.1e6 - centerHz) < fs / 2 - 150e3) {
-    const cs8 = synth_lora(fs, centerHz, loraT0, seconds, id);
+    const cs8 = synth_lora(fs, centerHz, loraT0, seconds, sky.lat, sky.lon, id);
     add_meter(cs8, fs, centerHz, METER_T0);
     add_zwave(cs8, fs, centerHz, ZWAVE_T0);
     captured(id, cs8, fs, centerHz, 6);
@@ -454,7 +454,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // beginning of the LoRa APRS station's packet (it takes four seconds: the monitor reads it whole)
   if (Math.abs(REMOTE_HZ - centerHz) < fs / 2 - 200e3) {
     const cs8 = synth_remote(fs, REMOTE_HZ - centerHz, 8.8, seconds, id);
-    add_lora(cs8, fs, centerHz, 13.4);
+    add_lora(cs8, fs, centerHz, 13.4, sky.lat, sky.lon);
     captured(id, cs8, fs, centerHz, 6);
     return;
   }
@@ -662,7 +662,7 @@ function sense(freqHz: number) {
       Math.abs(freqHz - REMOTE_HZ) < 200e3
         ? synth_remote(SENSE_FS, SENSE_OFFSET + (REMOTE_HZ - freqHz), t, 0.25, seed++)
         : synth_ism(SENSE_FS, Math.abs(freqHz - 868.3e6) < 1.5e6 ? SENSE_OFFSET + (868.3e6 - freqHz) : 1e9, t, 0.25, seed++);
-    add_lora(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
+    add_lora(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t, sky.lat, sky.lon);
     add_meter(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_zwave(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_gliders(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t, sky.lat, sky.lon);

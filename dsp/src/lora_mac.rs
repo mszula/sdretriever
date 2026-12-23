@@ -6,29 +6,29 @@
 //!
 //! Meshtastic: a 16-byte header in the clear (destination, sender, packet id, hop limit, channel hash, relay), then
 //! the payload in AES-CTR. Nodes start on a public channel whose key is published in the firmware (`defaultpsk`):
-//! anyone with the app reads it, and public maps show it. Only that channel is opened, and of it only what a node
-//! says about itself: its names and hardware (NODEINFO), that it reports a position, its battery and sensor
-//! readings. Text messages stay unread; packets on other channels give their header only.
+//! anyone with the app reads it, and public maps show it. Only that channel is opened: what a node says about itself
+//! (its names and hardware, position, battery and sensor readings) and the texts sent to everybody. A message to one
+//! node is only counted, and packets on other channels give their header only.
 //!
 //! MeshCore (docs/packet_format.md and payloads.md in its repository): a header with the packet's type and route,
-//! the repeaters it went through, and the payload. A node's advert is signed, not encrypted: its public key, name
-//! and role, and that it reports a position (which is not read). Messages are encrypted, and those on the public
-//! channel, whose key everybody knows, are left alone as well.
+//! the repeaters it went through, and the payload. A node's advert is signed, not encrypted: its public key, name,
+//! role and position. Messages are encrypted; read are only those on the public channel, whose key is in the project's
+//! FAQ. The others, to one node or on somebody's own channel, are only counted.
 //!
 //! LoRa APRS: radio amateurs' packets as text ("SP0ABC-7>APLRT1,WIDE1-1:!…") after three octets `<`, FF, 01, a
-//! convention of the first trackers that the others kept. Of those only who sends, as what and the weather is
-//! passed on: aprs.rs shows the network itself on its own frequency.
+//! convention of the first trackers that the others kept. Read: who sends, as what, where from, the weather, the
+//! comment and bulletins to everybody; not what one station writes to another.
 //!
 //! FANET (protocol.md and fmac.cpp in the repository 3s1d/fanet-stm32): paragliders and hang gliders tell each other
 //! where they are, and weather stations on the hills tell them the wind; all of it in the clear, for everybody
-//! around. Read: tracking, the name a device gives itself, weather stations and thermals. Of a message only that one
-//! was sent, and of somebody on the ground only the state (walking, landed, needs help), not where.
+//! around. Read: tracking in the air and on the ground, the name a device gives itself, messages to everybody, weather
+//! stations and thermals. Of a message to one receiver only that it was sent.
 
 use serde::Serialize;
 
 use crate::aprs::{self, Weather};
 
-// ---------- AES-128 (encryption only: CTR mode needs nothing else) ----------
+// ---------- AES-128, SHA-256 ----------
 
 /// The S-box, computed rather than typed: affine transform of the inverse in GF(2⁸).
 fn sbox() -> [u8; 256] {
@@ -115,6 +115,88 @@ impl Aes128 {
             add(b, &self.keys[r]);
         }
     }
+
+    /// The other way, one block in place.
+    pub fn decrypt(&self, b: &mut [u8; 16]) {
+        let mut inverse = [0u8; 256];
+        for (i, &s) in self.sbox.iter().enumerate() {
+            inverse[s as usize] = i as u8;
+        }
+        let add = |b: &mut [u8; 16], k: &[u8; 16]| b.iter_mut().zip(k).for_each(|(x, y)| *x ^= y);
+        add(b, &self.keys[10]);
+        for r in (0..10).rev() {
+            let s = *b;
+            for c in 0..4 {
+                for row in 0..4 {
+                    b[4 * ((c + row) % 4) + row] = inverse[s[4 * c + row] as usize];
+                }
+            }
+            add(b, &self.keys[r]);
+            if r == 0 {
+                break;
+            }
+            for a in b.chunks_exact_mut(4) {
+                // the inverse matrix is the forward one after this step
+                let (u, v) = (xtime(xtime(a[0] ^ a[2])), xtime(xtime(a[1] ^ a[3])));
+                let p = [a[0] ^ u, a[1] ^ v, a[2] ^ u, a[3] ^ v];
+                let t = p[0] ^ p[1] ^ p[2] ^ p[3];
+                for row in 0..4 {
+                    a[row] = p[row] ^ t ^ xtime(p[row] ^ p[(row + 1) % 4]);
+                }
+            }
+        }
+    }
+}
+
+/// SHA-256 (FIPS 180-4); its constants are computed: the first 32 bits of the fractions of the primes' roots.
+fn sha256(data: &[u8]) -> [u8; 32] {
+    let primes: Vec<u64> = (2u64..312).filter(|n| (2..*n).take_while(|d| d * d <= *n).all(|d| n % d != 0)).collect();
+    // the largest x with x^n ≤ p · 2^(32 n), whose low 32 bits are the fraction
+    let root = |p: u64, n: u32| {
+        let whole = |x: u128| (0..n).fold(1u128, |a, _| a * x) <= (p as u128) << (32 * n);
+        (0..36).rev().fold(0u128, |x, bit| if whole(x | 1 << bit) { x | 1 << bit } else { x }) as u32
+    };
+    let k: Vec<u32> = primes[..64].iter().map(|&p| root(p, 3)).collect();
+    let mut h: [u32; 8] = std::array::from_fn(|i| root(primes[i], 2));
+    let mut m = data.to_vec();
+    m.push(0x80);
+    m.resize((m.len() + 8).next_multiple_of(64) - 8, 0);
+    m.extend((data.len() as u64 * 8).to_be_bytes());
+    for block in m.chunks_exact(64) {
+        let mut w: Vec<u32> = block.chunks_exact(4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).collect();
+        for i in 16..64 {
+            let (a, b) = (w[i - 15], w[i - 2]);
+            let (s0, s1) = (a.rotate_right(7) ^ a.rotate_right(18) ^ a >> 3, b.rotate_right(17) ^ b.rotate_right(19) ^ b >> 10);
+            w.push(w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1));
+        }
+        let mut v = h;
+        for i in 0..64 {
+            let [a, b, c, _, e, f, g, last] = v;
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let t1 = last.wrapping_add(s1).wrapping_add(e & f ^ !e & g).wrapping_add(k[i]).wrapping_add(w[i]);
+            let t2 = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22)).wrapping_add(a & b ^ a & c ^ b & c);
+            v.rotate_right(1);
+            v[4] = v[4].wrapping_add(t1);
+            v[0] = t1.wrapping_add(t2);
+        }
+        h.iter_mut().zip(v).for_each(|(x, y)| *x = x.wrapping_add(y));
+    }
+    let mut out = [0u8; 32];
+    out.chunks_exact_mut(4).zip(h).for_each(|(o, x)| o.copy_from_slice(&x.to_be_bytes()));
+    out
+}
+
+/// HMAC-SHA-256 with a key of up to 64 octets.
+fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let pad = |with: u8| -> Vec<u8> { (0..64).map(|i| key.get(i).unwrap_or(&0) ^ with).collect() };
+    sha256(&[pad(0x5C), sha256(&[&pad(0x36)[..], data].concat()).to_vec()].concat())
+}
+
+/// A text as somebody wrote it, on one line; None when the octets are no text.
+fn plain(b: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(b).ok()?.trim_end_matches('\0');
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!s.is_empty() && !s.chars().any(char::is_control)).then_some(s)
 }
 
 /// AES-128-CTR in place; the counter is the nonce's last four bytes, big-endian (as Meshtastic's crypto library
@@ -210,6 +292,14 @@ fn get_bytes<'a>(f: &[(u32, Val<'a>)], n: u32) -> Option<&'a [u8]> {
 fn get_float(f: &[(u32, Val<'_>)], n: u32) -> Option<f32> {
     match get(f, n)? {
         Val::Fixed32(v) => Some(f32::from_bits(v)).filter(|x| x.is_finite()),
+        _ => None,
+    }
+}
+
+fn get_int(f: &[(u32, Val<'_>)], n: u32) -> Option<i32> {
+    match get(f, n)? {
+        Val::Fixed32(v) => Some(v as i32),
+        Val::Varint(v) => Some(v as i32),
         _ => None,
     }
 }
@@ -361,6 +451,13 @@ pub struct Mesh {
     pub temperature: Option<f32>,
     pub humidity: Option<f32>,
     pub pressure: Option<f32>,
+    /// A message to everybody on the public channel.
+    pub text: Option<String>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub altitude_m: Option<i32>,
+    /// The position is rounded on purpose, to about this far either way, m.
+    pub precision_m: Option<f64>,
 }
 
 fn node(n: u32) -> String {
@@ -407,6 +504,11 @@ pub fn meshtastic(p: &[u8], strict: bool) -> Option<Mesh> {
         temperature: None,
         humidity: None,
         pressure: None,
+        text: None,
+        lat: None,
+        lon: None,
+        altitude_m: None,
+        precision_m: None,
     };
     if m.preset.is_some() && p.len() > 16 {
         let mut body = p[16..].to_vec();
@@ -426,8 +528,23 @@ pub fn meshtastic(p: &[u8], strict: bool) -> Option<Mesh> {
 }
 
 fn read_port(m: &mut Mesh, port: u32, payload: &[u8]) {
+    if port == 1 {
+        // TEXT_MESSAGE; one to a single node stays between the two
+        m.text = plain(payload).filter(|_| m.broadcast);
+        return;
+    }
     let Some(f) = fields(payload) else { return };
     match port {
+        // POSITION: degrees in units of 1e-7, how many of their bits are kept
+        3 if m.broadcast => {
+            let at = |n: u32| get_int(&f, n).map(|v| v as f64 * 1e-7);
+            if let Some((lat, lon)) = at(1).zip(at(2)).filter(|&(a, o)| (a != 0.0 || o != 0.0) && a.abs() <= 90.0 && o.abs() <= 180.0) {
+                (m.lat, m.lon) = (Some(lat), Some(lon));
+                m.altitude_m = get_int(&f, 3);
+                // the middle of what the bits left out hold: 2³¹ units of 1e-7° on a meridian, halved for each bit kept
+                m.precision_m = get_varint(&f, 23).filter(|b| (1..32).contains(b)).map(|b| 23_905_788.0 / (1u64 << b) as f64);
+            }
+        }
         // NODEINFO: User
         4 => {
             m.user = Some(MeshUser {
@@ -484,6 +601,20 @@ pub fn user_payload(from: u32, long_name: &str, short_name: &str, hw_model: u32)
     u
 }
 
+/// POSITION payload, with `bits` of the coordinates kept (32: all of them).
+pub fn position_payload(lat: f64, lon: f64, altitude_m: i32, bits: u32) -> Vec<u8> {
+    let keep = |v: f64| {
+        let v = (v * 1e7).round() as i32 as u32;
+        if bits < 32 { v & (u32::MAX << (32 - bits)) | 1 << (31 - bits) } else { v }
+    };
+    let mut p = Vec::new();
+    pb_fixed32(&mut p, 1, keep(lat));
+    pb_fixed32(&mut p, 2, keep(lon));
+    pb_varint(&mut p, 3, altitude_m as i64 as u64);
+    pb_varint(&mut p, 23, bits as u64);
+    p
+}
+
 /// TELEMETRY payload with device metrics: battery level and voltage.
 pub fn battery_payload(level: u32, volts: f32) -> Vec<u8> {
     let mut d = Vec::new();
@@ -496,6 +627,10 @@ pub fn battery_payload(level: u32, volts: f32) -> Vec<u8> {
 
 // ---------- MeshCore ----------
 
+/// The public channel's key, as the project's FAQ gives it, and the first octet of its SHA-256, which names the channel.
+const CORE_PUBLIC_KEY: [u8; 16] = [0x8b, 0x33, 0x87, 0xe9, 0xc5, 0xcd, 0xea, 0x6a, 0xc9, 0xe5, 0xed, 0xba, 0xa1, 0x15, 0xcd, 0x72];
+const CORE_PUBLIC_HASH: u8 = 0x11;
+
 /// A node as its advert introduces it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CoreNode {
@@ -504,7 +639,8 @@ pub struct CoreNode {
     /// "companion", "repeater", "room" or "sensor".
     pub role: Option<&'static str>,
     pub name: Option<String>,
-    pub position: bool,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -514,6 +650,8 @@ pub struct MeshCore {
     pub hops: Option<u8>,
     /// From an advert.
     pub node: Option<CoreNode>,
+    /// A message on the public channel, "who: what" (the name is whatever its sender put there).
+    pub text: Option<String>,
 }
 
 /// A MeshCore packet. Nothing in it says "MeshCore" (the sync word is LoRa's plain private one), so everything
@@ -548,7 +686,22 @@ pub fn meshcore(p: &[u8]) -> Option<MeshCore> {
         _ => return None,
     };
     let node = if kind == "advert" { Some(core_node(b)?) } else { None };
-    (fits && (flood || kind != "advert" || count == 0)).then_some(MeshCore { kind, hops: flood.then_some(count), node })
+    let text = if kind == "channel_message" && fits { core_text(b) } else { None };
+    (fits && (flood || kind != "advert" || count == 0)).then_some(MeshCore { kind, hops: flood.then_some(count), node, text })
+}
+
+/// The channel (1), a check (2), then cipher blocks with a time (4), flags (1) and the text.
+fn core_text(b: &[u8]) -> Option<String> {
+    if b[0] != CORE_PUBLIC_HASH || hmac(&CORE_PUBLIC_KEY, &b[3..])[..2] != b[1..3] {
+        return None;
+    }
+    let aes = Aes128::new(&CORE_PUBLIC_KEY);
+    let mut open = b[3..].to_vec();
+    for block in open.as_chunks_mut::<16>().0 {
+        aes.decrypt(block);
+    }
+    // the upper six bits of the flags: 0 for a plain text
+    plain(&open[5..]).filter(|_| open[4] >> 2 == 0)
 }
 
 /// Public key (32), time (4), signature (64), then what the node says of itself, up to 32 octets.
@@ -556,7 +709,7 @@ fn core_node(b: &[u8]) -> Option<CoreNode> {
     if !(100..=132).contains(&b.len()) {
         return None;
     }
-    let mut node = CoreNode { id: b[..4].iter().map(|v| format!("{v:02x}")).collect(), role: None, name: None, position: false };
+    let mut node = CoreNode { id: b[..4].iter().map(|v| format!("{v:02x}")).collect(), role: None, name: None, lat: None, lon: None };
     let Some((&flags, more)) = b[100..].split_first() else { return Some(node) };
     node.role = match flags & 15 {
         0 => None,
@@ -566,7 +719,11 @@ fn core_node(b: &[u8]) -> Option<CoreNode> {
         4 => Some("sensor"),
         _ => return None,
     };
-    node.position = flags & 0x10 != 0;
+    if flags & 0x10 != 0 {
+        let at = |i: usize| more.get(i..i + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64 * 1e-6);
+        let place = at(0).zip(at(4)).filter(|&(a, o)| (a != 0.0 || o != 0.0) && a.abs() <= 90.0 && o.abs() <= 180.0);
+        (node.lat, node.lon) = (place.map(|p| p.0), place.map(|p| p.1));
+    }
     let skip = [(0x10, 8), (0x20, 2), (0x40, 2)].iter().filter(|(bit, _)| flags & bit != 0).map(|(_, n)| n).sum::<usize>();
     let name = more.get(skip..)?;
     if flags & 0x80 != 0 {
@@ -585,7 +742,7 @@ fn core_node(b: &[u8]) -> Option<CoreNode> {
 }
 
 /// A node's advert (tests and the demo), sent `hops` repeaters ago; its key and signature are made up.
-pub fn core_advert(key: u32, role: u8, name: &str, hops: u8) -> Vec<u8> {
+pub fn core_advert(key: u32, role: u8, name: &str, place: (f64, f64), hops: u8) -> Vec<u8> {
     // flood route, type 4
     let mut p = vec![4 << 2 | 1, hops];
     p.extend((0..hops).map(|i| 0x31 + 17 * i));
@@ -593,11 +750,22 @@ pub fn core_advert(key: u32, role: u8, name: &str, hops: u8) -> Vec<u8> {
     p.extend((0..28u8).map(|i| i.wrapping_mul(73) ^ key as u8));
     p.extend(1_790_000_000u32.to_le_bytes());
     p.extend((0..64u8).map(|i| i.wrapping_mul(151).wrapping_add(29)));
-    // a role, a position (zeros here) and a name
+    // a role, a position and a name
     p.push(0x90 | role);
-    p.extend([0; 8]);
+    p.extend([place.0, place.1].into_iter().flat_map(|v| ((v * 1e6).round() as i32).to_le_bytes()));
     p.extend(name.as_bytes());
     p
+}
+
+/// A message on the public channel (tests and the demo), heard from its sender.
+pub fn core_message(time: u32, text: &str) -> Vec<u8> {
+    let mut b = [&time.to_le_bytes()[..], &[0], text.as_bytes()].concat();
+    b.resize(b.len().next_multiple_of(16), 0);
+    let aes = Aes128::new(&CORE_PUBLIC_KEY);
+    for block in b.as_chunks_mut::<16>().0 {
+        aes.encrypt(block);
+    }
+    [&[5 << 2 | 1, 0, CORE_PUBLIC_HASH][..], &hmac(&CORE_PUBLIC_KEY, &b)[..2], &b].concat()
 }
 
 // ---------- LoRa APRS ----------
@@ -611,8 +779,11 @@ pub struct LoraAprs {
     pub kind: &'static str,
     /// Symbol table and code: what the station says it is.
     pub symbol: Option<String>,
-    /// The packet gives a position (not read out).
-    pub position: bool,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    /// The position was given only roughly, about this far either way, m.
+    pub ambiguity_m: Option<f64>,
+    pub altitude_m: Option<f64>,
     pub weather: Option<Weather>,
     pub comment: String,
     /// "tracker" or "gateway", when the software's own name (the destination address) tells.
@@ -624,8 +795,9 @@ pub struct LoraAprs {
 /// Reads an amateur station's packet.
 pub fn lora_aprs(p: &[u8]) -> Option<LoraAprs> {
     let f = aprs::from_text(p.strip_prefix(&APRS_MARK)?)?;
-    // the call sign: letters and digits with a number after a dash at most
-    let call = f.source.as_str();
+    // the call sign: letters and digits with a number after a dash at most; of what a gateway passes on, its sender's
+    let k = aprs::parse(&f);
+    let call = k.source.as_str();
     if !(3..=9).contains(&call.len()) || !call.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-') {
         return None;
     }
@@ -636,9 +808,27 @@ pub fn lora_aprs(p: &[u8]) -> Option<LoraAprs> {
         _ => None,
     };
     let hops = f.path.iter().filter(|(_, used)| *used).count() as u8;
-    let k = aprs::parse(&f);
-    let comment = if k.kind == "message" { String::new() } else { k.comment };
-    Some(LoraAprs { call: call.to_string(), kind: k.kind, symbol: k.symbol, position: k.lat.is_some(), weather: k.weather, comment, device, hops })
+    // a bulletin is for everybody, a message for whom it names
+    let comment = match k.message {
+        Some(m) if m.to.starts_with("BLN") => m.text,
+        Some(_) => String::new(),
+        None => k.comment,
+    };
+    // an object's place is not its reporter's
+    let own = k.name.is_none();
+    Some(LoraAprs {
+        call: call.to_string(),
+        kind: k.kind,
+        symbol: k.symbol,
+        lat: k.lat.filter(|_| own),
+        lon: k.lon.filter(|_| own),
+        ambiguity_m: k.ambiguity_m.filter(|_| own),
+        altitude_m: k.altitude_m.filter(|_| own),
+        weather: k.weather,
+        comment,
+        device,
+        hops,
+    })
 }
 
 /// A packet as LoRa APRS sends it, for the synthetic transmitters.
@@ -677,6 +867,8 @@ pub struct Fanet {
     /// On the ground: "walking", "vehicle", "bike", "boat", "needs_ride", "landed", "needs_help" (technical support),
     /// "needs_medical_help", "distress" or "other".
     pub state: Option<&'static str>,
+    /// A message to everybody around.
+    pub text: Option<String>,
 }
 
 /// Units a degree of latitude and of longitude; ADS-L took them over.
@@ -715,9 +907,11 @@ pub fn fanet(p: &[u8]) -> Option<Fanet> {
     if matches!(maker, 0 | 0xFF) || matches!(id, 0 | 0xFFFF) {
         return None;
     }
+    let mut to_one = false;
     if head & 0x80 != 0 {
         // an extended header: for one receiver, and signed
         let (&ext, rest) = b.split_first()?;
+        to_one = ext & 0x20 != 0;
         b = rest.get(if ext & 0x20 != 0 { 3 } else { 0 } + if ext & 0x10 != 0 { 4 } else { 0 }..)?;
     }
     let mut f = Fanet {
@@ -738,6 +932,7 @@ pub fn fanet(p: &[u8]) -> Option<Fanet> {
         gust_ms: None,
         wind_deg: None,
         state: None,
+        text: None,
     };
     let kmh = |v: f32| Some(v / 3.6);
     match head & 0x3F {
@@ -759,10 +954,15 @@ pub fn fanet(p: &[u8]) -> Option<Fanet> {
             let name: String = String::from_utf8_lossy(&b[..end]).chars().filter(|c| !c.is_control()).collect();
             f.name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
         }
-        3 => f.kind = "message",
+        3 => {
+            f.kind = "message";
+            // a subheader first, 0 for a plain message
+            f.text = b.split_first().filter(|(sub, _)| **sub == 0 && !to_one).and_then(|(_, text)| plain(text));
+        }
         4 => fanet_service(b, &mut f)?,
         7 => {
             f.kind = "ground";
+            (f.lat, f.lon) = fanet_place(b.get(..7)?);
             f.state = Some(match b.get(6)? >> 4 {
                 1 => "walking",
                 2 => "vehicle",
@@ -876,14 +1076,43 @@ mod tests {
 
     #[test]
     fn meshcore_nodes_and_traffic() {
-        let m = meshcore(&core_advert(0xA1B2_C3D4, 2, "Hilltop", 3)).expect("advert");
+        let m = meshcore(&core_advert(0xA1B2_C3D4, 2, "Hilltop", (10.25, -20.5), 3)).expect("advert");
         assert_eq!((m.kind, m.hops), ("advert", Some(3)));
-        assert_eq!(m.node, Some(CoreNode { id: "a1b2c3d4".into(), role: Some("repeater"), name: Some("Hilltop".into()), position: true }));
+        assert_eq!(m.node, Some(CoreNode { id: "a1b2c3d4".into(), role: Some("repeater"), name: Some("Hilltop".into()), lat: Some(10.25), lon: Some(-20.5) }));
+        // zeros are a node that does not know
+        assert_eq!(meshcore(&core_advert(1, 1, "Demo", (0.0, 0.0), 0)).and_then(|m| m.node?.lat), None);
         // a message along a known route: two hashes of two octets left to go, then addresses, MAC and two blocks
         let msg = [&[2 << 2 | 2, 1 << 6 | 2, 1, 2, 3, 4, 0xAA, 0xBB, 5, 6][..], &[0x77; 32]].concat();
-        assert_eq!(meshcore(&msg), Some(MeshCore { kind: "message", hops: None, node: None }));
+        assert_eq!(meshcore(&msg), Some(MeshCore { kind: "message", hops: None, node: None, text: None }));
         // with transport codes; an acknowledgement
         assert_eq!(meshcore(&[3 << 2, 9, 9, 9, 9, 0, 1, 2, 3, 4]).map(|m| (m.kind, m.hops)), Some(("ack", Some(0))));
+    }
+
+    #[test]
+    fn meshcore_public_channel() {
+        // encrypted and signed by openssl and Python's hmac with the FAQ's key, not by this file
+        let b = unhex("1141051433f0e473233d1a453a79ad5c7c7f2a72edc4869b1ec85df82e77550ba178ddba750fa4dc77eb0d4f5f70bc903b5b3b");
+        let packet = |b: &[u8]| [&[5 << 2 | 1, 0][..], b].concat();
+        let m = meshcore(&packet(&b)).expect("message");
+        assert_eq!((m.kind, m.text.as_deref()), ("channel_message", Some("Demo Alice: anybody on the hill? ż")));
+        assert_eq!(meshcore(&core_message(1_790_000_000, "Demo Alice: anybody on the hill? ż")).unwrap(), m);
+        // another channel's, one with a wrong check, and a message to one node: only that there was one
+        let mut other = b.clone();
+        other[0] ^= 1;
+        assert_eq!(meshcore(&packet(&other)).map(|m| (m.kind, m.text)), Some(("channel_message", None)));
+        let mut broken = b.clone();
+        broken[20] ^= 1;
+        assert_eq!(meshcore(&packet(&broken)).map(|m| m.text), Some(None));
+    }
+
+    #[test]
+    fn sha256_and_hmac_match_their_standards() {
+        let hex = |b: [u8; 32]| b.iter().map(|v| format!("{v:02x}")).collect::<String>();
+        // FIPS 180-4's "abc", a message whose padding takes another block, RFC 4231's second case
+        assert_eq!(hex(sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(hex(sha256(&[b'a'; 119])), "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb");
+        assert_eq!(hex(hmac(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        assert_eq!(sha256(&CORE_PUBLIC_KEY)[0], CORE_PUBLIC_HASH);
     }
 
     #[test]
@@ -926,16 +1155,18 @@ mod tests {
 
         assert_eq!(read(2, b"Demo\0rest").unwrap().name.as_deref(), Some("Demo"));
         assert_eq!(read(2, b"").unwrap().name, None);
-        // a message is only counted
-        let f = read(3, b"\0meet me at the bar").unwrap();
-        assert_eq!((f.kind, f.name.is_none()), ("message", true));
-        assert!(!serde_json::to_string(&f).unwrap().contains("meet"));
-        // somebody on the ground: how, not where
+        // a message to everybody; one to a single device is only counted
+        let f = read(3, b"\0wind is picking up").unwrap();
+        assert_eq!((f.kind, f.text.as_deref()), ("message", Some("wind is picking up")));
+        let one = fanet(&[&[0x83, 0xDE, 0x3B, 0x2A, 0x20, 0xDE, 7, 0][..], b"\0meet me at the bar"].concat()).unwrap();
+        assert_eq!((one.kind, one.text), ("message", None));
+        assert_eq!(read(3, &[0, 0xFF, 0xFE, 1]).unwrap().text, None);
+        // somebody on the ground
         let states = ["other", "walking", "vehicle", "bike", "boat", "other", "other", "other", "needs_ride", "landed"];
         let calls = ["other", "other", "needs_help", "needs_medical_help", "distress", "distress"];
         for (n, state) in states.into_iter().chain(calls).enumerate().map(|(n, s)| (n as u8, s)) {
             let f = read(7, &[&place[..], &[n << 4 | 1]].concat()).unwrap();
-            assert_eq!((f.kind, f.state, f.lat, f.lon), ("ground", Some(state), None, None));
+            assert_eq!((f.kind, f.state, f.lat.map(f64::round), f.lon.map(f64::round)), ("ground", Some(state), Some(2.0), Some(-3.0)));
         }
         let t = read(9, &[&place[..], &[0x20, 0x33, 25, 40, 128]].concat()).unwrap();
         assert_eq!((t.kind, t.alt_m, t.climb_ms, t.wind_deg), ("thermal", Some(800.0), Some(2.5), Some(180.0)));
@@ -980,12 +1211,22 @@ mod tests {
     #[test]
     fn lora_aprs_stations() {
         let p = lora_aprs(&aprs_payload("N0CALL-7>APLRT1,WIDE1-1:!0000.00N/00000.00E>Tracker, bat 4.05 V")).expect("tracker");
-        assert_eq!((p.call.as_str(), p.kind, p.position, p.device, p.hops), ("N0CALL-7", "position", true, Some("tracker"), 0));
+        assert_eq!((p.call.as_str(), p.kind, p.lat.zip(p.lon), p.device, p.hops), ("N0CALL-7", "position", Some((0.0, 0.0)), Some("tracker"), 0));
+        let far = lora_aprs(&aprs_payload("N0CALL-7>APLRT1:!1030.00N/02015.00W>/A=001000")).expect("tracker");
+        assert_eq!((far.lat, far.lon, far.altitude_m.map(f64::round)), (Some(10.5), Some(-20.25), Some(305.0)));
+        // an object stands where it stands, not where who reports it does
+        let club = lora_aprs(&aprs_payload("N0CALL>APRS:;DEMO     *010000z1030.00N/02015.00W-a club")).expect("object");
+        assert_eq!((club.kind, club.lat, club.ambiguity_m), ("object", None, None));
         assert_eq!((p.symbol.as_deref(), p.comment.as_str()), (Some("/>"), "Tracker, bat 4.05 V"));
         // weather, relayed by a gateway
         let p = lora_aprs(&aprs_payload("N0CALL-13>APLRG1,N0CALL-10*:!0000.00N/00000.00E_090/005g012t041h85b10132")).expect("weather");
         assert_eq!((p.hops, p.device, p.weather.and_then(|w| w.temp_c).map(f64::round)), (1, Some("gateway"), Some(5.0)));
-        // what stations write to each other is not passed on
+        // a bulletin is for everybody; what stations write to each other is not passed on
+        let p = lora_aprs(&aprs_payload("N0CALL>APRS::BLN1     :net at 20:00")).expect("bulletin");
+        assert_eq!((p.kind, p.comment.as_str()), ("message", "net at 20:00"));
+        // what a gateway passes on is its sender's
+        let p = lora_aprs(&aprs_payload("N0CALL-10>APLRG1:}N0CALL-7>APLRT1:!1030.00N/02015.00W>")).expect("third party");
+        assert_eq!((p.call.as_str(), p.lat), ("N0CALL-7", Some(10.5)));
         let p = lora_aprs(&aprs_payload("N0CALL>APRS::N0CALL-9 :hello{1")).expect("message");
         assert_eq!((p.kind, p.comment.as_str()), ("message", ""));
         assert_eq!(lora_aprs(b"N0CALL>APRS:>no mark"), None);
@@ -999,6 +1240,8 @@ mod tests {
         let mut b: [u8; 16] = unhex("00112233445566778899aabbccddeeff").try_into().unwrap();
         Aes128::new(&key).encrypt(&mut b);
         assert_eq!(b.to_vec(), unhex("69c4e0d86a7b0430d8cdb78070b4c55a"));
+        Aes128::new(&key).decrypt(&mut b);
+        assert_eq!(b.to_vec(), unhex("00112233445566778899aabbccddeeff"));
     }
 
     #[test]
@@ -1032,6 +1275,29 @@ mod tests {
         let m = meshtastic(&p, true).unwrap();
         assert_eq!((m.port, m.battery), (Some(67), Some(87)));
         assert!((m.voltage.unwrap() - 4.05).abs() < 1e-6);
+    }
+
+    #[test]
+    fn texts_and_places_of_the_public_channel() {
+        let read = |port: u32, payload: &[u8]| meshtastic(&mesh_packet(0x0badcafe, 7, 3, "LongFast", port, payload), true).unwrap();
+        assert_eq!(read(1, "Cześć,\nhello all".as_bytes()).text.as_deref(), Some("Cześć, hello all"));
+        assert_eq!(read(1, &[0xFF, 0xFE]).text, None);
+        // the whole position, and one rounded to 13 bits, as the app has it on the public channel
+        let m = read(3, &position_payload(10.25, -20.5, -12, 32));
+        assert_eq!((m.lat, m.lon, m.altitude_m, m.precision_m), (Some(10.25), Some(-20.5), Some(-12), None));
+        let m = read(3, &position_payload(10.25, -20.5, 300, 13));
+        let off = ((m.lat.unwrap() - 10.25).abs() * 111_320.0, (m.lon.unwrap() + 20.5).abs() * 111_320.0);
+        let p = m.precision_m.unwrap();
+        assert!((2900.0..2930.0).contains(&p) && off.0 <= p && off.1 <= p, "{off:?} {p}");
+        assert_eq!(read(3, &position_payload(0.0, 0.0, 0, 32)).lat, None);
+        // the same to one node only: it was sent, not what
+        let one = |port: u32, payload: &[u8]| {
+            let mut p = mesh_packet(0x0badcafe, 7, 3, "LongFast", port, payload);
+            p[..4].copy_from_slice(&0xa1b2_c3d4u32.to_le_bytes());
+            meshtastic(&p, true).unwrap()
+        };
+        assert_eq!((one(1, b"hello").port, one(1, b"hello").text), (Some(1), None));
+        assert_eq!(one(3, &position_payload(10.25, -20.5, 0, 32)).lat, None);
     }
 
     #[test]

@@ -755,9 +755,9 @@ fn interpret(pk: &mut Packet, bytes: &[u8]) {
             }
             pk.mesh = lora_mac::meshtastic(bytes, true);
             if pk.mesh.is_none() && pk.sync_word == Some(SYNC_PRIVATE) {
-                // an advert says enough by itself; the rest only on the bandwidths nearly every MeshCore network uses,
+                // an advert says enough by itself, and so does a message the public key opens; the rest only on the bandwidths nearly every MeshCore network uses,
                 // away from home-made links at LoRa's usual 125 kHz
-                pk.core = lora_mac::meshcore(bytes).filter(|c| c.node.is_some() || matches!(pk.bw_hz as u32, 62_500 | 250_000));
+                pk.core = lora_mac::meshcore(bytes).filter(|c| c.node.is_some() || c.text.is_some() || matches!(pk.bw_hz as u32, 62_500 | 250_000));
             }
         }
         _ => {}
@@ -1134,17 +1134,25 @@ const DEMO: [Demo; 5] = [
     Demo { hz: 433.775e6, every: 18.0, phase: 13.45, ppm: -3.0, amp: 0.15 },
 ];
 
-fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
+fn demo_packet(i: usize, k: u64, (lat, lon): (f64, f64)) -> (Tx, Vec<u8>) {
     let mesh = Tx { sf: 11, bw: 250e3, cr: 1, sync_word: SYNC_MESHTASTIC, preamble: 16, crc: true, inverted: false };
     match i {
         0 => {
             let (from, id) = (0x2f6a_91c4u32, 0x5100_0000 + k as u32);
-            let body = if k % 2 == 0 { (4, lora_mac::user_payload(from, "SDRetriever demo", "SDRT", 43)) } else { (67, lora_mac::battery_payload(87, 4.02)) };
+            let body = match k % 4 {
+                1 => (67, lora_mac::battery_payload(87, 4.02)),
+                3 => (1, b"Hello from the demo".to_vec()),
+                _ => (4, lora_mac::user_payload(from, "SDRetriever demo", "SDRT", 43)),
+            };
             (mesh, lora_mac::mesh_packet(from, id, 3, "LongFast", body.0, &body.1))
         }
         1 => {
             let (from, id) = (0x8c3e_07b2u32, 0x7300_0000 + k as u32);
-            let body = if k % 2 == 0 { (4, lora_mac::user_payload(from, "Rooftop relay", "RFTP", 9)) } else { (67, lora_mac::battery_payload(101, 4.9)) };
+            let body = match k % 4 {
+                1 => (67, lora_mac::battery_payload(101, 4.9)),
+                3 => (3, lora_mac::position_payload(lat + 0.03, lon - 0.02, 140, 16)),
+                _ => (4, lora_mac::user_payload(from, "Rooftop relay", "RFTP", 9)),
+            };
             let mut p = lora_mac::mesh_packet(from, id, 3, "LongFast", body.0, &body.1);
             // relayed once on the way here
             p[12] = 3 << 5 | 2;
@@ -1156,7 +1164,8 @@ fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
         }
         3 => {
             let tx = Tx { sf: 8, bw: 62.5e3, cr: 4, sync_word: SYNC_PRIVATE, preamble: 32, crc: true, inverted: false };
-            (tx, lora_mac::core_advert(0x5D3E_0A71, 2, "Demo repeater", 1))
+            let public = || lora_mac::core_message(1_790_000_000 + k as u32, "Demo hiker: nice view from up here");
+            (tx, if k % 3 == 2 { public() } else { lora_mac::core_advert(0x5D3E_0A71, 2, "Demo repeater", (lat - 0.02, lon + 0.04), 1) })
         }
         _ => {
             // unconfirmed uplink from a TTN address, frame counter k, port 2, 6 bytes, MIC
@@ -1168,8 +1177,8 @@ fn demo_packet(i: usize, k: u64) -> (Tx, Vec<u8>) {
 }
 
 /// Adds the demo's LoRa transmitters that fall in a capture centred on `center_hz` at `fs`, whose first sample is
-/// `t0` seconds into the demo.
-pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
+/// `t0` seconds into the demo; those that say where they are stand around `place`.
+pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64, place: (f64, f64)) {
     let span = x.len() as f64 / fs;
     for (i, d) in DEMO.iter().enumerate() {
         if (d.hz - center_hz).abs() > fs / 2.0 - 150e3 {
@@ -1179,7 +1188,7 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64) {
         let first = ((t0 - 5.0 - d.phase) / d.every).ceil().max(0.0) as u64;
         let mut k = first;
         while d.phase + k as f64 * d.every < t0 + span {
-            let (tx, payload) = demo_packet(i, k);
+            let (tx, payload) = demo_packet(i, k, place);
             let start = d.phase + k as f64 * d.every - t0;
             tx.add_to(x, fs, start, &payload, d.hz - center_hz, d.hz, d.ppm, d.amp);
             k += 1;
@@ -1226,10 +1235,10 @@ pub fn add_fanet_demo(x: &mut [Complex32], fs: f64, center_hz: f64, t0: f64, lat
 }
 
 /// `seconds` of capture with the demo's transmitters over Gaussian noise, as cs8.
-pub fn synth_demo(fs: f64, center_hz: f64, t0: f64, seconds: f64, seed: u64) -> Vec<u8> {
+pub fn synth_demo(fs: f64, center_hz: f64, t0: f64, seconds: f64, place: (f64, f64), seed: u64) -> Vec<u8> {
     let mut rng = Lcg(seed ^ 0x1024);
     let mut x: Vec<Complex32> = (0..(fs * seconds) as usize).map(|_| Complex32::new(rng.gauss(), rng.gauss()) * (3.0 / 128.0)).collect();
-    add_demo(&mut x, fs, center_hz, t0);
+    add_demo(&mut x, fs, center_hz, t0, place);
     x.iter().flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]).collect()
 }
 
@@ -1342,7 +1351,7 @@ mod tests {
     fn meshcore_repeater_on_a_narrow_channel() {
         // the EU/UK settings: 869.618 MHz, 62.5 kHz, SF8, 4/8; 15 ppm is a fifth of the channel here
         let tx = Tx { sf: 8, bw: 62.5e3, cr: 4, sync_word: SYNC_PRIVATE, preamble: 32, crc: true, inverted: false };
-        let p = lora_mac::core_advert(0x0102_0304, 2, "Hilltop", 2);
+        let p = lora_mac::core_advert(0x0102_0304, 2, "Hilltop", (10.0, 20.0), 2);
         for (ppm, sigma) in [(15.0, 0.05), (-12.0, 0.4)] {
             let x = capture(&tx, &p, 2.4e6, 768e3, 869.618e6, ppm, 0.1, sigma);
             let got = scan(&x, 2.4e6, 300e3, 1.05e6);
@@ -1448,7 +1457,7 @@ mod tests {
         for (t0, seconds, tracks, others) in [(21.9, 1.5, 1, 0), (23.9, 1.5, 0, 1), (30.0, 6.0, 1, 1)] {
             let mut x = vec![Complex32::default(); (fs * seconds) as usize];
             Noise(Lcg(4)).add(&mut x, 0.02);
-            add_demo(&mut x, fs, centre, t0);
+            add_demo(&mut x, fs, centre, t0, (10.0, 20.0));
             add_fanet_demo(&mut x, fs, centre, t0, 10.0, 20.0);
             crate::adsl::add_demo(&mut x, fs, centre, t0, 10.0, 20.0);
             let got = scan(&x, fs, -1.1e6, 1.1e6);
@@ -1492,7 +1501,7 @@ mod tests {
     #[test]
     fn demo_capture_holds_a_node() {
         // a 1.5 s capture centred on the node's channel, 0.1 s before its packet
-        let cs8 = synth_demo(4.56e6, 869.525e6, 23.9, 1.5, 1);
+        let cs8 = synth_demo(4.56e6, 869.525e6, 23.9, 1.5, (10.0, 20.0), 1);
         let x = crate::filter::cs8_to_complex(&cs8);
         let got = scan(&x, 4.56e6, -300e3, 300e3);
         let names: Vec<&str> = got.iter().filter_map(|p| p.mesh.as_ref()?.user.as_ref()?.long_name.as_deref()).collect();
@@ -1504,10 +1513,23 @@ mod tests {
         // the capture the app makes of the gate remote on 433.92 MHz, with the repeater's advert in it
         let (fs, centre) = (4.56e6, 433.8e6);
         let mut x = crate::filter::cs8_to_complex(&crate::ism::synth_remote(fs, 433.92e6 - centre, 8.8, 1.5, 3));
-        add_demo(&mut x, fs, centre, 4.4);
+        add_demo(&mut x, fs, centre, 4.4, (10.0, 20.0));
         let got = scan(&x, fs, -350e3, 480e3);
         let names: Vec<&str> = got.iter().filter_map(|p| p.core.as_ref()?.node.as_ref()?.name.as_deref()).collect();
         assert_eq!((names.as_slice(), got.len()), (&["Demo repeater"][..], 1), "{got:?}");
+    }
+
+    #[test]
+    fn demo_texts_and_places() {
+        // the fourth packets of the two Meshtastic nodes, and the third on the MeshCore repeater's channel
+        let near = |lat: Option<f64>, lon: Option<f64>| (lat.unwrap() - 10.0).abs() < 0.1 && (lon.unwrap() - 20.0).abs() < 0.1;
+        let hear = |centre: f64, t0: f64| scan(&crate::filter::cs8_to_complex(&synth_demo(1e6, centre, t0, 1.5, (10.0, 20.0), 1)), 1e6, -400e3, 400e3);
+        let (a, b) = (hear(869.525e6, 35.9), hear(869.525e6, 41.9));
+        assert_eq!(a.iter().find_map(|p| p.mesh.as_ref()?.text.as_deref()), Some("Hello from the demo"), "{a:?}");
+        let m = b.iter().find_map(|p| p.mesh.as_ref()).expect("position");
+        assert!(near(m.lat, m.lon) && m.precision_m.is_some_and(|p| (364.0..366.0).contains(&p)), "{m:?}");
+        let c = hear(433.65e6, 22.4);
+        assert_eq!(c.iter().find_map(|p| p.core.as_ref()?.text.as_deref()), Some("Demo hiker: nice view from up here"), "{c:?}");
     }
 
     #[test]
@@ -1515,7 +1537,7 @@ mod tests {
         let fs = 1e6;
         let mut x = vec![Complex32::default(); (5.5 * fs) as usize];
         Noise(Lcg(4)).add(&mut x, 0.02);
-        add_demo(&mut x, fs, 433.775e6 - 200e3, 12.95);
+        add_demo(&mut x, fs, 433.775e6 - 200e3, 12.95, (10.0, 20.0));
         // its own channel: the repeater 125 kHz below is on at the same time
         let got = scan(&x, fs, 130e3, 350e3);
         let a = got.iter().find_map(|p| p.aprs.as_ref()).expect("packet");

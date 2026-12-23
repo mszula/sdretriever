@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { codeFacts, mergeAircraft, recent } from "./aircraft.ts";
+import { aircraftAlarm, aircraftAttitude, aircraftSpeeds, codeFacts, mergeAircraft, recent } from "./aircraft.ts";
 import type { Aircraft } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -43,4 +43,18 @@ test("codes heard in replies to modes A and C stay when tracking adds aircraft",
   assert.deepEqual(next.mode_ac!.map((m) => m.code), ["7700", "2615", "0420"]);
   assert.deepEqual(codeFacts(next.mode_ac![0]), ["emergency", "12 replies"]);
   assert.deepEqual(codeFacts(next.mode_ac![2]), ["or 1,372 m", "12 replies"]);
+});
+
+test("what an aircraft answers to radars: its code, air speeds and heading", () => {
+  const a = { ...plane("aaaaaa", 1), squawk: "2341", indicated_kt: 280, true_kt: 441, mach: 0.784, heading_deg: 84.4, selected_heading_deg: 90, roll_deg: -0.4 };
+  assert.deepEqual(aircraftSpeeds(a), ["420 kt GS", "280 kt IAS", "441 kt TAS", "Mach 0.78"]);
+  assert.deepEqual(aircraftAttitude(a), ["magnetic heading 84°", "set to 90°"]);
+  assert.deepEqual(aircraftAttitude({ ...a, roll_deg: -24.6 }).at(-1), "banked 25°");
+  assert.equal(aircraftAlarm(a), null);
+  assert.equal(aircraftAlarm({ ...a, squawk: "7600" }), "radio failure");
+  // what it declares says more than the general code
+  assert.equal(aircraftAlarm({ ...a, squawk: "7700", emergency: "medical" }), "medical emergency");
+  // one saved before any of this was read, and one that gave its airspeed only
+  assert.deepEqual([aircraftSpeeds(plane("bbbbbb", 1)), aircraftAttitude(plane("bbbbbb", 1)), aircraftAlarm(plane("bbbbbb", 1))], [["420 kt GS"], [], null]);
+  assert.deepEqual(aircraftSpeeds({ ...a, speed_kt: 281, speed_kind: "IAS", true_kt: null, mach: null }), ["281 kt IAS"]);
 });

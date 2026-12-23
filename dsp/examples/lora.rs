@@ -1,4 +1,4 @@
-//! LoRa packets in a cs8 recording, with what they carry (LoRaWAN, Meshtastic, MeshCore, FANET):
+//! LoRa packets in a cs8 recording, with what they carry (LoRaWAN, Meshtastic, MeshCore, LoRa APRS, FANET):
 //!   cargo run --release --example lora -- capture.cs8 FC_MHz FS [FROM_MHz TO_MHz]
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::lora::scan;
@@ -18,6 +18,9 @@ fn main() {
         }
         if let Some(c) = &p.core {
             println!("          {c:?}");
+        }
+        if let Some(a) = &p.aprs {
+            println!("          {a:?}");
         }
         if let Some(f) = &p.fanet {
             println!("          {f:?}");

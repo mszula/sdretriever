@@ -77,13 +77,13 @@ function coding(ev: IsmEvent): string {
 }
 
 /** The device's readings, one phrase each; for an unrecognised transmitter, how it transmits. */
-export function ismFacts(ev: IsmEvent): string[] {
-  if (isLora(ev)) return loraFacts(ev);
+export function ismFacts(ev: IsmEvent, home: { lat: number; lon: number } | null = null): string[] {
+  if (isLora(ev)) return loraFacts(ev, home);
   if (isMeter(ev)) return meterFacts(ev);
   if (isWpan(ev)) return wpanFacts(ev);
   if (isZwave(ev)) return zwaveFacts(ev);
   if (isBtc(ev)) return btcFacts(ev);
-  if (isGlider(ev)) return gliderFacts(ev);
+  if (isGlider(ev)) return gliderFacts(ev, home);
   if (isPulses(ev)) {
     const changes = Number(ev.variants ?? 1) > 1;
     return [

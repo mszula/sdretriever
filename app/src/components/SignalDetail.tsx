@@ -28,10 +28,11 @@ import { isRadio, videoCodec, watchable } from "../tv.ts";
 import type { AtscReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
-import { aircraftCategory, aircraftQuality, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
+import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
+import { quoted, textsOf } from "../texts.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
 import { lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
@@ -191,7 +192,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.tetra && <TetraBlock cell={identity.tetra} />}
       {identity?.pager && <PagerBlock pager={identity.pager} />}
       {identity?.eot && <EotBlock eot={identity.eot} />}
-      {identity?.dsc && <DscBlock dsc={identity.dsc} />}
+      {identity?.dsc && <DscBlock dsc={identity.dsc} home={home} />}
       {identity?.packet && <PacketBlock packet={identity.packet} />}
       {identity?.adsb?.mode_ac?.length && !trackingHere ? <ModeAcBlock codes={identity.adsb.mode_ac} /> : null}
       {identity?.uat && <UatBlock uat={identity.uat} home={home} />}
@@ -206,7 +207,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.gnss && <GnssBlock gnss={identity.gnss} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
-        <IsmBlock sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
+        <IsmBlock home={home} sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
       )}
       {isAprs(freq) && store.canDo("aprs", freq) && <AprsCardBlock />}
       {(trackingHere || canTrack) && <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />}
@@ -555,10 +556,10 @@ function DrmBlock({ drm }: { drm: DrmHeard }) {
   );
 }
 
-function DscBlock({ dsc }: { dsc: DscHeard }) {
+function DscBlock({ dsc, home }: { dsc: DscHeard; home: Point | null }) {
   return (
     <Reads title={tr("Calls on channel 70")}>
-      <Facts rows={dsc.calls.slice(0, 10).map((c): [string, string] => [station(c.from), joined(...dscFacts(c), ago(c.seen))])} />
+      <Facts rows={dsc.calls.slice(0, 10).map((c): [string, string] => [station(c.from), joined(...dscFacts(c, home), ago(c.seen))])} />
       <p className="t-small muted">{tr("Ships and coast stations call each other here before they talk on another channel.")}</p>
     </Reads>
   );
@@ -1014,7 +1015,6 @@ function DroneBlock({ drones, home }: { drones: HeardDrone[]; home: Point | null
           <Item key={d.key} name={droneName(d.drone)} facts={droneFacts(d.drone, home).join("; ")} small={ago(d.at)} />
         ))}
       </ul>
-      <p className="t-small muted">{tr("A drone also says where its operator stands. SDRetriever doesn't show that.")}</p>
     </Reads>
   );
 }
@@ -1186,9 +1186,9 @@ function sourceOf(messages: IsmEvent[]): string {
   return messages.some((m) => isLora(m) || isMeter(m) || isWpan(m) || isZwave(m) || isBtc(m) || isGlider(m)) ? tr("Decoded by SDRetriever and rtl_433.") : tr("Decoded by rtl_433.");
 }
 
-type IsmProps = { sensing: Sensing | null; saved: { devices: IsmDevice[]; at: number } | null; canSense: boolean; emitterId?: number; freq: number };
+type IsmProps = { home: Point | null; sensing: Sensing | null; saved: { devices: IsmDevice[]; at: number } | null; canSense: boolean; emitterId?: number; freq: number };
 
-function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
+function IsmBlock({ home, sensing, saved, canSense, emitterId, freq }: IsmProps) {
   // listening again does not blank what the card already had: this session's devices go on top of it
   const devices = sensing ? withSaved(saved?.devices ?? [], sensing.devices) : (saved?.devices ?? []);
   // marking a meter as one's own changes what its readings show; re-render when it does
@@ -1218,9 +1218,14 @@ function IsmBlock({ sensing, saved, canSense, emitterId, freq }: IsmProps) {
                     {ismModel(d.message)} {ismIdentity(d.message) && <span className="soft">{ismIdentity(d.message)}</span>}
                   </>
                 }
-                facts={ismFacts(d.message).join("; ") || tr("no readings")}
+                facts={ismFacts(d.message, home).join("; ") || tr("no readings")}
                 small={trn(d.count, "{n} message, last at {time}", "{n} messages, last at {time}", { time: clock(d.last) })}
               />
+              {textsOf(d.message).length > 1 && (
+                <li>
+                  <p className="t-small muted">{textsOf(d.message).slice(0, -1).reverse().map(quoted).join(" ")}</p>
+                </li>
+              )}
               {d.model === PULSES && d.message.flex && (
                 <li>
                   <p className="t-small muted">{tr("A flex decoder for rtl_433 to start from")}</p>
@@ -1311,6 +1316,8 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: SeenAircraft[
                 <th scope="row" title={[tr("ICAO address {icao}", { icao: a.icao }), ...aircraftQuality(a), selectedAltitude(a)].filter(Boolean).join(" · ")}>
                   {label(a)} {a.callsign && <span className="soft">{a.icao}</span>}
                   {aircraftCategory(a) && <span className="soft"> · {aircraftCategory(a)}</span>}
+                  {a.squawk && <span className="soft"> · {tr("squawk {code}", { code: a.squawk })}</span>}
+                  {aircraftAlarm(a) && <strong> · {aircraftAlarm(a)}</strong>}
                 </th>
                 <td className="num" title={alt !== null ? `${nf(alt)} ft` : undefined}>
                   {alt !== null ? `${nf(alt * 0.3048)} m` : "–"}
@@ -1318,10 +1325,12 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: SeenAircraft[
                     <span title={a.vertical_rate_fpm > 0 ? tr("climbing") : tr("descending")}>{a.vertical_rate_fpm > 0 ? " ↑" : " ↓"}</span>
                   )}
                 </td>
-                <td className="num" title={a.speed_kt !== null ? `${nf(a.speed_kt)} kt ${a.speed_kind}` : undefined}>
+                <td className="num" title={aircraftSpeeds(a).join(" · ") || undefined}>
                   {a.speed_kt !== null ? `${nf(a.speed_kt * 1.852)} km/h` : "–"}
                 </td>
-                <td className="num">{a.track_deg !== null ? `${nf(a.track_deg)}°` : "–"}</td>
+                <td className="num" title={aircraftAttitude(a).join(" · ") || undefined}>
+                  {a.track_deg !== null ? `${nf(a.track_deg)}°` : "–"}
+                </td>
                 {home && <td className="num">{a.lat !== null && a.lon !== null ? formatDistance(offset(home, { lat: a.lat, lon: a.lon }).m) : "–"}</td>}
                 {seen && <td className="num">{now !== undefined ? `${nf(Math.max(0, now - a.last_s))} s` : a.seen !== undefined ? ago(a.seen) : "–"}</td>}
               </tr>

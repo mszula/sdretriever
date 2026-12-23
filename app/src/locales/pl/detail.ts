@@ -460,6 +460,10 @@ export const detail: Dict = {
   "ADS-B version {n}": "ADS-B wersja {n}",
   "QNH {q} hPa": "QNH {q} hPa",
   "set to {m} m": "ustawiona na {m} m",
+  "squawk {code}": "squawk {code}",
+  "magnetic heading {deg}°": "kurs magnetyczny {deg}°",
+  "set to {deg}°": "ustawiony na {deg}°",
+  "banked {deg}°": "przechył {deg}°",
   "Live aircraft": "Samoloty na żywo",
   "Aircraft": "Samoloty",
   "{n} aircraft in the last minute.": {

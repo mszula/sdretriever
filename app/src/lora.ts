@@ -6,7 +6,9 @@ import { symbolName, weatherText } from "./aprs.ts";
 import { isBtc, mergeBtc } from "./btc.ts";
 import { FANET, fanetFields, isGlider, mergeGlider } from "./gliders.ts";
 import { num, tr, trn } from "./i18n.ts";
+import { compass, formatDistance, offset } from "./locate.ts";
 import type { AprsWeather, IsmEvent, LoraPacket } from "./radio/protocol.ts";
+import { latestText, mergeTexts } from "./texts.ts";
 import { isWpan, mergeWpan } from "./zigbee.ts";
 import { isZwave, mergeZwave } from "./zwave.ts";
 
@@ -23,6 +25,27 @@ export const LORA = "LoRa";
 
 /** One of the systems below: what flies on FANET is LoRa too, but has its own place and words. */
 export const isLora = (ev: IsmEvent) => ev.lora === true && ev.model !== FANET;
+
+/** MeshCore's messages on the public channel name their sender only in the text, so the channel is one line. */
+const PUBLIC = "public";
+
+type Point = { lat: number; lon: number };
+type Place = { lat: number | null; lon: number | null };
+
+/** A device's place, whole metres; its accuracy when it is rounded on purpose. */
+const placeFields = (p: Place, accuracy: number | null = null, altitude: number | null = null): Partial<IsmEvent> =>
+  p.lat === null || p.lon === null
+    ? {}
+    : {
+        position: true,
+        lat: p.lat,
+        lon: p.lon,
+        ...(accuracy ? { accuracy_m: Math.round(accuracy) } : {}),
+        ...(altitude !== null ? { alt_m: Math.round(altitude) } : {}),
+      };
+
+/** Whether it says where it is, so that a map can show it. */
+export const isPlaced = (ev: IsmEvent) => typeof ev.lat === "number" && typeof ev.lon === "number";
 
 const hex2 = (v: number) => `0x${v.toString(16).toUpperCase().padStart(2, "0")}`;
 
@@ -50,31 +73,30 @@ export function loraEvents(packets: LoraPacket[], centerHz: number, at = 0): Ism
     if (p.fanet) {
       Object.assign(ev, fanetFields(p.fanet));
     } else if (a) {
-      // what the station says about itself; its messages to others and its position stay out
-      Object.assign(ev, { model: LORA_APRS, id: a.call, hops: a.hops });
+      // what the station says about itself; its messages to others stay out
+      Object.assign(ev, { model: LORA_APRS, id: a.call, hops: a.hops }, placeFields(a, a.ambiguity_m, a.altitude_m));
       if (a.symbol) ev.symbol = a.symbol;
       if (a.device) ev.device = a.device;
-      if (a.position) ev.position = true;
       if (a.comment) ev.comment = a.comment;
       for (const [k, v] of Object.entries(a.weather ?? {})) if (v !== null) ev[`wx_${k}`] = v;
     } else if (c) {
       ev.model = MESHCORE;
       if (c.hops !== null) ev.hops = c.hops;
-      // only adverts say who sends; the rest is the network's traffic, all in one line
+      // only adverts say who sends; the public channel's texts go in one line, and the rest of the traffic in another
+      if (c.text) Object.assign(ev, { channel: PUBLIC, text: c.text });
       if (c.node) {
-        ev.id = c.node.id;
+        Object.assign(ev, { id: c.node.id }, placeFields(c.node));
         if (c.node.name) ev.name = c.node.name;
         if (c.node.role) ev.role = c.node.role;
-        if (c.node.position) ev.position = true;
       }
     } else if (m) {
-      Object.assign(ev, { model: MESHTASTIC, id: m.from });
+      Object.assign(ev, { model: MESHTASTIC, id: m.from }, placeFields(m, m.precision_m, m.altitude_m));
       if (m.hop_start > 0) ev.hops = m.hop_start - m.hop_limit;
       if (m.via_mqtt) ev.mqtt = true;
       if (m.preset) ev.channel_name = m.preset;
       else ev.private = true;
       if (m.port === 3) ev.position = true;
-      if (m.port === 1) ev.texts = true;
+      if (m.text) ev.text = m.text;
       const u = m.user;
       if (u?.long_name) ev.name = u.long_name;
       if (u?.short_name) ev.short = u.short_name;
@@ -120,7 +142,11 @@ export function mergeMessage(old: IsmEvent, ev: IsmEvent): IsmEvent {
   if (isZwave(old) && isZwave(ev)) return mergeZwave(old, ev);
   if (isBtc(old) && isBtc(ev)) return mergeBtc(old, ev);
   if (isGlider(old) && isGlider(ev)) return mergeGlider(old, ev);
-  return isLora(old) && isLora(ev) ? { ...old, ...ev } : ev;
+  if (!isLora(old) || !isLora(ev)) return ev;
+  const kept = { ...old };
+  // a new place comes with its own accuracy and altitude, or with none
+  if (isPlaced(ev)) for (const k of ["accuracy_m", "alt_m"]) delete kept[k];
+  return { ...kept, ...ev, ...mergeTexts(old, ev) };
 }
 
 export function loraModel(ev: IsmEvent): string {
@@ -133,7 +159,7 @@ export function loraIdentity(ev: IsmEvent): string {
     case MESHTASTIC:
       return [ev.name ? (ev.short ? `${ev.name} (${ev.short})` : String(ev.name)) : null, ev.id].filter(Boolean).join(", ");
     case MESHCORE:
-      return [ev.name, ev.id].filter(Boolean).join(", ");
+      return ev.channel === PUBLIC ? tr("public channel") : [ev.name, ev.id].filter(Boolean).join(", ");
     case LORAWAN:
       return ev.type === "join_request" ? `DevEUI ${ev.id}` : `DevAddr ${ev.id}`;
     case GATEWAY:
@@ -264,11 +290,25 @@ function lorawanType(t: string): string | null {
   }
 }
 
-/** The facts worth showing, one phrase each. */
-export function loraFacts(ev: IsmEvent): string[] {
+/** Where it is from here, or only that it says so. */
+function whereOf(ev: IsmEvent, home: Point | null): string | null {
+  if (!isPlaced(ev) || !home) return ev.position ? tr("shares its position") : null;
+  const o = offset(home, { lat: Number(ev.lat), lon: Number(ev.lon) });
+  const [distance, direction] = [formatDistance(o.m), compass(o.deg)];
+  return ev.accuracy_m
+    ? tr("{distance} {direction} (±{accuracy})", { distance, direction, accuracy: formatDistance(Number(ev.accuracy_m)) })
+    : tr("{distance} {direction} of you", { distance, direction });
+}
+
+const altitudeOf = (ev: IsmEvent) => (ev.alt_m === undefined ? null : tr("{alt} m above sea level", { alt: num(Number(ev.alt_m), 0) }));
+
+/** The facts worth showing, one phrase each. `home`: where the receiver is, when it is known. */
+export function loraFacts(ev: IsmEvent, home: Point | null = null): string[] {
   const out: (string | null)[] = [];
   switch (ev.model) {
     case MESHTASTIC: {
+      // first, because a list cuts the end of a long line
+      out.push(latestText(ev));
       if (ev.hw !== undefined) out.push(hwName(Number(ev.hw)));
       if (ev.role !== undefined) out.push(roleName(Number(ev.role)));
       if (ev.hops !== undefined) out.push(hopsText(Number(ev.hops)));
@@ -277,16 +317,17 @@ export function loraFacts(ev: IsmEvent): string[] {
       if (ev.temperature_C !== undefined) out.push(tr("temperature {value} °C", { value: num(Number(ev.temperature_C), 1) }));
       if (ev.humidity !== undefined) out.push(tr("humidity {value}%", { value: num(Number(ev.humidity)) }));
       if (ev.pressure_hPa !== undefined) out.push(tr("pressure {value} hPa", { value: num(Number(ev.pressure_hPa)) }));
-      if (ev.position) out.push(tr("shares its position"));
+      out.push(whereOf(ev, home), altitudeOf(ev));
       out.push(ev.private ? tr("private channel") : ev.channel_name ? tr("public channel {name}", { name: String(ev.channel_name) }) : null);
       break;
     }
     case MESHCORE:
-      if (ev.id === undefined) out.push(tr("traffic between nodes"));
+      if (ev.channel === PUBLIC) out.push(latestText(ev));
+      else if (ev.id === undefined) out.push(tr("traffic between nodes"));
       else {
         if (ev.role !== undefined) out.push(coreRole(String(ev.role)));
         if (ev.hops !== undefined) out.push(hopsText(Number(ev.hops)));
-        if (ev.position) out.push(tr("shares its position"));
+        out.push(whereOf(ev, home));
       }
       out.push(radio(ev));
       break;
@@ -295,7 +336,7 @@ export function loraFacts(ev: IsmEvent): string[] {
       out.push(weatherText(weatherOf(ev)));
       if (ev.comment) out.push(String(ev.comment));
       if (ev.hops) out.push(tr("via a digipeater"));
-      if (ev.position) out.push(tr("shares its position"));
+      out.push(whereOf(ev, home), altitudeOf(ev));
       out.push(radio(ev));
       break;
     case LORAWAN:
