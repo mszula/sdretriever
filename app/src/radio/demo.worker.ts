@@ -1033,6 +1033,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAcars") stopAcars(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
+  // nothing to power: it says what a HackRF would
+  else if (m.type === "antennaPower") post({ type: "antennaPower", on: m.on });
   else if (m.type === "stop" || m.type === "close") {
     stopListen(false);
     stopTrack(false);

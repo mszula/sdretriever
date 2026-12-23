@@ -39,6 +39,9 @@ export interface HardwareRadio<D extends Driver> {
   lowerGain(at: Tuned, clip: number, tries: number): number | null;
   /** The gain a capture is said to have. */
   vga(gainDb: number): number;
+  /** DC on the antenna socket, on a radio that has it: kept through every reception until it is told otherwise. Never
+   *  sent in the middle of a sweep. */
+  setAntennaPower?(r: D, on: boolean): Promise<void>;
 
   readonly sweep: HardwareSweep<D>;
 }
@@ -98,6 +101,8 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   private readonly radio: HardwareRadio<D>;
   private driver: D | null = null;
   private range: Range = { minHz: 0, maxHz: Infinity };
+  /** DC on the antenna socket as last asked for: off when the radio opens. */
+  private antenna = false;
   private queue: Promise<void> = Promise.resolve();
 
   /** The sweep to come back to after a capture or a session. */
@@ -170,6 +175,9 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   protected async open(m: Open) {
     const usb = await this.find(m);
     this.driver = await openRetrying(usb, () => this.radio.open(usb));
+    // whatever the program before left
+    this.antenna = false;
+    await this.radio.setAntennaPower?.(this.driver, false);
     const about = await this.radio.about(this.driver);
     this.range = about;
     post({ type: "opened", ...about });
@@ -228,6 +236,24 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     const fresh = this.deferred;
     this.deferred = false;
     await this.scan(this.lastScan, !fresh);
+  }
+
+  protected async antennaPower(on: boolean) {
+    try {
+      const r = this.opened();
+      if (!this.radio.setAntennaPower) throw new Error(`${this.radio.label} can't power an antenna`);
+      // a request in the middle of a sweep can stop it, as a gain does: the sweep stops, and starts again with it
+      const sweeping = this.radio.sweep.on && this.lastScan !== null;
+      if (sweeping) await this.pauseSweep();
+      try {
+        await this.radio.setAntennaPower(r, on);
+        this.antenna = on;
+      } finally {
+        if (sweeping && this.lastScan) await this.scan(this.lastScan, true);
+      }
+    } finally {
+      post({ type: "antennaPower", on: this.antenna });
+    }
   }
 
   private async pauseSweep(): Promise<boolean> {

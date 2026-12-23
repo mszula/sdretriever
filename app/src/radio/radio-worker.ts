@@ -54,6 +54,7 @@ export abstract class RadioWorker<T extends Tuned> {
     else if (m.type === "capture") await this.take(m);
     else if (m.type === "stop") await this.stop();
     else if (m.type === "close") await this.close();
+    else if (m.type === "antennaPower") await this.antennaPower(m.on);
     else if (asksSession(m)) await this.run(sessionFor(m, this.kit));
     else await this.end(STOPS[m.type]);
   }
@@ -71,6 +72,9 @@ export abstract class RadioWorker<T extends Tuned> {
   protected abstract end(kind: Kind): void | Promise<void>;
   protected abstract stop(): void | Promise<void>;
   protected abstract close(): Promise<void>;
+  /** DC on the antenna socket (RadioSpec.antennaPower). A radio opens with it off and keeps what it was given through
+   *  whatever it does. Answers with the state the socket is in, also when the request fails. */
+  protected abstract antennaPower(on: boolean): Promise<void>;
 
   /** The USB device a message names. */
   protected async find({ vendorId, productId, serial, nth }: Open): Promise<USBDevice> {

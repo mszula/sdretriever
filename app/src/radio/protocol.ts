@@ -67,7 +67,10 @@ export type ToRadio =
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
-  | { type: "stopAis" };
+  | { type: "stopAis" }
+  /** DC on the antenna socket (RadioSpec.antennaPower). A radio opens with it off and keeps it through everything it
+   *  does until told otherwise; it answers with `antennaPower`. */
+  | { type: "antennaPower"; on: boolean };
 
 /** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio. */
 export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab";
@@ -97,6 +100,8 @@ export type FromRadio =
   | { type: "live"; start: number; values: Float32Array }
   | { type: "stopped" }
   | { type: "closed" }
+  /** Whether the antenna socket has DC now, after a request to change it, also when the request failed. */
+  | { type: "antennaPower"; on: boolean }
   | { type: "error"; message: string }
   | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number }
   | { type: "captureFailed"; id: number; message: string }

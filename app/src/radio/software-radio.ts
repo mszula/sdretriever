@@ -66,6 +66,8 @@ class SoftwareWorker extends RadioWorker<At> {
   private readonly radio: SoftwareRadio;
   private tuner: Tuner | null = null;
   private usb: USBDevice | null = null;
+  /** DC on the antenna socket as last asked for: off when the radio opens, the same again when it is reopened. */
+  private antenna = false;
   private range: Range = { minHz: 0, maxHz: 0 };
 
   // What is wanted, set by messages (and `session`); the loop does it.
@@ -169,6 +171,9 @@ class SoftwareWorker extends RadioWorker<At> {
       await deadline(u.open());
       return deadline(this.radio.open(u), OPEN_TIMEOUT_MS);
     });
+    // whatever the program before left
+    this.antenna = false;
+    await t.setAntennaPower?.(false);
     this.tuner = t;
     this.range = t.range;
     post({ type: "opened", name: t.name, detail: t.detail, ...t.range });
@@ -183,8 +188,24 @@ class SoftwareWorker extends RadioWorker<At> {
     this.sweepReady = false;
     await deadline(d.close()).catch(() => {});
     await deadline(d.open());
-    this.tuner = await deadline(this.radio.open(d), OPEN_TIMEOUT_MS);
-    return this.tuner;
+    const t = await deadline(this.radio.open(d), OPEN_TIMEOUT_MS);
+    // the same radio: off is still off
+    if (this.antenna) await t.setAntennaPower?.(true);
+    this.tuner = t;
+    return t;
+  }
+
+  /** At once, also while the radio works: the tuner keeps it apart from its own requests. */
+  protected async antennaPower(on: boolean) {
+    try {
+      const t = this.tuner;
+      if (!t) throw new Error(`${this.radio.label} is not open`);
+      if (!t.setAntennaPower) throw new Error(`${this.radio.label} can't power an antenna`);
+      await t.setAntennaPower(on);
+      this.antenna = on;
+    } finally {
+      post({ type: "antennaPower", on: this.antenna });
+    }
   }
 
   private async device(): Promise<Tuner> {
@@ -199,6 +220,8 @@ class SoftwareWorker extends RadioWorker<At> {
     this.usb = null;
     this.poke();
     await Promise.race([this.loop, sleep(2000)]);
+    if (this.antenna) await this.tuner?.setAntennaPower?.(false).catch(() => {});
+    this.antenna = false;
     await this.tuner?.close().catch(() => {});
     if (!this.tuner) await u?.close().catch(() => {});
     this.tuner = null;

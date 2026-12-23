@@ -63,6 +63,17 @@ export type RadioSpec = {
   /** The steps of its LNA, dB, where the settings have one for it (`HackrfGains`). A model with others says so when it
    *  opens. */
   lna?: readonly number[];
+  /** DC it puts on its antenna socket when asked (a bias tee); null when it has none. */
+  antennaPower: AntennaPower | null;
+};
+
+/** Power over the coax, for an active antenna or an amplifier at the antenna. It is switched off whenever the radio
+ *  opens, and comes on only when the user asks. */
+export type AntennaPower = {
+  /** What it gives, about. */
+  volts: number;
+  /** Only some models of this kind have it; on the others the switch does nothing. */
+  someModels?: boolean;
 };
 
 /** How a radio sweeps, and what its sweeps are worth. */

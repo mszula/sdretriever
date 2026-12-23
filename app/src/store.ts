@@ -215,6 +215,8 @@ export type RadioState = {
   recording?: { done: number; target: number };
   /** How far its clock was found off, oldest first (kept per radio across visits, see clock.ts). */
   clock: ClockReading[];
+  /** DC on its antenna socket (RadioSpec.antennaPower): as asked, then as the radio says. Off when it is plugged in. */
+  antennaPower: boolean;
 };
 
 /** A scan preset; `label` is English, tr() where shown. */
@@ -386,6 +388,7 @@ function newRadio(id: RadioId, kind: RadioKind): RadioState {
     progress: 0,
     mbps: 0,
     clock: savedClocks()[id] ?? [],
+    antennaPower: false,
   };
 }
 
@@ -1031,6 +1034,9 @@ class Store {
         this.setRadio(id, { status: "error", error: m.message });
         break;
       case "closed":
+        break;
+      case "antennaPower":
+        this.setRadio(id, { antennaPower: m.on });
         break;
       case "capture": {
         const rec = this.iqRecordings.get(m.id);
@@ -2552,6 +2558,26 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
     const e = this.inventory.emitters.get(id);
     if (e) void this.log({ at: Date.now(), kind: "flag", emitterId: id, freq: e.freq, name: nameOf(e), flag, on, family: e.identity?.family });
+  }
+
+  // ---------- antenna power ----------
+
+  /** Puts DC on the antenna socket of radio `id`, for an active antenna, or takes it off. Each radio keeps its own
+   *  through whatever it does, until it is unplugged; a radio plugged in has it off. */
+  setAntennaPower(id: RadioId, on: boolean) {
+    if (!this.snap.radios[id] || (on && this.whyNotAntennaPower(id))) return;
+    this.setRadio(id, { antennaPower: on });
+    this.toRadio(id, { type: "antennaPower", on });
+  }
+
+  /** Why radio `id` can't power its antenna, in words for a greyed-out switch; null when it can. Switching it off
+   *  always works. */
+  whyNotAntennaPower(id: RadioId): string | null {
+    const r = this.snap.radios[id];
+    if (!r) return tr("Connect a radio first.");
+    if (!RADIOS[r.kind].antennaPower) return tr("{radio} can't power an antenna.", { radio: r.name });
+    if (r.status === "connecting") return tr("The radio is still connecting.");
+    return null;
   }
 
   // ---------- fingerprint ----------

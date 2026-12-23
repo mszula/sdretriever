@@ -77,6 +77,9 @@ export interface Tuner {
    *  loudest would be over full scale in 8 bits, dB. */
   clipped?(): number;
   overDb?(): number;
+  /** DC on the antenna socket (RadioSpec.antennaPower), on a radio with a bias tee. May come while the radio works on
+   *  something else: the tuner keeps it from crossing its own requests. */
+  setAntennaPower?(on: boolean): Promise<void>;
 
   close(): Promise<void>;
 }

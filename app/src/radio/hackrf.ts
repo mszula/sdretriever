@@ -36,6 +36,8 @@ export const HACKRF: RadioSpec = {
   maxRecordFs: 20e6,
   clockSpurs: true,
   lna: LNA_STEPS,
+  // antenna port power: 3.0–3.3 V, up to 50 mA
+  antennaPower: { volts: 3.3 },
 };
 
 const REQUEST = {
@@ -109,6 +111,8 @@ export class HackRF {
   private loops: Promise<void>[] = [];
   /** Bytes received since the start of reception, for throughput stats. */
   bytes = 0;
+  /** DC on the antenna port, as `hackrf_transfer -p 1`. */
+  private antenna = false;
 
   private constructor(usb: USBDevice) {
     this.usb = usb;
@@ -193,8 +197,16 @@ export class HackRF {
     await this.out(REQUEST.ampEnable, g.amp ? 1 : 0);
   }
 
+  /** Powers the antenna port (or stops), and keeps it so through every reception after this: the firmware turns it off
+   *  when the radio goes idle. Not in the middle of a sweep, which a request can stop (see hardware-radio.ts). */
   async setAntennaPower(on: boolean): Promise<void> {
     await this.out(REQUEST.antennaEnable, on ? 1 : 0);
+    this.antenna = on;
+  }
+
+  /** Once the radio receives: the port's power again, if it was asked for. */
+  private async antennaBack(): Promise<void> {
+    if (this.antenna) await this.out(REQUEST.antennaEnable, 1);
   }
 
   /** Ranges in MHz (up to 10), each a whole number of 20 MHz steps long. */
@@ -220,6 +232,7 @@ export class HackRF {
     await this.setGains(g);
     await this.initSweep(rangesMhz);
     await this.setMode(MODE.receiveSweep);
+    await this.antennaBack();
     this.startLoops(onData);
   }
 
@@ -236,6 +249,7 @@ export class HackRF {
     await this.setFrequency(freqHz);
     await this.setGains(g);
     await this.setMode(MODE.receive);
+    await this.antennaBack();
     this.startLoops(onData);
   }
 
@@ -282,6 +296,7 @@ export class HackRF {
 
   async close(): Promise<void> {
     await this.stop().catch(() => {});
+    if (this.antenna) await this.setAntennaPower(false).catch(() => {});
     await this.usb.close().catch(() => {});
   }
 }

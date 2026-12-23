@@ -1,5 +1,7 @@
 // What the HackRF worker is put through in hackrf-worker.test.ts: everything the app asks of it, and the ways a radio
 // fails. `part` starts a new part of the record.
+import assert from "node:assert/strict";
+
 import type { HackrfGains, ListenSettings, ScanSettings, ToRadio } from "../radio/protocol.ts";
 import { WPAN_HZ } from "../zigbee.ts";
 import { FakeHackRf, type OnAir } from "./fake-hackrf.ts";
@@ -592,4 +594,33 @@ export async function hackRfScript(h: WorkerHost, onAir: OnAir[], part: (name: s
   await clock.run(700);
   h.send({ type: "stopAprs" });
   await clock.run(200);
+  h.send({ type: "close" });
+  await h.post("closed");
+
+  part("antenna power: off when it opens, on while it sweeps, through a capture and listening, then off");
+  const powered = new FakeHackRf(clock);
+  powered.loudness = loudness;
+  powered.antenna = true; // as another program left it
+  h.plug(powered);
+  h.send(open);
+  await h.post("opened");
+  assert.equal(powered.antenna, false, "off when it opens");
+  scan();
+  await rows(1);
+  h.send({ type: "antennaPower", on: true });
+  assert.equal((await h.post("antennaPower")).on, true);
+  await rows(1);
+  assert.equal(powered.antenna, true, "on with the sweep started again");
+  await captured(433.92e6, 2_280_000, 0.1);
+  await rows(1);
+  assert.equal(powered.antenna, true, "on after a capture, back in the sweep");
+  listen(100.3e6);
+  await clock.run(300);
+  assert.equal(powered.antenna, true, "on while listening");
+  h.send({ type: "antennaPower", on: false });
+  assert.equal((await h.post("antennaPower")).on, false);
+  assert.equal(powered.antenna, false);
+  h.send({ type: "stop" });
+  h.send({ type: "close" });
+  await h.post("closed");
 }

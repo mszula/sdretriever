@@ -32,6 +32,8 @@ export const AIRSPY: RadioSpec = {
   },
   maxRecordFs: 2.5e6,
   clockSpurs: false,
+  // it has a bias tee (4.5 V, up to 50 mA: setRfBias), which the worker doesn't switch yet
+  antennaPower: null,
 };
 
 export const HYDRASDR: RadioSpec = {
@@ -40,6 +42,8 @@ export const HYDRASDR: RadioSpec = {
   // before firmware 1.0.2 it had Airspy's id
   usb: [{ vendorId: HYDRASDR_VENDOR, productId: 0x0001 }, ...AIRSPY_USB_FILTERS],
   product: HYDRASDR_NAME,
+  // its bias tee (on ANT only, libhydrasdr's hydrasdr_set_rf_bias) is not Airspy's GPIO, and nothing here switches it
+  antennaPower: null,
 };
 
 const REQUEST = {
@@ -53,9 +57,13 @@ const REQUEST = {
   setVgaGain: 16,
   setLnaAgc: 17,
   setMixerAgc: 18,
+  gpioWrite: 21,
   getSampleRates: 25,
   setPacking: 26,
 } as const;
+
+/** The GPIO that switches the bias tee: port 1, pin 13 (as libairspy's airspy_set_rf_bias). */
+const RF_BIAS_GPIO = (1 << 5) | 13;
 
 const MODE = { off: 0, receive: 1 } as const;
 const ENDPOINT = 1;
@@ -293,6 +301,11 @@ export class Airspy {
     await this.in(REQUEST.setVgaGain, 1, 0, LINEARITY.vga[i]);
     await this.in(REQUEST.setMixerGain, 1, 0, LINEARITY.mixer[i]);
     await this.in(REQUEST.setLnaGain, 1, 0, LINEARITY.lna[i]);
+  }
+
+  /** DC on the antenna socket (the bias tee), as libairspy's airspy_set_rf_bias: a GPIO the firmware keeps as set. */
+  async setRfBias(on: boolean): Promise<void> {
+    await this.out(REQUEST.gpioWrite, on ? 1 : 0, RF_BIAS_GPIO);
   }
 
   /** Starts the stream (as airspy_start_rx: off, clear the endpoint, on). */

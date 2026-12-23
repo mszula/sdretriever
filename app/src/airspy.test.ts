@@ -124,6 +124,18 @@ test("Airspy: opens, picks a rate by index, tunes little-endian, sets linearity 
   await assert.rejects(a.setSampleRate(6e6), /no 6 MS\/s/);
 });
 
+test("Airspy: the bias tee is GPIO port 1, pin 13, as libairspy's airspy_set_rf_bias", async () => {
+  const { usb, calls } = fakeUsb((c) => (c.request === 25 ? (c.index === 0 ? u32(2) : u32(10e6, 2.5e6)) : [1]));
+  const a = await Airspy.open(usb);
+  calls.length = 0;
+  await a.setRfBias(true);
+  await a.setRfBias(false);
+  assert.deepEqual(
+    calls.map((c) => [c.dir, c.request, c.value, c.index, c.data?.length]),
+    [["out", 21, 1, 45, 0], ["out", 21, 0, 45, 0]],
+  );
+});
+
 test("Airspy: reads whole IQ blocks from the 16-bit stream", async () => {
   const { usb } = fakeUsb((c) => (c.request === 25 ? (c.index === 0 ? u32(2) : u32(6e6, 3e6)) : [1]), "AIRSPY MINI");
   const a = await Airspy.open(usb);

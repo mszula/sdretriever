@@ -6,7 +6,7 @@ import { country } from "../countries.ts";
 import type { GpsState } from "../gps.ts";
 import { dateTime, LANGS, num, tr, trn, type Lang } from "../i18n.ts";
 import type { RadioId, ScanSettings } from "../radio/protocol.ts";
-import { lnaSteps, sweepsFrom } from "../radio/radios.ts";
+import { lnaSteps, RADIOS, sweepsFrom } from "../radio/radios.ts";
 import { nearestStep } from "../radio/spec.ts";
 import { aprsHz, regionById, REGIONS, type RegionId } from "../region.ts";
 import { store, useStore, type RadioState } from "../store.ts";
@@ -29,6 +29,7 @@ export function SettingsPanel() {
       <ScanRange from={from} key={`${from}:${snap.presetId}:${snap.settings.loMhz}:${snap.settings.hiMhz}:${snap.settings.binHz}`} />
       <RegionSettings />
       <Gains />
+      <AntennaPower radios={Object.values(snap.radios)} />
       <Part title={tr("Recognition")}>
         <Switch
           checked={snap.recognition.enabled}
@@ -161,6 +162,35 @@ function Gains() {
         <p className="t-small muted">{tr("Captures, listening and decoding set the gain on their own for each frequency.")}</p>
       </Part>
     </>
+  );
+}
+
+/** DC on each radio's antenna socket. Off whenever a radio is plugged in, so it never reaches an antenna unasked. */
+function AntennaPower({ radios }: { radios: RadioState[] }) {
+  return (
+    <Part title={tr("Antenna power")} note={tr("Off whenever a radio is plugged in.")}>
+      <p className="muted">{tr("For active antennas and amplifiers powered over the coax, like most GPS antennas.")}</p>
+      <p>{tr("An antenna that shorts DC, like many loops and some dipoles, can damage the radio with the power on.")}</p>
+      {radios.length === 0 && <p>{tr("Connect a radio first.")}</p>}
+      {radios.map((r) => {
+        const power = RADIOS[r.kind].antennaPower;
+        // switching off always works
+        const why = r.antennaPower ? null : store.whyNotAntennaPower(r.id);
+        const volts = power && num(power.volts, 1);
+        return (
+          <Why key={r.id} reason={why}>
+            <Switch
+              checked={r.antennaPower}
+              disabled={!!why}
+              onChange={(e) => store.setAntennaPower(r.id, e.target.checked)}
+              hint={volts && (power.someModels ? tr("{volts} V, only on models with a bias tee.", { volts }) : tr("{volts} V on the antenna socket.", { volts }))}
+            >
+              {r.name}
+            </Switch>
+          </Why>
+        );
+      })}
+    </Part>
   );
 }
 

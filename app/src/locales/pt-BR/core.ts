@@ -459,4 +459,11 @@ export const core: Dict = {
   "Whole band, {lo}–{hi} MHz": "Faixa completa, {lo}–{hi} MHz",
   "Only {page}: {bands} MHz": "Só {page}: {bands} MHz",
   "Listen in another mode": "Ouvir em outro modo",
+  "Antenna power": "Alimentação da antena",
+  "Off whenever a radio is plugged in.": "Desligada sempre que um rádio é conectado.",
+  "For active antennas and amplifiers powered over the coax, like most GPS antennas.": "Para antenas ativas e amplificadores alimentados pelo cabo coaxial, como a maioria das antenas GPS.",
+  "An antenna that shorts DC, like many loops and some dipoles, can damage the radio with the power on.": "Uma antena que põe a corrente contínua em curto, como muitos loops e alguns dipolos, pode danificar o rádio com a alimentação ligada.",
+  "{volts} V, only on models with a bias tee.": "{volts} V, só em modelos com bias tee.",
+  "{volts} V on the antenna socket.": "{volts} V no conector da antena.",
+  "{radio} can't power an antenna.": "{radio} não alimenta antenas.",
 };

@@ -28,6 +28,7 @@ export const AIRSPYHF: RadioSpec = {
   maxWidthHz: 400e3,
   maxRecordFs: 912e3,
   clockSpurs: false,
+  antennaPower: null,
 };
 
 const REQUEST = {

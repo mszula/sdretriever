@@ -71,6 +71,8 @@ export class FakeHackRf extends FakeUsb {
   balks = 0;
   /** How many of the next releases leave the transfers without an answer. */
   loses = 0;
+  /** Power on the antenna port: request 23, and off whenever it goes idle, as its firmware does. */
+  antenna = false;
   private gone = false;
   private mode = 0;
   private fs = 0;
@@ -146,6 +148,7 @@ export class FakeHackRf extends FakeUsb {
     const d = out && new DataView(out.buffer);
     if (request === 1) {
       this.mode = value;
+      if (!value) this.antenna = false;
       this.since = 0;
       this.step = 0;
       if (this.board === PRO && value) this.settle(value === 5 ? -1 : this.hz);
@@ -153,6 +156,7 @@ export class FakeHackRf extends FakeUsb {
     } else if (request === 6 && d) this.fs = d.getUint32(0, true) / d.getUint32(4, true);
     else if (request === 16 && d) this.hz = d.getUint32(0, true) * 1e6 + d.getUint32(4, true);
     else if (request === 17) this.amp = value === 1;
+    else if (request === 23) this.antenna = value === 1;
     else if (request === 26 && d) {
       this.steps = [];
       for (let i = 9; i < d.byteLength; i += 4) {

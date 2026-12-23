@@ -25,6 +25,7 @@ const EXPECTED = {
     maxRecordFs: 20_000_000,
     clockSpurs: true,
     lna: [0, 8, 16, 24, 32, 40],
+    antennaPower: { volts: 3.3 },
     worker: "hackrf.worker.ts",
   },
   rtlsdr: {
@@ -35,6 +36,7 @@ const EXPECTED = {
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_560_000,
     clockSpurs: false,
+    antennaPower: null,
     worker: "rtlsdr.worker.ts",
   },
   airspy: {
@@ -45,6 +47,7 @@ const EXPECTED = {
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_500_000,
     clockSpurs: false,
+    antennaPower: null,
     worker: "airspy.worker.ts",
   },
   airspyhf: {
@@ -56,6 +59,7 @@ const EXPECTED = {
     maxWidthHz: 400_000,
     maxRecordFs: 912_000,
     clockSpurs: false,
+    antennaPower: null,
     worker: "airspyhf.worker.ts",
   },
   hydrasdr: {
@@ -67,6 +71,7 @@ const EXPECTED = {
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_500_000,
     clockSpurs: false,
+    antennaPower: null,
     worker: "hydrasdr.worker.ts",
   },
 };

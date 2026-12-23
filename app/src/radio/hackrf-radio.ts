@@ -61,6 +61,11 @@ export class HackrfRadio implements HardwareRadio<HackRF> {
     return this.split(gainDb).vga;
   }
 
+  /** The antenna port's power (3.3 V on a One and a Pro); the driver puts it back on whenever a reception starts. */
+  setAntennaPower(r: HackRF, on: boolean) {
+    return r.setAntennaPower(on);
+  }
+
   /** A total gain as LNA (kept high for the noise figure) and VGA (2 dB steps). */
   private split(total: number): Gains {
     const lna = this.board.lna.findLast((db) => db <= total) ?? 0;
