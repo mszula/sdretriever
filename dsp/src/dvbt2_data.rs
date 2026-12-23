@@ -480,12 +480,11 @@ impl Packets {
     }
 
     /// One base-band frame, descrambled; false when its header fails its CRC.
-    fn frame(&mut self, bits: &[u8], demux: &mut Demux) -> bool {
-        let byte = |i: usize| bits[8 * i..8 * i + 8].iter().fold(0u8, |a, &b| a << 1 | b);
-        if bits.len() < 80 {
+    fn frame(&mut self, bb: &[u8], demux: &mut Demux) -> bool {
+        if bb.len() < 10 {
             return false;
         }
-        let h: Vec<u8> = (0..10).map(byte).collect();
+        let h = &bb[..10];
         let mode = dvb_fec::crc8(&h[..9]) ^ h[9];
         if mode > 1 || h[0] >> 6 != 3 {
             self.lost(demux);
@@ -496,14 +495,14 @@ impl Packets {
         let dfl = u16::from_be_bytes([h[4], h[5]]) as usize;
         let syncd = u16::from_be_bytes([h[7], h[8]]) as usize;
         let unit = if mode == 0 { upl / 8 } else { 187 + npd };
-        if unit < 187 || 80 + dfl > bits.len() {
+        if unit < 187 || 80 + dfl > 8 * bb.len() {
             self.lost(demux);
             return true;
         }
-        let data: Vec<u8> = (0..dfl / 8).map(|i| byte(10 + i)).collect();
+        let data = &bb[10..10 + dfl / 8];
         if syncd == 0xFFFF {
             if self.synced {
-                self.carry.extend_from_slice(&data);
+                self.carry.extend_from_slice(data);
             }
             return true;
         }
@@ -554,8 +553,8 @@ impl Packets {
 
 // ---------- PLPs ----------
 
-/// What decoding one PLP needs, kept from frame to frame.
-struct PlpDecoder {
+/// Decoding one PLP's cells into base-band frames, kept from frame to frame.
+struct PlpFec {
     id: u8,
     code: &'static Code,
     dec: Decoder,
@@ -565,9 +564,6 @@ struct PlpDecoder {
     order: Vec<u32>,
     l0: Vec<usize>,
     points: Vec<Complex32>,
-    packets: Packets,
-    demux: Demux,
-    read: PlpRead,
     /// LLRs of blocks waiting to be decoded together.
     pending: Vec<Vec<f32>>,
 }
@@ -582,8 +578,11 @@ fn eta_of(modulation: u8) -> Option<usize> {
     })
 }
 
-impl PlpDecoder {
-    fn new(c: &PlpConfig) -> Option<PlpDecoder> {
+/// Where a base-band frame goes, in order: None for a block that failed. It answers whether to go on.
+type Sink<'a> = dyn FnMut(Option<Vec<u8>>) -> bool + 'a;
+
+impl PlpFec {
+    fn new(c: &PlpConfig) -> Option<PlpFec> {
         // type 1 data PLPs and common PLPs; 64 800-bit blocks; interleaving frames of one T2-frame
         if c.kind > 1 || c.fec != 1 || (c.til_type && c.til_length > 1) {
             return None;
@@ -598,7 +597,7 @@ impl PlpDecoder {
                 t2::map_cell(&y) * if c.rotation { r } else { Complex32::new(1.0, 0.0) }
             })
             .collect();
-        Some(PlpDecoder {
+        Some(PlpFec {
             id: c.id,
             code,
             dec: code.decoder(),
@@ -608,21 +607,34 @@ impl PlpDecoder {
             order: bit_order(code, eta, c.cod),
             l0: cell_permutation(ncells),
             points,
-            packets: Packets::default(),
-            demux: Demux::new(),
-            read: PlpRead { id: c.id, ..Default::default() },
             pending: Vec::new(),
         })
     }
 
-    /// Nothing more to learn from this PLP: every service has its name, or its first blocks all failed, too weak here
-    /// for its constellation and code rate.
-    fn done(&self) -> bool {
-        self.demux.complete() || (self.read.good == 0 && self.read.blocks >= 4)
+    /// Whether this decoder still fits the PLP's configuration, which a multiplex may change.
+    fn fits(&self, c: &PlpConfig) -> bool {
+        let code = dvb_fec::NORMAL.get(c.cod as usize);
+        self.id == c.id && code.is_some_and(|k| std::ptr::eq(k, self.code)) && eta_of(c.modulation) == Some(self.eta) && self.rotated == c.rotation
     }
 
-    /// The PLP's cells of one frame (its interleaving frame), through to packets.
-    fn frame(&mut self, cells: &[(Complex32, f32)], c: &PlpConfig) {
+    /// The decoder for PLP `c` in `fecs`, made or remade when its configuration changed; None for a PLP it cannot
+    /// decode.
+    fn of<'a>(fecs: &'a mut Vec<PlpFec>, c: &PlpConfig) -> Option<&'a mut PlpFec> {
+        match fecs.iter().position(|p| p.id == c.id) {
+            Some(i) if fecs[i].fits(c) => Some(&mut fecs[i]),
+            i => {
+                if let Some(i) = i {
+                    fecs.remove(i);
+                }
+                fecs.push(PlpFec::new(c)?);
+                fecs.last_mut()
+            }
+        }
+    }
+
+    /// The PLP's cells of one frame (its interleaving frame) through to base-band frames, descrambled and in bytes,
+    /// handed to `sink` in order until it says to stop.
+    fn frame(&mut self, cells: &[(Complex32, f32)], c: &PlpConfig, sink: &mut Sink) {
         let nblocks = c.blocks as usize;
         let total = nblocks * self.ncells;
         let start = c.start as usize;
@@ -644,16 +656,16 @@ impl PlpDecoder {
                 let d = &ti[r * self.ncells..(r + 1) * self.ncells];
                 let g: Vec<(Complex32, f32)> = self.l0.iter().map(|&l| d[(l + p) % self.ncells]).collect();
                 self.block(&g);
+                if self.pending.len() == dvb_fec::LANES && !self.decode(sink) {
+                    return;
+                }
             }
         }
-        self.decode();
+        self.decode(sink);
     }
 
-    /// One FEC block's cells to LLRs, decoded with the next ones.
+    /// One FEC block's cells to LLRs, waiting to be decoded with the next ones.
     fn block(&mut self, g: &[(Complex32, f32)]) {
-        if self.done() {
-            return;
-        }
         let (eta, n) = (self.eta, self.ncells);
         let mut llr = vec![0f32; self.code.n];
         let mut soft = vec![0f32; eta];
@@ -671,81 +683,63 @@ impl PlpDecoder {
             }
         }
         self.pending.push(llr);
-        if self.pending.len() == dvb_fec::LANES {
-            self.decode();
-        }
     }
 
-    /// The waiting blocks, all at once, through to packets in their order.
-    fn decode(&mut self) {
-        if self.pending.is_empty() {
-            return;
-        }
+    /// The waiting blocks, all at once, to `sink` in their order; false once it said to stop.
+    fn decode(&mut self, sink: &mut Sink) -> bool {
         let mut blocks = std::mem::take(&mut self.pending);
         let mut lanes: Vec<&mut [f32]> = blocks.iter_mut().map(Vec::as_mut_slice).collect();
         let ok = self.dec.decode_lanes(&mut lanes, 50);
         let kbch = self.code.kbch;
+        let scrambler = dvb_fec::bb_scrambler();
         for (llr, ok) in blocks.iter().zip(ok) {
-            self.read.blocks += 1;
             let bits: Vec<u8> = llr[..self.code.k].iter().map(|&v| (v < 0.0) as u8).collect();
-            if !ok || self.code.bch_parity(&bits[..kbch]) != bits[kbch..] {
-                self.packets.lost(&mut self.demux);
-                continue;
+            let bb = (ok && self.code.bch_parity(&bits[..kbch]) == bits[kbch..]).then(|| {
+                bits[..kbch].chunks_exact(8).zip(scrambler.chunks_exact(8)).map(|(b, s)| b.iter().zip(s).fold(0u8, |a, (&b, &s)| a << 1 | (b ^ s))).collect()
+            });
+            if !sink(bb) {
+                return false;
             }
-            self.read.good += 1;
-            let mut bb = bits[..kbch].to_vec();
-            for (b, s) in bb.iter_mut().zip(dvb_fec::bb_scrambler()) {
-                *b ^= s;
-            }
-            self.packets.frame(&bb, &mut self.demux);
         }
+        true
     }
 }
 
-/// Decodes the PLPs of the T2-frames whose P1s start at `p1s` (sample, P1), until every service has its name or
-/// `max_blocks` FEC blocks have been tried (a frame once begun is finished).
-pub(crate) fn read(x: &[Complex32], fs: f64, p1s: &[(usize, &P1)], max_blocks: usize) -> Option<Data> {
-    let mut plps: Vec<PlpDecoder> = Vec::new();
-    let mut layout: Option<((usize, bool, u8, u8, u8), DataLayout)> = None;
-    let mut planner = rustfft::FftPlanner::<f32>::new();
-    let mut frames = 0u32;
-    for &(at, p1) in p1s {
-        let tried = plps.iter().map(|p| p.read.blocks as usize).sum::<usize>();
-        if tried >= max_blocks || (!plps.is_empty() && plps.iter().all(PlpDecoder::done)) {
-            break;
-        }
-        let Some(lock) = t2::lock_l1(x, fs, p1, at) else { continue };
-        let Some(post) = &lock.post else { continue };
-        let pre: &L1Pre = &lock.pre;
-        if t2::is_miso(pre.s1) {
-            return None;
-        }
-        let n = lock.fft;
-        let key = (n, pre.bwt_ext, pre.pilot_pattern, pre.papr, pre.guard);
-        if layout.as_ref().is_none_or(|(k, _)| *k != key) {
-            layout = DataLayout::of(pre).map(|l| (key, l));
-        }
-        let Some((_, lay)) = &layout else { continue };
-        let fft = planner.plan_fft_forward(n);
-        let Some(cells) = frame_cells(x, fs, &lock, lay, &fft) else { continue };
-        frames += 1;
-        for c in &post.plps {
-            if !plps.iter().any(|p| p.id == c.id) {
-                if let Some(p) = PlpDecoder::new(c) {
-                    plps.push(p);
-                }
+/// One PLP's base-band frames, taken in order, joined into its transport stream and read.
+struct PlpStream {
+    packets: Packets,
+    demux: Demux,
+    read: PlpRead,
+}
+
+impl PlpStream {
+    fn new(id: u8) -> PlpStream {
+        PlpStream { packets: Packets::default(), demux: Demux::new(), read: PlpRead { id, ..Default::default() } }
+    }
+
+    /// The base-band frame of the next FEC block, None when the block failed.
+    fn push(&mut self, bb: Option<&[u8]>) {
+        self.read.blocks += 1;
+        match bb {
+            Some(bb) => {
+                self.read.good += 1;
+                self.packets.frame(bb, &mut self.demux);
             }
-            if let Some(p) = plps.iter_mut().find(|p| p.id == c.id) {
-                p.frame(&cells, c);
-            }
+            None => self.packets.lost(&mut self.demux),
         }
     }
-    if frames == 0 {
-        return None;
+
+    /// Nothing more to learn from this PLP: every service has its name, or its first blocks all failed, too weak here
+    /// for its constellation and code rate.
+    fn done(&self) -> bool {
+        self.demux.complete() || (self.read.good == 0 && self.read.blocks >= 4)
     }
-    // the streams of all PLPs as one list of services
+}
+
+/// The streams of all PLPs as one list of services.
+fn data(streams: &[PlpStream], frames: u32) -> Data {
     let mut ts = mpeg_ts::Summary::default();
-    for p in &plps {
+    for p in streams {
         let s = p.demux.summary();
         ts.ts_id = ts.ts_id.or(s.ts_id);
         ts.original_network_id = ts.original_network_id.or(s.original_network_id);
@@ -759,8 +753,157 @@ pub(crate) fn read(x: &[Complex32], fs: f64, p1s: &[(usize, &P1)], max_blocks: u
             }
         }
     }
-    let plps = plps.into_iter().map(|p| PlpRead { packets: p.packets.out, bad_packets: p.packets.bad, ..p.read }).collect();
-    Some(Data { plps, ts, frames })
+    let plps = streams.iter().map(|p| PlpRead { packets: p.packets.out, bad_packets: p.packets.bad, ..p.read.clone() }).collect();
+    Data { plps, ts, frames }
+}
+
+/// Demodulates T2-frames to their cells, keeping the layout and the FFT plans from one frame to the next.
+struct Demodulator {
+    layout: Option<((usize, bool, u8, u8, u8), DataLayout)>,
+    planner: rustfft::FftPlanner<f32>,
+}
+
+impl Demodulator {
+    fn new() -> Demodulator {
+        Demodulator { layout: None, planner: rustfft::FftPlanner::new() }
+    }
+
+    /// The cells of the frame whose L1 signalling `lock` read; None when the frame runs past `x`.
+    fn cells(&mut self, x: &[Complex32], fs: f64, lock: &Lock) -> Option<Vec<(Complex32, f32)>> {
+        let pre = &lock.pre;
+        let key = (lock.fft, pre.bwt_ext, pre.pilot_pattern, pre.papr, pre.guard);
+        if self.layout.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.layout = DataLayout::of(pre).map(|l| (key, l));
+        }
+        let (_, lay) = self.layout.as_ref()?;
+        let fft = self.planner.plan_fft_forward(lock.fft);
+        frame_cells(x, fs, lock, lay, &fft)
+    }
+}
+
+/// Decodes the PLPs of the T2-frames whose P1s start at `p1s` (sample, P1), until every service has its name or
+/// `max_blocks` FEC blocks have been tried (a frame once begun is finished).
+pub(crate) fn read(x: &[Complex32], fs: f64, p1s: &[(usize, &P1)], max_blocks: usize) -> Option<Data> {
+    let mut fecs: Vec<PlpFec> = Vec::new();
+    let mut streams: Vec<PlpStream> = Vec::new();
+    let mut demod = Demodulator::new();
+    let mut frames = 0u32;
+    for &(at, p1) in p1s {
+        let tried = streams.iter().map(|p| p.read.blocks as usize).sum::<usize>();
+        if tried >= max_blocks || (!streams.is_empty() && streams.iter().all(PlpStream::done)) {
+            break;
+        }
+        let Some(lock) = t2::lock_l1(x, fs, p1, at) else { continue };
+        let Some(post) = &lock.post else { continue };
+        if t2::is_miso(lock.pre.s1) {
+            return None;
+        }
+        let Some(cells) = demod.cells(x, fs, &lock) else { continue };
+        frames += 1;
+        for c in &post.plps {
+            let Some(fec) = PlpFec::of(&mut fecs, c) else { continue };
+            let i = match streams.iter().position(|s| s.read.id == c.id) {
+                Some(i) => i,
+                None => {
+                    streams.push(PlpStream::new(c.id));
+                    streams.len() - 1
+                }
+            };
+            let st = &mut streams[i];
+            if !st.done() {
+                fec.frame(&cells, c, &mut |bb| {
+                    st.push(bb.as_deref());
+                    !st.done()
+                });
+            }
+        }
+    }
+    (frames > 0).then(|| data(&streams, frames))
+}
+
+// ---------- live: frames decoded apart, streams joined in order ----------
+
+/// What one T2-frame carried.
+pub struct Frame {
+    /// The modulation error ratio of its P2 symbols, dB.
+    pub mer_db: f32,
+    /// For each PLP, the base-band frames of its FEC blocks in order (descrambled, in bytes), None for one that failed.
+    pub plps: Vec<(u8, Vec<Option<Vec<u8>>>)>,
+}
+
+/// Decodes T2-frames each on its own, as the workers of live reception do. What runs from frame to frame (packets cut
+/// across base-band frames, the tables) is for `Streams`, which takes the frames in order.
+pub struct FrameDecoder {
+    demod: Demodulator,
+    fecs: Vec<PlpFec>,
+}
+
+impl Default for FrameDecoder {
+    fn default() -> Self {
+        FrameDecoder { demod: Demodulator::new(), fecs: Vec::new() }
+    }
+}
+
+impl FrameDecoder {
+    /// The T2-frame whose P1 starts `at` samples into `x` (at the elementary rate `fs`, mixed to the channel centre),
+    /// which holds it whole. None when its signalling did not decode, or it is MISO (whose data is not demodulated
+    /// yet).
+    pub fn frame(&mut self, x: &[Complex32], fs: f64, p1: &P1, at: usize) -> Option<Frame> {
+        let lock = t2::lock_l1(x, fs, p1, at)?;
+        let post = lock.post.as_ref()?;
+        if t2::is_miso(lock.pre.s1) {
+            return None;
+        }
+        let cells = self.demod.cells(x, fs, &lock)?;
+        let mut plps = Vec::new();
+        for c in &post.plps {
+            let Some(fec) = PlpFec::of(&mut self.fecs, c) else { continue };
+            let mut out = Vec::new();
+            fec.frame(&cells, c, &mut |bb| {
+                out.push(bb);
+                true
+            });
+            plps.push((c.id, out));
+        }
+        Some(Frame { mer_db: lock.mer_db, plps })
+    }
+}
+
+/// The transport streams of a multiplex's PLPs, from T2-frames decoded apart and taken in order.
+#[derive(Default)]
+pub struct Streams {
+    plps: Vec<PlpStream>,
+    frames: u32,
+}
+
+impl Streams {
+    /// The next T2-frame. A frame that was lost on the way breaks the streams' packets as a failed block does.
+    pub fn push(&mut self, f: Option<&Frame>) {
+        let Some(f) = f else {
+            for s in &mut self.plps {
+                s.packets.lost(&mut s.demux);
+            }
+            return;
+        };
+        self.frames += 1;
+        for (id, blocks) in &f.plps {
+            let i = match self.plps.iter().position(|s| s.read.id == *id) {
+                Some(i) => i,
+                None => {
+                    self.plps.push(PlpStream::new(*id));
+                    self.plps.len() - 1
+                }
+            };
+            for bb in blocks {
+                self.plps[i].push(bb.as_deref());
+            }
+        }
+    }
+
+    /// What the streams gave so far.
+    pub fn data(&self) -> Data {
+        data(&self.plps, self.frames)
+    }
 }
 
 // ---------- the transmitter (tests and the demo) ----------
@@ -1389,6 +1532,55 @@ mod tests {
             assert_eq!(names, ["Demo 1 HD", "Demo 2 HD", "Demo Sport", "Demo Radio"], "case {i}");
             assert_eq!(d.ts.network_name.as_deref(), Some("Demo T2"), "case {i}");
         }
+    }
+
+    #[test]
+    fn frames_decoded_apart_join_into_whole_streams() {
+        let (mut pre, mut post) = t2::example_l1(578_000_000);
+        (pre.s2, pre.guard, pre.pilot_pattern, pre.papr, pre.bwt_ext, pre.num_data_symbols) = (0b1010, 0, 3, 2, true, 19);
+        let c = &mut post.plps[0];
+        (c.cod, c.modulation, c.rotation, c.til_type, c.til_length) = (0, 2, true, false, 3);
+        t2::fill_sizes(&mut pre, &post);
+        let blocks = (capacity(&pre) / (64_800 / 6)).min(24) as u16;
+        (post.plps[0].blocks, post.plps[0].blocks_max) = (blocks, blocks);
+        t2::fill_sizes(&mut pre, &post);
+        let fs = t2::FS_8MHZ;
+        let n = 32_768;
+        let len = t2::LEN + (t2::np2_of(n) + 19) * (n + t2::guard_len(n, 0));
+        let x = channel(&t2::synth_frames(&pre, &post, 0.3 * len as f64 / fs, 4.9 * len as f64 / fs, fs, 7), fs, 3_000.0, 1.0, 15.0, (30, 0.3), 7);
+        let p1s = t2::find_p1(&x, fs);
+        assert!(p1s.len() >= 4, "{} P1s", p1s.len());
+        // two workers take turns, each given only its frame and a little on either side
+        let mut workers = [FrameDecoder::default(), FrameDecoder::default()];
+        let mut streams = Streams::default();
+        let mut whole = 0;
+        for (k, &(at, ref p1)) in p1s.iter().enumerate() {
+            let (from, to) = (at - at.min(500), (at + len + 500).min(x.len()));
+            let f = workers[k % 2].frame(&x[from..to], fs, p1, at - from);
+            if at + len <= x.len() {
+                let f = f.as_ref().unwrap_or_else(|| panic!("frame {k} did not decode"));
+                assert!(f.mer_db > 10.0, "frame {k}: MER {} dB", f.mer_db);
+                assert!(f.plps[0].1.len() == blocks as usize && f.plps[0].1.iter().all(Option::is_some), "frame {k}");
+                whole += 1;
+            }
+            streams.push(f.as_ref());
+        }
+        let d = streams.data();
+        let p = &d.plps[0];
+        assert!(whole >= 4 && p.good == p.blocks && p.blocks >= whole * blocks as u32, "{p:?}");
+        assert!(p.bad_packets == 0 && d.ts.errors == 0 && p.packets > 1000, "{p:?} {:?}", d.ts);
+        // a frame lost between them breaks the packet that spans it and each table's continuity, and nothing else
+        let mut gap = Streams::default();
+        for (k, (at, p1)) in p1s.iter().enumerate().take(4) {
+            let f = (k != 2).then(|| workers[0].frame(&x[..(at + len + 500).min(x.len())], fs, p1, *at)).flatten();
+            gap.push(f.as_ref());
+        }
+        let g = gap.data();
+        let q = &g.plps[0];
+        assert!(g.frames == 3 && q.good == q.blocks && q.blocks == 3 * blocks as u32 && q.bad_packets == 0, "{q:?}");
+        assert!(g.ts.errors < 10, "{:?}", g.ts);
+        let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
+        assert_eq!(names, ["Demo 1 HD", "Demo 2 HD", "Demo Sport", "Demo Radio"]);
     }
 
     #[test]

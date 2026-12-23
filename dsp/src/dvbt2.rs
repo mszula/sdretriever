@@ -219,6 +219,58 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, offset_hz: f64, max_blocks: u
     if offset_hz != 0.0 {
         Mixer::new(offset_hz, fs).process(&mut x);
     }
+    let (found, p1s): (Vec<usize>, Vec<P1>) = find_p1(&x, fs).into_iter().unzip();
+    if p1s.is_empty() {
+        return None;
+    }
+    // what most P1s said (an echo or a weak one may disagree)
+    let mode = |f: &dyn Fn(&P1) -> u8| -> u8 {
+        let mut counts = [0u32; 16];
+        for p in &p1s {
+            counts[f(p) as usize] += 1;
+        }
+        (0..16u8).max_by_key(|&v| counts[v as usize]).unwrap()
+    };
+    let (s1, s2) = (mode(&|p| p.s1), mode(&|p| p.s2));
+    let (preamble, fft_name, guards) = describe(s1, s2);
+    let gaps: Vec<f64> = p1s.windows(2).map(|w| w[1].at_us - w[0].at_us).collect();
+    let frame_ms = (!gaps.is_empty()).then(|| {
+        let mut g = gaps.clone();
+        g.sort_by(f64::total_cmp);
+        (g[g.len() / 2] / 1e3) as f32
+    });
+    // the L1 signalling of the first frames whose P2 symbols are in the capture, two tries at most
+    let mut l1 = None;
+    let mut tries = 0;
+    for (p, &at) in p1s.iter().zip(&found) {
+        let Some(n) = fft_size(p.s1, p.s2) else { continue };
+        if at + LEN + np2_of(n) * (n + n / 4) + n > x.len() {
+            continue;
+        }
+        if let Some(r) = read_l1(&x, fs, p, at) {
+            l1 = Some(r);
+            break;
+        }
+        tries += 1;
+        if tries == 2 {
+            break;
+        }
+    }
+    let data = (max_blocks > 0 && l1.is_some()).then(|| {
+        let frames: Vec<(usize, &P1)> = found.iter().copied().zip(&p1s).collect();
+        crate::dvbt2_data::read(&x, fs, &frames, max_blocks)
+    });
+    let seconds = (iq.len() as f64 / fs) as f32;
+    Some(Report { p1: p1s, preamble, fft: fft_name, guards, mixed: s2 & 1 == 1, frame_ms, bandwidth_mhz, seconds, l1, data: data.flatten() })
+}
+
+
+/// The P1 symbols in `x` (at the channel's elementary rate `fs`, mixed to the channel centre), with the samples where
+/// they start.
+pub fn find_p1(x: &[Complex32], fs: f64) -> Vec<(usize, P1)> {
+    if x.len() < 2 * LEN {
+        return Vec::new();
+    }
     let n = x.len();
     // x shifted down by one 1K carrier (f_SH): C and B then match A sample for sample
     let xs: Vec<Complex32> = x.iter().enumerate().map(|(i, v)| v * Complex32::from_polar(1.0, -2.0 * std::f32::consts::PI * (i % NA) as f32 / NA as f32)).collect();
@@ -264,7 +316,7 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, offset_hz: f64, max_blocks: u
         }
     }
     if found.is_empty() {
-        return None;
+        return Vec::new();
     }
     let fft = rustfft::FftPlanner::<f32>::new().plan_fft_forward(NA);
     let scr = scrambler();
@@ -307,50 +359,7 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, offset_hz: f64, max_blocks: u
         let (s2, c_s2) = (0..16u8).map(|v| (v, corr(&s2_bits[v as usize], 64, false))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
         p1s.push(P1 { at_us: at as f64 / fs * 1e6, s1, s2, quality: (c_s1 + c_s2) / norm, freq_offset_hz: frac + shift as f64 * fs / NA as f64 });
     }
-    let found: Vec<_> = found.into_iter().zip(ofdm.iter().copied()).filter(|&(_, ok)| ok).map(|(f, _)| f).collect();
-    let p1s: Vec<P1> = p1s.into_iter().zip(ofdm.iter().copied()).filter(|&(_, ok)| ok).map(|(p, _)| p).collect();
-    if p1s.is_empty() {
-        return None;
-    }
-    // what most P1s said (an echo or a weak one may disagree)
-    let mode = |f: &dyn Fn(&P1) -> u8| -> u8 {
-        let mut counts = [0u32; 16];
-        for p in &p1s {
-            counts[f(p) as usize] += 1;
-        }
-        (0..16u8).max_by_key(|&v| counts[v as usize]).unwrap()
-    };
-    let (s1, s2) = (mode(&|p| p.s1), mode(&|p| p.s2));
-    let (preamble, fft_name, guards) = describe(s1, s2);
-    let gaps: Vec<f64> = p1s.windows(2).map(|w| w[1].at_us - w[0].at_us).collect();
-    let frame_ms = (!gaps.is_empty()).then(|| {
-        let mut g = gaps.clone();
-        g.sort_by(f64::total_cmp);
-        (g[g.len() / 2] / 1e3) as f32
-    });
-    // the L1 signalling of the first frames whose P2 symbols are in the capture, two tries at most
-    let mut l1 = None;
-    let mut tries = 0;
-    for (p, &(at, ..)) in p1s.iter().zip(&found) {
-        let Some(n) = fft_size(p.s1, p.s2) else { continue };
-        if at + LEN + np2_of(n) * (n + n / 4) + n > x.len() {
-            continue;
-        }
-        if let Some(r) = read_l1(&x, fs, p, at) {
-            l1 = Some(r);
-            break;
-        }
-        tries += 1;
-        if tries == 2 {
-            break;
-        }
-    }
-    let data = (max_blocks > 0 && l1.is_some()).then(|| {
-        let frames: Vec<(usize, &P1)> = found.iter().map(|f| f.0).zip(&p1s).collect();
-        crate::dvbt2_data::read(&x, fs, &frames, max_blocks)
-    });
-    let seconds = (iq.len() as f64 / fs) as f32;
-    Some(Report { p1: p1s, preamble, fft: fft_name, guards, mixed: s2 & 1 == 1, frame_ms, bandwidth_mhz, seconds, l1, data: data.flatten() })
+    found.into_iter().zip(p1s).zip(ofdm).filter(|&(_, ok)| ok).map(|((f, p), _)| (f.0, p)).collect()
 }
 
 // ---------- transmitter (tests and the demo) ----------
