@@ -10,9 +10,9 @@ fn main() {
     if a[0] == "--synth" {
         let secs: f64 = a[2].parse().unwrap();
         let fleet = [
-            SynthAircraft { icao: 0x48AB12, callsign: "LOT3KM".into(), lat: 52.10, lon: 20.90, altitude_ft: 36000, speed_kt: 450.0, track_deg: 95.0, vertical_rate_fpm: 0, amplitude: 100.0, squawk: 0 },
-            SynthAircraft { icao: 0x4CA7E2, callsign: "RYR82LA".into(), lat: 52.30, lon: 21.20, altitude_ft: 12000, speed_kt: 280.0, track_deg: 230.0, vertical_rate_fpm: -1536, amplitude: 50.0, squawk: 0 },
-            SynthAircraft { icao: 0x3C6589, callsign: "DLH1626".into(), lat: 51.95, lon: 20.60, altitude_ft: 39000, speed_kt: 470.0, track_deg: 280.0, vertical_rate_fpm: 0, amplitude: 30.0, squawk: 0 },
+            SynthAircraft { icao: 0x48AB12, callsign: "LOT3KM".into(), lat: 52.10, lon: 20.90, altitude_ft: 36000, speed_kt: 450.0, track_deg: 95.0, vertical_rate_fpm: 0, amplitude: 100.0, squawk: 0, category: (4, 3), selected_altitude_ft: 36000, qnh_hpa: 1013.6, nacp: 9, adsb_version: 2 },
+            SynthAircraft { icao: 0x4CA7E2, callsign: "RYR82LA".into(), lat: 52.30, lon: 21.20, altitude_ft: 12000, speed_kt: 280.0, track_deg: 230.0, vertical_rate_fpm: -1536, amplitude: 50.0, squawk: 0, category: (4, 3), selected_altitude_ft: 12000, qnh_hpa: 1013.6, nacp: 8, adsb_version: 2 },
+            SynthAircraft { icao: 0x3C6589, callsign: "DLH1626".into(), lat: 51.95, lon: 20.60, altitude_ft: 39000, speed_kt: 470.0, track_deg: 280.0, vertical_rate_fpm: 0, amplitude: 30.0, squawk: 0, category: (4, 5), selected_altitude_ft: 39000, qnh_hpa: 1013.6, nacp: 9, adsb_version: 2 },
         ];
         let mut out = synth_cs8(&fleet, 0.0, secs, 0.0, 7);
         match a.get(3) {
