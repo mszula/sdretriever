@@ -27,7 +27,7 @@ import { PULSES } from "../pulses.ts";
 import { isRadio, videoCodec, watchable } from "../tv.ts";
 import type { AtscReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
-import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
+import { aircraftCategory, aircraftQuality, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
@@ -1305,8 +1305,9 @@ export function AircraftTable({ aircraft, home, now }: { aircraft: SeenAircraft[
             const alt = a.altitude_ft ?? a.gnss_altitude_ft;
             return (
               <tr key={a.icao}>
-                <th scope="row" title={tr("ICAO address {icao}", { icao: a.icao })}>
+                <th scope="row" title={[tr("ICAO address {icao}", { icao: a.icao }), ...aircraftQuality(a), selectedAltitude(a)].filter(Boolean).join(" · ")}>
                   {label(a)} {a.callsign && <span className="soft">{a.icao}</span>}
+                  {aircraftCategory(a) && <span className="soft"> · {aircraftCategory(a)}</span>}
                 </th>
                 <td className="num" title={alt !== null ? `${nf(alt)} ft` : undefined}>
                   {alt !== null ? `${nf(alt * 0.3048)} m` : "–"}

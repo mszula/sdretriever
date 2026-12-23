@@ -445,6 +445,16 @@ export type Aircraft = {
   speed_kind: "GS" | "IAS" | "TAS" | "";
   track_deg: number | null;
   vertical_rate_fpm: number | null;
+  /** Emitter category (light, heavy, rotorcraft, glider…); null when the aircraft sent none. */
+  category?: string | null;
+  /** How tight the aircraft says its own position is (NACp, 0–11; higher is better). */
+  nav_accuracy?: number | null;
+  /** The ADS-B version the aircraft announces (0, 1 or 2). */
+  adsb_version?: number | null;
+  /** The altitude set in the autopilot/FMS, feet. */
+  selected_altitude_ft?: number | null;
+  /** The barometric pressure setting (QNH), hPa. */
+  qnh_hpa?: number | null;
   lat: number | null;
   lon: number | null;
   position_s: number;

@@ -449,6 +449,10 @@ export const detail: Dict = {
   "Track": "Kurs",
   "Distance": "Od Ciebie",
   "ICAO address {icao}": "adres ICAO {icao}",
+  "position good to {m} m": "pozycja dokładna do {m} m",
+  "ADS-B version {n}": "ADS-B wersja {n}",
+  "QNH {q} hPa": "QNH {q} hPa",
+  "set to {m} m": "ustawiona na {m} m",
   "Live aircraft": "Samoloty na żywo",
   "Aircraft": "Samoloty",
   "{n} aircraft in the last minute.": {

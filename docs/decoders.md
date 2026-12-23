@@ -327,7 +327,7 @@ NAN or Bluetooth long range.
 
 | Signal | Source | Example |
 |---|---|---|
-| ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
+| ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position, emitter category, how good the position is (NACp) and the ADS-B version, the autopilot's selected altitude and pressure setting; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
 | VDL Mode 2 on 136 MHz with ACARS messages | `vdl2.rs` | `vdl2 -- FILE.cs8 134 8e6` |
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |

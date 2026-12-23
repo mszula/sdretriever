@@ -328,6 +328,30 @@ fn callsign(b: &[u8]) -> String {
     (0..8).map(|k| CHARS[me(b, 8 + 6 * k, 6) as usize] as char).collect::<String>().trim_matches([' ', '#']).to_string()
 }
 
+/// The emitter category an identification message (TC 1–4) announces, from the category set (the TC) and the code
+/// within it (CA, the three bits after the TC). None when the message carries no category (CA 0, or a reserved code).
+fn category(tc: u8, ca: u8) -> Option<&'static str> {
+    Some(match (tc, ca) {
+        (4, 1) => "light",
+        (4, 2) => "small",
+        (4, 3) => "large",
+        (4, 4) => "high-vortex",
+        (4, 5) => "heavy",
+        (4, 6) => "high-performance",
+        (4, 7) => "rotorcraft",
+        (3, 1) => "glider",
+        (3, 2) => "balloon",
+        (3, 3) => "skydiver",
+        (3, 4) => "ultralight",
+        (3, 6) => "drone",
+        (3, 7) => "spacecraft",
+        (2, 1) => "emergency vehicle",
+        (2, 3) => "service vehicle",
+        (2, 4..=7) => "obstruction",
+        _ => return None,
+    })
+}
+
 // ---------------------------------------------------------------- aircraft
 
 #[derive(Clone, Debug, Serialize, Default)]
@@ -342,6 +366,17 @@ pub struct Aircraft {
     pub speed_kind: &'static str,
     pub track_deg: Option<f32>,
     pub vertical_rate_fpm: Option<i32>,
+    /// Emitter category (light, heavy, rotorcraft, glider…) from an identification message; None when it carries none.
+    pub category: Option<&'static str>,
+    /// How tight the aircraft says its own position is (NACp, 0–11; higher is better), from an operational-status or
+    /// target-state message.
+    pub nav_accuracy: Option<u8>,
+    /// The ADS-B version the aircraft announces (0, 1 or 2).
+    pub adsb_version: Option<u8>,
+    /// The altitude set in the autopilot/FMS, feet, from a target-state message.
+    pub selected_altitude_ft: Option<i32>,
+    /// The barometric pressure setting (QNH), hPa, from a target-state message.
+    pub qnh_hpa: Option<f32>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     /// Seconds (stream time) of the last position.
@@ -420,7 +455,10 @@ impl Tracker {
         }
         let tc = me(b, 0, 5);
         match tc {
-            1..=4 => ac.callsign = Some(callsign(b)).filter(|s| !s.is_empty()),
+            1..=4 => {
+                ac.callsign = Some(callsign(b)).filter(|s| !s.is_empty());
+                ac.category = category(tc as u8, me(b, 5, 3) as u8).or(ac.category);
+            }
             9..=18 | 20..=22 => {
                 let alt = altitude_ac12(me(b, 8, 12));
                 if tc <= 18 {
@@ -473,6 +511,33 @@ impl Tracker {
                     ac.speed_kind = kind;
                 }
                 ac.vertical_rate_fpm = vertical.or(ac.vertical_rate_fpm);
+            }
+            29 => {
+                // target state and status, subtype 1 (airborne): selected altitude, pressure setting, position quality
+                if me(b, 5, 2) == 1 {
+                    let sel = me(b, 9, 11);
+                    if sel != 0 {
+                        ac.selected_altitude_ft = Some((sel as i32 - 1) * 32);
+                    }
+                    let qnh = me(b, 20, 9);
+                    if qnh != 0 {
+                        ac.qnh_hpa = Some(800.0 + (qnh as f32 - 1.0) * 0.8);
+                    }
+                    let nacp = me(b, 40, 4) as u8;
+                    if nacp != 0 {
+                        ac.nav_accuracy = Some(nacp);
+                    }
+                }
+            }
+            31 => {
+                // operational status: the ADS-B version and how tight the position is (NACp)
+                if me(b, 5, 3) <= 1 {
+                    ac.adsb_version = Some(me(b, 40, 3) as u8);
+                    let nacp = me(b, 44, 4) as u8;
+                    if nacp != 0 {
+                        ac.nav_accuracy = Some(nacp);
+                    }
+                }
             }
             _ => {}
         }
@@ -709,6 +774,13 @@ pub struct SynthAircraft {
     pub amplitude: f32,
     /// Its squawk as 0xABCD, what it answers to mode A; 0 for an aircraft that replies only in Mode S.
     pub squawk: u16,
+    /// Emitter category: the set (TC 1–4) and the code within it (CA); (4, 0) sends an identification with no category.
+    pub category: (u8, u8),
+    /// What its target-state and operational-status messages announce.
+    pub selected_altitude_ft: i32,
+    pub qnh_hpa: f32,
+    pub nacp: u8,
+    pub adsb_version: u8,
 }
 
 impl SynthAircraft {
@@ -769,7 +841,7 @@ pub fn frames_of(a: &SynthAircraft, t: f64) -> Vec<Vec<u8>> {
         f.extend(me);
         with_parity(pack(&f), 0)
     };
-    let mut id = vec![(4u64, 5), (0, 3)];
+    let mut id = vec![(a.category.0 as u64, 5), (a.category.1 as u64, 3)];
     let cs: Vec<u8> = format!("{:<8}", a.callsign).bytes().collect();
     for c in cs.iter().take(8) {
         id.push((CHARS.iter().position(|x| x == c).unwrap_or(32) as u64, 6));
@@ -920,7 +992,7 @@ pub fn synth_cs8(aircraft: &[SynthAircraft], t0: f64, seconds: f64, noise: f32, 
 /// Five aircraft crossing the sky around a point, for the demo.
 pub fn demo_fleet(lat: f64, lon: f64) -> Vec<SynthAircraft> {
     let place = |dn_km: f64, de_km: f64| (lat + dn_km / 111.32, lon + de_km / (111.32 * lat.to_radians().cos()));
-    let mk = |icao: u32, cs: &str, (la, lo): (f64, f64), alt: i32, kt: f64, tr: f64, vr: i32, amp: f32, squawk: u16| SynthAircraft {
+    let mk = |icao: u32, cs: &str, (la, lo): (f64, f64), alt: i32, kt: f64, tr: f64, vr: i32, amp: f32, squawk: u16, cat: (u8, u8)| SynthAircraft {
         icao,
         callsign: cs.into(),
         lat: la,
@@ -931,13 +1003,18 @@ pub fn demo_fleet(lat: f64, lon: f64) -> Vec<SynthAircraft> {
         vertical_rate_fpm: vr,
         amplitude: amp,
         squawk,
+        category: cat,
+        selected_altitude_ft: alt,
+        qnh_hpa: 1013.6,
+        nacp: 9,
+        adsb_version: 2,
     };
     vec![
-        mk(0x48AB12, "LOT3KM", place(-30.0, -60.0), 36000, 450.0, 70.0, 0, 60.0, 0x2615),
-        mk(0x4CA7E2, "RYR82LA", place(40.0, 25.0), 14000, 300.0, 210.0, -1280, 45.0, 0x4231),
-        mk(0x3C6589, "DLH1626", place(10.0, 70.0), 38000, 470.0, 275.0, 0, 30.0, 0),
-        mk(0x471F2A, "WZZ1WR", place(-50.0, 20.0), 23000, 380.0, 340.0, 1600, 25.0, 0),
-        mk(0x48C1B4, "SPLKA", place(8.0, -12.0), 2500, 95.0, 120.0, 0, 70.0, 0x3412),
+        mk(0x48AB12, "LOT3KM", place(-30.0, -60.0), 36000, 450.0, 70.0, 0, 60.0, 0x2615, (4, 3)),
+        mk(0x4CA7E2, "RYR82LA", place(40.0, 25.0), 14000, 300.0, 210.0, -1280, 45.0, 0x4231, (4, 3)),
+        mk(0x3C6589, "DLH1626", place(10.0, 70.0), 38000, 470.0, 275.0, 0, 30.0, 0, (4, 5)),
+        mk(0x471F2A, "WZZ1WR", place(-50.0, 20.0), 23000, 380.0, 340.0, 1600, 25.0, 0, (4, 3)),
+        mk(0x48C1B4, "SPLKA", place(8.0, -12.0), 2500, 95.0, 120.0, 0, 70.0, 0x3412, (4, 7)),
     ]
 }
 
@@ -989,6 +1066,11 @@ mod tests {
             vertical_rate_fpm: 1024,
             amplitude,
             squawk: 0,
+            category: (4, 0),
+            selected_altitude_ft: 36000,
+            qnh_hpa: 1013.6,
+            nacp: 9,
+            adsb_version: 2,
         }
     }
 
@@ -1052,6 +1134,48 @@ mod tests {
         assert_eq!(foreign, 0);
         let ac = ac.expect("aircraft at 11 dB");
         assert!(ac.callsign.is_some() && ac.lat.is_some() && ac.speed_kt.is_some(), "{ac:?}");
+    }
+
+    #[test]
+    fn target_state_and_operational_status_fill_the_quality_fields() {
+        let icao = 0x48AB12u32;
+        let mk17 = |m: Vec<(u64, usize)>| {
+            let mut f = vec![(17u64, 5), (5, 3), (icao as u64, 24)];
+            f.extend(m);
+            with_parity(pack(&f), 0)
+        };
+        // identification (TC4, CA5 = heavy) with the callsign
+        let id = {
+            let mut m = vec![(4u64, 5), (5, 3)];
+            for c in b"ABCD1234" {
+                m.push((CHARS.iter().position(|x| x == c).unwrap() as u64, 6));
+            }
+            mk17(m)
+        };
+        // target state (TC29 subtype 1): selected altitude 36000 ft (N=1126), QNH 1013.6 (N=268), NACp 9
+        let ts = mk17(vec![(29, 5), (1, 2), (0, 1), (0, 1), (1126, 11), (268, 9), (0, 1), (0, 1), (0, 9), (9, 4), (0, 1), (0, 2), (0, 9)]);
+        // operational status (TC31 subtype 0): ADS-B version 2, NACp 9
+        let ops = mk17(vec![(31, 5), (0, 3), (0, 16), (0, 16), (2, 3), (0, 1), (9, 4), (0, 2), (0, 2), (0, 1), (0, 1), (0, 1), (0, 1)]);
+        // through the full chain: modulation, a frequency offset, noise, demodulation
+        let mut rng = Lcg(5);
+        let n = 500_000usize;
+        let mut x: Vec<Complex32> = (0..n).map(|_| Complex32::new(4.0 * rng.gauss(), 4.0 * rng.gauss())).collect();
+        let mut at = 2000;
+        for f in [&id, &ts, &ops, &id, &ts, &ops] {
+            let y = modulate(f, 60.0, rng.next(), (rng.next() - 0.5) * 200e3, rng.next() * 6.28);
+            for (i, v) in y.iter().enumerate() {
+                x[at + i] += *v;
+            }
+            at += 3000;
+        }
+        let (frames, ap) = Demodulator::new().push(&x);
+        let mut t = Tracker::new();
+        t.add(&frames, &ap, FS);
+        let list = t.aircraft(1.0, f64::INFINITY);
+        let ac = list.iter().find(|a| a.icao == "48AB12").expect("aircraft");
+        assert_eq!((ac.category, ac.adsb_version, ac.nav_accuracy), (Some("heavy"), Some(2), Some(9)), "{ac:?}");
+        assert_eq!(ac.selected_altitude_ft, Some(36000), "{ac:?}");
+        assert!((ac.qnh_hpa.unwrap() - 1013.6).abs() < 0.5, "{:?}", ac.qnh_hpa);
     }
 
     #[test]
