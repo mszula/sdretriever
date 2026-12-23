@@ -15,7 +15,6 @@ import { NAV_SCREENS, SCREENS, dialOf, screenOf, type ScreenId } from "../screen
 import { kindShort, shownFreq, type Entry } from "../signals.ts";
 import { liveBands, PRESETS, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
-import { ProjectLinks } from "./About.tsx";
 import { DEFAULT_VIEW, Dial, fullView, zoomed, type Hover, type View } from "./Dial.tsx";
 import { Logo } from "./Mark.tsx";
 import { IconButton, Key, LinkButton, SplitKey, Tag } from "./ui.tsx";
@@ -58,11 +57,6 @@ export function Glass({ page, entries, selected, view, onView }: Props) {
           <Logo size={small ? 36 : 44} />
           <RadioStatus />
           <ScanKey page={page} />
-          {!lit && page === "overview" && (
-            <div className="around">
-              <ProjectLinks />
-            </div>
-          )}
         </div>
         <div className="scale">
           <Dial
@@ -265,7 +259,7 @@ function Readout({ hover, view, onView }: { hover: Hover | null; view: View; onV
 
 // ---------- the pages ----------
 
-function PageKeys({ page, entries }: { page: Page; entries: Entry[] }) {
+export function PageKeys({ page, entries }: { page: Page; entries: Entry[] }) {
   const snap = useStore();
   const ref = useRef<HTMLElement>(null);
   const counted = entries.filter((e) => !e.spur && !e.emitter?.hidden);

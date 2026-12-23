@@ -1,6 +1,6 @@
-// "Around you": the first page. Without a radio it says what SDRetriever does and offers the demo; with one, what is on
-// the air, by group, in names (stations, networks, aircraft, sensors) rather than frequencies, and what changed
-// lately. The spectrum with every raw signal is a page of its own.
+// "Around you": the first page once a radio is connected (Landing.tsx is the one before): what is on the air, by group,
+// in names (stations, networks, aircraft, sensors) rather than frequencies, and what changed lately. The spectrum with
+// every raw signal is a page of its own.
 import { useMemo, useState } from "react";
 
 import { dmeName } from "../analogue.ts";
@@ -17,7 +17,6 @@ import { heardDevices, ismFacts, ismModel, type HeardDevice } from "../ism.ts";
 import { brand, freqText, tvName } from "../names.ts";
 import { gsmName } from "../plmn.ts";
 import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
-import type { RadioKind } from "../radio/radios.ts";
 import { go, href, linkTo } from "../router.ts";
 import { dabBlockCentre, NAV_SCREENS, screenOf, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
@@ -27,14 +26,11 @@ import { recent } from "../aircraft.ts";
 import { modesHeard } from "../voice.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
-import { AboutParts } from "./About.tsx";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
-import { DemoDial } from "./DemoDial.tsx";
 import { JournalLine } from "./Journal.tsx";
-import { Mark } from "./Mark.tsx";
 import { openCard } from "./parts.tsx";
 import { Signature } from "./Signature.tsx";
-import { Button, Field, Key, LinkButton, More, PageHead, Part } from "./ui.tsx";
+import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
@@ -48,7 +44,6 @@ const byStrength = (a: Entry, b: Entry) => b.s.peak_db - a.s.peak_db;
 export function Home({ entries }: { entries: Entry[] }) {
   const snap = useStore();
   const radios = Object.values(snap.radios);
-  if (!radios.length) return <Welcome />;
 
   const real = entries.filter((e) => !e.spur && !e.emitter?.hidden);
   // with a name: a signal checked and found unidentified counts among those below, not here
@@ -486,62 +481,3 @@ function Recent() {
   );
 }
 
-/** Before any radio: what SDRetriever is, how to start, the demo for anyone without one (or without WebUSB), and the
- *  project behind it. */
-function Welcome() {
-  const snap = useStore();
-  const connect = (kind?: RadioKind) => void store.connect(kind).catch(() => {});
-  const demo = `${import.meta.env.BASE_URL}?demo`;
-  return (
-    <>
-      <div className="start">
-        <div>
-          <h1 className="t-title">{tr("What's on the air around you")}</h1>
-          <p className="lede">
-            {tr("Plug in a HackRF or an RTL-SDR. SDRetriever sweeps the band and tells you what it hears: radio and TV stations, cell towers, Wi-Fi, aircraft and weather sensors.")}
-          </p>
-          {snap.usbSupported ? (
-            <>
-              <div className="acts">
-                <Key big onClick={() => connect("hackrf")}>
-                  {tr("Connect {radio}", { radio: "HackRF" })}
-                </Key>
-                <Key big light onClick={() => connect("rtlsdr")}>
-                  {tr("Connect {radio}", { radio: "RTL-SDR" })}
-                </Key>
-                <Key big light onClick={() => connect()}>
-                  {tr("Another radio")}
-                </Key>
-              </div>
-              <p>
-                {tr("No radio at hand?")}{" "}
-                <a className="link" href={demo}>
-                  {tr("Try the demo")}
-                </a>
-                , {tr("with synthetic signals and no hardware.")}
-              </p>
-            </>
-          ) : (
-            <>
-              <a className="key big" href={demo}>
-                {tr("Try the demo")}
-              </a>
-              <p>{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>
-            </>
-          )}
-        </div>
-        <Mark size={300} />
-      </div>
-      <section className="demo" aria-label={tr("The dial in the demo")}>
-        <DemoDial />
-        <div className="say">
-          <span>{tr("The dial in the demo")}</span>
-          <a className="link" href={demo}>
-            {tr("Open the demo")}
-          </a>
-        </div>
-      </section>
-      <AboutParts />
-    </>
-  );
-}

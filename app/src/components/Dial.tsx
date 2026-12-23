@@ -39,9 +39,9 @@ type Props = {
 };
 
 /** The height of a row of names, and the space above the first. */
-export const ROW = 19;
-export const TOP = 4;
-export const FLAG_FONT = "600 13px 'Radio Canada Variable', 'Segoe UI', system-ui, sans-serif";
+const ROW = 19;
+const TOP = 4;
+const FLAG_FONT = "600 13px 'Radio Canada Variable', 'Segoe UI', system-ui, sans-serif";
 
 export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T>(null);
@@ -80,7 +80,7 @@ export function useLivePaint(paint: () => void, deps: unknown[]) {
 }
 
 let ruler: CanvasRenderingContext2D | null = null;
-export function textWidth(text: string): number {
+function textWidth(text: string): number {
   ruler ??= document.createElement("canvas").getContext("2d");
   if (!ruler) return text.length * 6.6;
   ruler.font = FLAG_FONT;
@@ -265,7 +265,7 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
 }
 
 /** What is printed under a dial: the scale and the strip of the band plan. */
-export function Print({ ax, base, bands }: { ax: Axis; base: number; bands: Strip[] }) {
+function Print({ ax, base, bands }: { ax: Axis; base: number; bands: Strip[] }) {
   const { width } = ax;
   return (
     <>
@@ -329,10 +329,10 @@ function OutOfReach({ p, ax, out, top, height }: { p: Axis["parts"][0]; ax: Axis
 
 // ---------- the strip of the band plan ----------
 
-export type Strip = { key: string; x0: number; x1: number; ink: string | undefined; label: string | null };
+type Strip = { key: string; x0: number; x1: number; ink: string | undefined; label: string | null };
 
 /** Bands that touch and print in the same ink are one stripe; its label is the band plan's, when it fits. */
-export function bandStrip(ax: Axis): Strip[] {
+function bandStrip(ax: Axis): Strip[] {
   const out: Strip[] = [];
   let run: { x0: number; ink: string; labels: Map<string, number> } | null = null;
   const end = (x1: number) => {

@@ -77,6 +77,38 @@
   --heat-4: #f6b42c;
   --heat-5: #fff0bf;
 
+  /* the first page and "About the project": the same night in both themes, and the inks brighter than on paper, for
+     dark letters to stand on */
+  --night: #160b1e;
+  --night-2: #2c1a39;
+  --night-bar: #0d0513;
+  --night-line: #3f2e4d;
+  --night-ink: #f4eef7;
+  --night-ink-2: #cdbfd8;
+  --plum: #4a1a5a;
+  --plum-2: #6b2f7d;
+  --gold-edge: #a4680c;
+  --show-radio: #ff7d14;
+  --show-air: #1fb6f5;
+  --show-voice: #12b8ad;
+  --show-tv: #b27af2;
+  --show-cell: #5c8dff;
+  --show-data: #5cc23a;
+  --show-wifi: #fa69ae;
+  --show-floor: #4b3659;
+  --show-red: #e5402c;
+  --show-red-2: #c22f1d;
+  --show-red-3: #f7674f;
+
+  /* what the radios in the pictures are made of */
+  --case: #5a4270;
+  --case-2: #3f2e4d;
+  --case-light: #e0d6e8;
+  --case-light-2: #b9a8c6;
+  --case-teal: #2c6f79;
+  --case-teal-2: #1d4d55;
+  --coffee: #59361c;
+
   /* over any face and any ground: a pointer on it, a finger on it, out of use */
   --hover: color-mix(in oklab, currentColor 10%, transparent);
   --press: color-mix(in oklab, currentColor 20%, transparent);
@@ -147,3 +179,11 @@
 [data-fam="cell"] { --fam: var(--paint-cell); --fam-lit: var(--paint-cell-lit); }
 [data-fam="data"] { --fam: var(--paint-data); --fam-lit: var(--paint-data-lit); }
 [data-fam="wifi"] { --fam: var(--paint-wifi); --fam-lit: var(--paint-wifi-lit); }
+/* and on the night of the first page */
+.show [data-fam="radio"] { --fam: var(--show-radio); }
+.show [data-fam="air"] { --fam: var(--show-air); }
+.show [data-fam="voice"] { --fam: var(--show-voice); }
+.show [data-fam="tv"] { --fam: var(--show-tv); }
+.show [data-fam="cell"] { --fam: var(--show-cell); }
+.show [data-fam="data"] { --fam: var(--show-data); }
+.show [data-fam="wifi"] { --fam: var(--show-wifi); }

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { AboutParts, Footer } from "./components/About.tsx";
+import { About, Footer } from "./components/About.tsx";
 import { DEFAULT_VIEW, fullView, type View } from "./components/Dial.tsx";
 import { Glass } from "./components/Glass.tsx";
 import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
+import { Landing } from "./components/Landing.tsx";
 import { Receiver } from "./components/Receiver.tsx";
 import { ScreenHeader, ScreenSummary } from "./components/Screens.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
@@ -15,7 +16,7 @@ import { Waterfall } from "./components/Waterfall.tsx";
 import { dronesOf } from "./drones.ts";
 import { tr, trn } from "./i18n.ts";
 import { heardDevices } from "./ism.ts";
-import { go, select, useRoute, type Page } from "./router.ts";
+import { go, isDemo, select, useRoute, type Page } from "./router.ts";
 import { SCREENS, screenOf } from "./screens.ts";
 import { currentEntries, findEntry, type Entry } from "./signals.ts";
 import { store, useStore } from "./store.ts";
@@ -41,6 +42,7 @@ export function App() {
     [snap.radios, snap.sessionStart, snap.inventoryVersion, snap.bandPlan],
   );
   const selected = findEntry(entries, selection);
+  const alone = useAlone();
 
   useEffect(() => {
     document.title = page === "overview" ? "SDRetriever" : `${title(page)} - SDRetriever`;
@@ -100,12 +102,7 @@ export function App() {
       </>
     );
   } else if (page === "about") {
-    content = (
-      <>
-        <PageHead title={title(page)} />
-        <AboutParts />
-      </>
-    );
+    content = <About />;
   } else {
     const mine = entries.filter((e) => screenOf(e) === page);
     const devices = heardDevices(entries, store.devicesBeside());
@@ -118,11 +115,12 @@ export function App() {
     );
   }
 
+  if (page === "overview" && !Object.keys(snap.radios).length) return <div className="app">{alone && <Landing entries={entries} />}</div>;
   return (
     <div className="app">
       <Glass page={page} entries={entries} selected={selected} view={view} onView={setView} />
       <div className="desk" data-card={selected ? "open" : undefined}>
-        <main className="main" key={page}>
+        <main className={page === "about" ? "show" : "main"} key={page}>
           {content}
         </main>
         {selected && (
@@ -135,6 +133,19 @@ export function App() {
       <Receiver />
     </div>
   );
+}
+
+/** Whether no radio is about to connect by itself, as the demo and the radios allowed earlier do a moment after the page
+ *  opens. Until then there is nothing to show: the first page would only flash. */
+function useAlone(): boolean {
+  const [alone, setAlone] = useState(false);
+  useEffect(() => {
+    const yes = () => setAlone(true);
+    const late = setTimeout(yes, 1500);
+    if (!isDemo()) void Promise.resolve(navigator.usb?.getDevices()).then((d) => d?.length || yes(), yes);
+    return () => clearTimeout(late);
+  }, []);
+  return alone;
 }
 
 const WATERFALL_KEY = "sdretriever.waterfall";
