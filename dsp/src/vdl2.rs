@@ -871,7 +871,7 @@ impl Summary {
     pub fn add(&mut self, b: &Burst) {
         self.bursts += 1;
         if b.rs_ok > 0 {
-            constellation::keep(&mut self.points, &b.points, 20_000);
+            constellation::keep_burst(&mut self.points, &b.points, 20_000);
         }
         for f in &b.frames {
             self.frames += 1;
@@ -1267,14 +1267,23 @@ mod tests {
         // as in weak_bursts: 0.45 is about 14 dB over the noise in the channel
         let fs = 250e3;
         let bursts: Vec<_> = (0..6).map(|k| (0.02 + 0.08 * k as f64, vec![acars_frame(0x48AE12, 0x290A3C, "SP-LWA", "H1", "LO3916", "FUEL 12.4")])).collect();
-        let mer = |noise: f32| {
-            let s = report(&synth_capture(&bursts, 0.6, fs, 0.0, 300.0, noise, 4), fs, 0.0).expect("bursts");
+        // `fall`: the level drops 10 dB from the first burst to the last, the noise with it, as from aircraft further
+        // and further away
+        let mer = |noise: f32, fall: bool| {
+            let mut iq = synth_capture(&bursts, 0.6, fs, 0.0, 300.0, noise, 4);
+            let n = iq.len() as f32;
+            if fall {
+                iq.iter_mut().enumerate().for_each(|(i, v)| *v *= 1.0 - 0.684 * i as f32 / n);
+            }
+            let s = report(&iq, fs, 0.0).expect("bursts");
             let c = s.constellation().expect("constellation");
             assert_eq!((c.modulation, c.ideal.len()), ("d8psk", 16));
             c.mer_db
         };
-        let (clean, noisy) = (mer(0.05), mer(0.45));
+        let (clean, noisy, falling) = (mer(0.05, false), mer(0.45, false), mer(0.05, true));
         assert!(clean > 25.0 && (11.0..18.0).contains(&noisy), "{clean} {noisy}");
+        // each burst on its own level
+        assert!((falling - clean).abs() < 1.5, "{clean} {falling}");
     }
 }
 

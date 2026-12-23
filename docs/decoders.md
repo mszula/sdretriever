@@ -36,7 +36,9 @@ And analysis starts after 20 HackRF sweeps: with 8, about 130 of 61,000 bins of 
 `constellation.rs` measures what a decoder's symbols look like once the decoder has demodulated and read the signal.
 It takes the points where the receiver decides on them, on the decoder's own carrier and clock, finds the best gain
 and the nearest ideal point for each one, and gives the modulation error ratio (ETSI TR 101 290, 9.11) plus up to 640
-points for the card. Only a decoder that read something hands its points over, so that picture is never a guess. A
+points for the card. Bursts and frames go in each at its own level, brought to unit power, so that transmitters near
+and far gather on the same points. Only a decoder that read something hands its points over, so that picture is never
+a guess. A
 signal no decoder named gets the picture of the blind analysis instead (below), and the card calls its modulation
 an estimate.
 
@@ -59,6 +61,9 @@ an estimate.
 | P25, YSF | the four levels of C4FM, from the frames that passed their checks |
 | NXDN, dPMR, M17 | the four levels of 4FSK, likewise |
 | POCSAG, FLEX | two levels, or FLEX's four, from batches and frames that passed their checks |
+| Zigbee | the chips of O-QPSK, each in-phase chip with the quadrature one a chip later, turned onto the phase of their symbol, from frames whose check sequence held |
+| Z-Wave | the two levels at 9.6 and 40 kbit/s, from frames whose check held (at 100 kbit/s an eye, below) |
+| UAT | the two levels of every bit of frames whose Reed–Solomon code held |
 
 One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
 signal shows only that of the carrier it is on.
@@ -100,6 +105,7 @@ samples of half a symbol and d the deviation in radians a sample, and the tests 
 | Bluetooth LE | advertising packets whose CRC held, at 4 MS/s |
 | AIS | the messages whose CRC held, from the discriminator at its 9600 bit/s channel |
 | RS41 | the first 800 bits of frames that parsed, from the NFM audio at 24 kHz, whose scale the receiver knows |
+| Z-Wave | frames at 100 kbit/s (BT 0.6) whose CRC held, from the discriminator at about 400 kHz |
 
 D-STAR, read by the shared digital voice listener, has no eye yet.
 
@@ -107,7 +113,8 @@ A carrier that is off, a wrong clock or multipath shows as clouds that turn, sme
 MER is the signal-to-noise ratio at the decisions, but a decoder's loops can set a ceiling of their own: the DMR
 discriminator and its filters reach about 22 dB on a clean signal, and Iridium's fast carrier loop about 18 dB. The
 pagers' filter, which sums one symbol while the transmitter's raised cosine spreads it into the next, stops at about
-16 to 19 dB, so their picture tells a weak signal from a strong one only below that.
+16 to 19 dB, so their picture tells a weak signal from a strong one only below that. UAT's two samples a bit, and
+the filter that keeps out the noise, stop a clean signal at about 18 dB.
 
 ### Blind analysis
 

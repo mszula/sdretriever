@@ -306,7 +306,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         let seg = filtered(&seg, &crate::filter::lowpass(65, 22e3, RATE));
         let Some((sym, p)) = demodulate(&seg) else { continue };
         found += 1;
-        constellation::keep(&mut points, &p, 20_000);
+        constellation::keep_burst(&mut points, &p, 20_000);
         alerts.extend(alert(&sym));
     }
     if alerts.is_empty() && found < 3 {
@@ -486,15 +486,22 @@ mod tests {
     #[test]
     fn the_bursts_constellation() {
         let fs = 1.0e6;
-        let mer = |snr: f64| {
-            let iq = synth(fs, 40e3, 1.0, 25e3, crate::voice::noise_for(snr, 0.09, 40e3, fs), 60.0, 2);
+        // `fall`: the level drops 10 dB over the capture, the noise with it, as from a satellite going down
+        let mer = |snr: f64, fall: bool| {
+            let mut iq = synth(fs, 40e3, 1.0, 25e3, crate::voice::noise_for(snr, 0.09, 40e3, fs), 60.0, 2);
+            let n = iq.len() as f32;
+            if fall {
+                iq.iter_mut().enumerate().for_each(|(i, v)| *v *= 1.0 - 0.684 * i as f32 / n);
+            }
             let c = report(&iq, fs, 0.0).and_then(|r| r.constellation).expect("constellation");
             assert_eq!((c.modulation, c.ideal.len()), ("dqpsk", 8));
             c.mer_db
         };
-        let (weak, strong) = (mer(14.0), mer(26.0));
+        let (weak, strong, falling) = (mer(14.0, false), mer(26.0, false), mer(26.0, true));
         // the decoder's fast carrier loop and its clock to a sample hold a strong signal to about 18 dB
         assert!(weak > 10.0 && strong > weak + 3.0, "{weak} {strong}");
+        // each burst on its own level
+        assert!((falling - strong).abs() < 1.5, "{strong} {falling}");
     }
 
     #[test]

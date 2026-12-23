@@ -284,6 +284,16 @@ pub(crate) fn keep<T: Copy>(into: &mut Vec<T>, more: &[T], most: usize) {
     }
 }
 
+/// The same for the points of one burst or frame, brought to unit power first: transmitters near and far, each at
+/// its own level, would otherwise stretch every point of the constellation along its own direction.
+pub(crate) fn keep_burst(into: &mut Vec<Complex32>, burst: &[Complex32], most: usize) {
+    let power = burst.iter().map(|p| p.norm_sqr()).sum::<f32>() / burst.len().max(1) as f32;
+    if power > 0.0 && power.is_finite() {
+        let g = power.sqrt().recip();
+        keep(into, &burst.iter().map(|p| p * g).collect::<Vec<_>>(), most);
+    }
+}
+
 // ---------- Gaussian frequency shift keying ----------
 
 /// What a decoder of Gaussian FSK read, drawn as an eye diagram.

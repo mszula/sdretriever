@@ -6,6 +6,10 @@
 //! between multiples of 62.5 kHz, settled together with the timing by the symbol's own waveform. Every later symbol
 //! goes to the best of sixteen waveforms, and the frame check sequence (CRC-16) decides whether the frame counts.
 //!
+//! The card's constellation is the chips': each pair, I where its half-sine peaks and Q a chip later where its own
+//! does, on the phase of the symbol they belong to. Those are QPSK's four points, and where the standard measures a
+//! transmitter's error vector too.
+//!
 //! Only the MAC header is read, which goes out in the clear, and a beacon's description of its network. What the
 //! devices tell each other is encrypted in both systems and is not looked at. The network layer's first octets tell
 //! Zigbee (Zigbee specification 05-3474, 3.3.1) from Thread (6LoWPAN, RFC 6282, under the MAC's own encryption).
@@ -13,6 +17,7 @@
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::Constellation;
 use crate::filter::{ComplexDecimator, lowpass, resample_poly};
 use crate::fm::Mixer;
 
@@ -84,6 +89,8 @@ pub struct Packet {
     pub snr_db: f32,
     /// Without the check sequence.
     pub bytes: Vec<u8>,
+    /// Its chips as QPSK points, a pair of them each.
+    pub chips: Vec<Complex32>,
 }
 
 fn at(x: &[Complex32], t: f64) -> Complex32 {
@@ -237,19 +244,23 @@ fn frame(x: &[Complex32], t: f64, f: f64, channel: u8, refs: &[[Complex32; SYM]]
     // one crystal makes both the carrier and the chips, so the frequency error says how fast its symbols come
     let step = SYM as f64 / (1.0 + f * FS / channel_hz(channel));
     let (mut signal, mut total) = (0f64, 0f64);
+    let mut points = Vec::new();
+    let turned = |u: f64| at(x, u) * Complex32::from_polar(1.0, (-2.0 * std::f64::consts::PI * (f * u).fract()) as f32);
     let mut symbol = |k: usize| -> Option<u8> {
         let from = t + k as f64 * step;
-        if from + step + 1.0 > x.len() as f64 {
+        // the last chip's Q pulse reaches a chip into the next symbol
+        if from + step * 33.0 / 32.0 + 1.0 > x.len() as f64 {
             return None;
         }
-        let w: [Complex32; SYM] = std::array::from_fn(|n| {
-            let u = from + n as f64 * step / SYM as f64;
-            at(x, u) * Complex32::from_polar(1.0, (-2.0 * std::f64::consts::PI * (f * u).fract()) as f32)
-        });
-        let fit = |r: &[Complex32; SYM]| w.iter().zip(r).map(|(a, b)| a * b.conj()).sum::<Complex32>().norm_sqr();
-        let (s, top) = refs.iter().map(fit).enumerate().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let w: [Complex32; SYM] = std::array::from_fn(|n| turned(from + n as f64 * step / SYM as f64));
+        let corr = |r: &[Complex32; SYM]| w.iter().zip(r).map(|(a, b)| a * b.conj()).sum::<Complex32>();
+        let (s, top) = refs.iter().map(|r| corr(r).norm_sqr()).enumerate().max_by(|a, b| a.1.total_cmp(&b.1))?;
         signal += (top / refs[s].iter().map(|v| v.norm_sqr()).sum::<f32>()) as f64;
         total += w.iter().map(|v| v.norm_sqr() as f64).sum::<f64>();
+        // the symbol's phase, and its chips where their pulses peak: I at 2m + 1, Q at 2m + 2
+        let back = Complex32::from_polar(1.0, -corr(&refs[s]).arg());
+        let chip = |c: f64| turned(from + c * step / 32.0) * back;
+        points.extend((0..16).map(|m| Complex32::new(chip(2.0 * m as f64 + 1.0).re, chip(2.0 * m as f64 + 2.0).im)));
         Some(s as u8)
     };
     // the rest of the preamble, then the start of frame delimiter 0xA7, low half first
@@ -276,7 +287,7 @@ fn frame(x: &[Complex32], t: f64, f: f64, channel: u8, refs: &[[Complex32; SYM]]
     bytes.truncate(len - 2);
     let snr = signal / (total - signal).max(signal * 1e-4);
     let end = t + (k + 2 * (len + 1)) as f64 * step;
-    Some((Packet { t: t / FS, channel, offset_hz: f * FS, snr_db: 10.0 * snr.log10() as f32, bytes }, end))
+    Some((Packet { t: t / FS, channel, offset_hz: f * FS, snr_db: 10.0 * snr.log10() as f32, bytes, chips: points }, end))
 }
 
 // ---------- the MAC header ----------
@@ -411,6 +422,9 @@ pub struct Network {
     pub offset_hz: f64,
     pub first_s: f64,
     pub last_s: f64,
+    /// Its frames' chips as QPSK points, spread over all of them.
+    #[serde(skip)]
+    pub chips: Vec<Complex32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -419,6 +433,18 @@ pub struct Report {
     /// Frames with a good check sequence, acknowledgements included.
     pub packets: u32,
     pub seconds: f64,
+    /// The chips of the networks' frames.
+    pub constellation: Option<Constellation>,
+}
+
+/// Chips kept a network.
+const CHIPS: usize = 20_000;
+
+/// The constellation of the networks' chips.
+pub fn constellation(networks: &[Network]) -> Option<Constellation> {
+    let mut all = Vec::new();
+    networks.iter().for_each(|n| crate::constellation::keep(&mut all, &n.chips, CHIPS));
+    crate::constellation::measure("oqpsk", 2, &all, &crate::constellation::square(4))
 }
 
 /// Groups frames by network.
@@ -428,12 +454,13 @@ pub fn networks(packets: &[Packet]) -> Vec<Network> {
         let Some(h) = header(&p.bytes) else { continue };
         let Some(pan) = h.pan else { continue };
         let i = out.iter().position(|n| n.pan == pan && n.channel == p.channel).unwrap_or_else(|| {
-            out.push(Network { kind: None, pan, channel: p.channel, ext_pan: None, name: None, joinable: None, nodes: Vec::new(), packets: 0, snr_db: f32::MIN, offset_hz: 0.0, first_s: p.t, last_s: p.t });
+            out.push(Network { kind: None, pan, channel: p.channel, ext_pan: None, name: None, joinable: None, nodes: Vec::new(), packets: 0, snr_db: f32::MIN, offset_hz: 0.0, first_s: p.t, last_s: p.t, chips: Vec::new() });
             out.len() - 1
         });
         let n = &mut out[i];
         n.packets += 1;
         n.last_s = p.t;
+        crate::constellation::keep_burst(&mut n.chips, &p.chips, CHIPS);
         n.kind = n.kind.or(h.kind);
         if p.snr_db > n.snr_db {
             (n.snr_db, n.offset_hz) = (p.snr_db, p.offset_hz);
@@ -460,7 +487,9 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Report> {
     } else {
         inside.iter().flat_map(|&(c, off)| frames(&channel(iq, fs, off), c, off, &refs)).collect()
     };
-    (!packets.is_empty()).then(|| Report { networks: networks(&packets), packets: packets.len() as u32, seconds: iq.len() as f64 / fs })
+    let networks = networks(&packets);
+    let constellation = constellation(&networks);
+    (!packets.is_empty()).then(|| Report { networks, packets: packets.len() as u32, seconds: iq.len() as f64 / fs, constellation })
 }
 
 // ---------- a synthetic transmitter ----------
@@ -609,6 +638,46 @@ mod tests {
         }
         let n = report(&x, fs, centre).map_or(0, |r| r.packets);
         assert!(n >= 24, "{n} of 30");
+    }
+
+    #[test]
+    fn the_chips_make_a_qpsk_constellation() {
+        // a frame from a crystal 40 ppm off, at three levels over the noise in the 2 MHz it takes, decoded at 8 and at
+        // 20 MS/s; a clean one stops where reading the chips between samples does
+        let cases = [
+            (8e6, 2473e6, 2e6, 8f32, 9f32, 13f32),
+            (8e6, 2473e6, 2e6, 15.0, 15.0, 20.0),
+            (8e6, 2473e6, 2e6, 30.0, 24.0, 33.0),
+            (20e6, 2412e6, 3e6, 15.0, 14.0, 21.0),
+        ];
+        for (fs, centre, off, snr, least, most) in cases {
+            let mut x = noise((0.012 * fs) as usize, 1.0, snr as u64);
+            let amp = (2.0f32 * 2e6 / fs as f32).sqrt() * 10f32.powf(snr / 20.0);
+            add_frame(&mut x, fs, 0.002, &zigbee_data(0x1234, 1, 0, 9, 80), off, 40.0, amp);
+            let r = report(&x, fs, centre).expect("a frame");
+            let c = r.constellation.expect("its chips");
+            assert_eq!((c.modulation, c.dims), ("oqpsk", 2));
+            // 16 points a symbol: the delimiter, the length, 17 octets of headers, 80 of payload and the check
+            // sequence, and those of the preamble after where the search locked on
+            let after = 2 + 2 * (1 + 17 + 80 + 2);
+            assert!((16 * after..=16 * (after + 8)).contains(&(c.symbols as usize)), "{snr} dB: {} points", c.symbols);
+            assert!((least..most).contains(&c.mer_db), "{snr} dB at {fs}: MER {}", c.mer_db);
+        }
+    }
+
+    #[test]
+    fn a_near_device_and_a_far_one_share_the_constellation() {
+        // 10 dB apart: each frame on its own level, so the points gather as the weaker one's noise lets them
+        let (fs, centre) = (8e6, 2473e6);
+        let mut x = noise((0.016 * fs) as usize, 1.0, 11);
+        for (i, (snr, ppm)) in [(30f32, 15.0), (20.0, -25.0), (30.0, 15.0), (20.0, -25.0)].into_iter().enumerate() {
+            let amp = (2.0f32 * 2e6 / fs as f32).sqrt() * 10f32.powf(snr / 20.0);
+            add_frame(&mut x, fs, 0.001 + i as f64 * 0.0035, &zigbee_data(0x1234, 1 + i as u16 % 2, 0, i as u8, 40), 2e6, ppm, amp);
+        }
+        let r = report(&x, fs, centre).expect("frames");
+        let c = r.constellation.expect("their chips");
+        assert_eq!(r.packets, 4);
+        assert!((21.0..27.0).contains(&c.mer_db), "MER {}", c.mer_db);
     }
 
     #[test]

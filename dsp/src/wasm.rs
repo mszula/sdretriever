@@ -507,6 +507,9 @@ impl Identified {
             .or_else(|| own(self.meteor.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.orbcomm.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.wpan.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.zwave.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.uat.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.drm.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -529,6 +532,7 @@ impl Identified {
             .or_else(|| own(self.ble.as_ref().and_then(|r| r.eye.as_ref())))
             .or_else(|| own(self.ais.as_ref().and_then(|r| r.eye.as_ref())))
             .or_else(|| own(self.sonde.as_ref().and_then(|r| r.eye.as_ref())))
+            .or_else(|| own(self.zwave.as_ref().and_then(|r| r.eye.as_ref())))
     }
 
     /// LTE and 5G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
@@ -567,9 +571,12 @@ fn wpan_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widt
         let at = crate::wpan::channel_hz(n.channel) - center_hz;
         let gap = |i: &usize| ((offsets[*i] - at).abs() - widths[*i] / 2.0).max(0.0);
         let Some(i) = (0..offsets.len()).min_by(|a, b| gap(a).total_cmp(&gap(b))) else { continue };
-        let own = out[i].get_or_insert(crate::wpan::Report { networks: Vec::new(), packets: 0, seconds: r.seconds });
+        let own = out[i].get_or_insert(crate::wpan::Report { networks: Vec::new(), packets: 0, seconds: r.seconds, constellation: None });
         own.packets += n.packets;
         own.networks.push(n);
+    }
+    for r in out.iter_mut().flatten() {
+        r.constellation = crate::wpan::constellation(&r.networks);
     }
     out
 }
@@ -587,7 +594,10 @@ fn zwave_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], wid
     for n in r.networks {
         let at = n.freq_hz - center_hz;
         let Some(i) = (0..offsets.len()).min_by(|&a, &b| near(a, at).total_cmp(&near(b, at))).filter(|&i| near(i, at) < 60e3) else { continue };
-        out[i].get_or_insert(crate::zwave::Report { networks: Vec::new() }).networks.push(n);
+        out[i].get_or_insert(crate::zwave::Report { networks: Vec::new(), constellation: None, eye: None }).networks.push(n);
+    }
+    for r in out.iter_mut().flatten() {
+        (r.constellation, r.eye) = (crate::zwave::constellation(&r.networks), crate::zwave::eye(&r.networks));
     }
     out
 }

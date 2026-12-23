@@ -15,7 +15,9 @@
 //! The way in: a short-time spectrum says when each channel is busy, so that a quiet band costs next to nothing.
 //! Busy stretches go through a discriminator at a few carriers side by side (two devices that answer each other can
 //! be 50 kHz apart), the end of the preamble and the delimiter are found by correlation, and the symbols are averaged
-//! over their middle with the timing tracked on the edges.
+//! over their middle with the timing tracked on the edges. Those means, each frame's on its own carrier and deviation,
+//! are the card's constellation at R1 and R2: two levels of FSK. R3's Gaussian filter runs each symbol into the next,
+//! so its frames give the eye instead (constellation.rs), from the frequency sample by sample.
 //!
 //! The format is the Recommendation's, which leaves the frequencies to the regions: those are from published lists of
 //! the regions. Which tone is a 1 and the XOR were compared with rtl-zwave and waving-z, receivers of others.
@@ -24,6 +26,7 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::constellation::{Constellation, Eye};
 use crate::filter::{ComplexDecimator, cs8_to_complex, lowpass};
 use crate::fm::Mixer;
 
@@ -40,11 +43,13 @@ pub struct Rate {
     longest: usize,
     /// How long an edge takes: the standard deviation of the pulse, in symbols.
     edge: f64,
+    /// The bandwidth-time product of the Gaussian filter, where there is one.
+    bt: Option<f64>,
 }
 
-pub static R1: Rate = Rate { kbps: 9.6, baud: 19.2e3, manchester: true, deviation: 20e3, longest: 64, edge: 0.05 };
-pub static R2: Rate = Rate { kbps: 40.0, baud: 40e3, manchester: false, deviation: 20e3, longest: 64, edge: 0.08 };
-pub static R3: Rate = Rate { kbps: 100.0, baud: 100e3, manchester: false, deviation: 29e3, longest: 170, edge: 0.22 };
+pub static R1: Rate = Rate { kbps: 9.6, baud: 19.2e3, manchester: true, deviation: 20e3, longest: 64, edge: 0.05, bt: None };
+pub static R2: Rate = Rate { kbps: 40.0, baud: 40e3, manchester: false, deviation: 20e3, longest: 64, edge: 0.08, bt: None };
+pub static R3: Rate = Rate { kbps: 100.0, baud: 100e3, manchester: false, deviation: 29e3, longest: 170, edge: 0.22, bt: Some(0.6) };
 
 struct Channel {
     hz: f64,
@@ -124,11 +129,42 @@ pub struct Network {
     pub last_s: f64,
     /// Its strongest frame over the noise in 100 kHz.
     pub snr_db: f32,
+    /// Its frames' symbols as decided at R1 and R2, a frame's carrier at 0 and its deviation at 1, a 1 below.
+    #[serde(skip)]
+    pub levels: Vec<f32>,
+    /// The frequency through its first frames at R3, Hz sample by sample, and the samples in a symbol.
+    #[serde(skip)]
+    pub gaussian: Vec<Vec<f32>>,
+    #[serde(skip)]
+    pub sps: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub networks: Vec<Network>,
+    /// The symbols of the networks' frames at R1 and R2.
+    pub constellation: Option<Constellation>,
+    /// The eye of their frames at R3.
+    pub eye: Option<Eye>,
+}
+
+/// Symbols kept a network.
+const LEVELS: usize = 20_000;
+/// Frames at R3 kept a network for the eye.
+const GAUSSIAN: usize = 16;
+
+/// The constellation of the networks' symbols at R1 and R2.
+pub fn constellation(networks: &[Network]) -> Option<Constellation> {
+    let mut all = Vec::new();
+    networks.iter().for_each(|n| crate::constellation::keep(&mut all, &n.levels, LEVELS));
+    crate::constellation::fsk("fsk2", &all, 2)
+}
+
+/// The eye of the networks' frames at R3, all of them through one discriminator.
+pub fn eye(networks: &[Network]) -> Option<Eye> {
+    let sps = networks.iter().find(|n| !n.gaussian.is_empty())?.sps;
+    let stretches: Vec<&[f32]> = networks.iter().filter(|n| n.sps == sps).flat_map(|n| n.gaussian.iter().map(|v| &v[..])).collect();
+    crate::constellation::eye("gfsk", &stretches, sps, R3.bt?, Some(1.0))
 }
 
 /// Whether any Z-Wave channel lies between the two frequencies.
@@ -282,6 +318,12 @@ impl Discriminator {
         Self { fs: f1, sum }
     }
 
+    /// The frequency sample by sample from `from` to `to`, Hz.
+    fn hz(&self, from: f64, to: f64) -> Vec<f32> {
+        let (a, b) = ((from as usize).max(1), (to as usize).min(self.sum.len()));
+        (a..b).map(|i| (self.sum[i] - self.sum[i - 1]) as f32).collect()
+    }
+
     /// Mean frequency over `w` samples around `t`.
     fn mean(&self, t: f64, w: f64) -> Option<f32> {
         let at = |t: f64| {
@@ -346,6 +388,8 @@ struct Symbols<'a> {
     carrier: f32,
     deviation: f32,
     last: f32,
+    /// Each symbol as it was decided, before the clamp.
+    seen: Vec<f32>,
 }
 
 impl Symbols<'_> {
@@ -353,7 +397,9 @@ impl Symbols<'_> {
     fn next(&mut self) -> Option<f32> {
         let w = MIDDLE * self.sps;
         let soft = |v: f32| ((self.carrier - v) / self.deviation).clamp(-1.5, 1.5);
-        let v = soft(self.d.mean(self.t, w)?);
+        let mean = self.d.mean(self.t, w)?;
+        self.seen.push((self.carrier - mean) / self.deviation);
+        let v = soft(mean);
         if v * self.last < 0.0 {
             // the middle of an edge reads zero when it is where it should be
             let mid = soft(self.d.mean(self.t - self.sps / 2.0, w)?);
@@ -390,6 +436,10 @@ struct Frame {
     at_s: f64,
     freq_hz: f64,
     snr_db: f32,
+    /// The symbols as decided, or at R3 the frequency through the frame.
+    levels: Vec<f32>,
+    /// Samples a symbol in `levels` at R3.
+    sps: f64,
 }
 
 /// The header of the frame whose octets come next (figures 8-5 to 8-8).
@@ -442,8 +492,9 @@ fn header(s: &mut Symbols, three: bool) -> Option<Header> {
 }
 
 /// Frames at one rate in a stretch that has been through the discriminator: with the time of the delimiter's end and
-/// of their own (its samples), and the carrier.
-fn frames(d: &Discriminator, rate: &Rate, three: bool) -> Vec<(Header, f64, f64, f32)> {
+/// of their own (its samples), the carrier, and the symbols as decided, or for R3 the frequency from the delimiter to
+/// the end.
+fn frames(d: &Discriminator, rate: &Rate, three: bool) -> Vec<(Header, f64, f64, f32, Vec<f32>)> {
     let start = Start::new(rate);
     let sps = d.fs / rate.baud;
     let w = MIDDLE * sps;
@@ -487,10 +538,11 @@ fn frames(d: &Discriminator, rate: &Rate, three: bool) -> Vec<(Header, f64, f64,
             continue;
         }
         let from = u + n * sps;
-        let mut s = Symbols { d, rate, t: from, sps, carrier, deviation, last: -1.0 };
+        let mut s = Symbols { d, rate, t: from, sps, carrier, deviation, last: -1.0, seen: Vec::new() };
         let next = match header(&mut s, three) {
             Some(h) => {
-                out.push((h, from, s.t, carrier));
+                let seen = if rate.bt.is_some() { d.hz(u, s.t) } else { s.seen };
+                out.push((h, from, s.t, carrier, seen));
                 s.t
             }
             None => from,
@@ -539,7 +591,7 @@ fn all_frames(len: usize, fs: f64, center_hz: f64, read: impl Fn(usize, &mut [Co
                     }
                     let d = Discriminator::new(&x, f1, half, dec);
                     for rate in rates {
-                        for (header, from, to, off) in frames(&d, rate, c.three) {
+                        for (header, from, to, off, levels) in frames(&d, rate, c.three) {
                             // the first filter is four of its output's samples late
                             let sample = |t: f64| a as f64 + (t / d.fs - 4.0 / f1) * fs;
                             let f = Frame {
@@ -548,6 +600,8 @@ fn all_frames(len: usize, fs: f64, center_hz: f64, read: impl Fn(usize, &mut [Co
                                 at_s: sample(from) / fs,
                                 freq_hz: center_hz + offset + carrier + off as f64,
                                 snr_db: activity.snr_db(sample(from), sample(to)),
+                                levels,
+                                sps: d.fs / rate.baud,
                             };
                             // the same one through the next filter, whatever that made of it
                             if !out.iter().any(|o| (o.at_s - f.at_s).abs() < 1e-3 && (o.freq_hz - f.freq_hz).abs() < 10e3) {
@@ -596,6 +650,11 @@ fn networks(frames: &[Frame]) -> Vec<Network> {
             let mut nodes: Vec<u8> = own.iter().filter(counts).map(|f| f.header.source).collect();
             nodes.sort();
             nodes.dedup();
+            let mut levels = Vec::new();
+            own.iter().filter(|f| f.rate.bt.is_none()).for_each(|f| crate::constellation::keep(&mut levels, &f.levels, LEVELS));
+            let r3: Vec<&&Frame> = own.iter().filter(|f| f.rate.bt.is_some()).take(GAUSSIAN).collect();
+            let sps = r3.first().map_or(0.0, |f| f.sps);
+            let gaussian = r3.iter().filter(|f| f.sps == sps).map(|f| f.levels.clone()).collect();
             Some(Network {
                 home,
                 freq_hz: best.freq_hz,
@@ -605,6 +664,9 @@ fn networks(frames: &[Frame]) -> Vec<Network> {
                 first_s: own[0].at_s,
                 last_s: own[own.len() - 1].at_s,
                 snr_db: best.snr_db,
+                levels,
+                gaussian,
+                sps,
             })
         })
         .collect()
@@ -612,7 +674,8 @@ fn networks(frames: &[Frame]) -> Vec<Network> {
 
 fn report(frames: Vec<Frame>) -> Option<Report> {
     let networks = networks(&frames);
-    (!networks.is_empty()).then_some(Report { networks })
+    let (constellation, eye) = (constellation(&networks), eye(&networks));
+    (!networks.is_empty()).then_some(Report { networks, constellation, eye })
 }
 
 /// Z-Wave networks on every channel inside a capture centred on `center_hz`; None when there were none.
@@ -796,6 +859,28 @@ mod tests {
                 assert!((n.freq_hz - hz).abs() < 3e3, "{} {fs}: {} for {hz}", rate.kbps, n.freq_hz);
                 assert!((n.snr_db - 14.0).abs() < 1.5, "{}", n.snr_db);
             }
+        }
+    }
+
+    #[test]
+    fn two_levels_or_an_eye() {
+        // R1 sums a symbol of 19.2 kBd and R2 one of 40, so both stand well above the noise in 100 kHz, and R2 stops
+        // near 29 dB; R3's frames make an eye instead
+        let (fs, channel, ppm) = (2.4e6, 868.42e6, 20.0);
+        let center = channel - 0.21 * fs;
+        for (rate, snr, least, most) in [(&R1, 10.0, 21f32, 29f32), (&R1, 40.0, 40.0, 45.0), (&R2, 10.0, 15.0, 22.0), (&R2, 40.0, 26.0, 32.0)] {
+            let x = capture(rate, 4, fs, channel * (1.0 + ppm * 1e-6) - center, ppm, snr, 4);
+            let r = scan(&x, fs, center).expect("frames");
+            let c = r.constellation.expect("their symbols");
+            assert_eq!((c.modulation, c.dims, r.eye.is_none()), ("fsk2", 1, true));
+            assert!((least..=most).contains(&c.mer_db) && c.symbols >= 4 * 128, "{} at {snr} dB: {c:?}", rate.kbps);
+        }
+        for (snr, least, most) in [(10.0, 0.3f32, 0.45f32), (40.0, 0.0, 0.07)] {
+            let x = capture(&R3, 4, fs, channel * (1.0 + ppm * 1e-6) - center, ppm, snr, 4);
+            let r = scan(&x, fs, center).expect("frames");
+            let e = r.eye.expect("an eye");
+            assert!(r.constellation.is_none() && (least..most).contains(&e.error), "{snr} dB: {}", e.error);
+            assert!((27e3..30e3).contains(&e.deviation_hz.unwrap()) && e.symbols >= 4 * 120, "{e:?}");
         }
     }
 

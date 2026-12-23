@@ -2,7 +2,8 @@
 //! 18,000 ft may report themselves on 978 MHz instead of Mode S at 1090 MHz, and ground stations send weather and the
 //! traffic their radars see back up (FIS-B, TIS-B) in the first part of every second.
 //!
-//! Binary CPFSK at 1.041667 Mbit/s, ±312.5 kHz, read here as the sign of the frequency. A frame opens with a 36-bit
+//! Binary CPFSK at 1.041667 Mbit/s, ±312.5 kHz, read here as the sign of the frequency, which at each bit of a frame
+//! whose code held is also the card's constellation: two levels of FSK. A frame opens with a 36-bit
 //! sync (an uplink's is a downlink's turned over), then octets under a Reed–Solomon code over GF(256): 30 in a short
 //! aircraft frame (18 of data), 48 in a long one (34), 552 in a ground uplink, as six blocks of 92 (72 of data)
 //! interleaved octet by octet. A frame counts only when its code holds.
@@ -18,6 +19,7 @@ use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
 use crate::adsb::Aircraft;
+use crate::constellation::Constellation;
 use crate::filter::{ComplexDecimator, lowpass, taps_for};
 use crate::fm::Mixer;
 use crate::rs::ReedSolomon;
@@ -45,7 +47,12 @@ pub struct Report {
     pub stations: u32,
     pub seconds: f64,
     pub aircraft: Vec<Aircraft>,
+    /// The bits of those frames, as the frequency at each.
+    pub constellation: Option<Constellation>,
 }
+
+/// Bits kept for the constellation.
+const LEVELS: usize = 20_000;
 
 struct Codes {
     short: ReedSolomon,
@@ -122,12 +129,15 @@ fn settle(f: &[f32], p: usize, sps: f64, up: bool) -> (f64, f32, f32) {
     (start, (hi + lo) / 2.0, ((hi - lo) / 2.0).max(1e-6))
 }
 
-/// `n` bits from `start` on, the bit clock following them.
-fn read_bits(f: &[f32], start: f64, n: usize, sps: f64, dc: f32, unit: f32) -> Vec<bool> {
+/// `n` bits from `start` on, the bit clock following them; and the frequency at each, the sync's middle at 0 and its
+/// swing at 1.
+fn read_bits(f: &[f32], start: f64, n: usize, sps: f64, dc: f32, unit: f32) -> (Vec<bool>, Vec<f32>) {
     let mut out = Vec::with_capacity(n);
+    let mut levels = Vec::with_capacity(n);
     let mut t = start;
     for k in 0..n {
         let v = (at(f, t) - dc) / unit;
+        levels.push(v);
         let b = v > 0.0;
         if k > 0 && b != out[k - 1] {
             // where the frequency crosses its middle between them is where the bit begins
@@ -137,7 +147,7 @@ fn read_bits(f: &[f32], start: f64, n: usize, sps: f64, dc: f32, unit: f32) -> V
         out.push(b);
         t += sps;
     }
-    out
+    (out, levels)
 }
 
 fn octets(bits: &[bool]) -> Vec<u8> {
@@ -283,13 +293,15 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let mut r = Report { seconds: iq.len() as f64 / fs, ..Report::default() };
     let mut sky: BTreeMap<String, Aircraft> = BTreeMap::new();
     let mut stations = HashSet::new();
+    let mut levels = Vec::new();
     let mut from = 2;
     while let Some((p, up)) = find_sync(&hard, from, last, sps) {
         let (start, dc, unit) = settle(&f, p, sps, up);
         let data = start + SYNC_BITS as f64 * sps;
         let room = (((f.len() as f64 - data) / sps) as usize).saturating_sub(2);
         let n = if up { UPLINK * 8 } else { LONG * 8 }.min(room / 8 * 8);
-        let b = octets(&read_bits(&f, data, n, sps, dc, unit));
+        let (bits, soft) = read_bits(&f, data, n, sps, dc, unit);
+        let b = octets(&bits);
         let len = if up {
             (b.len() == UPLINK).then(|| uplink(&b, &codes)).flatten().map(|u| {
                 r.uplinks += 1;
@@ -308,10 +320,14 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             })
         };
         from = match len {
-            Some(len) => data as usize + frame_end(len * 8),
+            Some(len) => {
+                crate::constellation::keep(&mut levels, &soft[..len * 8], LEVELS);
+                data as usize + frame_end(len * 8)
+            }
             None => p + 1,
         };
     }
+    r.constellation = crate::constellation::fsk("fsk2", &levels, 2);
     r.stations = stations.len() as u32;
     r.aircraft = sky.into_values().collect();
     (r.frames + r.uplinks > 0).then_some(r)
@@ -462,6 +478,17 @@ mod tests {
             assert_eq!((a.positions, a.frames["UAT"]), (2, 2));
             let b = r.aircraft.iter().find(|a| a.icao == "A6789A").unwrap();
             assert!(b.callsign.is_none() && b.altitude_ft == Some(12_000) && (b.lat.unwrap() + 10.5).abs() < 1e-4, "{b:?}");
+            // every bit of the five frames, two uplinks and three aircraft frames, one of them long
+            let c = r.constellation.as_ref().expect("the bits");
+            assert_eq!((c.modulation, c.symbols), ("fsk2", 2 * 552 * 8 + (48 + 30 + 30) * 8));
+            assert!((12.0..16.0).contains(&c.mer_db), "{fs}: {}", c.mer_db);
+        }
+        // two samples a bit and the filter that keeps out the noise stop a clean signal near 18 dB
+        for (snr, least, most) in [(10.0, 9f32, 13f32), (45.0, 17.0, 20.0)] {
+            let (fs, frames) = (2_280_000.0, vec![(0.0102, uplink_frame(7, 1)), (0.0302, aircraft_frame(&ONE, true))]);
+            let x = synth(&frames, 0.05, fs, 0.2 * fs + 6000.0, crate::voice::noise_for(snr, 0.09, 1.3e6, fs), 40.0, 5);
+            let c = report(&x, fs, 0.2 * fs).and_then(|r| r.constellation).expect("the bits");
+            assert!((least..most).contains(&c.mer_db), "{snr} dB: {}", c.mer_db);
         }
     }
 
