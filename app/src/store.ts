@@ -1832,6 +1832,7 @@ class Store {
           dsc: r.dsc,
           packet: r.packet,
           drm: r.drm,
+          video: r.video,
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,

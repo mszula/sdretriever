@@ -293,6 +293,7 @@ struct Multiplex {
     dvbt: Option<crate::dvbt::Report>,
     isdbt: Option<crate::isdbt::Report>,
     atsc: Option<crate::atsc::Report>,
+    video: Option<crate::video::Report>,
 }
 
 /// FEC blocks a look at a DVB-T2 multiplex decodes at most, on the way to the names of its services: about a second
@@ -329,9 +330,17 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
             classify::confirm_atsc(&mut classification, r);
         }
     }
+    // a channel that is no digital multiplex may still carry analogue TV (or video in FM)
+    let mut video = None;
+    if !matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc") {
+        video = crate::video::report(iq, fs, 0.0, width);
+        if let Some(r) = &video {
+            classify::confirm_video(&mut classification, r);
+        }
+    }
     classify::realistic(&mut classification, center_hz);
-    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc")
-        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc })
+    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "analog_tv" | "fm_video")
+        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc, video })
 }
 
 /// One target's result from an IQ capture.
@@ -401,6 +410,8 @@ struct Identified {
     packet: Option<crate::g3ruh::Report>,
     /// DRM on the long, medium and short waves: the multiplex and its services' labels.
     drm: Option<crate::drm::Report>,
+    /// Analogue video, AM or FM: its lines, colour and sound, never its picture.
+    video: Option<crate::video::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
     /// That frequency on the service's channel raster, when the class has one and it is close.
@@ -460,6 +471,7 @@ impl Identified {
             dsc: None,
             packet: None,
             drm: None,
+            video: None,
             freq_hz: None,
             channel_hz: None,
             width_hz: None,
@@ -644,8 +656,9 @@ impl Identifier {
         for (i, ((off, w), key)) in offsets.iter().zip(widths).zip(keys).enumerate() {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
-                    freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz),
-                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some()).then_some(center_hz),
+                    freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz).or(m.video.as_ref().map(|v| center_hz + v.carrier_offset_hz)),
+                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some() || m.video.is_some()).then_some(center_hz),
+                    video: m.video.clone(),
                     dvbt2: m.dvbt2.clone(),
                     dvbt: m.dvbt.clone(),
                     isdbt: m.isdbt.clone(),
@@ -971,6 +984,15 @@ impl Identifier {
             if let Some(r) = btc.as_ref().filter(|_| *w < 4e6 && wifi.is_none() && ble.is_none() && wpan.is_none() && !classification.class.contains("wifi")) {
                 classify::confirm_btc(&mut classification, r);
             }
+            // analogue video, AM or FM, in a wide signal nothing else has named
+            let video = if *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && wifi.is_none() && dab.is_none() {
+                crate::video::report(&iq, fs, *off, *w)
+            } else {
+                None
+            };
+            if let Some(r) = &video {
+                classify::confirm_video(&mut classification, r);
+            }
             classify::realistic(&mut classification, center_hz + off);
             // the frequency, measured in the capture and put on the service's raster
             let (freq_hz, channel_hz) = match classification.class {
@@ -1055,6 +1077,8 @@ impl Identifier {
                     (f0, f0.and_then(|v| snap(v, 0.0, 1e3, 300.0)))
                 }
                 "packet" => (packet_at.map(|a| center_hz + a), None),
+                // the vision carrier, or the middle of an FM signal
+                "analog_tv" | "fm_video" => (video.as_ref().map(|v| center_hz + v.carrier_offset_hz), None),
                 "zwave" => {
                     let best = zwave.as_ref().and_then(|r| r.networks.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
                     (best.map(|n| n.freq_hz), None)
@@ -1112,7 +1136,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, freq_hz, channel_hz, width_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz });
         }
         out
     }
@@ -1352,6 +1376,12 @@ impl NarrowListener {
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
+}
+
+/// The demo's FPV camera: colour video in FM (PAL, 625 lines) with its sound at 6.5 MHz, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_fm_video(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    to_cs8(&crate::video::synth::fm(fs, offset_hz, seconds, 625, true, 6.5, 3e6, 20e-6, 0.03, seed as u64))
 }
 
 /// A made-up AM broadcaster: a carrier that never stops, with music on it (`music`) or speech.
@@ -2444,6 +2474,28 @@ mod demo_tests {
         let cs8 = synth_am(fs, 11.9e6 - centre, 1.5, 3);
         let out = Identifier::new().identified(&cs8, fs, centre, &[11.9e6 - centre], &[20e3], vec!["am".into()]);
         assert!(out[0].drm.is_none() && out[0].classification.class != "drm", "{:?}", out[0].classification);
+    }
+
+    /// Analogue TV in a UHF channel's capture names every piece of the channel; an FPV camera on 5.8 GHz in a wide
+    /// capture is video in FM, and the same at 100 MHz, where no such video exists, is suspected of being an image.
+    #[test]
+    fn analogue_video_is_told_by_its_lines() {
+        let (fs, centre) = (64e6 / 7.0, 618e6);
+        let x = crate::video::synth::am(fs, -2.75e6, 0.12, 625, true, 5.5, 0.0, 0.02, 1);
+        let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &[-2.75e6, 0.4e6, 2.75e6], &[1.2e6, 1.2e6, 0.3e6], vec!["a".into(), "b".into(), "c".into()]);
+        for o in &out {
+            assert_eq!((o.classification.class, o.classification.family), ("analog_tv", "tv"), "{:?}", o.classification);
+            assert_eq!(o.channel_hz, Some(centre));
+            assert!((o.freq_hz.unwrap() - 615.25e6).abs() < 2e3, "{:?}", o.freq_hz);
+            assert_eq!(o.video.as_ref().map(|v| (v.colour, v.system)), Some((Some("PAL"), Some("B/G"))));
+        }
+        let fs = 20e6;
+        let cs8 = synth_fm_video(fs, 0.5e6, 0.08, 2);
+        for (centre, family) in [(5740e6, "data"), (100e6, "unknown")] {
+            let out = Identifier::new().identified(&cs8, fs, centre, &[0.5e6], &[14e6], vec!["fpv".into()]);
+            let c = &out[0].classification;
+            assert_eq!((c.class, c.family), ("fm_video", family), "{centre}: {c:?}");
+        }
     }
 
     /// AM broadcasters on the short waves, music or speech, are named so from a capture beside the sweep's target; the

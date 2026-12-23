@@ -1,7 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { getLang, num, tr, trn } from "./i18n.ts";
-import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VideoReport, WifiNetwork } from "./radio/protocol.ts";
 import { nrBand } from "./carriers.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isMeter } from "./meters.ts";
@@ -96,6 +96,8 @@ const CLASS_LABELS: Record<string, string> = {
   wifi_dsss: "Wi-Fi 802.11b",
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
   get drm() { return tr("Digital DRM radio"); },
+  get analog_tv() { return tr("Analogue TV"); },
+  get fm_video() { return tr("Analogue video (FM)"); },
   get dab() { return tr("DAB+ multiplex"); },
   dvbt2: "DVB-T2",
   dvbt: "DVB-T",
@@ -131,7 +133,7 @@ const GNSS_BANDS: Record<number, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport },
+  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport; video?: VideoReport },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -191,6 +193,11 @@ export function classLabel(
   if (c.class === "dvbt" && c.dvbt) return `DVB-T, ${c.dvbt.mode}, ${c.dvbt.constellation}`;
   if (c.class === "isdbt" && c.isdbt) return `${c.isdbt.sound ? "ISDB-TSB" : "ISDB-T"}, ${c.isdbt.layers.map((l) => l.modulation).join(" + ")}`;
   if (c.class === "atsc") return "ATSC 1.0, 8VSB";
+  // the standard as it is written: "PAL B/G", "NTSC M"
+  if ((c.class === "analog_tv" || c.class === "fm_video") && c.video) {
+    const standard = [c.video.colour, c.video.system].filter(Boolean).join(" ");
+    return standard ? `${CLASS_LABELS[c.class]}, ${standard}` : CLASS_LABELS[c.class];
+  }
   if (c.class === "dab" && c.dab) {
     const n = c.dab.services.filter((s) => s.label).length;
     const name = c.dab.ensemble ? `${c.dab.ensemble} (DAB+)` : tr("DAB+ multiplex");
@@ -313,6 +320,12 @@ export function evidenceText(e: Evidence): string | null {
       return e.value < 0.95 ? tr("carrier only while talking ({pct}% of the time)", { pct: num(e.value * 100) }) : tr("carrier always on");
     case "am_no_speech":
       return tr("no speech in the capture");
+    case "video_lines":
+      return trn(e.value, "{n} line", "{n} lines");
+    case "video_sync_us":
+      return tr("line sync {us} µs", { us: num(e.value, 1) });
+    case "video_colour":
+      return tr("colour {system}", { system: e.detail ?? "" });
     case "pulse_code": {
       const msgs = trn(e.value, "pulse analysis, {n} packet", "pulse analysis, {n} packets");
       return e.detail ? `${msgs} (${e.detail.replace(/_/g, " ")})` : msgs;

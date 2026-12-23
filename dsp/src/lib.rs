@@ -78,6 +78,7 @@ pub mod tetra;
 pub mod turbo;
 pub mod uat;
 pub mod v2x;
+pub mod video;
 pub mod vdl2;
 pub mod voice;
 pub mod vor;

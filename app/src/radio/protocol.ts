@@ -744,6 +744,29 @@ export type IsdbtReport = {
 /** ATSC 1.0 from its field syncs and pilot (`atsc::Report`). */
 export type AtscReport = { fields: number; sync_quality: number; pilot_db: number; pilot_offset_hz: number; seconds: number };
 
+/** dsp/src/video.rs: Report, analogue video told by its lines. Never the picture. */
+export type VideoReport = {
+  /** "am": broadcast TV (vestigial sideband); "fm": FPV and wireless cameras, amateur TV. */
+  modulation: "am" | "fm";
+  lines: 525 | 625;
+  field_hz: number;
+  line_hz: number;
+  /** Width of the line sync pulse (4.7 µs by every standard). */
+  sync_us: number;
+  /** Harmonics of the line rate that stood out, of 20. */
+  harmonics: number;
+  /** "PAL", "NTSC", "PAL-M" or "PAL-N", when a colour subcarrier shows. */
+  colour: string | null;
+  /** The sound subcarrier above the vision carrier (AM) or in the baseband (FM), MHz. */
+  sound_mhz: number | null;
+  /** Broadcast TV's system from its lines and sound: "B/G", "I", "D/K", "L", "M" or "N". */
+  system: string | null;
+  /** Sync tips at the most power: broadcast TV everywhere but in System L. */
+  negative: boolean;
+  /** The vision carrier (AM) or the middle of the signal (FM) against the centre of the capture. */
+  carrier_offset_hz: number;
+};
+
 /** dsp/src/lora_mac.rs: LoRaWan. */
 export type LoRaWan = {
   mtype: string;
@@ -1219,6 +1242,7 @@ export type Identified = {
   dsc: DscReport | null;
   packet: PacketReport | null;
   drm: DrmReport | null;
+  video: VideoReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
   /** That frequency on the service's channel raster, when it has one. */

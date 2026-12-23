@@ -1,6 +1,7 @@
-// Analogue FM voice (dsp/src/nfm.rs) and DME or TACAN beacons (dsp/src/dme.rs), as the cards and lists show them.
-import { num, tr } from "./i18n.ts";
-import type { DmeReport, FmVoiceReport } from "./radio/protocol.ts";
+// Analogue FM voice (dsp/src/nfm.rs), DME or TACAN beacons (dsp/src/dme.rs) and analogue video (dsp/src/video.rs), as
+// the cards and lists show them.
+import { num, tr, trn } from "./i18n.ts";
+import type { DmeReport, FmVoiceReport, VideoReport } from "./radio/protocol.ts";
 
 /** What was heard on an analogue channel: the squelch tone or code the latest capture that had one read, and whether
  *  speech was ever heard. */
@@ -31,6 +32,16 @@ export const dmeName = (d: DmeReport) => `${d.tacan ? "TACAN" : "DME"} ${d.chann
 
 /** The paired VHF frequency in MHz, as charts print it: "113.75" (in the user's notation). */
 export const pairedMhz = (d: DmeReport) => (d.paired_hz === null ? null : num(d.paired_hz / 1e6, 2));
+
+/** Analogue video's standard in a few words: "625 lines, PAL, B/G, sound 5.5 MHz". */
+export function videoFacts(v: VideoReport): string[] {
+  return [
+    trn(v.lines, "{n} line", "{n} lines"),
+    v.colour ?? tr("black and white"),
+    v.system,
+    v.sound_mhz !== null && tr("sound {mhz} MHz", { mhz: num(v.sound_mhz, 1) }),
+  ].filter((x): x is string => !!x);
+}
 
 export function dmeFacts(d: DmeReport): string[] {
   const paired = pairedMhz(d);

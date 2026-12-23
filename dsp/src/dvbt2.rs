@@ -271,6 +271,7 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, offset_hz: f64, max_blocks: u
     let s1_bits: Vec<Vec<u8>> = S1.iter().map(|h| hex_bits(h)).collect();
     let s2_bits: Vec<Vec<u8>> = S2.iter().map(|h| hex_bits(h)).collect();
     let mut p1s = Vec::new();
+    let mut ofdm = Vec::new();
     for &(at, _, c1, c2) in &found {
         // fractional offset: the C-A and A-B lags add up to 1024 samples, where the f_SH terms cancel
         let frac = (c1 * c2).arg() as f64 / (2.0 * std::f64::consts::PI * NA as f64) * fs;
@@ -287,6 +288,10 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, offset_hz: f64, max_blocks: u
             .unwrap_or(0);
         // descramble, then the sign of each step from one active carrier to the next is a sequence bit
         let u: Vec<Complex32> = CARRIERS.iter().zip(&scr).map(|(&k, &sc)| a[bin(k, shift)] * sc).collect();
+        // a P1 spreads its energy evenly over its 384 carriers; a lone carrier, or analogue TV's vision carrier,
+        // passes the correlation too, but piles it into a few
+        let (e2, e4) = u.iter().fold((0f64, 0f64), |(a, b), v| (a + v.norm_sqr() as f64, b + (v.norm_sqr() as f64).powi(2)));
+        ofdm.push(e2 * e2 / (384.0 * e4).max(1e-30) > 0.25);
         let mut soft = vec![0f32; 384];
         for i in 1..384 {
             soft[i] = (u[i] * u[i - 1].conj()).re;
@@ -301,6 +306,11 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, offset_hz: f64, max_blocks: u
             .unwrap();
         let (s2, c_s2) = (0..16u8).map(|v| (v, corr(&s2_bits[v as usize], 64, false))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
         p1s.push(P1 { at_us: at as f64 / fs * 1e6, s1, s2, quality: (c_s1 + c_s2) / norm, freq_offset_hz: frac + shift as f64 * fs / NA as f64 });
+    }
+    let found: Vec<_> = found.into_iter().zip(ofdm.iter().copied()).filter(|&(_, ok)| ok).map(|(f, _)| f).collect();
+    let p1s: Vec<P1> = p1s.into_iter().zip(ofdm.iter().copied()).filter(|&(_, ok)| ok).map(|(p, _)| p).collect();
+    if p1s.is_empty() {
+        return None;
     }
     // what most P1s said (an echo or a weak one may disagree)
     let mode = |f: &dyn Fn(&P1) -> u8| -> u8 {

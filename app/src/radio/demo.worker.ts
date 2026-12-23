@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video } from "../dsp/pkg/sdretriever_dsp.js";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -92,6 +92,7 @@ const SCENE: Emitter[] = [
   { mhz: 3050, widthKhz: 3000, db: 22, duty: 0.4 }, // a harbour's radar, every 2.5 s
   { mhz: 3649.56, widthKhz: 18000, db: 16, duty: 1 }, // 5G, band n78
   { mhz: 5180, widthKhz: 18000, db: 24, duty: 0.5 },
+  { mhz: 5740, widthKhz: 14000, db: 22, duty: 1 }, // an FPV drone's camera, analogue video in FM
   { mhz: 5900, widthKhz: 9000, db: 20, duty: 0.3 }, // ITS-G5's control channel: cars, a bus, a tram and a traffic light
 ];
 
@@ -249,6 +250,8 @@ const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: numbe
 const DFM_HZ = 405.3e6;
 const DRM_HZ = 13.81e6;
 const AM_STATION_HZ = 9.42e6;
+/** The FPV camera's channel (F1 of the usual 5.8 GHz raster). */
+const FPV_HZ = 5740e6;
 /** Just before the demo meter calls (every 8 s, from the third second on). */
 const METER_T0 = 2.8;
 /** Just before the demo gas meter calls (every 15 s, from the sixth second on). */
@@ -276,6 +279,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // the vehicles on 5.9 GHz, in a capture of their channel at its own rate
   if (fs === 10e6 && Math.abs(5900e6 - centerHz) < 1e3) {
     captured(id, synth_v2x(5900e6 - centerHz, seconds, id), fs, centerHz, 20);
+    return;
+  }
+  // the FPV camera, in a wide capture (the sweep may put its middle a few MHz off)
+  if (fs >= 8e6 && Math.abs(FPV_HZ - centerHz) < 6e6) {
+    captured(id, synth_fm_video(fs, FPV_HZ - centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
   // an AM broadcaster on short wave

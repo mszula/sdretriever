@@ -108,6 +108,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names and streams, the programme on now | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
+| Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, never the picture | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 
@@ -179,6 +180,25 @@ PLP's first four blocks all failed. The SDT comes every second or two, so a look
 look read, so the names come with a later one. The demo's multiplexes are made the same way forwards, from made-up
 transport streams. On a real multiplex with 64-QAM at 3/5, all 192 blocks of six frames decode with no errored
 packet; a 256-QAM PLP at 3/4 with an L1 MER of 8 dB does not decode.
+
+`video.rs` tells analogue video by its lines. Every standard sends 625 lines 25 times a second (15 625 Hz) or 525
+lines 29.97 or 30 times (15 734 or 15 750 Hz), each with a sync pulse 4.7 µs wide, so the video holds a comb of
+harmonics of the line rate. Broadcast TV is AM: a vision carrier stands far above the rest, and its envelope is the
+video. Video in FM is the instantaneous frequency of the whole signal. In either, at least 12 of the first 20 harmonics
+of a standard's line rate have to stand 10 dB above the floor between them. Folding the video at the line rate then
+shows one pulse a line, 3.5 to 6.5 µs wide at half its height, with the blanking level on both sides of it; a tone at
+the line rate, or a radar, has no such shape. The colour system comes from the colour subcarrier's line in the
+spectrum: PAL at 4.43 MHz (or PAL's pair of lines half the line rate either side of it), NTSC at 3.58 MHz, PAL-M and
+PAL-N near it. SECAM is not named, because its subcarriers sit on harmonics of the line rate, where the picture puts
+lines too. The sound subcarrier at 4.5, 5.5, 6.0 or 6.5 MHz, with the number of lines and the polarity of the sync,
+gives broadcast TV's system (B/G, I, D/K, L, M, N). Nothing rebuilds the picture: a camera's picture is someone's
+private life. The app tries it on a TV channel with no digital multiplex in it, and on any signal wider than 1.5 MHz
+that nothing else has named. Analogue TV goes to the TV page, video in FM to Devices. Video in FM is real only on the
+bands that FPV, wireless cameras and amateur TV use (70 cm, 0.9 to 1.4, 2.4, 3.3 and 5 to 6 GHz); elsewhere it is
+taken for a mirror image. DVB-T2's P1 detector, which an analogue vision carrier used to pass, now also wants the
+energy spread over its 384 carriers. Checked on synthetic PAL, NTSC and black and white video with drift and noise, a
+DVB-T multiplex, noise and a tone, and on 49 real recordings of Wi-Fi, LTE, 5G, DVB-T2 and VHF, where it finds
+nothing. No analogue transmitter has been heard yet.
 
 AM broadcasting exists only up to 26.1 MHz, so `am.rs` names an AM signal a broadcaster only below that, and only
 when its carrier stays up for the whole capture: two-way radio keys off between overs, and CB, just above, is voice.

@@ -31,7 +31,7 @@ import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
 import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
-import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz } from "../analogue.ts";
+import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz, videoFacts } from "../analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
 import { recent } from "../aircraft.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
@@ -745,8 +745,10 @@ function VoiceSummary({ entries, selected }: Props) {
   );
 }
 
-function DevicesSummary({ selected, all }: Props & { all: HeardDevice[] }) {
+function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[] }) {
   const snap = useStore();
+  // cameras and drones sending their picture in FM
+  const video = entries.filter((e) => e.identity?.class === "fm_video").sort(byFreq);
   // the same monitors hear aircraft and Bluetooth connections, which have their own pages
   const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
   const devices = all.filter((x) => !elsewhere(x.d.message));
@@ -832,12 +834,24 @@ function DevicesSummary({ selected, all }: Props & { all: HeardDevice[] }) {
           <p className="t-small muted">{tr("Smart home networks. You see which ones are there and how many devices talk, not what they say.")}</p>
         </Part>
       )}
+      {video.length > 0 && (
+        <Part title={tr("Analogue video")} note={trn(video.length, "{n} transmitter", "{n} transmitters")}>
+          <Rows
+            selected={selected}
+            items={video.map((e) => {
+              const v = e.identity!.video;
+              return { ...rowOf(e), name: freqText(shownFreq(e)), sub: v && videoFacts(v).join(", "), side: v ? when(v.at) : undefined };
+            })}
+          />
+          <p className="t-small muted">{tr("FPV drones and wireless cameras. Only the standard is read, never the picture.")}</p>
+        </Part>
+      )}
       {sensors.length > 0 && (
         <Part title={tr("Sensors and remotes")} note={trn(sensors.length, "{n} device", "{n} devices")}>
           <Rows selected={selected} items={rows(sensors)} />
         </Part>
       )}
-      {devices.length === 0 && <Nothing idle={tr("Sensors, remotes and LoRa nodes show up here. Start the scan or a monitor above.")} busy={tr("No device yet.")} />}
+      {devices.length === 0 && video.length === 0 && <Nothing idle={tr("Sensors, remotes and LoRa nodes show up here. Start the scan or a monitor above.")} busy={tr("No device yet.")} />}
     </>
   );
 }

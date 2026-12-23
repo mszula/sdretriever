@@ -256,6 +256,10 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // VHF, is not read)
         "drm" => &[(0.148, 26.2)],
         "am_broadcast" => &[(0.148, 26.2)],
+        // analogue TV from band I to the top of UHF, and amateur TV in AM on 23 cm
+        "analog_tv" => &[(41.0, 960.0), (1240.0, 1300.0)],
+        // video in FM: amateur TV from 70 cm up, wireless cameras and FPV on 0.9–1.4, 2.4, 3.3 and 5–6 GHz
+        "fm_video" => &[(420.0, 450.0), (900.0, 1400.0), (2300.0, 2500.0), (3100.0, 3500.0), (4900.0, 6100.0)],
         // 9600 bit/s packet: the amateur bands from 2 m up, where satellites send their telemetry too
         "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
@@ -305,7 +309,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -681,6 +685,20 @@ pub fn confirm_dect(c: &mut Classification, r: &crate::dect::Report) {
     c.family = "voice";
     c.confidence = if r.crc_ok > 0 { 0.99 } else { 0.8 };
     c.evidence.push(ev_d("dect_sync", r.syncs as f32, format!("{}", r.crc_ok)));
+}
+
+/// Analogue video whose line rate and line sync were read: broadcast TV in AM, or video in FM (FPV and wireless
+/// cameras, amateur TV), which goes with devices.
+pub fn confirm_video(c: &mut Classification, r: &crate::video::Report) {
+    let am = r.modulation == "am";
+    c.class = if am { "analog_tv" } else { "fm_video" };
+    c.family = if am { "tv" } else { "data" };
+    c.confidence = 0.9;
+    c.evidence.push(ev("video_lines", r.lines as f32));
+    c.evidence.push(ev("video_sync_us", r.sync_us));
+    if let Some(colour) = r.colour {
+        c.evidence.push(ev_d("video_colour", 1.0, colour.to_string()));
+    }
 }
 
 /// AM broadcasting exists only on the long, medium and short waves, up to the 11 m band.

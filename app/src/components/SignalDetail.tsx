@@ -25,7 +25,7 @@ import { arfcnHz, gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { isRadio, videoCodec } from "../tv.ts";
-import type { AtscReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
+import type { AtscReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, GsmReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { codeFacts, recent, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
@@ -63,10 +63,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -159,6 +159,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} />}
       {identity?.isdbt && <IsdbtBlock r={identity.isdbt} freq={freq} />}
       {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} />}
+      {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
       {identity?.class === "ais" && <AisBlock />}
@@ -814,6 +815,25 @@ function AtscBlock({ r, freq }: { r: AtscReport; freq: number }) {
     <Reads title={ch ? tr("{system}, channel {ch}", { system: "ATSC 1.0", ch }) : "ATSC 1.0"}>
       <p>{joined("8VSB", tr("pilot {db} dB above the signal", { db: num(r.pilot_db) }))}</p>
       <TvFooter bw={6} frames={trn(r.fields, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart")} />
+    </Reads>
+  );
+}
+
+/** Analogue video: its standard, never its picture (a camera's picture is someone's private life). */
+function VideoBlock({ v, freq }: { v: VideoReport & { at: number }; freq: number }) {
+  const name = v.modulation === "am" ? tr("Analogue TV") : tr("Analogue video (FM)");
+  const ch = v.modulation === "am" ? tvChannel(freq) : null;
+  return (
+    <Reads title={ch ? tr("{system}, channel {ch}", { system: name, ch }) : name}>
+      <Facts
+        rows={[
+          [tr("Picture"), joined(trn(v.lines, "{n} line", "{n} lines"), `${num(v.field_hz, 2)} Hz`, v.colour ?? tr("black and white"))],
+          v.system !== null && [tr("System"), v.system],
+          v.sound_mhz !== null && [tr("Sound"), `${num(v.sound_mhz, 1)} MHz`],
+          [tr("Last heard"), clock(v.at)],
+        ]}
+      />
+      <p className="t-small muted">{tr("Only the standard is read, never the picture.")}</p>
     </Reads>
   );
 }

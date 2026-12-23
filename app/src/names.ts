@@ -9,7 +9,7 @@ import { gsmName, operatorName } from "./plmn.ts";
 import { eotFacts, pagerFacts, pagerName } from "./paging.ts";
 import { station } from "./dsc.ts";
 import { drmName, serviceName } from "./drm.ts";
-import { dmeFacts, dmeName, fmVoiceFacts } from "./analogue.ts";
+import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
 import { DEFAULT_RADIO } from "./radio/radios.ts";
@@ -72,6 +72,7 @@ export function flagName(e: Entry): string | null {
   if (i.v2x) return v2xName(i.v2x);
   if (i.eot?.units.length === 1) return tr("End of train {unit}", { unit: i.eot.units[0].unit });
   if (i.drm) return drmName(i.drm) ?? "DRM";
+  if (i.class === "fm_video") return tr("Analogue video");
   if (i.class === "btc") return "Bluetooth";
   if (i.ism?.devices.length) {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
@@ -138,6 +139,7 @@ function readings(e: Entry): string {
   if (i.iridium?.satellites.length) return trn(i.iridium.satellites.length, "satellite {list}", "satellites {list}", { list: i.iridium.satellites.map((s) => s.id).join(", ") });
   if (i.fmVoice) return fmVoiceFacts(i.fmVoice).join(", ");
   if (i.dme) return dmeFacts(i.dme).join(", ");
+  if (i.video) return videoFacts(i.video).join(", ");
   if (i.radar) return radarFacts(i.radar).join(", ");
   if (i.v2x) return v2xFacts(i.v2x).join(", ");
   if (i.ble) return bleSummary(i.ble);
