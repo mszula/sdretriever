@@ -44,7 +44,40 @@ export function ConstellationBlock({ c, ink }: { c: Constellation; ink?: Ink }) 
           ]}
         />
       </div>
+      {c.carriers && <CarrierMer m={c.carriers} ink={ink} />}
     </Reads>
+  );
+}
+
+/** Highest MER drawn, as the DSP gives it at most. */
+const MER_TOP = 45;
+
+/** An OFDM channel's MER, a bar for each group of neighbouring carriers, the lowest on the left. */
+function CarrierMer({ m, ink }: { m: NonNullable<Constellation["carriers"]>; ink?: Ink }) {
+  const n = m.mer_db.length;
+  const half = (n * m.per_group * m.spacing_hz) / 2;
+  const mhz = (hz: number) => `${hz > 0 ? "+" : hz < 0 ? "−" : ""}${num(Math.abs(hz) / 1e6, Math.abs(hz) < 1e6 ? 2 : 1)} MHz`;
+  const at = (i: number) => (i + 0.5) * m.per_group * m.spacing_hz - half;
+  return (
+    <figure className="carrier-mer" data-fam={ink} title={tr("From the lowest carrier to the highest. A dip is where an echo fades the channel or something interferes there.")}>
+      <figcaption>{tr("MER across the channel")}</figcaption>
+      <svg viewBox={`0 0 ${n} ${MER_TOP}`} preserveAspectRatio="none" role="img" aria-label={tr("MER across the channel")}>
+        {m.mer_db.map((v, i) => {
+          if (v == null) return null;
+          const h = Math.max(0.5, Math.min(v, MER_TOP));
+          return (
+            <rect key={i} x={i + 0.12} width={0.76} y={MER_TOP - h} height={h}>
+              <title>{`${mhz(at(i))}: ${num(v, 1)} dB`}</title>
+            </rect>
+          );
+        })}
+      </svg>
+      <div className="carrier-mer-axis">
+        <span>{mhz(-half)}</span>
+        <span>0</span>
+        <span>{mhz(half)}</span>
+      </div>
+    </figure>
   );
 }
 

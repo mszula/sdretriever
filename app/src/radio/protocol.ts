@@ -1268,6 +1268,9 @@ export type Constellation = {
   freq_hz?: number;
   /** Measured on a modulation the signal alone suggested, not on a decoder's word. */
   blind?: boolean;
+  /** For OFDM, the MER across the channel: a group of `per_group` neighbouring carriers a value, from the lowest up,
+   *  null where too few cells fell (pilots, the middle carrier, another layer's segment). */
+  carriers?: { mer_db: (number | null)[]; per_group: number; spacing_hz: number };
 };
 
 /** dsp/src/constellation.rs: the eye of Gaussian frequency shift keying, whose filter leaves no points to show. Each

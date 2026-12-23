@@ -210,7 +210,7 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
             bitrate_mbps: (s as f64 * carriers * bits * rate_v * 188.0 / 204.0 / ts / 1e6) as f32,
         });
     }
-    let cells = cells(&sym, &cs, mode, &plan);
+    let cells = cells(&sym, &cs, mode, &plan, rate / sym.first().map_or(1, |s| s.len()) as f64);
     Some(Report {
         mode,
         guard: guard.into(),
@@ -228,7 +228,7 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
 /// The constellation of the layer with the most segments, from the demodulated symbols, the carriers that send one
 /// bit a symbol (TMCC and AC, left out) and each layer's (modulation, segments). Only when every segment is coherent:
 /// differential ones have no scattered pilots.
-fn cells(sym: &[Vec<Complex32>], binary: &[crate::ofdm::Binary], mode: u8, plan: &[(u8, usize)]) -> Option<Constellation> {
+fn cells(sym: &[Vec<Complex32>], binary: &[crate::ofdm::Binary], mode: u8, plan: &[(u8, usize)], spacing_hz: f64) -> Option<Constellation> {
     let n = sym.first()?.len();
     let per_seg = 108usize << (mode - 1);
     let kmax = 13 * per_seg;
@@ -286,11 +286,11 @@ fn cells(sym: &[Vec<Complex32>], binary: &[crate::ofdm::Binary], mode: u8, plan:
             let i = k.saturating_sub(off).min(smooth.len() - 1);
             let h = (smooth[i] * Complex32::from_polar(1.0, slope * k as f32)).sqrt();
             if h.norm_sqr() > 0.0 {
-                out.push(y[bin(k)] / h);
+                out.push((y[bin(k)] / h, k as u32));
             }
         }
     }
-    constellation::measure(name, 2, &out, &ideal)
+    constellation::measure_carriers(name, &out, kmax as u32 + 1, spacing_hz, &ideal)
 }
 
 /// An ISDB-T signal at its own rate (512/63 MHz for 6 MHz): 13 coherent segments in the standard's order with
@@ -449,6 +449,14 @@ mod tests {
             let y = received(&p, 0.0, 0.5, -3.6, 9.0, noise, 7);
             let c = report(&y, 48e6 / 7.0, None).expect("TMCC").cells.expect("cells");
             assert_eq!(c.modulation, "qam64");
+            // carrier by carrier: the middle segment is the other layer's, and the clock error spills most between the
+            // carriers far from the middle
+            let m = c.carriers.as_ref().expect("carriers");
+            let (n, v) = (m.mer_db.len(), |i: usize| m.mer_db[i].unwrap());
+            assert!(n == 96 && m.mer_db[n / 2].is_none() && (m.spacing_hz - 992.06).abs() < 0.1, "{m:?}");
+            if noise == 0.0 {
+                assert!(v(0) < v(n / 2 - 8) - 10.0 && v(n - 1) < v(n / 2 + 8) - 10.0, "{:?}", m.mer_db);
+            }
             c.mer_db
         };
         let (clean, a, b) = (mer(0.0), mer(0.03), mer(0.05));

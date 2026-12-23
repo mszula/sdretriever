@@ -71,6 +71,16 @@ the capture, is the carrier's, and each segment finds its own symbol timing, so 
 them. In OFDM a receiver's clock error spills between the carriers far from the middle: at 9 ppm it sets a ceiling of
 about 31 dB on ISDB-T's mode 3.
 
+The OFDM decoders whose cells cover the whole channel also give the MER carrier by carrier
+(`constellation::measure_carriers`): DAB, DVB-T, DVB-T2, ISDB-T and Wi-Fi. The card draws it as bars in at most 96
+groups of neighbouring carriers, the lowest on the left, so what one number averages away shows where it happens: an
+echo makes the channel rise and fall across it, and the noise with it, a narrow interferer takes a few carriers down,
+and a clock error the ones at both edges (ISDB-T's test finds 45 dB in the middle and 27 dB at the edges at 9 ppm). A
+group with fewer than 24 cells stays empty: the pilots, Wi-Fi's middle carrier, ISDB-T's segments of another layer.
+DVB-T2 follows each cell's carrier back through the frequency, time and cell interleavers; a rotated point takes its
+imaginary part from another carrier and counts for the carrier of its real part. LTE, 5G and NB-IoT have none: their
+points come from the broadcast channel alone, 72 or 240 subcarriers in the middle of the carrier.
+
 For frequency shift keying the levels come from the FM discriminator. What a tuning error adds and the scale are
 fitted to the nearest levels, not taken from the mean, since idle words and preambles leave the data unevenly spread.
 GMSK and GFSK have no such picture: their Gaussian filter spreads each symbol into its neighbours on purpose, so a

@@ -164,6 +164,11 @@
 .constellation line.ideal { stroke: var(--line-strong); stroke-dasharray: 3 3; }
 .constellation .axis { stroke: var(--line); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .constellation.eye { aspect-ratio: 1.25; }
+.carrier-mer { margin: 14px 0 0; color: var(--fam, var(--ink)); }
+.carrier-mer figcaption { margin-bottom: 4px; color: var(--ink-2); }
+.carrier-mer svg { display: block; width: 100%; height: 52px; fill: currentColor; border-bottom: 1px solid var(--line); }
+.carrier-mer rect { fill-opacity: 0.7; }
+.carrier-mer-axis { display: flex; justify-content: space-between; margin-top: 2px; color: var(--ink-2); font-size: 0.85em; font-variant-numeric: tabular-nums; }
 .constellation.eye polyline { fill: none; stroke: currentColor; stroke-opacity: 0.35; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .reach .axis { fill: none; }
 .reach .north { stroke: var(--line-strong); stroke-width: 2px; }

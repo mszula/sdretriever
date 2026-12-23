@@ -28,6 +28,9 @@ pub const UNIT: f32 = 40.0;
 const MOST_DB: f32 = 45.0;
 /// Symbols over which the carrier's phase is followed (an odd number, the symbol in the middle).
 const WINDOW: usize = 33;
+/// An OFDM channel's MER goes in at most this many groups of neighbouring carriers, each of this many cells or more.
+const GROUPS: usize = 96;
+const GROUP_LEAST: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Constellation {
@@ -48,6 +51,21 @@ pub struct Constellation {
     /// Measured on a modulation the signal alone suggested (blind.rs), not on a decoder's word.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blind: bool,
+    /// For OFDM, the MER across the channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carriers: Option<Carriers>,
+}
+
+/// An OFDM channel's MER carrier by carrier, in groups of neighbours: multipath fades some stretches of it, a narrow
+/// interferer hits a few carriers, and a receiver's clock error the ones far from the middle.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Carriers {
+    /// From the lowest carrier up, dB; none where too few cells fell in a group (pilots, the middle carrier).
+    pub mer_db: Vec<Option<f32>>,
+    /// Carriers a group.
+    pub per_group: u32,
+    /// Between neighbouring carriers.
+    pub spacing_hz: f32,
 }
 
 /// `m` phases a turn, the first at `first` radians.
@@ -83,29 +101,14 @@ fn to_i8(v: f32) -> i8 {
 /// capture for the card. For FSK the levels go in as real numbers, with what a tuning error adds taken off.
 pub fn measure(modulation: &'static str, dims: u8, points: &[Complex32], ideal: &[Complex32]) -> Option<Constellation> {
     let pts: Vec<Complex32> = points.iter().copied().filter(|v| v.re.is_finite() && v.im.is_finite()).collect();
-    if pts.len() < LEAST || ideal.is_empty() {
-        return None;
-    }
-    let energy: f32 = pts.iter().map(|v| v.norm_sqr()).sum();
-    if energy <= 0.0 {
-        return None;
-    }
-    // the gain that fits the points best, the decisions taken again with it a few times
-    let mut g = (pts.len() as f32 / energy).sqrt();
-    for _ in 0..4 {
-        let fit: f32 = pts.iter().map(|v| (v.conj() * nearest(v * g, ideal)).re).sum();
-        if fit <= 0.0 {
-            return None;
-        }
-        g = fit / energy;
-    }
+    let g = gain(&pts, ideal)?;
     let (mut sig, mut err) = (0f32, 0f32);
     for v in &pts {
         let d = nearest(v * g, ideal);
         sig += d.norm_sqr();
         err += (v * g - d).norm_sqr();
     }
-    let mer_db = (10.0 * (sig / err.max(sig * 1e-9)).log10()).min(MOST_DB);
+    let mer_db = mer(sig, err);
     let shown = pts.len().min(SHOWN);
     let mut out = Vec::with_capacity(dims as usize * shown);
     for v in (0..shown).map(|i| pts[i * pts.len() / shown]) {
@@ -115,7 +118,51 @@ pub fn measure(modulation: &'static str, dims: u8, points: &[Complex32], ideal: 
         }
     }
     let ideal = ideal.iter().flat_map(|v| if dims == 2 { vec![to_i8(v.re), to_i8(v.im)] } else { vec![to_i8(v.re)] }).collect();
-    Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32, freq_hz: None, blind: false })
+    Some(Constellation { modulation, dims, points: out, ideal, mer_db, symbols: pts.len() as u32, freq_hz: None, blind: false, carriers: None })
+}
+
+/// The gain that fits the points to the ideal ones best, the decisions taken again with it a few times.
+fn gain(pts: &[Complex32], ideal: &[Complex32]) -> Option<f32> {
+    if pts.len() < LEAST || ideal.is_empty() {
+        return None;
+    }
+    let energy: f32 = pts.iter().map(|v| v.norm_sqr()).sum();
+    if energy <= 0.0 {
+        return None;
+    }
+    let mut g = (pts.len() as f32 / energy).sqrt();
+    for _ in 0..4 {
+        let fit: f32 = pts.iter().map(|v| (v.conj() * nearest(v * g, ideal)).re).sum();
+        if fit <= 0.0 {
+            return None;
+        }
+        g = fit / energy;
+    }
+    Some(g)
+}
+
+fn mer(sig: f32, err: f32) -> f32 {
+    (10.0 * (sig / err.max(sig * 1e-9)).log10()).min(MOST_DB)
+}
+
+/// `measure` for the cells of OFDM, each with its carrier (0 the lowest of `count`, `spacing_hz` apart): the MER is
+/// given across the channel too.
+pub fn measure_carriers(modulation: &'static str, cells: &[(Complex32, u32)], count: u32, spacing_hz: f64, ideal: &[Complex32]) -> Option<Constellation> {
+    let cells: Vec<(Complex32, u32)> = cells.iter().copied().filter(|(v, k)| v.re.is_finite() && v.im.is_finite() && *k < count).collect();
+    let pts: Vec<Complex32> = cells.iter().map(|c| c.0).collect();
+    let mut c = measure(modulation, 2, &pts, ideal)?;
+    let g = gain(&pts, ideal)?;
+    let per_group = (count as usize).div_ceil(GROUPS).max(1);
+    let groups = (count as usize).div_ceil(per_group);
+    let mut sums = vec![(0f32, 0f32, 0usize); groups];
+    for (v, k) in &cells {
+        let d = nearest(v * g, ideal);
+        let s = &mut sums[*k as usize / per_group];
+        *s = (s.0 + d.norm_sqr(), s.1 + (v * g - d).norm_sqr(), s.2 + 1);
+    }
+    let mer_db = sums.iter().map(|&(sig, err, n)| (n >= GROUP_LEAST).then(|| (mer(sig, err) * 10.0).round() / 10.0)).collect();
+    c.carriers = Some(Carriers { mer_db, per_group: per_group as u32, spacing_hz: spacing_hz as f32 });
+    Some(c)
 }
 
 /// Levels of frequency shift keying, in any unit, measured against `m` levels. What a tuning error adds, and the
@@ -229,7 +276,7 @@ fn stretches(s: &[Complex32]) -> Vec<(usize, usize)> {
 }
 
 /// Several captures' (or bursts') symbols together, at most `most` of them, spread over all.
-pub(crate) fn keep(into: &mut Vec<Complex32>, more: &[Complex32], most: usize) {
+pub(crate) fn keep<T: Copy>(into: &mut Vec<T>, more: &[T], most: usize) {
     into.extend_from_slice(more);
     if into.len() > most {
         let step = into.len().div_ceil(most);
@@ -500,6 +547,31 @@ mod tests {
         }
         // too little to say anything
         assert!(eye("gmsk", &[&gaussian_fsk(30, 4.0, 0.3, 0.5, 0.0, 0.0, 0.0, 3)[..]], 4.0, 0.3, None).is_none());
+    }
+
+    #[test]
+    fn ofdm_mer_dips_where_a_stretch_of_carriers_fades() {
+        // 600 carriers of 16-QAM at 25 dB, those from 300 to 329 faded 15 dB into the same noise
+        let q = square(16);
+        let mut g = crate::voice::Lcg(9);
+        let sigma = 10f32.powf(-25.0 / 20.0) / std::f32::consts::SQRT_2;
+        let mut cells = Vec::new();
+        for s in 0..40 {
+            for k in 0..600u32 {
+                let a = q[(s * 7 + k as usize * 3) % 16];
+                let fade = if (300..330).contains(&k) { 10f32.powf(-15.0 / 20.0) } else { 1.0 };
+                // the equaliser divides by the channel, and the noise grows with it
+                let n = Complex32::new(g.next(), g.next()) * (sigma * 12f32.sqrt());
+                cells.push((a + n / fade, k));
+            }
+        }
+        let c = measure_carriers("qam16", &cells, 600, 1116.0, &q).expect("constellation");
+        let m = c.carriers.as_ref().expect("carriers");
+        assert_eq!((m.per_group, m.mer_db.len(), m.spacing_hz), (7, 86, 1116.0));
+        let at = |k: usize| m.mer_db[k / 7].unwrap();
+        assert!((at(100) - 25.0).abs() < 1.5 && (at(500) - 25.0).abs() < 1.5, "{:?}", m.mer_db);
+        assert!((at(315) - 10.0).abs() < 1.5, "{}", at(315));
+        assert!(c.mer_db < 22.0, "{}", c.mer_db);
     }
 
     #[test]

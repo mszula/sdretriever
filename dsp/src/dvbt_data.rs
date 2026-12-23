@@ -380,10 +380,10 @@ fn frame_position(sym: &[Vec<Complex32>], lay: &Layout, bin: &dyn Fn(usize) -> u
     Some((68 - i % 68) % 68)
 }
 
-/// The equalised data cells of the first `most` symbols in carrier order, for the constellation (`constellation.rs`):
-/// as `read` takes them, before the symbol interleaver, which only reorders them. Empty when the continual pilots or
-/// the TPS do not say where the scattered ones are.
-pub(crate) fn cells(sym: &[Vec<Complex32>], mode: u8, most: usize) -> Vec<Complex32> {
+/// The equalised data cells of the first `most` symbols in carrier order, each with its carrier (0 the lowest), for
+/// the constellation (`constellation.rs`): as `read` takes them, before the symbol interleaver, which only reorders
+/// them. Empty when the continual pilots or the TPS do not say where the scattered ones are.
+pub(crate) fn cells(sym: &[Vec<Complex32>], mode: u8, most: usize) -> Vec<(Complex32, u32)> {
     let Some(lay) = Layout::new(mode) else { return Vec::new() };
     if sym.len() < 8 || sym[0].len() != lay.n {
         return Vec::new();
@@ -395,7 +395,8 @@ pub(crate) fn cells(sym: &[Vec<Complex32>], mode: u8, most: usize) -> Vec<Comple
     let maps: Vec<SymbolMap> = (0..4).map(|l| lay.map(l)).collect();
     let mut out = Vec::new();
     for (r, y) in sym.iter().enumerate().take(most) {
-        out.extend(equalise(&maps[(l0 + r) % 4], 1.0, &|k| y[bin(k)]).into_iter().map(|(z, _)| z));
+        let map = &maps[(l0 + r) % 4];
+        out.extend(equalise(map, 1.0, &|k| y[bin(k)]).into_iter().zip(&map.data).map(|((z, _), &k)| (z, k as u32)));
     }
     out
 }

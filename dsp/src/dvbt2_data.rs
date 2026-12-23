@@ -35,7 +35,7 @@ pub struct Data {
 }
 
 /// Cells of each PLP kept for its constellation.
-const SEEN_CELLS: usize = 8_100;
+const SEEN_CELLS: usize = 20_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PlpRead {
@@ -288,9 +288,19 @@ pub(crate) fn permutation(fft: usize, ndata: usize, odd: bool) -> std::rc::Rc<Ve
     })
 }
 
+/// Where a frame's cells lay: the carrier of each (0 the lowest of `count`, `spacing_hz` apart), or `u32::MAX` for one
+/// of the P2 symbols, which `frame_cells` does not follow to its carrier.
+#[derive(Default)]
+struct CellCarriers {
+    k: Vec<u32>,
+    count: u32,
+    spacing_hz: f64,
+}
+
 /// The cells of a frame that PLPs may use, in the order of their addresses (clause 8.3.6.2): what is left of the P2
-/// symbols after the L1 signalling, then every data symbol. None when the frame runs past the capture.
-fn frame_cells(x: &[Complex32], fs: f64, lock: &Lock, lay: &DataLayout, fft: &Arc<dyn Fft<f32>>) -> Option<Vec<(Complex32, f32)>> {
+/// symbols after the L1 signalling, then every data symbol, and the carrier of each into `ks`. None when the frame
+/// runs past the capture.
+fn frame_cells(x: &[Complex32], fs: f64, lock: &Lock, lay: &DataLayout, fft: &Arc<dyn Fft<f32>>, ks: &mut CellCarriers) -> Option<Vec<(Complex32, f32)>> {
     let (n, tg) = (lock.fft, lock.tg);
     let back = tg / 4;
     let np2 = lay.np2;
@@ -303,6 +313,7 @@ fn frame_cells(x: &[Complex32], fs: f64, lock: &Lock, lay: &DataLayout, fft: &Ar
     for l in 0..np2 {
         out.extend_from_slice(lock.p2[l].get(dl1 / np2..)?);
     }
+    *ks = CellCarriers { k: vec![u32::MAX; out.len()], count: lay.kmax as u32 + 1, spacing_hz: fs / n as f64 };
     let tau = 2.0 * std::f64::consts::PI;
     let mut y = vec![Complex32::default(); n];
     // the window starts a quarter of the guard early: each carrier turns by as much
@@ -332,6 +343,10 @@ fn frame_cells(x: &[Complex32], fs: f64, lock: &Lock, lay: &DataLayout, fft: &Ar
         let mut c = t2::deinterleave(&cells, &h, n, l);
         c.truncate(used);
         out.extend(c);
+        let k: Vec<u32> = map.data.iter().map(|&k| k as u32).collect();
+        let mut k = t2::deinterleave(&k, &h, n, l);
+        k.truncate(used);
+        ks.k.extend(k);
     }
     Some(out)
 }
@@ -573,8 +588,10 @@ struct PlpFec {
     points: Vec<Complex32>,
     /// LLRs of blocks waiting to be decoded together.
     pending: Vec<Vec<f32>>,
-    /// Its first cells as the points they stand for.
-    seen: Vec<Complex32>,
+    /// Its first cells as the points they stand for, each with its carrier.
+    seen: Vec<(Complex32, u32)>,
+    /// The carriers there are and their spacing.
+    carriers: (u32, f64),
 }
 
 fn eta_of(modulation: u8) -> Option<usize> {
@@ -618,6 +635,7 @@ impl PlpFec {
             points,
             pending: Vec::new(),
             seen: Vec::new(),
+            carriers: (0, 0.0),
         })
     }
 
@@ -644,28 +662,33 @@ impl PlpFec {
 
     /// The PLP's cells of one frame (its interleaving frame) through to base-band frames, descrambled and in bytes,
     /// handed to `sink` in order until it says to stop.
-    fn frame(&mut self, cells: &[(Complex32, f32)], c: &PlpConfig, sink: &mut Sink) {
+    fn frame(&mut self, cells: &[(Complex32, f32)], ks: &CellCarriers, c: &PlpConfig, sink: &mut Sink) {
         let nblocks = c.blocks as usize;
         let total = nblocks * self.ncells;
         let start = c.start as usize;
         let Some(cells) = cells.get(start..start + total) else { return };
+        let ks_all = ks.k.get(start..start + total);
+        self.carriers = (ks.count, ks.spacing_hz);
         let nti = if c.til_type { 1 } else { (c.til_length as usize).max(1) };
         let mut at = 0;
         for s in 0..nti {
             let nf = nblocks / nti + usize::from(s >= nti - nblocks % nti);
-            let block = &cells[at..at + nf * self.ncells];
-            at += nf * self.ncells;
+            let (from, len) = (at, nf * self.ncells);
+            let block = &cells[from..from + len];
+            at += len;
             // the time interleaver wrote column-wise into Ncells/5 rows and read row-wise (clause 6.5.3)
-            let ti: Vec<(Complex32, f32)> = if c.til_length == 0 {
-                block.to_vec()
-            } else {
-                let (nr, nc) = (self.ncells / 5, 5 * nf);
-                (0..block.len()).map(|i| block[(i % nr) * nc + i / nr]).collect()
-            };
+            let (nr, nc) = (self.ncells / 5, 5 * nf);
+            let ti_at = |i: usize| if c.til_length == 0 { i } else { (i % nr) * nc + i / nr };
+            let ti: Vec<(Complex32, f32)> = (0..len).map(|i| block[ti_at(i)]).collect();
             for (r, &p) in cell_shifts(self.ncells, nf).iter().enumerate() {
                 let d = &ti[r * self.ncells..(r + 1) * self.ncells];
                 let g: Vec<(Complex32, f32)> = self.l0.iter().map(|&l| d[(l + p) % self.ncells]).collect();
-                self.see(&g);
+                if self.seen.len() < SEEN_CELLS {
+                    // the carriers through the same steps
+                    let at_k = |l: usize| ks_all.map_or(u32::MAX, |k| k[from + ti_at(r * self.ncells + (l + p) % self.ncells)]);
+                    let gk: Vec<u32> = self.l0.iter().map(|&l| at_k(l)).collect();
+                    self.see(&g, &gk);
+                }
                 self.block(&g);
                 if self.pending.len() == dvb_fec::LANES && !self.decode(sink) {
                     return;
@@ -675,12 +698,14 @@ impl PlpFec {
         self.decode(sink);
     }
 
-    /// The cells of one FEC block, for the constellation, until there are enough.
-    fn see(&mut self, g: &[(Complex32, f32)]) {
+    /// The cells of one FEC block and their carriers, for the constellation, until there are enough. A rotated point
+    /// takes its Q from the next cell, on another carrier: it counts for the carrier of its I.
+    fn see(&mut self, g: &[(Complex32, f32)], k: &[u32]) {
         let n = g.len();
         let back = rotation(self.eta).conj();
         for q in 0..n.min(SEEN_CELLS.saturating_sub(self.seen.len())) {
-            self.seen.push(if self.rotated { Complex32::new(g[q].0.re, g[(q + 1) % n].0.im) * back } else { g[q].0 });
+            let v = if self.rotated { Complex32::new(g[q].0.re, g[(q + 1) % n].0.im) * back } else { g[q].0 };
+            self.seen.push((v, k.get(q).copied().unwrap_or(u32::MAX)));
         }
     }
 
@@ -689,7 +714,7 @@ impl PlpFec {
         let name = ["qpsk", "qam16", "qam64", "qam256"].get(self.eta / 2 - 1)?;
         let back = if self.rotated { rotation(self.eta).conj() } else { Complex32::new(1.0, 0.0) };
         let ideal: Vec<Complex32> = self.points.iter().map(|p| p * back).collect();
-        crate::constellation::measure(name, 2, &self.seen, &ideal)
+        crate::constellation::measure_carriers(name, &self.seen, self.carriers.0, self.carriers.1, &ideal)
     }
 
     /// One FEC block's cells to LLRs, waiting to be decoded with the next ones.
@@ -789,11 +814,13 @@ fn data(streams: &[PlpStream], frames: u32) -> Data {
 struct Demodulator {
     layout: Option<((usize, bool, u8, u8, u8), DataLayout)>,
     planner: rustfft::FftPlanner<f32>,
+    /// Where the cells of the last frame lay.
+    carriers: CellCarriers,
 }
 
 impl Demodulator {
     fn new() -> Demodulator {
-        Demodulator { layout: None, planner: rustfft::FftPlanner::new() }
+        Demodulator { layout: None, planner: rustfft::FftPlanner::new(), carriers: CellCarriers::default() }
     }
 
     /// The cells of the frame whose L1 signalling `lock` read; None when the frame runs past `x`.
@@ -805,7 +832,7 @@ impl Demodulator {
         }
         let (_, lay) = self.layout.as_ref()?;
         let fft = self.planner.plan_fft_forward(lock.fft);
-        frame_cells(x, fs, lock, lay, &fft)
+        frame_cells(x, fs, lock, lay, &fft, &mut self.carriers)
     }
 }
 
@@ -839,7 +866,7 @@ pub(crate) fn read(x: &[Complex32], fs: f64, p1s: &[(usize, &P1)], max_blocks: u
             };
             let st = &mut streams[i];
             if !st.done() {
-                fec.frame(&cells, c, &mut |bb| {
+                fec.frame(&cells, &demod.carriers, c, &mut |bb| {
                     st.push(bb.as_deref());
                     !st.done()
                 });
@@ -889,7 +916,7 @@ impl FrameDecoder {
         for c in &post.plps {
             let Some(fec) = PlpFec::of(&mut self.fecs, c) else { continue };
             let mut out = Vec::new();
-            fec.frame(&cells, c, &mut |bb| {
+            fec.frame(&cells, &self.demod.carriers, c, &mut |bb| {
                 out.push(bb);
                 true
             });
@@ -1740,6 +1767,15 @@ mod tests {
             let c = d.constellation.as_ref().unwrap_or_else(|| panic!("case {i}: no constellation"));
             assert_eq!(c.modulation, ["qpsk", "qam16", "qam64", "qam256"][modulation as usize], "case {i}");
             assert!((c.mer_db - snr).abs() < 1.5, "case {i}: MER {} at {snr} dB", c.mer_db);
+            let m: Vec<f32> = c.carriers.as_ref().expect("carriers").mer_db.iter().flatten().copied().collect();
+            let (lo, hi) = m.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+            // carrier by carrier: an echo makes the channel rise and fall across it, and the noise with it
+            assert!(m.len() > 90, "case {i}: {} groups", m.len());
+            if echo.1 == 0.0 {
+                assert!(hi - lo < 3.5, "case {i}: {lo}..{hi} dB on a flat channel");
+            } else if echo.1 >= 0.4 {
+                assert!(hi - lo > 4.5, "case {i}: {lo}..{hi} dB with an echo of {}", echo.1);
+            }
         }
     }
 

@@ -222,7 +222,10 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits:
         .then(|| crate::dvbt_data::read(&sym, mode as u8, constellation as u8, cr_hp as u8, max_bits))
         .flatten();
     let cells = ideal(constellation, alpha.unwrap_or(1))
-        .and_then(|(name, pts)| constellation::measure(name, 2, &crate::dvbt_data::cells(&sym, mode as u8, CELL_SYMBOLS), &pts));
+        .and_then(|(name, pts)| {
+            let carriers = [1705u32, 6817, 3409][mode as usize];
+            constellation::measure_carriers(name, &crate::dvbt_data::cells(&sym, mode as u8, CELL_SYMBOLS), carriers, fs / n as f64, &pts)
+        });
     Some(Report {
         mode: ["2K", "8K", "4K"][mode as usize].into(),
         guard: guard_s.into(),
@@ -397,6 +400,26 @@ mod tests {
         let y = received(&x, fs, 2.3 * fs / 2048.0 + 410.0, 8.0, sigma, 6);
         let c = report_with_data(&y, fs, None, 0).expect("TPS").cells.expect("cells");
         (c.modulation.to_string(), c.mer_db)
+    }
+
+    #[test]
+    fn a_tone_in_the_channel_shows_on_its_carriers() {
+        let p = Params { mode: 0, constellation: 2, hierarchy: 0, cr_hp: 2, cr_lp: 0, guard: 2, cell_id: None };
+        let fs = 64e6 / 7.0;
+        let x = signal(&p, 8.0, 0.12, 5);
+        let mut y = received(&x, fs, 2.3 * fs / 2048.0 + 410.0, 8.0, 0.03, 6);
+        // 2 MHz above the middle, with the 2.4 carriers of offset taken off: carrier 852 + 450
+        for (i, v) in y.iter_mut().enumerate() {
+            *v += Complex32::from_polar(0.02, (std::f64::consts::TAU * 2e6 * i as f64 / fs) as f32);
+        }
+        let c = report_with_data(&y, fs, None, 0).expect("TPS").cells.expect("cells");
+        let m = c.carriers.as_ref().expect("carriers");
+        assert_eq!((m.per_group, m.mer_db.len()), (18, 95));
+        assert!((m.spacing_hz - 4464.3).abs() < 1.0, "{}", m.spacing_hz);
+        let worst = (0..95).min_by(|&a, &b| m.mer_db[a].unwrap_or(99.0).total_cmp(&m.mer_db[b].unwrap_or(99.0))).unwrap();
+        assert!((71..=73).contains(&worst), "{worst}: {:?}", m.mer_db);
+        let others = m.mer_db.iter().enumerate().filter(|(i, _)| i.abs_diff(worst) > 1).filter_map(|(_, v)| *v);
+        assert!(others.clone().all(|v| v > m.mer_db[worst].unwrap() + 6.0), "{:?}", m.mer_db);
     }
 
     #[test]

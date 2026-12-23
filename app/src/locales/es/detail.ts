@@ -385,4 +385,6 @@ export const detail: Dict = {
   "Eye diagram": "Diagrama de ojo",
   "FSK error": "Error FSK",
   "How far the frequency strays from where its symbols put it, over {n} symbols: the lower, the cleaner the signal.": "Cuánto se aleja la frecuencia de donde la ponen sus símbolos, sobre {n} símbolos: cuanto más bajo, más limpia la señal.",
+  "MER across the channel": "MER a lo largo del canal",
+  "From the lowest carrier to the highest. A dip is where an echo fades the channel or something interferes there.": "De la portadora más baja a la más alta. Un hueco marca dónde un eco debilita el canal o algo interfiere.",
 };

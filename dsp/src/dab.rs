@@ -587,7 +587,8 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             // what is left of the carrier offset turns the whole symbol: its fourth power points the other way
             let turn = -d.iter().zip(&level).map(|(v, &p)| (v / p.max(1e-12)).powu(4)).sum::<Complex32>();
             let back = Complex32::from_polar(1.0, -turn.arg() / 4.0);
-            let p: Vec<Complex32> = d.iter().zip(&level).map(|(v, &p)| v * back / p.max(1e-12)).collect();
+            // each with its carrier, 0 the lowest (k = -768)
+            let p: Vec<(Complex32, u32)> = d.iter().zip(&level).zip(&inter).map(|((v, &p), &k)| (v * back / p.max(1e-12), (k + 768) as u32)).collect();
             crate::constellation::keep(&mut points, &p, 20_000);
             let scale = d.iter().map(|v| v.norm()).sum::<f32>() / K as f32;
             let s = 1.0 / scale.max(1e-12);
@@ -614,7 +615,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         services,
         seconds: (iq.len() as f64 / fs) as f32,
         tii: tii(&x, &seen, fft.as_ref()),
-        constellation: crate::constellation::measure("dqpsk", 2, &points, &crate::constellation::phases(4, std::f32::consts::FRAC_PI_4)),
+        constellation: crate::constellation::measure_carriers("dqpsk", &points, 1537, 1000.0, &crate::constellation::phases(4, std::f32::consts::FRAC_PI_4)),
     })
 }
 
@@ -975,6 +976,10 @@ mod tests {
         // the changes of phase, and more noise on top
         let c = r.constellation.expect("constellation");
         assert_eq!((c.modulation, c.ideal.len()), ("dqpsk", 8));
+        // the channel is flat: each group of carriers near the whole
+        let m = c.carriers.as_ref().expect("carriers");
+        assert_eq!((m.per_group, m.mer_db.len()), (17, 91));
+        assert!(m.mer_db.iter().all(|v| v.is_some_and(|v| (v - c.mer_db).abs() < 2.5)), "{} {:?}", c.mer_db, m.mer_db);
         let mut g = crate::voice::Lcg(3);
         let noisy: Vec<Complex32> = x.iter().map(|v| v + Complex32::new(g.next(), g.next()) * 0.25).collect();
         let n = report(&noisy, FS, 0.0).and_then(|r| r.constellation).expect("constellation in noise");

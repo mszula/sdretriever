@@ -217,28 +217,34 @@ fn is_stf(x: &[Complex32], n: usize) -> bool {
 }
 
 /// The equalised data carriers of the packets whose FCS held, by how many bits a carrier takes: BPSK, QPSK, 16-QAM
-/// and 64-QAM.
+/// and 64-QAM; each with its carrier, 0 the lowest (k = -26), `spacing_hz` apart.
 #[derive(Debug, Default)]
-pub struct Points([Vec<Complex32>; 4]);
+pub struct Points {
+    cells: [Vec<(Complex32, u32)>; 4],
+    spacing_hz: f64,
+}
 
 impl Points {
+    /// A packet's points, 48 data carriers a symbol in the order of `data_carriers`.
     fn add(&mut self, bpsc: usize, p: &[Complex32]) {
         let i = [1, 2, 4, 6].iter().position(|&b| b == bpsc).unwrap_or(0);
-        constellation::keep(&mut self.0[i], p, 20_000);
+        let ks = data_carriers();
+        let p: Vec<(Complex32, u32)> = p.iter().enumerate().map(|(j, &v)| (v, (ks[j % ks.len()] + 26) as u32)).collect();
+        constellation::keep(&mut self.cells[i], &p, 20_000);
     }
 
     /// The richest modulation of ten symbols or more (beacons go at the lowest rate, data at the highest the link
     /// holds), or failing that the one heard most.
     pub fn constellation(&self) -> Option<Constellation> {
-        let enough = |i: usize| self.0[i].len() >= 10 * 48;
-        let i = (0..4).rev().find(|&i| enough(i)).or_else(|| (0..4).max_by_key(|&i| self.0[i].len()))?;
+        let enough = |i: usize| self.cells[i].len() >= 10 * 48;
+        let i = (0..4).rev().find(|&i| enough(i)).or_else(|| (0..4).max_by_key(|&i| self.cells[i].len()))?;
         let (name, ideal) = match i {
             0 => ("bpsk", constellation::phases(2, 0.0)),
             1 => ("qpsk", constellation::square(4)),
             2 => ("qam16", constellation::square(16)),
             _ => ("qam64", constellation::square(64)),
         };
-        constellation::measure(name, 2, &self.0[i], &ideal)
+        constellation::measure_carriers(name, &self.cells[i], 53, self.spacing_hz, &ideal)
     }
 }
 
@@ -386,6 +392,7 @@ pub fn decode_with_points(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Fra
         return (Vec::new(), 0, points);
     }
     let clock = (fs / FS) as f32;
+    points.spacing_hz = 312.5e3 * clock as f64;
     let mut x = iq.to_vec();
     if offset_hz != 0.0 {
         Mixer::new(offset_hz, fs).process(&mut x);
@@ -601,6 +608,11 @@ mod tests {
         let rates = [6.0, 54.0, 54.0, 6.0, 54.0, 54.0, 54.0, 54.0];
         let (clean, noisy) = (capture(&rates, 0.02), capture(&rates, 0.04));
         assert_eq!((clean.modulation, clean.ideal.len()), ("qam64", 128));
+        // carrier by carrier: nothing in the middle one or on the pilots
+        let m = clean.carriers.as_ref().expect("carriers");
+        assert_eq!((m.per_group, m.mer_db.len(), m.spacing_hz), (1, 53, 312.5e3));
+        let empty: Vec<usize> = (0..53).filter(|&k| m.mer_db[k].is_none()).collect();
+        assert_eq!(empty, [5, 19, 26, 33, 47]);
         assert!(clean.mer_db > 27.0 && (21.0..clean.mer_db - 3.0).contains(&noisy.mer_db), "{} {}", clean.mer_db, noisy.mer_db);
         // beacons alone
         let b = capture(&[6.0; 4], 0.02);
