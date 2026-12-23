@@ -60,6 +60,10 @@ test("what decoders read stays when another answer takes the place of the old on
   assert.deepEqual(carried(cell, 23), { gsm });
   // under this version, whatever it was
   assert.deepEqual(carried({ ...says("ofdm", 0.8), at: NOW, v: 23, vor }, 23), { vor });
+  // GPS satellites, and how clearly a cell was heard over the checks
+  const gnss = { satellites: [], seen: [12, 25], at: NOW };
+  const quality = [{ at: NOW, db: 14 }];
+  assert.deepEqual(carried({ ...says("gps", 0.99), at: NOW, v: 23, gnss, quality }, 23), { gnss, quality });
   // under an older one that no decoder stood behind, only what listening heard
   const dmr = { sources: ["1"], at: NOW };
   assert.deepEqual(carried({ ...says("ofdm", 0.8), at: NOW, v: 22, vor, dmr }, 23), { dmr });
