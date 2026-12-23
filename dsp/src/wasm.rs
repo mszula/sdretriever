@@ -483,12 +483,15 @@ impl Identified {
     }
 }
 
-/// A result as the app gets it: with the constellation of the decoder that read the target.
+/// A result as the app gets it: with the constellation of the decoder that read the target, or the eye of its
+/// Gaussian FSK.
 #[derive(Serialize)]
 struct Sent<'a> {
     #[serde(flatten)]
     identified: &'a Identified,
     constellation: Option<crate::constellation::Constellation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    eye: Option<crate::constellation::Eye>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     carrier_constellations: Vec<crate::constellation::Constellation>,
 }
@@ -518,6 +521,16 @@ impl Identified {
             .or_else(|| self.features.symbols.as_ref().filter(|_| classify::by_features(self.classification.class))?.constellation.clone())
     }
 
+    /// The eye of Gaussian FSK, from the decoder that read this target.
+    fn eye(&self) -> Option<crate::constellation::Eye> {
+        let own = |e: Option<&crate::constellation::Eye>| e.cloned();
+        own(self.gsm.as_ref().and_then(|r| r.eye.as_ref()))
+            .or_else(|| own(self.dect.as_ref().and_then(|r| r.eye.as_ref())))
+            .or_else(|| own(self.ble.as_ref().and_then(|r| r.eye.as_ref())))
+            .or_else(|| own(self.ais.as_ref().and_then(|r| r.eye.as_ref())))
+            .or_else(|| own(self.sonde.as_ref().and_then(|r| r.eye.as_ref())))
+    }
+
     /// LTE and 5G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
     /// app gives a signal the one of the carrier it is on.
     fn carrier_constellations(&self) -> Vec<crate::constellation::Constellation> {
@@ -532,7 +545,7 @@ impl Identified {
 
     fn sent(&self) -> Sent<'_> {
         let carrier_constellations = self.carrier_constellations();
-        Sent { identified: self, constellation: self.constellation(), carrier_constellations }
+        Sent { identified: self, constellation: self.constellation(), eye: self.eye(), carrier_constellations }
     }
 }
 
@@ -2894,6 +2907,29 @@ mod demo_tests {
         for (centre, class) in [(crate::gnss::L1_HZ, "gnss_jammer"), (2_450e6, "chirp")] {
             let out = Identifier::new().identified(&cs8, fs, centre, &[0.0], &[12e6], vec!["sweep".into()]);
             assert_eq!(out[0].classification.class, class, "{:?}", out[0].classification);
+        }
+    }
+}
+
+#[cfg(test)]
+mod eye_tests {
+    use super::*;
+
+    /// The demo's GSM cell, DECT base and radiosonde: each decoder hands over the eye of what it read.
+    #[test]
+    fn the_demo_gmsk_and_gfsk_show_their_eye() {
+        let cases: [(&str, f64, Vec<u8>, f64, f64, f64, f64); 3] = [
+            // GSM channels lie on a 200 kHz grid; DECT needs a capture of 3 MS/s or more
+            ("gsm", 2.28e6, synth_gsm(2.28e6, 400e3, 1.2, false, 5), 935.0e6, 400e3, 200e3, 67_708.0),
+            ("dect", 4.56e6, synth_dect(4.56e6, -400e3, 0.2, 6), 1_899.8e6, -400e3, 1.2e6, 288e3),
+            ("sonde", 2.28e6, synth_rs41(2.28e6, 250e3, 600.0, 1.5, 50.1, 18.5, 7), 403.0e6, 250e3, 10e3, 2400.0),
+        ];
+        for (name, fs, cs8, centre, off, width, deviation) in cases {
+            let out = Identifier::new().identified(&cs8, fs, centre, &[off], &[width], vec![name.into()]);
+            let e = out[0].eye().unwrap_or_else(|| panic!("{name}: {:?}", out[0].classification));
+            assert!((e.deviation_hz.unwrap() as f64 / deviation - 1.0).abs() < 0.05, "{name}: {:?}", e.deviation_hz);
+            assert!(e.error < 0.15, "{name}: {}", e.error);
+            assert!(out[0].constellation().is_none(), "{name}: the eye, not points");
         }
     }
 }

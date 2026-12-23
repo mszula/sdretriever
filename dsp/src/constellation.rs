@@ -8,6 +8,12 @@
 //! signal-to-noise ratio at the decisions. A filter, clock or carrier that is off pulls it down, and the picture shows
 //! smeared, stretched or turning clouds. A point decided wrongly lies nearer another ideal one, so on a weak signal
 //! (below about 6 dB for QPSK) the number reads a little high.
+//!
+//! Gaussian frequency shift keying (GMSK, GFSK) has no such points: its filter runs each symbol into the next on
+//! purpose, so a clean signal's frequency at a decision depends on its neighbours. For it the card draws an eye
+//! diagram, the frequency from a symbol before each decision to a symbol after it, all laid over each other, and the
+//! measure is the FSK error: how far the frequency lies from the course its symbols give it, as a share of the
+//! deviation (the RMS over every sample, as instruments measure it).
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
@@ -231,6 +237,207 @@ pub(crate) fn keep(into: &mut Vec<Complex32>, more: &[Complex32], most: usize) {
     }
 }
 
+// ---------- Gaussian frequency shift keying ----------
+
+/// What a decoder of Gaussian FSK read, drawn as an eye diagram.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Eye {
+    /// gmsk or gfsk
+    pub modulation: &'static str,
+    /// Values a symbol in the traces.
+    pub per_symbol: u8,
+    /// The frequency from a symbol before a decision to a symbol after it, 2·per_symbol + 1 values a trace, UNIT to
+    /// the deviation (where a long run of one symbol goes).
+    pub traces: Vec<i8>,
+    /// How far the frequency lies from the course its symbols give it, RMS over every sample, a share of the deviation.
+    pub error: f32,
+    /// The deviation, where the decoder knows the scale of its frequency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deviation_hz: Option<f32>,
+    pub symbols: u32,
+}
+
+/// Values a symbol in the traces, and at most this many traces.
+const EYE_STEPS: usize = 8;
+const EYE_TRACES: usize = 96;
+/// A stretch is measured in blocks of about this many symbols, each with its own carrier error, deviation and clock.
+const EYE_BLOCK: usize = 200;
+
+/// The frequency of one symbol of Gaussian FSK (bandwidth-time `bt`) `tau` symbols from its centre: a rectangle a
+/// symbol long through the Gaussian filter, so that a long run of one symbol comes to 1.
+pub(crate) fn gaussian_pulse(bt: f64, tau: f64) -> f64 {
+    let k = 2.0 * std::f64::consts::PI * bt / 2f64.ln().sqrt();
+    let q = |x: f64| 0.5 * (1.0 - crate::gsm::erf(x / std::f64::consts::SQRT_2));
+    q(k * (tau - 0.5)) - q(k * (tau + 0.5))
+}
+
+/// The mean of `w` values around each one (fewer at the ends).
+fn smooth(v: &[f32], w: usize) -> Vec<f32> {
+    let mut acc = vec![0f64; v.len() + 1];
+    for (i, x) in v.iter().enumerate() {
+        acc[i + 1] = acc[i] + *x as f64;
+    }
+    (0..v.len())
+        .map(|i| {
+            let (lo, hi) = (i.saturating_sub(w / 2), (i + w - w / 2).min(v.len()));
+            ((acc[hi] - acc[lo]) / (hi - lo) as f64) as f32
+        })
+        .collect()
+}
+
+/// The frequency a sample (the phase turned from each to the next) of complex samples.
+pub fn frequency(x: &[Complex32]) -> Vec<f32> {
+    x.windows(2).map(|w| (w[1] * w[0].conj()).arg()).collect()
+}
+
+/// `v` between its samples, `t` within it.
+fn between(v: &[f32], t: f64) -> f32 {
+    let k = (t.max(0.0) as usize).min(v.len() - 2);
+    let f = (t - k as f64) as f32;
+    v[k] * (1.0 - f) + v[k + 1] * f
+}
+
+/// The eye of Gaussian FSK from the frequency over the stretches a decoder read (packets whose check held), in any
+/// unit, `sps` samples a symbol; `hz` is that unit in Hz where the decoder knows it. The symbols are decided again on
+/// the frequency averaged over a symbol. The course they give (pulses of `bt`) and the frequency, both averaged over
+/// half a symbol, are fitted to each other block by block, for the deviation and what is left of the carrier's error.
+pub fn eye(modulation: &'static str, stretches: &[&[f32]], sps: f64, bt: f64, hz: Option<f64>) -> Option<Eye> {
+    if !(sps >= 2.0) {
+        return None;
+    }
+    let (wide, narrow) = ((sps.round() as usize).max(1), ((sps / 2.0).round() as usize).max(1));
+    let block = (EYE_BLOCK as f64 * sps) as usize;
+    let mut traces: Vec<Vec<f32>> = Vec::new();
+    let (mut err, mut samples, mut symbols, mut dev) = (0f64, 0usize, 0usize, 0f64);
+    for s in stretches {
+        let mut from = 0;
+        while from < s.len() {
+            // the last block takes in a short rest
+            let to = if s.len() - from < block + block / 2 { s.len() } else { from + block };
+            let part = &s[from..to];
+            from = to;
+            let Some(b) = eye_block(part, sps, bt, wide, narrow) else { continue };
+            err += b.error;
+            samples += b.samples;
+            symbols += b.symbols;
+            dev += b.deviation * b.symbols as f64;
+            traces.extend(b.traces);
+        }
+    }
+    if symbols < LEAST || traces.is_empty() {
+        return None;
+    }
+    let shown = traces.len().min(EYE_TRACES);
+    let traces = (0..shown).flat_map(|i| traces[i * traces.len() / shown].iter().map(|&v| to_i8(v)).collect::<Vec<_>>()).collect();
+    let deviation_hz = hz.map(|h| (dev / symbols as f64 * h) as f32);
+    Some(Eye { modulation, per_symbol: EYE_STEPS as u8, traces, error: (err / samples as f64).sqrt() as f32, deviation_hz, symbols: symbols as u32 })
+}
+
+struct EyeBlock {
+    /// Squared errors summed, in deviations, over `samples` samples.
+    error: f64,
+    samples: usize,
+    symbols: usize,
+    deviation: f64,
+    traces: Vec<Vec<f32>>,
+}
+
+fn eye_block(v: &[f32], sps: f64, bt: f64, wide: usize, narrow: usize) -> Option<EyeBlock> {
+    if (v.len() as f64) < 16.0 * sps {
+        return None;
+    }
+    let d = smooth(v, wide);
+    // the middle between the two frequencies, where the carrier's error puts it
+    let mut mid = d.iter().map(|&x| x as f64).sum::<f64>() / d.len() as f64;
+    for _ in 0..4 {
+        let (mut hi, mut nh, mut lo, mut nl) = (0f64, 0usize, 0f64, 0usize);
+        for &x in &d {
+            if x as f64 > mid {
+                (hi, nh) = (hi + x as f64, nh + 1);
+            } else {
+                (lo, nl) = (lo + x as f64, nl + 1);
+            }
+        }
+        if nh == 0 || nl == 0 {
+            return None;
+        }
+        mid = 0.5 * (hi / nh as f64 + lo / nl as f64);
+    }
+    // the clock's phase where the symbols stand furthest from the middle
+    let last = (v.len() - 1) as f64;
+    let count = |t0: f64| ((last - t0) / sps).floor() as usize + 1;
+    let open = |t0: f64| (0..count(t0)).map(|k| (between(&d, t0 + k as f64 * sps) as f64 - mid).abs()).sum::<f64>() / count(t0) as f64;
+    let t0 = (0..16).map(|i| i as f64 * sps / 16.0).max_by(|a, b| open(*a).total_cmp(&open(*b)))?;
+    let m = count(t0);
+    let sym: Vec<f64> = (0..m).map(|k| if between(&d, t0 + k as f64 * sps) as f64 > mid { 1.0 } else { -1.0 }).collect();
+    let f = smooth(v, narrow);
+    // the moment of the decisions to a fraction of a sample: where the course fits best. The eye is open widest over
+    // a broad stretch, so the noise moves that estimate by more than the course would bear.
+    let fit = |t: f64| fit_course(&f, &sym, t, sps, bt, narrow);
+    let step = sps / 32.0;
+    let tries: Vec<(f64, f64)> = (-8..=8).map(|i| t0 + i as f64 * step).filter_map(|t| Some((t, fit(t)?.0))).collect();
+    let best = tries.iter().enumerate().min_by(|a, b| a.1 .1.total_cmp(&b.1 .1))?.0;
+    let mut t0 = tries[best].0;
+    if best > 0 && best + 1 < tries.len() {
+        let (l, c, r) = (tries[best - 1].1, tries[best].1, tries[best + 1].1);
+        let bend = l - 2.0 * c + r;
+        if bend > 0.0 {
+            t0 += 0.5 * step * (l - r) / bend;
+        }
+    }
+    let (error, c, off, samples) = fit(t0)?;
+    // a symbol either side of each decision
+    let traces = (1..m - 1)
+        .filter_map(|k| {
+            let centre = t0 + k as f64 * sps;
+            (-(EYE_STEPS as i64)..=EYE_STEPS as i64)
+                .map(|j| {
+                    let t = centre + j as f64 * sps / EYE_STEPS as f64;
+                    (0.0..=last).contains(&t).then(|| ((between(&f, t) as f64 - off) / c) as f32)
+                })
+                .collect::<Option<Vec<f32>>>()
+        })
+        .collect();
+    Some(EyeBlock { error: error * samples as f64, samples, symbols: m - 2, deviation: c, traces })
+}
+
+/// The course of symbols `sym`, the first at `t0`, fitted to the frequency `f` (averaged over `narrow` samples as
+/// the course is): the mean squared error in deviations, the deviation, the carrier's error and the samples counted.
+fn fit_course(f: &[f32], sym: &[f64], t0: f64, sps: f64, bt: f64, narrow: usize) -> Option<(f64, f64, f64, usize)> {
+    let (len, m) = (f.len(), sym.len());
+    let reach = (3.0 * sps).ceil() as i64;
+    let mut course = vec![0f32; len];
+    for (k, a) in sym.iter().enumerate() {
+        let c = t0 + k as f64 * sps;
+        for i in (c as i64 - reach).max(0)..=(c as i64 + reach).min(len as i64 - 1) {
+            course[i as usize] += (a * gaussian_pulse(bt, (i as f64 - c) / sps)) as f32;
+        }
+    }
+    let u = smooth(&course, narrow);
+    // without the first symbol and the last, whose neighbours outside were not decided
+    let (lo, hi) = ((t0 + sps).ceil().max(0.0) as usize, ((t0 + (m as f64 - 2.0) * sps).floor().max(0.0) as usize).min(len - 1));
+    if hi < lo + 8 {
+        return None;
+    }
+    let n = (hi - lo + 1) as f64;
+    let (mut su, mut sf, mut suu, mut suf) = (0f64, 0f64, 0f64, 0f64);
+    for i in lo..=hi {
+        let (a, b) = (u[i] as f64, f[i] as f64);
+        (su, sf, suu, suf) = (su + a, sf + b, suu + a * a, suf + a * b);
+    }
+    let det = n * suu - su * su;
+    if det <= 1e-12 * n * n {
+        return None;
+    }
+    let c = (n * suf - su * sf) / det;
+    let off = (sf - c * su) / n;
+    if c <= 0.0 {
+        return None;
+    }
+    let error = (lo..=hi).map(|i| ((f[i] as f64 - off - c * u[i] as f64) / c).powi(2)).sum::<f64>() / n;
+    Some((error, c, off, hi - lo + 1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +454,52 @@ mod tests {
         let sigma = (10f32.powf(-snr_db / 10.0) / 2.0).sqrt();
         let picks: Vec<usize> = (0..n).map(|_| ((g.next() + 0.5) * ideal.len() as f32) as usize % ideal.len()).collect();
         (picks.iter().map(|&i| ideal[i] + noise(&mut g) * sigma).collect(), picks)
+    }
+
+    /// The discriminator's output (radians a sample) of Gaussian FSK: random symbols, `sps` samples a symbol, its
+    /// clock `ppm` fast, `h` the modulation index, `cfo` radians a sample of carrier error, complex noise `sigma`.
+    fn gaussian_fsk(n: usize, sps: f64, bt: f64, h: f64, ppm: f64, cfo: f64, sigma: f32, seed: u64) -> Vec<f32> {
+        let mut g = crate::voice::Lcg(seed);
+        let a: Vec<f64> = (0..n).map(|_| if g.next() > 0.0 { 1.0 } else { -1.0 }).collect();
+        let sps_tx = sps / (1.0 + ppm * 1e-6);
+        let mut phase = 0f64;
+        let x: Vec<Complex32> = (0..(n as f64 * sps_tx) as usize)
+            .map(|i| {
+                let t = i as f64 / sps_tx;
+                let k = t.round() as i64;
+                let f: f64 = (k - 4..=k + 4).filter(|&j| j >= 0 && (j as usize) < n).map(|j| a[j as usize] * gaussian_pulse(bt, t - j as f64)).sum();
+                phase += std::f64::consts::PI * h * f / sps_tx + cfo;
+                Complex32::from_polar(1.0, phase as f32) + noise(&mut g) * sigma
+            })
+            .collect();
+        x.windows(2).map(|w| (w[1] * w[0].conj()).arg()).collect()
+    }
+
+    #[test]
+    fn the_eye_of_gaussian_fsk_measures_the_noise_on_it() {
+        // GSM's GMSK at 4 samples a symbol, a sonde's GFSK (h = 1) at 10, Bluetooth's at 4
+        for (sps, bt, h) in [(4.0, 0.3, 0.5), (10.0, 0.5, 1.0), (4.0, 0.5, 0.5)] {
+            let deviation = std::f64::consts::PI * h / sps;
+            let clean = gaussian_fsk(2000, sps, bt, h, 40.0, 0.03, 0.0, 1);
+            // in Hz at a made-up rate: one radian a sample is 1 / 2π of it
+            let e = eye("gfsk", &[&clean[..]], sps, bt, Some(1e6 / std::f64::consts::TAU)).expect("eye");
+            assert!(e.error < 0.01, "sps {sps}: clean error {}", e.error);
+            let want = deviation * 1e6 / std::f64::consts::TAU;
+            assert!((e.deviation_hz.unwrap() as f64 / want - 1.0).abs() < 0.01, "sps {sps}: {:?} for {want}", e.deviation_hz);
+            assert!(e.symbols > 1900, "{}", e.symbols);
+            assert_eq!(e.traces.len() % (2 * EYE_STEPS + 1), 0);
+            assert_eq!(e.traces.len() / (2 * EYE_STEPS + 1), EYE_TRACES);
+            // white noise of σ in each part is σ of phase a sample, √2·σ of frequency over the half symbol's w samples
+            for sigma in [0.025f32, 0.1] {
+                let x = gaussian_fsk(2000, sps, bt, h, 40.0, 0.03, sigma, 2);
+                let e = eye("gfsk", &[&x[..]], sps, bt, None).expect("noisy eye");
+                let w = (sps / 2.0).round();
+                let want = std::f64::consts::SQRT_2 * sigma as f64 / (w * deviation);
+                assert!((e.error as f64 / want - 1.0).abs() < 0.1, "sps {sps}, σ {sigma}: {} for {want}", e.error);
+            }
+        }
+        // too little to say anything
+        assert!(eye("gmsk", &[&gaussian_fsk(30, 4.0, 0.3, 0.5, 0.0, 0.0, 0.0, 3)[..]], 4.0, 0.3, None).is_none());
     }
 
     #[test]

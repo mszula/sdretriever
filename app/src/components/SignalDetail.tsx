@@ -50,7 +50,7 @@ import { AcarsBlock } from "./Acars.tsx";
 import { AisBlock } from "./Ais.tsx";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
-import { ConstellationBlock } from "./Constellation.tsx";
+import { ConstellationBlock, EyeBlock } from "./Constellation.tsx";
 import { ReachBlock } from "./Reach.tsx";
 import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
@@ -204,7 +204,8 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       )}
       {isAprs(freq) && store.canDo("aprs", freq) && <AprsCardBlock />}
       {(trackingHere || canTrack) && <AdsbBlock tracking={trackingHere} snapshot={identity?.adsb ?? null} home={home} emitterId={emitter?.id} freq={s.freq} />}
-      {identity?.constellation && <ConstellationBlock c={identity.constellation} ink={entryInk(entry)} />}
+      {identity?.constellation && !(identity.eye && identity.eye.at > identity.constellation.at) && <ConstellationBlock c={identity.constellation} ink={entryInk(entry)} />}
+      {identity?.eye && !(identity.constellation && identity.constellation.at >= identity.eye.at) && <EyeBlock e={identity.eye} ink={entryInk(entry)} />}
 
       <Reads title={tr("Details")}>
         <Facts

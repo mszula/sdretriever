@@ -1270,6 +1270,18 @@ export type Constellation = {
   blind?: boolean;
 };
 
+/** dsp/src/constellation.rs: the eye of Gaussian frequency shift keying, whose filter leaves no points to show. Each
+ *  trace is the frequency from a symbol before a decision to a symbol after it, `2·per_symbol + 1` numbers, 40 to
+ *  the deviation. `error` is how far the frequency lies from the course its symbols give it, a share of the deviation. */
+export type Eye = {
+  modulation: "gmsk" | "gfsk";
+  per_symbol: number;
+  traces: number[];
+  error: number;
+  deviation_hz?: number;
+  symbols: number;
+};
+
 /** One target's result from a capture (`wasm::Identified`). */
 export type Identified = {
   key: string;
@@ -1336,6 +1348,8 @@ export type Identified = {
   ism?: IsmEvent[] | null;
   /** From the decoder that read the target, when it demodulates (not from pulse captures). */
   constellation?: Constellation | null;
+  /** The same for Gaussian FSK (GSM, DECT, Bluetooth, AIS, radiosondes). */
+  eye?: Eye | null;
   /** LTE and 5G: one for each carrier whose broadcast channel was read, with its `freq_hz`. */
   carrier_constellations?: Constellation[];
 };

@@ -73,9 +73,25 @@ about 31 dB on ISDB-T's mode 3.
 
 For frequency shift keying the levels come from the FM discriminator. What a tuning error adds and the scale are
 fitted to the nearest levels, not taken from the mean, since idle words and preambles leave the data unevenly spread.
-GMSK and GFSK (GSM, Bluetooth, DECT, D-STAR) have no picture: their Gaussian filter spreads each symbol into its
-neighbours on purpose, so a distance to the nearest level would call a clean signal poor. Those need the phase error
-against the ideal trajectory, as GSM measures it.
+GMSK and GFSK have no such picture: their Gaussian filter spreads each symbol into its neighbours on purpose, so a
+distance to the nearest level would call a clean signal poor. For them `constellation::eye` takes the frequency over
+packets whose check held, decides their symbols again, and fits the course those symbols give (Gaussian pulses of the
+standard's BT) to the frequency, block by block of 200 symbols, for the deviation and what is left of a tuning error.
+Both are averaged over half a symbol first. The card draws the eye, the frequency a symbol either side of each
+decision laid over the others, and gives the FSK error: the RMS distance from that course over every sample, as a share
+of the deviation, as instruments give it. The moment of the decisions is the one where the course fits best: the
+widest opening of the eye moves with the noise. White noise of σ in each part adds √2·σ / (w·d) to the error, w the
+samples of half a symbol and d the deviation in radians a sample, and the tests find it within 10%.
+
+| Decoder | What the eye is made of |
+|---|---|
+| GSM | the synchronisation bursts that decoded, taken from the capture again through a 170 kHz low-pass: the decoder's 120 kHz one narrows the swings by a fifth |
+| DECT | sync and A-field of the bursts whose R-CRC held |
+| Bluetooth LE | advertising packets whose CRC held, at 4 MS/s |
+| AIS | the messages whose CRC held, from the discriminator at its 9600 bit/s channel |
+| RS41 | the first 800 bits of frames that parsed, from the NFM audio at 24 kHz, whose scale the receiver knows |
+
+D-STAR, read by the shared digital voice listener, has no eye yet.
 
 A carrier that is off, a wrong clock or multipath shows as clouds that turn, smear or stretch. With a good receiver
 MER is the signal-to-noise ratio at the decisions, but a decoder's loops can set a ceiling of their own: the DMR

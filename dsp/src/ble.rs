@@ -94,6 +94,11 @@ fn correlation(s: &[f32], p: &[f32], loud: impl Fn(usize) -> bool) -> Vec<f32> {
 
 /// IQ at `fs` with the advertising channel at `offset_hz` → packets with a good CRC.
 pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Packet> {
+    decoded(iq, fs, offset_hz).0
+}
+
+/// The packets, and the frequency over the first of them (radians a sample at 4 MS/s) for the eye.
+fn decoded(iq: &[Complex32], fs: f64, offset_hz: f64) -> (Vec<Packet>, Vec<Vec<f32>>) {
     // channel to zero, ±1 MHz, 4 samples per bit (resampled first when fs is not a multiple of 4 MHz)
     let mut x = iq.to_vec();
     Mixer::new(offset_hz, fs).process(&mut x);
@@ -117,6 +122,7 @@ pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Packet> {
     let rho = correlation(&s, &p, |n| power.get(n + SPB * 8).is_some_and(|&v| v > thr));
     let whites: Vec<(u8, Vec<u8>)> = [37u8, 38, 39].iter().map(|&c| (c, whitening(c, MAX_BITS))).collect();
     let mut out = Vec::new();
+    let mut seen: Vec<Vec<f32>> = Vec::new();
     let mut end = 0usize;
     let mut n = 1;
     while n + 1 < rho.len() {
@@ -150,13 +156,16 @@ pub fn decode(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Packet> {
                 level_db: 10.0 * (lvl + 1e-20).log10(),
             });
             let _ = a;
+            if seen.len() < 16 {
+                seen.push(d[n0.min(d.len())..stop.min(d.len())].to_vec());
+            }
             end = n0 + SPB * nbit;
             n = end;
         } else {
             n += 3 * SPB;
         }
     }
-    out
+    (out, seen)
 }
 
 /// Packet starting at sample n0 of the per-bit phase-change series: (PDU bytes, slope, offset, bits).
@@ -504,6 +513,9 @@ pub struct Report {
     pub devices: Vec<Device>,
     /// Probable number of physical radios (see `Device::radio`).
     pub radios: u32,
+    /// The GFSK of the packets whose CRC held, for the card.
+    #[serde(skip)]
+    pub eye: Option<crate::constellation::Eye>,
 }
 
 /// Where the bursts near `offset_hz` really sit: the centre of the 1 MHz stretch holding most of their energy,
@@ -554,12 +566,12 @@ pub fn burst_centre(iq: &[Complex32], fs: f64, offset_hz: f64) -> f64 {
 
 /// Packets near `offset_hz` in the capture, grouped into devices; None when there is not a single good packet.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
-    let packets = decode(iq, fs, offset_hz);
-    let packets = if packets.is_empty() {
+    let found = decoded(iq, fs, offset_hz);
+    let (packets, seen) = if found.0.is_empty() {
         let centre = burst_centre(iq, fs, offset_hz);
-        if (centre - offset_hz).abs() > 150e3 { decode(iq, fs, centre) } else { packets }
+        if (centre - offset_hz).abs() > 150e3 { decoded(iq, fs, centre) } else { found }
     } else {
-        packets
+        found
     };
     if packets.is_empty() {
         return None;
@@ -567,16 +579,22 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let devices = devices(&packets);
     let radios = devices.iter().map(|d| d.radio + 1).max().unwrap_or(0);
     let channels: BTreeSet<u8> = packets.iter().map(|p| p.channel).collect();
-    Some(Report { packets: packets.len() as u32, channels: channels.into_iter().collect(), seconds: (iq.len() as f64 / fs) as f32, devices, radios })
+    let seen: Vec<&[f32]> = seen.iter().map(Vec::as_slice).collect();
+    let eye = crate::constellation::eye("gfsk", &seen, SPB as f64, 0.5, Some(SPB as f64 * 1e6 / std::f64::consts::TAU));
+    Some(Report { packets: packets.len() as u32, channels: channels.into_iter().collect(), seconds: (iq.len() as f64 / fs) as f32, devices, radios, eye })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// One advertising packet as on air: preamble, access address, whitened PDU + CRC, GFSK-ish (rectangular
-    /// pulses, ±250 kHz) at 8 MS/s.
+    /// One advertising packet as on air: preamble, access address, whitened PDU + CRC, GFSK (BT 0.5, ±250 kHz).
     fn modulate(channel: u8, pdu: &[u8], fs: f64, lead: usize) -> Vec<Complex32> {
+        modulate_at(channel, pdu, fs, lead, 0.0)
+    }
+
+    /// The same from a transmitter whose clock is `ppm` fast.
+    fn modulate_at(channel: u8, pdu: &[u8], fs: f64, lead: usize, ppm: f64) -> Vec<Complex32> {
         let mut bits: Vec<u8> = pdu.iter().flat_map(|b| (0..8).map(move |i| b >> i & 1)).collect();
         // CRC-24 computed by running the register and appending its state (MSB first, as transmitted)
         let mut r: u32 = 0x55_5555;
@@ -591,15 +609,17 @@ mod tests {
         let w = whitening(channel, bits.len());
         let mut air = pattern();
         air.extend(bits.iter().zip(&w).map(|(a, b)| a ^ b));
-        let spb = (fs / 1e6) as usize;
+        let spb = fs / (1e6 * (1.0 + ppm * 1e-6));
         let mut out = vec![Complex32::new(0.001, 0.0); lead];
         let mut ph = 0f64;
-        for &b in &air {
-            let f = if b == 1 { 250e3 } else { -250e3 };
-            for _ in 0..spb {
-                ph += 2.0 * std::f64::consts::PI * f / fs;
-                out.push(Complex32::from_polar(0.5, ph as f32));
-            }
+        let a: Vec<f64> = air.iter().map(|&b| if b == 1 { 1.0 } else { -1.0 }).collect();
+        for i in 0..(a.len() as f64 * spb) as usize {
+            // bit j is centred on j + ½
+            let t = i as f64 / spb - 0.5;
+            let k = t.round() as i64;
+            let f: f64 = (k - 3..=k + 3).filter(|&j| j >= 0 && (j as usize) < a.len()).map(|j| a[j as usize] * crate::constellation::gaussian_pulse(0.5, t - j as f64)).sum();
+            ph += 2.0 * std::f64::consts::PI * 250e3 * f / fs;
+            out.push(Complex32::from_polar(0.5, ph as f32));
         }
         out.extend(vec![Complex32::new(0.001, 0.0); lead]);
         out
@@ -649,6 +669,23 @@ mod tests {
         assert_eq!((ds.len(), ds[0].category), (1, "drone"));
         let d = ds[0].drone.as_ref().unwrap();
         assert_eq!((d.id.as_deref(), d.height_m, d.heading_deg), (Some(remote_id::DEMO_SERIAL), Some(60.0), Some(200.0)));
+    }
+
+    #[test]
+    fn the_eye_of_a_few_packets() {
+        let pdu = [0x42u8, 0x06, 0x89, 0x08, 0xD0, 0x3E, 0x91, 0x78];
+        let fs = 8e6;
+        // 30 kHz off, a clock 40 ppm fast, noise
+        let mut x: Vec<Complex32> = (0..4).flat_map(|c| modulate_at(37 + c % 3, &pdu, fs, 3000, 40.0)).collect();
+        let mut g = crate::voice::Lcg(5);
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = *v * Complex32::from_polar(1.0, (std::f64::consts::TAU * 30e3 * i as f64 / fs) as f32) + Complex32::new(g.next(), g.next()) * 0.05;
+        }
+        let r = report(&x, fs, 0.0).expect("report");
+        assert_eq!(r.packets, 4);
+        let e = r.eye.expect("eye");
+        assert!((e.deviation_hz.unwrap() / 250e3 - 1.0).abs() < 0.03, "{:?}", e.deviation_hz);
+        assert!(e.error < 0.08, "{}", e.error);
     }
 
     #[test]

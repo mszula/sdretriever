@@ -381,4 +381,7 @@ export const detail: Dict = {
   "Symbol levels": "Livelli dei simboli",
   "Estimated modulation": "Modulazione stimata",
   "Modulation error ratio over {n} symbols: the higher, the cleaner the signal.": "Rapporto di errore di modulazione su {n} simboli: più è alto, più il segnale è pulito.",
+  "Eye diagram": "Diagramma a occhio",
+  "FSK error": "Errore FSK",
+  "How far the frequency strays from where its symbols put it, over {n} symbols: the lower, the cleaner the signal.": "Quanto la frequenza si scosta da dove la mettono i suoi simboli, su {n} simboli: più è basso, più il segnale è pulito.",
 };

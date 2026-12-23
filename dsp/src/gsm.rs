@@ -217,7 +217,7 @@ fn sch_decode(soft: &[f32]) -> Option<Sch> {
 // ---------- modulation ----------
 
 /// erf to ~1e-7 (Abramowitz & Stegun 7.1.26).
-fn erf(x: f64) -> f64 {
+pub(crate) fn erf(x: f64) -> f64 {
     let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
     let y = 1.0 - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t + 0.254_829_592) * t * (-x * x).exp();
     if x >= 0.0 { y } else { -y }
@@ -459,6 +459,9 @@ pub struct Report {
     /// Equaliser's training fit on the SCH, dB.
     pub snr_db: f32,
     pub seconds: f64,
+    /// The GMSK of the synchronisation bursts that decoded, for the card.
+    #[serde(skip)]
+    pub eye: Option<crate::constellation::Eye>,
 }
 
 /// To complex baseband at 4 samples a symbol: the carrier to zero, ±120 kHz, then to FS_G (a plain decimating
@@ -481,6 +484,41 @@ fn to_gsm_rate(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex32> {
             let k = t as usize;
             let f = (t - k as f64) as f32;
             x[k] * (1.0 - f) + x[k + 1] * f
+        })
+        .collect()
+}
+
+/// The frequency over bursts that start at `starts` (samples of `to_gsm_rate`), at 4 samples a symbol, for the eye. It
+/// is taken from the capture again through a wider low-pass than the decoder's, which would narrow its swings.
+fn burst_frequency(iq: &[Complex32], fs: f64, offset_hz: f64, starts: &[usize]) -> Vec<Vec<f32>> {
+    let k = (fs / FS_G).round();
+    // where a sample of to_gsm_rate came from: its decimator lags by half its 24·k + 1 taps
+    let (step, lag) = if k >= 1.0 && (fs / FS_G - k).abs() < 1e-6 { (k, 12.0 * k) } else { (fs / FS_G, 0.0) };
+    let taps = lowpass(((fs / 15_000.0) as usize).max(16) | 1, 170_000.0, fs);
+    let half = taps.len() / 2;
+    let n = 148 * SPS;
+    starts
+        .iter()
+        .filter_map(|&s0| {
+            let first = s0 as f64 * step - lag;
+            let a = (first.floor() as i64 - half as i64 - 1).max(0) as usize;
+            let b = (first + n as f64 * step).ceil() as usize + half + 2;
+            if first < (half + 1) as f64 || b > iq.len() {
+                return None;
+            }
+            let mut x = iq[a..b].to_vec();
+            Mixer::new(offset_hz, fs).process(&mut x);
+            // the low-pass's output only where it is needed
+            let at = |j: usize| -> Complex32 { taps.iter().zip(&x[j - half..=j + half]).map(|(c, v)| *v * *c).sum() };
+            let y: Vec<Complex32> = (0..n)
+                .map(|i| {
+                    let t = first - a as f64 + i as f64 * step;
+                    let j = t as usize;
+                    let f = (t - j as f64) as f32;
+                    at(j) * (1.0 - f) + at(j + 1) * f
+                })
+                .collect();
+            Some(crate::constellation::frequency(&y))
         })
         .collect()
 }
@@ -579,6 +617,10 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     (r.ncc, r.bcc) = (Some(best.0), Some(best.1));
     r.frame_number = Some(found[0].1.frame_number());
     r.snr_db = found.iter().map(|f| f.2).sum::<f32>() / found.len() as f32;
+    let starts: Vec<usize> = found.iter().map(|f| f.0).take(16).collect();
+    let bursts = burst_frequency(iq, fs, offset_hz + err, &starts);
+    let bursts: Vec<&[f32]> = bursts.iter().map(Vec::as_slice).collect();
+    r.eye = crate::constellation::eye("gmsk", &bursts, SPS as f64, 0.3, Some(FS_G / std::f64::consts::TAU));
     let mut multiframes: Vec<(usize, Sch)> = Vec::new();
     for &(s0, sch, _) in &found {
         // the multiframe's start: the SCH is in frame t3 of 51
@@ -1097,6 +1139,11 @@ mod tests {
             assert_eq!(r.cell_channels, vec![89]);
             assert!(r.system_info.iter().any(|s| s == "3") && r.system_info.iter().any(|s| s == "2"));
             assert!((r.freq_offset_hz - 250e3 - ppm * 950.0).abs() < 300.0, "{}", r.freq_offset_hz);
+            // GMSK turns a quarter a symbol: a deviation of a quarter of the symbol rate
+            let e = r.eye.as_ref().expect("eye");
+            assert_eq!(e.modulation, "gmsk");
+            assert!((e.deviation_hz.unwrap() as f64 / (SYMBOL_RATE / 4.0) - 1.0).abs() < 0.02, "{e:?}");
+            assert!(e.error < if noise < 0.1 { 0.05 } else { 0.15 }, "noise {noise}: {}", e.error);
         }
     }
 

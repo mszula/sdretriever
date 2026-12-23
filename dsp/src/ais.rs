@@ -255,6 +255,8 @@ pub struct Channel {
     /// The sync as runs of one level: the sample after each run's last, and the level.
     sync: Vec<(usize, f64)>,
     buf: [Vec<Complex32>; 2],
+    /// The discriminator's output over the first messages whose CRC held, for the eye.
+    seen: Vec<Vec<f32>>,
 }
 
 impl Channel {
@@ -283,6 +285,7 @@ impl Channel {
             from: 0,
             sync,
             buf: Default::default(),
+            seen: Vec::new(),
         }
     }
 
@@ -308,7 +311,8 @@ impl Channel {
         // a message that starts now needs this much after it
         let room = ((SYNC + MAX_BITS) as f64 * self.spb) as usize + 4;
         let end = self.level.len().saturating_sub(room);
-        let out = self.search(end);
+        let (out, seen) = self.search(end);
+        self.keep(seen);
         self.level.drain(..end);
         self.iq.drain(..end);
         self.from += end as u64;
@@ -321,12 +325,20 @@ impl Channel {
         let room = ((SYNC + MAX_BITS) as f64 * self.spb) as usize + 4;
         self.level.extend(vec![0.0; room]);
         self.iq.extend(vec![Complex32::default(); room]);
-        self.search(n)
+        let (out, seen) = self.search(n);
+        self.keep(seen);
+        out
+    }
+
+    fn keep(&mut self, seen: Vec<Vec<f32>>) {
+        let room = 8usize.saturating_sub(self.seen.len());
+        self.seen.extend(seen.into_iter().take(room));
     }
 
     /// Messages whose sync starts among the first `end` samples.
-    fn search(&self, end: usize) -> Vec<(f64, Vec<u8>)> {
+    fn search(&self, end: usize) -> (Vec<(f64, Vec<u8>)>, Vec<Vec<f32>>) {
         let mut out: Vec<(f64, Vec<u8>)> = Vec::new();
+        let mut seen: Vec<Vec<f32>> = Vec::new();
         // sums from the start, of the level and of its square: a run's sum is then one subtraction
         let mut sums = Vec::with_capacity(self.level.len() + 1);
         sums.push((0.0f64, 0.0f64));
@@ -347,12 +359,13 @@ impl Channel {
                 let got = [0.0, -0.15, 0.15, -0.3, 0.3].iter().find_map(|d| self.read(peak + d * self.spb, off));
                 if let Some(m) = got {
                     busy = i + ((SYNC + m.len() * 8) as f64 * self.spb) as usize;
+                    seen.push(self.level[i.min(busy)..busy.min(self.level.len())].to_vec());
                     out.push(((self.from as f64 + peak) / self.rate, m));
                 }
             }
             (before, now) = (now, next);
         }
-        out
+        (out, seen)
     }
 
     /// How like the sync the samples from `i` on are, 0 to 1, whatever the level and the frequency error; and that
@@ -459,6 +472,9 @@ const TRAIL_KEEP: usize = 100;
 pub struct Summary {
     pub ships: Vec<Ship>,
     pub messages: u32,
+    /// The GMSK of the messages whose CRC held (in `report`), for the card.
+    #[serde(skip)]
+    pub eye: Option<crate::constellation::Eye>,
 }
 
 impl Summary {
@@ -544,6 +560,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, width_h
     let mut s = Summary::default();
     let mut heard: Option<f64> = None;
     let mut got = Vec::new();
+    let (mut seen, mut spb) = (Vec::new(), 0.0);
     for hz in CHANNELS_HZ {
         let away = |hz: f64| (hz - center_hz - offset_hz).abs();
         if away(hz) > (width_hz / 2.0).max(10e3) || (hz - center_hz).abs() > 0.45 * fs {
@@ -552,6 +569,8 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, width_h
         let mut c = Channel::new(fs, hz - center_hz);
         let mut found = c.push(iq);
         found.extend(c.finish());
+        spb = c.spb;
+        seen.append(&mut c.seen);
         let before = got.len();
         got.extend(found.iter().filter_map(|(t, d)| Some((*t, parse(d)?))));
         if got.len() > before && heard.is_none_or(|h| away(hz) < away(h)) {
@@ -560,6 +579,8 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, width_h
     }
     got.sort_by(|a, b| a.0.total_cmp(&b.0));
     got.into_iter().for_each(|(t, m)| s.add(m, t));
+    let seen: Vec<&[f32]> = seen.iter().map(Vec::as_slice).collect();
+    s.eye = crate::constellation::eye("gmsk", &seen, spb, 0.4, Some(DEVIATION_HZ));
     heard.filter(|_| s.messages > 0).map(|hz| (s, hz))
 }
 
@@ -767,6 +788,10 @@ mod tests {
         for (off, w) in [(131e3, 250e3), (229e3, 250e3)] {
             assert_eq!(report(&x, fs, center, off, w).map(|(r, hz)| (r.messages, hz)), Some((s.messages, CHANNELS_HZ[0])));
         }
+        // GMSK's deviation is a quarter of the bit rate
+        let e = s.eye.as_ref().expect("eye");
+        assert!((e.deviation_hz.unwrap() / 2400.0 - 1.0).abs() < 0.03, "{e:?}");
+        assert!(e.error < 0.1, "{}", e.error);
         // ships on both: the nearest channel names the frequency, and every message counts
         let both = synth_capture(&demo_messages(52.0, 21.0, 300.6, 2.5), 2.5, fs, center, 0.0, 0.05, 4);
         for (off, hz) in [(150e3, CHANNELS_HZ[0]), (240e3, CHANNELS_HZ[1])] {

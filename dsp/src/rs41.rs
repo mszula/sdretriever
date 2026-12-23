@@ -9,7 +9,7 @@
 
 use rustfft::num_complex::Complex32;
 
-use crate::sonde::{Frame, demo_flight, fsk};
+use crate::sonde::{Frame, demo_flight, fm};
 
 pub const BAUD: f64 = 4800.0;
 /// The header as it goes on air (before the mask is removed).
@@ -120,6 +120,9 @@ pub struct Decoder {
     ai: usize,
     acc: f32,
     buf: Vec<f32>,
+    /// The audio as it came, beside `buf`; and its stretches over the first frames that parsed, for the eye.
+    raw: Vec<f32>,
+    seen: Vec<Vec<f32>>,
     base: u64,
     last: Option<u64>,
     header: Vec<f32>,
@@ -129,7 +132,13 @@ impl Decoder {
     pub fn new(rate: f64) -> Self {
         let spb = rate / BAUD;
         let n = (spb.round() as usize).max(1);
-        Self { rate, spb, avg: vec![0.0; n], ai: 0, acc: 0.0, buf: Vec::new(), base: 0, last: None, header: header_bits() }
+        Self { rate, spb, avg: vec![0.0; n], ai: 0, acc: 0.0, buf: Vec::new(), raw: Vec::new(), seen: Vec::new(), base: 0, last: None, header: header_bits() }
+    }
+
+    /// The eye of the frames that parsed, `hz` the Hz of 1 in the audio.
+    pub fn eye(&self, hz: f64) -> Option<crate::constellation::Eye> {
+        let seen: Vec<&[f32]> = self.seen.iter().map(Vec::as_slice).collect();
+        crate::constellation::eye("gfsk", &seen, self.spb, 0.5, Some(hz))
     }
 
     pub fn push(&mut self, audio: &[f32]) -> Vec<(f64, Frame)> {
@@ -140,6 +149,7 @@ impl Decoder {
             self.avg[self.ai] = a;
             self.ai = (self.ai + 1) % n;
             self.buf.push(self.acc / n as f32);
+            self.raw.push(a);
         }
         let spb = self.spb;
         let at = |k: f64| (k * spb).round() as usize;
@@ -181,6 +191,11 @@ impl Decoder {
             let abs = self.base + best as u64;
             self.last = Some(abs);
             if let Some(f) = parse(&frame) {
+                if self.seen.len() < 6 {
+                    // the average lags the audio by half its length; the first 800 bits are plenty
+                    let from = best.saturating_sub(n / 2);
+                    self.seen.push(self.raw[from..(from + at(800f64.min((len * 8) as f64))).min(self.raw.len())].to_vec());
+                }
                 out.push((abs as f64 / self.rate, f));
             }
             i = best + at(2000.0);
@@ -189,6 +204,7 @@ impl Decoder {
         if self.buf.len() > keep {
             let drop = self.buf.len() - keep;
             self.buf.drain(..drop);
+            self.raw.drain(..drop);
             self.base += drop as u64;
         }
         out
@@ -261,6 +277,9 @@ pub fn synth_capture(lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, offset_
     // each frame starts on a whole second; the carrier stays on between them (as the real sonde's does)
     let mut freq = vec![0f32; n];
     let spb = fs / BAUD;
+    // GFSK with BT 0.5: each bit's swing, a table of 64 steps a bit over three bits either side
+    const STEPS: usize = 64;
+    let pulse: Vec<f32> = (0..=6 * STEPS).map(|i| crate::constellation::gaussian_pulse(0.5, i as f64 / STEPS as f64 - 3.0) as f32).collect();
     let first = t0.ceil() as i64;
     for k in first..=(t0 + seconds).floor() as i64 {
         let t = k as f64;
@@ -270,16 +289,19 @@ pub fn synth_capture(lat: f64, lon: f64, t0: f64, seconds: f64, fs: f64, offset_
             let air = if i < 8 { HEADER_AIR[i] } else { b ^ MASK[i % 64] };
             (0..8).map(move |j| if (air >> j) & 1 == 1 { 1.0 } else { -1.0 })
         }).collect();
-        let start = ((t - t0) * fs) as i64;
+        let start = (t - t0) * fs;
         for (bi, &v) in bits.iter().enumerate() {
-            let a = start + (bi as f64 * spb) as i64;
-            let b = start + ((bi + 1) as f64 * spb) as i64;
-            for s in a.max(0)..b.min(n as i64) {
-                freq[s as usize] = v;
+            // bit bi is centred half a bit after it starts
+            let centre = start + (bi as f64 + 0.5) * spb;
+            for s in ((centre - 3.0 * spb).ceil().max(0.0) as usize)..((centre + 3.0 * spb).floor().max(0.0) as usize).min(n) {
+                let x = ((s as f64 - centre) / spb + 3.0) * STEPS as f64;
+                let k = (x as usize).min(6 * STEPS - 1);
+                let f = (x - k as f64) as f32;
+                freq[s] += v * (pulse[k] * (1.0 - f) + pulse[k + 1] * f);
             }
         }
     }
-    fsk(&freq, spb, 2400.0, fs, offset_hz, noise, seed)
+    fm(&freq, 2400.0, fs, offset_hz, noise, seed)
 }
 
 #[cfg(test)]
@@ -332,6 +354,10 @@ mod tests {
             assert!((f.alt_m.unwrap() - (150.0 + 5.0 * 603.0)).abs() < 6.0, "{f:?}");
             assert!((f.climb_ms.unwrap() - 5.0).abs() < 0.1 && (f.speed_kmh.unwrap() - 40.0).abs() < 1.0, "{f:?}");
             assert!(s.landing.is_none(), "rising: no landing yet");
+            // RS41's GFSK swings 2.4 kHz
+            let e = s.eye.as_ref().expect("eye");
+            assert!((e.deviation_hz.unwrap() / 2400.0 - 1.0).abs() < 0.03, "noise {noise}: {e:?}");
+            assert!(e.error < if noise < 0.1 { 0.05 } else { 0.15 }, "noise {noise}: {}", e.error);
         }
     }
 }

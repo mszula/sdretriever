@@ -25,7 +25,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
-import type { Constellation } from "./radio/protocol.ts";
+import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -115,10 +115,12 @@ export type Identity = Classification & {
   video?: VideoReport & { at: number };
   /** Where the symbols lay in the latest capture a decoder read. */
   constellation?: Constellation & { at: number };
+  /** Or for Gaussian FSK, its eye. */
+  eye?: Eye & { at: number };
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "dsc" | "packet" | "drm" | "video">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "constellation" | "eye" | "dsc" | "packet" | "drm" | "video">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -741,6 +743,7 @@ export class Inventory {
     if (more.drm) e.identity.drm = mergeDrm(old?.drm, more.drm, now);
     if (more.video) e.identity.video = { ...more.video, at: now };
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
+    if (more.eye) e.identity.eye = { ...more.eye, at: now };
     const q = cellQuality({ lte, nr, nbiot, gsm });
     if (q !== null) e.identity.quality = [...(old?.quality ?? []), { at: now, db: q }].slice(-QUALITY_KEPT);
     // where the capture found the signal, and how wide: under an answer it did not replace, only if it saw the same

@@ -163,6 +163,8 @@
 .constellation .ideal { fill: none; fill-opacity: 1; stroke: var(--ink); stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
 .constellation line.ideal { stroke: var(--line-strong); stroke-dasharray: 3 3; }
 .constellation .axis { stroke: var(--line); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.constellation.eye { aspect-ratio: 1.25; }
+.constellation.eye polyline { fill: none; stroke: currentColor; stroke-opacity: 0.35; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .reach .axis { fill: none; }
 .reach .north { stroke: var(--line-strong); stroke-width: 2px; }
 .reach .area { fill-opacity: 0.3; stroke: currentColor; stroke-width: 1.5px; stroke-linejoin: round; vector-effect: non-scaling-stroke; }

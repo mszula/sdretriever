@@ -84,6 +84,9 @@ pub struct Sonde {
     pub max_alt_m: f64,
     /// Where it comes down if it keeps falling as now (only while descending).
     pub landing: Option<(f64, f64)>,
+    /// The GFSK of its first frames (RS41), for the card.
+    #[serde(skip)]
+    pub eye: Option<crate::constellation::Eye>,
 }
 
 /// Rough landing point while falling: the ground (`ground_m`) reached at the current sink rate, drifting with the
@@ -176,6 +179,9 @@ impl Listener {
             s.max_alt_m = s.max_alt_m.max(al);
         }
         s.landing = landing(&f, 250.0);
+        if s.kind == "RS41" && s.frames <= 8 {
+            s.eye = self.rs41.eye(self.rx.nfm_hz());
+        }
         s.last = f;
     }
 
@@ -386,19 +392,28 @@ impl Lcg {
 /// FSK from a frequency track (±1 for ±`dev_hz`, each symbol `spb` samples), smoothed over half a symbol as GFSK is,
 /// `offset_hz` from the centre of complex baseband at `fs`.
 pub(crate) fn fsk(freq: &[f32], spb: f64, dev_hz: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
-    let mut g = Lcg(seed);
     let w = (spb / 2.0).max(1.0) as usize;
     let mut acc = 0f32;
-    let mut ph = 0f64;
-    (0..freq.len())
+    let smooth: Vec<f32> = (0..freq.len())
         .map(|i| {
             acc += freq[i];
             if i >= w {
                 acc -= freq[i - w];
             }
-            let sm = acc / w as f32;
+            acc / w as f32
+        })
+        .collect();
+    fm(&smooth, dev_hz, fs, offset_hz, noise, seed)
+}
+
+/// The carrier swung by `freq` (1 for `dev_hz`), with noise.
+pub(crate) fn fm(freq: &[f32], dev_hz: f64, fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+    let mut g = Lcg(seed);
+    let mut ph = 0f64;
+    freq.iter()
+        .map(|&f| {
             // wrapped, because an f32 loses the phase of a long capture
-            ph = (ph + 2.0 * std::f64::consts::PI * (offset_hz + dev_hz * sm as f64) / fs) % (2.0 * std::f64::consts::PI);
+            ph = (ph + 2.0 * std::f64::consts::PI * (offset_hz + dev_hz * f as f64) / fs) % (2.0 * std::f64::consts::PI);
             Complex32::from_polar(0.3, ph as f32) + Complex32::new(noise * g.next(), noise * g.next())
         })
         .collect()

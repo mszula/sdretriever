@@ -1,10 +1,11 @@
 // Where the symbols of a decoder that read the signal landed: the points of its constellation around the ideal ones,
 // or for frequency shift keying the level of each symbol, time going down as on the waterfall. The colour is the
 // signal's family; the tighter the clouds, the cleaner the signal. With no decoder, the modulation is the one the
-// signal itself suggested (blind.rs), and the card says it is an estimate.
+// signal itself suggested (blind.rs), and the card says it is an estimate. Gaussian FSK gets an eye diagram instead:
+// the frequency around each decision, all laid over each other; the wider the eye, the cleaner the signal.
 import type { Ink } from "../inks.ts";
 import { num, tr } from "../i18n.ts";
-import type { Constellation } from "../radio/protocol.ts";
+import type { Constellation, Eye } from "../radio/protocol.ts";
 import { Reads } from "./parts.tsx";
 import { Facts } from "./ui.tsx";
 
@@ -87,4 +88,49 @@ function pairs(v: number[]): [number, number][] {
   const out: [number, number][] = [];
   for (let k = 0; k + 1 < v.length; k += 2) out.push([v[k], v[k + 1]]);
   return out;
+}
+
+const EYE_NAMES: Record<Eye["modulation"], string> = { gmsk: "GMSK", gfsk: "GFSK" };
+
+export function EyeBlock({ e, ink }: { e: Eye; ink?: Ink }) {
+  const name = EYE_NAMES[e.modulation] ?? e.modulation;
+  const error = `${num(e.error * 100, 1)} %`;
+  const dev = e.deviation_hz;
+  return (
+    <Reads title={tr("Eye diagram")}>
+      <div className="constellation-row">
+        <EyePlot e={e} ink={ink} label={`${name}, ${tr("FSK error")} ${error}`} />
+        <Facts
+          rows={[
+            [tr("Modulation"), name],
+            [tr("FSK error"), <span key="e" title={tr("How far the frequency strays from where its symbols put it, over {n} symbols: the lower, the cleaner the signal.", { n: num(e.symbols) })}>{error}</span>],
+            dev !== undefined && [tr("Deviation"), `±${num(dev / 1e3, dev < 1e4 ? 2 : 1)} kHz`],
+          ]}
+        />
+      </div>
+    </Reads>
+  );
+}
+
+function EyePlot({ e, ink, label }: { e: Eye; ink?: Ink; label: string }) {
+  const n = 2 * e.per_symbol + 1;
+  // two symbols across, the deviation at 40 either side and room for the overshoot
+  const w = 100;
+  const reach = 64;
+  const x = (j: number) => (j / (n - 1)) * w;
+  const traces: string[] = [];
+  for (let k = 0; k + n <= e.traces.length; k += n) {
+    traces.push(e.traces.slice(k, k + n).map((v, j) => `${x(j).toFixed(1)},${(-Math.max(-reach, Math.min(reach, v))).toFixed(1)}`).join(" "));
+  }
+  return (
+    <svg className="constellation eye" data-fam={ink} viewBox={`0 ${-reach} ${w} ${2 * reach}`} preserveAspectRatio="none" role="img" aria-label={label}>
+      <line className="axis" x1={0} x2={w} y1={0} y2={0} />
+      <line className="axis" x1={w / 2} x2={w / 2} y1={-reach} y2={reach} />
+      <line className="ideal" x1={0} x2={w} y1={-40} y2={-40} />
+      <line className="ideal" x1={0} x2={w} y1={40} y2={40} />
+      {traces.map((p, k) => (
+        <polyline key={k} points={p} />
+      ))}
+    </svg>
+  );
 }

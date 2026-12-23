@@ -149,6 +149,11 @@ impl Receiver {
         &self.buf
     }
 
+    /// What 1 of NFM's audio is, in Hz of the carrier's swing.
+    pub fn nfm_hz(&self) -> f64 {
+        self.if_rate / (2.0 * std::f64::consts::PI * self.nfm_scale as f64)
+    }
+
     /// IQ in, audio at 24 kHz out.
     pub fn process(&mut self, iq: &[Complex32]) -> Vec<f32> {
         self.buf.clear();

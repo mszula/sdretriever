@@ -1906,6 +1906,7 @@ class Store {
           isdbt: r.isdbt,
           atsc: r.atsc,
           constellation: constellationAt(r, at),
+          eye: r.eye,
         });
         // the sweep never finds the satellites: the look keeps them listed, as an analysis keeps what it found
         if (r.gnss?.satellites.length) {

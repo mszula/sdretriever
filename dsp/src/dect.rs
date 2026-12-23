@@ -165,16 +165,24 @@ pub struct Report {
     pub tails: BTreeMap<String, u32>,
     pub bases: Vec<Base>,
     pub seconds: f32,
+    /// The GFSK of the bursts whose R-CRC held, for the card.
+    #[serde(skip)]
+    pub eye: Option<crate::constellation::Eye>,
 }
 
 /// A-fields (64 bits after each base sync, up to `SYNC_ERRORS` bit errors) from 4.608 MS/s IQ.
 pub fn a_fields(x: &[Complex32]) -> Vec<Vec<u8>> {
+    fields(x).into_iter().map(|f| f.0).collect()
+}
+
+/// The A-fields, each with the sample of its sync's first bit.
+fn fields(x: &[Complex32]) -> Vec<(Vec<u8>, usize)> {
     let taps = lowpass(81, 0.9e6, FS);
     let mut out = Vec::new();
     for (a, z) in bursts(x) {
         let d = discriminate(&x[a..z], &taps);
         // the sampling phase with the most syncs wins
-        let mut best: Vec<Vec<u8>> = Vec::new();
+        let mut best: Vec<(Vec<u8>, usize)> = Vec::new();
         for ph in 0..SPB {
             let bits: Vec<u8> = d.iter().skip(ph).step_by(SPB).map(|&v| (v < 0.0) as u8).collect();
             let mut found = Vec::new();
@@ -183,7 +191,7 @@ pub fn a_fields(x: &[Complex32]) -> Vec<Vec<u8>> {
                 for (i, &b) in bits.iter().enumerate() {
                     reg = reg << 1 | b as u32;
                     if i >= 31 && (reg ^ SYNC).count_ones() <= SYNC_ERRORS && i + 1 + 64 <= bits.len() {
-                        found.push(bits[i + 1..i + 65].to_vec());
+                        found.push((bits[i + 1..i + 65].to_vec(), a + ph + (i - 31) * SPB));
                     }
                 }
             }
@@ -201,21 +209,35 @@ pub fn a_fields(x: &[Complex32]) -> Vec<Vec<u8>> {
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     // the bursts' own centre first (the sweep places a carrier only to its bin), then a little either side
     let centre = crate::ble::burst_centre(iq, fs, offset_hz);
-    let mut best: Option<(Vec<Vec<u8>>, f64)> = None;
+    let mut best: Option<(Vec<(Vec<u8>, usize)>, f64, Vec<Complex32>)> = None;
     for at in [centre, centre - 100e3, centre + 100e3, offset_hz] {
-        let afs = a_fields(&to_dect_rate(iq, fs, at));
-        let good = afs.iter().filter(|a| rcrc(a) as u64 == value(&a[48..64])).count();
+        let x = to_dect_rate(iq, fs, at);
+        let afs = fields(&x);
+        let good = afs.iter().filter(|a| rcrc(&a.0) as u64 == value(&a.0[48..64])).count();
         if best.as_ref().is_none_or(|b| afs.len() > b.0.len()) {
-            best = Some((afs, at));
+            best = Some((afs, at, x));
         }
         if good >= 2 {
             break;
         }
     }
-    let (afs, found_at) = best?;
-    if afs.is_empty() {
+    let (fields, found_at, x) = best?;
+    if fields.is_empty() {
         return None;
     }
+    // the eye: sync and A-field of the bursts whose R-CRC held, through the discriminator's filter
+    let taps = lowpass(81, 0.9e6, FS);
+    let margin = taps.len();
+    let bursts: Vec<Vec<f32>> = fields
+        .iter()
+        .filter(|(a, at)| rcrc(a) as u64 == value(&a[48..64]) && *at >= margin)
+        .filter_map(|(_, at)| x.get(at - margin..at + 96 * SPB + margin))
+        .take(64)
+        .map(|b| crate::constellation::frequency(&crate::filter::convolve_same(b, &taps)[margin..b.len() - margin]))
+        .collect();
+    let bursts: Vec<&[f32]> = bursts.iter().map(Vec::as_slice).collect();
+    let eye = crate::constellation::eye("gfsk", &bursts, SPB as f64, 0.5, Some(FS / std::f64::consts::TAU));
+    let afs: Vec<Vec<u8>> = fields.into_iter().map(|f| f.0).collect();
     let mut tails: BTreeMap<String, u32> = BTreeMap::new();
     let mut ids: BTreeMap<u64, (u32, u32)> = BTreeMap::new();
     let mut crc_ok = 0;
@@ -248,7 +270,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         })
         .collect();
     bases.sort_by(|a, b| b.count.cmp(&a.count));
-    Some(Report { offset_hz: found_at, syncs: afs.len() as u32, crc_ok, tails, bases, seconds: (iq.len() as f64 / fs) as f32 })
+    Some(Report { offset_hz: found_at, syncs: afs.len() as u32, crc_ok, tails, bases, seconds: (iq.len() as f64 / fs) as f32, eye })
 }
 
 // ---------------------------------------------------------------- synthesis (tests and the demo)
@@ -371,6 +393,12 @@ mod tests {
         assert_eq!(r.bases[0].emc, 0x2222);
         assert_eq!(r.bases[0].rfpi, format!("{:010X}", b.rfpi));
         assert!(r.bases[0].crc_ok);
+        // DECT's GFSK: h 0.5, so a quarter of 1.152 Mb/s
+        let e = r.eye.as_ref().expect("eye");
+        assert_eq!(e.modulation, "gfsk");
+        assert!((e.deviation_hz.unwrap() / 288e3 - 1.0).abs() < 0.03, "{e:?}");
+        // noise of 0.05 beside 0.5 leaves about a tenth of the deviation in the discriminator's half-bit average
+        assert!(e.error < 0.13, "{}", e.error);
     }
 
     #[test]
