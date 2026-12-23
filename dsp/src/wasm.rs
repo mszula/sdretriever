@@ -2489,6 +2489,59 @@ impl SondeListener {
     }
 }
 
+/// The pictures of a Meteor-M pass, followed as it comes.
+#[wasm_bindgen]
+pub struct MeteorListener {
+    inner: crate::meteor::Listener,
+}
+
+#[wasm_bindgen]
+impl MeteorListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::meteor::Listener::new(fs, offset_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8))
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The picture so far as RGBA, `1568 / scale` pixels across (`scale` divides 8); empty before its first strip.
+    pub fn picture(&self, scale: u32) -> Vec<u8> {
+        self.inner.scanner.composite(scale as usize).map_or(Vec::new(), |c| c.rgba)
+    }
+}
+
+/// The demo's Meteor, which keeps sending: the next `seconds` of it as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub struct MeteorTransmitter {
+    inner: crate::meteor::Transmitter,
+    fs: f64,
+}
+
+#[wasm_bindgen]
+impl MeteorTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64, seed: u32) -> Self {
+        // 16 dB in the channel: the power of the shaped symbols at 0.3, 108 kHz wide, noise uniform in each part
+        let noise = (6.0 * 0.09 / 8.0 / 10f64.powf(1.6) * fs / 108e3).sqrt() as f32;
+        Self { inner: crate::meteor::Transmitter::new(fs, offset_hz, noise, seed as u64), fs }
+    }
+
+    pub fn next(&mut self, seconds: f64) -> Vec<u8> {
+        let q = |v: f32| (v * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        self.inner.next((seconds * self.fs) as usize).iter().flat_map(|v| [q(v.re), q(v.im)]).collect()
+    }
+}
+
 /// The demo sonde near (lat, lon), `t0` s after launch, as cs8 at `fs`, `offset_hz` from the centre.
 #[wasm_bindgen]
 pub fn synth_rs41(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {

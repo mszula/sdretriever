@@ -33,7 +33,7 @@ import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
-import type { GnssHeard, IridiumHeard, MeteorHeard, OrbcommHeard } from "../satellites.ts";
+import { lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
 import { causeText, messagesText, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
@@ -58,6 +58,7 @@ import { PlayKey, Reads, Rows } from "./parts.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
+import { MeteorBlock } from "./Meteor.tsx";
 import { SondeBlock } from "./Sonde.tsx";
 import { Button, Checkbox, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Trend, Why } from "./ui.tsx";
 import { Waterfall } from "./Waterfall.tsx";
@@ -100,6 +101,8 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     !["tetra", "ism_device", "wmbus", "zwave", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq);
+  // a weather satellite's pictures: one that a capture read, or a signal as wide as its LRPT in the band it sends in
+  const canMeteor = store.canDo("meteor", freq) && (identity?.class === "meteor_lrpt" || (lrptRange(freq) && width > 60e3 && width < 250e3));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
   const named = !!(emitter?.label || emitter?.note);
   const drones = dronesOf([entry]);
@@ -196,7 +199,10 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.dme && <DmeBlock dme={identity.dme} />}
       {identity?.radar && <RadarBlock radar={identity.radar} title={classLabel(identity, null)} />}
       {identity?.v2x && <V2xBlock v2x={identity.v2x} />}
-      {(identity?.meteor || identity?.orbcomm || identity?.iridium) && <SatelliteBlock meteor={identity.meteor} orbcomm={identity.orbcomm} iridium={identity.iridium} />}
+      {(identity?.meteor || identity?.lrpt || canMeteor || (snap.meteor && Math.abs(snap.meteor.freqHz - freq) < 50e3)) && (
+        <MeteorBlock freq={freq} emitterId={emitter?.id} heard={identity?.meteor} saved={identity?.lrpt} canFollow={canMeteor} />
+      )}
+      {(identity?.orbcomm || identity?.iridium) && <SatelliteBlock orbcomm={identity.orbcomm} iridium={identity.iridium} />}
       {identity?.gnss && <GnssBlock gnss={identity.gnss} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
@@ -652,8 +658,8 @@ function V2xBlock({ v2x }: { v2x: V2xHeard }) {
   );
 }
 
-function SatelliteBlock({ meteor, orbcomm, iridium }: { meteor?: MeteorHeard; orbcomm?: OrbcommHeard; iridium?: IridiumHeard }) {
-  if (iridium && !meteor && !orbcomm)
+function SatelliteBlock({ orbcomm, iridium }: { orbcomm?: OrbcommHeard; iridium?: IridiumHeard }) {
+  if (iridium && !orbcomm)
     return (
       <Reads title="Iridium">
         <Facts
@@ -669,15 +675,7 @@ function SatelliteBlock({ meteor, orbcomm, iridium }: { meteor?: MeteorHeard; or
       </Reads>
     );
   return (
-    <Reads title={meteor ? "Meteor-M LRPT" : "Orbcomm"}>
-      {meteor && (
-        <Facts
-          rows={[
-            meteor.apids.length > 0 && [tr("Instrument channels"), meteor.apids.join(", ")],
-            [tr("Last heard"), clock(meteor.at)],
-          ]}
-        />
-      )}
+    <Reads title="Orbcomm">
       {orbcomm && (
         <Facts
           rows={[
@@ -686,9 +684,7 @@ function SatelliteBlock({ meteor, orbcomm, iridium }: { meteor?: MeteorHeard; or
           ]}
         />
       )}
-      <p className="t-small muted">
-        {meteor ? tr("A Russian weather satellite. It sends pictures of the Earth as it passes over.") : tr("Satellites carrying short messages from trackers on ships, trucks and machines.")}
-      </p>
+      <p className="t-small muted">{tr("Satellites carrying short messages from trackers on ships, trucks and machines.")}</p>
     </Reads>
   );
 }

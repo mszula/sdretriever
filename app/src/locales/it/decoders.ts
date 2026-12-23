@@ -95,6 +95,14 @@ export const decoders: Dict = {
   "{n} GPS satellite": { one: "{n} satellite GPS", other: "{n} satelliti GPS" },
   "{n} frame in {seconds} s. Scan paused.": { one: "{n} trama in {seconds} s. Scansione in pausa.", other: "{n} trame in {seconds} s. Scansione in pausa." },
 
+  // components/Meteor.tsx
+  "Receive pictures": "Ricevi immagini",
+  "Stop receiving": "Interrompi la ricezione",
+  "Waiting {seconds} s for the satellite.": "Aspetto il satellite da {seconds} s.",
+  "{n} line in {seconds} s. Scan paused.": { one: "{n} riga in {seconds} s. Scansione in pausa.", other: "{n} righe in {seconds} s. Scansione in pausa." },
+  "Picture from a weather satellite": "Immagine da un satellite meteorologico",
+  "Save picture": "Salva immagine",
+
   // components/Vdl2.tsx
   "onboard systems message": "messaggio dei sistemi di bordo",
   "ATIS request": "richiesta ATIS",

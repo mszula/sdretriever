@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, MeteorListener, MeteorTransmitter, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
@@ -11,6 +11,7 @@ import { ListenChain } from "./listen-chain.ts";
 import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
+import { meteorPass } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
@@ -597,6 +598,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
   const dab = settings.mode === "dab";
   tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
@@ -644,6 +646,7 @@ function sense(freqHz: number) {
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz - SENSE_OFFSET, SENSE_FS);
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
   if (wpanRange(freqHz)) {
@@ -718,6 +721,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz, 2e6);
   sky = around ?? DEMO_SKY;
   const t = new AdsbTracker();
@@ -759,6 +763,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const a = new AprsListener(2e6, 300e3);
@@ -791,6 +796,7 @@ function startDmr(freqHz: number) {
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz - 300e3, 2e6);
   const fs = 250e3;
   const tape = (VOICES.find((v) => Math.abs(v.hz - freqHz) < 10e3)?.synth ?? synth_dmr)(fs, 50e3, 12, 7);
@@ -827,6 +833,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const fs = 250e3;
@@ -839,6 +846,45 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
     t += 1;
     post({ type: "sondes", sondes: s.sondes() as Sonde[], unnamed: s.unnamed() ?? null, frames: s.frames(), seconds: s.seconds() });
   }, 1000);
+}
+
+let meteorTimer: ReturnType<typeof setInterval> | null = null;
+let meteor: { listener: MeteorListener; tx: MeteorTransmitter } | null = null;
+
+/** The demo's Meteor pass: each second, a second of a made-up satellite's LRPT at 600 kS/s through the real decoder. */
+function startMeteor(freqHz: number) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false, false);
+  tuneTo(freqHz - 300e3, 2e6);
+  const fs = 600e3;
+  const m = { listener: new MeteorListener(fs, 100e3), tx: new MeteorTransmitter(fs, 100e3, 11) };
+  meteor = m;
+  const heard = meteorPass();
+  post({ type: "meteorListening", freqHz });
+  meteorTimer = setInterval(() => {
+    m.listener.push(m.tx.next(1));
+    post(heard(m.listener));
+  }, 1000);
+}
+
+function stopMeteor(resume = true, announce = true) {
+  if (!meteorTimer) return;
+  clearInterval(meteorTimer);
+  meteorTimer = null;
+  meteor?.listener.free();
+  meteor?.tx.free();
+  meteor = null;
+  if (announce) post({ type: "meteorListening", freqHz: null });
+  untune(resume);
 }
 
 let vdl2Timer: ReturnType<typeof setInterval> | null = null;
@@ -856,6 +902,7 @@ function startVdl2(channels: number[]) {
   stopAcars(false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(Math.min(...channels) - 200e3, 2e6);
   const fs = 250e3;
   const v = new Vdl2Listener(fs, Float64Array.from([50e3]));
@@ -884,6 +931,7 @@ function startAcars(freqHz: number) {
   stopAcars(false, false);
   stopAis(false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz, 2e6);
   const fs = 1e6;
   const a = new AcarsListener(fs, freqHz);
@@ -922,6 +970,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAcars(false);
   stopAis(false, false);
   stopWatch(false);
+  stopMeteor(false);
   tuneTo(freqHz - 300e3, 2e6);
   sky = around ?? DEMO_SKY;
   const fs = 1e6;
@@ -1030,6 +1079,7 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   stopAcars(false);
   stopAis(false);
   stopWatch(false, false);
+  stopMeteor(false);
   const fs = (widthHz * 8) / 7;
   tuneTo(freqHz, fs);
   tvOn = true;
@@ -1143,6 +1193,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAcars") stopAcars(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
+  else if (m.type === "meteor") startMeteor(m.freqHz);
+  else if (m.type === "stopMeteor") stopMeteor(true, false);
   // nothing to power: it says what a HackRF would
   else if (m.type === "antennaPower") post({ type: "antennaPower", on: m.on });
   else if (m.type === "clock") {
@@ -1160,6 +1212,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopAcars(false);
     stopAis(false);
     stopWatch(false);
+    stopMeteor(false);
     lastScan = null;
     deferred = false;
     hold = false;

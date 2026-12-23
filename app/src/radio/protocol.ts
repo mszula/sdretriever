@@ -62,6 +62,9 @@ export type ToRadio =
   /** Pause the sweep and follow radiosondes on `freqHz`. `around`: where the demo's sonde flies. */
   | { type: "sonde"; freqHz: number; around: { lat: number; lon: number } | null }
   | { type: "stopSonde" }
+  /** Pause the sweep and follow a Meteor-M pass on `freqHz` for its pictures. */
+  | { type: "meteor"; freqHz: number }
+  | { type: "stopMeteor" }
   /** Pause the sweep and decode VDL2 on these channels (Hz, within 1 MHz of each other: the region's). */
   | { type: "vdl2"; channels: number[] }
   | { type: "stopVdl2" }
@@ -140,6 +143,7 @@ export type FromRadio =
   | { type: "aprsListening"; freqHz: number | null }
   | { type: "dmrListening"; freqHz: number | null }
   | { type: "sondeListening"; freqHz: number | null }
+  | { type: "meteorListening"; freqHz: number | null }
   | { type: "vdl2Listening"; on: boolean }
   | { type: "acarsListening"; freqHz: number | null }
   /** Once a second while decoding ACARS. */
@@ -152,6 +156,8 @@ export type FromRadio =
   /** Once a second while following radiosondes. */
   /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. */
   | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
+  /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
+  | { type: "meteorPass"; summary: MeteorSummary; picture: MeteorPicture | null }
   /** Once a second while decoding digital voice: DMR, and the other modes. */
   | { type: "dmr"; summary: DmrSummary; recent: DmrBurst[]; voice: VoiceReport; seconds: number }
   /** Once a second while decoding APRS: stations heard this session and the last packets. */
@@ -1415,6 +1421,23 @@ export type Vdl2Summary = {
   stations: { addr: number; kind: "aircraft" | "ground"; reg: string | null; flight: string | null; frames: number; first_s: number; last_s: number }[];
   messages: { t: number; channel_hz: number; from: number; to: number; acars: Acars }[];
 };
+
+/** dsp/src/meteor.rs: Summary. What a Meteor pass followed so far gave: `channels` of the scanner heard (1 to 6),
+ *  `drawn` the ones the picture shows as red, green and blue. */
+export type MeteorSummary = {
+  frames: number;
+  corrected: number;
+  spacecraft: number | null;
+  channels: number[];
+  drawn: number[];
+  lines: number;
+  packets: number;
+  broken: number;
+  seconds: number;
+};
+
+/** The picture of a pass so far, RGBA at a quarter of the scanner's 1568 pixels across. */
+export type MeteorPicture = { width: number; height: number; rgba: Uint8ClampedArray };
 
 /** dsp/src/sonde.rs: Frame. */
 export type SondeFrame = {

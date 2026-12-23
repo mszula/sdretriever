@@ -46,6 +46,8 @@ import type {
   DmrBurst,
   DmrSummary,
   VoiceReport,
+  MeteorPicture,
+  MeteorSummary,
   Sonde,
   Vdl2Summary,
   AcarsMessage,
@@ -142,6 +144,20 @@ const FAILED_RETRY_MS = 30 * 60_000;
 /** How long a radio may stay "connecting" before it counts as not answering. */
 const CONNECT_TIMEOUT_MS = 30_000;
 
+/** A pass's picture as a JPEG data URL, a tenth of a PNG of its noise; null where there is no canvas (the tests). */
+async function jpegOf(p: MeteorPicture): Promise<string | null> {
+  if (typeof OffscreenCanvas === "undefined" || typeof FileReader === "undefined") return null;
+  const canvas = new OffscreenCanvas(p.width, p.height);
+  canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(p.rgba), p.width, p.height), 0, 0);
+  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 });
+  return new Promise((done) => {
+    const r = new FileReader();
+    r.onload = () => done(typeof r.result === "string" ? r.result : null);
+    r.onerror = () => done(null);
+    r.readAsDataURL(blob);
+  });
+}
+
 /** A message that shows a radio in error works again: it plays, decodes or captured something. */
 function alive(m: FromRadio): boolean {
   switch (m.type) {
@@ -152,6 +168,7 @@ function alive(m: FromRadio): boolean {
     case "aprs":
     case "dmr":
     case "sondes":
+    case "meteorPass":
     case "vdl2":
     case "acars":
     case "ais":
@@ -166,6 +183,7 @@ function alive(m: FromRadio): boolean {
     case "aprsListening":
     case "dmrListening":
     case "sondeListening":
+    case "meteorListening":
     case "acarsListening":
     case "aisListening":
       return m.freqHz !== null;
@@ -348,6 +366,17 @@ export type AcarsSession = {
   startedAt: number;
 };
 
+/** Following a Meteor-M pass for its pictures; the picture goes on the card it was started from. */
+export type MeteorSession = {
+  radio: RadioId;
+  freqHz: number;
+  emitterId?: number;
+  summary: MeteorSummary | null;
+  picture: MeteorPicture | null;
+  live: boolean;
+  startedAt: number;
+};
+
 /** Decoding AIS; the ships go on the visit's list (inventory.visit.ais). */
 export type AisSession = {
   radio: RadioId;
@@ -490,6 +519,7 @@ export type Snapshot = {
   vdl2Heard: Vdl2Session | null;
   acars: AcarsSession | null;
   ais: AisSession | null;
+  meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
    *  signal's card took it. */
   skyHeard: { aircraft: Aircraft[]; at: number } | null;
@@ -603,6 +633,7 @@ class Store {
     vdl2Heard: null,
     acars: null,
     ais: null,
+    meteor: null,
     skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
@@ -789,6 +820,10 @@ class Store {
       void this.keepSonde(s.sonde);
       this.set({ sonde: null });
     }
+    if (s.meteor?.radio === id) {
+      void this.keepMeteor(s.meteor);
+      this.set({ meteor: null });
+    }
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (s.acars?.radio === id) this.set({ acars: null });
     if (s.ais?.radio === id) {
@@ -927,6 +962,7 @@ class Store {
     if (s.aprs?.radio === id) return "aprs";
     if (s.dmr?.radio === id) return "dmr";
     if (s.sonde?.radio === id) return "sonde";
+    if (s.meteor?.radio === id) return "meteor";
     if (s.vdl2?.radio === id) return "vdl2";
     if (s.acars?.radio === id) return "acars";
     if (s.ais?.radio === id) return "ais";
@@ -980,6 +1016,7 @@ class Store {
     if (this.snap.aprs?.radio === id && f !== "aprs") this.endAprs();
     if (this.snap.dmr?.radio === id && f !== "dmr") this.endDmr();
     if (this.snap.sonde?.radio === id && f !== "sonde") this.endSonde();
+    if (this.snap.meteor?.radio === id && f !== "meteor") this.endMeteor();
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
@@ -1220,6 +1257,28 @@ class Store {
         if (Date.now() - this.aisSavedAt > 15_000) {
           this.aisSavedAt = Date.now();
           void this.keepAis(next);
+        }
+        break;
+      }
+      case "meteorListening":
+        if (this.snap.meteor?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepMeteor(this.snap.meteor);
+          this.set({ meteor: null });
+          this.freed(id);
+        } else {
+          this.set({ meteor: { ...this.snap.meteor, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "meteorPass": {
+        const me = this.snap.meteor;
+        if (me?.radio !== id) break;
+        const next = { ...me, summary: m.summary, picture: m.picture ?? me.picture };
+        this.set({ meteor: next });
+        // the picture so far replaces the one saved before: a reload in the middle of a pass keeps it
+        if (m.picture && Date.now() - this.meteorSavedAt > 20_000) {
+          this.meteorSavedAt = Date.now();
+          void this.keepMeteor(next);
         }
         break;
       }
@@ -2461,6 +2520,44 @@ class Store {
     }
   }
 
+  // ---------- Meteor-M pictures ----------
+
+  /** Follows a Meteor-M pass on `freqHz` for its pictures; the sweep pauses meanwhile. */
+  followMeteor(freqHz: number, emitterId?: number) {
+    const cur = this.snap.meteor;
+    const id = this.takeRadio("meteor", freqHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepMeteor(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopMeteor" });
+    }
+    this.meteorSavedAt = Date.now();
+    this.set({ meteor: { radio: id, freqHz, emitterId, summary: null, picture: null, live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "meteor", freqHz });
+  }
+
+  endMeteor() {
+    const me = this.snap.meteor;
+    if (!me) return;
+    this.toRadio(me.radio, { type: "stopMeteor" });
+    void this.keepMeteor(me);
+    this.set({ meteor: null });
+    this.freed(me.radio);
+  }
+
+  private meteorSavedAt = 0;
+
+  private async keepMeteor(s: MeteorSession) {
+    const card = this.cardFor(s.emitterId, s.freqHz);
+    if (card === undefined || !s.picture || !s.summary) return;
+    const image = await jpegOf(s.picture);
+    if (!image) return;
+    const { width, height } = s.picture;
+    const { lines, drawn, spacecraft, frames } = s.summary;
+    await this.inventory.setLrpt(card, { image, width, height, lines, drawn, spacecraft, frames, startedAt: s.startedAt });
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- radiosondes ----------
 
   /** Follows radiosondes on `freqHz`; the sweep pauses meanwhile. */
@@ -2651,7 +2748,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -2903,6 +3000,7 @@ class Store {
     if (this.snap.acars) this.endAcars();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
+    if (this.snap.meteor) this.endMeteor();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
     for (const id of this.workers.keys()) this.toRadio(id, { type: "stop" });

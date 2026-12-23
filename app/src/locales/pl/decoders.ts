@@ -117,6 +117,19 @@ export const decoders: Dict = {
     other: "{n} ramki w {seconds} s. Skan wstrzymany.",
   },
 
+  // components/Meteor.tsx
+  "Receive pictures": "Odbieraj zdjęcia",
+  "Stop receiving": "Przestań odbierać",
+  "Waiting {seconds} s for the satellite.": "Czekam na satelitę od {seconds} s.",
+  "{n} line in {seconds} s. Scan paused.": {
+    one: "{n} linia w {seconds} s. Skan wstrzymany.",
+    few: "{n} linie w {seconds} s. Skan wstrzymany.",
+    many: "{n} linii w {seconds} s. Skan wstrzymany.",
+    other: "{n} linii w {seconds} s. Skan wstrzymany.",
+  },
+  "Picture from a weather satellite": "Zdjęcie z satelity meteorologicznego",
+  "Save picture": "Zapisz zdjęcie",
+
   // components/Vdl2.tsx
   "onboard systems message": "wiadomość systemów pokładowych",
   "ATIS request": "prośba o ATIS",

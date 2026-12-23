@@ -384,7 +384,7 @@ NAN or Bluetooth long range.
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
 | AM voice: finds active carriers and tells speech from ATIS, empty carriers, single packets and FM | `am.rs` | `am -- --scan FILE.cs8 122 4.56e6` searches every busy channel |
 | UAT on 978 MHz (North America): aircraft, and how many uplinks the ground stations sent | `uat.rs` with `rs.rs` | `uat -- FILE.cs8 978 4.56e6` |
-| Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels, no pictures | `meteor.rs` with `psk.rs`, `rs.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
+| Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels; the scanner's pictures while following a pass | `meteor.rs` with `psk.rs`, `rs.rs`, `msumr.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
@@ -433,8 +433,23 @@ code that UAT, ADS-L and Meteor share.
 The satellites of 137-138 MHz are heard only while they pass, for ten minutes or so, a few kHz off their channel. Meteor-M
 sends LRPT: QPSK at 72,000 symbols/s, a convolutional code of rate 1/2, the CCSDS scrambler and four interleaved
 Reed-Solomon (255,223) words in each frame. `meteor.rs` finds the carrier from the fourth power, tries the four ways
-the bits can pair up, and counts frames whose four words held, and the instruments' channels (APIDs) in them. It does
-not make pictures, and its 80k mode is not read. Orbcomm sends SDPSK at 4800 symbols/s. `orbcomm.rs` finds its
+the bits can pair up, and counts frames whose four words held, and the instruments' channels (APIDs) in them. Its 80k
+mode is not read.
+
+Followed through a pass (the card's "Receive pictures"), Meteor gives the pictures of its scanner, MSU-MR. The
+listener brings the stream down to 288 kS/s as it comes and demodulates 1.5 s at a time, each block taking the last
+0.4 s of the one before again, so that no frame falls between two. A frame decoded twice is told apart by its counter.
+The packets run on from frame to frame (CCSDS's M_PDU): after a lost frame they start again where the next frame says
+its first packet begins. A packet of channel 1 to 6 (APIDs 64 to 69) carries 14 blocks of 8×8 pixels of a strip 8
+lines high and 1568 pixels across, coded like baseline JPEG without its markers: the standard luminance Huffman tables,
+the standard quantisation table scaled by the packet's quality factor, DC from zero at each packet. One loop of the
+packet counter is a strip in every channel sent and a telemetry packet (14 × 3 + 1 = 43), so the counter places each
+strip, and a strip that did not come stays black. `msumr.rs` decodes the blocks as libjpeg decodes the same scan, to a
+level, which a test checks against libjpeg's own output. The card shows channels 2, 2 and 1 as red, green and blue
+(land green, sea dark, clouds white), or one channel in grey, at a quarter of its size; the latest pass's picture stays
+on the signal's card as a JPEG. Checked on synthetic passes only, like the rest of `meteor.rs`.
+
+Orbcomm sends SDPSK at 4800 symbols/s. `orbcomm.rs` finds its
 synchronisation packet, with the satellite's number, and counts the packets behind it whose Fletcher check holds. Both
 have been checked on synthetic passes only, with noise, Doppler drift and clock error: none of the recordings here
 caught a pass.

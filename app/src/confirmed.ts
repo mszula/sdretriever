@@ -41,14 +41,15 @@ export function replaces(old: (Earlier & { v?: number }) | undefined, c: Classif
 }
 
 /** What decoders read, as opposed to what the signal looks like. */
-export const READINGS = ["lte", "nr", "nbiot", "quality", "ble", "adsb", "tetra", "dect", "ism", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "sonde", "dmr", "voice", "gsm", "vor", "wifi", "pager", "eot", "uat", "meteor", "orbcomm", "fmVoice", "dme", "iridium", "gnss", "radar", "v2x", "dsc", "packet", "drm", "video", "constellation"] as const;
+export const READINGS = ["lte", "nr", "nbiot", "quality", "ble", "adsb", "tetra", "dect", "ism", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "sonde", "dmr", "voice", "gsm", "vor", "wifi", "pager", "eot", "uat", "meteor", "lrpt", "orbcomm", "fmVoice", "dme", "iridium", "gnss", "radar", "v2x", "dsc", "packet", "drm", "video", "constellation"] as const;
 type Reading = (typeof READINGS)[number];
 
 /** What a replaced identity passes on to the one that takes its place: all that decoders read here, each report with
  *  its own time, since another decoder or a later guess changes the name and not what was heard. Under an identity of
- *  an older version that no decoder stood behind, only what listening heard: the rest was never confirmed. */
+ *  an older version that no decoder stood behind, only what listening and following a pass heard: the rest was never
+ *  confirmed. */
 export function carried<T extends Earlier & { v?: number } & Partial<Record<Reading, unknown>>>(old: T | undefined, version: number): Partial<Pick<T, Reading>> {
   if (!old) return {};
-  const keys: readonly Reading[] = old.v === version || confirmedAt(old) !== null ? READINGS : ["dmr", "voice"];
+  const keys: readonly Reading[] = old.v === version || confirmedAt(old) !== null ? READINGS : ["dmr", "voice", "lrpt"];
   return Object.fromEntries(keys.filter((k) => old[k] !== undefined).map((k) => [k, old[k]])) as Partial<Pick<T, Reading>>;
 }

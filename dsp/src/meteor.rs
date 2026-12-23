@@ -4,9 +4,11 @@
 //! (NRZ-M). A frame (CADU) is a sync word, 0x1ACFFC1D, and 1020 octets scrambled by CCSDS's sequence: four interleaved
 //! Reed–Solomon words of 255, which carry a VCDU of 892 octets with CCSDS space packets in it.
 //!
-//! What comes out: how many frames passed their code, the spacecraft and virtual channels their headers name, and the
-//! applications (APIDs) of the packets in them, which say which channels of the scanner were sent. The pictures are not
-//! put together.
+//! What a capture gives: how many frames passed their code, the spacecraft and virtual channels their headers name, and
+//! the applications (APIDs) of the packets in them, which say which channels of the scanner were sent. A pass followed
+//! as it goes (`Listener`) gives the pictures too: the stream is demodulated in blocks that overlap, the frames counted
+//! twice are told apart by their counter, the packets are put together across frames (CCSDS 732.0's M_PDU), and
+//! `msumr.rs` draws the scanner's strips from them.
 //!
 //! The carrier loop settles on one of four phases. Turned a quarter, offset QPSK comes out as the same stream one bit
 //! later with every other bit turned over; half a turn, as the stream turned over, which the code and the differential
@@ -15,14 +17,17 @@
 //! From SatDump's description of the mode and CCSDS 131.0 and 132.0; the code is our own. The older mode, interleaved
 //! 80k, is not read. Checked on synthetic signals only: we have no recording of a pass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
 use crate::constellation::{self, Constellation};
+use crate::filter::{lowpass, ComplexDecimator};
 use crate::fm::Mixer;
+use crate::msumr::{self, Scanner};
 use crate::psk;
+use crate::resample::Resampler;
 use crate::rs::ReedSolomon;
 use crate::voice::{conv_encode, viterbi};
 
@@ -72,11 +77,15 @@ fn code() -> ReedSolomon {
     ReedSolomon::new(0x187, 11, 112, 32)
 }
 
-/// Soft bits, positive for one, in the order sent, from the channel `offset_hz` from the centre.
 /// The symbols of the channel `offset_hz` from the centre, at their instants and on QPSK's four phases.
 fn symbols(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Complex32> {
-    // the sweep knows the signal by its strongest bin, anywhere in its 120 kHz: its middle first
-    let mut y = psk::to_rate(iq, fs, offset_hz, RATE, 110e3);
+    // the sweep knows the signal by its strongest bin, anywhere in its 120 kHz
+    demodulate(psk::to_rate(iq, fs, offset_hz, RATE, 110e3))
+}
+
+/// The same from the channel at `RATE`, near its middle.
+fn demodulate(mut y: Vec<Complex32>) -> Vec<Complex32> {
+    // its middle first
     Mixer::new(psk::centre(&y, RATE as f64, 90e3), RATE as f64).process(&mut y);
     // then the carrier, from its fourth power: the four phases are one there
     let y4: Vec<Complex32> = y.iter().map(|v| (v * v) * (v * v)).collect();
@@ -155,19 +164,14 @@ fn apids(vcdu: &[u8]) -> Vec<u16> {
     out
 }
 
-/// One capture. None without a frame whose code held.
-pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
-    let s = symbols(iq, fs, offset_hz);
-    let bits = stream(&soft_bits(&s))?;
+/// The VCDUs of the frames in `bits` whose four code words held, and the octets each needed put right.
+fn frames(bits: &[u8]) -> Vec<(Vec<u8>, usize)> {
     let code = code();
     let pn = scrambler(CODED);
-    let qpsk = constellation::phases(4, std::f32::consts::FRAC_PI_4);
-    let constellation = constellation::measure("oqpsk", 2, &constellation::onto_phases(&s, 4, std::f32::consts::FRAC_PI_4), &qpsk);
-    let mut r = Report { seconds: iq.len() as f64 / fs, constellation, ..Report::default() };
-    let (mut spacecraft, mut channels, mut apps) = (BTreeMap::<u8, u32>::new(), BTreeMap::<u8, u32>::new(), BTreeMap::<u16, u32>::new());
+    let mut out = Vec::new();
     let mut at = 0;
     while at + CADU_BITS <= bits.len() {
-        if (word_at(&bits, at) ^ ASM).count_ones() > 3 {
+        if (word_at(bits, at) ^ ASM).count_ones() > 3 {
             at += 1;
             continue;
         }
@@ -181,17 +185,39 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             }
         }
         if let Some(n) = fixed {
-            r.frames += 1;
-            r.corrected += n as u32;
-            let v = &block[..VCDU];
-            *spacecraft.entry(v[0] << 2 | v[1] >> 6).or_default() += 1;
-            *channels.entry(v[1] & 0x3F).or_default() += 1;
-            for a in apids(v) {
-                *apps.entry(a).or_default() += 1;
-            }
+            block.truncate(VCDU);
+            out.push((block, n));
             at += CADU_BITS;
         } else {
             at += 1;
+        }
+    }
+    out
+}
+
+fn spacecraft_of(v: &[u8]) -> u8 {
+    v[0] << 2 | v[1] >> 6
+}
+
+fn counter_of(v: &[u8]) -> u32 {
+    u32::from_be_bytes([0, v[2], v[3], v[4]])
+}
+
+/// One capture. None without a frame whose code held.
+pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
+    let s = symbols(iq, fs, offset_hz);
+    let bits = stream(&soft_bits(&s))?;
+    let qpsk = constellation::phases(4, std::f32::consts::FRAC_PI_4);
+    let constellation = constellation::measure("oqpsk", 2, &constellation::onto_phases(&s, 4, std::f32::consts::FRAC_PI_4), &qpsk);
+    let mut r = Report { seconds: iq.len() as f64 / fs, constellation, ..Report::default() };
+    let (mut spacecraft, mut channels, mut apps) = (BTreeMap::<u8, u32>::new(), BTreeMap::<u8, u32>::new(), BTreeMap::<u16, u32>::new());
+    for (v, n) in frames(&bits) {
+        r.frames += 1;
+        r.corrected += n as u32;
+        *spacecraft.entry(spacecraft_of(&v)).or_default() += 1;
+        *channels.entry(v[1] & 0x3F).or_default() += 1;
+        for a in apids(&v) {
+            *apps.entry(a).or_default() += 1;
         }
     }
     r.spacecraft = spacecraft.into_iter().max_by_key(|&(_, n)| n).map(|(s, _)| s);
@@ -201,45 +227,377 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     (r.frames > 0).then_some(r)
 }
 
+// ---------- a pass as it comes ----------
+
+/// The packets of one virtual channel, put together from its frames in the order of their counter. A packet runs on
+/// from one frame into the next; after a frame that was lost, the packets start again where a frame says the first
+/// one in it begins.
+#[derive(Default)]
+struct Demux {
+    last: Option<u32>,
+    /// Octets of packets not yet whole, from the start of one; empty while out of step.
+    pending: Vec<u8>,
+    synced: bool,
+}
+
+impl Demux {
+    /// Whether a frame with `counter` comes after the last one taken (and was not taken in the block before).
+    fn newer(&self, counter: u32) -> bool {
+        self.last.is_none_or(|l| (1..1 << 23).contains(&(counter.wrapping_sub(l) & 0xFF_FFFF)))
+    }
+
+    fn take(&mut self, v: &[u8], out: &mut impl FnMut(&[u8])) {
+        let counter = counter_of(v);
+        if self.last.is_none_or(|l| counter.wrapping_sub(l) & 0xFF_FFFF != 1) {
+            (self.pending, self.synced) = (Vec::new(), false);
+        }
+        self.last = Some(counter);
+        let zone = &v[DATA_ZONE..VCDU];
+        let first = ((v[8] as usize & 7) << 8) | v[9] as usize;
+        let begins = first < zone.len();
+        if self.synced && begins && self.pending.len() >= 6 {
+            // where the packet under way ends has to be where the frame says the next begins
+            let len = 7 + ((self.pending[4] as usize) << 8 | self.pending[5] as usize);
+            if len.checked_sub(self.pending.len()) != Some(first) {
+                self.synced = false;
+            }
+        }
+        if self.synced {
+            self.pending.extend_from_slice(zone);
+        } else if begins {
+            (self.pending, self.synced) = (zone[first..].to_vec(), true);
+        } else {
+            return;
+        }
+        let mut at = 0;
+        while at + 6 <= self.pending.len() {
+            // version 0, or this is no packet
+            if self.pending[at] >> 5 != 0 {
+                (self.pending, self.synced) = (Vec::new(), false);
+                return;
+            }
+            let len = 7 + ((self.pending[at + 4] as usize) << 8 | self.pending[at + 5] as usize);
+            if at + len > self.pending.len() {
+                break;
+            }
+            out(&self.pending[at..at + len]);
+            at += len;
+        }
+        self.pending.drain(..at);
+    }
+}
+
+/// Seconds of the stream demodulated at a time, and how much of each the next takes again: more than a frame (0.11 s)
+/// and what the filters and loops need to settle.
+const BLOCK_S: f64 = 1.5;
+const OVERLAP_S: f64 = 0.4;
+
+/// What a pass gave so far.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Summary {
+    /// Frames whose code held (each once), and the octets they needed put right.
+    pub frames: u32,
+    pub corrected: u32,
+    pub spacecraft: Option<u8>,
+    /// The scanner's channels heard (1 to 6), those the picture draws as red, green and blue, and its lines.
+    pub channels: Vec<u8>,
+    pub drawn: Vec<u8>,
+    pub lines: usize,
+    /// The scanner's packets drawn, and those that did not read.
+    pub packets: u32,
+    pub broken: u32,
+    pub seconds: f64,
+}
+
+/// A pass followed as it comes, `offset_hz` from the centre of a stream at `fs`.
+pub struct Listener {
+    fs: f64,
+    mixer: Mixer,
+    decimator: ComplexDecimator,
+    resampler: Resampler,
+    /// The channel at `RATE`, not yet demodulated.
+    buf: Vec<Complex32>,
+    samples: u64,
+    demux: BTreeMap<u8, Demux>,
+    pub scanner: Scanner,
+    frames: u32,
+    corrected: u32,
+    spacecraft: BTreeMap<u8, u32>,
+    pub constellation: Option<Constellation>,
+}
+
+impl Listener {
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        // to about 300 kHz by a whole factor, then to `RATE` exactly
+        let d = ((fs / 300e3).floor() as usize).max(1);
+        Self {
+            fs,
+            mixer: Mixer::new(offset_hz, fs),
+            decimator: ComplexDecimator::new(lowpass(21 * d + 1, 130e3, fs), d),
+            resampler: Resampler::new(fs / d as f64, RATE as f64),
+            buf: Vec::new(),
+            samples: 0,
+            demux: BTreeMap::new(),
+            scanner: Scanner::default(),
+            frames: 0,
+            corrected: 0,
+            spacecraft: BTreeMap::new(),
+            constellation: None,
+        }
+    }
+
+    /// Takes samples; returns the frames that were new in them.
+    pub fn push(&mut self, iq: &[Complex32]) -> u32 {
+        self.samples += iq.len() as u64;
+        let mut x = iq.to_vec();
+        self.mixer.process(&mut x);
+        let mut d = Vec::with_capacity(x.len());
+        self.decimator.process(&x, &mut d);
+        let flat: Vec<f32> = d.iter().flat_map(|v| [v.re, v.im]).collect();
+        let mut out = Vec::with_capacity(flat.len());
+        self.resampler.push(&flat, &mut out);
+        self.buf.extend(out.chunks_exact(2).map(|p| Complex32::new(p[0], p[1])));
+        let (block, keep) = ((BLOCK_S * RATE as f64) as usize, (OVERLAP_S * RATE as f64) as usize);
+        let before = self.frames;
+        while self.buf.len() >= block {
+            let y = self.buf[..block].to_vec();
+            self.block(y);
+            self.buf.drain(..block - keep);
+        }
+        self.frames - before
+    }
+
+    fn block(&mut self, y: Vec<Complex32>) {
+        let s = demodulate(y);
+        let Some(bits) = stream(&soft_bits(&s)) else { return };
+        let found = frames(&bits);
+        if !found.is_empty() {
+            let qpsk = constellation::phases(4, std::f32::consts::FRAC_PI_4);
+            self.constellation = constellation::measure("oqpsk", 2, &constellation::onto_phases(&s, 4, std::f32::consts::FRAC_PI_4), &qpsk);
+        }
+        let Self { demux, scanner, .. } = self;
+        for (v, n) in found {
+            let d = demux.entry(v[1] & 0x3F).or_default();
+            if !d.newer(counter_of(&v)) {
+                continue;
+            }
+            self.frames += 1;
+            self.corrected += n as u32;
+            *self.spacecraft.entry(spacecraft_of(&v)).or_default() += 1;
+            d.take(&v, &mut |p| scanner.packet(p));
+        }
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.samples as f64 / self.fs
+    }
+
+    pub fn summary(&self) -> Summary {
+        Summary {
+            frames: self.frames,
+            corrected: self.corrected,
+            spacecraft: self.spacecraft.iter().max_by_key(|&(_, n)| n).map(|(&s, _)| s),
+            channels: self.scanner.channels().iter().map(|a| (a - 63) as u8).collect(),
+            drawn: self.scanner.drawn().map_or(Vec::new(), |d| d.iter().map(|a| (a - 63) as u8).collect()),
+            lines: self.scanner.lines(),
+            packets: self.scanner.packets,
+            broken: self.scanner.broken,
+            seconds: self.seconds(),
+        }
+    }
+}
+
 // ---------- synthesis (tests and the demo) ----------
+
+/// Packets into frames, as the satellite puts them: one after another through the frames' packet zones, each frame
+/// saying where the first packet that begins in it starts.
+struct Framer {
+    spacecraft: u8,
+    channel: u8,
+    counter: u32,
+    queue: VecDeque<u8>,
+    /// Where packets begin in `queue`.
+    starts: VecDeque<usize>,
+    code: ReedSolomon,
+    pn: Vec<u8>,
+}
+
+impl Framer {
+    fn new(spacecraft: u8, channel: u8) -> Self {
+        Self { spacecraft, channel, counter: 0, queue: VecDeque::new(), starts: VecDeque::new(), code: code(), pn: scrambler(CODED) }
+    }
+
+    fn push(&mut self, packet: &[u8]) {
+        self.starts.push_back(self.queue.len());
+        self.queue.extend(packet);
+    }
+
+    /// The next frame as sent, the sync word and the scrambled code words, once enough is queued for one.
+    fn frame(&mut self) -> Option<Vec<u8>> {
+        let room = VCDU - DATA_ZONE;
+        if self.queue.len() < room {
+            return None;
+        }
+        let first = self.starts.front().filter(|&&s| s < room).map_or(0x7FF, |&s| s);
+        let (sc, c) = (self.spacecraft, self.counter);
+        let mut v = vec![0x40 | sc >> 2, (sc & 3) << 6 | self.channel, (c >> 16) as u8, (c >> 8) as u8, c as u8, 0, 0, 0, (first >> 8) as u8, first as u8];
+        v.extend(self.queue.drain(..room));
+        self.starts = self.starts.iter().filter_map(|&s| s.checked_sub(room)).collect();
+        self.counter = (c + 1) & 0xFF_FFFF;
+        let mut block = vec![0u8; CODED];
+        for j in 0..4 {
+            let data: Vec<u8> = (0..223).map(|i| v[4 * i + j]).collect();
+            let parity = self.code.parity(&data);
+            for (i, &o) in data.iter().chain(&parity).enumerate() {
+                block[4 * i + j] = o;
+            }
+        }
+        let mut out = ASM.to_be_bytes().to_vec();
+        out.extend(block.iter().zip(&self.pn).map(|(b, p)| b ^ p));
+        Some(out)
+    }
+}
 
 /// Frames of a made-up spacecraft, with packets of `apids` running through them.
 fn cadus(spacecraft: u8, channel: u8, apids: &[u16], frames: usize, seed: u64) -> Vec<u8> {
     let mut g = crate::voice::Lcg(seed);
     let mut byte = || ((g.next() + 0.5) * 255.99) as u8;
-    // the packets one after another, and where each starts
-    let mut packets = Vec::new();
-    let mut starts = Vec::new();
-    let room = frames * (VCDU - DATA_ZONE);
+    let mut f = Framer::new(spacecraft, channel);
     let mut k = 0u16;
-    while packets.len() < room {
+    while f.queue.len() < frames * (VCDU - DATA_ZONE) {
         let len = 60 + byte() as usize;
         let apid = apids[k as usize % apids.len()];
-        starts.push(packets.len());
-        packets.extend([(apid >> 8) as u8 & 7 | 0x08, apid as u8, 0xC0 | (k >> 8) as u8 & 0x3F, k as u8, ((len - 1) >> 8) as u8, (len - 1) as u8]);
-        packets.extend((0..len).map(|_| byte()));
+        let mut p = vec![(apid >> 8) as u8 & 7 | 0x08, apid as u8, 0xC0 | (k >> 8) as u8 & 0x3F, k as u8, ((len - 1) >> 8) as u8, (len - 1) as u8];
+        p.extend((0..len).map(|_| byte()));
+        f.push(&p);
         k += 1;
     }
-    let code = code();
-    let pn = scrambler(CODED);
-    let mut out = Vec::new();
-    for f in 0..frames {
-        let zone = f * (VCDU - DATA_ZONE)..(f + 1) * (VCDU - DATA_ZONE);
-        let first = starts.iter().find(|&&s| zone.contains(&s)).map_or(0x7FF, |s| s - zone.start);
-        let mut v = vec![0x40 | spacecraft >> 2, (spacecraft & 3) << 6 | channel, 0, (f >> 8) as u8, f as u8, 0, 0, 0, (first >> 8) as u8, first as u8];
-        v.extend_from_slice(&packets[zone]);
-        let mut block = vec![0u8; CODED];
-        for j in 0..4 {
-            let data: Vec<u8> = (0..223).map(|i| v[4 * i + j]).collect();
-            let parity = code.parity(&data);
-            for (i, &o) in data.iter().chain(&parity).enumerate() {
-                block[4 * i + j] = o;
+    (0..frames).flat_map(|_| f.frame().unwrap()).collect()
+}
+
+/// Steps of the transmitter's pulse in a symbol, and symbols it reaches on each side.
+const PHASES: usize = 32;
+const SPAN: usize = 6;
+
+/// A made-up Meteor that keeps sending, a stretch at a time, for the demo and the tests of `Listener`: the scene of
+/// `msumr::scene` on channels 1 to 3 in frames, coded, and on air without a break between stretches.
+pub struct Transmitter {
+    fs: f64,
+    offset_hz: f64,
+    noise: f32,
+    /// Doppler's change of the carrier, Hz a second, and how far the satellite's clock is off.
+    pub doppler_hz_s: f64,
+    pub drift_ppm: f64,
+    quality: u8,
+    framer: Framer,
+    strip: usize,
+    count: u16,
+    /// The convolutional coder's register, and the level of the differential coding.
+    reg: u32,
+    level: u8,
+    /// Symbols made, the first of them the `first`-th of the pass.
+    symbols: VecDeque<Complex32>,
+    first: u64,
+    sample: u64,
+    rng: crate::voice::Lcg,
+    /// The root raised cosine at `PHASES` a symbol, its peak 1.
+    pulse: Vec<f32>,
+}
+
+impl Transmitter {
+    /// `noise`: the spread of the noise in each part, the signal's level being 0.3.
+    pub fn new(fs: f64, offset_hz: f64, noise: f32, seed: u64) -> Self {
+        let h = crate::tetra::rrc(0.5, PHASES, SPAN);
+        let peak = h[h.len() / 2];
+        Self {
+            fs,
+            offset_hz,
+            noise,
+            doppler_hz_s: 0.0,
+            drift_ppm: 0.0,
+            quality: 80,
+            framer: Framer::new(57, 5),
+            strip: 0,
+            count: (seed * 4099 % 16_384) as u16,
+            reg: 0,
+            level: 0,
+            symbols: VecDeque::new(),
+            first: 0,
+            sample: 0,
+            rng: crate::voice::Lcg(seed),
+            pulse: h.iter().map(|v| v / peak).collect(),
+        }
+    }
+
+    /// The strips of the scene sent so far, whole or in part.
+    pub fn strips(&self) -> usize {
+        self.strip
+    }
+
+    fn more(&mut self) {
+        let frame = loop {
+            if let Some(f) = self.framer.frame() {
+                break f;
+            }
+            for p in msumr::strip_packets(self.strip, &[64, 65, 66], &mut self.count, self.quality) {
+                self.framer.push(&p);
+            }
+            self.strip += 1;
+        };
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let level = |b: u32| if b == 1 { s } else { -s };
+        for o in frame {
+            for i in (0..8).rev() {
+                self.level ^= o >> i & 1;
+                self.reg = (self.reg << 1 | self.level as u32) & 0x7F;
+                let [a, b] = POLYS.map(|p| (self.reg & p).count_ones() & 1);
+                self.symbols.push_back(Complex32::new(level(a), level(b)));
             }
         }
-        out.extend(ASM.to_be_bytes());
-        out.extend(block.iter().zip(&pn).map(|(b, p)| b ^ p));
     }
-    out
+
+    /// The pulse `x` symbols from its peak.
+    fn at(&self, x: f64) -> f32 {
+        let k = (x + SPAN as f64) * PHASES as f64;
+        let i = k.floor();
+        let f = (k - i) as f32;
+        let i = i as usize;
+        match (self.pulse.get(i), self.pulse.get(i + 1)) {
+            (Some(&a), Some(&b)) => a + (b - a) * f,
+            _ => 0.0,
+        }
+    }
+
+    /// The next `n` samples, as cs8 would carry them.
+    pub fn next(&mut self, n: usize) -> Vec<Complex32> {
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let t = self.sample as f64 / self.fs;
+            let u = t * SYMBOL_RATE * (1.0 + self.drift_ppm * 1e-6);
+            while self.first + (self.symbols.len() as u64) < u as u64 + SPAN as u64 + 2 {
+                self.more();
+            }
+            // the in-phase part on the symbols' instants, the quadrature half a symbol later
+            let (mut re, mut im) = (0f32, 0f32);
+            let lo = (u - SPAN as f64 - 1.0).max(0.0) as u64;
+            for k in lo..=u as u64 + SPAN as u64 + 1 {
+                let s = self.symbols[(k - self.first) as usize];
+                re += s.re * self.at(u - k as f64);
+                im += s.im * self.at(u - 0.5 - k as f64);
+            }
+            let phase = (std::f64::consts::TAU * (self.offset_hz + 0.5 * self.doppler_hz_s * t) * t) % std::f64::consts::TAU;
+            let v = Complex32::new(re, im) * Complex32::from_polar(0.3, phase as f32);
+            out.push(v + Complex32::new(self.noise * self.rng.next(), self.noise * self.rng.next()));
+            self.sample += 1;
+        }
+        // what no later sample reaches
+        let used = ((self.sample as f64 / self.fs * SYMBOL_RATE * (1.0 + self.drift_ppm * 1e-6)) as u64).saturating_sub(SPAN as u64 + 2);
+        while self.first < used {
+            self.symbols.pop_front();
+            self.first += 1;
+        }
+        out
+    }
 }
 
 /// A pass: frames of a made-up spacecraft with its scanner's channels 64-66 and the telemetry (70).
@@ -295,6 +653,80 @@ mod tests {
             let rot = Complex32::from_polar(1.0, turn as f32 * std::f32::consts::FRAC_PI_2);
             let x: Vec<Complex32> = synth(&pass, 3).iter().map(|v| v * rot).collect();
             assert!(report(&x, fs, 0.0).is_some_and(|r| r.frames >= 2), "{turn}");
+        }
+    }
+
+    /// The packets of `n` strips, put in frames and taken out again, but for the frames in `lost`.
+    fn through_frames(n: usize, lost: &[usize]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let mut count = 16_000;
+        let sent: Vec<Vec<u8>> = (0..n).flat_map(|s| msumr::strip_packets(s, &[64, 65, 66], &mut count, 80)).collect();
+        let mut f = Framer::new(57, 5);
+        sent.iter().for_each(|p| f.push(p));
+        let mut d = Demux::default();
+        let mut got = Vec::new();
+        let pn = scrambler(CODED);
+        let mut k = 0;
+        while let Some(cadu) = f.frame() {
+            // the frame as `frames` gives it: descrambled, its code words as they were
+            let block: Vec<u8> = cadu[4..].iter().zip(&pn).map(|(b, p)| b ^ p).collect();
+            if !lost.contains(&k) {
+                d.take(&block[..VCDU], &mut |p| got.push(p.to_vec()));
+            }
+            k += 1;
+        }
+        (sent, got)
+    }
+
+    #[test]
+    fn packets_run_on_from_frame_to_frame() {
+        let (sent, got) = through_frames(4, &[]);
+        // in order, all but those still in the queue when the frames ran out: less than a frame's packet zone of them
+        assert_eq!(got, sent[..got.len()]);
+        let left: usize = sent[got.len()..].iter().map(Vec::len).sum();
+        assert!(left < 2 * (VCDU - DATA_ZONE), "{left} octets of {} packets left", sent.len() - got.len());
+        // a frame lost: the packets in it and those running across its edges are gone, the rest come whole
+        let (sent, got) = through_frames(4, &[3]);
+        assert!(got.iter().all(|p| sent.contains(p)));
+        let missing = sent.iter().filter(|p| !got.contains(p)).count();
+        assert!((1..=40).contains(&missing), "{missing} of {}", sent.len());
+        assert!(got.len() > sent.len() - 45);
+    }
+
+    #[test]
+    fn a_pass_followed_as_it_comes() {
+        // 2 MS/s and 2.4 MS/s, 250 kHz from the centre and the sweep 30 kHz off, Doppler and the clock off, in pieces of
+        // any size: 12 s, about 20 strips
+        for (fs, channel, doppler, drift, piece) in [(2_000_000.0, 250e3, 30.0, 40.0, 370_001), (2_400_000.0, -400e3, -25.0, -35.0, 131_072)] {
+            let mut tx = Transmitter::new(fs, channel + 1800.0, crate::voice::noise_for(14.0, 0.09 / 8.0, 108e3, fs), 7);
+            (tx.doppler_hz_s, tx.drift_ppm) = (doppler, drift);
+            let mut rx = Listener::new(fs, channel + 30e3);
+            let mut left = (12.0 * fs) as usize;
+            while left > 0 {
+                let n = left.min(piece);
+                rx.push(&tx.next(n));
+                left -= n;
+            }
+            let s = rx.summary();
+            assert_eq!((s.spacecraft, s.channels.as_slice(), s.broken), (Some(57), [1, 2, 3].as_slice(), 0), "{fs} {s:?}");
+            // all but the strips still on their way, and the frames demodulated twice counted once
+            let sent = tx.strips();
+            assert!(s.lines >= 8 * (sent - 3) && s.lines <= 8 * sent, "{fs}: {} lines of {sent} strips", s.lines);
+            assert!(s.frames as f64 <= 12.0 * 72_000.0 / 8192.0 + 1.0 && s.frames as f64 >= 0.85 * 12.0 * 72_000.0 / 8192.0, "{fs} {s:?}");
+            // the picture is the scene, each channel where it belongs
+            let c = rx.scanner.composite(1).unwrap();
+            let (mut err, mut n, mut black) = (0f64, 0, 0);
+            for y in (0..s.lines).step_by(3) {
+                for x in (0..msumr::WIDTH).step_by(7) {
+                    let at = (y * c.width + x) * 4;
+                    if c.rgba[at..at + 3] == [0, 0, 0] {
+                        black += 1;
+                        continue;
+                    }
+                    err += (c.rgba[at] as f64 - msumr::scene(65, x, y) as f64).abs() + (c.rgba[at + 2] as f64 - msumr::scene(64, x, y) as f64).abs();
+                    n += 2;
+                }
+            }
+            assert!(err / n as f64 <= 4.0 && black * 50 < n, "{fs}: {} levels off, {black} black of {}", err / n as f64, n / 2);
         }
     }
 

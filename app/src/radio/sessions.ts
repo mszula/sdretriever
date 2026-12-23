@@ -1,7 +1,7 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS and AIS. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, AIS and Meteor's pictures. A radio runs one at a time (radio-worker.ts), and a new one ends the one
 // before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, MeteorListener, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -17,6 +17,8 @@ import type {
   DmrSummary,
   FromRadio,
   ListenSettings,
+  MeteorPicture,
+  MeteorSummary,
   Sonde,
   ToRadio,
   Vdl2Summary,
@@ -37,6 +39,7 @@ export const STATE = {
   vdl2: (freqHz: number | null): FromRadio => ({ type: "vdl2Listening", on: freqHz !== null }),
   acars: (freqHz: number | null): FromRadio => ({ type: "acarsListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
+  meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
 };
 
 /** A kind of session: the type of the message that asks for it. */
@@ -54,6 +57,7 @@ export const STOPS = {
   stopVdl2: "vdl2",
   stopAcars: "acars",
   stopAis: "ais",
+  stopMeteor: "meteor",
 } satisfies Partial<Record<ToRadio["type"], Kind>>;
 
 type Asked = Extract<ToRadio, { type: Kind }>;
@@ -332,7 +336,37 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         make: ({ fs, centerHz }) => new AisListener(fs, centerHz),
         heard: (a) => ({ type: "ais", summary: a.summary() as AisSummary, seconds: a.seconds() }),
       });
+    case "meteor": {
+      const pass = meteorPass();
+      return decoding(kit, "meteor", m.freqHz, {
+        tuning: () => faint(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new MeteorListener(fs, m.freqHz - centerHz),
+        heard: (l) => pass(l),
+      });
+    }
   }
+}
+
+/** Seconds between pictures sent: a pass's grows by a strip about every second, and is sent whole. */
+const PICTURE_EVERY_S = 3;
+
+/** What a Meteor session says each second: the counts, and the picture when it has grown and a few seconds have passed
+ *  since the one before. */
+export function meteorPass(): (l: Pick<MeteorListener, "summary" | "picture">) => FromRadio {
+  let lines = 0;
+  let sentAt = -Infinity;
+  return (l) => {
+    const summary = l.summary() as MeteorSummary;
+    let picture: MeteorPicture | null = null;
+    if (summary.lines > lines && performance.now() - sentAt >= PICTURE_EVERY_S * 1000) {
+      const rgba = l.picture(4);
+      const width = 1568 / 4;
+      picture = { width, height: rgba.length / 4 / width, rgba: new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length) };
+      lines = summary.lines;
+      sentAt = performance.now();
+    }
+    return { type: "meteorPass", summary, picture };
+  };
 }
 
 /** One monitor of digital voice for DMR and the other modes: a card cannot tell beforehand which one it is. */

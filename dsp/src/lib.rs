@@ -51,6 +51,7 @@ pub mod lora_mac;
 pub mod m10;
 pub mod m17;
 pub mod meteor;
+pub mod msumr;
 pub mod nbiot;
 pub mod nfm;
 pub mod radar;

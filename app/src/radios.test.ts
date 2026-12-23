@@ -8,7 +8,7 @@ import type { ScanSettings } from "./radio/protocol.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, lnaSteps, RADIO_KINDS, RADIOS, sweepsFrom } from "./radio/radios.ts";
 import { aside, nearest, nearestStep, reaches, unreached, type Range } from "./radio/spec.ts";
 
-const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais"];
+const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor"];
 const RTL_IDS =
   "0bda:2832 0bda:2838 0413:6680 0413:6f0f 0458:707f 0ccd:00a9 0ccd:00b3 0ccd:00b4 0ccd:00b5 0ccd:00b7 0ccd:00b8 0ccd:00b9 " +
   "0ccd:00c0 0ccd:00c6 0ccd:00d3 0ccd:00d7 0ccd:00e0 1554:5020 15f4:0131 15f4:0133 185b:0620 185b:0650 185b:0680 1b80:d393 " +
@@ -54,7 +54,7 @@ const EXPECTED = {
   airspyhf: {
     name: "Airspy HF+",
     usb: "03eb:800c",
-    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", "ais"],
+    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", "ais", "meteor"],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
     capture: { narrow: { sampleRate: 912_000, seconds: 1.5, span: 140_000 }, shiftHz: 150_000, gsmSpan: 0, wide: false, inSession: true },
     maxWidthHz: 400_000,

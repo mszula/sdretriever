@@ -13,7 +13,7 @@ import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeDvbt, mergeDvbt2 } from "./tv.ts";
-import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type LrptHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
@@ -92,6 +92,8 @@ export type Identity = Classification & {
   /** Aircraft on 978 MHz over all captures, and the ground stations' uplinks of the latest that heard any. */
   uat?: AdsbHeard & { uplinks: number; stations: number };
   meteor?: MeteorHeard;
+  /** The picture of the latest pass followed. */
+  lrpt?: LrptHeard;
   orbcomm?: OrbcommHeard;
   /** Analogue FM voice: its squelch tone or code, and whether speech was heard. */
   fmVoice?: FmVoiceHeard;
@@ -762,6 +764,15 @@ export class Inventory {
     // a cell that named its operator for the first time
     const named = (!!cur.lte?.cell?.sib1 && !oldCell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1) || (!!cur.nbiot?.plmns.length && !old?.nbiot?.plmns.length);
     return changed || named || (!hadName && !!e.rds?.ps_complete);
+  }
+
+  /** The picture of a Meteor pass, on the signal it was followed on; a later pass takes its place. */
+  async setLrpt(id: number, l: Omit<LrptHeard, "at">) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const now = Date.now();
+    e.identity = { ...decodedAs(e.identity, "meteor_lrpt", "aviation", now), lrpt: { ...l, at: now } };
+    await this.db.put("emitters", e);
   }
 
   /** Devices heard while listening, merged into the signal's card. */
