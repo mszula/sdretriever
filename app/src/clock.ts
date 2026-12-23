@@ -9,6 +9,19 @@ export type ClockReading = { at: number; ppm: number; on: "dab" | "gsm" };
 /** Readings kept per radio. */
 export const CLOCK_KEPT = 12;
 
+const hex4 = (n: number) => n.toString(16).padStart(4, "0");
+
+/** Whose readings they are: the radio itself, by its USB ids and serial number, rather than its place in the pool
+ *  ("rtlsdr-2"), which goes by the order the radios were plugged in, so that two sticks swapped keep their own clocks.
+ *  Identical sticks with one serial between them (cheap RTL-SDRs all say "00000001") are told apart only by `nth`,
+ *  their place among the same ones, and two of those that swap ports swap clocks too. */
+export const clockOwner = (kind: string, vendorId: number, productId: number, serial: string, nth = 0): string =>
+  `${kind}/${hex4(vendorId)}:${hex4(productId)}/${serial}${nth ? `#${nth}` : ""}`;
+
+/** The saved readings without those kept under a place in the pool, as they were at first: those may be another
+ *  radio's, and the right ones come back with the next few DAB ensembles or GSM cells. */
+export const ownedClocks = <T>(saved: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(saved).filter(([k]) => k.includes("/")));
+
 /** What a capture says about the radio's clock, or null. A DAB ensemble that gave its FIC sits on its block's centre,
  *  and a GSM cell whose synchronisation burst decoded sits on its 200 kHz raster, both to a small fraction of a ppm
  *  (DAB's transmitters are synchronised, base stations keep 0.05 ppm). A radio whose crystal is off by e hears a signal

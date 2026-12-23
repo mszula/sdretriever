@@ -33,7 +33,7 @@ import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setAct
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
-import { clockPpm, clockReading, withReading, type ClockReading } from "./clock.ts";
+import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
@@ -425,7 +425,8 @@ export type Sensing = {
   live: boolean;
 };
 
-function newRadio(id: RadioId, kind: RadioKind): RadioState {
+/** `owner`: whose clock readings it gets (clock.ts). */
+function newRadio(id: RadioId, kind: RadioKind, owner: string): RadioState {
   return {
     id,
     kind,
@@ -442,15 +443,15 @@ function newRadio(id: RadioId, kind: RadioKind): RadioState {
     look: 0,
     progress: 0,
     mbps: 0,
-    clock: savedClocks()[id] ?? [],
+    clock: savedClocks()[owner] ?? [],
     antennaPower: false,
   };
 }
 
-/** Every radio's clock readings, by radio. */
-function savedClocks(): Record<RadioId, ClockReading[]> {
+/** Every radio's clock readings, by the radio they were measured on (clockOwner). */
+function savedClocks(): Record<string, ClockReading[]> {
   try {
-    return typeof localStorage === "undefined" ? {} : (JSON.parse(localStorage.getItem(CLOCK_KEY) ?? "{}") as Record<RadioId, ClockReading[]>);
+    return typeof localStorage === "undefined" ? {} : ownedClocks(JSON.parse(localStorage.getItem(CLOCK_KEY) ?? "{}") as Record<string, ClockReading[]>);
   } catch {
     return {};
   }
@@ -547,8 +548,9 @@ class Store {
   /** Dev only: the last few captures, for dumpCaptures(). */
   private dumps: { name: string; cs8: ArrayBuffer }[] = [];
   /** Each radio's workers. Recognition (`identifier`) has one of its own, from the first capture on: it can take
-   *  seconds, and one that fails can start over without the detector losing its sweeps. */
-  private workers = new Map<RadioId, { kind: RadioKind; radio: Worker; analysis: Worker; identifier?: Worker }>();
+   *  seconds, and one that fails can start over without the detector losing its sweeps. `owner`: whose clock readings
+   *  the radio gets and adds to (clockOwner). */
+  private workers = new Map<RadioId, { kind: RadioKind; radio: Worker; analysis: Worker; identifier?: Worker; owner: string }>();
   /** USB devices given a worker, and their radio ids. */
   private devices = new Map<USBDevice, RadioId>();
   private listeners = new Set<() => void>();
@@ -745,17 +747,18 @@ class Store {
     );
     if (this.devices.get(d) !== id) return; // unplugged meanwhile
     const nth = Math.max(0, same.indexOf(d));
-    this.spawn(id, kind, RADIOS[kind].worker(), { type: "open", vendorId: d.vendorId, productId: d.productId, serial: d.serialNumber ?? "", nth });
+    const serial = d.serialNumber ?? "";
+    this.spawn(id, kind, RADIOS[kind].worker(), { type: "open", vendorId: d.vendorId, productId: d.productId, serial, nth }, clockOwner(kind, d.vendorId, d.productId, serial, nth));
   }
 
   /** ?demo: a synthetic radio, for working on the app without hardware. */
   private attachDemo() {
-    this.spawn(DEMO.kind, DEMO.kind, DEMO.worker(), { type: "open", vendorId: 0, productId: 0, serial: "" });
+    this.spawn(DEMO.kind, DEMO.kind, DEMO.worker(), { type: "open", vendorId: 0, productId: 0, serial: "" }, clockOwner("demo", 0, 0, ""));
   }
 
-  private spawn(id: RadioId, kind: RadioKind, radio: Worker, open: ToRadio) {
+  private spawn(id: RadioId, kind: RadioKind, radio: Worker, open: ToRadio, owner: string) {
     const analysis = new Worker(new URL("./radio/analysis.worker.ts", import.meta.url), { type: "module" });
-    this.workers.set(id, { kind, radio, analysis });
+    this.workers.set(id, { kind, radio, analysis, owner });
     radio.onmessage = (e: MessageEvent<FromRadio>) => this.onRadio(id, e.data);
     analysis.onmessage = (e: MessageEvent<FromAnalysis>) => this.onAnalysis(id, e.data);
     // a worker that fails to load or throws outside its own handlers would otherwise leave the radio "connecting"
@@ -765,7 +768,7 @@ class Store {
     };
     radio.onerror = failed("radio worker");
     analysis.onerror = failed("analysis worker");
-    this.set({ radios: { ...this.snap.radios, [id]: newRadio(id, kind) } });
+    this.set({ radios: { ...this.snap.radios, [id]: newRadio(id, kind, owner) } });
     this.toRadio(id, open);
     // opening takes a few seconds (RTL-SDR retries for a while when the page before still holds it); a radio that
     // has not answered by then is not going to
@@ -1915,7 +1918,8 @@ class Store {
     if (!reading || !state) return;
     const clock = withReading(state.clock, reading);
     this.setRadio(radio, { clock });
-    if (typeof localStorage !== "undefined") localStorage.setItem(CLOCK_KEY, JSON.stringify({ ...savedClocks(), [radio]: clock }));
+    const owner = this.workers.get(radio)?.owner;
+    if (owner && typeof localStorage !== "undefined") localStorage.setItem(CLOCK_KEY, JSON.stringify({ ...savedClocks(), [owner]: clock }));
     if (clockPpm(clock) !== clockPpm(state.clock)) this.sendClock(radio, clock);
   }
 

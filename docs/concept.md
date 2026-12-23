@@ -80,7 +80,9 @@ What follows from this:
 7. **Clock error.** A crystal without temperature control is off by a few to a few dozen ppm, so the radio tunes
    beside the frequency asked for: 20 ppm is 18 kHz at 900 MHz. Transmitters whose frequency is exact measure it
    (`clock.ts`): a DAB ensemble that gave its FIC sits on its block's centre, a GSM cell whose SCH decoded on its
-   200 kHz raster. Each radio keeps its last readings and the settings show their median.
+   200 kHz raster. Each radio keeps its last readings and the settings show their median. They are kept by the radio's
+   USB ids and serial number, not by the order it was plugged in, so swapped sticks keep their own; identical sticks
+   that share one serial (cheap RTL-SDRs) are told apart only by their place among the same ones.
    The median is made up for in the radio's worker, where the radio meets everything else: a radio off by e is asked
    for f / (1 + e) to be on f, and what it says about its frequencies is multiplied by (1 + e). A software sweep
    retunes so, a HackRF's sweep goes on over its own range and the assembler moves its blocks onto the true scale.

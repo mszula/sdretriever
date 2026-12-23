@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CLOCK_KEPT, clockPpm, clockReading, radioHz, trueHz, withReading } from "./clock.ts";
+import { CLOCK_KEPT, clockOwner, clockPpm, clockReading, ownedClocks, radioHz, trueHz, withReading } from "./clock.ts";
 import type { DabReport, GsmReport } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -21,6 +21,22 @@ test("a decoded DAB ensemble or GSM cell gives the radio's clock error", () => {
   assert.equal(clockReading({ dab: { ...dab, fibs_ok: 0 }, gsm: null, freq_hz: 223.94e6, channel_hz: 223.936e6 }, NOW), null);
   assert.equal(clockReading({ dab: null, gsm: { ...gsm, sch_ok: 0 }, freq_hz: 952.81e6, channel_hz: 952.8e6 }, NOW), null);
   assert.equal(clockReading({ dab: null, gsm, freq_hz: 952.81e6, channel_hz: null }, NOW), null);
+});
+
+test("a radio's readings are its own, whichever place in the pool it gets", () => {
+  // made-up serials
+  const a = clockOwner("hackrf", 0x1d50, 0x6089, "0000000000000000a06063c8234e925f");
+  const b = clockOwner("hackrf", 0x1d50, 0x6089, "0000000000000000457863c82b7a3d1f");
+  assert.equal(a, "hackrf/1d50:6089/0000000000000000a06063c8234e925f");
+  assert.notEqual(a, b);
+  // two sticks with the default serial, by their place among the identical ones
+  const first = clockOwner("rtlsdr", 0x0bda, 0x2838, "00000001");
+  const second = clockOwner("rtlsdr", 0x0bda, 0x2838, "00000001", 1);
+  assert.equal(first, "rtlsdr/0bda:2838/00000001");
+  assert.equal(second, "rtlsdr/0bda:2838/00000001#1");
+  // those saved under "rtlsdr" and "rtlsdr-2" may be either stick's
+  const r = [{ at: NOW, ppm: 31, on: "dab" as const }];
+  assert.deepEqual(ownedClocks({ rtlsdr: r, "rtlsdr-2": r, [first]: r }), { [first]: r });
 });
 
 test("the clock error is the median of the latest readings", () => {
