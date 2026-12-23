@@ -33,6 +33,7 @@ import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setAct
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
+import { clockReading, withReading, type ClockReading } from "./clock.ts";
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
@@ -210,6 +211,8 @@ export type RadioState = {
   fingerprint?: { created: number };
   /** Recording a fingerprint (antenna off) is in progress. */
   recording?: { done: number; target: number };
+  /** How far its clock was found off, oldest first (kept per radio across visits, see clock.ts). */
+  clock: ClockReading[];
 };
 
 /** A scan preset; `label` is English, tr() where shown. */
@@ -379,7 +382,17 @@ function newRadio(id: RadioId, kind: RadioKind): RadioState {
     look: 0,
     progress: 0,
     mbps: 0,
+    clock: savedClocks()[id] ?? [],
   };
+}
+
+/** Every radio's clock readings, by radio. */
+function savedClocks(): Record<RadioId, ClockReading[]> {
+  try {
+    return typeof localStorage === "undefined" ? {} : (JSON.parse(localStorage.getItem(CLOCK_KEY) ?? "{}") as Record<RadioId, ClockReading[]>);
+  } catch {
+    return {};
+  }
 }
 
 /** "RTL-SDR" for the first of a kind, "RTL-SDR 2" for "rtlsdr-2". */
@@ -460,6 +473,7 @@ const REGION_KEY = "sdretriever.region";
 const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const VOLUME_KEY = "sdretriever.volume";
+const CLOCK_KEY = "sdretriever.clock";
 
 class Store {
   readonly inventory = new Inventory();
@@ -1769,8 +1783,19 @@ class Store {
     this.setRecognition();
   }
 
+  /** A capture of a transmitter whose frequency is known exactly: what it says about the radio's clock. */
+  private clockFrom(r: Identified, radio: RadioId) {
+    const reading = clockReading(r, Date.now());
+    const state = this.snap.radios[radio];
+    if (!reading || !state) return;
+    const clock = withReading(state.clock, reading);
+    this.setRadio(radio, { clock });
+    if (typeof localStorage !== "undefined") localStorage.setItem(CLOCK_KEY, JSON.stringify({ ...savedClocks(), [radio]: clock }));
+  }
+
   private async applyIdentified(results: Identified[], radio: RadioId) {
     for (const r of results) {
+      this.clockFrom(r, radio);
       // a merged target ("e12+e15") speaks for every piece it was made of
       for (const key of r.key.split("+")) {
         let id: number | undefined;

@@ -366,7 +366,9 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // GSM: the demo's public cell on 952.8 MHz or the railway's on 921.6 MHz, in a capture at GSM's own rate
   const gsm = [952.8e6, 921.6e6].find((hz) => Math.abs(hz - centerHz) < fs / 2 - 150e3);
   if (Math.abs(fs - 13e6 / 6) < 1 && gsm !== undefined) {
-    const cs8 = synth_gsm(fs, gsm - centerHz, seconds, gsm < 925e6, id);
+    // the demo HackRF's crystal is 12 ppm slow, as DAB's synthesiser has it (2.7 kHz up on 224 MHz): the cells come
+    // in high by as much, which the radio clock in the settings measures
+    const cs8 = synth_gsm(fs, gsm * (1 + 12e-6) - centerHz, seconds, gsm < 925e6, id);
     captured(id, cs8, fs, centerHz, 20);
     return;
   }

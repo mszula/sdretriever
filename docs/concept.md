@@ -73,6 +73,11 @@ What follows from this:
    fits: PSS/SSS/MIB are in the middle 1.08 MHz, but a full SIB1 for 20 MHz carriers may not work.
 6. **Shortwave.** HackRF is weak below about 30 MHz. If the RTL-SDR is a V4, HF moves to it (to check: whether the
    WebUSB library supports its converter).
+7. **Clock error.** A crystal without temperature control is off by a few to a few dozen ppm, so the radio tunes
+   beside the frequency asked for: 20 ppm is 18 kHz at 900 MHz. Transmitters whose frequency is exact measure it
+   (`clock.ts`): a DAB ensemble that gave its FIC sits on its block's centre, a GSM cell whose SCH decoded on its
+   200 kHz raster. Each radio keeps its last readings and the settings show their median. Nothing is corrected
+   with it yet.
 
 ## Interface
 

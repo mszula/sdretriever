@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 
 import { formatFreq, planLabel } from "../bands.ts";
+import { clockPpm } from "../clock.ts";
 import { country } from "../countries.ts";
 import type { GpsState } from "../gps.ts";
 import { dateTime, LANGS, num, tr, trn, type Lang } from "../i18n.ts";
@@ -42,6 +43,7 @@ export function SettingsPanel() {
         {snap.skipKnown && <SkippedBands />}
       </Part>
       <Fingerprints radios={Object.values(snap.radios)} scanning={snap.scanning} />
+      <Clocks radios={Object.values(snap.radios)} />
       <LocationSettings />
       <GpsSettings gps={snap.gps} />
       <SavedSignals />
@@ -240,6 +242,31 @@ function GpsSettings({ gps }: { gps: GpsState }) {
     <Part title={tr("GPS receiver")}>
       <p>{text}</p>
       {action && <div className="line">{action}</div>}
+    </Part>
+  );
+}
+
+/** How far each radio's clock is off, from the DAB ensembles and GSM cells it decoded (clock.ts). */
+function Clocks({ radios }: { radios: RadioState[] }) {
+  if (!radios.length) return null;
+  return (
+    <Part title={tr("Radio clock")} id="zegar">
+      <p className="muted">{tr("How far the radio tunes off, measured on DAB ensembles and GSM cells, whose frequency is exact.")}</p>
+      {radios.map((r) => {
+        const ppm = clockPpm(r.clock);
+        const last = r.clock.at(-1);
+        return (
+          <p key={r.id}>
+            <strong>{r.name}</strong>{" "}
+            {ppm === null || !last
+              ? tr("Not measured yet.")
+              : trn(r.clock.length, "{ppm} ppm, from {n} reading, the last on {date}.", "{ppm} ppm, from {n} readings, the last on {date}.", {
+                  ppm: `${ppm > 0 ? "+" : ""}${num(ppm, 1)}`,
+                  date: dateTime(last.at),
+                })}
+          </p>
+        );
+      })}
     </Part>
   );
 }
