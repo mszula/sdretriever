@@ -148,8 +148,11 @@ with the previous symbol stays on one axis and changes sign together. So a frequ
 does not matter. A TPS frame counts when its sync word and BCH code agree. A TMCC frame counts when its parity checks.
 A TMCC frame lasts a quarter of a second, so one cut off by the end of a capture is completed from the bits before its
 sync word, which the frame before sent the same. ATSC is found by its field sync, which comes back every 24.2 ms while
-the data between never repeats. ATSC 3.0 is not recognised. All three have been checked on synthetic signals only:
-the multiplexes heard so far were DVB-T2, and the new decoders find nothing in them.
+the data between never repeats. A receiver's clock 10 ppm off already makes a field 1.7 samples longer or shorter,
+enough to lose it, so the field's length is found first: in the capture summed over 8 samples, at lags 4 samples
+apart, then sample by sample at the sync it shows. That holds with the clock up to 60 ppm off, and the tests go to 50.
+ATSC 3.0 is not recognised. All three have been checked on synthetic signals only: the multiplexes heard so far were
+DVB-T2, and the new decoders find nothing in them.
 
 `dvbt_data.rs` decodes DVB-T's data once the TPS are read. Here the standard's tables are needed: the continual
 pilots, which keep their phase from symbol to symbol, give the whole carriers of frequency error, and the TPS

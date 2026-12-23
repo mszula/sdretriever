@@ -3,7 +3,8 @@
 //! and PN63 sequences come back the same in every field while the data between them never repeats. The receiver
 //! looks for that repetition itself, with no copy of the sequences, so it does not depend on getting them right.
 //!
-//! Works on a capture centred on the channel at 8/7 of 6 MHz (48/7 MS/s).
+//! Works on a capture centred on the channel at 8/7 of 6 MHz (48/7 MS/s), from a receiver whose clock may be up to
+//! 60 ppm off: that makes a field up to 10 samples longer or shorter, so its length in the capture is found first.
 //!
 //! The eight levels for the card come from demodulating a few segments: with the pilot moved to 0 Hz, the matched
 //! root-raised-cosine and the real part at each symbol give the level with no interference from the others (A/53
@@ -30,6 +31,13 @@ const LEVEL_SEGMENTS: usize = 6;
 const TIMINGS: usize = 16;
 /// Samples of the capture in each measure of the pilot's phase.
 const PHASE_BLOCK: usize = 2048;
+/// The receiver's clock makes a field longer or shorter: 10 ppm off, it moves by 1.7 samples, and a sample of the
+/// signal is unlike the one next to it. So the field's length is first looked for in the capture summed over BOX
+/// samples, which change slowly enough that lags LAG_STEP apart, LAG_STEPS of them on either side of the nominal
+/// field, find the field sync at up to ±60 ppm; then sample by sample at the lags around the best, at that sync.
+const BOX: usize = 8;
+const LAG_STEP: usize = 4;
+const LAG_STEPS: usize = 2;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Report {
@@ -72,20 +80,80 @@ fn pilot(iq: &[Complex32], fs: f64) -> Option<(f32, f64)> {
     Some((10.0 * (tone / floor).log10(), (k as f64 - (M / 2) as f64) * bin - PILOT_HZ))
 }
 
+/// `x` against itself `lag` later, folded over the fields: windows that start `n` times `stride` apart from `from`,
+/// each `w` long, of x[r·lag + i]·x*[(r+1)·lag + i] summed over every pair of fields that fits. Gives the best
+/// window's correlation (0…1) and where it starts.
+fn fold(x: &[Complex32], lag: usize, from: usize, stride: usize, n: usize, w: usize) -> Option<(f32, usize)> {
+    use rustfft::num_complex::Complex64;
+    let per = (w / stride).max(1);
+    let t = n + per - 1;
+    let last = from + (t - 1) * stride;
+    let pairs = x.len().checked_sub(last + 1)? / lag;
+    if pairs == 0 {
+        return None;
+    }
+    let mut z = vec![Complex32::default(); t];
+    let mut e = vec![0f32; t];
+    for r in 0..pairs {
+        let (a, b) = (&x[r * lag + from..], &x[(r + 1) * lag + from..]);
+        for i in 0..t {
+            let (u, v) = (a[i * stride], b[i * stride]);
+            z[i] += u * v.conj();
+            e[i] += 0.5 * (u.norm_sqr() + v.norm_sqr());
+        }
+    }
+    let (mut zs, mut es) = (vec![Complex64::default(); t + 1], vec![0f64; t + 1]);
+    for i in 0..t {
+        zs[i + 1] = zs[i] + Complex64::new(z[i].re as f64, z[i].im as f64);
+        es[i + 1] = es[i] + e[i] as f64;
+    }
+    (0..n)
+        .map(|j| (((zs[j + per] - zs[j]).norm() / (es[j + per] - es[j]).max(1e-20)) as f32, from + j * stride))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The length of a field in the capture, `nominal` samples if the receiver's clock were right (see [`BOX`]).
+fn field_lag(iq: &[Complex32], nominal: usize, w: usize) -> usize {
+    let span = LAG_STEPS * LAG_STEP;
+    let Some((_, coarse, at)) = (nominal - span..=nominal + span)
+        .step_by(LAG_STEP)
+        .filter_map(|lag| {
+            // each field, `lag` after the one before, in blocks of BOX samples summed: the fields one after another
+            let (n, per) = (lag.div_ceil(BOX), w / BOX);
+            let row = n + per - 1;
+            let fields = (iq.len() - row * BOX) / lag + 1;
+            let block = |at: usize| iq[at..at + BOX].iter().sum::<Complex32>();
+            let blocks: Vec<Complex32> =
+                (0..fields).flat_map(|r| (0..row).map(move |i| block(r * lag + i * BOX))).collect();
+            fold(&blocks, row, 0, 1, n, per).map(|(q, j)| (q, lag, j * BOX))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+    else {
+        return nominal;
+    };
+    // a sync at the very start is looked for a field later
+    let from = if at >= BOX { at - BOX } else { at + coarse - BOX };
+    (coarse - LAG_STEP..=coarse + LAG_STEP)
+        .filter_map(|lag| fold(iq, lag, from, 1, 2 * BOX + 1, w).map(|(q, _)| (q, lag)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(coarse, |(_, lag)| lag)
+}
+
 /// ATSC 1.0 at the centre of a capture at 48/7 MS/s.
 pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
     if (fs - 48e6 / 7.0).abs() > 10.0 {
         return None;
     }
-    let lag = (FIELD as f64 / SYMBOL_RATE * fs).round() as usize;
+    let nominal = (FIELD as f64 / SYMBOL_RATE * fs).round() as usize;
     let w = (511.0 / SYMBOL_RATE * fs).round() as usize;
-    if iq.len() < 2 * lag + w {
+    if iq.len() < 2 * (nominal + (LAG_STEPS + 1) * LAG_STEP) + w {
         return None;
     }
     let (pilot_db, pilot_offset_hz) = pilot(iq, fs)?;
     if pilot_db < 10.0 {
         return None;
     }
+    let lag = field_lag(iq, nominal, w);
     // every sample against the one a field later, summed over the length of a PN511
     let m = iq.len() - lag;
     let mut c = Vec::with_capacity(m);
@@ -302,6 +370,29 @@ mod tests {
         // twice the noise, a quarter of the ratio (and a little of what limits the clean signal)
         assert!(((a - b) - 6.02).abs() < 1.0, "{a} {b}");
         assert!(b > 18.0, "{b}");
+    }
+
+    #[test]
+    fn a_receiver_clock_30_ppm_off() {
+        // the field is 5 samples longer than it should be
+        let fs = 48e6 / 7.0;
+        let x = synth::drifting(fs, 0.3, 3700.0, 30.0, 0.08, 5);
+        let r = report(&x, fs).expect("ATSC");
+        assert!(r.fields >= 10 && r.sync_quality > 0.6, "{r:?}");
+        assert!(r.pilot_db > 15.0 && (r.pilot_offset_hz - 3700.0).abs() < 1000.0, "{r:?}");
+        let c = r.levels.expect("levels");
+        assert_eq!((c.modulation, c.dims), ("vsb8", 1));
+        assert!(c.mer_db > 17.0, "{}", c.mer_db);
+    }
+
+    #[test]
+    fn field_syncs_whatever_the_clock_up_to_50_ppm() {
+        let fs = 48e6 / 7.0;
+        for ppm in [-50.0, -20.0, -10.0, 10.0, 20.0, 50.0] {
+            let x = synth::drifting(fs, 0.2, -1800.0, ppm, 0.1, 6);
+            let r = report(&x, fs).unwrap_or_else(|| panic!("{ppm} ppm"));
+            assert!(r.fields >= 7 && r.sync_quality > 0.6, "{ppm} ppm: {r:?}");
+        }
     }
 
     #[test]
