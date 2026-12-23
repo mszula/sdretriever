@@ -47,6 +47,11 @@ export class FakeRtlSdr extends FakeUsb {
     return (this.regs[0x05] & 15) * 2.3 + (this.regs[0x07] & 15) * 1.2;
   }
 
+  /** The RTL2832U's GPIO outputs: bit 0 is the bias tee, bit 5 a Blog V4's upconverter. */
+  get gpio(): number {
+    return this.system.get(0x3001) ?? 0;
+  }
+
   get frequency(): number {
     const word = this.regs[0x14];
     const n = (word & 0x3f) * 4 + (word >> 6) + 13 + ((this.regs[0x16] << 8) | this.regs[0x15]) / 65_536;

@@ -69,6 +69,9 @@ class RtlSdrTuner implements Tuner {
   readonly scaledDb = 0;
   private readonly dev: RtlDevice;
   private fs = SWEEP_FS;
+  /** The bias tee and a Blog V4's upconverter (when tuning crosses 28.8 MHz) are bits of one GPIO register, each set by
+   *  reading it and writing it back: one at a time, or a bit can be lost. */
+  private gpio: Promise<unknown> = Promise.resolve();
 
   constructor(usb: USBDevice, dev: RtlDevice) {
     this.dev = dev;
@@ -95,8 +98,19 @@ class RtlSdrTuner implements Tuner {
   }
 
   async tune(hz: number): Promise<number> {
-    await deadline(this.dev.setCenterFrequency(hz));
+    await deadline(this.oneAtATime(() => this.dev.setCenterFrequency(hz)));
     return hz;
+  }
+
+  /** GPIO 0, as librtlsdr's rtlsdr_set_bias_tee: 4.5 V on sticks with a bias tee, nothing on the others. */
+  setAntennaPower(on: boolean): Promise<void> {
+    return deadline(this.oneAtATime(() => this.dev.enableBiasTee(on)));
+  }
+
+  private oneAtATime<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.gpio.then(f, f);
+    this.gpio = p.catch(() => {});
+    return p;
   }
 
   async readStep(measure: boolean): Promise<Step | null> {

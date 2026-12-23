@@ -17,6 +17,6 @@ export const RTLSDR: RadioSpec = {
   },
   maxRecordFs: 2.56e6,
   clockSpurs: false,
-  // RTL-SDR Blog sticks have a bias tee on GPIO 0 (4.5 V), most others none; the worker doesn't switch it yet
-  antennaPower: null,
+  // a bias tee on GPIO 0 (as librtlsdr's rtlsdr_set_bias_tee): 4.5 V on RTL-SDR Blog sticks, most others have none
+  antennaPower: { volts: 4.5, someModels: true },
 };

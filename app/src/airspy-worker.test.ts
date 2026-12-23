@@ -394,6 +394,23 @@ for (const [name, model, sweepFs, native] of [
     await unplug();
   });
 
+  test(`${name}: antenna power is off when it opens, and stays as asked through a stall`, { skip }, async () => {
+    const left = new on.fake.FakeAirspy(host.clock, model);
+    left.biasTee = true; // as another program left it
+    const { radio } = await plug(left);
+    assert.equal(radio.biasTee, false);
+    host.send({ type: "antennaPower", on: true });
+    assert.equal((await host.post("antennaPower")).on, true);
+    assert.equal(radio.biasTee, true);
+    radio.faults = [undefined, undefined, undefined, undefined, undefined, "hang"] as never;
+    await captured(capture(98e6, 2_280_000, 0.5));
+    assert.deepEqual(radio.biasTeeWrites, [false, true, true], "put back when the stall opened the radio again");
+    host.send({ type: "antennaPower", on: false });
+    assert.equal((await host.post("antennaPower")).on, false);
+    assert.equal(radio.biasTee, false);
+    await unplug();
+  });
+
   test(`${name}: neither too loud nor a few levels of noise`, { skip }, async () => {
     const { radio } = await open();
     const share = (c: Capture) => new Int8Array(c.cs8).reduce((s, v) => s + Number(v === 127 || v === -128), 0) / c.cs8.byteLength;
@@ -444,9 +461,17 @@ for (const model of ["RFOne", "early RFOne"] as const) {
     host.send({ type: "listen", freqHz: 98.3e6, settings: listening({}), deemphasisUs: 50 });
     assert.ok(rms((await host.post("audio")).samples) > 0.01);
     host.send({ type: "stopListen" });
+    // answered at once, while it is sent, and it says why
+    const answer = host.post("antennaPower");
+    host.send({ type: "antennaPower", on: true });
+    assert.equal((await answer).on, false, "no switch for its bias tee");
+    const errors = host.posts.filter((m) => m.type === "error");
+    assert.deepEqual(errors, [{ type: "error", message: "HydraSDR can't power an antenna" }]);
+    host.posts.splice(host.posts.indexOf(errors[0]), 1);
     await unplug();
     const numbers = new Set(requests.map((r) => Number(r.split(" ")[1])));
     assert.ok(numbers.size > 0 && [...numbers].every((n) => n > 0 && n < 28), `requests ${[...numbers]}`);
+    assert.ok(!numbers.has(21), "nothing on Airspy's GPIO");
     // the frequency goes to it in 8 bytes, where an Airspy takes 4
     const frequencies = requests.filter((r) => r.startsWith("out 13 ")).map((r) => r.split(" ")[4]);
     assert.ok(frequencies.length > 0 && frequencies.every((data) => data.length === 16), `${frequencies.slice(0, 3)}`);

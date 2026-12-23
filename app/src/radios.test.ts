@@ -36,7 +36,7 @@ const EXPECTED = {
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_560_000,
     clockSpurs: false,
-    antennaPower: null,
+    antennaPower: { volts: 4.5, someModels: true },
     worker: "rtlsdr.worker.ts",
   },
   airspy: {
@@ -47,7 +47,7 @@ const EXPECTED = {
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_500_000,
     clockSpurs: false,
-    antennaPower: null,
+    antennaPower: { volts: 4.5 },
     worker: "airspy.worker.ts",
   },
   airspyhf: {

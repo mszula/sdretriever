@@ -32,8 +32,8 @@ export const AIRSPY: RadioSpec = {
   },
   maxRecordFs: 2.5e6,
   clockSpurs: false,
-  // it has a bias tee (4.5 V, up to 50 mA: setRfBias), which the worker doesn't switch yet
-  antennaPower: null,
+  // 4.5 V, up to 50 mA (setRfBias)
+  antennaPower: { volts: 4.5 },
 };
 
 export const HYDRASDR: RadioSpec = {
@@ -303,8 +303,14 @@ export class Airspy {
     await this.in(REQUEST.setLnaGain, 1, 0, LINEARITY.lna[i]);
   }
 
+  /** It has Airspy's bias tee. A HydraSDR's is another request, which nothing here sends. */
+  get biasTee(): boolean {
+    return !this.hydra;
+  }
+
   /** DC on the antenna socket (the bias tee), as libairspy's airspy_set_rf_bias: a GPIO the firmware keeps as set. */
   async setRfBias(on: boolean): Promise<void> {
+    if (!this.biasTee) throw new Error(`${this.maker} can't power an antenna`);
     await this.out(REQUEST.gpioWrite, on ? 1 : 0, RF_BIAS_GPIO);
   }
 

@@ -35,6 +35,8 @@ export type FloatRadio = {
   tune(hz: number): Promise<number>;
   /** How loud a transfer is as the radio's converter saw it. */
   level(raw: DataView): Level;
+  /** Its bias tee, if it has one: a single request, which the firmware takes between any others. */
+  antennaPower?(on: boolean): Promise<void>;
 };
 
 const PROBE_S = 0.03;
@@ -96,8 +98,12 @@ export class FloatTuner implements Tuner {
   private streamed = new Loudness();
   private peak = 0;
 
+  readonly setAntennaPower?: (on: boolean) => Promise<void>;
+
   constructor(radio: FloatRadio) {
     this.radio = radio;
+    const power = radio.antennaPower;
+    if (power) this.setAntennaPower = (on) => deadline(power(on));
     this.name = radio.name;
     this.detail = radio.detail;
     this.range = radio.range;

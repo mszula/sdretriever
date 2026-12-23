@@ -1,5 +1,7 @@
 // What the RTL-SDR worker is put through in rtlsdr-worker.test.ts: everything the app asks of it, and the ways a stick
 // fails. `part` starts a new part of the record.
+import assert from "node:assert/strict";
+
 import type { ListenSettings, ScanSettings, ToRadio } from "../radio/protocol.ts";
 import { FakeRtlSdr, type OnAir } from "./fake-rtlsdr.ts";
 import type { WorkerHost } from "./worker-host.ts";
@@ -214,6 +216,26 @@ export async function rtlSdrScript(h: WorkerHost, onAir: OnAir[], part: (name: s
   await h.post("opened");
   h.send({ type: "listen", freqHz: 120.5e6, settings: listening({ mode: "am", bandwidthHz: 8000 }), deemphasisUs: 50 });
   await clock.run(900);
+  h.send({ type: "close" });
+  await h.post("closed");
+
+  part("a Blog V4: antenna power on while it sweeps across its upconverter's edge, through a stall, then off");
+  const BIAS = 1;
+  h.send({ ...open, nth: 0 } as ToRadio);
+  await h.post("opened");
+  assert.equal(v4.gpio & BIAS, 0, "off when it opens");
+  h.send({ type: "scan", settings: settings({ loMhz: 20, hiMhz: 40 }) });
+  await row();
+  h.send({ type: "antennaPower", on: true });
+  assert.equal((await h.post("antennaPower")).on, true);
+  await row();
+  assert.equal(v4.gpio & BIAS, BIAS, "kept while tuning crosses 28.8 MHz");
+  v4.faults = ["hang"];
+  await row();
+  assert.equal(v4.gpio & BIAS, BIAS, "kept through reopening");
+  h.send({ type: "antennaPower", on: false });
+  assert.equal((await h.post("antennaPower")).on, false);
+  assert.equal(v4.gpio & BIAS, 0);
   h.send({ type: "close" });
   await h.post("closed");
 }
