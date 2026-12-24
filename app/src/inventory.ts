@@ -24,7 +24,7 @@ import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
-import { waitsForMore } from "./recognition.ts";
+import { goneAfter, waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
@@ -34,7 +34,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 49;
+export const RECOGNITION_VERSION = 50;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -139,6 +139,10 @@ export type Emitter = {
   category: Category;
   kind: SignalKind;
   clockSpur: boolean;
+  /** The sweep sees a lone line that never pauses (DetectedSignal.line). */
+  line?: boolean;
+  /** Captures in a row that found nothing where the sweep sees that line (goneAfter, ownLine). */
+  gone?: number;
   /** Highest peak above the floor ever seen, dB. */
   peakDb: number;
   firstSeen: number;
@@ -603,6 +607,7 @@ export class Inventory {
       e.freqHi = s.freq_hi;
       e.kind = s.kind;
       e.clockSpur = s.clock_spur;
+      e.line = s.line;
       e.peakDb = Math.max(e.peakDb, s.peak_db);
       if (e.watched && (e.absentSince || silentMs(e) > ABSENT_MS)) {
         e.absentSince = undefined;
@@ -652,7 +657,7 @@ export class Inventory {
     adsb: AdsbReport | null = null,
     tetra: TetraCell | null = null,
     dect: DectReport | null = null,
-    freq: { measured: number | null; channel: number | null; width?: number | null } = { measured: null, channel: null },
+    freq: { measured: number | null; channel: number | null; width?: number | null; stands?: number | null; alone?: boolean } = { measured: null, channel: null },
     ism: IsmEvent[] | null = null,
     wifi: WifiReport | null = null,
     dab: DabReport | null = null,
@@ -761,6 +766,7 @@ export class Inventory {
     }
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
     if (rds) e.rds = mergeRds(e.rds, rds);
+    e.gone = goneAfter(e, freq.stands ?? null, freq.alone ?? true);
     e.tries = waitsForMore(e) ? (e.tries ?? 0) + 1 : 0;
     await this.db.put("emitters", e);
     // worth a journal line: a confident answer that differs from the last one, or a station's name coming through

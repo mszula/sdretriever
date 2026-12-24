@@ -1957,7 +1957,9 @@ class Store {
         if (id === undefined) continue;
         const at = carriersAt(r, this.inventory.emitters.get(id)?.freq);
         const ism = cardAndBeside(r.ism, r.classification.class).card;
-        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz, width: r.width_hz }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice, r.nbiot, {
+        // another radio, on another antenna, may not hear what this one's sweep does
+        const stands = this.inventory.emitters.get(id)?.radios.includes(radio) ? r.stands_db : null;
+        const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz, width: r.width_hz, stands, alone: key === r.key }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice, r.nbiot, {
           pager: r.pager,
           eot: r.eot,
           uat: r.uat,
@@ -3158,7 +3160,7 @@ const GNSS_KEY = `f${Math.round(GNSS.hz / 1e3)}`;
 /** GPS on L1 as a detection: the sweep never makes one, the satellites being under the noise. */
 function gnssSignal(): DetectedSignal {
   const half = GNSS.widthHz / 2;
-  return { freq: GNSS.hz, freq_lo: GNSS.hz - half, freq_hi: GNSS.hz + half, peak_db: 0, mean_db: 0, activity: 1, kind: "continuous", bursts: 0, sweeps: 0, level_db: 0, clock_spur: false };
+  return { freq: GNSS.hz, freq_lo: GNSS.hz - half, freq_hi: GNSS.hz + half, peak_db: 0, mean_db: 0, activity: 1, kind: "continuous", bursts: 0, sweeps: 0, level_db: 0, clock_spur: false, line: false };
 }
 
 /** Mode S and the replies to modes A and C: pulses on 1090 MHz, a couple of megahertz wide at most. */

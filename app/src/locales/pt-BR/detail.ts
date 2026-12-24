@@ -200,7 +200,7 @@ export const detail: Dict = {
   "Check again": "Verificar de novo",
   "Identify now": "Identificar agora",
   "Tuning…": "Sintonizando…",
-  "Probably HackRF clock interference, not a transmitter.": "Deve ser interferência do clock do HackRF, não um transmissor.",
+  "Probably the radio's own interference, not a transmitter.": "Deve ser interferência do próprio rádio, não um transmissor.",
   "Checked {ago}.": "Verificado {ago}.",
   "Recognition is turned off in Settings.": "O reconhecimento está desativado nas Configurações.",
   "Frequency": "Frequência",

@@ -252,7 +252,7 @@ export const core: Dict = {
   "Set by hand.": "Von Hand gewählt.",
   "Settings": "Einstellungen",
   "Show all ({n})": "Alle anzeigen ({n})",
-  "Show HackRF interference ({n})": "HackRF-Störungen anzeigen ({n})",
+  "Show the radio's own interference ({n})": "Störungen des Radios selbst anzeigen ({n})",
   "Show hidden ({n})": "Ausgeblendete anzeigen ({n})",
   "Show only the strongest": "Nur die stärksten anzeigen",
   "Show waterfall": "Wasserfall anzeigen",

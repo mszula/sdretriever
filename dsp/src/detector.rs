@@ -45,7 +45,15 @@ pub struct Signal {
     pub level_db: f32,
     /// Narrow steady line at a multiple of 10 MHz: most likely a HackRF clock harmonic.
     pub clock_spur: bool,
+    /// A narrow line that never pauses and stands alone, as a bare carrier does and as what a radio makes itself does. A
+    /// capture tuned elsewhere tells them apart (`features::Steady`): the radio's own moves with its tuning.
+    pub line: bool,
 }
+
+/// What surrounds a line: this far on either side of it.
+pub const AROUND_HZ: f64 = 1e6;
+/// A line stands this far over what surrounds it.
+const LINE_DB: f32 = 8.0;
 
 pub struct Analysis {
     pub mean: Vec<f32>,
@@ -235,8 +243,16 @@ impl Detector {
                     Kind::Intermittent
                 };
                 let fm = freq(k) / 1e6;
-                let clock_spur =
-                    freq(z) - freq(a) <= 0.8e6 && (fm - (fm / 10.0).round() * 10.0).abs() < 0.15 && act >= 0.9;
+                let narrow = freq(z) - freq(a) <= 0.8e6;
+                let clock_spur = narrow && (fm - (fm / 10.0).round() * 10.0).abs() < 0.15 && act >= 0.9;
+                let line = narrow && act >= 0.98 && {
+                    let reach = (AROUND_HZ / self.bin_hz) as usize;
+                    // the bins next to it hold its skirts
+                    let sides = (a.saturating_sub(reach + 1)..a.saturating_sub(1)).chain(z + 2..(z + 2 + reach).min(b));
+                    let mut around: Vec<f32> = sides.map(|i| mean[i]).filter(|x| x.is_finite()).collect();
+                    let top = nanmax(&mut (a..=z).map(|i| mean[i]));
+                    around.len() >= 6 && top - median(&mut around) >= LINE_DB
+                };
                 Signal {
                     freq: freq(k),
                     freq_lo: freq(a) - self.bin_hz / 2.0,
@@ -249,6 +265,7 @@ impl Detector {
                     sweeps: n as u32,
                     level_db: max[k],
                     clock_spur,
+                    line,
                 }
             })
             .collect();
@@ -566,6 +583,28 @@ mod tests {
         assert_eq!(burst.bursts, 1);
         let spur = s.iter().find(|x| (x.freq - 100.05e6).abs() < 0.1e6).unwrap();
         assert!(spur.clock_spur && !station.clock_spur && !burst.clock_spur);
+    }
+
+    #[test]
+    fn a_line_stands_alone_and_never_pauses() {
+        let (bins, start, bin_hz) = (1000usize, 5100e6, 100e3);
+        let mut d = Detector::new(bins, start, bin_hz, 60);
+        let mut rng = Rng(4);
+        for r in 0..60 {
+            let mut x: Vec<f32> = (0..bins).map(|_| -80.0 + rng.noise()).collect();
+            // a line and its skirts; one that pauses; a block of 4 MHz with a peak on it, no line of its own
+            (x[611], x[612], x[613]) = (-66.0, -55.0, -66.0);
+            if r % 12 != 0 {
+                x[333] = -55.0;
+            }
+            x[800..840].fill(-60.0);
+            x[820] = -55.0;
+            d.push(&x);
+        }
+        let a = d.analyze();
+        let lines: Vec<f64> = a.signals.iter().filter(|s| s.line).map(|s| s.freq).collect();
+        assert_eq!(lines, [5161.25e6], "{:#?}", a.signals);
+        assert!(a.signals.len() >= 3 && a.signals.iter().all(|s| !s.clock_spur));
     }
 
     /// A Wi-Fi channel caught in a few sweeps: all its bins light up together, each with the scatter of a single

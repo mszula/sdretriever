@@ -4,12 +4,12 @@ import { test } from "node:test";
 
 import type { Emitter } from "./inventory.ts";
 import type { DetectedSignal } from "./radio/protocol.ts";
-import { keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, urges, waitsForMore, type Candidate } from "./recognition.ts";
+import { goneAfter, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, ownLine, quick, urges, waitsForMore, type Candidate } from "./recognition.ts";
 
 const V = 1;
 const MIN = 60_000;
 const signal = (o: Partial<DetectedSignal> = {}): DetectedSignal => ({
-  freq: 100e6, freq_lo: 99.9e6, freq_hi: 100.1e6, peak_db: 20, mean_db: 15, activity: 1, kind: "continuous", bursts: 0, sweeps: 40, level_db: -50, clock_spur: false, ...o,
+  freq: 100e6, freq_lo: 99.9e6, freq_hi: 100.1e6, peak_db: 20, mean_db: 15, activity: 1, kind: "continuous", bursts: 0, sweeps: 40, level_db: -50, clock_spur: false, line: false, ...o,
 });
 const emitter = (id: Partial<Emitter["identity"]> | null, o: Partial<Emitter> = {}): Emitter =>
   ({ id: 1, freq: 100e6, ...o, ...(id ? { identity: { class: "fm_broadcast", family: "radio", confidence: 0.9, evidence: [], at: 0, v: V, ...id } } : {}) }) as Emitter;
@@ -51,6 +51,30 @@ test("a narrowband cell without a name is asked again, more and more rarely; one
   assert.ok(needsCapture(emitter(cell(null)), 11 * MIN, V));
   assert.ok(!needsCapture(emitter(cell(null), { tries: 3 }), 11 * MIN, V));
   assert.ok(!needsCapture(emitter(cell(0x1234567)), 600 * MIN, V));
+});
+
+test("a line that two captures did not find is the radio's own, until one finds it", () => {
+  const after = (line: boolean, ...stands: (number | null)[]) => stands.reduce<number | undefined>((gone, s) => goneAfter({ gone, line }, s, true), undefined);
+  assert.ok(!ownLine(undefined));
+  assert.ok(!ownLine({ gone: after(true, 0.4) }));
+  assert.ok(ownLine({ gone: after(true, 0.4, 1.2) }));
+  // a capture that cannot tell says nothing either way, and one that found the line starts over
+  assert.ok(ownLine({ gone: after(true, 0.4, null, 1.2) }));
+  assert.ok(!ownLine({ gone: after(true, 0.4, 20, 1.2) }));
+  assert.equal(after(true, 0.4, 1.2, 20), undefined);
+  // what pauses, or is part of something wider, may be missing from a capture for its own reasons
+  assert.ok(!ownLine({ gone: after(false, 0.4, 0.4, 0.4) }));
+  // something in a target made of several says nothing about each of them; nothing in it says it about all
+  assert.equal(goneAfter({ gone: 1, line: true }, 20, false), 1);
+  assert.equal(goneAfter({ gone: 1, line: true }, 0.4, false), 2);
+});
+
+test("a line one capture did not find gets another soon, and a settled one waits like any unknown", () => {
+  const unknown = (gone: number) => emitter({ class: "unknown", confidence: 0.2 }, { gone, tries: gone });
+  assert.ok(!needsCapture(unknown(1), 0.9 * MIN, V));
+  assert.ok(needsCapture(unknown(1), 1.1 * MIN, V));
+  assert.ok(!needsCapture(unknown(2), 59 * MIN, V));
+  assert.ok(needsCapture(unknown(2), 61 * MIN, V));
 });
 
 test("a cell that has not given its name yet waits longer after each capture without it", () => {

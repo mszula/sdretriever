@@ -243,6 +243,8 @@ export type DetectedSignal = {
   sweeps: number;
   level_db: number;
   clock_spur: boolean;
+  /** A narrow line that stands alone and never pauses: a transmitter's bare carrier, or one of the radio's own. */
+  line: boolean;
 };
 
 /** Mirrors `rds::Station` in dsp/src/rds.rs. */
@@ -1359,6 +1361,9 @@ export type Eye = {
 export type Identified = {
   key: string;
   classification: Classification;
+  /** How far anything steady at a narrow target stands over what surrounds it, dB: about 0 where there is nothing.
+   *  Null where the capture cannot tell. */
+  stands_db: number | null;
   rds: RdsStation | null;
   /** Confirmed carriers inside the target; a merged target can hold several operators' carriers. */
   lte: LteCarrier[];

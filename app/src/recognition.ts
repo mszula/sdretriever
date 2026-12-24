@@ -48,6 +48,24 @@ export function waitsForMore(e: Emitter): boolean {
   return id.class === "ofdm_dab" || id.class === "ofdm_dvbt";
 }
 
+/** Something steady stands at least this far over what surrounds it, dB; noise alone gets to about 1.5. The sweep
+ *  takes a signal for a line from 8 dB on, and a capture's finer bins only make a line stand higher. */
+const STANDS_DB = 3;
+/** Captures without the line that settle it: a transmitter may stop in one. */
+const GONE_CAPTURES = 2;
+
+/** What `Emitter.gone` is after a capture. The radio's own lines come from its synthesiser as well as its clock, and
+ *  those move with the tuning: the sweep, which always tunes the same way, sees one all the time, and a capture tuned
+ *  otherwise finds nothing there. `stands`: Identified.stands_db; `alone`: the target was this emitter's only. */
+export function goneAfter(e: Pick<Emitter, "gone" | "line">, stands: number | null, alone: boolean): number | undefined {
+  if (stands === null) return e.gone;
+  if (stands >= STANDS_DB) return alone ? undefined : e.gone;
+  return e.line ? (e.gone ?? 0) + 1 : e.gone;
+}
+
+/** Whether a signal is the radio's own rather than a transmitter's: there only when the radio is tuned as in its sweep. */
+export const ownLine = (e: Pick<Emitter, "gone"> | undefined): boolean => (e?.gone ?? 0) >= GONE_CAPTURES;
+
 /** A detection whose emitter has not been recognised, or only weakly, or long ago. `version`: RECOGNITION_VERSION. */
 export function needsCapture(e: Emitter | undefined, now: number, version: number): boolean {
   const id = e?.identity;
@@ -59,6 +77,8 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   const wait = (ms: number) => ms * 2 ** Math.min(4, Math.max(0, (e.tries ?? 1) - 1));
   // a station whose name has not come through yet is worth another short capture soon
   if (e.rds && !e.rds.ps_complete) return age > wait(60_000);
+  // a line one capture did not find: another soon tells whether it is the radio's own
+  if (e.gone && !ownLine(e)) return age > wait(60_000);
   if (id.confidence < 0.6) return age > wait(1_800_000);
   // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
   if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > wait(600_000);

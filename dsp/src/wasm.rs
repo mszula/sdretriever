@@ -423,6 +423,8 @@ struct Identified {
     /// A narrow signal's width, measured in the capture around `freq_hz`, Hz (the sweep's comes from bins tens of kHz
     /// wide and can be many times the signal's).
     width_hz: Option<f64>,
+    /// How far the strongest steady thing at a narrow target stands over what surrounds it, dB (about 0: there is nothing).
+    stands_db: Option<f32>,
 }
 
 impl Identified {
@@ -479,6 +481,7 @@ impl Identified {
             freq_hz: None,
             channel_hz: None,
             width_hz: None,
+            stands_db: None,
         }
     }
 }
@@ -684,6 +687,9 @@ impl Identifier {
         let mut zwaves = zwave_reports(&iq, fs, center_hz, offsets, widths);
         let mut btcs = btc_reports(&iq, fs, center_hz, offsets, widths);
         let mut adsls = adsl_reports(&iq, fs, center_hz, offsets, widths);
+        // as wide as the app has a narrow target at most (NARROW_MAX_HZ in store.ts)
+        let narrow = |w: f64| w <= 1.2e6;
+        let steady = if widths.iter().any(|&w| narrow(w)) { features::Steady::new(&iq, fs) } else { None };
         for (i, ((off, w), key)) in offsets.iter().zip(widths).zip(keys).enumerate() {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
@@ -1163,11 +1169,12 @@ impl Identifier {
             let width_hz = measured
                 .filter(|m| freq_hz.is_some_and(|f0| (f0 - m).abs() <= (f.width_hz as f64 / 2.0).max(2e3)))
                 .map(|_| f.width_hz as f64);
+            let stands_db = steady.as_ref().filter(|_| narrow(*w)).and_then(|s| s.stands_db(*off, *w));
             // the modulation read blind gives way to a decoder's name
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         out
     }

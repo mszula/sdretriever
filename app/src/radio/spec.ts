@@ -62,7 +62,7 @@ export type RadioSpec = {
   maxRecordFs: number;
   /** Its own clock shows in the sweep, as narrow steady lines on multiples of 10 MHz. The detector marks such lines
    *  (`clock_spur`); on a radio without them they are transmitters (a station on 90.0 MHz), not to be hidden or put
-   *  last. */
+   *  last. The lines that move with the tuning are found on any radio (`ownLine` in recognition.ts). */
   clockSpurs: boolean;
   /** The steps of its LNA, dB, where the settings have one for it (`HackrfGains`). A model with others says so when it
    *  opens. */

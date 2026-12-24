@@ -97,6 +97,7 @@ const SCENE: Emitter[] = [
   { mhz: 2800, widthKhz: 2000, db: 24, duty: 0.25 }, // the airport's surveillance radar, its beam here every 4.8 s
   { mhz: 3050, widthKhz: 3000, db: 22, duty: 0.4 }, // a harbour's radar, every 2.5 s
   { mhz: 3649.56, widthKhz: 18000, db: 16, duty: 1 }, // 5G, band n78
+  { mhz: 4720.4, widthKhz: 1, db: 20, duty: 1 }, // a line of the HackRF's own: a capture, tuned otherwise, does not find it
   { mhz: 5180, widthKhz: 18000, db: 24, duty: 0.5 },
   { mhz: 5740, widthKhz: 14000, db: 22, duty: 1 }, // an FPV drone's camera, analogue video in FM
   { mhz: 5900, widthKhz: 9000, db: 20, duty: 0.3 }, // ITS-G5's control channel: cars, a bus, a tram and a traffic light
@@ -290,6 +291,16 @@ const flightStart = performance.now();
 /** Seconds into the demo aircraft's flight (they start over every 20 minutes). */
 const flightTime = () => ((performance.now() - flightStart) / 1000) % 1200;
 
+/** Captures of one band made apart, as one; the first is changed. */
+function together([cs8, ...more]: Uint8Array[]): Uint8Array {
+  const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
+  for (const m of more) {
+    const other = new Int8Array(m.buffer, m.byteOffset, m.length);
+    for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
+  }
+  return cs8;
+}
+
 /** A capture: synthetic FM with RDS for the scene's stations in band, Mode S near 1090 MHz, noise elsewhere. */
 function capture(id: number, centerHz: number, fs: number, seconds: number, pulses = false) {
   // a pulse capture is the radar's pulses, not IQ: the airport's and the harbour's, or none where there is no radar
@@ -343,13 +354,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // digital voice: every channel of the scene in the capture, each with a transmission that begins in it
   const voices = VOICES.filter((v) => Math.abs(v.hz - centerHz) < fs / 2 - 50e3);
   if (voices.length) {
-    const [cs8, ...more] = voices.map((v, i) => v.synth(fs, v.hz - centerHz, seconds, id + i));
-    const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
-    for (const m of more) {
-      const other = new Int8Array(m.buffer, m.byteOffset, m.length);
-      for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
-    }
-    captured(id, cs8, fs, centerHz, 20);
+    captured(id, together(voices.map((v, i) => v.synth(fs, v.hz - centerHz, seconds, id + i))), fs, centerHz, 20);
     return;
   }
   // the satellites of 137 MHz, the Doppler shift of a pass taking them a few kHz from their channels
@@ -368,12 +373,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
       ...(dsc ? [synth_dsc(fs, 156.525e6 - centerHz, DSC_T0, seconds, id + 20)] : []),
       ...(packet ? [synth_packet(fs, 430.5e6 - centerHz, PACKET_T0, seconds, id + 21)] : []),
     ];
-    const [cs8, ...more] = parts.length ? parts : [synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id)];
-    const all = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
-    for (const m of more) {
-      const other = new Int8Array(m.buffer, m.byteOffset, m.length);
-      for (let k = 0; k < all.length; k++) all[k] = Math.max(-127, Math.min(127, all[k] + other[k]));
-    }
+    const cs8 = together(parts.length ? parts : [synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id)]);
     if (gasMeter) add_meter_n(cs8, fs, centerHz, METER_N_T0);
     captured(id, cs8, fs, centerHz, 20);
     return;
@@ -528,10 +528,10 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     captured(id, cs8, fs, centerHz, 20);
     return;
   }
-  const tetra = SCENE.find((e) => e.mhz === 425.0125)!;
-  if (Math.abs(tetra.mhz * 1e6 - centerHz) < fs / 2 - 50e3) {
-    const cs8 = synth_tetra(fs, tetra.mhz * 1e6 - centerHz, seconds, id);
-    captured(id, cs8, fs, centerHz, 20);
+  // a TETRA cell, its main carrier and another
+  const tetra = [425.0125e6, 425.5e6].filter((hz) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
+  if (tetra.length) {
+    captured(id, together(tetra.map((hz, i) => synth_tetra(fs, hz - centerHz, seconds, id + i))), fs, centerHz, 20);
     return;
   }
   if (Math.abs(centerHz - 1090e6) < fs / 2 - 1e6) {

@@ -6,6 +6,7 @@ import { tr } from "./i18n.ts";
 import type { Emitter, Identity } from "./inventory.ts";
 import type { DetectedSignal, RadioId, RdsStation } from "./radio/protocol.ts";
 import { DEFAULT_RADIO } from "./radio/radios.ts";
+import { ownLine } from "./recognition.ts";
 import { tvChannelCentre } from "./screens.ts";
 import { store, type BandPlan, type RadioState } from "./store.ts";
 
@@ -21,7 +22,8 @@ export type Entry = {
   rds?: RdsStation;
   /** Not in the inventory before this scan session. */
   isNew: boolean;
-  /** Looks like a HackRF clock line and nothing recognised it as a transmitter: hidden by default. */
+  /** Looks like the radio's own line (its clock's, or `ownLine`) and nothing recognised it as a transmitter: hidden by
+   *  default. */
   spur: boolean;
   /** Recognised, not in the latest analysis: when the radio last found it (ms since the epoch). */
   heardAt?: number;
@@ -61,7 +63,7 @@ function entryOf(r: RadioState, s: DetectedSignal, emitter: Emitter | undefined,
     identity,
     rds: emitter?.rds,
     isNew: !emitter || emitter.firstSeen >= sessionStart,
-    spur: s.clock_spur && !(identity && identity.family !== "unknown" && identity.family !== "carrier"),
+    spur: (s.clock_spur || ownLine(emitter)) && !(identity && identity.family !== "unknown" && identity.family !== "carrier"),
   };
 }
 
@@ -141,6 +143,7 @@ export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 
         sweeps: 0,
         level_db: 0,
         clock_spur: false,
+        line: false,
       },
       hint: null,
       family,

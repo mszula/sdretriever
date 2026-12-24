@@ -3,9 +3,10 @@
 //! looks at the carrier frequency, because band plans differ from country to country.
 
 use rustfft::FftPlanner;
-use rustfft::num_complex::Complex32;
+use rustfft::num_complex::{Complex32, Complex64};
 use serde::Serialize;
 
+use crate::detector::AROUND_HZ;
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::fm::{Mixer, mpx_of};
 use crate::rds::decode_mpx;
@@ -71,6 +72,9 @@ pub struct Features {
     pub flatness: f32,
     /// A narrow line at the centre above the rest of the signal, dB (AM carrier, unmodulated carrier).
     pub carrier_db: f32,
+    /// How deep a carrier is modulated in amplitude, RMS over its mean, what noise does to it taken away. None without a
+    /// carrier.
+    pub am_depth: Option<f32>,
     pub envelope: Envelope,
     pub ofdm: Option<Ofdm>,
     pub fm: Option<FmBroadcast>,
@@ -186,6 +190,7 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
         }
         None => (Measured { x: &x, fs: fs_c, width, bursts }, None),
     };
+    f.am_depth = if f.carrier_db > 10.0 { am_depth(c.x, c.fs) } else { None };
     let levels = if f.envelope.cv < 0.35 && f.ofdm.is_none() { fsk(c.x, c.fs, &c.bursts) } else { None };
     let levels = levels.or_else(|| first_levels.and_then(|(x, fs_c, b)| fsk(x, fs_c, &b)));
     // not for a carrier either: AM's phase stands still
@@ -297,6 +302,69 @@ fn psd(x: &[Complex32], n: usize) -> Vec<f64> {
         *v /= count.max(1) as f64;
     }
     acc
+}
+
+/// What is steady in a capture, over all of it: the middle level of each 5 kHz bin over many spectra, so that packets on
+/// the air for less than half of the time stay out.
+pub struct Steady {
+    levels: Vec<f64>,
+    fs: f64,
+}
+
+impl Steady {
+    const RBW_HZ: f64 = 5e3;
+    /// Spectra taken, spread over the capture; with fewer than the least their middle is too uncertain.
+    const SPECTRA: std::ops::RangeInclusive<usize> = 64..=600;
+
+    /// None for a capture too short to tell.
+    pub fn new(iq: &[Complex32], fs: f64) -> Option<Self> {
+        let n = ((fs / Self::RBW_HZ) as usize).next_power_of_two();
+        let count = (iq.len() / n).min(*Self::SPECTRA.end());
+        if count < *Self::SPECTRA.start() {
+            return None;
+        }
+        let fft = FftPlanner::<f32>::new().plan_fft_forward(n);
+        let win = crate::sweep::hann(n);
+        let mut rows = vec![0f32; count * n];
+        let mut buf = vec![Complex32::default(); n];
+        for (row, chunk) in rows.chunks_exact_mut(n).zip(iq.chunks_exact(iq.len() / count)) {
+            for ((b, v), w) in buf.iter_mut().zip(chunk).zip(&win) {
+                *b = v * w;
+            }
+            fft.process(&mut buf);
+            for (i, v) in buf.iter().enumerate() {
+                row[(i + n / 2) % n] = v.norm_sqr();
+            }
+        }
+        let levels = (0..n).map(|i| median((0..count).map(|k| rows[k * n + i] as f64).collect())).collect();
+        Some(Self { levels, fs })
+    }
+
+    /// How far the strongest thing within `width_hz` around `offset_hz` stands over what surrounds it, dB: about 0 where
+    /// there is nothing. The sweep's `Signal::line` is measured the same way, so a line that is there in the sweep and not
+    /// here was not there with the radio tuned like this. None where the capture does not hold enough around the target.
+    pub fn stands_db(&self, offset_hz: f64, width_hz: f64) -> Option<f32> {
+        /// The sweep knows a line's place to its bin.
+        const BIN_HZ: f64 = 50e3;
+        let (n, fs) = (self.levels.len(), self.fs);
+        let half = width_hz / 2.0 + BIN_HZ;
+        // the edges of a capture fall off with the radio's filter, and in the middle is the spike of its own DC
+        if offset_hz.abs() + half > 0.4 * fs || offset_hz.abs() < half {
+            return None;
+        }
+        let within = |from: f64, to: f64| -> Vec<f64> {
+            let at = |i: usize| (i as f64 - n as f64 / 2.0) * fs / n as f64;
+            let held = |i: &usize| (from..to).contains(&(at(*i) - offset_hz).abs()) && at(*i).abs() < 0.45 * fs;
+            (0..n).filter(held).map(|i| self.levels[i]).collect()
+        };
+        let around = within(half, half + AROUND_HZ);
+        if around.len() as f64 * fs / (n as f64) < AROUND_HZ / 2.0 {
+            return None;
+        }
+        let (top, floor) = (within(0.0, half).into_iter().fold(0.0, f64::max), median(around));
+        // a radio that gave nothing says nothing
+        (floor > 0.0).then(|| (10.0 * (top / floor).max(1e-3).log10()) as f32)
+    }
 }
 
 /// (99% power width in Hz, flatness inside it, centre line over its surroundings in dB, SNR in dB), measured
@@ -432,6 +500,49 @@ fn envelope(x: &[Complex32], fs: f64, window_s: f64) -> (Envelope, Vec<u32>) {
     (Envelope { duty, burst_ms, period_ms, cv, papr_db, snr_db }, burst)
 }
 
+/// The depth of a carrier's amplitude modulation (`Features::am_depth`), the carrier near zero frequency. The variation
+/// of the envelope alone does not tell AM from a bare carrier: noise 15 dB below one moves its envelope by 13%, as
+/// shallow AM does. But noise, or a neighbour in the channel, moves the envelope and the phase alike, and AM the
+/// envelope only: what is in phase with the carrier counts for as much as it exceeds what is in quadrature.
+fn am_depth(x: &[Complex32], fs: f64) -> Option<f32> {
+    /// The carrier's phase is taken anew this often, so its own drift does not count.
+    const BLOCK_S: f64 = 4e-3;
+    /// By chance, or with a neighbour's help, one of the two is larger by up to a fifth.
+    const CLEAR: f64 = 1.4;
+    let block = ((fs * BLOCK_S) as usize).max(16);
+    // the carrier's frequency to a few Hz: the phase it gains over longer and longer lags
+    let (mut w, mut lag) = (0f64, 1usize);
+    while lag <= block {
+        let turn: Complex64 = x[lag.min(x.len())..].iter().zip(x).map(|(a, b)| widen(a * b.conj())).sum();
+        w += (turn * Complex64::from_polar(1.0, -w * lag as f64)).arg() / lag as f64;
+        lag *= 2;
+    }
+    // the blocks with their carrier brought to the real axis; not the first one, where the channel's filter fills up
+    let blocks: Vec<(f64, Vec<Complex64>)> = x
+        .chunks_exact(block)
+        .skip(1)
+        .map(|c| {
+            let y: Vec<Complex64> = c.iter().enumerate().map(|(i, v)| widen(*v) * Complex64::from_polar(1.0, -w * i as f64)).collect();
+            let carrier = y.iter().sum::<Complex64>() / block as f64;
+            let back = carrier.conj() / carrier.norm().max(1e-30);
+            (carrier.norm(), y.into_iter().map(|v| v * back).collect())
+        })
+        .collect();
+    // a keyed carrier only while it is on
+    let on = 0.7 * blocks.iter().map(|b| b.0).fold(0.0, f64::max);
+    let held: Vec<&Complex64> = blocks.iter().filter(|b| b.0 >= on).flat_map(|b| &b.1).collect();
+    if held.len() < 1000 {
+        return None;
+    }
+    let over = |f: fn(&Complex64) -> f64| held.iter().map(|v| f(v)).sum::<f64>() / held.len() as f64;
+    let mean = over(|v| v.re);
+    let (in_phase, quadrature) = (over(|v| v.re * v.re) - mean * mean, over(|v| v.im * v.im));
+    Some(if in_phase > CLEAR * quadrature { ((in_phase - quadrature).sqrt() / mean) as f32 } else { 0.0 })
+}
+
+fn widen(v: Complex32) -> Complex64 {
+    Complex64::new(v.re as f64, v.im as f64)
+}
 /// The stretches (start, end) of samples in one burst each.
 fn active(burst: &[u32]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -852,5 +963,69 @@ mod tests {
         // shallow AM barely moves the envelope; the carrier line is what gives it away
         assert!(f.envelope.cv > 0.05, "cv {}", f.envelope.cv);
         assert!(f.fsk.is_none() && f.ofdm.is_none());
+    }
+
+    /// A bare carrier `noise` strong per component around it, with `depth` of AM by a 700 Hz tone.
+    fn carrier(fs: f64, hz: f64, depth: f64, noise: f32, seed: u64) -> Vec<Complex32> {
+        let mut rng = Rng(seed);
+        let turn = |f: f64, i: usize| (i as f64 * f / fs).fract() * std::f64::consts::TAU;
+        (0..(fs * 0.4) as usize)
+            .map(|i| Complex32::from_polar((0.1 * (1.0 + depth * turn(700.0, i).sin())) as f32, turn(hz, i) as f32) + Complex32::new(noise * rng.gauss(), noise * rng.gauss()))
+            .collect()
+    }
+
+    #[test]
+    fn noise_on_a_bare_carrier_is_no_modulation() {
+        let fs = 4_560_000.0;
+        // from 32 down to 8 dB over the noise of a 25 kHz channel, where noise alone moves the envelope by 2 to 28%
+        for (k, noise) in [0.02f32, 0.06, 0.12, 0.3].into_iter().enumerate() {
+            let class = |depth: f64| {
+                let f = analyze(&carrier(fs, 312_345.0, depth, noise, 5 + k as u64), fs, 300e3, 250e3);
+                (crate::classify::classify(&f).class, f)
+            };
+            let (bare, f) = class(0.0);
+            assert_eq!(bare, "carrier", "{noise}: {f:?}");
+            assert!(f.am_depth.expect("a carrier") < 0.05, "{noise}: {f:?}");
+            let (am, f) = class(0.5);
+            assert_eq!(am, "am", "{noise}: {f:?}");
+            assert!((f.am_depth.expect("a carrier") - 0.354).abs() < 0.06, "{noise}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn a_neighbour_in_the_channel_is_no_modulation_either() {
+        let fs = 250e3;
+        let mut x = carrier(fs, 0.0, 0.0, 0.002, 3);
+        for (v, n) in x.iter_mut().zip(carrier(fs, 6_100.0, 0.0, 0.0, 4)) {
+            *v += n * 0.2;
+        }
+        let f = analyze(&x, fs, 0.0, 25e3);
+        assert!(f.envelope.cv > 0.1 && f.am_depth == Some(0.0), "{f:?}");
+    }
+
+    #[test]
+    fn a_target_with_nothing_steady_at_it_is_told_from_one_with_a_line() {
+        let fs = 4_560_000.0;
+        let stands = |x: &[Complex32], hz: f64| Steady::new(x, fs).and_then(|s| s.stands_db(hz, 250e3));
+        // a line only 4 dB over the noise in a sweep's bin of 100 kHz, up to a bin away from its target
+        let mut x = carrier(fs, 900e3, 0.0, 0.3, 9);
+        for hz in [900e3, 845e3, 960e3] {
+            assert!(stands(&x, hz).expect("held") > 10.0, "{hz}: {:?}", stands(&x, hz));
+        }
+        for hz in [-900e3, 400e3, 1400e3] {
+            assert!(stands(&x, hz).expect("held").abs() < 1.5, "{hz}: {:?}", stands(&x, hz));
+        }
+        // packets passing by, a tenth of the time and far stronger, are not steady
+        for (i, v) in x.iter_mut().enumerate().filter(|(i, _)| i % 90_000 < 9_000) {
+            *v += Complex32::from_polar(1.0, ((i as f64 * -900e3 / fs).fract() * std::f64::consts::TAU) as f32);
+        }
+        assert!(stands(&x, -900e3).expect("held").abs() < 1.5, "{:?}", stands(&x, -900e3));
+        // a station is there whatever its width; at the capture's edge, at its own DC or in too short a one, there is no
+        // telling
+        let turned = |(i, v): (usize, &Complex32)| v * Complex32::from_polar(1.0, ((i as f64 * 1e6 / fs).fract() * std::f64::consts::TAU) as f32);
+        let station: Vec<Complex32> = ofdm_signal(256, 40, 18, 5000, 0.5, 2).iter().enumerate().map(turned).collect();
+        assert!(Steady::new(&station, fs).and_then(|s| s.stands_db(1e6, 700e3)).expect("held") > 10.0);
+        assert!(stands(&x, 1.8e6).is_none() && stands(&x, 100e3).is_none() && Steady::new(&x[..50_000], fs).is_none());
+        assert!(stands(&vec![Complex32::default(); x.len()], 900e3).is_none());
     }
 }

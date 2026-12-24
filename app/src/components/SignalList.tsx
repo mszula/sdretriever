@@ -84,7 +84,7 @@ export function SignalList({ entries, selected, showSpurs, onShowSpurs, onFinger
           )}
           {spurs > 0 && (
             <Switch checked={showSpurs} onChange={(e) => onShowSpurs(e.target.checked)}>
-              {tr("Show HackRF interference ({n})", { n: spurs })}
+              {tr("Show the radio's own interference ({n})", { n: spurs })}
             </Switch>
           )}
         </div>

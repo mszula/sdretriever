@@ -57,6 +57,23 @@ Two details of the detector came from real signals. A burst has to rise 15 dB ab
 above the median of its bin, because the power of a single FFT is exponentially distributed and noise got through.
 And analysis starts after 20 HackRF sweeps: with 8, about 130 of 61,000 bins of pure noise passed the threshold.
 
+### Lines of the radio's own
+
+A radio also hears itself: narrow steady lines that no transmitter sends. The list hides them behind a switch. There
+are two kinds:
+
+- Lines of the clock stay where they are however the radio is tuned. The HackRF has them on multiples of 10 MHz, and
+  the detector marks them there (`Signal::clock_spur`, `clockSpurs` in `spec.ts`).
+- Lines that come from the synthesiser move with the tuning, so no list of frequencies can name them. The sweep always
+  tunes the same way and sees such a line all the time, steady to a decibel, while a capture is tuned otherwise and
+  finds nothing there. The detector marks a lone line that never pauses (`Signal::line`), a capture measures how far
+  anything steady at the target stands over its surroundings (`features::Steady`, `stands_db`), and a line missing from
+  two captures is the radio's own (`goneAfter` in `recognition.ts`) until a capture finds it. This holds for any radio.
+
+A line that a capture does find is a bare carrier, and must not pass for AM. Noise 15 dB below a carrier moves its
+envelope by 13%, as shallow AM does, but it moves the phase as much. `am_depth` in `features.rs` therefore takes what is
+in quadrature with the carrier away from what is in phase with it, and only the rest counts as modulation.
+
 ## Constellation and MER
 
 `constellation.rs` measures what a decoder's symbols look like once the decoder has demodulated and read the signal.

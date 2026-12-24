@@ -127,7 +127,8 @@ pub fn classify(f: &Features) -> Classification {
 
     if f.carrier_db > 10.0 {
         evidence.push(ev("carrier_db", f.carrier_db));
-        if f.width_hz < 3e3 && e.cv < 0.05 {
+        // the noise on a weak line moves its envelope as shallow AM would: `am_depth` has that taken away
+        if f.width_hz < 3e3 && f.am_depth.unwrap_or(e.cv) < 0.05 {
             return Classification { class: "carrier", family: "carrier", confidence: 0.6, evidence };
         }
         if f.width_hz < 30e3 {

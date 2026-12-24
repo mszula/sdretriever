@@ -314,7 +314,7 @@ fn close(a: f64, b: f64) -> bool {
 
 /// Measured on the way, not what a signal says: they move with every change to a filter.
 fn is_measurement(path: &str) -> bool {
-    path.starts_with("features.") || path.starts_with("classification.evidence") || path == "classification.confidence"
+    path.starts_with("features.") || path.starts_with("classification.evidence") || matches!(path, "classification.confidence" | "stands_db")
 }
 
 #[derive(Default)]
