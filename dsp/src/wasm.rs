@@ -724,6 +724,7 @@ impl Identifier {
                 let at = c.freq_hz - center_hz;
                 if let Some(best) = c.cells.first().filter(|_| at.abs() < fs * 0.375 - 0.6e6) {
                     c.cell = crate::lte_cell::read(&iq, fs, at, Some(best.pci), Some(best.tdd));
+                    c.settle_band();
                 }
             }
             if lte.iter().any(|c| !c.cells.is_empty()) {
@@ -2344,7 +2345,7 @@ pub fn synth_lte(fs: f64, offsets: &[f64], which: &[u32], t0: f64, seconds: f64,
     for (&off, &w) in offsets.iter().zip(which) {
         let (pci, n_rb, ports, plmn, tac, cell_id, band, tdd) = match w {
             // made-up identities (eNodeB 4660, 74565, 11259, 30583); the TDD cell in configuration 2
-            0 => (405u16, 50usize, 2usize, ("260", "03"), 1111u16, (4660u32 << 8) | 1, 20u8, None),
+            0 => (405u16, 50usize, 2usize, ("260", "03"), 1111u16, (4660u32 << 8) | 1, 20u16, None),
             1 => (406, 50, 2, ("260", "02"), 2222, (74565 << 8) | 2, 20, None),
             3 => (77, 50, 2, ("260", "06"), 4444, (30583 << 8) | 4, 38, Some(2u8)),
             _ => (204, 75, 4, ("260", "06"), 3333, (11259 << 8) | 3, 3, None),

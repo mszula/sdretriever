@@ -27,6 +27,10 @@ use serde_json::{Map, Value, json};
 
 /// Samples in one go: the app never records more at once than about this, and a longer file is cut into pieces.
 const PIECE: usize = 10_000_000;
+/// What a piece takes of the next one, so that a packet on the seam is whole in one of them: this many seconds (a LoRa
+/// packet at SF11 lasts most of one), but no more than so many samples.
+const OVERLAP_S: f64 = 1.0;
+const MAX_OVERLAP: usize = PIECE / 3;
 /// As the app has them (`NARROW_MAX_HZ` and `NARROW_MIN_HZ` in store.ts): what counts as a narrow signal, and how wide
 /// a target it gets at least.
 const NARROW_MAX_HZ: f64 = 1.2e6;
@@ -259,7 +263,9 @@ fn recognise(r: &Recording, known: Option<&[Target]>) -> Outcome {
     let mut read = BTreeMap::new();
     let pieces = (cs8.len() / 2).div_ceil(PIECE).max(1);
     let step = (cs8.len() / 2).div_ceil(pieces) * 2;
-    for (i, piece) in cs8.chunks(step.max(2)).enumerate() {
+    let overlap = ((OVERLAP_S * r.fs) as usize).min(MAX_OVERLAP) * 2;
+    for (i, from) in (0..cs8.len()).step_by(step.max(2)).enumerate() {
+        let piece = &cs8[from..(from + step + overlap).min(cs8.len())];
         let results = identifier.recognise(piece, r.fs, r.center_hz, &offsets, &widths, keys.clone());
         for (key, result) in keys.iter().zip(results) {
             let mut value = serde_json::to_value(result).expect("results are plain data");

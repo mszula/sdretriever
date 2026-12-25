@@ -18,7 +18,7 @@ import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, typ
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
-import { cellQuality, mergeNbiot } from "./carriers.ts";
+import { cellQuality, keepLteCell, mergeNbiot } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
@@ -34,7 +34,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 50;
+export const RECOGNITION_VERSION = 51;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -688,8 +688,7 @@ export class Inventory {
     const fresh = refuted || replaces(old, c, now, RECOGNITION_VERSION);
     const confirmed = c.confidence >= DECODED ? now : !fresh && old ? confirmedAt(old) : null;
     // a capture that cut the carrier off (or caught a weak moment) keeps what an earlier one read from the cell
-    const oldCell = old?.lte?.cell;
-    if (lte && !lte.cell?.sib1 && oldCell?.sib1 && Math.abs(old!.lte!.freq_hz - lte.freq_hz) < 50e3) lte = { ...lte, cell: oldCell };
+    if (lte) lte = keepLteCell(old?.lte, lte);
     const oldNr = old?.nr;
     const sameNr = !!oldNr && !!nr && Math.abs(oldNr.freq_hz - nr.freq_hz) < 50e3;
     if (nr && sameNr && !nr.sib1 && oldNr.sib1) nr = { ...nr, mib: nr.mib ?? oldNr.mib, sib1: oldNr.sib1 };
@@ -773,7 +772,7 @@ export class Inventory {
     const cur = e.identity;
     const changed = cur.family !== "unknown" && cur.confidence >= 0.6 && (!old || old.class !== cur.class);
     // a cell that named its operator for the first time
-    const named = (!!cur.lte?.cell?.sib1 && !oldCell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1) || (!!cur.nbiot?.plmns.length && !old?.nbiot?.plmns.length);
+    const named = (!!cur.lte?.cell?.sib1 && !old?.lte?.cell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1) || (!!cur.nbiot?.plmns.length && !old?.nbiot?.plmns.length);
     return changed || named || (!hadName && !!e.rds?.ps_complete);
   }
 

@@ -324,7 +324,8 @@ private life. The app tries it on a TV channel with no digital multiplex in it, 
 that nothing else has named. Analogue TV goes to the TV page, video in FM to Devices. Video in FM is real only on the
 bands that FPV, wireless cameras and amateur TV use (70 cm, 0.9 to 1.4, 2.4, 3.3 and 5 to 6 GHz); elsewhere it is
 taken for a mirror image. DVB-T2's P1 detector, which an analogue vision carrier used to pass, now also wants the
-energy spread over its 384 carriers. Checked on synthetic PAL, NTSC and black and white video with drift and noise, a
+energy spread over its 384 carriers, and wants those to carry one of the patterns of S1 and of S2, as a signal that
+only happens to repeat itself does not. Checked on synthetic PAL, NTSC and black and white video with drift and noise, a
 DVB-T multiplex, noise and a tone, and on 49 real recordings of Wi-Fi, LTE, 5G, DVB-T2 and VHF, where it finds
 nothing. No analogue transmitter has been heard yet.
 
@@ -365,6 +366,10 @@ recordings of 13.7 MHz hold no DRM station.
 LTE follows the path a phone takes: PSS and SSS, the PBCH, the PCFICH, the common PDCCH search space for SI-RNTI and the
 PDSCH with a max-log-MAP turbo decoder. It handles 1, 2 and 4 antenna ports. When SIB1 does not fit in a capture, the
 app records the carrier again, centred.
+
+The band and the EARFCN are guessed from the frequency until SIB1 names the band. Its own field for that ends at 64,
+which stands for every band above; which one, an extension says (freqBandIndicator-v9e0). Bands 87 and 88 at 420 to
+427 MHz need it, as they lie over each other. Read from one real cell in band 87.
 
 A TDD cell (bands 33-48) puts its SSS three symbols before the PSS instead of one, and `lte.rs` tries both. The cell
 reader then skips the uplink subframes, finds the PHICH and the control region as the frame's configuration has them,

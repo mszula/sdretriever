@@ -269,13 +269,20 @@ pub fn pss_strength(iq: &[Complex32], fs: f64, offset_hz: f64, seconds: f64) -> 
 /// Downlink band and EARFCN (3GPP TS 36.101) for a frequency in Hz: of the FDD bands seen in Europe so far, or of
 /// the TDD bands. Where bands overlap the first listed is taken: a guess, which the band SIB1 names overrides.
 pub fn earfcn(freq_hz: f64, tdd: bool) -> Option<(&'static str, u32)> {
-    const FDD: [(&str, f64, f64, u32); 6] = [
+    channel(freq_hz, tdd, None)
+}
+
+/// The same in the band `named`, if any.
+fn channel(freq_hz: f64, tdd: bool, named: Option<&str>) -> Option<(&'static str, u32)> {
+    const FDD: [(&str, f64, f64, u32); 8] = [
         ("B20", 791.0, 821.0, 6150),
         ("B28", 758.0, 788.0, 9210),
         ("B8", 925.0, 960.0, 3450),
         ("B3", 1805.0, 1880.0, 1200),
         ("B1", 2110.0, 2170.0, 0),
         ("B7", 2620.0, 2690.0, 2750),
+        ("B87", 420.0, 425.0, 70546),
+        ("B88", 422.0, 427.0, 70596),
     ];
     const TDD: [(&str, f64, f64, u32); 12] = [
         ("B38", 2570.0, 2620.0, 37750),
@@ -293,7 +300,8 @@ pub fn earfcn(freq_hz: f64, tdd: bool) -> Option<(&'static str, u32)> {
     ];
     let f = freq_hz / 1e6;
     let bands: &[(&str, f64, f64, u32)] = if tdd { &TDD } else { &FDD };
-    bands.iter().find(|(_, lo, hi, _)| (*lo..=*hi).contains(&f)).map(|(n, lo, _, off)| (*n, (off + ((f - lo) * 10.0).round() as u32)))
+    let fits = |(n, lo, hi, _): &&(&str, f64, f64, u32)| (*lo..=*hi).contains(&f) && named.is_none_or(|x| x == *n);
+    bands.iter().find(fits).map(|(n, lo, _, off)| (*n, (off + ((f - lo) * 10.0).round() as u32)))
 }
 
 /// Blocks of occupied spectrum between `lo_off` and `hi_off` (offsets from the capture centre, Hz): runs at most
@@ -541,6 +549,10 @@ pub mod tests {
         assert_eq!(earfcn(2595e6, true), Some(("B38", 38000)));
         assert_eq!(earfcn(2350e6, true), Some(("B40", 39150)));
         assert_eq!(earfcn(2595e6, false), None);
+        // two bands lie over each other here
+        assert_eq!(earfcn(423.7e6, false), Some(("B87", 70583)));
+        assert_eq!(channel(423.7e6, false, Some("B88")), Some(("B88", 70613)));
+        assert_eq!(channel(423.7e6, false, Some("B20")), None);
     }
 }
 
@@ -550,7 +562,7 @@ pub struct Carrier {
     pub freq_hz: f64,
     /// Width of the occupied block it was found in (0 when searched blind), Hz.
     pub occupied_hz: f64,
-    pub band: Option<&'static str>,
+    pub band: Option<String>,
     pub earfcn: Option<u32>,
     /// Time division duplex (the strongest cell's SSS said so).
     pub tdd: bool,
@@ -580,5 +592,17 @@ pub fn decode_near(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, sp
     crate::lte_cell::measure(&y, &mut cs);
     let tdd = cs.first().is_some_and(|c| c.tdd);
     let e = earfcn(best, tdd);
-    Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0), earfcn: e.map(|x| x.1), tdd, cells: cs, cell: None })
+    Some(Carrier { freq_hz: best, occupied_hz: 0.0, band: e.map(|x| x.0.into()), earfcn: e.map(|x| x.1), tdd, cells: cs, cell: None })
+}
+
+impl Carrier {
+    /// Takes the band that the cell's SIB1 names over the one guessed from the frequency.
+    pub fn settle_band(&mut self) {
+        let Some(n) = self.cell.as_ref().and_then(|c| c.sib1.as_ref()?.band) else { return };
+        let name = format!("B{n}");
+        if self.band.as_ref() != Some(&name) {
+            self.earfcn = channel(self.freq_hz, self.tdd, Some(&name)).map(|x| x.1);
+            self.band = Some(name);
+        }
+    }
 }

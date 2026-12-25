@@ -56,6 +56,13 @@ export function constellationAt(r: Pick<Identified, "constellation" | "carrier_c
  *  beside an LTE cell, which tells the phones all they need. */
 export const nrNames = (c: NrCell) => !c.mib || c.mib.k_ssb < 24;
 
+/** A newly heard LTE carrier, with the cell an earlier capture read where this one did not. The band goes with it: SIB1
+ *  named it, and by its frequency alone a carrier may be in several. */
+export function keepLteCell(old: LteCarrier | null | undefined, lte: LteCarrier): LteCarrier {
+  if (lte.cell?.sib1 || !old?.cell?.sib1 || Math.abs(old.freq_hz - lte.freq_hz) >= 50e3) return lte;
+  return { ...lte, cell: old.cell, ...(old.band && { band: old.band, earfcn: old.earfcn }) };
+}
+
 /** The LTE cell its reference signals said is the strongest on the carrier. */
 export const strongestCell = (c: LteCarrier): LteCell | null => c.cells.find((x) => x.rsrp_db === 0) ?? null;
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { carriersAt, cellQuality, constellationAt, mergeNbiot, nrBand, nrCentres, nrNames, strongestCell } from "./carriers.ts";
+import { carriersAt, cellQuality, constellationAt, keepLteCell, mergeNbiot, nrBand, nrCentres, nrNames, strongestCell } from "./carriers.ts";
 import type { Classification, Constellation, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
 
 const cls = (c: string): Classification => ({ class: c, family: "cellular", confidence: 0.95, evidence: [] }) as Classification;
@@ -35,6 +35,20 @@ const sib1 = (center_hz: number, n_rb: number, scs_khz: number, band = 78) => ({
   carrier: { band, scs_khz, n_rb, width_mhz: 20, center_hz },
 });
 const lte = (freq_hz: number, occupied_hz = 9e6) => ({ freq_hz, occupied_hz, band: "B28", earfcn: 9300, cells: [{ pci: 5, above_db: 10 }], cell: null }) as unknown as LteCarrier;
+
+test("a capture without SIB1 keeps the cell read before, and the band it named", () => {
+  const cell = (band: number | null) => ({ pci: 5, sib1: { band } }) as unknown as NonNullable<LteCarrier["cell"]>;
+  const read = { ...lte(423.7e6), band: "B88", earfcn: 70613, cell: cell(88) };
+  const weak = { ...lte(423.7e6), band: "B87", earfcn: 70583 };
+  assert.deepEqual(keepLteCell(read, weak), { ...weak, band: "B88", earfcn: 70613, cell: read.cell });
+  // kept from when its band could not be told
+  assert.equal(keepLteCell({ ...read, band: null, earfcn: null }, weak).band, "B87");
+  // another carrier, a cell read now, nothing read before
+  assert.equal(keepLteCell(read, { ...weak, freq_hz: 424e6 }).cell, null);
+  const now = { ...weak, cell: cell(87) };
+  assert.equal(keepLteCell(read, now), now);
+  assert.equal(keepLteCell(undefined, weak), weak);
+});
 
 test("LTE and 5G side by side in one capture: each piece gets its own", () => {
   const r = { classification: cls("lte"), lte: [lte(763e6)], nr: [nr(777.75e6, { scs_khz: 15 })] };

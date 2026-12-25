@@ -26,6 +26,9 @@ const NA: usize = 1024;
 const NC: usize = 542;
 const NB: usize = 482;
 pub(crate) const LEN: usize = NC + NA + NB;
+/// How well a P1's carriers have to match the patterns of S1 and S2. Noise matches the best of them at 0.16 and hardly
+/// ever at 0.35; a P1 3 dB under the noise, about where the correlation stops seeing it, still does at 0.6.
+const MIN_QUALITY: f32 = 0.45;
 
 /// Active carriers of P1, k in 0..853 with 426 at the centre (table 68).
 const CARRIERS: [u16; 384] = [
@@ -323,7 +326,7 @@ pub fn find_p1(x: &[Complex32], fs: f64) -> Vec<(usize, P1)> {
     let s1_bits: Vec<Vec<u8>> = S1.iter().map(|h| hex_bits(h)).collect();
     let s2_bits: Vec<Vec<u8>> = S2.iter().map(|h| hex_bits(h)).collect();
     let mut p1s = Vec::new();
-    let mut ofdm = Vec::new();
+    let mut real = Vec::new();
     for &(at, _, c1, c2) in &found {
         // fractional offset: the C-A and A-B lags add up to 1024 samples, where the f_SH terms cancel
         let frac = (c1 * c2).arg() as f64 / (2.0 * std::f64::consts::PI * NA as f64) * fs;
@@ -343,7 +346,7 @@ pub fn find_p1(x: &[Complex32], fs: f64) -> Vec<(usize, P1)> {
         // a P1 spreads its energy evenly over its 384 carriers; a lone carrier, or analogue TV's vision carrier,
         // passes the correlation too, but piles it into a few
         let (e2, e4) = u.iter().fold((0f64, 0f64), |(a, b), v| (a + v.norm_sqr() as f64, b + (v.norm_sqr() as f64).powi(2)));
-        ofdm.push(e2 * e2 / (384.0 * e4).max(1e-30) > 0.25);
+        let spread = e2 * e2 / (384.0 * e4).max(1e-30) > 0.25;
         let mut soft = vec![0f32; 384];
         for i in 1..384 {
             soft[i] = (u[i] * u[i - 1].conj()).re;
@@ -357,9 +360,12 @@ pub fn find_p1(x: &[Complex32], fs: f64) -> Vec<(usize, P1)> {
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap();
         let (s2, c_s2) = (0..16u8).map(|v| (v, corr(&s2_bits[v as usize], 64, false))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-        p1s.push(P1 { at_us: at as f64 / fs * 1e6, s1, s2, quality: (c_s1 + c_s2) / norm, freq_offset_hz: frac + shift as f64 * fs / NA as f64 });
+        // a signal that repeats itself by chance passes the correlation, and then some S1 and S2 always fit best
+        let quality = (c_s1 + c_s2) / norm;
+        real.push(spread && quality >= MIN_QUALITY);
+        p1s.push(P1 { at_us: at as f64 / fs * 1e6, s1, s2, quality, freq_offset_hz: frac + shift as f64 * fs / NA as f64 });
     }
-    found.into_iter().zip(p1s).zip(ofdm).filter(|&(_, ok)| ok).map(|((f, p), _)| (f.0, p)).collect()
+    found.into_iter().zip(p1s).zip(real).filter(|&(_, ok)| ok).map(|((f, p), _)| (f.0, p)).collect()
 }
 
 // ---------- transmitter (tests and the demo) ----------
@@ -2180,5 +2186,27 @@ mod tests {
         let x = cs8_to_complex(&synth_capture(0, 0, FS_8MHZ, 1e9, 0.0, 0.0, 0.01, 0.2, 7));
         // the frame is longer than the capture and t0 skips the first P1: noise only
         assert!(report(&x, FS_8MHZ, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_repetition_without_s1_and_s2_is_no_p1() {
+        // noise that repeats itself just as a P1 does, over weaker noise; the same with a P1's carriers is one
+        let noise = |n: usize, seed: u64| cs8_to_complex(&synth_capture(0, 0, FS_8MHZ, 1e9, 0.0, 0.0, 0.01, n as f64 / FS_8MHZ, seed));
+        for seed in 1..=20 {
+            let mut x = noise(60_000, seed);
+            let a = noise(NA, 100 + seed);
+            let shift = |t: usize| Complex32::from_polar(1.0, 2.0 * std::f32::consts::PI * (t % NA) as f32 / NA as f32);
+            for (t, v) in x[20_000..20_000 + LEN].iter_mut().enumerate() {
+                *v = *v * 0.1 + if t < NC { a[t] * shift(t) } else if t < NC + NA { a[t - NC] } else { a[t - NA] * shift(t) };
+            }
+            assert!(find_p1(&x, FS_8MHZ).is_empty(), "seed {seed}");
+            let level = (a.iter().map(|v| v.norm_sqr()).sum::<f32>() / NA as f32).sqrt();
+            let p = p1_symbol(0, 10);
+            let own = (p.iter().map(|v| v.norm_sqr()).sum::<f32>() / LEN as f32).sqrt();
+            for (v, c) in x[20_000..].iter_mut().zip(&p) {
+                *v = c * (level / own);
+            }
+            assert_eq!(find_p1(&x, FS_8MHZ).len(), 1, "seed {seed}");
+        }
     }
 }

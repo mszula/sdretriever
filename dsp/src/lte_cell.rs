@@ -801,7 +801,8 @@ pub struct Sib1 {
     pub barred: bool,
     pub q_rx_lev_min_dbm: Option<i16>,
     pub p_max_dbm: Option<i8>,
-    pub band: Option<u8>,
+    /// Downlink band, 1…256; None when only an extension that did not read says it.
+    pub band: Option<u16>,
     /// SIB numbers announced in the scheduling list.
     pub sibs: Vec<u8>,
     pub si_window_ms: Option<u16>,
@@ -885,6 +886,9 @@ pub fn parse_sib1(bits: &[u8]) -> Option<Sib1> {
     Some(s)
 }
 
+/// The band in SIB1 that means "above 64": which one, an extension says (freqBandIndicator-v9e0).
+const BAND_ABOVE: u16 = 64;
+
 /// SIB1 after the cell access part: selection, power, band, scheduling, SI window and value tag.
 fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
     let offset = r.take(1)?;
@@ -895,7 +899,8 @@ fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
     if opt & 0b100 != 0 {
         s.p_max_dbm = Some(r.take(6)? as i8 - 30);
     }
-    s.band = Some(r.take(6)? as u8 + 1);
+    let band = r.take(6)? as u16 + 1;
+    s.band = (band != BAND_ABOVE).then_some(band);
     let n_si = r.take(5)? as usize + 1;
     for _ in 0..n_si {
         r.take(3)?; // si-Periodicity
@@ -920,7 +925,39 @@ fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
     }
     s.si_window_ms = Some([1, 2, 5, 10, 15, 20, 40][(r.take(3)? as usize).min(6)]);
     s.value_tag = Some(r.take(5)? as u8);
+    if band == BAND_ABOVE && opt & 0b001 != 0 {
+        s.band = band_above(r);
+    }
     Some(())
+}
+
+/// The band above 64 from SIB1's extensions: v890, in its lateNonCriticalExtension (an octet string) v8h0, and in that
+/// v9e0, which begins with it.
+fn band_above(r: &mut Bits) -> Option<u16> {
+    let late = r.take(1)?;
+    r.take(1)?; // nonCriticalExtension: v920, after the string
+    if late == 0 {
+        return None;
+    }
+    // the string's length in octets: 7 bits, or 14 behind the bits 10
+    if r.take(1)? == 0 {
+        r.take(7)?;
+    } else if r.take(1)? == 0 {
+        r.take(14)?;
+    } else {
+        return None;
+    }
+    let (others, v9e0) = (r.take(1)?, r.take(1)?);
+    if others == 1 {
+        let n = r.take(3)? as usize + 1;
+        r.take(6 * n)?; // multiBandInfoList
+    }
+    if v9e0 == 0 {
+        return None;
+    }
+    let named = r.take(1)?;
+    r.take(2)?; // multiBandInfoList-v9e0, nonCriticalExtension
+    (named == 1).then(|| r.take(8))?.map(|v| v as u16 + BAND_ABOVE + 1)
 }
 
 /// What was read from one cell.
@@ -1253,17 +1290,17 @@ pub mod synth {
     }
 
     /// A SIB1 message as unaligned PER bits.
-    pub fn sib1_bits(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u8) -> Vec<u8> {
+    pub fn sib1_bits(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u16) -> Vec<u8> {
         sib1_bits_tdd(plmns, tac, cell_id, band, None)
     }
 
     /// The same, of a TDD cell when `tdd` holds its (subframe assignment, special subframe pattern).
-    pub fn sib1_bits_tdd(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u8, tdd: Option<(u8, u8)>) -> Vec<u8> {
+    pub fn sib1_bits_tdd(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u16, tdd: Option<(u8, u8)>) -> Vec<u8> {
         let mut b = Vec::new();
         let mut w = W(&mut b);
         w.put(0, 1); // c1
         w.put(1, 1); // systemInformationBlockType1
-        w.put(0b100 | (tdd.is_some() as u32) << 1, 3); // p-Max present, tdd-Config if TDD
+        w.put(0b100 | (tdd.is_some() as u32) << 1 | (band > 64) as u32, 3); // p-Max present, tdd-Config if TDD, v890 if needed
         w.put(0, 1); // no csg-Identity
         w.put(plmns.len() as u32 - 1, 3);
         for (mcc, mnc) in plmns {
@@ -1285,7 +1322,7 @@ pub mod synth {
         w.put(0, 1); // no q-RxLevMinOffset
         w.put((-64i32 + 70) as u32, 6); // -128 dBm
         w.put((23 + 30) as u32, 6); // p-Max 23 dBm
-        w.put(band as u32 - 1, 6);
+        w.put(band.min(64) as u32 - 1, 6);
         w.put(1, 5); // two SI messages
         w.put(0, 3);
         w.put(1, 5);
@@ -1303,6 +1340,14 @@ pub mod synth {
         }
         w.put(4, 3); // si-WindowLength 15 ms
         w.put(7, 5); // value tag
+        if band > 64 {
+            w.put(0b10, 2); // v890: a late extension, no v920
+            w.put(2, 8); // of two octets
+            w.put(0b01, 2); // v8h0: no list of other bands, v9e0
+            w.put(0b100, 3); // which has the band only
+            w.put(band as u32 - 65, 8);
+            w.put(0, 3); // the rest of the second octet
+        }
         w.put(0, 1); // padding
         while b.len() % 8 != 0 {
             b.push(0);
@@ -1650,6 +1695,26 @@ mod tests {
         assert_eq!(s.sibs, vec![3, 4, 5]);
         assert_eq!(s.si_window_ms, Some(15));
         assert_eq!(s.value_tag, Some(7));
+    }
+
+    #[test]
+    fn sib1_names_a_band_above_64_in_an_extension() {
+        for band in [1, 63, 65, 87, 256] {
+            for tdd in [None, Some((2, 7))] {
+                let s = parse_sib1(&synth::sib1_bits_tdd(&[("001", "01")], 7, 9, band, tdd)).unwrap();
+                assert_eq!((s.band, s.value_tag), (Some(band), Some(7)));
+            }
+        }
+        // cut off before the extension: the band is above 64, and that is all there is to say
+        let b = synth::sib1_bits(&[("001", "01")], 7, 9, 87);
+        let s = parse_sib1(&b[..b.len() - 24]).unwrap();
+        assert_eq!((s.band, s.value_tag), (None, Some(7)));
+        // with a list of other bands before it
+        let mut b = synth::sib1_bits(&[("001", "01")], 7, 9, 87);
+        let at = b.windows(23).rposition(|w| w[..10] == [1, 0, 0, 0, 0, 0, 0, 0, 1, 0]).unwrap() + 10;
+        b[at] = 1;
+        b.splice(at + 2..at + 2, [0, 0, 1].into_iter().chain([0; 12]));
+        assert_eq!(parse_sib1(&b).unwrap().band, Some(87));
     }
 
     fn cell(ports: usize, n_rb: usize, use_1c: bool) -> synth::Cell {
