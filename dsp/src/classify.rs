@@ -56,7 +56,7 @@ pub fn classify(f: &Features) -> Classification {
             evidence.push(ev("rds_groups", fm.rds_groups as f32));
             return Classification { class: "fm_broadcast", family: "broadcast", confidence: 0.99, evidence };
         }
-        if fm.pilot_snr_db > 10.0 {
+        if fm.pilot_snr_db > crate::rds::MIN_PILOT_DB as f32 {
             return Classification { class: "fm_broadcast", family: "broadcast", confidence: 0.9, evidence };
         }
         if e.cv < 0.25 && fm.deviation_khz > 10.0 && !bursty {

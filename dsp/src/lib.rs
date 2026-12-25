@@ -73,6 +73,7 @@ pub mod reading;
 pub mod receiver;
 pub mod remote_id;
 pub mod resample;
+pub mod retune;
 pub mod wifi;
 pub mod wifi_ofdm;
 pub mod rs;

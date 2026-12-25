@@ -298,10 +298,10 @@ impl Demux {
             && self.programs.keys().all(|id| self.named.get(id).is_some_and(|n| n.name.is_some()))
     }
 
-    /// The elementary streams of programme `service` the PMT has listed so far, with their PIDs, and whether it is
-    /// scrambled.
+    /// The elementary streams of programme `service` with their PIDs, and whether it is scrambled, once its PMT listed
+    /// them: the PAT names a programme before that.
     pub fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
-        let p = self.programs.get(&service)?;
+        let p = self.programs.get(&service).filter(|p| !p.streams.is_empty())?;
         let free_ca = self.named.get(&service).is_some_and(|n| n.free_ca);
         Some((p.streams.clone(), p.ca || free_ca))
     }
@@ -908,6 +908,20 @@ mod tests {
             out.extend(packetize(pid, &secs, &mut cc[i]));
         }
         out
+    }
+
+    #[test]
+    fn a_programme_has_streams_only_once_its_pmt_came() {
+        let mut d = Demux::new();
+        let mut found = Vec::new();
+        for p in multiplex() {
+            d.push(&p);
+            found.push(d.streams_of(0x0101).map(|(s, _)| s.len()));
+        }
+        // the PAT comes first and names the programme, and says nothing of what is in it
+        assert_eq!(found[0], None);
+        assert_eq!(d.streams_of(0x0101), Some((vec![("HEVC", 0x111), ("AAC", 0x112), ("E-AC-3", 0x113), ("teletext", 0x114)], false)));
+        assert!(found.iter().flatten().all(|&n| n > 0));
     }
 
     #[test]

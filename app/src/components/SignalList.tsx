@@ -142,6 +142,8 @@ function Nothing() {
         ? radios.some((r) => !RADIOS[r.kind].sweep.software)
           ? tr("The first signals show up after a dozen seconds or so.")
           : tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
+        : snap.playback
+          ? tr("Play the recording and the signals in it show up here.")
         : radios.length > 0
           ? tr("Start the scan and everything on the air nearby shows up here.")
           : tr("Connect a HackRF or an RTL-SDR to start.")}

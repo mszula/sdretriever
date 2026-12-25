@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SAME_PLACE_M, VISIT_GAP_MS, visitFor, visitName, type Visit } from "./visits.ts";
+import { latestOnAir, recordingKey, SAME_PLACE_M, VISIT_GAP_MS, visitFor, visitName, type Visit } from "./visits.ts";
 
 const NOW = Date.UTC(2026, 11, 9, 22, 0);
 const HOUR = 3_600_000;
@@ -86,4 +86,21 @@ test("named by the user, or by when it was", () => {
   const thisYear = visitName({ id: 1, start: NOW, last: NOW + HOUR }, NOW);
   assert.ok(!thisYear.includes("2026"), thisYear);
   assert.ok(visitName({ id: 1, start: NOW, last: NOW + HOUR }, NOW + 400 * 24 * HOUR).includes("2026"));
+});
+
+test("what is heard on the air never goes to a recording's visit", () => {
+  const home = visit(1, 3, { place: WARSAW });
+  const file = visit(2, 0.1, { recording: "made up|1000", name: "made up", place: WARSAW });
+  assert.equal(latestOnAir([home, file]), home);
+  assert.equal(latestOnAir([file]), null);
+  assert.equal(visitFor([home, file], latestOnAir([home, file]), WARSAW, NOW), home);
+  assert.equal(visitFor([home, file], null, WARSAW, NOW), home);
+  assert.equal(visitFor([file], latestOnAir([file]), WARSAW, NOW), null);
+});
+
+test("a recording is told by its name and size", () => {
+  const key = (name: string, size: number) => recordingKey({ name, samples: { size } });
+  assert.equal(key("made up", 1000), key("made up", 1000));
+  assert.notEqual(key("made up", 1000), key("made up", 2000));
+  assert.notEqual(key("made up", 1000), key("another", 1000));
 });

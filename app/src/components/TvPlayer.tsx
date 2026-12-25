@@ -22,7 +22,12 @@ export function TvPlayer({ w }: { w: Watching }) {
     const video = new TvVideo(canvas, clock, setPicture);
     const a = new TvAudio(clock, !soundRef.current);
     audio.current = a;
-    const off = store.onTv((c) => (c.type === "tvVideo" ? video.push(c) : a.push(c)));
+    const off = store.onTv((c) => {
+      // what was on its way from the programme before has a clock of its own
+      if (c.service !== w.service) return;
+      if (c.type === "tvVideo") video.push(c);
+      else a.push(c);
+    });
     return () => {
       off();
       video.close();

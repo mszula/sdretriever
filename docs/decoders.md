@@ -201,6 +201,11 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 
+RDS takes its carrier and its bit clock from the stereo pilot, so it is read only where the pilot stands more than 10 dB
+over the noise beside it. Blocks A and B make a group, each with a CRC of 10 bits, and noise passes for that in about
+two captures of a thousand: without the pilot, one such group named a signal FM broadcasting. On synthetic stations the
+first groups come at a pilot of 16 dB, and with the strongest RDS allowed at about 10 dB.
+
 RadioText+ tags parts of the RadioText, such as the artist and the title, in a group that a 3A group announces.
 The card shows them while the station says an item is running, and only once every tagged character has come. EON
 (14A) sends the names of the broadcaster's other programmes, and the card lists those whose whole name has come. Both
@@ -281,20 +286,21 @@ back in order. A frame that finds every worker two frames behind is dropped and 
 frames' packets, a demultiplexer per PLP. Once the chosen programme's PMT has come, only its video PID and its first
 E-AC-3 or AC-3 audio PID go on, unless the programme is scrambled. `tv.rs` cuts the video PES into access units with
 their presentation times and reads the codec from the sequence parameter set. The browser decodes the units itself
-(WebCodecs, `tv-video.ts`) from the first key frame on, and shows each picture 0.7 s after its presentation time,
-because a T2-frame brings a tenth of a second of video or more at once. That pace is set by the newest picture and set
-again whenever a picture would have to go before its time, since only so many decoded pictures can be held. HEVC and
-H.264 play wherever the browser has a decoder for them. Browsers decode neither AC-3 nor E-AC-3, which multiplexes
-mostly send, so the sound is decoded in the radio worker (`eac3.rs`): `tv.rs` finds the sync frames in the audio PES and
-gives each the time of the PES it starts in, or the time of the frame before it plus that frame's length, and the page
-plays the PCM through Web Audio (`tv-audio.ts`) on the picture's clock. A sound in another coding (AAC, MPEG audio) is
-not played. Watching needs a radio that takes a whole channel, so only HackRF offers it, and it has not been tried on
-one yet. The TV page lists the programmes of every multiplex heard as channels (`channels.ts`), a programme carried by
-two transmitters once, from the stronger one. It shows the picture above them, and its keys, or the arrow and page keys
-on the picture, go to the channel before or after, retuning when the next one is on another multiplex. Scrambled
-programmes and those of DVB-T are listed without a key. The demo puts lighter multiplexes on air (16-QAM at 1/2, ten
-blocks a frame; the second one with four more in a second PLP) whose programmes play clips and E-AC-3 tones made by
-`scripts/tv_demo_clip.py`.
+(WebCodecs, `tv-video.ts`) from the first key frame on. The sound sets the clock: it plays 0.7 s after it came in,
+because a T2-frame brings a tenth of a second or more at once, and the clock is set again when sound comes too late for
+it. Real multiplexes send the picture 0.4 to 0.9 s ahead of its sound, at 50 pictures a second, far more than a decoder
+can hold, so the units wait compressed and are decoded a few pictures before their time. The first picture stands on
+the screen until its time comes. HEVC and H.264 play wherever the browser has a decoder for them. Browsers decode
+neither AC-3 nor E-AC-3, which multiplexes mostly send, so the sound is decoded in the radio worker (`eac3.rs`):
+`tv.rs` finds the sync frames in the audio PES and gives each the time of the PES it starts in, or the time of the
+frame before it plus that frame's length, and the page plays the PCM through Web Audio (`tv-audio.ts`), and the picture
+keeps to its clock. A sound in another coding (AAC, MPEG audio) is not played. Watching needs a radio that takes a
+whole channel, so only HackRF offers it, and it has not been tried on one yet. The TV page lists the programmes of
+every multiplex heard as channels (`channels.ts`), a programme carried by two transmitters once, from the stronger one.
+It shows the picture above them, and its keys, or the arrow and page keys on the picture, go to the channel before or
+after, retuning when the next one is on another multiplex. Scrambled programmes and those of DVB-T are listed without a
+key. The demo puts lighter multiplexes on air (16-QAM at 1/2, ten blocks a frame; the second one with four more in a
+second PLP) whose programmes play clips and E-AC-3 tones made by `scripts/tv_demo_clip.py`.
 
 `eac3.rs` decodes AC-3 and E-AC-3 (ETSI TS 102 366) to stereo. A sync frame counts only when both its CRCs hold; the
 first covers the first 5/8 of the frame, so a frame is checked before anything in it is decoded. Then come the

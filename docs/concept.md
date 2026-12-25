@@ -227,8 +227,9 @@ Chrome, localhost (Vite)
  ├─ UI thread: React + TS, WebGL (spectrum, band map), MapLibre (map), Web Audio (sound)
  ├─ radio workers, one for each radio: WebUSB, the sweep, captures and sessions (radio-worker.ts, sessions.ts)
  │   ├─ HackRF sweeps on its own (hardware-radio.ts); our own driver based on libhackrf
- │   └─ RTL-SDR, Airspy, HydraSDR and Airspy HF+ sweep by retuning (software-radio.ts), with a tuner for each;
- │      @jtarrio/webrtlsdr (RTL-SDR) and our own drivers based on libairspy and libairspyhf
+ │   ├─ RTL-SDR, Airspy, HydraSDR and Airspy HF+ sweep by retuning (software-radio.ts), with a tuner for each;
+ │   │  @jtarrio/webrtlsdr (RTL-SDR) and our own drivers based on libairspy and libairspyhf
+ │   └─ a recording is a radio that hears one band (recording-radio.ts)
  ├─ coordinator: scheduler, candidate queue, assignment of tasks to radios
  ├─ DSP workers: signal detector, identifiers, decoders (Rust → WASM, one instance per worker)
  └─ storage: IndexedDB (emitters, observations, events, labels), OPFS (IQ slices in SigMF)
@@ -260,6 +261,10 @@ Chrome, localhost (Vite)
 7. **Offline.** A PWA with a service worker, so it works in the field without a network. Static data (band plan,
    UKE databases) is in the package; the map background needs a network or a previously saved area.
 8. **Export.** The database to JSON and recordings in SigMF, so that nothing is kept only in the browser.
+9. **Playing recordings.** A file takes the place of all radios while it is open, so that what comes from it never mixes
+   with the air: it has a visit of its own, no position, and says nothing about what went silent. It plays over and over
+   at the speed it was recorded. The detector looks for what stands out of the noise, and a carrier that fills the
+   recording has no noise beside it, so recognition also looks at all of the recording at once.
 
 ## Risks
 

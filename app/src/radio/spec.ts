@@ -48,6 +48,8 @@ export type RadioSpec = {
   name: string;
   /** The USB ids it comes with. */
   usb: USBDeviceFilter[];
+  /** Not a device but a file (recording.ts): nobody can connect it, and it receives nothing outside its band. */
+  file?: true;
   /** What its USB product string says, for a radio that shares an id with another kind: it goes first where this fits, and
    *  the one registered earlier where it doesn't. */
   product?: RegExp;

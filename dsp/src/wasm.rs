@@ -103,6 +103,10 @@ impl RtlSweep {
     pub fn usable(&self) -> f64 {
         self.0.usable
     }
+    /// How much around the middle of a step is left out for the receiver's DC spike, Hz to each side.
+    pub fn set_dc_notch_hz(&mut self, hz: f64) {
+        self.0.dc_notch_hz = hz;
+    }
     /// dB taken off the steps pushed from now on (their gain above the reference).
     pub fn set_offset_db(&mut self, db: f32) {
         self.0.offset_db = db;
@@ -127,6 +131,25 @@ impl Resampler {
         let mut out = Vec::new();
         self.0.push(iq, &mut out);
         out
+    }
+}
+
+/// A band of a recording, piece by piece, as a radio tuned to it would give it (see retune.rs).
+#[wasm_bindgen]
+pub struct Retuner(crate::retune::Retuner);
+
+#[wasm_bindgen]
+impl Retuner {
+    #[wasm_bindgen(constructor)]
+    pub fn new(from: f64, to: f64, offset_hz: f64) -> Self {
+        Self(crate::retune::Retuner::new(from, to, offset_hz))
+    }
+    pub fn push(&mut self, iq: &[f32]) -> Vec<f32> {
+        self.0.push(iq).to_vec()
+    }
+    /// The samples times `scale` as HackRF gives them (int8).
+    pub fn push_cs8(&mut self, iq: &[f32], scale: f32) -> Vec<u8> {
+        crate::retune::to_cs8(self.0.push(iq), scale)
     }
 }
 

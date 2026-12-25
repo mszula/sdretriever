@@ -46,8 +46,9 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
     };
   }
   if (!snap.scanning) return { phase: "idle", text: tr("ready") };
-  // as the software sweeps clamp it: a page's bands on the other end of the spectrum leave nothing to sweep
-  const st = snap.settings;
+  // as the software sweeps clamp it: a page's bands on the other end of the spectrum leave nothing to sweep (a recording
+  // is played whole)
+  const st = snap.playback ? { loMhz: 0, hiMhz: Number.POSITIVE_INFINITY } : snap.settings;
   const [lo, hi] = [Math.max(r.minHz, Math.floor(st.loMhz) * 1e6), Math.min(r.maxHz, Math.ceil(st.hiMhz) * 1e6)];
   if (r.maxHz && (hi <= lo || (r.gap && lo >= r.gap[0] && hi <= r.gap[1]))) {
     const top = num(r.maxHz / 1e6, 0);
@@ -70,6 +71,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if ((rec.waitingBy[r.id] ?? 0) > 0) return { phase: "recognize", text: tr("recognising the signals one by one…"), progress: roundProgress };
 
   // sweeping
+  if (snap.playback) return { phase: "sweep", text: tr("playing") };
   const { software, minSweeps } = RADIOS[r.kind].sweep;
   if (software) {
     // slow enough to show where it is

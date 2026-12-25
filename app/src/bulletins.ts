@@ -51,6 +51,12 @@ export function mergeRds(old: RdsStation | undefined, fresh: RdsStation): RdsSta
   return { ...fresh, tmc: true, traffic: old.traffic };
 }
 
+/** What stays of a station when a newer version of the recognition heard none. The older ones took chance bits of noise
+ *  for a group, which gave a programme code (PI) and nothing else: that goes, unless the signal is an FM station. */
+export function keepRds(old: RdsStation | undefined, cls: string): RdsStation | undefined {
+  return cls.startsWith("fm_broadcast") || old?.ps.trim() || old?.rt ? old : undefined;
+}
+
 /** "2 roadworks, 1 traffic jam". */
 export function trafficText(traffic: NonNullable<RdsStation["traffic"]>): string {
   return traffic.map(({ kind, count: n }) => {

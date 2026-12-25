@@ -1,7 +1,7 @@
 // What the worker of any radio does: takes the app's messages, makes the captures for recognition, runs the sessions
 // (sessions.ts). How the radio sweeps, and how it takes turns between the sweep and the rest, is left to the two kinds
 // of worker built on this: software-radio.ts (the sweep retunes step by step) and hardware-radio.ts (the radio sweeps on
-// its own). A new message is handled here.
+// its own); recording-radio.ts plays a file. A new message is handled here.
 import init, { NarrowCapture, PulseCapture } from "../dsp/pkg/sdretriever_dsp.js";
 import { LiveSpectrum } from "./live.ts";
 import { findDevice, type FromRadio, type Grid, type ScanSettings, type ToRadio } from "./protocol.ts";
@@ -37,7 +37,7 @@ const corrected = ({ ppm }: Tuned) => (ppm ? { ppm } : {});
 
 /** `T`: what a worker keeps of a tuned radio. */
 export abstract class RadioWorker<T extends Tuned> {
-  private readonly ready = init();
+  protected readonly ready = init();
   /** What the radio receives outside the sweep, for the map and the waterfall (on the grid last sent). */
   protected readonly live = new LiveSpectrum(post);
   /** The session that holds the radio. */
@@ -135,13 +135,12 @@ export abstract class RadioWorker<T extends Tuned> {
   protected async capture(c: Capture) {
     if (c.pulses) return this.pulseCapture(c);
     if (c.narrow) return this.narrowCapture(c);
-    const fs = c.sampleRate;
-    const at = await this.tune({ fs, centerHz: c.centerHz, rms: TARGET_RMS, bursts: false });
+    const at = await this.tune({ fs: c.sampleRate, centerHz: c.centerHz, rms: TARGET_RMS, bursts: false });
     for (let tries = 0; ; tries++) {
-      const { cs8, rms, clip } = await this.record(at, Math.round(fs * c.seconds) * 2, c.filterHz);
+      const { cs8, rms, clip } = await this.record(at, Math.round(at.fs * c.seconds) * 2, c.filterHz);
       // clipped (bursts the short probes missed): once more with less gain
       if (clip > CLIPPED && (await this.quieter(at, clip, tries))) continue;
-      post({ type: "capture", id: c.id, cs8: cs8.buffer, sampleRate: fs, centerHz: at.centerHz, vga: this.vga(at), rms, ...corrected(at) }, [cs8.buffer]);
+      post({ type: "capture", id: c.id, cs8: cs8.buffer, sampleRate: at.fs, centerHz: at.centerHz, vga: this.vga(at), rms, ...corrected(at) }, [cs8.buffer]);
       return;
     }
   }

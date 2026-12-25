@@ -41,7 +41,7 @@ import { causeText, messagesText, placedStations, pulsesText, stationsText, turn
 import { radioError } from "../activity.ts";
 import { dabBlock, dabBlockCentre, tvChannel, tvChannelCentre, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, shownWidth, type Entry } from "../signals.ts";
-import { DAB_WIDTH_HZ, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
+import { DAB_WIDTH_HZ, listenerAt, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { sondeRange } from "../sonde.ts";
@@ -54,6 +54,7 @@ import { AircraftMap, label } from "./AircraftMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
 import { ConstellationBlock, EyeBlock } from "./Constellation.tsx";
 import { ReachBlock } from "./Reach.tsx";
+import { fullView } from "./Dial.tsx";
 import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
 import { PlayKey, Reads, Rows } from "./parts.tsx";
@@ -87,7 +88,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const canRecognize = store.canRecognize(s);
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
   const canTrack = identity?.class === "adsb" && store.canDo("track", s.freq);
-  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const home = listenerAt(snap);
   const sensingHere = snap.sensing && Math.abs(snap.sensing.freqHz - freq) < 150e3 ? snap.sensing : null;
   // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
   const canSense =
@@ -239,10 +240,10 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
                 {entry.hint.label}
               </span>,
             ],
-            [tr("Radio"), snap.radios[entry.radio]?.name ?? entry.radio],
+            !snap.playback && [tr("Radio"), snap.radios[entry.radio]?.name ?? entry.radio],
             emitter && [tr("First seen"), new Date(emitter.firstSeen).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" })],
             emitter && [tr("Last seen"), ago(emitter.lastSeen)],
-            emitter && [
+            emitter && !snap.playback && [
               tr("Places"),
               emitter.places.length ? (
                 trn(emitter.places.length, "{n} place", "{n} places")
@@ -310,7 +311,8 @@ function Plate({ entry, radios }: { entry: Entry; radios: RadioState[] }) {
   const half = Math.max(1e6, (freq_hi - freq_lo) * 2.5);
   const live = radios.some((r) => r.grid && r.lines.length > 0 && reaches(r, mid));
   if (!live) return null;
-  const segments: Segment[] = [{ lo: Math.max(1e6, mid - half), hi: mid + half }];
+  const full = fullView();
+  const segments: Segment[] = [{ lo: Math.max(full.lo, mid - half), hi: Math.min(full.hi, mid + half) }];
   return (
     <div>
       <Waterfall segments={segments} rows={44} />

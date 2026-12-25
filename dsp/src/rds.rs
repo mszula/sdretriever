@@ -24,6 +24,11 @@ const TITLE: u8 = 1;
 const ARTIST: u8 = 4;
 const BAND: u8 = 9;
 const PILOT_HZ: f64 = 19e3;
+/// A pilot this far over the noise beside it, dB, is a station's; noise alone gets to about 1. RDS takes its carrier and
+/// its bit clock from the pilot, so without one there is nothing to read, and yet the bits of noise pass for a group
+/// (blocks A and B in a row) in two captures of a thousand. The strongest RDS allowed beside the weakest pilot starts to
+/// be read right here.
+pub const MIN_PILOT_DB: f64 = 10.0;
 
 /// EBU character set (G0) for codes 0x80–0xFF.
 const G0: &str = "áàéèíìóòúùÑÇŞβ¡Ĳâäêëîïôöûüñçşğıĳªα©‰Ǧěňőπ€£$←↑→↓º¹²³±İńűµ¿÷°¼½¾§\
@@ -80,7 +85,8 @@ pub struct Clock {
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Decoded {
     pub pilot_hz: f64,
-    /// Pilot power over the noise next to it, dB: > ~10 dB means a stereo broadcast FM station.
+    /// Pilot power over the noise next to it, dB: more than `MIN_PILOT_DB` means a stereo broadcast FM station, and
+    /// only then are there bits, blocks and groups.
     pub pilot_snr_db: f64,
     pub bits: usize,
     pub blocks: usize,
@@ -140,6 +146,9 @@ pub fn decode_mpx(m: &[f32], fs: f64) -> Decoded {
         phase[i] = unwrapped + w0 * i as f64;
     }
     let pilot_hz = slope(&phase, fs) / (2.0 * std::f64::consts::PI);
+    if pilot_snr_db <= MIN_PILOT_DB {
+        return Decoded { pilot_hz, pilot_snr_db, ..Default::default() };
+    }
 
     // RDS: 57 kHz (3 × pilot phase) to zero, ±2.4 kHz, BPSK rotated onto the real axis
     let base: Vec<Complex32> = m
@@ -683,5 +692,19 @@ mod tests {
         let d = decode_mpx(&mpx, fs_mpx);
         assert!(d.pilot_snr_db < 6.0, "pilot snr {}", d.pilot_snr_db);
         assert!(d.groups.is_empty());
+    }
+
+    #[test]
+    fn bits_of_noise_are_no_group() {
+        // of 6000 stretches of noise like this one 11 have blocks A and B in a row by chance; this is the first
+        let mut state = 467u64;
+        let mut uniform = || {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 40) as f32 / (1u64 << 24) as f32 - 0.5
+        };
+        let mpx: Vec<f32> = (0..342_000).map(|_| uniform() + uniform() + uniform()).collect();
+        let d = decode_mpx(&mpx, 228e3);
+        assert!(d.pilot_snr_db < 2.0, "pilot snr {}", d.pilot_snr_db);
+        assert!(d.groups.is_empty(), "{:?}", d.groups);
     }
 }

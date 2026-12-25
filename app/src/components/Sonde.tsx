@@ -6,7 +6,7 @@ import { ago, getLang, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import type { Sonde } from "../radio/protocol.ts";
 import { sondeName } from "../sonde.ts";
-import { store, useStore } from "../store.ts";
+import { listenerAt, store, useStore } from "../store.ts";
 import { INK, estimateIcon, homeMark, paint, useMap, type Point } from "./map.ts";
 import { Reads } from "./parts.tsx";
 import { JobKey } from "./ui.tsx";
@@ -82,7 +82,7 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
   const snap = useStore();
   const so = snap.sonde && Math.abs(snap.sonde.freqHz - freq) < 10e3 ? snap.sonde : null;
   const s = so?.sondes.at(-1) ?? saved;
-  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const home = listenerAt(snap);
   return (
     <Reads title={s ? tr("Radiosonde {serial}", { serial: sondeName(s) }) : so ? tr("Sonde tracking") : tr("Maybe a radiosonde")}>
       {s && <p>{sondeFacts(s, home).join(", ")}</p>}

@@ -1,0 +1,237 @@
+// node --experimental-strip-types --test src/recording-worker.test.ts
+// Made-up recordings played by the worker that stands in for a radio (radio/recording-radio.ts): what it shows, what
+// recognition gets of them, and what the decoders hear. Skipped until the WASM module is built.
+import assert from "node:assert/strict";
+import { afterEach, before, test } from "node:test";
+
+import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/protocol.ts";
+import type { Recording } from "./recordings.ts";
+import { noWasm, WorkerHost } from "./testing/worker-host.ts";
+
+type Row = Extract<FromRadio, { type: "row" }>;
+type Capture = Extract<FromRadio, { type: "capture" }>;
+
+const skip = noWasm;
+let host: WorkerHost;
+let dsp: typeof import("./dsp/pkg/sdretriever_dsp.js");
+let serve: () => void;
+
+before(async () => {
+  if (skip) return;
+  host = new WorkerHost();
+  await host.start(async () => {
+    dsp = await import("./dsp/pkg/sdretriever_dsp.js");
+    serve = (await import("./radio/recording-radio.ts")).serve;
+    serve();
+  });
+});
+
+let playing = false;
+afterEach(async () => {
+  if (!playing) return;
+  playing = false;
+  host.send({ type: "close" });
+  await host.post("closed");
+});
+
+/** A file whose bytes come at once: the test's clock doesn't wait for a real one. */
+const blob = (b: Uint8Array): Blob =>
+  ({ size: b.length, slice: (from: number, to: number) => ({ arrayBuffer: async () => b.slice(from, to).buffer }) }) as unknown as Blob;
+
+/** The recording `of`, opened. */
+async function play(of: Omit<Recording, "name" | "samples"> & { samples: Uint8Array | Blob }) {
+  serve();
+  host.posts.length = 0;
+  playing = true;
+  const samples = of.samples instanceof Uint8Array ? blob(of.samples) : of.samples;
+  host.send({ type: "open", vendorId: 0, productId: 0, serial: "", recording: { ...of, name: "made up", samples } });
+  return host.post("opened");
+}
+
+const SCAN: ToRadio = {
+  type: "scan",
+  // far from the recordings: they are swept whole, whatever a radio would be asked for
+  settings: { loMhz: 1000, hiMhz: 1100, binHz: 100_000, hackrf: { lna: 24, vga: 16, amp: false, auto: true }, rtlGain: null } satisfies ScanSettings,
+};
+
+let id = 0;
+async function captured(centerHz: number, sampleRate: number, seconds: number, more: { narrow?: boolean; pulses?: boolean } = {}): Promise<Capture> {
+  host.send({ type: "capture", id: ++id, centerHz, sampleRate, seconds, ...more });
+  return host.post("capture", 1000, (m) => m.id === id);
+}
+
+function identify(c: Capture, hz: number, widthHz: number): Identified {
+  const i = new dsp.Identifier();
+  const [r] = i.identify(new Uint8Array(c.cs8), c.sampleRate, c.centerHz, Float64Array.of(hz - c.centerHz), Float64Array.of(widthHz), ["x"]) as Identified[];
+  i.free();
+  return r;
+}
+
+/** Interleaved int8 as another format, `gain` times as loud. */
+function as(format: "cu8" | "ci16_be" | "cf32_le", cs8: Uint8Array, gain = 1): Uint8Array {
+  if (format === "cu8") return cs8.map((b) => b ^ 0x80);
+  const x = new Int8Array(cs8.buffer, cs8.byteOffset, cs8.length);
+  if (format === "cf32_le") return new Uint8Array(Float32Array.from(x, (v) => (v / 128) * gain).buffer);
+  const out = new DataView(new ArrayBuffer(2 * x.length));
+  x.forEach((v, i) => out.setInt16(2 * i, Math.round(v * 256 * gain)));
+  return new Uint8Array(out.buffer);
+}
+
+const rms = (b: ArrayBuffer) => Math.sqrt(new Int8Array(b).reduce((n, v) => n + v * v, 0) / b.byteLength);
+
+/** Two seconds of broadcast FM on 100 and 100.6 MHz, recorded at 99.9 MHz. */
+const FM = { centerHz: 99.9e6, sampleRate: 2_280_000 };
+const fm = () => dsp.synth_fm(FM.sampleRate, 2, Float64Array.of(100e3, 700e3), Uint32Array.of(0, 1), 1);
+
+/** Where a row is highest, Hz, and how far over its middle. */
+function peak(row: Row, grid: { startHz: number; binHz: number }) {
+  const finite = [...row.row].filter(Number.isFinite).sort((a, b) => a - b);
+  const top = finite[finite.length - 1];
+  return { hz: grid.startHz + (row.row.indexOf(top) + 0.5) * grid.binHz, db: top - finite[finite.length >> 1] };
+}
+
+test("a recording shows its whole band, twenty rows a second", { skip }, async () => {
+  const opened = await play({ ...FM, format: "ci8", samples: fm() });
+  assert.deepEqual([opened.name, opened.minHz, opened.maxHz], ["made up", 98.76e6, 101.04e6]);
+  host.send(SCAN);
+  const { grid } = await host.post("grid");
+  const from = host.clock.now;
+  const row = await host.post("row", 60_000, (m) => m.sweep === 41);
+  assert.ok(Math.abs(host.clock.now - from - 2000) < 60, `40 rows took ${host.clock.now - from} ms`);
+  assert.equal(row.row.length, grid.bins);
+  // the ends stay empty, or the detector would take the first and the last bin for all the noise around
+  assert.ok(Number.isNaN(row.row[0]) && Number.isNaN(row.row[grid.bins - 1]));
+  assert.ok(row.row.filter(Number.isFinite).length >= 0.79 * (FM.sampleRate / grid.binHz));
+  const { hz, db } = peak(row, grid);
+  assert.ok(db > 10 && Math.min(Math.abs(hz - 100e6), Math.abs(hz - 100.6e6)) < 100e3, `${hz} Hz, ${db} dB`);
+});
+
+test("the receiver's own spike in the middle is not shown, a signal there is", { skip }, async () => {
+  const fs = 250_000;
+  const keyed = new Uint8Array(2 * fs);
+  let phase = 0;
+  let seed = 1;
+  const noise = () => ((seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0) >>> 16) % 5 - 2;
+  for (let k = 0; k < fs; k++) {
+    phase += (2 * Math.PI * (Math.floor(k / 50) % 2 ? 6e3 : -6e3)) / fs; // FSK around the centre, on for a tenth of the time
+    const on = Math.floor(k / 5000) % 10 === 0 ? 20 : 0;
+    keyed[2 * k] = 9 + Math.round(on * Math.cos(phase)) + noise();
+    keyed[2 * k + 1] = 5 + Math.round(on * Math.sin(phase)) + noise();
+  }
+  await play({ centerHz: 433.92e6, sampleRate: fs, format: "ci8", samples: keyed });
+  host.send(SCAN);
+  const { grid } = await host.post("grid");
+  host.posts.length = 0;
+  await host.clock.run(1000);
+  const heights = host.posts.filter((m): m is Row => m.type === "row").map((m) => peak(m, grid));
+  const loud = heights.filter((p) => p.db > 12);
+  assert.ok(loud.length >= 2 && loud.length < heights.length / 2, `${loud.length} of ${heights.length} rows`);
+  assert.ok(loud.every((p) => Math.abs(p.hz - 433.92e6) < 15e3), loud.map((p) => p.hz).join());
+});
+
+test("recognition gets what was recorded, to the bit, where it would take more than there is", { skip }, async () => {
+  const cs8 = fm();
+  for (const [format, samples] of [["ci8", cs8], ["cu8", as("cu8", cs8)]] as const) {
+    await play({ ...FM, format, samples });
+    const c = await captured(100.3e6, 4_560_000, 3);
+    assert.deepEqual([c.sampleRate, c.centerHz], [FM.sampleRate, FM.centerHz]);
+    assert.deepEqual(new Uint8Array(c.cs8), cs8);
+    const wide = await captured(100.3e6, 20_000_000, 0.08);
+    assert.deepEqual([wide.sampleRate, wide.cs8.byteLength], [FM.sampleRate, 2 * 182_400]);
+    assert.equal(identify(c, 100.6e6, 250e3).classification.class, "fm_broadcast");
+    host.send({ type: "close" });
+    await host.post("closed");
+  }
+});
+
+test("a quiet recording of finer samples comes at the level of a radio", { skip }, async () => {
+  const cs8 = fm();
+  for (const [format, gain] of [["ci16_be", 0.02], ["cf32_le", 0.001], ["cf32_le", 300]] as const) {
+    await play({ ...FM, format, samples: as(format, cs8, gain) });
+    const c = await captured(100e6, 4_560_000, 1);
+    assert.ok(Math.abs(rms(c.cs8) - 20) < 2, `${format} times ${gain}: ${rms(c.cs8)}`);
+    assert.equal(identify(c, 100e6, 250e3).classification.class, "fm_broadcast");
+    host.send(SCAN);
+    const row = await host.post("row");
+    const loudest = Math.max(...row.row.filter(Number.isFinite));
+    assert.ok(loudest > -60 && loudest < 0, `rows at ${loudest} dB`);
+    host.send({ type: "close" });
+    await host.post("closed");
+  }
+});
+
+test("a decoder that insists on its own rate and centre gets them", { skip }, async () => {
+  // DAB at 2.4 MS/s, recorded 150 kHz beside the block's centre
+  const block = 220.352e6;
+  const r = new dsp.Retuner(2_048_000, 2_400_000, 0);
+  const floats = Float32Array.from(new Int8Array(dsp.synth_dab(0, 0, 0, 1.92, 4).buffer), (v) => v / 128);
+  const up = r.push(floats);
+  r.free();
+  const beside = new dsp.Retuner(2_400_000, 2_400_000, -150e3);
+  const samples = new Uint8Array(beside.push(up).slice().buffer);
+  beside.free();
+  await play({ centerHz: block - 150e3, sampleRate: 2_400_000, format: "cf32_le", samples });
+  const c = await captured(block, 2_048_000, 1);
+  assert.deepEqual([c.sampleRate, c.centerHz, c.cs8.byteLength], [2_048_000, block, 2 * 2_048_000]);
+  const { dab } = identify(c, block, 1.5e6);
+  assert.ok(dab && dab.fibs_ok > 50, `${dab?.fibs_ok} blocks of the FIC`);
+});
+
+test("a long narrow capture ends with the recording", { skip }, async () => {
+  const hz = 113.1e6;
+  await play({ centerHz: hz + 30e3, sampleRate: 125_000, format: "ci8", samples: dsp.synth_vor(125_000, -30e3 + 60, 12, 57, 0, "TST", 3) });
+  const c = await captured(hz, 125_000, 20, { narrow: true });
+  assert.deepEqual([c.sampleRate, c.centerHz], [125_000, hz]);
+  assert.ok(Math.abs(c.cs8.byteLength / 2 - 12 * 125_000) < 1000, `${c.cs8.byteLength / 250_000} s`);
+  assert.ok(Math.abs((identify(c, hz, 30e3).vor?.radial_deg ?? 0) - 57) < 2);
+});
+
+test("listening plays as fast as it was recorded, over and over, until a stop", { skip }, async () => {
+  await play({ ...FM, format: "ci8", samples: fm() });
+  host.send(SCAN);
+  await host.post("row");
+  host.send({ type: "listen", freqHz: 100.6e6, settings: { mode: "wfm", bandwidthHz: 200e3, squelch: "off", squelchDb: -60 }, deemphasisUs: 50 });
+  await host.post("listening", 5000, (m) => m.freqHz === 100.6e6);
+  host.posts.length = 0;
+  await host.clock.run(7000);
+  const heard = host.posts.filter((m) => m.type === "audio").reduce((s, m) => s + m.samples.length / (m.channels ?? 1) / m.rate, 0);
+  assert.ok(Math.abs(heard - 7) < 0.4, `${heard} s of sound in 7`);
+  assert.ok(host.posts.filter((m) => m.type === "live").length > 20, "the spectrum goes on");
+  assert.equal(host.posts.filter((m) => m.type === "row").length, 0);
+  host.send({ type: "stopListen" });
+  await host.post("listening", 1000, (m) => m.freqHz === null);
+  await host.post("row");
+});
+
+test("a decoder hears a channel of a recording wider and slower than it wants", { skip }, async () => {
+  for (const fs of [250_000, 8_000_000]) {
+    const seconds = fs > 1e6 ? 3 : 6;
+    await play({ centerHz: 144.75e6, sampleRate: fs, format: "ci8", samples: dsp.synth_aprs(fs, 50e3, 0, seconds, 10, 20, 3) });
+    host.send({ type: "aprs", freqHz: 144.8e6, around: null });
+    const m = await host.post("aprs", 15_000, (m) => m.packets > 0);
+    assert.ok(m.stations.length > 0, `${fs} S/s`);
+    host.send({ type: "close" });
+    await host.post("closed");
+  }
+});
+
+test("once its clock is known, its frequencies are on the true scale", { skip }, async () => {
+  await play({ ...FM, format: "ci8", samples: fm() });
+  host.send({ type: "clock", ppm: 20 });
+  const c = await captured(100e6, 4_560_000, 0.1);
+  assert.ok(Math.abs(c.centerHz - FM.centerHz * (1 + 20e-6)) < 0.1, `${c.centerHz}`);
+  assert.equal(c.ppm, 20);
+});
+
+test("a file that can't be read any more is an error, not silence", { skip }, async () => {
+  let gone = false;
+  const bytes = fm();
+  const samples = { size: bytes.length, slice: (a: number, b: number) => ({ arrayBuffer: async () => (gone ? Promise.reject(new Error("could not be read")) : bytes.slice(a, b).buffer) }) } as unknown as Blob;
+  await play({ ...FM, format: "ci8", samples });
+  host.send(SCAN);
+  await host.post("row");
+  gone = true;
+  assert.match((await host.post("error")).message, /could not be read/);
+  host.send({ type: "capture", id: ++id, centerHz: 100e6, sampleRate: 4_560_000, seconds: 1 });
+  assert.match((await host.post("captureFailed")).message, /could not be read/);
+});

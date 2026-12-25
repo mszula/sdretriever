@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
-import { Geo, type GeoState } from "./geo.ts";
+import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
 import { DECODED } from "./confirmed.ts";
@@ -16,7 +16,8 @@ import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
-import { CALM_MS, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, urges, type Candidate, type Look } from "./recognition.ts";
+import { CALM_MS, foundInWhole, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, unseen, urges, wholeOf, type Candidate, type Look } from "./recognition.ts";
+import { openRecording as readRecording } from "./recordings.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
@@ -26,7 +27,7 @@ import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHear
 import { ACARS_HZ } from "./acars.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { stationWhat } from "./aprs.ts";
-import { visitFor, type Visit } from "./visits.ts";
+import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
@@ -144,6 +145,8 @@ const FAILED_RETRY_MS = 30 * 60_000;
 
 /** How long a radio may stay "connecting" before it counts as not answering. */
 const CONNECT_TIMEOUT_MS = 30_000;
+/** How long one asked to close may take: a transfer under way comes to its end first. */
+const CLOSE_TIMEOUT_MS = 2_500;
 
 /** A pass's picture as a JPEG data URL, a tenth of a PNG of its noise; null where there is no canvas (the tests). */
 async function jpegOf(p: MeteorPicture): Promise<string | null> {
@@ -467,8 +470,13 @@ function radioName(id: RadioId, name: string): string {
 /** The same from the id alone, for a radio that may not be connected now. */
 export function radioLabel(id: RadioId): string {
   const kind = kindOfId(id);
-  return radioName(id, kind ? RADIOS[kind].name : id);
+  return radioName(id, kind ? tr(RADIOS[kind].name) : id);
 }
+
+/** Where the listener is, for what is measured from there: null when it is not known, and while a recording plays, which
+ *  was made somewhere else. */
+export const listenerAt = ({ geo, playback }: Pick<Snapshot, "geo" | "playback">): { lat: number; lon: number } | null =>
+  geo.status === "ok" && !playback ? { lat: geo.position.lat, lon: geo.position.lon } : null;
 
 /** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. */
 type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number; pulses?: boolean };
@@ -483,6 +491,8 @@ export type Snapshot = {
   presetId: string;
   scanning: boolean;
   geo: GeoState;
+  /** The recording opened in place of the radios. */
+  playback: { name: string } | null;
   gps: GpsState;
   inventoryVersion: number;
   sessionStart: number;
@@ -556,6 +566,9 @@ class Store {
   private workers = new Map<RadioId, { kind: RadioKind; radio: Worker; analysis: Worker; identifier?: Worker; owner: string }>();
   /** USB devices given a worker, and their radio ids. */
   private devices = new Map<USBDevice, RadioId>();
+  /** Radios asked to close, and what to call once they have. */
+  private closing = new Map<RadioId, () => void>();
+  private leaving: Promise<void> | null = null;
   private listeners = new Set<() => void>();
   private sessionId: number | null = null;
   private recordings: Partial<Record<RadioId, { sum: Float64Array; count: Uint16Array; done: number; target: number }>> = {};
@@ -605,6 +618,7 @@ class Store {
     presetId: PRESETS[0].id,
     scanning: false,
     geo: { status: "off" },
+    playback: null,
     gps: { status: "off" },
     inventoryVersion: 0,
     sessionStart: Date.now(),
@@ -676,7 +690,7 @@ class Store {
     if (isDemo()) this.attachDemo();
     if (!this.snap.usbSupported) return;
     navigator.usb.addEventListener("connect", (e) => {
-      if (!isDemo()) void this.attach((e as USBConnectionEvent).device);
+      if (!isDemo() && !this.snap.playback) void this.attach((e as USBConnectionEvent).device);
     });
     navigator.usb.addEventListener("disconnect", (e) => {
       const d = (e as USBConnectionEvent).device;
@@ -684,9 +698,17 @@ class Store {
       this.devices.delete(d);
       if (id) this.detach(id);
     });
-    if (isDemo()) return;
-    // reopen radios this origin already has permission for
+    if (!isDemo()) await this.reopen();
+  }
+
+  /** Opens the radios this origin already has permission for. */
+  private async reopen() {
     await Promise.all((await navigator.usb.getDevices()).map((d) => this.attach(d)));
+  }
+
+  /** Where the listener is; null while a recording plays, which was made somewhere else. */
+  private get here(): Position | null {
+    return this.snap.playback ? null : this.geo.position;
   }
 
   subscribe = (l: () => void) => {
@@ -743,6 +765,7 @@ class Store {
   }
 
   private async attach(d: USBDevice) {
+    if (this.snap.playback) return;
     const kind = kindOf(d);
     if (!kind || this.devices.has(d)) return;
     const id = this.newId(kind);
@@ -752,7 +775,7 @@ class Store {
     const same = (await navigator.usb.getDevices()).filter(
       (x) => x.vendorId === d.vendorId && x.productId === d.productId && x.serialNumber === d.serialNumber,
     );
-    if (this.devices.get(d) !== id) return; // unplugged meanwhile
+    if (this.devices.get(d) !== id) return; // unplugged meanwhile, or a recording took its place
     const nth = Math.max(0, same.indexOf(d));
     const serial = d.serialNumber ?? "";
     this.spawn(id, kind, RADIOS[kind].worker(), { type: "open", vendorId: d.vendorId, productId: d.productId, serial, nth }, clockOwner(kind, d.vendorId, d.productId, serial, nth));
@@ -762,6 +785,69 @@ class Store {
   attachDemo() {
     if (this.workers.has(DEMO.kind)) return;
     this.spawn(DEMO.kind, DEMO.kind, DEMO.worker(), { type: "open", vendorId: 0, productId: 0, serial: "" }, clockOwner("demo", 0, 0, ""));
+  }
+
+  // ---------- a recording in place of the radios ----------
+
+  /** Opens an IQ recording and plays it as if a radio received it. The radios are let go meanwhile, and what is heard in it
+   *  goes to a visit of its own. Throws CannotOpen when the files are no recording. */
+  async openRecording(files: readonly File[]) {
+    const recording = await readRecording(files);
+    const mine = ++this.switching;
+    if (this.working()) this.stop();
+    await this.analysed();
+    if (mine !== this.switching) return;
+    this.set({ playback: { name: recording.name } });
+    await this.letGo();
+    if (mine !== this.switching) return;
+    const inv = this.inventory;
+    const key = recordingKey(recording);
+    const before = [...inv.visits.values()].find((v) => v.recording === key);
+    if (before) inv.enter(before);
+    else inv.beginVisit(null, { recording: key, name: recording.name });
+    this.clearView();
+    // no owner: its clock is that of the radio it was recorded with
+    this.spawn("recording", "recording", RADIOS.recording.worker(), { type: "open", vendorId: 0, productId: 0, serial: "", recording }, "");
+    this.setRadio("recording", { name: recording.name });
+  }
+
+  /** Back to the radios, and to the visit they are in. */
+  async closeRecording() {
+    if (!this.snap.playback) return;
+    const mine = ++this.switching;
+    if (this.working()) this.stop();
+    await this.analysed();
+    if (mine !== this.switching) return;
+    await this.letGo();
+    if (mine !== this.switching) return;
+    this.set({ playback: null });
+    this.settleVisit(true);
+    if (isDemo()) this.attachDemo();
+    else if (this.snap.usbSupported) await this.reopen();
+  }
+
+  /** Closes all radios, each once it has finished with its device: one cut off in the middle of a transfer may hang. */
+  private letGo(): Promise<void> {
+    return (this.leaving ??= this.closeAll().finally(() => (this.leaving = null)));
+  }
+
+  private async closeAll() {
+    const open = [...this.workers.keys()];
+    this.devices.clear();
+    await Promise.all(
+      open.map(
+        (id) =>
+          new Promise<void>((r) => {
+            this.closing.set(id, r);
+            this.toRadio(id, { type: "close" });
+            setTimeout(r, CLOSE_TIMEOUT_MS);
+          }),
+      ),
+    );
+    for (const id of open) {
+      this.closing.delete(id);
+      this.detach(id);
+    }
   }
 
   private spawn(id: RadioId, kind: RadioKind, radio: Worker, open: ToRadio, owner: string) {
@@ -863,12 +949,12 @@ class Store {
    *  another. Never under the user's hands: while a radio works or signals are on the list, the next scan decides
    *  (`now`). */
   private settleVisit(now = false) {
-    if (this.working()) return;
+    if (this.snap.playback || this.working()) return;
     // what the captures of this visit find still goes on its cards
     if (!now && this.analysing()) return;
     if (!now && Object.values(this.snap.radios).some((r) => r.signals.length > 0)) return;
     const inv = this.inventory;
-    const here = this.geo.position;
+    const { here } = this;
     const t = Date.now();
     const { v, blank } = this.visitNow();
     if (v && v === inv.visit) {
@@ -885,8 +971,11 @@ class Store {
    *  `blank`: the current one has nothing in it yet. */
   private visitNow(): { v: Visit | null; blank: boolean } {
     const inv = this.inventory;
-    const blank = inv.visit !== null && !inv.heardIn(inv.visit.id);
-    return { v: visitFor([...inv.visits.values()], inv.visit, this.geo.position, Date.now(), blank), blank };
+    const visits = [...inv.visits.values()];
+    // after a recording: as if it had not been there
+    const current = inv.visit?.recording !== undefined ? latestOnAir(visits) : inv.visit;
+    const blank = current !== null && !inv.heardIn(current.id);
+    return { v: visitFor(visits, current, this.here, Date.now(), blank), blank };
   }
 
   /** Whether captures of the current visit are being analysed, or what they found written down. */
@@ -907,7 +996,10 @@ class Store {
   /** The user begins a visit, or goes back to an earlier one; a scan under way goes on in it. */
   async switchVisit(id: number | null) {
     const v = id !== null ? this.inventory.visits.get(id) : null;
-    if (v === undefined || v === this.inventory.visit) return;
+    // a recording's goes on when the recording is opened
+    if (v === undefined || v?.recording !== undefined || v === this.inventory.visit) return;
+    await this.closeRecording();
+    if (v === this.inventory.visit) return;
     const scanning = this.snap.scanning;
     // what is heard so far is saved to the visit it was heard in
     if (this.working()) this.stop();
@@ -916,7 +1008,7 @@ class Store {
     // the user chose another one meanwhile
     if (mine !== this.switching || v === this.inventory.visit) return;
     if (v) this.inventory.enter(v);
-    else this.inventory.beginVisit(this.geo.position);
+    else this.inventory.beginVisit(this.here);
     void this.inventory.updateVisit(this.inventory.visit!, { opened: Date.now() });
     this.clearView();
     if (scanning) void this.start();
@@ -983,8 +1075,10 @@ class Store {
   /** Radios that can do `f` at `hz` (on a signal `widthHz` wide), best first: free ones before busy ones, then the one
    *  whose sweep is missed least. */
   radiosFor(f: Feature, hz: number, widthHz = 0): RadioId[] {
+    // a radio tunes to a signal on the edge of its range; a recording has only what is inside
+    const half = (r: RadioState) => (RADIOS[r.kind].file ? widthHz / 2 : 0);
     return Object.values(this.snap.radios)
-      .filter((r) => this.workers.has(r.id) && r.status !== "connecting" && does(r.kind, f, widthHz) && reaches(r, hz))
+      .filter((r) => this.workers.has(r.id) && r.status !== "connecting" && does(r.kind, f, widthHz) && reaches(r, hz - half(r)) && reaches(r, hz + half(r)))
       .sort(
         (a, b) =>
           Number(this.busyWith(a.id) !== null) - Number(this.busyWith(b.id) !== null) ||
@@ -1005,8 +1099,9 @@ class Store {
     const radios = Object.values(this.snap.radios);
     if (!radios.length) return tr("Connect a radio first.");
     if (radios.every((r) => r.status === "connecting")) return tr("The radio is still connecting.");
+    if (this.snap.playback) return tr("{freq} is outside the recording.", { freq: formatFreq(hz) });
     if (!radios.some((r) => does(r.kind, f, widthHz))) {
-      const kinds = RADIO_KINDS.filter((k) => does(k, f, widthHz)).map((k) => RADIOS[k].name);
+      const kinds = RADIO_KINDS.filter((k) => !RADIOS[k].file && does(k, f, widthHz)).map((k) => RADIOS[k].name);
       return tr("The connected radios can't do this yet. It needs {radios}.", { radios: new Intl.ListFormat(locale(), { type: "disjunction" }).format(kinds) });
     }
     return tr("{freq} is outside what the connected radios receive.", { freq: formatFreq(hz) });
@@ -1052,6 +1147,8 @@ class Store {
         // its clock as measured before, from the first sweep on
         this.sendClock(id, r.clock);
         if (this.snap.scanning) this.toRadio(id, { type: "scan", settings: this.sweepSettings() });
+        // whoever opens a recording wants to hear it
+        else if (this.snap.playback) void this.start();
         break;
       case "grid": {
         // the sweep started again on the same range (after a stop, say): what was measured and detected still fits
@@ -1116,6 +1213,7 @@ class Store {
         this.setRadio(id, { status: "error", error: m.message });
         break;
       case "closed":
+        this.closing.get(id)?.();
         break;
       case "antennaPower":
         this.setRadio(id, { antennaPower: m.on });
@@ -1468,7 +1566,7 @@ class Store {
     const round = !this.beginning.has(id) && this.due(id) !== null;
     if (round) this.beginning.add(id);
     void this.inventory
-      .record(id, signals, this.geo.position, round)
+      .record(id, signals, this.here, round)
       .then((rec) => {
         if (rec.saved) {
           this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -1579,7 +1677,7 @@ class Store {
     const r = this.snap.radios[id];
     const spec: RadioSpec = RADIOS[r.kind];
     if (!spec.features.has("capture") || !reaches(r, s.freq)) return false;
-    return probe ? spec.capture.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6 : capturable(s, e, spec);
+    return probe === "gnss" ? spec.capture.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6 : capturable(s, e, spec);
   }
 
   /** The detections of all radios that need a capture this one can make and that no list has yet, by target key. */
@@ -1601,11 +1699,15 @@ class Store {
     }
     // GPS, under the noise: a look at L1 now and then, if the scan covers it
     const st = this.snap.settings;
-    if (GNSS.hz >= st.loMhz * 1e6 && GNSS.hz <= st.hiMhz * 1e6) {
+    if (this.snap.playback || (GNSS.hz >= st.loMhz * 1e6 && GNSS.hz <= st.hiMhz * 1e6)) {
       const gps: Candidate = { s: gnssSignal(), e: [...this.inventory.emitters.values()].find((e) => e.identity?.class === "gps"), probe: "gnss" };
       const key = targetOf(gps.s, gps.e).key;
       if (!claimed.has(key) && !this.pool.has(key) && now - (this.tried.get(key) ?? 0) >= GNSS.everyMs && this.takes(id, gps)) found.set(key, gps);
     }
+    // a recording: all of it at once, as often, so that what only this look finds stays listed
+    const r = this.snap.radios[id];
+    if (RADIOS[r.kind].file && !claimed.has(WHOLE_KEY) && !this.pool.has(WHOLE_KEY) && now - (this.tried.get(WHOLE_KEY) ?? 0) >= GNSS.everyMs)
+      found.set(WHOLE_KEY, { s: wholeOf(r.minHz, r.maxHz), probe: "whole" });
     return found;
   }
 
@@ -1673,6 +1775,12 @@ class Store {
    *  LTE, navaids and GSM each at their own rate. */
   private jobsFor(id: RadioId, candidates: Candidate[]): CapturePlan[] {
     if (!candidates.length) return [];
+    // all of a recording: the way of whatever a signal as wide would be there
+    const whole = candidates.find((c) => c.probe === "whole");
+    if (whole) {
+      const rest = this.jobsFor(id, candidates.filter((c) => c !== whole));
+      return [...rest, ...this.jobsFor(id, [{ s: whole.s }]).map((j) => ({ ...j, targets: j.targets.map((t) => ({ ...t, key: WHOLE_KEY })) }))];
+    }
     const p = RADIOS[this.snap.radios[id].kind].capture;
     // radars: a pulse capture each; vehicles on 5.9 GHz above Wi-Fi's channels: one of their own on each ITS channel
     // (below, Wi-Fi's captures read them too)
@@ -1948,7 +2056,11 @@ class Store {
         // never seeing them
         const gps = key === GNSS_KEY || (key.startsWith("e") && this.inventory.emitters.get(Number(key.slice(1)))?.identity?.class === "gps");
         if (gps && !r.gnss?.satellites.length) continue;
-        if (key === GNSS_KEY) id = (await this.inventory.found(radio, gnssSignal(), this.geo.position)).id;
+        const state = this.snap.radios[radio];
+        const inWhole = key === WHOLE_KEY && state ? foundInWhole(r, wholeOf(state.minHz, state.maxHz), !state.signals.length) : null;
+        if (key === WHOLE_KEY && !inWhole) continue;
+        if (key === GNSS_KEY) id = (await this.inventory.found(radio, gnssSignal(), this.here)).id;
+        else if (inWhole) id = (this.inventory.match(inWhole) ?? (await this.inventory.found(radio, inWhole, this.here))).id;
         else if (key.startsWith("e")) id = Number(key.slice(1));
         else {
           const f = Number(key.slice(1)) * 1e3;
@@ -1981,10 +2093,12 @@ class Store {
           constellation: constellationAt(r, at),
           eye: r.eye,
         });
-        // the sweep never finds the satellites: the look keeps them listed, as an analysis keeps what it found
-        if (r.gnss?.satellites.length) {
+        // the sweep never finds the satellites, nor what fills a recording: the look keeps them listed, as an analysis
+        // keeps what it found
+        const listed = r.gnss?.satellites.length ? gnssSignal() : inWhole;
+        if (listed) {
           if (!this.heard.has(radio)) this.heard.set(radio, new Map());
-          this.heard.get(radio)!.set(id, { s: gnssSignal(), at: Date.now(), missed: 0 });
+          this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
         }
         // one line per transmitter, not per piece of a merged target
         if (notable && key === r.key.split("+")[0]) {
@@ -2309,7 +2423,7 @@ class Store {
     }
     this.skySavedAt = Date.now();
     this.set({ tracking: { radio: id, freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
-    const p = this.geo.position;
+    const p = this.here;
     this.toRadio(id, { type: "track", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
   }
 
@@ -2491,7 +2605,7 @@ class Store {
     this.aisBase = this.inventory.visit?.ais;
     this.aisSavedAt = Date.now();
     this.set({ ais: { radio: id, freqHz: AIS_HZ, summary: { ships: [], messages: 0 }, seconds: 0, live: false, startedAt: Date.now() } });
-    const p = this.geo.position;
+    const p = this.here;
     this.toRadio(id, { type: "ais", freqHz: AIS_HZ, around: p ? { lat: p.lat, lon: p.lon } : null });
   }
 
@@ -2585,7 +2699,7 @@ class Store {
     }
     this.sondeSavedAt = Date.now();
     this.set({ sonde: { radio: id, freqHz, emitterId, sondes: [], unnamed: null, frames: 0, seconds: 0, live: false, startedAt: Date.now() } });
-    const p = this.geo.position;
+    const p = this.here;
     this.toRadio(id, { type: "sonde", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
   }
 
@@ -2682,7 +2796,7 @@ class Store {
     this.aprsBase = new Map(this.inventory.aprs);
     this.aprsSavedAt = Date.now();
     this.set({ aprs: { radio: id, freqHz, stations: [], log: [], packets: 0, seconds: 0, live: false, startedAt: Date.now() } });
-    const p = this.geo.position;
+    const p = this.here;
     this.toRadio(id, { type: "aprs", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
   }
 
@@ -2762,7 +2876,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -2921,7 +3035,7 @@ class Store {
     const radios = this.readyRadios();
     if (!radios.length) return;
     // a new place waits for what the captures of the last one find
-    if (this.analysing() && this.visitNow().v !== this.inventory.visit) {
+    if (!this.snap.playback && this.analysing() && this.visitNow().v !== this.inventory.visit) {
       await this.analysed();
       if (this.snap.scanning) return;
     }
@@ -2929,7 +3043,8 @@ class Store {
     this.set({ scanning: true, sessionStart: Date.now() });
     this.freshLook();
     this.roundEnd = -Infinity;
-    const st = this.snap.settings;
+    // a recording has the one band
+    const st = this.snap.playback ? { loMhz: 0, hiMhz: Number.POSITIVE_INFINITY } : this.snap.settings;
     // what the radios reach of the range: an RTL-SDR alone scans 24–1766 MHz of "the whole band"
     const rs = radios.map((k) => this.snap.radios[k]);
     const lo = Math.max(st.loMhz, sweepsFrom(rs) / 1e6);
@@ -2947,7 +3062,7 @@ class Store {
       start: Date.now(),
       radios,
       settings: this.snap.settings,
-      place: this.geo.position ?? undefined,
+      place: this.here ?? undefined,
     });
   }
 
@@ -3158,10 +3273,10 @@ const MODE_S_HZ = 1090e6;
 const GNSS_KEY = `f${Math.round(GNSS.hz / 1e3)}`;
 
 /** GPS on L1 as a detection: the sweep never makes one, the satellites being under the noise. */
-function gnssSignal(): DetectedSignal {
-  const half = GNSS.widthHz / 2;
-  return { freq: GNSS.hz, freq_lo: GNSS.hz - half, freq_hi: GNSS.hz + half, peak_db: 0, mean_db: 0, activity: 1, kind: "continuous", bursts: 0, sweeps: 0, level_db: 0, clock_spur: false, line: false };
-}
+const gnssSignal = (): DetectedSignal => unseen(GNSS.hz, GNSS.widthHz);
+
+/** The target of the look at all of a recording. */
+const WHOLE_KEY = "whole";
 
 /** Mode S and the replies to modes A and C: pulses on 1090 MHz, a couple of megahertz wide at most. */
 const isModeS = (s: DetectedSignal) => Math.abs(s.freq - MODE_S_HZ) < 1.5e6 && s.freq_hi - s.freq_lo <= 3e6;

@@ -16,10 +16,16 @@ import { liveBands, store, useStore, type RadioState, type Snapshot } from "../s
 import { useTheme } from "../theme.ts";
 
 export type View = { lo: number; hi: number };
+/** The band of the recording that plays: there is nothing else to see then. */
+function playedView(): View | null {
+  const r = store.snap.playback && Object.values(store.snap.radios)[0];
+  return r && r.maxHz ? { lo: Math.max(r.minHz, r.maxHz / 1000), hi: r.maxHz } : null; // the axis has no 0 Hz
+}
 /** Zoom-out limit: down to 1 MHz, or to where a radio that receives below it begins. */
-export const fullView = (): View => ({ lo: Math.min(1e6, sweepsFrom(Object.values(store.snap.radios))), hi: 6e9 });
+export const fullView = (): View => playedView() ?? { lo: Math.min(1e6, sweepsFrom(Object.values(store.snap.radios))), hi: 6e9 };
 /** Start and reset view: below ~24 MHz little is heard, and on a log axis it would take 40% of the width. */
 export const DEFAULT_VIEW: View = { lo: 24e6, hi: 6e9 };
+export const resetView = (): View => playedView() ?? DEFAULT_VIEW;
 
 export type Hover = { hz: number; entry?: Entry; level?: number };
 
@@ -191,7 +197,7 @@ export function Dial({ segments, entries, selected, onSelect, height, rows, grid
       }}
       onPointerUp={mouse.up}
       onPointerLeave={() => hover(null)}
-      onDoubleClick={onView ? () => onView(DEFAULT_VIEW) : undefined}
+      onDoubleClick={onView ? () => onView(resetView()) : undefined}
     >
       <canvas ref={canvas} style={{ top: base - height, height }} aria-hidden="true" />
       {width > 0 && (
@@ -488,16 +494,17 @@ function paintSpectrum(el: HTMLCanvasElement, ax: Axis, height: number, range: n
 
 // ---------- zoom and pan ----------
 
-/** Keeps the view inside 1 MHz–6 GHz and no narrower than 0.05% (about 50 kHz at 100 MHz). */
+/** Keeps the view inside 1 MHz–6 GHz and no narrower than 0.05% (about 50 kHz at 100 MHz), or a tenth of a recording. */
 function clampView(v: View, anchor?: number): View {
   let { lo, hi } = v;
-  if (hi / lo < 1.0005) {
+  const full = fullView();
+  const least = Math.min(1.0005, (full.hi / full.lo) ** 0.1);
+  if (hi / lo < least) {
     const f = anchor ?? Math.sqrt(lo * hi);
-    lo = f / 1.00025;
-    hi = f * 1.00025;
+    lo = f / Math.sqrt(least);
+    hi = f * Math.sqrt(least);
   }
   const span = hi / lo;
-  const full = fullView();
   if (lo < full.lo) {
     lo = full.lo;
     hi = Math.min(full.hi, lo * span);
@@ -523,7 +530,7 @@ function keyView(e: KeyboardEvent, v: View, onView: (v: View) => void) {
     : e.key === "ArrowRight" ? pan(1)
     : e.key === "+" || e.key === "=" ? zoomed(v, 0.7)
     : e.key === "-" ? zoomed(v, 1 / 0.7)
-    : e.key === "0" || e.key === "Escape" ? DEFAULT_VIEW
+    : e.key === "0" || e.key === "Escape" ? resetView()
     : null;
   if (!next) return;
   onView(next);

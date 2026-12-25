@@ -28,7 +28,12 @@ pub struct Resampler {
     row: usize,
 }
 
-/// `to`/`from` in lowest terms. The rates are whole numbers of hertz or simple fractions of one (GSM's 13/6 MHz).
+/// The most rows a filter gets. The radios' rates need a few hundred at most, but a recording may come at any rate.
+const MAX_UP: u64 = 10_000;
+
+/// `to`/`from` in lowest terms. The rates are whole numbers of hertz or simple fractions of one (GSM's 13/6 MHz). Where
+/// that takes more than MAX_UP rows, the nearest ratio that does not: it is off by 50 millionths at the worst, as much as
+/// the clock of a cheap radio.
 fn ratio(from: f64, to: f64) -> (usize, usize) {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
@@ -37,22 +42,45 @@ fn ratio(from: f64, to: f64) -> (usize, usize) {
     let d = (1..=100).map(f64::from).find(|d| whole(from * d) && whole(to * d)).unwrap_or(1.0);
     let (a, b) = ((from * d).round().max(1.0) as u64, (to * d).round().max(1.0) as u64);
     let g = gcd(a, b);
-    ((b / g) as usize, (a / g) as usize)
+    let (up, down) = (b / g, a / g);
+    if up <= MAX_UP {
+        return (up as usize, down as usize);
+    }
+    // the convergents of its continued fraction, and the one between the last two that still fits
+    let off = |r: (u64, u64)| (r.0 as f64 / r.1 as f64 - up as f64 / down as f64).abs();
+    let (mut n, mut m) = (up, down);
+    let (mut last, mut best) = ((0, 1), (1, 0));
+    loop {
+        let k = (n / m).min((MAX_UP - last.0).checked_div(best.0).unwrap_or(u64::MAX));
+        let next = (k * best.0 + last.0, k * best.1 + last.1);
+        if k < n / m {
+            let r = if off(next) < off(best) { next } else { best };
+            return (r.0 as usize, r.1 as usize);
+        }
+        (last, best) = (best, next);
+        (n, m) = (m, n % m);
+    }
 }
 
 impl Resampler {
     pub fn new(from: f64, to: f64) -> Self {
+        let low = from.min(to);
+        Self::falling(from, to, PASS * low, (1.0 - PASS) * low)
+    }
+
+    /// Flat up to `pass_hz` from the centre and gone from `stop_hz` on. The further apart the two, the shorter the
+    /// filter.
+    pub fn falling(from: f64, to: f64, pass_hz: f64, stop_hz: f64) -> Self {
         let (up, down) = ratio(from, to);
         if up == down {
             return Self { up, down, taps: 0, rows: Vec::new(), i: Vec::new(), q: Vec::new(), at: 0, row: 0 };
         }
-        // Kaiser's formula for the length: the fall takes 1 - 2·PASS of the lower rate
-        let low = from.min(to);
-        let taps = ((STOP_DB - 7.95) / (14.36 * (1.0 - 2.0 * PASS)) * from / low).ceil() as usize;
+        // Kaiser's formula for the length
+        let taps = ((STOP_DB - 7.95) / 14.36 * from / (stop_hz - pass_hz)).ceil() as usize;
         let taps = taps.next_multiple_of(LANES);
         let n = up * taps;
         let win = kaiser(n, 0.1102 * (STOP_DB - 8.7));
-        let fc = 0.5 * low / (from * up as f64); // cycles a sample at the rate between, `up` times the input's
+        let fc = 0.5 * (pass_hz + stop_hz) / (from * up as f64); // cycles a sample at the rate between, `up` times the input's
         let h: Vec<f64> = (0..n)
             .map(|k| {
                 let t = k as f64 - (n - 1) as f64 / 2.0;
@@ -172,6 +200,16 @@ mod tests {
         assert_eq!(ratio(3e6, GSM), (13, 18));
         assert_eq!(ratio(768e3, 912e3), (19, 16));
         assert_eq!(ratio(3e6, 3e6), (1, 1));
+    }
+
+    #[test]
+    fn rates_without_a_simple_ratio_get_one_close_to_it() {
+        for (from, to) in [(2_399_999.0, 2.28e6), (2_083_333.0, 2.048e6), (1_234_567.0, 2.28e6), (19_999_999.0, 2e6), (1_999_901.0, 2e6)] {
+            let (up, down) = ratio(from, to);
+            assert!(up as u64 <= MAX_UP, "{from} to {to}: {up} rows");
+            let off = (up as f64 / down as f64 * from / to - 1.0) * 1e6;
+            assert!(off.abs() < 50.0, "{from} to {to}: {off} ppm");
+        }
     }
 
     #[test]

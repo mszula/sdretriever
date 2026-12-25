@@ -28,7 +28,7 @@ import { region } from "../region.ts";
 import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
-import { DAB_WIDTH_HZ, skyOf, store, useStore, type Watching } from "../store.ts";
+import { DAB_WIDTH_HZ, listenerAt, skyOf, store, useStore, type Watching } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
@@ -61,7 +61,7 @@ export function ScreenHeader({ id }: { id: ScreenId }) {
   const focused = snap.focus === id;
   return (
     <PageHead title={tr(screen.label)} kind={signatureOfScreen(id)} ink={inkOfScreen(id)} size={small ? 40 : 52} sub={tr(screen.about)}>
-      {screen.bands && (
+      {screen.bands && !snap.playback && (
         <Key light on={focused} icon="lamp" aria-pressed={focused} onClick={() => store.focusOn(focused ? null : id)}>
           {tr("Scan only these bands")}
         </Key>
@@ -582,7 +582,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const uatSky = uat ? recent(uat.identity!.uat!) : [];
-  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const home = listenerAt(snap);
   // on the same map: what flies low and slow says where it is on 868 MHz
   const marks = gliders.map(gliderMark).filter((a): a is Aircraft => !!a);
   const live = snap.sonde?.sondes ?? [];
@@ -840,7 +840,7 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
   const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
   const devices = all.filter((x) => !elsewhere(x.d.message));
   const sensing = snap.sensing;
-  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const home = listenerAt(snap);
   const placed = devices.filter((x) => isLora(x.d.message) && isPlaced(x.d.message));
   const map = placed.length > 0 && <LoraMap devices={placed} home={home} />;
   // what the monitor hears is listed right under its keys, not somewhere among the older devices, which go by kind

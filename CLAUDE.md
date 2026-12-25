@@ -24,6 +24,9 @@ describes each decoder.
     piece of work a round. What differs between them is a tuner (`tuner.ts`, `*-tuner.ts`).
   - `hardware-radio.ts` for radios that sweep on their own (HackRF): a queue of messages, and a watch over the stream.
     HackRF's own part is `hackrf-radio.ts` (gain, rates) and `hackrf-sweep.ts`.
+  A third one, `recording-radio.ts`, plays a file (`app/src/recordings.ts` reads it) as if it were a radio, the kind
+  `recording` with `file: true` in its spec. While it is open there are no other radios (`snap.playback`), and its
+  results belong to a visit with `recording` set.
 - `app/src/testing/`: made-up radios at the level of USB, and a clock, to run those workers in Node.
 - `app/src/store.ts`: the state of the app, the pool of radios and who does what.
 - `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to

@@ -17,8 +17,10 @@ const BIN_CHOICES = [25_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
 
 export function SettingsPanel() {
   const snap = useStore();
+  // a recording has no gain, no clock and no antenna of its own
+  const radios = Object.values(snap.radios).filter((r) => !RADIOS[r.kind].file);
   // the range is set in whole MHz: from 0 for a radio that receives below 1 MHz
-  const from = Math.min(1, Math.floor(sweepsFrom(Object.values(snap.radios)) / 1e6));
+  const from = Math.min(1, Math.floor(sweepsFrom(radios) / 1e6));
   return (
     <>
       <Part title={tr("Language")}>
@@ -29,7 +31,7 @@ export function SettingsPanel() {
       <ScanRange from={from} key={`${from}:${snap.presetId}:${snap.settings.loMhz}:${snap.settings.hiMhz}:${snap.settings.binHz}`} />
       <RegionSettings />
       <Gains />
-      <AntennaPower radios={Object.values(snap.radios)} />
+      <AntennaPower radios={radios} />
       <Part title={tr("Recognition")}>
         <Switch
           checked={snap.recognition.enabled}
@@ -47,8 +49,8 @@ export function SettingsPanel() {
         </Switch>
         {snap.skipKnown && <SkippedBands />}
       </Part>
-      <Fingerprints radios={Object.values(snap.radios)} scanning={snap.scanning} />
-      <Clocks radios={Object.values(snap.radios)} />
+      <Fingerprints radios={radios} scanning={snap.scanning} />
+      <Clocks radios={radios} />
       <LocationSettings />
       <GpsSettings gps={snap.gps} />
       <SavedSignals />

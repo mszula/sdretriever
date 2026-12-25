@@ -13,9 +13,9 @@ const RINGS_KM = [25, 50, 100, 150, 200, 300, 400, 600];
 const R = 84;
 
 export function ReachBlock({ aircraft, home }: { aircraft: Placed[]; home: Point | null }) {
-  const geo = useStore().geo.status;
+  const { geo, playback } = useStore();
   if (!home) {
-    if (geo !== "off" || !aircraft.some((a) => a.lat !== null || a.trail.length > 0)) return null;
+    if (geo.status !== "off" || playback || !aircraft.some((a) => a.lat !== null || a.trail.length > 0)) return null;
     return <Facts rows={[[tr("Antenna reach"), <LinkButton key="geo" onClick={() => store.geo.start()}>{tr("Turn on location")}</LinkButton>]]} />;
   }
   const r = reach(aircraft, home);

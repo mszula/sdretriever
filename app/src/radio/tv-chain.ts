@@ -99,11 +99,11 @@ export class TvChain {
     const samples = this.watch.take_sound();
     if (samples.length) {
       const meta = this.watch.sound_meta();
-      this.post({ type: "tvAudio", samples, meta }, [samples.buffer, meta.buffer]);
+      this.post({ type: "tvAudio", service: this.service, samples, meta }, [samples.buffer, meta.buffer]);
     }
     const data = this.watch.take_units();
     if (!data.length) return;
     const meta = this.watch.unit_meta();
-    this.post({ type: "tvVideo", data: data.buffer as ArrayBuffer, meta, codec: this.watch.codec() ?? null }, [data.buffer, meta.buffer]);
+    this.post({ type: "tvVideo", service: this.service, data: data.buffer as ArrayBuffer, meta, codec: this.watch.codec() ?? null }, [data.buffer, meta.buffer]);
   }
 }

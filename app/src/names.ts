@@ -12,7 +12,7 @@ import { drmName, serviceName } from "./drm.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
-import { DEFAULT_RADIO } from "./radio/radios.ts";
+import { DEFAULT_RADIO, kindOfId, RADIOS } from "./radio/radios.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
 import { kindShort, shownFreq, shownWidth, type Entry } from "./signals.ts";
 import { radioLabel, store, type Unchecked } from "./store.ts";
@@ -100,11 +100,17 @@ const UNCHECKED: Record<Unchecked, string | null> = {
   get wide() { return tr("too wide for the radio to record"); },
 };
 
+/** A recording, which has its name on top of the page: nothing else plays beside it. */
+const isFile = (radio: string): boolean => {
+  const kind = kindOfId(radio);
+  return kind !== null && !!RADIOS[kind].file;
+};
+
 /** What a decoder read, else how the signal looks: one line under the name. */
 export function entryFacts(e: Entry): string {
   return [
     readings(e) || [formatWidth(shownWidth(e)), kindShort(e.s), !e.identity && UNCHECKED[store.uncheckedWhy(e.s, e.radio)]].filter(Boolean).join(", "),
-    e.radio !== DEFAULT_RADIO && radioLabel(e.radio),
+    e.radio !== DEFAULT_RADIO && !isFile(e.radio) && radioLabel(e.radio),
     e.heardAt !== undefined && tr("found {when}", { when: ago(e.heardAt) }),
   ]
     .filter(Boolean)

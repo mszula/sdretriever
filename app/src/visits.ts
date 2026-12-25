@@ -16,6 +16,8 @@ export type Visit = {
   last: number;
   /** When the user last began it or came back to it by hand: their word goes before the guess below. */
   opened?: number;
+  /** Heard in a recording opened in the app, not on the air: which one (recordingKey). */
+  recording?: string;
   /** Where it began, when the location was known. */
   place?: Position;
   /** ACARS heard in it. */
@@ -31,8 +33,14 @@ export const SAME_PLACE_M = 5_000;
 
 const near = (a: Position, b: Position) => distanceM(a, b) <= SAME_PLACE_M + a.accuracy + b.accuracy;
 
-/** The visit new results belong to; null: none of these, begin another. `blank`: nothing was heard in the current
- *  one yet, so it gives way to a known place and serves as the new one otherwise. */
+/** What tells one recording from another: opened again, it goes back to its visit. */
+export const recordingKey = (r: { name: string; samples: { size: number } }): string => `${r.name}|${r.samples.size}`;
+
+/** The latest of the visits where the app listened to the air. */
+export const latestOnAir = (visits: Visit[]): Visit | null => visits.reduce<Visit | null>((a, v) => (v.recording !== undefined || (a && a.last >= v.last) ? a : v), null);
+
+/** The visit new results from the air belong to; null: none of these, begin another. `blank`: nothing was heard in the
+ *  current one yet, so it gives way to a known place and serves as the new one otherwise. */
 export function visitFor(visits: Visit[], current: Visit | null, here: Position | null, now: number, blank = false): Visit | null {
   if (current) {
     if (current.opened !== undefined && now - current.opened < VISIT_GAP_MS) return current;
@@ -41,7 +49,7 @@ export function visitFor(visits: Visit[], current: Visit | null, here: Position 
   }
   // back somewhere known, however long ago
   const known = visits
-    .filter((v) => here && v.place && near(here, v.place) && !(blank && v === current))
+    .filter((v) => here && v.place && v.recording === undefined && near(here, v.place) && !(blank && v === current))
     .sort((a, b) => b.last - a.last);
   return known[0] ?? (blank ? current : null);
 }

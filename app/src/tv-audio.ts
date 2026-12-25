@@ -1,7 +1,7 @@
 // Plays a programme's sound as the radio sends it on (store.onTv), decoded there from AC-3 or E-AC-3: each frame at
 // its presentation time on the clock the picture keeps (TvClock), frames back to back while they follow on.
 import type { TvAudioChunk } from "./store.ts";
-import { DELAY_MS, type TvClock } from "./tv-video.ts";
+import type { TvClock } from "./tv-video.ts";
 
 /** How far a frame may start from where the one before ends and still follow it on, s; past that it plays at its own
  *  time, and one already due is dropped. */
@@ -23,8 +23,6 @@ export class TvAudio {
   push(c: TvAudioChunk) {
     const ctx = this.context();
     if (!ctx || !this.gain) return;
-    // not allowed to play yet (no click on the page since it loaded): what comes now would only pile up
-    if (ctx.state !== "running") return;
     const now = performance.now();
     // what is scheduled now comes out of the speakers that much later
     const latency = ctx.outputLatency || ctx.baseLatency || 0;
@@ -33,10 +31,13 @@ export class TvAudio {
       const [pts, rate, n] = [c.meta[i], c.meta[i + 1], c.meta[i + 2]];
       const pcm = c.samples.subarray(o, o + 2 * n);
       o += 2 * n;
+      // the picture goes by the sound's clock whether or not it is heard
+      if (!Number.isNaN(pts)) this.clock.sound(pts / 1000, now, latency * 1000);
+      // not allowed to play yet (no click on the page since it loaded): what comes now would only pile up
+      if (ctx.state !== "running") continue;
       let start = this.next;
       if (!Number.isNaN(pts)) {
-        this.clock.offset ??= now + DELAY_MS - pts / 1000;
-        const at = ctx.currentTime + (pts / 1000 + this.clock.offset - now) / 1000 - latency;
+        const at = ctx.currentTime + this.clock.until(pts / 1000, now) / 1000 - latency;
         if (Math.abs(at - this.next) > SLACK_S) start = at;
       }
       if (start < ctx.currentTime) continue;

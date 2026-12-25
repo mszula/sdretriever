@@ -1,6 +1,6 @@
 // The top of every page: the glass, lit while a radio is connected, with what the radios are doing, the key that
 // starts the scan and the dial; and the keys of the pages, which hang from it.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 import { activityOf } from "../activity.ts";
 import { bandAt, bands as planBands } from "../bands.ts";
@@ -10,12 +10,13 @@ import { num, tr } from "../i18n.ts";
 import { inkOfScreen } from "../inks.ts";
 import { entryName, freqText } from "../names.ts";
 import { sweepsFrom } from "../radio/radios.ts";
+import { CannotOpen, RECORDING_FILES } from "../recordings.ts";
 import { href, isDemo, linkTo, select, type Page } from "../router.ts";
 import { NAV_SCREENS, SCREENS, dialOf, screenOf, type ScreenId } from "../screens.ts";
 import { kindShort, shownFreq, type Entry } from "../signals.ts";
 import { liveBands, PRESETS, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
-import { DEFAULT_VIEW, Dial, fullView, zoomed, type Hover, type View } from "./Dial.tsx";
+import { DEFAULT_VIEW, Dial, fullView, resetView, zoomed, type Hover, type View } from "./Dial.tsx";
 import { Logo } from "./Mark.tsx";
 import { IconButton, Key, LinkButton, SplitKey, Tag } from "./ui.tsx";
 
@@ -87,9 +88,12 @@ function useBrowserColour(ref: React.RefObject<HTMLElement | null>, lit: boolean
   }, [lit, theme]);
 }
 
-/** What the dial shows on a page: a service's bands, the view the user zoomed to, or everything the radios reach. */
+/** What the dial shows on a page: a service's bands, the view the user zoomed to, or everything the radios reach. Of a
+ *  recording, its own band on every page. */
 function useSegments(page: Page, entries: Entry[], radios: RadioState[], view: View): Segment[] {
-  const region = useStore().region.id;
+  const snap = useStore();
+  const region = snap.region.id;
+  const played = snap.playback !== null;
   const top = Math.max(0, ...radios.map((r) => r.maxHz)) || DEFAULT_VIEW.hi;
   const full = fullView();
   const lo = entries.some((e) => e.s.freq < DEFAULT_VIEW.lo) ? full.lo : DEFAULT_VIEW.lo;
@@ -97,9 +101,10 @@ function useSegments(page: Page, entries: Entry[], radios: RadioState[], view: V
   const key = mine.map((hz) => Math.round(hz / 1e5)).sort((a, b) => a - b).join(",");
   return useMemo(() => {
     if (page === "spectrum") return [view];
+    if (played) return [full];
     if (isService(page)) return withOutliers(dialOf(page), mine);
     return [{ lo, hi: Math.min(full.hi, top) }];
-  }, [page, view.lo, view.hi, key, lo, top, region]);
+  }, [page, view.lo, view.hi, key, lo, top, region, played]);
 }
 
 // ---------- what the radios are doing ----------
@@ -120,7 +125,7 @@ function endOf(snap: Snapshot, id: string): (() => void) | null {
 function RadioStatus() {
   const snap = useStore();
   const radios = Object.values(snap.radios);
-  const focus = snap.focus ? SCREENS.find((s) => s.id === snap.focus) : undefined;
+  const focus = snap.focus && !snap.playback ? SCREENS.find((s) => s.id === snap.focus) : undefined;
   const allBusy = snap.scanning && radios.length > 0 && radios.every((r) => store.busyWith(r.id) !== null);
   return (
     <div className="doing" role="group" aria-label={tr("What the radios are doing")}>
@@ -141,7 +146,7 @@ function RadioStatus() {
             </li>
           );
         })}
-        <Position g={snap.geo} />
+        {!snap.playback && <Position g={snap.geo} />}
       </ul>
       <div className="also">
         {allBusy && <span>{tr("The scan waits until you finish.")}</span>}
@@ -151,7 +156,9 @@ function RadioStatus() {
             <LinkButton onClick={() => store.focusOn(null)}>{tr("Scan the whole band")}</LinkButton>
           </span>
         )}
-        {isDemo() ? (
+        {snap.playback ? (
+          <LinkButton onClick={() => void store.closeRecording()}>{tr("Close the recording")}</LinkButton>
+        ) : isDemo() ? (
           <a className="link" href={import.meta.env.BASE_URL}>
             {tr("Leave the demo")}
           </a>
@@ -159,8 +166,33 @@ function RadioStatus() {
           // any number of radios, of any kind: each one sweeps, recognises and plays on its own
           snap.usbSupported && radios.length > 0 && <LinkButton onClick={() => void store.connect().catch(() => {})}>{tr("Connect another radio")}</LinkButton>
         )}
+        <OpenRecording />
       </div>
     </div>
+  );
+}
+
+/** Picks a recording and plays it in place of the radios. */
+function OpenRecording() {
+  const [problem, setProblem] = useState<string | null>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const open = async (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = [...(e.target.files ?? [])];
+    e.target.value = ""; // the same file can be picked again
+    if (!picked.length) return;
+    setProblem(null);
+    try {
+      await store.openRecording(picked);
+    } catch (err) {
+      setProblem(err instanceof CannotOpen ? tr(err.message) : tr("The file couldn't be read."));
+    }
+  };
+  return (
+    <>
+      <LinkButton onClick={() => files.current?.click()}>{tr("Open a recording")}</LinkButton>
+      <input ref={files} type="file" hidden multiple accept={RECORDING_FILES} onChange={(e) => void open(e)} />
+      {problem && <span role="alert">{problem}</span>}
+    </>
   );
 }
 
@@ -198,6 +230,14 @@ function scanText(snap: Snapshot): string {
 function ScanKey() {
   const snap = useStore();
   const radios = Object.values(snap.radios);
+  if (snap.playback) {
+    if (!radios.length) return null;
+    return (
+      <Key icon={snap.scanning ? "stop" : "play"} on={snap.scanning} onClick={() => (snap.scanning ? store.stop() : void store.start())}>
+        {snap.scanning ? tr("Stop") : tr("Play the recording")}
+      </Key>
+    );
+  }
   if (!radios.length) {
     if (!snap.usbSupported) return null;
     return <Key onClick={() => void store.connect().catch(() => {})}>{tr("Connect a radio")}</Key>;
@@ -232,7 +272,8 @@ function ScanKey() {
 
 function Readout({ hover, view, onView }: { hover: Hover | null; view: View; onView: (v: View) => void }) {
   const snap = useStore();
-  const whole = view.lo === DEFAULT_VIEW.lo && view.hi === DEFAULT_VIEW.hi;
+  const all = resetView();
+  const whole = view.lo === all.lo && view.hi === all.hi;
   // a session hears a couple of MHz: on a wide view that is a sliver, so one click brings it close
   const live = liveBands(snap)[0];
   const around = live && { lo: live.lo - (live.hi - live.lo) / 2, hi: live.hi + (live.hi - live.lo) / 2 };
@@ -248,7 +289,7 @@ function Readout({ hover, view, onView }: { hover: Hover | null; view: View; onV
       <span className="txt">{facts ? facts.filter(Boolean).join(", ") : tr("Scroll to zoom, drag to pan, double-click to see it all.")}</span>
       <span className="acts">
         {around && !there && <LinkButton onClick={() => onView(around)}>{tr("Show the live band")}</LinkButton>}
-        {!whole && <LinkButton onClick={() => onView(DEFAULT_VIEW)}>{tr("Full range")}</LinkButton>}
+        {!whole && <LinkButton onClick={() => onView(all)}>{tr("Full range")}</LinkButton>}
         <IconButton icon="minus" label={tr("Zoom out")} onClick={() => onView(zoomed(view, 1 / 0.6))} />
         <IconButton icon="plus" label={tr("Zoom in")} onClick={() => onView(zoomed(view, 0.6))} />
       </span>

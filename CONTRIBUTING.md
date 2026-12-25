@@ -21,7 +21,7 @@ npm run dev
 ```
 
 You don't need a radio for most of the work. <http://localhost:5180/app?demo> runs the whole app on a synthetic HackRF:
-the sweep, the detector, recognition and the decoders are the real ones.
+the sweep, the detector, recognition and the decoders are the real ones. "Open a recording" does the same with a file.
 
 After a change in `dsp/`, run `npm run dsp` to rebuild the WASM module. `npm run serve` starts Vite alone, without
 rebuilding anything.

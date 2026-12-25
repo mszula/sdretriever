@@ -8,7 +8,7 @@ import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
-import { mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
+import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
@@ -34,7 +34,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 51;
+export const RECOGNITION_VERSION = 52;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -405,7 +405,7 @@ export class Inventory {
     const last = kept ?? [...this.visits.values()].sort((a, b) => b.last - a.last)[0];
     // ones begun and left with nothing heard
     for (const v of this.visits.values()) {
-      if (v === last || v.name || this.heardIn(v.id)) continue;
+      if (v === last || (v.name && v.recording === undefined) || this.heardIn(v.id)) continue;
       this.visits.delete(v.id);
       await this.db.delete("visits", v.id);
     }
@@ -431,12 +431,12 @@ export class Inventory {
     return [...this.visits.values()].filter((v) => v !== this.visit && this.heardIn(v.id)).sort((a, b) => b.last - a.last);
   }
 
-  /** Begins a visit; what is heard from now on is its own. */
-  beginVisit(place: Position | null): Visit {
+  /** Begins a visit; what is heard from now on is its own. `more`: what else there is to say about it. */
+  beginVisit(place: Position | null, more: Partial<Visit> = {}): Visit {
     const now = Date.now();
     let id = now;
     while (this.visits.has(id)) id++;
-    const v: Visit = { id, start: now, last: now, ...(place ? { place: { ...place } } : {}) };
+    const v: Visit = { id, start: now, last: now, ...(place ? { place: { ...place } } : {}), ...more };
     this.enter(v);
     void this.db.put("visits", v);
     return v;
@@ -765,6 +765,7 @@ export class Inventory {
     }
     if (ism?.length) e.identity.ism = { devices: mergeDevices(old?.ism?.devices ?? [], ism, now), at: now };
     if (rds) e.rds = mergeRds(e.rds, rds);
+    else if (old && old.v !== RECOGNITION_VERSION) e.rds = keepRds(e.rds, e.identity.class);
     e.gone = goneAfter(e, freq.stands ?? null, freq.alone ?? true);
     e.tries = waitsForMore(e) ? (e.tries ?? 0) + 1 : 0;
     await this.db.put("emitters", e);

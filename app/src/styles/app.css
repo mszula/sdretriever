@@ -10,11 +10,12 @@
 /* ---------- the top of the glass ---------- */
 .top { display: flex; align-items: center; gap: 24px; min-height: 68px; padding: 14px var(--gutter) 6px; }
 .top .logo { font-size: 25px; }
-.top .doing { flex: 1; grid-template-columns: minmax(0, 1fr); justify-items: end; text-align: right; min-width: 0; }
+.top .doing { flex: 1; grid-template-columns: minmax(0, 1fr); justify-items: end; justify-content: end; text-align: right; min-width: 0; }
 .top .doing ul { max-width: 100%; min-width: 0; }
 .top .doing li { max-width: 100%; }
 .top .doing .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top .doing .also { display: flex; flex-wrap: wrap; justify-content: inherit; gap: 0 18px; margin-top: 2px; font-size: 13px; line-height: 20px; }
+.top .doing .also [role="alert"] { flex: 1 0 100%; }
 .scale { padding: 0 var(--gutter); }
 
 /* ---------- pages ---------- */
@@ -207,7 +208,7 @@
   /* the words get a line of their own, so that they are never cut and the dial doesn't jump */
   .top .doing li { flex-wrap: wrap; row-gap: 0; }
   .top .doing .txt { order: 1; flex: 1 0 100%; white-space: normal; }
-  .top .doing { order: 3; flex-basis: 100%; justify-items: start; text-align: left; }
+  .top .doing { order: 3; flex-basis: 100%; justify-items: start; justify-content: start; text-align: left; }
   .top .split { flex: 1 0 100%; }
   .top .split .key:first-child { flex: 1; }
   .pages a { height: 46px; padding: 0 14px; font-stretch: 93%; }

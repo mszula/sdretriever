@@ -7,7 +7,7 @@ import { AIS_HZ, flagName, isBeacon, mmsiText, shipKind, shipMoves, shipName, sh
 import { formatFreq } from "../bands.ts";
 import { ago, getLang, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
-import { store, useStore } from "../store.ts";
+import { listenerAt, store, useStore } from "../store.ts";
 import { arrow, escape, homeMark, named, paint, shape, useMap, type Point } from "./map.ts";
 import { Reads, Tool } from "./parts.tsx";
 import { JobKey, Part, Why } from "./ui.tsx";
@@ -103,10 +103,7 @@ function Ships({ ships, home }: { ships: AisSaved[]; home: Point | null }) {
   );
 }
 
-const useHome = (): Point | null => {
-  const { geo } = useStore();
-  return geo.status === "ok" ? { lat: geo.position.lat, lon: geo.position.lon } : null;
-};
+const useHome = (): Point | null => listenerAt(useStore());
 
 /** The AIS part of the Radio comms screen. */
 export function AisSection() {

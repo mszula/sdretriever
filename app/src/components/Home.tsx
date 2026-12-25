@@ -67,7 +67,7 @@ export function Home({ entries }: { entries: Entry[] }) {
   return (
     <>
       <PageHead
-        title={tr("Around you")}
+        title={snap.playback?.name ?? tr("Around you")}
         sub={
           <>
             <p>
@@ -75,13 +75,15 @@ export function Home({ entries }: { entries: Entry[] }) {
                 ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
                 : snap.scanning
                   ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
+                  : snap.playback
+                    ? tr("Play the recording and the signals in it show up here.")
                   : !radios.length
                     ? tr("Connect a HackRF or an RTL-SDR to start.")
                   : onlySticks
                     ? tr("The radio is ready. RTL-SDR retunes step by step, so a sweep of its whole range takes over a minute. Then it recognises the signals it found, one by one.")
                     : tr("The radio is ready. It sweeps the band for about half a minute, then recognises the signals it found, one by one.")}
             </p>
-            <ThisVisit />
+            {!snap.playback && <ThisVisit />}
           </>
         }
       />
@@ -90,7 +92,7 @@ export function Home({ entries }: { entries: Entry[] }) {
           {still && digests.length > 0 && (
             <div className="before">
               <h2 className="t-heading">{tr("Heard before")}</h2>
-              <p className="muted">{tr("From earlier scans in this session. Start the scan to see what's on the air now.")}</p>
+              {!snap.playback && <p className="muted">{tr("From earlier scans in this session. Start the scan to see what's on the air now.")}</p>}
             </div>
           )}
           {digests.map(({ sc, d }) => (
@@ -139,7 +141,7 @@ function ThisVisit() {
   if (!visit) return null;
   if (renaming) return <RenameVisit visit={visit} onDone={() => setRenaming(false)} />;
   const blank = !store.inventory.heardIn(visit.id) && !snap.scanning;
-  const before = blank ? store.inventory.earlierVisits()[0] : undefined;
+  const before = blank ? store.inventory.earlierVisits().find((v) => v.recording === undefined) : undefined;
   if (blank) {
     return (
       <p className="acts">
@@ -247,7 +249,8 @@ function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; na
         <RenameVisit visit={visit} onDone={() => setRenaming(false)} />
       ) : (
         <div className="line">
-          <Button onClick={() => void store.switchVisit(visit.id)}>{tr("Continue this session")}</Button>
+          {/* a recording's goes on when the recording is opened again */}
+          {visit.recording === undefined && <Button onClick={() => void store.switchVisit(visit.id)}>{tr("Continue this session")}</Button>}
           <Button onClick={() => setRenaming(true)}>{tr("Rename")}</Button>
           <Button
             onClick={() => {

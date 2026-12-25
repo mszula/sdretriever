@@ -4,6 +4,7 @@ import { AIRSPY, HYDRASDR } from "./airspy.ts";
 import { AIRSPYHF } from "./airspyhf.ts";
 import { HACKRF, LNA_STEPS } from "./hackrf.ts";
 import type { RadioId } from "./protocol.ts";
+import { RECORDING } from "./recording.ts";
 import { RTLSDR } from "./rtlsdr.ts";
 import { SOFTWARE_FROM_HZ, type RadioSpec } from "./spec.ts";
 
@@ -20,6 +21,8 @@ export const RADIOS = {
   airspy: { ...AIRSPY, worker: () => new Worker(new URL("./airspy.worker.ts", import.meta.url), { type: "module" }) },
   airspyhf: { ...AIRSPYHF, worker: () => new Worker(new URL("./airspyhf.worker.ts", import.meta.url), { type: "module" }) },
   hydrasdr: { ...HYDRASDR, worker: () => new Worker(new URL("./hydrasdr.worker.ts", import.meta.url), { type: "module" }) },
+  // a file opened in the app
+  recording: { ...RECORDING, worker: () => new Worker(new URL("./recording.worker.ts", import.meta.url), { type: "module" }) },
 } satisfies Record<string, Radio>;
 
 export type RadioKind = keyof typeof RADIOS;

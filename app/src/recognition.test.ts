@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Emitter } from "./inventory.ts";
-import type { DetectedSignal } from "./radio/protocol.ts";
-import { goneAfter, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, ownLine, quick, urges, waitsForMore, type Candidate } from "./recognition.ts";
+import type { DetectedSignal, Identified } from "./radio/protocol.ts";
+import { foundInWhole, goneAfter, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, ownLine, quick, urges, waitsForMore, wholeOf, type Candidate } from "./recognition.ts";
 
 const V = 1;
 const MIN = 60_000;
@@ -145,4 +145,19 @@ test("a target's other captures come along, and one for nothing on the list is n
   // a 5G block's captures each look at their own part of it
   const parts = [3.64e9, 3.651e9, 3.662e9].map((freqHz) => ({ seconds: 0.08, targets: [{ ...target("e5"), freqHz }] }));
   assert.deepEqual(new Set(nextCaptures([c, ...parts], list(["e5", { s: signal() }]))), new Set(parts));
+});
+
+test("a look at all of a recording speaks for what a decoder placed, or for what is alone there", () => {
+  const whole = wholeOf(226e6, 228e6);
+  assert.deepEqual([whole.freq, whole.freq_lo, whole.freq_hi], [227e6, 226.25e6, 227.75e6]);
+  const says = (o: object, family = "broadcast") => ({ classification: { class: "x", family, confidence: 0.9, evidence: [{ key: "snr_db", value: 12 }] }, lte: [], freq_hz: null, channel_hz: null, ...o }) as unknown as Identified;
+  const dab = foundInWhole(says({ freq_hz: 227.361e6, channel_hz: 227.36e6 }), whole, false)!;
+  assert.deepEqual([dab.freq, dab.freq_hi - dab.freq_lo, dab.peak_db], [227.36e6, 1.5e6, 12]);
+  // of an LTE carrier, its own width
+  const lte = foundInWhole(says({ channel_hz: 803.5e6, lte: [{ freq_hz: 795.5e6, occupied_hz: 9e6 }, { freq_hz: 803.5e6, occupied_hz: 4.5e6 }] }), wholeOf(791e6, 811e6), false)!;
+  assert.deepEqual([lte.freq_lo, lte.freq_hi], [801.25e6, 805.75e6]);
+  // features alone: of the only thing there, not of several together
+  assert.equal(foundInWhole(says({}), whole, false), null);
+  assert.equal(foundInWhole(says({}), whole, true)?.freq, 227e6);
+  assert.equal(foundInWhole(says({ channel_hz: 227.36e6 }, "unknown"), whole, true), null);
 });

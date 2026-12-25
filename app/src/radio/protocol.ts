@@ -1,5 +1,7 @@
 // Messages between the main thread and the radio / analysis workers.
 
+import type { Recording } from "../recordings.ts";
+
 /** One connected radio: its kind (radios.ts) for the first of each ("hackrf", "rtlsdr"), then "rtlsdr-2", "rtlsdr-3"…, so
  *  fingerprints and sessions saved before several radios of a kind were possible still match. */
 export type RadioId = string;
@@ -25,8 +27,9 @@ export type ScanSettings = {
 export type Grid = { startHz: number; binHz: number; bins: number };
 
 export type ToRadio =
-  /** `nth`: which of the devices with these ids and serial (cheap RTL sticks all say "00000001"). */
-  | { type: "open"; vendorId: number; productId: number; serial: string; nth?: number }
+  /** `nth`: which of the devices with these ids and serial (cheap RTL sticks all say "00000001"). `recording`: what to
+   *  play, for the one that is no device. */
+  | { type: "open"; vendorId: number; productId: number; serial: string; nth?: number; recording?: Recording }
   | { type: "scan"; settings: ScanSettings }
   /** New gains for the running sweep, applied on the fly. */
   | { type: "gains"; hackrf: HackrfGains; rtlGain: number | null }
@@ -127,11 +130,12 @@ export type FromRadio =
    *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
   | { type: "tvStatus"; status: TvStatus; decodeMs: number | null; frameMs: number | null; workers: number }
   /** The programme's video since the last: access units end to end, `meta` three numbers each (length, 1 where
-   *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known. */
-  | { type: "tvVideo"; data: ArrayBuffer; meta: Float64Array; codec: string | null }
+   *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known. `service`: whose it
+   *  is, since the last of one programme may come after another was chosen. */
+  | { type: "tvVideo"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: string | null }
   /** The programme's sound since the last, decoded (AC-3, E-AC-3): stereo interleaved, frame after frame, `meta`
    *  three numbers a frame (presentation time of its first sample in µs or NaN, sample rate, samples a channel). */
-  | { type: "tvAudio"; samples: Float32Array; meta: Float64Array }
+  | { type: "tvAudio"; service: number | null; samples: Float32Array; meta: Float64Array }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }

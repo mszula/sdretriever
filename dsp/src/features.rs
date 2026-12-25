@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::detector::AROUND_HZ;
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::fm::{Mixer, mpx_of};
-use crate::rds::decode_mpx;
+use crate::rds::{MIN_PILOT_DB, decode_mpx};
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Envelope {
@@ -167,7 +167,7 @@ pub fn analyze(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Feat
         None
     };
     // not for OFDM or a station with a stereo pilot
-    let broadcast = fm.as_ref().is_some_and(|f| f.pilot_snr_db > 10.0 || f.rds_groups > 0);
+    let broadcast = fm.as_ref().is_some_and(|f| f.pilot_snr_db > MIN_PILOT_DB as f32);
     let mut f = Features { width_hz: width as f32, snr_db, flatness, carrier_db: carrier, envelope, ofdm, fm, ..Default::default() };
     // The sweep sees a signal through bins tens of kHz wide: a narrow one's target can be many times wider than it and
     // its frequency off the signal's middle. Such a signal is found again near its target, and what it looks like is

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Footer } from "./components/About.tsx";
-import { DEFAULT_VIEW, fullView, type View } from "./components/Dial.tsx";
+import { fullView, resetView, type View } from "./components/Dial.tsx";
 import { Glass } from "./components/Glass.tsx";
 import { Home } from "./components/Home.tsx";
 import { Journal } from "./components/Journal.tsx";
@@ -32,7 +32,7 @@ function title(page: Page): string {
 export function App() {
   const snap = useStore();
   const { page, selection } = useRoute();
-  const [view, setView] = useState<View>(DEFAULT_VIEW);
+  const [view, setView] = useState<View>(resetView);
   const [showSpurs, setShowSpurs] = useState(false);
 
   const entries = useMemo(
@@ -43,6 +43,10 @@ export function App() {
   const selected = findEntry(entries, selection);
   const lit = Object.keys(snap.radios).length > 0;
   useWayIn(page, lit);
+
+  // a recording has a band of its own, and the view moves onto it and back
+  const { lo, hi } = resetView();
+  useEffect(() => setView({ lo, hi }), [lo, hi]);
 
   useEffect(() => {
     if (page !== "landing") keepLang();

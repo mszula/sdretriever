@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cellMessageKind, cellMessages, mergePages, mergeRds, mergeWeather, trafficText } from "./bulletins.ts";
+import { cellMessageKind, cellMessages, keepRds, mergePages, mergeRds, mergeWeather, trafficText } from "./bulletins.ts";
 import type { BroadcastPage, RdsStation } from "./radio/protocol.ts";
 
 const page = (o: Partial<BroadcastPage> = {}): BroadcastPage => ({ id: 50, serial: 16, kind: "info", language: "en", page: 1, of: 1, text: "Hello", ...o });
@@ -41,4 +41,14 @@ test("a capture too short to hear traffic keeps what an earlier one heard, for t
   assert.deepEqual([kept.rt, kept.tmc, kept.traffic], ["new", true, jam]);
   assert.deepEqual(mergeRds(station(2, jam, "old"), station(1, [], "new")).traffic, []);
   assert.deepEqual(mergeRds(station(1, jam, "old"), station(1, [{ kind: "closed", count: 1 }], "new")).traffic, [{ kind: "closed", count: 1 }]);
+});
+
+test("a programme code that chance bits gave goes, a station that was read stays", () => {
+  const station = (ps: string, rt = "") => ({ pi: 0x1234, ps, rt }) as RdsStation;
+  const [code, name, text] = [station("        "), station("DEMO    "), station("        ", "a text")];
+  assert.equal(keepRds(code, "fm_wide"), undefined);
+  assert.equal(keepRds(code, "fm_broadcast"), code);
+  assert.equal(keepRds(name, "unknown"), name);
+  assert.equal(keepRds(text, "unknown"), text);
+  assert.equal(keepRds(undefined, "unknown"), undefined);
 });

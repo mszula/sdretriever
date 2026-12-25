@@ -9,7 +9,7 @@ import { ago, clock, getLang, tr, trn } from "../i18n.ts";
 import { APRS_CHANNELS, aprsHz, regionAprsHz } from "../region.ts";
 import type { AprsSaved } from "../inventory.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
-import { store, useStore, type AprsSession } from "../store.ts";
+import { listenerAt, store, useStore, type AprsSession } from "../store.ts";
 import { arrow, escape, homeMark, named, paint, shape, useMap, type Point } from "./map.ts";
 import { Reads, Tool } from "./parts.tsx";
 import { JobKey, Part, Select, Why } from "./ui.tsx";
@@ -98,7 +98,7 @@ export function AprsSection() {
   const snap = useStore();
   const a = snap.aprs;
   const stations = aprsStations(a);
-  const home = snap.geo.status === "ok" ? { lat: snap.geo.position.lat, lon: snap.geo.position.lon } : null;
+  const home = listenerAt(snap);
   const live = a?.live ?? false;
   const minutes = a ? Math.floor(a.seconds / 60) : 0;
   let text: string;

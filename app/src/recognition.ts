@@ -3,12 +3,31 @@
 // gone through to its end. What turns up meanwhile waits for the next round, so the list only gets shorter.
 import { nrNames } from "./carriers.ts";
 import type { Emitter } from "./inventory.ts";
-import type { CaptureTarget, DetectedSignal } from "./radio/protocol.ts";
+import type { CaptureTarget, DetectedSignal, Identified } from "./radio/protocol.ts";
 import { RADIOS, type RadioKind } from "./radio/radios.ts";
 
 /** A detection to capture, and the known emitter it belongs to. `probe`: no detection, a look where the sweep cannot
- *  see (GPS under the noise). */
-export type Candidate = { s: DetectedSignal; e?: Emitter; probe?: "gnss" };
+ *  see: GPS under the noise, or all of a recording at once. */
+export type Candidate = { s: DetectedSignal; e?: Emitter; probe?: "gnss" | "whole" };
+
+/** A detection made up for a transmitter the sweep does not find. */
+export function unseen(freq: number, widthHz: number, peakDb = 0): DetectedSignal {
+  return { freq, freq_lo: freq - widthHz / 2, freq_hi: freq + widthHz / 2, peak_db: peakDb, mean_db: peakDb, activity: 1, kind: "continuous", bursts: 0, sweeps: 0, level_db: 0, clock_spur: false, line: false };
+}
+
+/** All of a recording as one signal. A carrier that fills it (a DAB ensemble, a TV channel) has no floor beside it to
+ *  stand out of, so the detector says nothing. */
+export const wholeOf = (loHz: number, hiHz: number): DetectedSignal => unseen((loHz + hiHz) / 2, 0.75 * (hiHz - loHz));
+
+/** The transmitter that a look at all of a recording (`whole`) found; null when it found none. A decoder has to say where
+ *  it is, or nothing else be there (`alone`): the features of the whole are those of everything in it. */
+export function foundInWhole(r: Identified, whole: DetectedSignal, alone: boolean): DetectedSignal | null {
+  const at = r.channel_hz ?? r.freq_hz;
+  if (r.classification.family === "unknown" || (at === null && !alone)) return null;
+  const freq = at ?? whole.freq;
+  const width = r.width_hz ?? r.lte.find((c) => Math.abs(c.freq_hz - freq) < 100e3)?.occupied_hz;
+  return unseen(freq, width || whole.freq_hi - whole.freq_lo, Math.max(0, r.classification.evidence.find((e) => e.key === "snr_db")?.value ?? 0));
+}
 
 /** A radio's sweeping since its last round: since when, and how many whole sweeps. */
 export type Look = { since: number; sweeps: number };

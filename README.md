@@ -18,7 +18,8 @@ is no server and no account, and what you receive stays on your computer.
 
 ## Try it
 
-You can look around without a radio. The demo runs the whole app on a synthetic HackRF, in any modern browser.
+You can look around without a radio. The demo runs the whole app on a synthetic HackRF, in any modern browser, and
+"Open a recording" plays a file in place of a radio.
 
 You need:
 
@@ -72,6 +73,11 @@ A signal is identified by its features (width, envelope, symbol timing) and conf
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
 USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). While you listen, the receiver can show the level large,
 with its peak, the last minute and a beep that rises with it, to walk towards the transmitter.
+
+Recordings from SDRetriever or another program open in the app and are recognised, played and decoded like the air:
+SigMF, WAV with I and Q in its two channels, and raw samples (`.cs8`, `.cu8`, `.cs16`, `.cf32` and the like) named after
+their frequency and sample rate, such as `433.92MHz_2.4MSps.cs8`. Each one keeps its results in a session of its own.
+The file is not uploaded anywhere.
 
 [docs/decoders.md](docs/decoders.md) describes each decoder, with a command to run it on a recording.
 
