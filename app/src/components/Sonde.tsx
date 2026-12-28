@@ -7,7 +7,7 @@ import { compass, formatDistance, offset } from "../locate.ts";
 import type { Sonde } from "../radio/protocol.ts";
 import { sondeName } from "../sonde.ts";
 import { listenerAt, store, useStore } from "../store.ts";
-import { INK, estimateIcon, homeMark, paint, useMap, type Point } from "./map.ts";
+import { INK, escape, estimateIcon, homeMark, paint, useMap, type Point } from "./map.ts";
 import { Reads } from "./parts.tsx";
 import { JobKey } from "./ui.tsx";
 
@@ -26,7 +26,7 @@ function SondeMap({ sonde, home }: { sonde: Sonde; home: Point | null }) {
     if (pts.length > 1) L.polyline(pts, { color: paint("air"), weight: 2.5, opacity: 0.8 }).addTo(g);
     if (f.lat !== null && f.lon !== null) {
       L.circleMarker([f.lat, f.lon], { radius: 7, color: "var(--surface)", weight: 2, fillColor: paint("air"), fillOpacity: 1 })
-        .bindTooltip(`${sondeName(sonde)}${f.alt_m !== null ? `, ${Math.round(f.alt_m)} m` : ""}`, { permanent: true, direction: "right", offset: [8, 0] })
+        .bindTooltip(`${escape(sondeName(sonde))}${f.alt_m !== null ? `, ${Math.round(f.alt_m)} m` : ""}`, { permanent: true, direction: "right", offset: [8, 0] })
         .addTo(g);
     }
     if (sonde.landing) {

@@ -49,9 +49,9 @@ export function homeMark(home: Point): L.CircleMarker {
   return L.circleMarker([home.lat, home.lon], { radius: 6, color: INK, weight: 2.5, fillColor: "var(--lamp)", fillOpacity: 1 }).bindTooltip(tr("You"));
 }
 
-/** An arrowhead pointing along a course. */
+/** An arrowhead pointing along a course (a number even where a copy that was read in holds something else). */
 export const arrow = (colour: string, deg: number, size = 22) =>
-  `<svg viewBox="-11 -11 22 22" width="${size}" height="${size}" style="transform: rotate(${deg}deg)" aria-hidden="true">` +
+  `<svg viewBox="-11 -11 22 22" width="${size}" height="${size}" style="transform: rotate(${Number(deg)}deg)" aria-hidden="true">` +
   `<path d="M0 -10 L6 8 L0 4 L-6 8 Z" fill="${colour}" stroke="${HALO}" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
 
 /** A shape of its own, in the middle of a 20 px mark. */

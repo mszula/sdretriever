@@ -260,7 +260,9 @@ Chrome, localhost (Vite)
    without internet. Each observation saves the position and its accuracy. Done (`gps.ts`, `nmea.ts`).
 7. **Offline.** A PWA with a service worker, so it works in the field without a network. Static data (band plan,
    UKE databases) is in the package; the map background needs a network or a previously saved area.
-8. **Export.** The database to JSON and recordings in SigMF, so that nothing is kept only in the browser.
+8. **Export.** The database to JSON and recordings in SigMF, so that nothing is kept only in the browser. The JSON can
+   be read back (`copy.ts`), in this browser or another. It only adds: of a signal known on both sides the state heard
+   later stays, with what only the other knows. It may be somebody else's file, so what it holds is not trusted.
 9. **Playing recordings.** A file takes the place of all radios while it is open, so that what comes from it never mixes
    with the air: it has a visit of its own, no position, and says nothing about what went silent. It plays over and over
    at the speed it was recorded. The detector looks for what stands out of the noise, and a carrier that fills the

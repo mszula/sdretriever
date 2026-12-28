@@ -20,6 +20,7 @@ import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AisHeard } from "./ais.ts";
 import { cellQuality, keepLteCell, mergeNbiot } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
+import { asOneVisit, COPY_VERSION, joined, joinEmitters, joinVisits, pairs, type Rows } from "./copy.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
@@ -331,19 +332,14 @@ async function upgrade(
     db.deleteObjectStore("devices");
     db.createObjectStore("aprs", { keyPath: ["visit", "call"] });
     db.createObjectStore("devices", { keyPath: ["visit", "key"] });
-    // what was heard before visits were told apart makes one
-    const times = [
-      ...emitters.flatMap((e) => [e.firstSeen, e.lastSeen]),
-      ...aprs.flatMap((a) => [a.first, a.last]),
-      ...devices.flatMap((d) => [d.first, d.last]),
-    ];
-    if (!times.length) return;
-    const id = times.reduce((a, b) => Math.min(a, b));
-    void tx.objectStore("visits").put({ id, start: id, last: times.reduce((a, b) => Math.max(a, b)) });
-    for (const e of emitters) void tx.objectStore("emitters").put({ ...e, visit: id });
-    for (const ev of events) void tx.objectStore("events").put({ ...ev, visit: id });
-    for (const a of aprs) void tx.objectStore("aprs").put({ ...a, visit: id });
-    for (const d of devices) void tx.objectStore("devices").put({ ...d, visit: id });
+    const rows = { visits: [] as Visit[], emitters, events, aprs, devices };
+    asOneVisit(rows);
+    if (!rows.visits.length) return;
+    for (const v of rows.visits) void tx.objectStore("visits").put(v);
+    for (const e of emitters) void tx.objectStore("emitters").put(e);
+    for (const ev of events) void tx.objectStore("events").put(ev);
+    for (const a of aprs) void tx.objectStore("aprs").put(a);
+    for (const d of devices) void tx.objectStore("devices").put(d);
   }
 }
 
@@ -902,7 +898,66 @@ export class Inventory {
       this.db.getAll("aprs"),
       this.db.getAll("devices"),
     ]);
-    return JSON.stringify({ format: "sdretriever-inventory/5", exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices });
+    return JSON.stringify({ format: `sdretriever-inventory/${COPY_VERSION}`, exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices });
+  }
+
+  /** Adds what a copy holds to what is here, all of it or, on an error, nothing; returns how many signals are new. */
+  async add(copy: Rows): Promise<number> {
+    const [sessions, events] = await Promise.all([this.db.getAll("sessions"), this.db.getAll("events")]);
+    const begun = new Set(sessions.map((s) => s.start));
+    const line = (ev: JournalEvent) => `${ev.at}|${ev.kind}|${ev.freq}|${ev.name}`;
+    const written = new Set(events.map(line));
+    const known = new Map<Emitter, Emitter>();
+    for (const v of copy.visits) for (const p of pairs(this.shelfOf(v.id).emitters.values(), copy.emitters.filter((e) => e.visit === v.id))) known.set(...p);
+    const fresh = copy.emitters.filter((e) => !known.has(e));
+
+    // joined once for the database and once more for the memory, where a radio may have changed them meanwhile
+    const visit = (v: Visit) => (this.visits.has(v.id) ? joinVisits(this.visits.get(v.id)!, v) : v);
+    const emitter = (e: Emitter) => joinEmitters(known.get(e)!, e, RECOGNITION_VERSION);
+    const station = (a: Rows["aprs"][number]) => ({ ...joined(this.shelfOf(a.visit).aprs.get(a.call), a), visit: a.visit });
+    const device = (d: Rows["devices"][number]) => ({ ...joined(this.shelfOf(d.visit).devices.get(d.key), d), visit: d.visit });
+
+    const tx = this.db.transaction(["visits", "emitters", "sessions", "events", "aprs", "devices"], "readwrite");
+    // the copy's ids are those of the browser it was made in
+    const ids = new Map([...known].map(([e, here]) => [e.id, here.id!]));
+    const write = async () => {
+      const rows: Promise<unknown>[] = [
+        ...copy.visits.map((v) => tx.objectStore("visits").put(visit(v))),
+        ...[...known.keys()].map((e) => tx.objectStore("emitters").put(emitter(e))),
+        ...copy.aprs.map((a) => tx.objectStore("aprs").put(station(a))),
+        ...copy.devices.map((d) => tx.objectStore("devices").put(device(d))),
+        ...copy.sessions.filter((s) => !begun.has(s.start)).map(({ id: _, ...s }) => tx.objectStore("sessions").put(s)),
+        ...fresh.map(async (e) => {
+          const { id, ...row } = e;
+          e.id = await tx.objectStore("emitters").put(row);
+          ids.set(id, e.id);
+        }),
+      ];
+      await Promise.all(rows);
+      for (const { id: _, emitterId, ...ev } of copy.events) {
+        const id = ids.get(emitterId);
+        if (!written.has(line(ev))) await tx.objectStore("events").put(id === undefined ? ev : { ...ev, emitterId: id });
+      }
+    };
+    await Promise.all([
+      write().catch((err) => {
+        tx.abort();
+        throw err;
+      }),
+      tx.done,
+    ]);
+
+    for (const v of copy.visits) this.visits.set(v.id, Object.assign(this.visits.get(v.id) ?? v, visit(v)));
+    for (const e of copy.emitters) {
+      const { emitters } = this.shelfOf(e.visit);
+      const here = known.get(e);
+      const now = here ? Object.assign(here, emitter(e)) : e;
+      emitters.set(now.id!, now);
+      this.index(emitters).add(now);
+    }
+    for (const a of copy.aprs) this.shelfOf(a.visit).aprs.set(a.call, station(a));
+    for (const d of copy.devices) this.shelfOf(d.visit).devices.set(d.key, device(d));
+    return fresh.length;
   }
 }
 

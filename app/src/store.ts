@@ -26,6 +26,7 @@ import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
+import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
 import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
@@ -3156,6 +3157,19 @@ class Store {
     a.download = `sdretriever-${new Date().toISOString().slice(0, 16).replace(":", "")}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
+  }
+
+  /** Adds a copy that exportInventory made, in this browser or another. `added`: new signals; `unread`: rows that made no
+   *  sense. Throws NotACopy when the file is none. */
+  async importInventory(file: File): Promise<{ added: number; unread: number }> {
+    const { rows, unread } = readCopy(await file.text());
+    const added = await this.inventory.add(rows);
+    // a monitor under way puts its ships on top of these
+    if (this.snap.ais) this.aisBase = joinAis(this.aisBase, rows.visits.find((v) => v.id === this.inventory.visit?.id)?.ais);
+    this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1 });
+    this.updateRegion();
+    return { added, unread };
   }
 }
 

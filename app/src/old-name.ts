@@ -6,6 +6,9 @@ import { openDB, type DBSchema, type OpenDBCallbacks, type StoreNames, type Stor
 const OLD = "eter";
 const NEW = "sdretriever";
 
+/** What a copy of the inventory says it is (copy.ts), under either name, with its version. */
+export const COPY_FORMAT = new RegExp(`^(?:${NEW}|${OLD})-inventory/(\\d+)$`);
+
 /** Moves the settings. One already set under the new name stays as it is. */
 export function moveSettings(storage: Storage) {
   const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)!);

@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import { formatFreq, planLabel } from "../bands.ts";
 import { clockPpm } from "../clock.ts";
+import { NotACopy } from "../copy.ts";
 import { country } from "../countries.ts";
 import type { GpsState } from "../gps.ts";
 import { dateTime, LANGS, num, tr, trn, type Lang } from "../i18n.ts";
@@ -377,11 +378,28 @@ function SkippedBands() {
 
 function SavedSignals() {
   const saved = store.inventory.total;
+  const [said, setSaid] = useState<{ text: string; failed?: boolean } | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const add = async (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0];
+    e.target.value = ""; // the same file can be picked again
+    if (!picked) return;
+    setSaid(null);
+    try {
+      const { added, unread } = await store.importInventory(picked);
+      const text = added ? trn(added, "Added {n} signal to your sessions.", "Added {n} signals to your sessions.") : tr("There are no new signals in this copy.");
+      setSaid({ text: unread ? `${text} ${trn(unread, "{n} entry in it couldn't be read.", "{n} entries in it couldn't be read.")}` : text });
+    } catch (err) {
+      setSaid({ text: err instanceof NotACopy ? tr(err.message) : tr("The signals couldn't be added."), failed: true });
+    }
+  };
   return (
     <Part title={tr("Saved signals")}>
       <p>{trn(saved, "{n} signal in this browser, with your names and notes.", "{n} signals in this browser, with your names and notes.")}</p>
       <div className="line">
         <Button onClick={() => void store.exportInventory()}>{tr("Download as JSON")}</Button>
+        <Button onClick={() => file.current?.click()}>{tr("Add from JSON")}</Button>
+        <input ref={file} type="file" hidden accept=".json,application/json" onChange={(e) => void add(e)} />
         <Button
           onClick={() => {
             if (confirm(tr("Delete all saved signals with their names and notes? This can't be undone."))) void store.forgetInventory();
@@ -390,6 +408,7 @@ function SavedSignals() {
           {tr("Delete all")}
         </Button>
       </div>
+      {said && <p role={said.failed ? "alert" : "status"}>{said.text}</p>}
     </Part>
   );
 }
