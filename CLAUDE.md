@@ -35,6 +35,9 @@ describes each decoder.
 - `app/src/router.ts`: the addresses. The landing page (`components/Landing.tsx`) is at `/` and in one language at `/de/`,
   `/pl/`…, the app at `/app`. `app/tools/static-landing.ts` draws the landing page to HTML at build time, so what it
   renders may not import the store or touch the browser outside an effect.
+- `app/tools/version.ts`: the version of a build, `0.1.<number of commits>`. The first two numbers are in
+  `app/package.json`, and nothing else is raised by hand. CI publishes every push to `main` and tags it.
+- `app/src/updates.ts`: when a new version replaces the one a page runs. It waits until no tab has a radio.
 - `scripts/dab_demo_clip.py`: makes the demo's DAB audio with ffmpeg.
 
 Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433/` (`npm run rtl433`).
@@ -42,7 +45,8 @@ Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433
 ## Commands
 
 ```bash
-cd dsp && cargo test --release     # always --release: the DSP tests are slow without it
+cd dsp && cargo test --profile ci --lib   # never the dev profile, the DSP tests are slow in it; --release compiles longer
+cd dsp && cargo check --examples   # CI checks them too
 cd dsp && cargo run --release --example recordings   # what a change did to the real recordings in skany/
 cd app && npm test                 # node's test runner on src/*.test.ts
 cd app && npm run typecheck
@@ -73,6 +77,8 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
   again adds to them. Each kind of stored result belongs to a visit (`visits.ts`), because another place has other
   stations on the same frequencies.
 - The spectrum and the waterfall stay live whatever the radio is doing.
+- A page may load a part of itself at any time (a worker, a language), so the files of its version have to stay until it
+  reloads. Never let the service worker take over by itself (`skipWaiting`), and never reload a page with a radio.
 - A disabled control says why (`store.whyNot`). Counters and lists don't promise work the app won't do.
 - Test decoders on synthetic signals with noise, a frequency offset and clock drift. Check the CRC wherever there is one.
 

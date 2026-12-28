@@ -35,10 +35,11 @@ body:
     validations:
       required: true
   - type: input
-    id: commit
+    id: version
     attributes:
       label: Version
-      description: The output of `git rev-parse --short HEAD`.
+      description: The number at the bottom of every page. If it says "dev", the output of `git rev-parse --short HEAD`.
+      placeholder: 0.1.136
   - type: textarea
     id: console
     attributes:

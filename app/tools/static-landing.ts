@@ -26,13 +26,14 @@ function put(html: string, what: RegExp, by: string): string {
   return html.replace(what, () => by);
 }
 
-async function drawAll({ root, base }: ResolvedConfig): Promise<Drawn[]> {
+async function drawAll({ root, base, define }: ResolvedConfig): Promise<Drawn[]> {
   const dir = mkdtempSync(join(tmpdir(), "sdretriever-landing-"));
   try {
     await build({
       configFile: false,
       root,
       base,
+      define,
       publicDir: false,
       logLevel: "warn",
       ssr: { noExternal: true },

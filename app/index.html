@@ -22,6 +22,15 @@
         if (landing && localStorage.getItem("sdretriever.radio")) root.dataset.wait = "radio";
         else if (!landing || lang !== root.lang.slice(0, 2)) root.dataset.wait = "app";
       }
+      // a new version of the app came in while this page was opening, and took its files away (src/updates.ts)
+      addEventListener(
+        "error",
+        ({ target }) => {
+          if (!target.matches?.('script[src^="/assets/"], link[href^="/assets/"]')) return;
+          if (performance.getEntriesByType("navigation")[0]?.type !== "reload") location.reload();
+        },
+        true,
+      );
     </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>SDRetriever</title>

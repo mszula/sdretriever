@@ -961,7 +961,7 @@ class Store {
   // ---------- listening sessions (visits.ts) ----------
 
   /** A radio sweeps, plays or decodes. */
-  private working(): boolean {
+  working(): boolean {
     return this.snap.scanning || [...this.workers.keys()].some((id) => this.busyWith(id) !== null);
   }
 

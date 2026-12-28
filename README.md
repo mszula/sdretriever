@@ -148,6 +148,12 @@ settings, under Secrets and variables → Actions:
 - optionally the variables `UMAMI_SCRIPT` and `UMAMI_WEBSITE_ID`, to count visits to `SITE_URL` with your own
   [Umami](https://umami.is): the address of its script and the ID it gave the site
 
+Every push to `main` is a version of its own, such as 0.1.136: the first two numbers are from `app/package.json`, the
+third is the number of commits, so the build needs a full clone. The bottom of every page shows it, `/version.json` says
+which one an address serves, and CI tags the commit with it once it is published. `npx wrangler rollback` in `app/` goes
+back to an earlier one, but not past a change of `VERSION` in `app/src/inventory.ts`: an older app can't open the newer
+database.
+
 The build contains rtl_433 and other open source packages. Their licences go out with it in `licences.txt`, linked from
 the bottom of every page next to the source code. If you publish a changed version, point that link to your code (`REPO`
 in `app/src/project.ts`).

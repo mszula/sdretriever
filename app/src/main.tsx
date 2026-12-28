@@ -10,6 +10,13 @@ import { getLang, loadLang } from "./i18n.ts";
 import { moveOldAddress } from "./router.ts";
 import { store } from "./store.ts";
 import { watchTheme } from "./theme.ts";
+import { updates, type RadioUse } from "./updates.ts";
+
+function radioUse(): RadioUse {
+  const radios = Object.values(store.snap.radios);
+  if (!radios.length) return "none";
+  return store.working() || radios.some((r) => r.status === "connecting") ? "working" : "idle";
+}
 
 const page = document.documentElement;
 // drawn by the build in the language of the file, which is not always the one of the browser
@@ -17,6 +24,14 @@ const drawnIn = page.lang;
 page.lang = getLang();
 moveOldAddress();
 watchTheme();
+// a version that waited comes in before a radio opens; the dev server has no service worker
+if (import.meta.env.PROD) {
+  if (await updates.start().catch(() => false)) await new Promise(() => {}); // the page is reloading
+  store.subscribe(() => updates.radio(radioUse()));
+  const register = () => void updates.register(`${import.meta.env.BASE_URL}sw.js`).catch((e) => console.error("the app will not work offline", e));
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register);
+}
 await loadLang().catch((e) => console.error("the translation did not load, the interface stays in English", e));
 const ready = store.init();
 

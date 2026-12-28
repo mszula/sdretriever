@@ -33,7 +33,7 @@ CI runs the same commands, so run them before you open a pull request. The type 
 rtl_433 as well, and are skipped without them.
 
 ```bash
-cd dsp && cargo test --release
+cd dsp && cargo test --profile ci --lib && cargo check --examples
 ```
 
 ```bash
@@ -41,6 +41,9 @@ cd app && npm test && npm run typecheck
 ```
 
 `npm run build` makes the production build.
+
+What lands on `main` is published right away, with the number of commits as the last part of its version. You don't
+raise anything yourself.
 
 ## Code
 

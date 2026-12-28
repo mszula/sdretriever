@@ -6,6 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 import { staticLanding } from "./tools/static-landing.ts";
+import { appVersion } from "./tools/version.ts";
 
 // Cross-origin isolation: needed later for SharedArrayBuffer ring buffers between workers. "credentialless"
 // rather than "require-corp", so map tiles (served without CORP headers) still load, just without cookies.
@@ -88,11 +89,14 @@ export default defineConfig({
   plugins: [
     react(),
     dumps,
+    appVersion(process.env.PREVIEW),
     licences,
     visits(site),
     staticLanding(site),
     VitePWA({
-      registerType: "autoUpdate",
+      // a new version waits for the right moment, and src/updates.ts registers the service worker
+      registerType: "prompt",
+      injectRegister: false,
       manifest: {
         name: "SDRetriever",
         short_name: "SDRetriever",
@@ -116,8 +120,10 @@ export default defineConfig({
         // the landing page in other languages is for whoever comes from a search: offline, index.html stands in for it
         globIgnores: ["**/radio-canada-{canadian-aboriginal,vietnamese}-*", "*/index.html"],
         maximumFileSizeToCacheInBytes: 8_000_000,
+        // from the first visit on, so that a version published meanwhile takes no files away from it
+        clientsClaim: true,
         // the service worker answers every other address with the app
-        navigateFallbackDenylist: [/\/licences\.txt$/],
+        navigateFallbackDenylist: [/\/licences\.txt$/, /\/version\.json$/],
       },
     }),
   ],

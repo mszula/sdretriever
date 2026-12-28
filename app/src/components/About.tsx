@@ -7,7 +7,10 @@ import { getLang, LANGS, msg, num, tr, type Lang } from "../i18n.ts";
 import type { Ink } from "../inks.ts";
 import { AUTHOR, COFFEE, REPO } from "../project.ts";
 import { href, landingIn, linkTo, type Page } from "../router.ts";
+import { updates, useUpdates } from "../updates.ts";
+import { BUILD } from "../version.ts";
 import { Device, Flow, Mug, Picture, Sign, type DeviceName, type SignName } from "./Pictures.tsx";
+import { LinkButton, Why } from "./ui.tsx";
 
 export function Out({ to, sign, className = "link", children }: { to: string; sign?: SignName; className?: string; children: ReactNode }) {
   return (
@@ -33,7 +36,33 @@ export function Footer({ page }: { page: Page }) {
       <a className="link" href={`${import.meta.env.BASE_URL}licences.txt`} target="_blank">
         {tr("Licences")}
       </a>
+      <Version />
     </footer>
+  );
+}
+
+/** Which version this is, with its code: the licence asks for the source of exactly what runs here. When a newer one
+ *  waits, the way to it. */
+function Version() {
+  const { waiting, radio, elsewhere } = useUpdates();
+  const why =
+    radio === "working"
+      ? tr("Stop the radio first, because the update reloads the page.")
+      : elsewhere
+        ? tr("The app has a radio in another tab. Close that tab first, because the update reloads it too.")
+        : null;
+  const text = [BUILD.version, BUILD.date].filter(Boolean).join(" · ");
+  return (
+    <>
+      {waiting && (
+        <Why reason={why}>
+          <LinkButton disabled={radio === "working"} onClick={() => void updates.update()}>
+            {tr("Update to the new version")}
+          </LinkButton>
+        </Why>
+      )}
+      {BUILD.commit ? <Out to={`${REPO}/tree/${BUILD.commit}`}>{text}</Out> : <span>{text}</span>}
+    </>
   );
 }
 

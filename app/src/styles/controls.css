@@ -131,6 +131,7 @@ a { color: inherit; }
 .btn[aria-pressed="true"] { background-color: var(--lamp); color: var(--on-lamp); border: 2px solid var(--lamp-rim); }
 .link { border: 0; padding: 0; background: none; cursor: pointer; color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .link:hover { text-decoration-thickness: 2px; }
+.link:disabled { text-decoration: none; cursor: default; }
 
 /* only where there is a pointer: after a tap a phone would keep the shade on */
 @media (hover: hover) {
