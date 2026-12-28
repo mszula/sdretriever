@@ -228,7 +228,7 @@
   .receiver { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; gap: 8px 16px; }
   .receiver .panel { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 20px; }
   .receiver .panel > :is(label, .sq) { width: auto; }
-  .receiver .panel > :is(.keys, .field) { grid-column: 1 / -1; }
+  .receiver .panel > :is(.keys, .field, .tape) { grid-column: 1 / -1; }
   .receiver .keys { display: flex; }
   .receiver .keys button { flex: 1 0 auto; min-width: 0; padding: 0 6px; }
   .receiver .freq { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: end; gap: 0 20px; }

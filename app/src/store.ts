@@ -19,6 +19,7 @@ import { PULSES } from "./pulses.ts";
 import { CALM_MS, foundInWhole, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, unseen, urges, wholeOf, type Candidate, type Look } from "./recognition.ts";
 import { openRecording as readRecording } from "./recordings.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
+import { SoundTape } from "./sound.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
@@ -306,6 +307,17 @@ export type Listening = {
   dabError?: string | null;
 };
 
+/** A finished recording of what the receiver played, to download. */
+export type SoundFile = {
+  /** What played when it began, where it said its name. */
+  name: string | null;
+  freqHz: number;
+  seconds: number;
+  file: string;
+  url: string;
+  bytes: number;
+};
+
 /** Watching a DVB-T2 multiplex: its channel, the programme shown, and what the radio says twice a second. */
 export type Watching = {
   radio: RadioId;
@@ -520,6 +532,10 @@ export type Snapshot = {
   listening: Listening | null;
   watching: Watching | null;
   recording: Recording | null;
+  /** What plays is being recorded: whole seconds in the file under way. */
+  taping: number | null;
+  /** The recordings of sound made since the page opened, oldest first, until the user removes them. */
+  sounds: SoundFile[];
   /** Speaker volume, 0–1. */
   volume: number;
   tracking: Tracking | null;
@@ -643,6 +659,8 @@ class Store {
     listening: null,
     watching: null,
     recording: null,
+    taping: null,
+    sounds: [],
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
     sensing: null,
@@ -894,6 +912,7 @@ class Store {
     // what it was doing ends with it; what it heard stays, as when the session is stopped
     const s = this.snap;
     if (s.listening?.radio === id) {
+      this.endSound();
       this.set({ listening: null });
       void this.audio.stop();
     }
@@ -1258,6 +1277,7 @@ class Store {
         // only this radio's listening (another radio may have taken it over meanwhile)
         if (this.snap.listening?.radio !== id) break;
         if (m.freqHz === null) {
+          this.endSound();
           this.set({ listening: null });
           void this.audio.stop();
           this.freed(id);
@@ -1266,7 +1286,10 @@ class Store {
         }
         break;
       case "audio":
-        if (this.snap.listening?.radio === id) this.audio.push(m.samples, m.rate, m.channels ?? 1);
+        if (this.snap.listening?.radio !== id) break;
+        // before the player, which takes the samples away
+        this.tapeSound(this.snap.listening, m.samples, m.rate, m.channels ?? 1);
+        this.audio.push(m.samples, m.rate, m.channels ?? 1);
         break;
       case "watching":
         if (this.snap.watching?.radio !== id) break;
@@ -2401,11 +2424,53 @@ class Store {
     return () => void this.tvSinks.delete(f);
   }
 
+  private tape: { tape: SoundTape; start: Date; freqHz: number; name: string | null } | null = null;
+
+  /** Records what the receiver plays from now on, whatever it is tuned to, until endSound or the end of the listening. */
+  recordSound() {
+    if (this.snap.listening && this.snap.taping === null) this.set({ taping: 0 });
+  }
+
+  /** Ends the recording of sound; what there is becomes a file to download. */
+  endSound() {
+    if (this.snap.taping === null) return;
+    this.keepSound();
+    this.set({ taping: null });
+  }
+
+  private tapeSound(l: Listening, samples: Float32Array, rate: number, channels: number) {
+    if (this.snap.taping === null) return;
+    // another mode or station may sound at another rate, which one file can't hold
+    if (this.tape && !this.tape.tape.takes(samples, rate, channels)) this.keepSound();
+    this.tape ??= { tape: new SoundTape(rate, channels), start: new Date(), freqHz: l.freqHz, name: null };
+    const t = this.tape;
+    t.tape.push(samples);
+    // the name may come after the sound
+    if (l.freqHz === t.freqHz) t.name ??= playingName(l);
+    const seconds = Math.floor(t.tape.seconds);
+    if (seconds !== this.snap.taping) this.set({ taping: seconds });
+  }
+
+  private keepSound() {
+    const t = this.tape;
+    this.tape = null;
+    if (!t) return;
+    const blob = t.tape.wav();
+    const sound = { name: t.name, freqHz: t.freqHz, seconds: t.tape.seconds, file: `${recordingName(t.freqHz, t.start)}.wav`, url: URL.createObjectURL(blob), bytes: blob.size };
+    this.set({ sounds: [...this.snap.sounds, sound] });
+  }
+
+  removeSound(s: SoundFile) {
+    URL.revokeObjectURL(s.url);
+    this.set({ sounds: this.snap.sounds.filter((x) => x !== s) });
+  }
+
   async endListening() {
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
     this.tuneTimer = null;
     const l = this.snap.listening;
     if (l) this.toRadio(l.radio, { type: "stopListen" });
+    this.endSound();
     this.set({ listening: null });
     this.freed(l?.radio);
     await this.audio.stop();
@@ -3309,6 +3374,13 @@ const does = (kind: RadioKind, f: Feature, widthHz: number): boolean => {
 };
 
 const shiftOf = (spec: RadioSpec): number => spec.capture.shiftHz ?? 250e3;
+
+/** The station that plays, where it says its name (RDS, DAB). */
+function playingName(l: Listening): string | null {
+  const sid = l.settings.dabSid ?? l.dab?.sid;
+  const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? l.station?.ps : null;
+  return name?.trim() || null;
+}
 
 type RecordingPlan = { sampleRate: number; centerHz: number; signalHz: number; maxSeconds: number };
 

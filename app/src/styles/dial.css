@@ -81,6 +81,8 @@
 .receiver .finder { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; font-size: 13px; color: var(--on-chassis-2); }
 .receiver .finder .level { font-size: 44px; line-height: 44px; font-weight: 600; font-stretch: 75%; color: var(--lamp); min-width: 4.2em; }
 .receiver .finder .trace { border-bottom: 1px solid var(--edge-chassis); }
+.receiver .sounds { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 36px; max-height: 30dvh; overflow-y: auto; }
+.receiver .sounds li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .receiver .finder .trace polyline { fill: none; stroke: var(--needle-chassis); stroke-width: 1.5; stroke-linejoin: round; }
 .tuning .unit { font-size: 17px; margin-left: 8px; color: var(--on-chassis-2); font-stretch: 93%; }
 

@@ -195,6 +195,8 @@ export const decoders: Dict = {
   "Beep": "Dźwięk",
   "Level over the last {s} s": "Poziom z ostatnich {s} s",
   "Volume": "Głośność",
+  "Stop recording": "Zakończ nagrywanie",
+  "Remove recording": "Usuń nagranie",
   "Stop listening": "Przestań słuchać",
   "Frequency": "Częstotliwość",
   "{freq} MHz, step {step}": "{freq} MHz, krok {step}",

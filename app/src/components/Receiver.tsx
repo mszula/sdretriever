@@ -1,6 +1,6 @@
 // The receiver while something plays: digits to tune by (the wheel, the arrows, or typed in), mode, channel width,
-// squelch with the level of the channel, volume, and the level writ large to find a transmitter by. It stays at the
-// bottom whatever page is open.
+// squelch with the level of the channel, volume, recording, and the level writ large to find a transmitter by. It stays
+// at the bottom whatever page is open, and the recordings stay there when nothing plays any more.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
@@ -9,8 +9,9 @@ import { locale, num, tr } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
 import { dabBlock } from "../screens.ts";
+import { lasting } from "../sound.ts";
 import { store, useStore, type Listening } from "../store.ts";
-import { Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
+import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
 
 const MIN_HZ = 1e6;
 const MAX_HZ = 6e9;
@@ -28,9 +29,14 @@ const PLACES = [1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1e3, 1e2, 1e1, 1];
 const within = (hz: number) => Math.min(MAX_HZ, Math.max(MIN_HZ, hz));
 
 export function Receiver() {
-  const l = useStore().listening;
-  if (!l) return null;
-  return <Chassis>{l.settings.mode === "dab" ? <DabReceiver l={l} /> : <Tuner l={l} />}</Chassis>;
+  const { listening: l, sounds } = useStore();
+  if (!l && !sounds.length) return null;
+  return (
+    <Chassis>
+      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : <Tuner l={l} />)}
+      {sounds.length > 0 && <Sounds />}
+    </Chassis>
+  );
 }
 
 /** The page above learns how much of the window the receiver takes (--receiver), so an open card ends above it. */
@@ -68,6 +74,41 @@ function Volume() {
       {tr("Volume")}
       <Slider label={tr("Volume")} value={volume} min={0} max={1} step={0.05} text={text} onChange={(v) => store.setVolume(v)} />
     </label>
+  );
+}
+
+const megabytes = (bytes: number) => `${num(bytes / 1e6, bytes < 1e7 ? 1 : 0)} MB`;
+
+function RecordKey() {
+  const { taping } = useStore();
+  const on = taping !== null;
+  // the time stands inside the key, which keeps room for it: beside it, it would move the keys under the pointer
+  const [start, end] = [tr("Record"), `${tr("Stop recording")} ${lasting(taping ?? 0)}`];
+  return (
+    <Key light className="tape" on={on} icon="record" other={on ? start : end} onClick={() => (on ? store.endSound() : store.recordSound())}>
+      {on ? end : start}
+    </Key>
+  );
+}
+
+/** What was recorded, to download. */
+function Sounds() {
+  const { sounds } = useStore();
+  return (
+    <ul className="sounds">
+      {sounds.map((s) => (
+        <li key={s.url}>
+          <span>
+            {s.name && <b>{s.name} </b>}
+            {`${formatFreq(s.freqHz)}, ${lasting(s.seconds)}, ${megabytes(s.bytes)}`}
+          </span>
+          <a className="btn" href={s.url} download={s.file}>
+            {tr("Download recording")}
+          </a>
+          <IconButton icon="close" label={tr("Remove recording")} onClick={() => store.removeSound(s)} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -157,6 +198,7 @@ function Tuner({ l }: { l: Listening }) {
         <Key light on={finding} icon="lamp" aria-pressed={finding} onClick={() => setFinding(!finding)}>
           {tr("Find the transmitter")}
         </Key>
+        <RecordKey />
       </div>
       {/* another frequency, mode or width is another level: the finder starts over */}
       {finding && <Finder key={`${l.freqHz}|${s.mode}|${s.bandwidthHz}`} level={l.live ? level : null} />}
@@ -280,6 +322,7 @@ function DabReceiver({ l }: { l: Listening }) {
           />
         )}
         <Volume />
+        <RecordKey />
       </div>
     </>
   );
