@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { along, BANDS } from "../air.ts";
 import { getLang, LANGS, msg, num, tr, type Lang } from "../i18n.ts";
 import type { Ink } from "../inks.ts";
-import { AUTHOR, COFFEE, REPO } from "../project.ts";
+import { AUTHOR, COFFEE, DISCORD, HOME, REPO } from "../project.ts";
 import { href, landingIn, linkTo, type Page } from "../router.ts";
 import { updates, useUpdates } from "../updates.ts";
 import { BUILD } from "../version.ts";
@@ -30,6 +30,8 @@ export function Footer({ page }: { page: Page }) {
   return (
     <footer className="foot">
       <span>{tr("Made by {name}", { name: AUTHOR })}</span>
+      <Out to={HOME}>dx9.eu</Out>
+      <Out to={DISCORD}>Discord</Out>
       <Out to={REPO}>GitHub</Out>
       {COFFEE.length > 0 && <Out to={COFFEE[0].url}>{tr("Buy me a coffee")}</Out>}
       {page === "landing" ? inside("settings", tr("Settings")) : inside("landing", tr("About the project"))}
