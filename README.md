@@ -111,7 +111,10 @@ address stays hidden.
 What you may receive, record and share depends on where you live, so check the rules in your country.
 
 Results, settings and recordings stay in your browser's storage. The app contacts one outside service: OpenStreetMap,
-for the background of the maps. Keep in mind that exported files and recordings can show where they were made.
+for the background of the maps. <https://sdretriever.dx9.eu> also counts visits with [Umami](https://umami.is) on the
+author's own server, without cookies. It learns which page was opened, from which site, the browser, language and screen
+size, and the rough location of the IP address, but nothing about signals. A copy you build yourself counts nothing.
+Keep in mind that exported files and recordings can show where they were made.
 
 ## Repository
 
@@ -142,6 +145,8 @@ settings, under Secrets and variables → Actions:
 - the secret `CLOUDFLARE_API_TOKEN`, a token made from the "Edit Cloudflare Workers" template
 - optionally the variable `SITE_URL`, the address of the app: with it a link to the app shows a picture, and search
   engines get a sitemap and know which language is where
+- optionally the variables `UMAMI_SCRIPT` and `UMAMI_WEBSITE_ID`, to count visits to `SITE_URL` with your own
+  [Umami](https://umami.is): the address of its script and the ID it gave the site
 
 The build contains rtl_433 and other open source packages. Their licences go out with it in `licences.txt`, linked from
 the bottom of every page next to the source code. If you publish a changed version, point that link to your code (`REPO`

@@ -57,12 +57,40 @@ const licences: Plugin = {
   },
 };
 
+// Visits to the published app are counted with Umami when the build knows where: UMAMI_SCRIPT is the address of its
+// script, UMAMI_WEBSITE_ID the site there. Only visits to SITE_URL count, not a preview or a copy of the build. The
+// address goes without its query, because an open signal card (?s=) has a frequency in it, and those tell where the
+// listener is. Async, so that the page never waits for the script.
+function visits(site?: string): Plugin {
+  const { UMAMI_SCRIPT: src, UMAMI_WEBSITE_ID: id } = process.env;
+  if ((src || id) && !(src && id && site)) throw new Error("Umami needs UMAMI_SCRIPT, UMAMI_WEBSITE_ID and SITE_URL together");
+  return {
+    name: "sdretriever-visits",
+    apply: "build",
+    transformIndexHtml() {
+      if (!src || !id || !site) return;
+      const attrs = {
+        async: true,
+        src,
+        "data-website-id": id,
+        "data-domains": new URL(site).hostname,
+        "data-exclude-search": "true",
+        "data-exclude-hash": "true",
+      };
+      return [{ tag: "script", attrs, injectTo: "head" }];
+    },
+  };
+}
+
+const site = process.env.SITE_URL?.replace(/\/+$/, "");
+
 export default defineConfig({
   plugins: [
     react(),
     dumps,
     licences,
-    staticLanding(process.env.SITE_URL?.replace(/\/+$/, "")),
+    visits(site),
+    staticLanding(site),
     VitePWA({
       registerType: "autoUpdate",
       manifest: {

@@ -90,6 +90,8 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - Never work out or show where the listener is (a GNSS fix, the position of an Iridium beam).
 - Many decoders are older than this rule and still leave data out. Their comments, `docs/decoders.md`, the README and the
   texts in the interface say what a decoder does today, so change them together with the decoder.
+- The published site counts visits with Umami (`visits` in `vite.config.ts`): the page, never its query, and no events.
+  Nothing about what was received may go there, not even a frequency or a page title with a name in it.
 - Meter readings are somebody's consumption, so the interface shows them only in the local/dev build
   (`import.meta.env.DEV`), or for a meter the user has marked as their own (`readingsVisible` in `meters.ts`); the
   published build shows everyone else's meters as metadata only. There is no server, so no reading ever leaves the

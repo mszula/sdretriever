@@ -77,6 +77,8 @@ jobs:
         working-directory: app
         env:
           SITE_URL: ${{ vars.SITE_URL }}
+          UMAMI_SCRIPT: ${{ vars.UMAMI_SCRIPT }}
+          UMAMI_WEBSITE_ID: ${{ vars.UMAMI_WEBSITE_ID }}
       - uses: actions/upload-artifact@v7
         if: vars.CLOUDFLARE_ACCOUNT_ID != ''
         with:
