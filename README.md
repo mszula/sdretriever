@@ -7,6 +7,16 @@
 
 <p align="center">Plug in an SDR, open a browser tab and see what transmits around you.</p>
 
+<p align="center">
+  <a href="https://sdretriever.dx9.eu"><b>sdretriever.dx9.eu</b></a> ·
+  <a href="https://sdretriever.dx9.eu/app?demo">Demo, no radio needed</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mszula/sdretriever/actions/workflows/ci.yml"><img src="https://github.com/mszula/sdretriever/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue" alt="Licence: GPL-3.0-or-later"></a>
+</p>
+
 SDRetriever sweeps the radio spectrum with a HackRF or an RTL-SDR, works out what each signal is, and decodes what it
 says about itself: station names, aircraft, weather sensors, cell towers, Wi-Fi networks. You don't tune to a
 frequency or pick a demodulator. It finds the signals and brings them to you, hence the dog.
@@ -18,8 +28,16 @@ is no server and no account, and what you receive stays on your computer.
 
 ## Try it
 
-You can look around without a radio. The demo runs the whole app on a synthetic HackRF, in any modern browser, and
-"Open a recording" plays a file in place of a radio.
+Open <https://sdretriever.dx9.eu>, plug in a radio and press Scan. There is nothing to install.
+
+You can look around without a radio. [The demo](https://sdretriever.dx9.eu/app?demo) runs the whole app on a synthetic
+HackRF, in any modern browser, and "Open a recording" plays a file in place of a radio.
+
+A real radio needs Chrome, Edge or another Chromium browser, as Firefox and Safari have no WebUSB. The app has been
+tested on macOS. On Linux you need udev rules that give you access to the device, and on Windows an RTL-SDR needs the
+WinUSB driver (Zadig installs it).
+
+## Run it yourself
 
 You need:
 
@@ -38,10 +56,6 @@ npm run dev
 
 The first run takes a few minutes, because it downloads rtl_433 and compiles it to WebAssembly. Then open
 <http://localhost:5180/app?demo> for the demo, or <http://localhost:5180> with a radio plugged in, and press Scan.
-
-A real radio needs Chrome, Edge or another Chromium browser, as Firefox and Safari have no WebUSB. The app has been
-tested on macOS. On Linux you need udev rules that give you access to the device, and on Windows an RTL-SDR needs the
-WinUSB driver (Zadig installs it).
 
 ## Radios
 

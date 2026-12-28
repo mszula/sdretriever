@@ -12,7 +12,7 @@ For anything bigger than a fix, open an issue first, so that we agree on the app
 
 ## Setting up
 
-The [README](README.md#try-it) lists what to install. Then:
+The [README](README.md#run-it-yourself) lists what to install. Then:
 
 ```bash
 cd app
