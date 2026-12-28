@@ -109,6 +109,7 @@ class RecordingWorker extends RadioWorker<At> {
 
   protected end(kind: Kind) {
     if (this.session?.kind !== kind) return;
+    this.session.stopped = true;
     this.session = null;
     this.poke();
   }
@@ -377,12 +378,12 @@ class RecordingWorker extends RadioWorker<At> {
     }
   }
 
-  /** Frees a session that is over, and tells the app (not when one of the same kind replaced it, which the app already
-   *  shows). */
+  /** Frees a session that is over, and tells the app (not when the app stopped it, or when one of the same kind replaced
+   *  it, which the app already shows). */
   private ended(s: Session) {
     const replaced = this.session?.kind === s.kind;
     s.free(replaced);
-    if (!replaced) post(STATE[s.kind](null));
+    if (!replaced && !s.stopped) post(STATE[s.kind](null));
   }
 }
 

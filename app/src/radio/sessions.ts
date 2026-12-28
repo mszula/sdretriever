@@ -78,6 +78,8 @@ export type Session = {
   report?(): void;
   /** Frees the decoder. `replaced`: another session of the kind follows at once. */
   free(replaced?: boolean): void;
+  /** The app ended it, and knows: a late "ended" would end the next one of the kind it may have started meanwhile. */
+  stopped?: boolean;
 
   /** Listening: what plays, and whether it can go over to what `s` plays without a new stream (it has, if so). */
   channel?: Channel;

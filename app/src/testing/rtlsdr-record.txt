@@ -339,7 +339,6 @@
 19013.713 post type=dabStatus status=… audioError=null
 19013.713 usb: 0 commands, 3 reads, 22e533b947
 19089.733 send {"type":"stopListen"}
-19205.713 post type=listening freqHz=null
 19205.713 usb: 28 commands, 1 reads, 5425b467de
 19233.193 post type=row row=[Float32Array 3840] partial=true progress=0.1429 atHz=90736000 sweep=2 sweepMs=49.96 mbps=0
 19233.193 usb: 146 commands, 11 reads, 2672196b3c
@@ -541,7 +540,6 @@
 36088.618 post type=ais summary=… seconds=2.032
 36088.618 usb: 0 commands, 13 reads, 24349c2752
 36489.733 send {"type":"stopAis"}
-36612.906 post type=aisListening freqHz=null
 36612.906 usb: 26 commands, 1 reads, 6617b3095b
 36639.886 post type=row row=[Float32Array 3840] partial=false sweep=3 sweepMs=336.2 mbps=2.729
 36639.886 usb: 1 commands, 0 reads, 7fe4581119

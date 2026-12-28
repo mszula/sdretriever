@@ -138,9 +138,12 @@ async function hearsDmr(freqHz: number) {
 /** A call in another mode, which the same session listens for. */
 async function hearsVoice(freqHz: number, mode: string, call: string) {
   host.send({ type: "dmr", freqHz });
-  const { voice, summary }: Dmr = await host.post("dmr", 10_000, (m) => m.voice.calls.length > 0);
+  // one of which only the end was heard has no names
+  const named = (m: Dmr) => m.voice.calls.find((c) => c.from !== null);
+  const heard = await host.post("dmr", 10_000, (m) => named(m) !== undefined);
+  const { voice, summary } = heard;
   assert.deepEqual(voice.modes, [mode]);
-  assert.equal(`${voice.calls[0].from} to ${voice.calls[0].to}`, call);
+  assert.equal(`${named(heard)?.from} to ${named(heard)?.to}`, call);
   assert.equal(summary.bursts, 0, `no DMR in ${mode}`);
 }
 
@@ -293,7 +296,6 @@ for (const [name, model, sweepFs, native] of [
     const adsb = await host.post("aircraft", 10_000, (m) => m.aircraft.length > 0);
     assert.ok(adsb.frames > 0);
     host.send({ type: "stopTrack" });
-    await host.post("tracking", 5000, (m) => m.freqHz === null);
     await unplug();
   });
 
@@ -374,8 +376,13 @@ for (const [name, model, sweepFs, native] of [
     host.send({ type: "listen", freqHz: 227.36e6, settings: listening({ mode: "dab" }), deemphasisUs: 50 });
     const dab = await host.post("dabStatus", 20_000, (m) => m.status.synced && m.status.services.length > 0);
     assert.ok(dab.status.services.length > 0);
+    // a stop goes unannounced, so that it can't end what is played after it
+    host.posts.length = 0;
     host.send({ type: "stopListen" });
-    await host.post("listening", 5000, (m) => m.freqHz === null);
+    await host.clock.run(1000);
+    host.send({ type: "listen", freqHz: 98.3e6, settings: listening({}), deemphasisUs: 50 });
+    await host.post("audio");
+    assert.deepEqual(host.posts.filter((m) => m.type === "listening").map((m) => m.freqHz), [98.3e6]);
     await unplug();
   });
 

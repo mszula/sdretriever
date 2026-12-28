@@ -199,8 +199,28 @@ test("listening plays as fast as it was recorded, over and over, until a stop", 
   assert.ok(host.posts.filter((m) => m.type === "live").length > 20, "the spectrum goes on");
   assert.equal(host.posts.filter((m) => m.type === "row").length, 0);
   host.send({ type: "stopListen" });
-  await host.post("listening", 1000, (m) => m.freqHz === null);
   await host.post("row");
+});
+
+test("a stop goes unannounced, so that it can't end the session started after it", { skip }, async () => {
+  await play({ ...FM, format: "ci8", samples: fm() });
+  host.send(SCAN);
+  await host.post("row");
+  const listen: ToRadio = { type: "listen", freqHz: 100.6e6, settings: { mode: "wfm", bandwidthHz: 200e3, squelch: "off", squelchDb: -60 }, deemphasisUs: 50 };
+  const watch: ToRadio = { type: "watch", freqHz: FM.centerHz, widthHz: 1.7e6, service: null };
+  for (const [start, stop, says] of [[listen, "stopListen", "listening"], [watch, "stopWatch", "watching"]] as const) {
+    host.send(start);
+    await host.post(says, 5000, (m) => m.freqHz !== null);
+    await host.clock.run(500);
+    host.posts.length = 0;
+    host.send({ type: stop });
+    await host.post("row"); // it is over: the sweep goes on
+    host.send(start);
+    await host.post(says);
+    assert.deepEqual(host.posts.filter((m) => m.type === says), [{ type: says, freqHz: start.freqHz }]);
+    host.send({ type: stop });
+    await host.post("row");
+  }
 });
 
 test("a decoder hears a channel of a recording wider and slower than it wants", { skip }, async () => {
