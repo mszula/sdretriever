@@ -3,18 +3,8 @@
 // next visit without asking.
 import { tr } from "./i18n.ts";
 import { NmeaParser, type Fix } from "./nmea.ts";
-
-// minimal Web Serial types (not in TypeScript's DOM library)
-type SerialPortLike = {
-  open(o: { baudRate: number }): Promise<void>;
-  close(): Promise<void>;
-  readable: ReadableStream<Uint8Array> | null;
-  getInfo(): { usbVendorId?: number; usbProductId?: number };
-};
-type SerialLike = {
-  requestPort(o?: object): Promise<SerialPortLike>;
-  getPorts(): Promise<SerialPortLike[]>;
-};
+import { isPortaPack } from "./portapack.ts";
+import { serial, type SerialPortLike } from "./serial.ts";
 
 export type GpsState =
   | { status: "off" }
@@ -26,10 +16,6 @@ export type GpsState =
 
 const BAUDS = [9600, 4800, 38400, 115200];
 const PREF_KEY = "sdretriever.gps";
-
-function serial(): SerialLike | null {
-  return (navigator as unknown as { serial?: SerialLike }).serial ?? null;
-}
 
 export class GpsSerial {
   state: GpsState = { status: "off" };
@@ -70,7 +56,7 @@ export class GpsSerial {
   async resume() {
     const s = serial();
     if (!s || localStorage.getItem(PREF_KEY) !== "on") return;
-    const [port] = await s.getPorts();
+    const port = (await s.getPorts()).find((p) => !isPortaPack(p));
     if (port) await this.start(port).catch(() => this.set({ status: "off" }));
   }
 

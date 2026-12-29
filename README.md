@@ -68,6 +68,9 @@ The first run takes a few minutes, because it downloads rtl_433 and compiles it 
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, FT8 and WSPR, time signals; no DAB, ACARS, aircraft or radiosondes |
 
+A HackRF with a PortaPack that shows its own menu (Mayhem) is no radio to the browser. If yours is missing from the list,
+close the list and the app offers to switch it to HackRF mode.
+
 You can connect several radios at once. A task goes to whichever one is free and can do it, so an RTL-SDR can play a
 station while the HackRF keeps scanning.
 

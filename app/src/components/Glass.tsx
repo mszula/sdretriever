@@ -18,6 +18,7 @@ import { liveBands, PRESETS, store, useStore, type RadioState, type Snapshot } f
 import { useTheme } from "../theme.ts";
 import { DEFAULT_VIEW, Dial, fullView, resetView, zoomed, type Hover, type View } from "./Dial.tsx";
 import { Logo } from "./Mark.tsx";
+import { PortaPackLine } from "./PortaPack.tsx";
 import { IconButton, Key, LinkButton, SplitKey, Tag } from "./ui.tsx";
 
 type Props = { page: Page; entries: Entry[]; selected?: Entry; view: View; onView: (v: View) => void };
@@ -168,13 +169,16 @@ function RadioStatus() {
           </a>
         ) : (
           // any number of radios, of any kind: each one sweeps, recognises and plays on its own
-          snap.usbSupported && radios.length > 0 && <LinkButton onClick={() => void store.connect().catch(() => {})}>{tr("Connect another radio")}</LinkButton>
+          snap.usbSupported && radios.length > 0 && <LinkButton onClick={connect}>{tr("Connect another radio")}</LinkButton>
         )}
         <OpenRecording />
+        {!snap.playback && !isDemo() && <PortaPackLine state={snap.portapack} onSwitch={() => void store.portapack.toHackRf()} onConnect={connect} />}
       </div>
     </div>
   );
 }
+
+const connect = () => void store.connect().catch(() => {});
 
 /** Picks a recording and plays it in place of the radios. */
 function OpenRecording() {
@@ -244,7 +248,7 @@ function ScanKey() {
   }
   if (!radios.length) {
     if (!snap.usbSupported) return null;
-    return <Key onClick={() => void store.connect().catch(() => {})}>{tr("Connect a radio")}</Key>;
+    return <Key onClick={connect}>{tr("Connect a radio")}</Key>;
   }
   // the whole band is what the connected radios receive together
   const from = sweepsFrom(radios) / 1e6;

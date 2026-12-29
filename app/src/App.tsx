@@ -166,6 +166,8 @@ function Front({ lit }: { lit: boolean }) {
         usb={drawn || snap.usbSupported}
         back={!drawn && (lit ? "app" : heard && "results")}
         onConnect={() => void store.connect().catch(() => {})}
+        portapack={drawn ? null : snap.portapack}
+        onSwitch={() => void store.portapack.toHackRf()}
         onDemo={() => goDemo(() => store.attachDemo())}
         onLang={(l) => void store.setLang(l).then(() => goLanding(l))}
       />

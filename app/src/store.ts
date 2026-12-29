@@ -17,6 +17,7 @@ import { isLora, mergeMessage } from "./lora.ts";
 import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
 import { CALM_MS, foundInWhole, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, unseen, urges, wholeOf, type Candidate, type Look } from "./recognition.ts";
+import { PortaPack, type PortaPackState } from "./portapack.ts";
 import { openRecording as readRecording } from "./recordings.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { SoundTape } from "./sound.ts";
@@ -609,6 +610,8 @@ export type Snapshot = {
   /** The recording opened in place of the radios. */
   playback: { name: string } | null;
   gps: GpsState;
+  /** A HackRF that can't be used yet, because its PortaPack shows a menu of its own. */
+  portapack: PortaPackState;
   inventoryVersion: number;
   sessionStart: number;
   usbSupported: boolean;
@@ -680,6 +683,7 @@ class Store {
   readonly inventory = new Inventory();
   readonly geo = new Geo();
   readonly gps = new GpsSerial();
+  readonly portapack = new PortaPack((s) => this.set({ portapack: s }));
   readonly audio = new AudioPlayer();
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   /** Dev only: the last few captures, for dumpCaptures(). */
@@ -744,6 +748,7 @@ class Store {
     geo: { status: "off" },
     playback: null,
     gps: { status: "off" },
+    portapack: null,
     inventoryVersion: 0,
     sessionStart: Date.now(),
     usbSupported: typeof navigator !== "undefined" && "usb" in navigator,
@@ -830,6 +835,7 @@ class Store {
       if (id) this.detach(id);
     });
     if (!isDemo()) await this.reopen();
+    if (!isDemo()) await this.portapack.watch();
   }
 
   /** Opens the radios this origin already has permission for. */
@@ -884,8 +890,9 @@ class Store {
   /** Shows Chrome's device chooser (one kind, or every radio SDRetriever knows); needs a click. Any number of radios of
    *  any kind can be connected. */
   async connect(kind?: RadioKind) {
-    const d = await navigator.usb.requestDevice({ filters: kind ? RADIOS[kind].usb : RADIO_KINDS.flatMap((k) => RADIOS[k].usb) });
-    await this.attach(d);
+    const picked = navigator.usb.requestDevice({ filters: kind ? RADIOS[kind].usb : RADIO_KINDS.flatMap((k) => RADIOS[k].usb) });
+    picked.catch(() => this.portapack.nothingPicked());
+    await this.attach(await picked);
   }
 
   /** The first free id for a kind: the kind itself, then "rtlsdr-2", "rtlsdr-3"… */
@@ -901,6 +908,7 @@ class Store {
     if (!kind || this.devices.has(d)) return;
     const id = this.newId(kind);
     this.devices.set(d, id);
+    this.portapack.connected();
     localStorage.setItem(RADIO_KEY, "yes");
     // identical sticks share ids and often the serial too: the worker picks the same one by its place in the list
     const same = (await navigator.usb.getDevices()).filter(
