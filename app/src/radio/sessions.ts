@@ -8,7 +8,7 @@ import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { PictureChain, picturePlace } from "./picture-chain.ts";
-import { TvChain } from "./tv-chain.ts";
+import { TvChain, TvPackets } from "./tv-chain.ts";
 import type {
   AcarsSummary,
   AisSummary,
@@ -103,6 +103,9 @@ export type Session = {
   retune?(s: Session): boolean;
   /** Watching television: the channel and the programme. */
   tv?: { system: TvSystem; freqHz: number; service: number | null };
+  /** Watching DVB-T: what a radio with a demodulator of its own for it gives instead of samples, the transport stream of the
+   *  channel `widthHz` wide. `begin` and `push` as above; `merDb`: how well it is received, where the radio says. */
+  packets?: { widthHz: number; begin(): void; push(stream: Uint8Array, merDb: number | null): void };
   /** Listening: the stream broke off and the radio is opened again. It begins afresh then. */
   brokeOff?(): void;
 
@@ -219,21 +222,34 @@ const TV_RATE_PER_HZ = 8 / 7;
 /** A TV multiplex, tuned to its centre at its elementary rate; another programme of it needs no new stream. */
 function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Session {
   const tv = { system: m.system, freqHz: m.freqHz, service: m.service };
-  let chain: TvChain | null = null;
+  let chain: TvChain | TvPackets | null = null;
   const stop = () => {
     chain?.free();
     chain = null;
   };
+  const packets = {
+    widthHz: m.widthHz,
+    begin() {
+      chain ??= new TvPackets(tv.service, post);
+      post(STATE.watch(tv.freqHz));
+    },
+    push(stream: Uint8Array, merDb: number | null) {
+      if (chain instanceof TvPackets) chain.push(stream, merDb);
+    },
+  };
   return {
     kind: "watch",
     tv,
+    packets: m.system === "dvbt" ? packets : undefined,
     tuning: () => ({ fs: m.widthHz * TV_RATE_PER_HZ, centerHz: m.freqHz, rms: TARGET_RMS, bursts: false }),
     begin({ fs }) {
       // a stream that started over goes on into the same chain: it finds its way again
       chain ??= new TvChain(tv.system, fs, tv.freqHz, tv.service, post);
       post(STATE.watch(tv.freqHz));
     },
-    push: (b) => chain?.push(b),
+    push(b) {
+      if (chain instanceof TvChain) chain.push(b);
+    },
     retune({ tv: to }) {
       if (!to || to.freqHz !== tv.freqHz || to.system !== tv.system || !chain) return false;
       tv.service = to.service;

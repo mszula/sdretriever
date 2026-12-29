@@ -39,7 +39,7 @@ import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
-import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
+import { aside, nearest, reaches, type CaptureSpec, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { isDemo } from "./router.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
@@ -116,6 +116,10 @@ export const DAB_WIDTH_HZ = 1.536e6;
  *  symbols (a T2-frame lasts up to 250 ms). */
 /** DVB-T's elementary rate is 8/7 of the channel width (64/7 MS/s in 8 MHz, 8 MS/s in 7, 48/7 in 6). */
 const TV = { ratePerHz: TV_RATE_PER_HZ, seconds: 0.5 };
+/** DVB-T by the radio's own demodulator, which gives the transport stream: the names of the programmes come round every two
+ *  seconds at most. A channel where it finds nothing (DVB-T2, most often) is not tried again for hours: it takes a
+ *  couple of seconds, with no spectrum meanwhile. */
+const DVBT = { seconds: 2.5, againMs: 6 * 3_600_000 };
 /** A multiplex known to be DTMB, for its names: its interleaver holds the first packet back for a third of a second. */
 const DTMB_S = 1;
 /** Classes of a whole TV channel: a capture of the channel answers for every piece the sweep broke it into. */
@@ -595,7 +599,7 @@ export const listenerAt = ({ geo, playback }: Pick<Snapshot, "geo" | "playback">
   geo.status === "ok" && !playback ? { lat: geo.position.lat, lon: geo.position.lon } : null;
 
 /** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. */
-type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number; pulses?: boolean };
+type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number; pulses?: boolean; dvbtHz?: number };
 /** `signals`: how many of the round's signals are done with once it is. */
 type CaptureJob = CapturePlan & { signals: number };
 
@@ -1249,15 +1253,16 @@ class Store {
     return this.radiosFor(f, hz, widthHz).length > 0;
   }
 
-  /** Why no connected radio can do `f` at `hz`, in words for a greyed-out button; null when one can. */
-  whyNot(f: Feature, hz: number, widthHz = 0): string | null {
-    if (this.canDo(f, hz, widthHz)) return null;
+  /** Why no connected radio can do `f` (nor `or`) at `hz`, in words for a greyed-out button; null when one can. */
+  whyNot(f: Feature, hz: number, widthHz = 0, or: Feature = f): string | null {
+    if (this.canDo(f, hz, widthHz) || this.canDo(or, hz, widthHz)) return null;
     const radios = Object.values(this.snap.radios);
     if (!radios.length) return tr("Connect a radio first.");
     if (radios.every((r) => r.status === "connecting")) return tr("The radio is still connecting.");
     if (this.snap.playback) return tr("{freq} is outside the recording.", { freq: formatFreq(hz) });
-    if (!radios.some((r) => does(r.kind, f, widthHz))) {
-      const kinds = RADIO_KINDS.filter((k) => !RADIOS[k].file && does(k, f, widthHz)).map((k) => RADIOS[k].name);
+    const able = (k: RadioKind) => does(k, f, widthHz) || does(k, or, widthHz);
+    if (!radios.some((r) => able(r.kind))) {
+      const kinds = RADIO_KINDS.filter((k) => !RADIOS[k].file && able(k)).map((k) => RADIOS[k].name);
       return tr("The connected radios can't do this yet. It needs {radios}.", { radios: new Intl.ListFormat(locale(), { type: "disjunction" }).format(kinds) });
     }
     return tr("{freq} is outside what the connected radios receive.", { freq: formatFreq(hz) });
@@ -1272,7 +1277,7 @@ class Store {
     this.settleVisit();
     this.dropJobs(id);
     if (this.snap.listening?.radio === id && f !== "listen") void this.endListening();
-    if (this.snap.watching?.radio === id && f !== "tv") this.endWatching();
+    if (this.snap.watching?.radio === id && f !== "tv" && f !== "dvbt") this.endWatching();
     if (this.snap.picturing?.radio === id && f !== "picture" && f !== "camera") this.endPicture();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
     if (this.snap.sensing?.radio === id && f !== "sense") this.endSensing();
@@ -1391,15 +1396,21 @@ class Store {
         }
         const job = this.sent.get(m.id);
         this.sent.delete(m.id);
-        // a pulse capture is a list of pulses, not IQ
-        if (import.meta.env.DEV && !job?.pulses) {
+        // the radio's own demodulator found no DVB-T on the channel
+        if (m.dvbt && !m.dvbt.tps) {
+          this.noDvbt.set(m.centerHz, Date.now());
+          this.captureDone(id, m.id);
+          break;
+        }
+        // a pulse capture is a list of pulses, not IQ, and this one a transport stream
+        if (import.meta.env.DEV && !job?.pulses && !m.dvbt) {
           this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0) });
           if (this.dumps.length > 6) this.dumps.shift();
         }
         if (job) {
           this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id, ppm: m.ppm ?? 0 });
           this.identifierOf(id)?.postMessage(
-            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses } satisfies ToAnalysis,
+            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses, dvbt: m.dvbt } satisfies ToAnalysis,
             [m.cs8],
           );
         }
@@ -1940,7 +1951,23 @@ class Store {
     const r = this.snap.radios[id];
     const spec: RadioSpec = RADIOS[r.kind];
     if (!spec.features.has("capture") || !reaches(r, s.freq)) return false;
-    return probe === "gnss" ? spec.capture.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6 : capturable(s, e, spec);
+    if (probe === "gnss") return spec.capture.narrow.sampleRate >= s.freq_hi - s.freq_lo + 0.1e6;
+    return spec.capture.dvbt && mayBeDvbt(s, e) ? this.worthDvbt(s) : capturable(s, e, spec);
+  }
+
+  /** The channels where a radio's own demodulator found no DVB-T, by their centre, and when. */
+  private readonly noDvbt = new Map<number, number>();
+
+  /** Whether it did for the channel of `s` lately: rounds then leave the channel out, and only the user asks again. */
+  private lacksDvbt(id: RadioId, s: DetectedSignal, e?: Emitter): boolean {
+    if (!(RADIOS[this.snap.radios[id].kind].capture as CaptureSpec).dvbt || !mayBeDvbt(s, e)) return false;
+    return Date.now() - (this.noDvbt.get(tvChannelCentre(s.freq)!) ?? -Infinity) < DVBT.againMs;
+  }
+
+  /** Whether a radio with a demodulator of its own should look for DVB-T on the channel of `s`: a radio that records the
+   *  whole channel tells more, of the other systems too. */
+  private worthDvbt(s: DetectedSignal): boolean {
+    return !Object.values(this.snap.radios).some((r) => this.workers.has(r.id) && RADIOS[r.kind].capture.wide && reaches(r, s.freq));
   }
 
   /** The detections of all radios that need a capture this one can make and that no list has yet, by target key. */
@@ -1955,7 +1982,7 @@ class Store {
         const e = this.inventory.match(s);
         const key = targetOf(s, e).key;
         if (claimed.has(key) || this.pool.has(key) || now - (this.tried.get(key) ?? 0) < RETRY_MS) continue;
-        if (!needsCapture(e, now, RECOGNITION_VERSION) || !this.takes(id, { s, e })) continue;
+        if (!needsCapture(e, now, RECOGNITION_VERSION) || !this.takes(id, { s, e }) || this.lacksDvbt(id, s, e)) continue;
         const had = found.get(key);
         if (!had || s.peak_db > had.s.peak_db) found.set(key, { s, e });
       }
@@ -2044,7 +2071,12 @@ class Store {
       const rest = this.jobsFor(id, candidates.filter((c) => c !== whole));
       return [...rest, ...this.jobsFor(id, [{ s: whole.s }]).map((j) => ({ ...j, targets: j.targets.map((t) => ({ ...t, key: WHOLE_KEY })) }))];
     }
-    const p = RADIOS[this.snap.radios[id].kind].capture;
+    const p: CaptureSpec = RADIOS[this.snap.radios[id].kind].capture;
+    if (p.dvbt) {
+      const own = candidates.filter((c) => !c.probe && mayBeDvbt(c.s, c.e));
+      const dvbt = this.tvJobs(id, own.map((c) => targetOf(c.s, c.e)));
+      if (own.length) return [...this.jobsFor(id, candidates.filter((c) => !own.includes(c))), ...dvbt.map((j) => ({ ...j, seconds: DVBT.seconds, dvbtHz: j.sampleRate / TV.ratePerHz }))];
+    }
     // radars: a pulse capture each; vehicles on 5.9 GHz above Wi-Fi's channels: one of their own on each ITS channel
     // (below, Wi-Fi's captures read them too)
     const radar = candidates.filter((c) => isRadar(c.s, c.e)).map((c) => targetOf(c.s, c.e));
@@ -2216,7 +2248,7 @@ class Store {
     for (const t of job.targets) for (const k of keysOf(t)) this.tried.set(k, Date.now());
     if (job.carrierKhz !== undefined) this.lteTried.set(job.carrierKhz, Date.now());
     this.setRecognition();
-    this.toRadio(id, { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz, pulses: job.pulses });
+    this.toRadio(id, { type: "capture", id: job.id, centerHz: job.centerHz, sampleRate: job.sampleRate, seconds: job.seconds, narrow: job.narrow, filterHz: job.filterHz, pulses: job.pulses, dvbtHz: job.dvbtHz });
   }
 
   /** How many captures the radio's recognition worker has still to answer. */
@@ -2434,7 +2466,7 @@ class Store {
     const why = notWorth(s, this.snap.radios[radio]?.kind ?? DEFAULT_RADIO);
     if (why) return why;
     const c = { s, e: this.inventory.match(s) };
-    return Object.keys(this.snap.radios).some((id) => this.workers.has(id) && this.takes(id, c)) ? "queued" : "wide";
+    return Object.keys(this.snap.radios).some((id) => this.workers.has(id) && this.takes(id, c) && !this.lacksDvbt(id, s, c.e)) ? "queued" : "wide";
   }
 
   /** A radio could recognise this signal now. */
@@ -2630,7 +2662,9 @@ class Store {
    *  sweep pauses meanwhile. Another programme of the same channel goes on in the same stream. */
   watch(system: TvSystem, freqHz: number, widthHz: number, service: number | null, emitterId?: number) {
     const cur = this.snap.watching;
-    const id = this.takeRadio("tv", freqHz, cur?.radio, widthHz);
+    // a radio that records the whole channel first: its spectrum stays live
+    const own = system === "dvbt" && !this.canDo("tv", freqHz, widthHz);
+    const id = this.takeRadio(own ? "dvbt" : "tv", freqHz, cur?.radio, widthHz);
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopWatch" });
     const same = cur?.radio === id && cur.freqHz === freqHz && cur.system === system;
@@ -2652,7 +2686,6 @@ class Store {
     this.toRadio(id, { type: "watch", system, freqHz, widthHz, service });
   }
 
-  /** Why no radio can show the multiplex on `freqHz` (null: one can). */
   /** Where to tune for the TV channel holding `hz`: its centre, in a recording of one channel the recording's own. */
   tvCentre(hz: number): number {
     const file = this.snap.playback && Object.values(this.snap.radios).find((r) => RADIOS[r.kind].file);
@@ -2660,8 +2693,9 @@ class Store {
     return recorded ? recorded.centreHz : (tvChannelCentre(hz) ?? hz);
   }
 
-  whyNotWatch(freqHz: number, widthHz: number): string | null {
-    return this.whyNot("tv", freqHz, widthHz);
+  /** Why no radio can show the multiplex on `freqHz` (null: one can). */
+  whyNotWatch(system: TvSystem, freqHz: number, widthHz: number): string | null {
+    return this.whyNot("tv", freqHz, widthHz, system === "dvbt" ? "dvbt" : "tv");
   }
 
   endWatching() {
@@ -3883,6 +3917,16 @@ function recordingPlan(e: Entry, r?: RadioState): RecordingPlan {
  *  (694 MHz in Europe, 608 in the USA), or a signal already recognised as digital TV, on a TV channel. */
 const isTv = (s: DetectedSignal, e?: Emitter) =>
   tvChannelCentre(s.freq) !== null && ((s.freq >= 470e6 && s.freq <= region().tvTopHz) || TV_CLASSES.has(e?.identity?.class ?? ""));
+
+/** What may be DVB-T, for a radio that only its own demodulator tells: a TV channel whose system nobody named otherwise, in
+ *  UHF or, a whole channel wide, in VHF, where DAB shares the band. */
+function mayBeDvbt(s: DetectedSignal, e?: Emitter): boolean {
+  const cls = e?.identity?.class ?? "";
+  if (TV_CLASSES.has(cls)) return (cls === "dvbt" || cls === "ofdm_dvbt") && tvChannelCentre(s.freq) !== null;
+  if (e?.identity && e.identity.confidence >= DECODED) return false;
+  const vhf = s.freq >= 174e6 && s.freq <= 230e6 && s.freq_hi - s.freq_lo >= 4e6;
+  return isTv(s, e) || (vhf && tvChannelCentre(s.freq) !== null);
+}
 
 /** An LTE carrier confirmed earlier but still without SIB1: it gets a capture centred on it. */
 const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length && !e.identity.lte.cell?.sib1;

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 
 import type { ListenSettings, ScanSettings, ToRadio } from "../radio/protocol.ts";
-import { FakeRtlSdr, type OnAir } from "./fake-rtlsdr.ts";
+import { FakeRtlSdr, type Multiplex, type OnAir } from "./fake-rtlsdr.ts";
 import type { WorkerHost } from "./worker-host.ts";
 
 const settings = (s: Partial<ScanSettings>): ScanSettings => ({ loMhz: 88, hiMhz: 112, binHz: 100_000, hackrf: { lna: 24, vga: 16, amp: false, auto: true }, rtlGain: null, ...s }) as ScanSettings;
@@ -18,7 +18,7 @@ function loudness(hz: number): number {
   return 3;
 }
 
-export async function rtlSdrScript(h: WorkerHost, onAir: OnAir[], part: (name: string) => void) {
+export async function rtlSdrScript(h: WorkerHost, onAir: OnAir[], multiplex: Multiplex, part: (name: string) => void) {
   const { clock } = h;
   const stick = new FakeRtlSdr(clock);
   stick.loudness = loudness;
@@ -236,6 +236,47 @@ export async function rtlSdrScript(h: WorkerHost, onAir: OnAir[], part: (name: s
   h.send({ type: "antennaPower", on: false });
   assert.equal((await h.post("antennaPower")).on, false);
   assert.equal(v4.gpio & BIAS, 0);
+  h.send({ type: "close" });
+  await h.post("closed");
+
+  part("DVB-T by the stick's own demodulator: a channel, one with nothing on it, and the sweep again");
+  const tv = new FakeRtlSdr(clock);
+  tv.loudness = loudness;
+  tv.multiplex = multiplex;
+  h.plug(tv);
+  h.send({ ...open, nth: 0 } as ToRadio);
+  await h.post("opened");
+  h.send({ type: "scan", settings: settings({}) });
+  await row();
+  const dvbt = (id: number, centerHz: number, widthHz: number) => h.send({ type: "capture", id, centerHz, sampleRate: (widthHz * 8) / 7, seconds: 1, dvbtHz: widthHz } as ToRadio);
+  dvbt(15, multiplex.centerHz, multiplex.widthHz);
+  assert.deepEqual((await h.post("capture")).dvbt?.tps, multiplex.tps);
+  dvbt(16, multiplex.centerHz + 8e6, multiplex.widthHz);
+  assert.equal((await h.post("capture")).dvbt?.tps, null);
+  // of another width
+  dvbt(17, multiplex.centerHz, 7e6);
+  assert.equal((await h.post("capture")).dvbt?.tps, null);
+  await row();
+
+  part("watching it, another programme, and the end");
+  const watch = (service: number | null, freqHz = multiplex.centerHz) => h.send({ type: "watch", system: "dvbt", freqHz, widthHz: multiplex.widthHz, service });
+  watch(null);
+  const { status } = await h.post("tvStatus", 5000, (m) => m.status.services.length > 0);
+  assert.ok(status.good > 500 && status.blocks === status.good, `${status.good} of ${status.blocks}`);
+  watch(status.services[0].id);
+  await clock.run(1500);
+  h.send({ type: "stopWatch" });
+  await row();
+
+  part("watching where there is nothing, and what goes off the air");
+  watch(null, 500e6);
+  assert.equal((await h.post("watching")).freqHz, null);
+  await row();
+  watch(null);
+  await clock.run(3000);
+  tv.multiplex = null;
+  assert.equal((await h.post("watching", 60_000, (m) => m.freqHz === null)).freqHz, null);
+  await row();
   h.send({ type: "close" });
   await h.post("closed");
 }

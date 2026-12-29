@@ -36,9 +36,10 @@ const EXPECTED = {
   rtlsdr: {
     name: "RTL-SDR",
     usb: RTL_IDS,
-    features: [...EVERYTHING, ...SHORT_WAVES, "picture"],
+    // television by the demodulator in the stick, which knows DVB-T only
+    features: [...EVERYTHING, ...SHORT_WAVES, "picture", "dvbt"],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
-    capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
+    capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, dvbt: true, inSession: true },
     maxRecordFs: 2_560_000,
     clockSpurs: false,
     antennaPower: { volts: 4.5, someModels: true },

@@ -38,8 +38,9 @@ export type ToRadio =
   /** Stop the sweep while recognition captures one signal after another, then carry on (a software sweep from where
    *  it was). */
   | { type: "hold"; on: boolean }
-  /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. */
-  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number; pulses?: boolean }
+  /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. `dvbtHz`: no IQ, but the DVB-T channel
+   *  of that width as the radio's own demodulator receives it. */
+  | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number; pulses?: boolean; dvbtHz?: number }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
    *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. DAB: `freqHz`
    *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
@@ -133,8 +134,9 @@ export type FromRadio =
   /** Whether the antenna socket has DC now, after a request to change it, also when the request failed. */
   | { type: "antennaPower"; on: boolean }
   | { type: "error"; message: string }
-  /** `centerHz` on the true scale; `ppm`: the clock correction it was tuned with, absent for none. */
-  | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number; ppm?: number }
+  /** `centerHz` on the true scale; `ppm`: the clock correction it was tuned with, absent for none; `dvbt`: what `cs8` is
+   *  instead of samples. */
+  | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number; ppm?: number; dvbt?: DvbtStream }
   | { type: "captureFailed"; id: number; message: string }
   | { type: "listening"; freqHz: number | null }
   /** `channels`: 2 for interleaved stereo (DAB), else mono. */
@@ -850,6 +852,10 @@ export type Dvbt2Plp = {
 };
 
 /** DVB-T from its TPS (`dvbt::Report`). */
+/** A stretch of a DVB-T channel's transport stream, received by the radio's own demodulator: how wide the channel is, how
+ *  long the stretch, and the TPS by the numbers of the standard's tables (dvbt.rs `Tps`); null for no signal. */
+export type DvbtStream = { widthHz: number; seconds: number; tps: number[] | null };
+
 export type DvbtReport = {
   /** "2K", "4K" or "8K". */
   mode: string;
@@ -861,6 +867,7 @@ export type DvbtReport = {
   code_rate_lp: string | null;
   cell_id: number | null;
   bitrate_mbps: number | null;
+  /** 0 where the radio's own demodulator read the TPS. */
   frames: number;
   bandwidth_mhz: number;
   seconds: number;
@@ -1875,7 +1882,7 @@ export type ToAnalysis =
   /** The radio's own fingerprint for the current grid and gains (null: none). */
   | { type: "baseline"; mean: Float32Array | null }
   | { type: "clear" }
-  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean };
+  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean; dvbt?: DvbtStream };
 
 export type FromAnalysis =
   | {

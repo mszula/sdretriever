@@ -396,7 +396,7 @@ function useTv(mux: Multiplex | null, freq: number, emitterId?: number) {
   const { system, widthHz } = mux;
   return {
     here: w && Math.abs(w.freqHz - hz) < 1e6 ? w : null,
-    whyNot: store.whyNotWatch(hz, widthHz),
+    whyNot: store.whyNotWatch(system, hz, widthHz),
     first: (mux.ts?.services ?? []).find(watchable)?.id ?? null,
     play: (service: number | null) => store.watch(system, hz, widthHz, service, emitterId),
   };
@@ -874,7 +874,7 @@ function TvServices({ ts, tv }: { ts: TsSummary | undefined; tv: TvWatch }) {
 
 /** What every digital TV block ends with: the channel's width and the frames checked; `names` where the decoder reads
  *  programme names, which then say for themselves whether they came. */
-function TvFooter({ bw, frames, names }: { bw: number; frames: string; names?: boolean }) {
+function TvFooter({ bw, frames, names }: { bw: number; frames: string | null; names?: boolean }) {
   return (
     <p className="t-small muted">
       {joined(tr("{bw} MHz channel", { bw }), frames)}.{!names && ` ${tr("Programme names aren't decoded yet.")}`}
@@ -899,7 +899,7 @@ function DvbtBlock({ r, freq, tv }: { r: DvbtReport; freq: number; tv: TvWatch }
           r.cell_id !== null && [tr("Cell ID"), r.cell_id],
         ]}
       />
-      <TvFooter bw={r.bandwidth_mhz} frames={trn(r.frames, "{n} TPS frame", "{n} TPS frames")} names={decoded} />
+      <TvFooter bw={r.bandwidth_mhz} frames={r.frames ? trn(r.frames, "{n} TPS frame", "{n} TPS frames") : null} names={decoded} />
     </Reads>
   );
 }

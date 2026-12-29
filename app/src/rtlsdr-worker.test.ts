@@ -17,11 +17,11 @@ const RECORD = new URL("./testing/rtlsdr-record.txt", import.meta.url);
 test("the RTL-SDR worker does to the stick what it always did", { skip: noWasm }, async () => {
   const host = new WorkerHost();
   await host.start(() => import("./radio/rtlsdr.worker.ts"));
-  const { onAir } = await import("./testing/rtlsdr-on-air.ts");
+  const { multiplex, onAir } = await import("./testing/rtlsdr-on-air.ts");
   const dsp = await import("./dsp/pkg/sdretriever_dsp.js");
   const lines: string[] = [];
   host.log = (line) => lines.push(`${host.clock.now.toFixed(3)} ${line}`);
-  await rtlSdrScript(host, onAir(dsp), (name) => lines.push(`== ${name}`));
+  await rtlSdrScript(host, onAir(dsp), multiplex(dsp), (name) => lines.push(`== ${name}`));
   if (process.env.TRACE) writeFileSync(process.env.TRACE, `${lines.join("\n")}\n`);
 
   const now = condense(lines);

@@ -108,6 +108,16 @@ The list of USB devices in `app/src/radio/rtlsdr-ids.ts` comes from `known_devic
 [librtlsdr](https://gitea.osmocom.org/sdr/rtl-sdr), (c) 2012-2014 Steve Markgraf, (c) 2012 Dimitri Stolnikov. It is
 used here under the GPL, version 3 or later.
 
+The filters of the R820T tuner in `app/src/radio/rtl2832-dvbt.ts` come from its `tuner_r82xx.c`, (c) 2013 Mauro Carvalho
+Chehab, (c) 2013 Steve Markgraf, under the same terms.
+
+### Linux's drivers for the RTL2832 (GPL-2.0-or-later)
+
+`app/src/radio/rtl2832-dvbt.ts` sets up the DVB-T demodulator of an RTL-SDR stick. The registers, their values and their
+order come from [Linux](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git), `rtl2832.c`,
+`rtl2832_priv.h` and `rtl2832_sdr.c`, (c) 2012 Thomas Mair, (c) 2012-2014 Antti Palosaari. They are used here under the
+GPL, version 3 or later. Linux's driver for the tuner, `r820t.c`, is under version 2 only, so nothing comes from it.
+
 ### dump1090 (BSD-2-Clause)
 
 The preamble test and the phase correction in `dsp/src/adsb.rs` follow `detectModeS`, `detectOutOfPhase` and

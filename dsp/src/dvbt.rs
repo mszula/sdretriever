@@ -60,7 +60,7 @@ pub struct Report {
     pub cell_id: Option<u16>,
     /// Useful bit rate of the transport stream(s), Mbit/s.
     pub bitrate_mbps: Option<f32>,
-    /// TPS frames whose sync word and BCH check agreed.
+    /// TPS frames whose sync word and BCH check agreed; 0 where the radio's own demodulator read them (`demodulated`).
     pub frames: u32,
     pub bandwidth_mhz: f32,
     pub seconds: f32,
@@ -224,19 +224,8 @@ pub(crate) fn look(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<(Rep
         (Some(hi), Some(lo)) => Some(hi << 8 | lo),
         _ => None,
     };
-    let rate = |c: u32| RATES.get(c as usize).map(|s| s.to_string());
-    let frac = |s: &str| {
-        let (a, b) = s.split_once('/').unwrap();
-        a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
-    };
-    let code_rate = rate(cr_hp)?;
-    let code_rate_lp = if alpha.is_some() { rate(cr_lp) } else { None };
-    let bits = [2u32, 4, 6].get(constellation as usize).copied();
-    let guard_s = GUARDS[guard];
-    let bitrate_mbps = bits.map(|b| {
-        let tu = n as f64 / fs;
-        bitrate(n, b, frac(&code_rate), code_rate_lp.as_deref().map(frac), tu, frac(guard_s)) as f32
-    });
+    let tps = Tps { constellation: constellation as u8, hierarchy: hierarchy as u8, rate_hp: cr_hp as u8, rate_lp: cr_lp as u8, guard: guard as u8, mode: mode as u8 };
+    let told = tps.report(bandwidth_mhz)?;
     let sent = (alpha.is_none() && sym[0].len() == n)
         .then_some(Sent { mode: mode as u8, constellation: constellation as u8, rate: cr_hp as u8, n: t.n, g: t.g });
     let cells = ideal(constellation, alpha.unwrap_or(1))
@@ -244,22 +233,70 @@ pub(crate) fn look(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<(Rep
             let carriers = [1705u32, 6817, 3409][mode as usize];
             constellation::measure_carriers(name, &crate::dvbt_data::cells(&sym, mode as u8, CELL_SYMBOLS), carriers, fs / n as f64, &pts)
         });
-    let report = Report {
-        mode: ["2K", "8K", "4K"][mode as usize].into(),
-        guard: guard_s.into(),
-        constellation: ["QPSK", "16-QAM", "64-QAM"].get(constellation as usize)?.to_string(),
-        alpha,
-        code_rate,
-        code_rate_lp,
-        cell_id,
-        bitrate_mbps,
-        frames: good.len() as u32,
-        bandwidth_mhz,
-        seconds: (iq.len() as f64 / fs) as f32,
-        data: None,
-        cells,
-    };
+    let report = Report { cell_id, frames: good.len() as u32, seconds: (iq.len() as f64 / fs) as f32, cells, ..told };
     Some((report, sent, sym))
+}
+
+/// What the TPS say, by the numbers of the standard's tables.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tps {
+    pub constellation: u8,
+    pub hierarchy: u8,
+    pub rate_hp: u8,
+    pub rate_lp: u8,
+    pub guard: u8,
+    pub mode: u8,
+}
+
+impl Tps {
+    /// In that order.
+    pub fn from_bytes(b: &[u8]) -> Option<Tps> {
+        let &[constellation, hierarchy, rate_hp, rate_lp, guard, mode] = b else { return None };
+        Some(Tps { constellation, hierarchy, rate_hp, rate_lp, guard, mode })
+    }
+
+    /// In words; none for numbers that the tables keep for later.
+    fn report(&self, bandwidth_mhz: f32) -> Option<Report> {
+        let n = *[2048usize, 8192, 4096].get(self.mode as usize)?;
+        let alpha = match self.hierarchy & 3 {
+            0 => None,
+            a => Some([1u8, 2, 4][a as usize - 1]),
+        };
+        let rate = |c: u8| RATES.get(c as usize).map(|s| s.to_string());
+        let frac = |s: &str| {
+            let (a, b) = s.split_once('/').unwrap();
+            a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
+        };
+        let code_rate = rate(self.rate_hp)?;
+        let code_rate_lp = if alpha.is_some() { rate(self.rate_lp) } else { None };
+        let (constellation, bits) = *[("QPSK", 2u32), ("16-QAM", 4), ("64-QAM", 6)].get(self.constellation as usize)?;
+        let guard = *GUARDS.get(self.guard as usize)?;
+        let tu = n as f64 / (bandwidth_mhz as f64 * 8e6 / 7.0);
+        Some(Report {
+            mode: ["2K", "8K", "4K"][self.mode as usize].into(),
+            guard: guard.into(),
+            constellation: constellation.into(),
+            alpha,
+            bitrate_mbps: Some(bitrate(n, bits, frac(&code_rate), code_rate_lp.as_deref().map(frac), tu, frac(guard)) as f32),
+            code_rate,
+            code_rate_lp,
+            cell_id: None,
+            frames: 0,
+            bandwidth_mhz,
+            seconds: 0.0,
+            data: None,
+            cells: None,
+        })
+    }
+}
+
+/// The report of a multiplex that the radio's own demodulator received (the RTL2832U's): the TPS it read, and
+/// `seconds` of the transport stream it gave, cut anywhere. No TPS frames are counted: the demodulator doesn't say.
+pub fn demodulated(tps: &Tps, bandwidth_mhz: f32, stream: &[u8], seconds: f32) -> Option<Report> {
+    let mut packets = crate::mpeg_ts::Packets::default();
+    packets.push(stream);
+    let data = (packets.good > 0).then(|| crate::dvbt_data::Data { symbols: 0, packets: packets.good, bad_packets: packets.bad, ts: packets.demux.summary() });
+    Some(Report { seconds, data, ..tps.report(bandwidth_mhz)? })
 }
 
 /// A DVB-T signal at the elementary rate of a `bw_mhz` channel: TPS, continual and scattered pilots where the
@@ -478,6 +515,29 @@ mod tests {
         assert!(r.frames >= 4, "{r:?}");
         let mbps = r.bitrate_mbps.unwrap();
         assert!((mbps - 19.91).abs() < 0.02, "{mbps}");
+    }
+
+    #[test]
+    fn what_the_radio_s_own_demodulator_received() {
+        let mut mux = crate::mpeg_ts::synth::Mux::example_dvbt();
+        let mut stream: Vec<u8> = (0..20_000).flat_map(|_| mux.packet()).collect();
+        // one packet that could not be put right, some bytes lost in the middle, and the stretch begins inside a packet
+        stream[5_000 * 188 + 1] |= 0x80;
+        stream.drain(9_000 * 188 + 40..9_000 * 188 + 140);
+        let r = demodulated(&Tps::from_bytes(&[2, 0, 1, 0, 3, 1]).unwrap(), 8.0, &stream[77..], 1.5).expect("a report");
+        // as the demodulator in `report` says the same TPS
+        assert_eq!((r.mode.as_str(), r.guard.as_str(), r.constellation.as_str(), r.code_rate.as_str(), r.alpha), ("8K", "1/4", "64-QAM", "2/3", None));
+        assert!((r.bitrate_mbps.unwrap() - 19.91).abs() < 0.02 && r.frames == 0 && r.seconds == 1.5);
+        let d = r.data.expect("packets");
+        assert!(d.packets >= 19_990 && d.bad_packets == 1, "{} {}", d.packets, d.bad_packets);
+        assert!(d.ts.services.iter().all(|s| s.name.is_some()) && d.ts.services.len() == 3, "{:?}", d.ts);
+        // hierarchical, 7 MHz, and nothing but noise in the stream
+        let noise: Vec<u8> = (0..400_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let r = demodulated(&Tps::from_bytes(&[1, 2, 0, 2, 0, 0]).unwrap(), 7.0, &noise, 1.0).expect("a report");
+        assert_eq!((r.mode.as_str(), r.alpha, r.code_rate_lp.as_deref(), r.data.is_none()), ("2K", Some(2), Some("3/4"), true));
+        // numbers the tables keep for later
+        assert!(demodulated(&Tps::from_bytes(&[3, 0, 1, 0, 3, 1]).unwrap(), 8.0, &noise, 1.0).is_none());
+        assert!(demodulated(&Tps::from_bytes(&[2, 0, 5, 0, 3, 1]).unwrap(), 8.0, &noise, 1.0).is_none());
     }
 
     #[test]

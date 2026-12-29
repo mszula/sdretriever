@@ -341,8 +341,17 @@ PES and gives each the time of the PES it starts in, or the time of the frame be
 the page plays the PCM through Web Audio (`tv-audio.ts`), and the picture keeps to its clock. MPEG audio and AAC go to
 the browser's decoder, which counts time by samples and ignores a gap, so after one the page starts a new decoder.
 
-Watching needs a radio that takes a whole channel, so only HackRF offers it, and it has not been tried on one yet. It
-has been tried on recordings of a real ATSC station (MPEG-2 at 1080i and 480i, AC-3) and of two real DTMB multiplexes
+An RTL-SDR takes at most 2.56 MS/s, but its RTL2832U is a DVB-T receiver, and `radio/rtl2832-dvbt.ts` puts it to that
+use: the chip demodulates a channel of 6, 7 or 8 MHz itself and sends the transport stream over USB instead of samples.
+Its registers give the TPS (all but the cell ID) and the signal-to-noise ratio. `mpeg_ts.rs` `Packets` finds the packets
+in a stream cut anywhere. Recognition reads 2.5 s of a channel for its programmes (`Identifier::identify_packets`), and
+watching goes on from the packets as above (`TvWatch::of_packets`). The chip knows no other system, so a channel where
+it finds nothing within 1.5 s is left alone for six hours, unless the user asks. It is used where no connected radio
+records whole channels. While the chip demodulates there are no samples, so this is the one task with no live spectrum,
+and the stick is opened anew after it. All of it has been tried on a made-up stick only.
+
+Watching the other systems needs a radio that takes a whole channel, so only HackRF offers it, and it has not been tried
+on one yet. It has been tried on recordings of a real ATSC station (MPEG-2 at 1080i and 480i, AC-3) and of two real DTMB multiplexes
 (MPEG-2 and AVS+ at 576i, MPEG audio), and for DVB-T on synthetic signals that carry H.264, MPEG-2, MPEG audio, AAC and
 AC-3.
 

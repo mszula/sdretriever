@@ -280,6 +280,8 @@ export function evidenceText(e: Evidence): string | null {
       const n = e.key === "dvbt_tps" ? trn(e.value, "{n} TPS frame", "{n} TPS frames") : trn(e.value, "{n} TMCC frame", "{n} TMCC frames");
       return e.detail ? `${n}, ${e.detail}` : n;
     }
+    case "dvbt_demodulator":
+      return tr("Received by the radio's own DVB-T demodulator, {detail}", { detail: e.detail ?? "" });
     case "atsc_fields":
       return trn(e.value, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart");
     case "dtmb_frames":

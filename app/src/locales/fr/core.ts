@@ -315,6 +315,7 @@ export const core: Dict = {
   "The receiver works and is looking for satellites. Indoors this can take a few minutes, best by a window.": "Le récepteur fonctionne et cherche des satellites. En intérieur, cela peut prendre quelques minutes, de préférence près d’une fenêtre.",
   "The region sets the APRS channel ({aprs}), VDL2 channels, TV channel numbers and the band plan: {plan}.": "La région détermine le canal APRS ({aprs}), les canaux VDL2, la numérotation des canaux TV et le plan de bandes : {plan}.",
   "The scan waits until you finish.": "Le scan attend que vous ayez fini.",
+  "The spectrum waits until you finish.": "Le spectre attend que vous ayez fini.",
   "too weak for names": "trop faible pour lire les noms",
   "heard only for a moment": "entendu un instant seulement",
   "too weak to check": "trop faible pour être vérifié",
