@@ -151,8 +151,9 @@ impl<'a> Front<'a> {
             let last = phases.last().copied().unwrap_or(s.arg());
             phases.push(last + (s.arg() - last + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI);
         }
-        let time = |i: usize| (i as f64 / OVER as f64 - SPAN as f64) / fs;
-        let pulse = (0..=2 * SPAN * OVER).map(|i| rrc(time(i), 2.0 / SYMBOL_RATE, ROLL_OFF) as f32).collect();
+        // the taps for each step between two samples, one step after another
+        let time = |step: usize, k: usize| ((k * OVER + step) as f64 / OVER as f64 - SPAN as f64) / fs;
+        let pulse = (0..=OVER).flat_map(|step| (0..2 * SPAN).map(move |k| rrc(time(step, k), 2.0 / SYMBOL_RATE, ROLL_OFF) as f32)).collect();
         Front { iq, rough, left, phases, pulse }
     }
 
@@ -166,18 +167,47 @@ impl<'a> Front<'a> {
         TAU * ((self.rough * n).fract() + (self.left * blocks).fract()) + slow
     }
 
-    fn at(&self, n: f64) -> Complex32 {
-        let c = n.floor();
-        let first = c as isize + 1 - SPAN as isize;
-        let step = ((c + 1.0 - n) * OVER as f64).round() as usize;
-        let mut acc = Complex32::default();
-        for k in 0..2 * SPAN {
-            if let Some(v) = usize::try_from(first + k as isize).ok().and_then(|i| self.iq.get(i)) {
-                acc += v * self.pulse.get(k * OVER + step).copied().unwrap_or(0.0);
+    /// The signal at `count` times from `from` on, `step` samples apart, its real and imaginary parts apart.
+    fn take(&self, from: f64, step: f64, count: usize) -> [Vec<f32>; 2] {
+        let mut out = [Vec::with_capacity(count), Vec::with_capacity(count)];
+        // the pilot's phase is a line over a few dozen symbols
+        const RUN: usize = 64;
+        for first in (0..count).step_by(RUN) {
+            let run = RUN.min(count - first);
+            let (a, b) = (from + first as f64 * step, from + (first + run) as f64 * step);
+            let (pa, pb) = (self.phase(a), self.phase(b));
+            let turns = (self.rough + self.left / BLOCK as f64) * (b - a) * TAU;
+            let each = (turns + (pb - pa - turns + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI) / run as f64;
+            let mut turn = Complex32::from_polar(1.0, -(pa.rem_euclid(TAU)) as f32);
+            let by = Complex32::from_polar(1.0, -(each % TAU) as f32);
+            for k in first..first + run {
+                let n = from + k as f64 * step;
+                let c = n.floor();
+                let f = ((c + 1.0 - n) * OVER as f64).round() as usize;
+                let taps = &self.pulse[f * 2 * SPAN..(f + 1) * 2 * SPAN];
+                let v = match usize::try_from(c as isize + 1 - SPAN as isize).ok().and_then(|i| self.iq.get(i..i + 2 * SPAN)) {
+                    Some(x) => filtered(x, taps) * turn,
+                    None => Complex32::default(),
+                };
+                turn *= by;
+                out[0].push(v.re);
+                out[1].push(v.im);
             }
         }
-        acc * Complex32::from_polar(1.0, -(self.phase(n).rem_euclid(TAU)) as f32)
+        out
     }
+}
+
+/// Samples times the pulse, summed.
+fn filtered(x: &[Complex32], taps: &[f32]) -> Complex32 {
+    let mut acc = [0f32; 8];
+    for (x, w) in x.chunks_exact(4).zip(taps.chunks_exact(4)) {
+        for i in 0..4 {
+            acc[2 * i] += x[i].re * w[i];
+            acc[2 * i + 1] += x[i].im * w[i];
+        }
+    }
+    Complex32::new(acc[0] + acc[2] + acc[4] + acc[6], acc[1] + acc[3] + acc[5] + acc[7])
 }
 
 /// Where the field sync begins within `reach` symbols of sample `about`, and how well it fits (−1…1): the middle PN63 left
@@ -188,7 +218,7 @@ fn field_sync(front: &Front, sps: f64, about: f64, reach: usize, training: &[f32
     let mean = t.iter().sum::<f32>() / known as f32;
     let power = t.iter().map(|v| (v - mean).powi(2)).sum::<f32>() as f64;
     // half symbols from `reach` before to `reach` after
-    let x: Vec<f32> = (0..2 * (2 * reach + known)).map(|h| front.at(about + (h as f64 / 2.0 - reach as f64) * sps).re).collect();
+    let [x, _] = front.take(about - reach as f64 * sps, sps / 2.0, 2 * (2 * reach + known));
     let fit = |h: usize| -> f64 {
         let (mut sum, mut square, mut dot) = (0f64, 0f64, 0f64);
         for (v, t) in x[h..].iter().step_by(2).zip(t) {
@@ -205,63 +235,88 @@ fn field_sync(front: &Front, sps: f64, about: f64, reach: usize, training: &[f32
     Some((about + ((h as f64 + between) / 2.0 - reach as f64) * sps, best))
 }
 
-/// The equaliser that turns the rows into `training` with the least error, near `before`, by Cholesky's method.
-fn solve(rows: &[f32], training: &[f32], before: &[f64], hold: f64) -> Option<Vec<f64>> {
-    let mut a = vec![0f64; UNKNOWN * UNKNOWN];
+/// The equaliser that turns the symbols around each of the `training` ones, the first of them at [`BEFORE`] of `x`, into it
+/// with the least error, near `before`.
+fn solve(normal: &Normal, x: &[Vec<f32>; 2], training: &[f32], before: &[f64], hold: f64) -> Option<Vec<f64>> {
     let mut b: Vec<f64> = before.iter().map(|w| w * hold).collect();
-    // sums in single precision over a few dozen rows at a time, then in double
-    for (rows, t) in rows.chunks(32 * UNKNOWN).zip(training.chunks(32)) {
-        for i in 0..UNKNOWN {
-            let mut line = [0f32; UNKNOWN];
-            let mut right = 0f32;
-            for (row, t) in rows.chunks_exact(UNKNOWN).zip(t) {
-                let v = row[i];
-                right += v * t;
-                for (l, r) in line[..=i].iter_mut().zip(row) {
-                    *l += v * r;
-                }
-            }
-            b[i] += right as f64;
-            for (a, l) in a[i * UNKNOWN..].iter_mut().zip(&line[..=i]) {
-                *a += *l as f64;
-            }
+    for (part, x) in x.iter().enumerate() {
+        for i in 0..TAPS {
+            b[part * TAPS + i] += dot(&x[i..i + training.len()], training) as f64;
         }
     }
+    b[UNKNOWN - 1] += training.iter().sum::<f32>() as f64;
+    let l = &normal.0;
     for i in 0..UNKNOWN {
-        a[i * UNKNOWN + i] += hold;
-        for j in 0..=i {
-            let (head, tail) = a.split_at_mut(i * UNKNOWN);
-            let dot = |x: &[f64], y: &[f64]| x[..j].iter().zip(&y[..j]).map(|(p, q)| p * q).sum::<f64>();
-            if i == j {
-                let d = tail[i] - dot(tail, tail);
-                if d <= 0.0 {
-                    return None;
-                }
-                tail[i] = d.sqrt();
-            } else {
-                let other = &head[j * UNKNOWN..(j + 1) * UNKNOWN];
-                tail[j] = (tail[j] - dot(tail, other)) / other[j];
-            }
-        }
-    }
-    for i in 0..UNKNOWN {
-        let s: f64 = (0..i).map(|k| a[i * UNKNOWN + k] * b[k]).sum();
-        b[i] = (b[i] - s) / a[i * UNKNOWN + i];
+        let s: f64 = l[i * UNKNOWN..][..i].iter().zip(&b).map(|(p, q)| p * q).sum();
+        b[i] = (b[i] - s) / l[i * UNKNOWN + i];
     }
     for i in (0..UNKNOWN).rev() {
-        let s: f64 = (i + 1..UNKNOWN).map(|k| a[k * UNKNOWN + i] * b[k]).sum();
-        b[i] = (b[i] - s) / a[i * UNKNOWN + i];
+        b[i] /= l[i * UNKNOWN + i];
+        let v = b[i];
+        b[..i].iter_mut().zip(&l[i * UNKNOWN..]).for_each(|(b, l)| *b -= l * v);
     }
     Some(b)
 }
 
-/// The equaliser's row for the symbol at `k` of `x`.
-fn row(x: &[Complex32], k: usize, out: &mut [f32]) {
-    for (i, v) in x[k - BEFORE..=k + AFTER].iter().enumerate() {
-        out[i] = v.re;
-        out[TAPS + i] = v.im;
+/// The least squares' matrix for a stretch of known symbols, as the triangle of Cholesky's method.
+struct Normal(Vec<f64>);
+
+impl Normal {
+    /// `x` around `known` symbols. The matrix is made of sums of products of the signal with itself, and each differs from
+    /// the one up and to the left of it by a product at either end.
+    fn new(x: &[Vec<f32>; 2], known: usize, hold: f64) -> Option<Normal> {
+        let n = UNKNOWN;
+        let mut a = vec![0f64; n * n];
+        for p in 0..2 {
+            for q in 0..=p {
+                let (u, v) = (&x[p], &x[q]);
+                let product = |i: usize, j: usize, k: usize| u[i + k] as f64 * v[j + k] as f64;
+                let mut set = |i: usize, j: usize, value: f64| a[(p * TAPS + i) * n + q * TAPS + j] = value;
+                // down each diagonal from the first row or the first column
+                for d in 0..TAPS {
+                    let mut down = |mut i: usize, mut j: usize| {
+                        let mut s = dot(&u[i..i + known], &v[j..j + known]) as f64;
+                        loop {
+                            set(i, j, s);
+                            if i.max(j) + 1 == TAPS {
+                                break;
+                            }
+                            s += product(i, j, known) - product(i, j, 0);
+                            (i, j) = (i + 1, j + 1);
+                        }
+                    };
+                    down(d, 0);
+                    if p != q && d > 0 {
+                        down(0, d);
+                    }
+                }
+            }
+            for i in 0..TAPS {
+                a[(n - 1) * n + p * TAPS + i] = x[p][i..i + known].iter().map(|v| *v as f64).sum();
+            }
+        }
+        a[n * n - 1] = known as f64;
+        for i in 0..n {
+            a[i * n + i] += hold;
+            let (head, tail) = a.split_at_mut(i * n);
+            for j in 0..i {
+                let other = &head[j * n..(j + 1) * n];
+                tail[j] = (tail[j] - dot_double(&tail[..j], &other[..j])) / other[j];
+            }
+            let d = tail[i] - dot_double(&tail[..i], &tail[..i]);
+            if d <= 0.0 {
+                return None;
+            }
+            tail[i] = d.sqrt();
+        }
+        Some(Normal(a))
     }
-    out[UNKNOWN - 1] = 1.0;
+}
+
+/// The level that an equaliser makes of the symbol at `k`.
+fn level(x: &[Vec<f32>; 2], k: usize, taps: &[f32]) -> f32 {
+    let around = k - BEFORE..k + AFTER + 1;
+    dot(&x[0][around.clone()], &taps[..TAPS]) + dot(&x[1][around], &taps[TAPS..2 * TAPS]) + taps[2 * TAPS]
 }
 
 /// The bits of a trellis code out of its levels. A symbol is three bits, 4·z2 + 2·z1 + z0 of the eight levels. The second is
@@ -313,6 +368,21 @@ fn viterbi(y: &[f32]) -> Vec<u8> {
 /// The data of an 8VSB signal at the centre of a capture at `fs`, its pilot at `pilot_hz` and a field sync somewhere within
 /// 800 symbols after sample `sync`.
 pub(crate) fn read(iq: &[Complex32], fs: f64, pilot_hz: f64, sync: usize) -> Option<Data> {
+    let (mut demux, mut packets, mut bad) = (Demux::new(), 0u32, 0u32);
+    let (fields, mer_db) = decode(iq, fs, pilot_hz, sync, FIELDS, &mut |_, p| match p {
+        Some(p) => {
+            packets += 1;
+            demux.push(&p);
+        }
+        None => bad += 1,
+    })?;
+    // noise makes no word that Reed-Solomon takes, and the tables have a CRC of their own
+    (packets > 20).then(|| Data { fields, packets, bad_packets: bad, mer_db, ts: demux.summary() })
+}
+
+/// The packets of at most `most` fields, None for those that RS could not put right, each with the sample its data begins
+/// at. How many fields there were and how far their levels lay from where they belong comes back.
+pub(crate) fn decode(iq: &[Complex32], fs: f64, pilot_hz: f64, sync: usize, most: usize, sink: &mut dyn FnMut(f64, Option<[u8; PACKET]>)) -> Option<(u32, f32)> {
     let sps = fs / SYMBOL_RATE;
     let long = FIELD as f64 * sps;
     if (iq.len() as f64) < 2.0 * long + 1000.0 * sps {
@@ -330,7 +400,7 @@ pub(crate) fn read(iq: &[Complex32], fs: f64, pilot_hz: f64, sync: usize) -> Opt
     let mut starts = vec![first];
     let mut pace = long;
     let end = iq.len() as f64 - SPAN as f64;
-    while starts.len() < FIELDS && starts[starts.len() - 1] + pace + 720.0 * sps < end {
+    while starts.len() < most && starts[starts.len() - 1] + pace + 720.0 * sps < end {
         let last = starts[starts.len() - 1];
         let (at, fit) = field_sync(&front, sps, last + pace, if starts.len() == 1 { 24 } else { 4 }, &trainings[0])?;
         // a field sync lost in a fade is where it should be
@@ -354,56 +424,54 @@ pub(crate) fn read(iq: &[Complex32], fs: f64, pilot_hz: f64, sync: usize) -> Opt
     let mut before = vec![0f64; UNKNOWN];
     let mut due = 0;
     let (mut error, mut counted, mut fields) = (0f64, 0u64, 0u32);
-    let mut rows = vec![0f32; trainings[0].len() * UNKNOWN];
-    let mut one = vec![0f32; UNKNOWN];
-    for f in 0..starts.len() {
+    // the first field's equaliser has none before it to be near to, so it gets the second one's, solved ahead of time
+    let mut ahead = starts.len() > 1;
+    let mut f = ahead as usize;
+    while f < starts.len() {
         let start = first + f as f64 * slope;
         // the last field counts as far as it goes, in whole segments
         let whole = (((end - start) / symbol) as usize).saturating_sub(AFTER + 1).min(FIELD) / SEGMENT;
         if whole < 2 {
             break;
         }
-        let symbols = 0..BEFORE + whole * SEGMENT + AFTER;
-        let mut x: Vec<Complex32> = symbols.map(|k| front.at(start + (k as f64 - BEFORE as f64) * symbol)).collect();
-        let power = (x.iter().map(|v| v.norm_sqr()).sum::<f32>() / x.len() as f32).max(1e-30).sqrt();
-        x.iter_mut().for_each(|v| *v /= power);
-        for (k, r) in rows.chunks_exact_mut(UNKNOWN).enumerate() {
-            row(&x, BEFORE + k, r);
-        }
-        let hold = if f == 0 { 2.0 } else { HOLD };
-        let off = |w: &[f64], t: &[f32]| -> f64 {
-            let level = |r: &[f32]| r.iter().zip(w).map(|(r, w)| *r as f64 * w).sum::<f64>();
-            rows.chunks_exact(UNKNOWN).zip(t).map(|(r, t)| (level(r) - *t as f64).powi(2)).sum()
-        };
+        let mut x = front.take(start - BEFORE as f64 * symbol, symbol, BEFORE + whole * SEGMENT + AFTER);
+        let power = (x.iter().flatten().map(|v| v * v).sum::<f32>() / x[0].len() as f32).max(1e-30).sqrt();
+        x.iter_mut().flatten().for_each(|v| *v /= power);
+        let hold = if before[0] == 0.0 { 2.0 } else { HOLD };
+        let normal = Normal::new(&x, trainings[0].len(), hold)?;
         // the middle PN63 turns over in every field: both ways are tried in the first, and then when the one due is not it
-        let mut best: Option<(f64, usize, Vec<f64>)> = None;
+        let mut best: Option<(f64, usize, Vec<f32>, Vec<f64>)> = None;
         for way in [due, 1 - due] {
-            if let Some(w) = solve(&rows, &trainings[way], &before, hold) {
-                let e = off(&w, &trainings[way]);
+            if let Some(w) = solve(&normal, &x, &trainings[way], &before, hold) {
+                let taps: Vec<f32> = w.iter().map(|&v| v as f32).collect();
+                let e = trainings[way].iter().enumerate().map(|(k, t)| (level(&x, BEFORE + k, &taps) - t).powi(2) as f64).sum();
                 if best.as_ref().is_none_or(|b| e < b.0) {
-                    best = Some((e, way, w));
+                    best = Some((e, way, taps, w));
                 }
             }
             // upside down, 63 symbols would be off by 10
-            if f > 0 && best.as_ref().is_some_and(|b| b.0 < 0.25 * 63.0 * 100.0) {
+            if !ahead && f > 0 && best.as_ref().is_some_and(|b| b.0 < 0.25 * 63.0 * 100.0) {
                 break;
             }
         }
-        let (_, way, w) = best?;
+        let (_, way, taps, w) = best?;
+        before = w;
         due = 1 - way;
-        let taps: Vec<f32> = w.iter().map(|&v| v as f32).collect();
+        if ahead {
+            (ahead, f) = (false, 0);
+            continue;
+        }
         for segment in 1..whole {
             for k in 0..SYMBOLS {
-                row(&x, BEFORE + segment * SEGMENT + 4 + k, &mut one);
-                let y = dot(&one, &taps);
+                let y = level(&x, BEFORE + segment * SEGMENT + 4 + k, &taps);
                 codes[(k + 4 * (segment - 1)) % CODES].push(y);
                 let level = (((y + 7.0) / 2.0).round().clamp(0.0, 7.0)) * 2.0 - 7.0;
                 error += ((y - level) as f64).powi(2);
                 counted += 1;
             }
         }
-        before = w;
         fields += 1;
+        f += 1;
     }
     let mer_db = 10.0 * (POWER as f64 * counted as f64 / error.max(1e-9)).log10();
 
@@ -415,7 +483,6 @@ pub(crate) fn read(iq: &[Complex32], fs: f64, pilot_hz: f64, sync: usize) -> Opt
             bytes[byte_at(e, j)] = b.iter().fold(0, |a, b| a << 2 | b);
         }
     }
-    let (mut demux, mut packets, mut bad) = (Demux::new(), 0u32, 0u32);
     let mut packet = [0u8; BYTES];
     'packets: for p in 0.. {
         for (i, v) in packet.iter_mut().enumerate() {
@@ -423,19 +490,20 @@ pub(crate) fn read(iq: &[Complex32], fs: f64, pilot_hz: f64, sync: usize) -> Opt
             let Some(&b) = bytes.get(m + m % BRANCHES * LATER) else { break 'packets };
             *v = b;
         }
-        let good = reed_solomon().correct(&mut packet).is_some();
-        if good { packets += 1 } else { bad += 1 }
+        // the first byte is not delayed: the packet begins with the segment of its number
+        let at = first + ((p / SEGMENTS * (SEGMENTS + 1) + 1 + p % SEGMENTS) * SEGMENT) as f64 * symbol;
+        if reed_solomon().correct(&mut packet).is_none() {
+            sink(at, None);
+            continue;
+        }
         let mut ts = [0x47u8; PACKET];
         let from = p % SEGMENTS * (PACKET - 1);
         for ((t, v), r) in ts[1..].iter_mut().zip(&packet).zip(&randomizer()[from..]) {
             *t = v ^ r;
         }
-        if good {
-            demux.push(&ts);
-        }
+        sink(at, Some(ts));
     }
-    // noise makes no word that Reed-Solomon takes, and the tables have a CRC of their own
-    (packets > 20).then(|| Data { fields, packets, bad_packets: bad, mer_db: mer_db as f32, ts: demux.summary() })
+    Some((fields, mer_db as f32))
 }
 
 /// In lanes, so that the compiler adds them up several at a time.
@@ -449,6 +517,18 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
         }
     }
     acc.iter().sum::<f32>() + rest
+}
+
+fn dot_double(a: &[f64], b: &[f64]) -> f64 {
+    let (a4, b4) = (a.chunks_exact(4), b.chunks_exact(4));
+    let rest: f64 = a4.remainder().iter().zip(b4.remainder()).map(|(x, y)| x * y).sum();
+    let mut acc = [0f64; 4];
+    for (x, y) in a4.zip(b4) {
+        for i in 0..4 {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    acc.iter().sum::<f64>() + rest
 }
 
 /// The other way: a transport stream's packets as the levels of 8VSB's data symbols.

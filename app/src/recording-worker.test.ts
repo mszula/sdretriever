@@ -209,8 +209,8 @@ test("a stop goes unannounced, so that it can't end the session started after it
   await play({ ...FM, format: "ci8", samples: fm() });
   host.send(SCAN);
   await host.post("row");
-  const listen: ToRadio = { type: "listen", freqHz: 100.6e6, settings: { mode: "wfm", bandwidthHz: 200e3, squelch: "off", squelchDb: -60 }, deemphasisUs: 50 };
-  const watch: ToRadio = { type: "watch", freqHz: FM.centerHz, widthHz: 1.7e6, service: null };
+  const listen: Extract<ToRadio, { type: "listen" }> = { type: "listen", freqHz: 100.6e6, settings: { mode: "wfm", bandwidthHz: 200e3, squelch: "off", squelchDb: -60 }, deemphasisUs: 50 };
+  const watch: Extract<ToRadio, { type: "watch" }> = { type: "watch", system: "dvbt2", freqHz: FM.centerHz, widthHz: 1.7e6, service: null };
   for (const [start, stop, says] of [[listen, "stopListen", "listening"], [watch, "stopWatch", "watching"]] as const) {
     host.send(start);
     await host.post(says, 5000, (m) => m.freqHz !== null);

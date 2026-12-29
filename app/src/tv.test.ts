@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FrameOrder } from "./radio/frame-order.ts";
-import type { AtscReport, Dvbt2Report, DvbtReport, TsService } from "./radio/protocol.ts";
-import { channelNumber, isRadio, mergeAtsc, mergeDvbt, mergeDvbt2, videoCodec, watchable } from "./tv.ts";
+import type { AtscReport, DtmbReport, Dvbt2Report, DvbtReport, TsService } from "./radio/protocol.ts";
+import { channelNumber, isRadio, mergeAtsc, mergeDtmb, mergeDvbt, mergeDvbt2, multiplexOf, videoCodec, watchable } from "./tv.ts";
 
 const service = (id: number, name: string | null, streams: string[], now: string | null = null, kind: number | null = null): TsService => ({
   id, name, provider: null, kind, streams, now, scrambled: false,
@@ -68,6 +68,23 @@ test("an ATSC look keeps the names read before, and gives the channels their num
   const merged = mergeAtsc(named, atsc(null));
   assert.deepEqual(merged.data?.ts.services.map((s) => [channelNumber(s), s.name, s.streams[0]]), [["97.1", "DEMO-HD", "MPEG-2"]]);
   assert.equal(channelNumber({ ...service(0x101, "Demo 1 HD", ["HEVC"]), lcn: 1 }), null);
+});
+
+test("a DTMB look keeps the names read before, and tells how to watch it", () => {
+  const dtmb = (services: TsService[] | null): DtmbReport => ({
+    header: 945, frames: 800, sync_quality: 0.98, bandwidth_mhz: 8, seconds: 0.5,
+    data: services && {
+      carriers: 1, constellation: "16-QAM", code_rate: "0.8", interleaver: 510, mer_db: 24, bitrate_mbps: 20.8, packets: 2400, bad_packets: 0,
+      ts: { ...look([]).data!.ts, services },
+    },
+  });
+  const { data: _, ...older } = dtmb(null);
+  assert.deepEqual(multiplexOf({ dtmb: older }), { system: "dtmb", widthHz: 8e6, ts: undefined });
+  const first = mergeDtmb(older, dtmb([service(7, "Demo 7", [])]));
+  const merged = mergeDtmb(mergeDtmb(first, dtmb([service(7, null, ["AVS", "MPEG audio"])])), dtmb(null));
+  const [s] = multiplexOf({ dtmb: merged })!.ts!.services;
+  assert.deepEqual([s.name, videoCodec(s), watchable(s)], ["Demo 7", "AVS", true]);
+  assert.equal(multiplexOf({}), null);
 });
 
 test("a programme can be watched when it has a picture and is not scrambled", () => {

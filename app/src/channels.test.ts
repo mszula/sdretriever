@@ -39,7 +39,9 @@ const demo = () => [
       ]),
     ),
   }),
-  mux("d", 666e6, 20, { dvbt: { data: { ts: ts(0x0e01, [service(0x301, "Demo One", ["H.264"], { kind: 0x19 })]) } } as unknown as Identity["dvbt"] }),
+  mux("d", 666e6, 20, { dvbt: { bandwidth_mhz: 7, data: { ts: ts(0x0e01, [service(0x301, "Demo One", ["H.264"], { kind: 0x19 })]) } } as unknown as Identity["dvbt"] }),
+  // read before the data of DTMB was: nothing in it to list
+  mux("e", 690e6, 20, { dtmb: { bandwidth_mhz: 8 } as unknown as Identity["dtmb"] }),
 ];
 
 test("the channels of every multiplex, a programme heard twice once, from the stronger transmitter", () => {
@@ -51,22 +53,27 @@ test("the channels of every multiplex, a programme heard twice once, from the st
       ["Demo 2 HD", "a", true],
       ["Demo Pay", "a", false],
       ["Demo Mobile", "c", true],
-      // DVB-T can't be watched live
-      ["Demo One", "d", false],
+      ["Demo One", "d", true],
     ],
   );
-  assert.equal(list[0].widthHz, 8e6);
+  assert.deepEqual(list.map((c) => [c.system, c.widthHz / 1e6]), [...Array(4).fill(["dvbt2", 8]), ["dvbt", 7]]);
+});
+
+test("a multiplex that sends no names lists what can be watched, tuned where the store says", () => {
+  const list = channelsOf([mux("a", 653e6, 30, { dvbt2: t2(ts(null, [service(1, null, ["MPEG-2"]), service(2, null, ["AAC"]), service(3, null, ["AVS"], { scrambled: true })])) })], () => 654e6);
+  assert.deepEqual(list.map((c) => [c.service.id, c.live, c.hz]), [[1, true, 654e6]]);
 });
 
 test("the channel keys step through those that can be watched, round the ends, from one multiplex to the next", () => {
   const list = channelsOf(demo());
   const name = (c: ReturnType<typeof stepChannel>) => c?.service.name;
   assert.equal(name(stepChannel(list, 554e6, 0x102, 1)), "Demo Mobile");
-  assert.equal(name(stepChannel(list, 626e6, 0x201, 1)), "Demo 1 HD");
-  assert.equal(name(stepChannel(list, 554e6, 0x101, -1)), "Demo Mobile");
+  assert.equal(name(stepChannel(list, 626e6, 0x201, 1)), "Demo One");
+  assert.equal(name(stepChannel(list, 666e6, 0x301, 1)), "Demo 1 HD");
+  assert.equal(name(stepChannel(list, 554e6, 0x101, -1)), "Demo One");
   // from a programme that is not in the list, the first or the last
   assert.equal(name(stepChannel(list, 554e6, 0x103, 1)), "Demo 1 HD");
-  assert.equal(name(stepChannel(list, 554e6, null, -1)), "Demo Mobile");
+  assert.equal(name(stepChannel(list, 554e6, null, -1)), "Demo One");
   assert.equal(channelAt(list, 626e6 + 1, 0x201)?.entry.key, "c");
   assert.equal(stepChannel([], 554e6, 0x101, 1), null);
 });

@@ -80,6 +80,7 @@ import type {
   ToAnalysis,
   ToRadio,
   TvStatus,
+  TvSystem,
 } from "./radio/protocol.ts";
 
 /** Waterfall lines kept (and shown), one at most every LINE_MS: about a quarter of a minute. */
@@ -114,6 +115,8 @@ export const DAB_WIDTH_HZ = 1.536e6;
  *  symbols (a T2-frame lasts up to 250 ms). */
 /** DVB-T's elementary rate is 8/7 of the channel width (64/7 MS/s in 8 MHz, 8 MS/s in 7, 48/7 in 6). */
 const TV = { ratePerHz: TV_RATE_PER_HZ, seconds: 0.5 };
+/** A multiplex known to be DTMB, for its names: its interleaver holds the first packet back for a third of a second. */
+const DTMB_S = 1;
 /** Classes of a whole TV channel: a capture of the channel answers for every piece the sweep broke it into. */
 const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb"]);
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
@@ -196,6 +199,7 @@ function alive(m: FromRadio): boolean {
     case "tvAudio":
     case "pictureFrame":
     case "pictureStatus":
+    case "tvCoded":
       return true;
     case "listening":
     case "watching":
@@ -338,9 +342,10 @@ export type SoundFile = {
   bytes: number;
 };
 
-/** Watching a DVB-T2 multiplex: its channel, the programme shown, and what the radio says twice a second. */
+/** Watching a multiplex: its channel, the programme shown, and what the radio says twice a second. */
 export type Watching = {
   radio: RadioId;
+  system: TvSystem;
   /** The channel's centre and width. */
   freqHz: number;
   widthHz: number;
@@ -371,9 +376,11 @@ export type Picturing = {
 /** Its pictures and sound as the radio sends them on. */
 export type PictureChunk = Extract<FromRadio, { type: "pictureFrame" | "pictureSound" }>;
 
-/** The programme's video and sound as the radio sends them on (`tvVideo`, `tvAudio`). */
+/** The programme's video and sound as the radio sends them on (`tvVideo`; `tvAudio` or `tvCoded`). */
 export type TvVideoChunk = Extract<FromRadio, { type: "tvVideo" }>;
 export type TvAudioChunk = Extract<FromRadio, { type: "tvAudio" }>;
+export type TvCodedChunk = Extract<FromRadio, { type: "tvCoded" }>;
+export type TvChunk = TvVideoChunk | TvAudioChunk | TvCodedChunk;
 
 export type Tracking = {
   radio: RadioId;
@@ -1434,6 +1441,7 @@ class Store {
       }
       case "tvVideo":
       case "tvAudio":
+      case "tvCoded":
         if (this.snap.watching?.radio === id) for (const f of this.tvSinks) f(m);
         break;
       case "picturing":
@@ -2110,7 +2118,9 @@ class Store {
     if (!targets.length) return [];
     const { kind, minHz, maxHz } = this.snap.radios[id];
     const recorded = RADIOS[kind].file ? tvChannelRecorded(minHz, maxHz) : null;
-    if (recorded) return [{ centerHz: recorded.centreHz, sampleRate: recorded.widthHz * TV.ratePerHz, seconds: TV.seconds, targets }];
+    const dtmb = (t: CaptureTarget) => !!(t.key.startsWith("e") && this.inventory.emitters.get(Number(t.key.slice(1)))?.identity?.dtmb);
+    const seconds = (ts: CaptureTarget[]) => (ts.some(dtmb) ? DTMB_S : TV.seconds);
+    if (recorded) return [{ centerHz: recorded.centreHz, sampleRate: recorded.widthHz * TV.ratePerHz, seconds: seconds(targets), targets }];
     const by = new Map<number, CaptureTarget[]>();
     for (const t of targets) {
       const c = tvChannelCentre(t.freqHz)!;
@@ -2119,7 +2129,7 @@ class Store {
     return [...by].map(([centerHz, ts]) => ({
       centerHz,
       sampleRate: (tvChannelAt(centerHz)?.widthHz ?? 8e6) * TV.ratePerHz,
-      seconds: TV.seconds,
+      seconds: seconds(ts),
       targets: ts,
     }));
   }
@@ -2608,17 +2618,18 @@ class Store {
 
   // ---------- television ----------
 
-  /** Shows a programme of the DVB-T2 multiplex on `freqHz` (its channel's centre, `widthHz` wide) live; that radio's
+  /** Shows a programme of the multiplex on `freqHz` (its channel's centre, `widthHz` wide) live; that radio's
    *  sweep pauses meanwhile. Another programme of the same channel goes on in the same stream. */
-  watch(freqHz: number, widthHz: number, service: number | null, emitterId?: number) {
+  watch(system: TvSystem, freqHz: number, widthHz: number, service: number | null, emitterId?: number) {
     const cur = this.snap.watching;
     const id = this.takeRadio("tv", freqHz, cur?.radio, widthHz);
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopWatch" });
-    const same = cur?.radio === id && cur.freqHz === freqHz;
+    const same = cur?.radio === id && cur.freqHz === freqHz && cur.system === system;
     this.set({
       watching: {
         radio: id,
+        system,
         freqHz,
         widthHz,
         emitterId: emitterId ?? (same ? cur.emitterId : undefined),
@@ -2630,10 +2641,17 @@ class Store {
         live: same ? cur.live : false,
       },
     });
-    this.toRadio(id, { type: "watch", freqHz, widthHz, service });
+    this.toRadio(id, { type: "watch", system, freqHz, widthHz, service });
   }
 
   /** Why no radio can show the multiplex on `freqHz` (null: one can). */
+  /** Where to tune for the TV channel holding `hz`: its centre, in a recording of one channel the recording's own. */
+  tvCentre(hz: number): number {
+    const file = this.snap.playback && Object.values(this.snap.radios).find((r) => RADIOS[r.kind].file);
+    const recorded = file && tvChannelRecorded(file.minHz, file.maxHz);
+    return recorded ? recorded.centreHz : (tvChannelCentre(hz) ?? hz);
+  }
+
   whyNotWatch(freqHz: number, widthHz: number): string | null {
     return this.whyNot("tv", freqHz, widthHz);
   }
@@ -2646,10 +2664,10 @@ class Store {
     this.freed(w.radio);
   }
 
-  private tvSinks = new Set<(c: TvVideoChunk | TvAudioChunk) => void>();
+  private tvSinks = new Set<(c: TvChunk) => void>();
 
   /** The programme's video and sound as they come, for the player; returns what stops it. */
-  onTv(f: (c: TvVideoChunk | TvAudioChunk) => void): () => void {
+  onTv(f: (c: TvChunk) => void): () => void {
     this.tvSinks.add(f);
     return () => void this.tvSinks.delete(f);
   }

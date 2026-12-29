@@ -1,8 +1,10 @@
-// Shows a programme's video as the radio sends it on (store.onTv): the browser's decoder (WebCodecs) takes its access
-// units from the first key frame on, and its pictures go onto a canvas when their presentation times come. A programme
+// Shows a programme's video as the radio sends it on (store.onTv): a decoder (the browser's by WebCodecs, or ours in
+// tv-picture.worker.ts) takes its access units from the first key frame on, and its pictures go onto a canvas when their
+// presentation times come. A programme
 // sends its picture up to a second ahead of its sound, so the units wait here as they came, and are decoded only shortly
 // before their time.
 import type { TvVideoChunk } from "./store.ts";
+import type { FromTvPicture, ToTvPicture } from "./tv-picture.worker.ts";
 
 /** Waiting for the codec and a key frame, showing pictures, or not possible in this browser. */
 export type TvPicture = "waiting" | "playing" | "unsupported";
@@ -13,7 +15,7 @@ export const DELAY_MS = 700;
 /** What has less than this left to its time came too late to be played well. */
 const LEAST_MS = 50;
 /** What has more than this left belongs to a stream that started over. */
-const MOST_SOUND_MS = DELAY_MS + 1000;
+export const MOST_SOUND_MS = DELAY_MS + 2000;
 const MOST_PICTURE_MS = 5000;
 /** The sound has the clock to itself as long as it comes at least this often. */
 const SOUND_EVERY_MS = 1000;
@@ -54,11 +56,119 @@ const JUMP_US = 1_000_000;
 /** Errors of the decoder before any picture came out, after which it counts as unable. */
 const TRIES = 4;
 
-type Unit = { key: boolean; pts: number; data: Uint8Array };
+/** `timed`: the stream gave its time, instead of the one before it. */
+type Unit = { key: boolean; pts: number; timed: boolean; data: Uint8Array };
+
+/** What a decoder's pictures and its giving up go to. */
+type Out = { picture: (f: VideoFrame) => void; failed: () => void };
+
+interface Decoder {
+  /** Whether it takes units, and how many it has not dealt with yet. */
+  readonly ready: boolean;
+  readonly waiting: number;
+  decode(u: Unit): void;
+  /** Forgets everything given to it: a key frame comes next. */
+  reset(): void;
+  close(): void;
+}
+
+/** The browser's own decoder. */
+class BrowserDecoder implements Decoder {
+  private readonly d: VideoDecoder;
+  private readonly codec: string;
+
+  constructor(codec: string, out: Out) {
+    this.codec = codec;
+    this.d = new VideoDecoder({ output: out.picture, error: out.failed });
+    this.configure();
+  }
+
+  static async takes(codec: string): Promise<boolean> {
+    if (typeof VideoDecoder === "undefined") return false;
+    return VideoDecoder.isConfigSupported({ codec }).then((r) => !!r.supported, () => false);
+  }
+
+  get ready() {
+    return this.d.state === "configured";
+  }
+
+  get waiting() {
+    return this.d.decodeQueueSize;
+  }
+
+  decode(u: Unit) {
+    this.d.decode(new EncodedVideoChunk({ type: u.key ? "key" : "delta", timestamp: u.pts, data: u.data as Uint8Array<ArrayBuffer> }));
+  }
+
+  reset() {
+    this.d.reset();
+    this.configure();
+  }
+
+  close() {
+    if (this.d.state !== "closed") this.d.close();
+  }
+
+  private configure() {
+    this.d.configure({ codec: this.codec, optimizeForLatency: true });
+  }
+}
+
+/** Ours, in a worker, for what the browser has no decoder for or does not deinterlace. */
+class WorkerDecoder implements Decoder {
+  private readonly worker = new Worker(new URL("./tv-picture.worker.ts", import.meta.url), { type: "module" });
+  private readonly codec: string;
+  /** Pictures of an earlier run are of no use any more. */
+  private run = 0;
+  readonly ready = true;
+  waiting = 0;
+
+  constructor(codec: string, out: Out) {
+    this.codec = codec;
+    this.worker.onmessage = (e: MessageEvent<FromTvPicture>) => {
+      const m = e.data;
+      if (m.type === "picture" && m.run !== this.run) m.frame.close();
+      if (m.run !== this.run) return;
+      if (m.type === "picture") out.picture(m.frame);
+      else if (m.type === "done") this.waiting -= m.units;
+      else out.failed();
+    };
+    this.worker.onerror = () => out.failed();
+  }
+
+  static async takes(codec: string): Promise<boolean> {
+    if (codec === "mpeg2" || codec === "avs") return typeof VideoFrame !== "undefined";
+    return BrowserDecoder.takes(codec);
+  }
+
+  decode(u: Unit) {
+    this.waiting++;
+    // the units before it may still be wanted, and share its buffer
+    const data = u.data.slice();
+    this.post({ type: "unit", run: this.run, codec: this.codec, key: u.key, pts: u.timed || !OURS.has(this.codec) ? u.pts : NaN, data }, [data.buffer]);
+  }
+
+  reset() {
+    this.waiting = 0;
+    this.post({ type: "reset", run: ++this.run });
+  }
+
+  close() {
+    this.worker.terminate();
+  }
+
+  private post(m: ToTvPicture, t: Transferable[] = []) {
+    this.worker.postMessage(m, t);
+  }
+}
+/** Codecs decoded by us from beginning to end. */
+const OURS = new Set(["mpeg2", "avs"]);
 
 export class TvVideo {
-  private decoder: VideoDecoder | null = null;
+  private decoder: Decoder | null = null;
   private codec = "";
+  /** Counts the decoders, as one may be asked for while another is being made. */
+  private opened = 0;
   private keyed = false;
   private lastPts: number | null = null;
   /** What came in and is not in the decoder yet, in its order. */
@@ -84,17 +194,18 @@ export class TvVideo {
 
   push(c: TvVideoChunk) {
     if (!c.codec || this.state === "unsupported") return;
-    if (c.codec !== this.codec) this.open(c.codec);
+    if (c.codec !== this.codec) this.open(c.codec, c.interlaced);
     const now = performance.now();
     const bytes = new Uint8Array(c.data);
     let o = 0;
     for (let i = 0; i + 2 < c.meta.length; i += 3) {
       const len = c.meta[i];
-      const pts = Number.isNaN(c.meta[i + 2]) ? (this.lastPts ?? 0) + 1 : c.meta[i + 2];
+      const timed = !Number.isNaN(c.meta[i + 2]);
+      const pts = timed ? c.meta[i + 2] : (this.lastPts ?? 0) + 1;
       if (this.lastPts !== null && Math.abs(pts - this.lastPts) > JUMP_US) this.startOver(this.units.length);
       this.lastPts = pts;
-      this.clock.picture(pts / 1000, now);
-      this.units.push({ key: c.meta[i + 1] === 1, pts, data: bytes.subarray(o, o + len) });
+      if (timed) this.clock.picture(pts / 1000, now);
+      this.units.push({ key: c.meta[i + 1] === 1, pts, timed, data: bytes.subarray(o, o + len) });
       o += len;
     }
     this.feed();
@@ -107,42 +218,36 @@ export class TvVideo {
     this.dropFrames();
   }
 
-  private open(codec: string) {
+  private open(codec: string, interlaced: boolean) {
     this.closeDecoder();
     this.codec = codec;
-    if (typeof VideoDecoder === "undefined") return this.set("unsupported");
-    const d = new VideoDecoder({ output: (f) => this.output(f), error: () => this.failed(d) });
-    this.decoder = d;
-    VideoDecoder.isConfigSupported({ codec })
-      .then((r) => {
-        if (this.decoder !== d) return;
-        if (!r.supported) return this.set("unsupported");
-        this.configure(d);
-        // the key frame the codec was read from has been waiting for this
-        this.feed();
-      })
-      .catch(() => this.set("unsupported"));
-  }
-
-  private configure(d: VideoDecoder) {
-    d.configure({ codec: this.codec, optimizeForLatency: true });
+    const token = ++this.opened;
+    const Kind = interlaced || OURS.has(codec) ? WorkerDecoder : BrowserDecoder;
+    void Kind.takes(codec).then((can) => {
+      if (this.opened !== token || this.codec !== codec) return;
+      if (!can) return this.set("unsupported");
+      const d: Decoder = new Kind(codec, { picture: (f) => (this.decoder === d ? this.output(f) : f.close()), failed: () => this.failed(d) });
+      this.decoder = d;
+      // the key frame the codec was read from has been waiting for this
+      this.feed();
+    });
   }
 
   /** Gives the decoder what is to be shown next, as much as it may hold. */
   private feed() {
     const d = this.decoder;
-    if (d?.state !== "configured") return;
+    if (!d?.ready) return;
     // far behind (a hidden page draws nothing): straight to the last key frame whose time has come
     const now = performance.now();
     const late = this.units.findLastIndex((u) => u.key && this.clock.until(u.pts / 1000, now) < 0);
     if (late > 0) this.startOver(late);
-    while (this.units.length && d.decodeQueueSize + this.frames.length < AHEAD) {
+    while (this.units.length && d.waiting + this.frames.length < AHEAD) {
       const u = this.units.shift()!;
       // a delta picture means nothing to a decoder that has not had a key frame
       if (!u.key && !this.keyed) continue;
       this.keyed = true;
       try {
-        d.decode(new EncodedVideoChunk({ type: u.key ? "key" : "delta", timestamp: u.pts, data: u.data }));
+        d.decode(u);
       } catch {
         return this.failed(d);
       }
@@ -154,20 +259,18 @@ export class TvVideo {
     this.units.splice(0, n);
     this.dropFrames();
     this.keyed = false;
-    if (this.decoder?.state !== "configured") return;
-    this.decoder.reset();
-    this.configure(this.decoder);
+    if (this.decoder?.ready) this.decoder.reset();
   }
 
   /** The decoder gave up (a picture it could not take): a new one waits for the next key frame. */
-  private failed(d: VideoDecoder) {
+  private failed(d: Decoder) {
     if (this.decoder !== d) return;
     this.closeDecoder();
     if (!this.shown && ++this.failures >= TRIES) this.set("unsupported");
   }
 
   private closeDecoder() {
-    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    this.decoder?.close();
     this.decoder = null;
     this.codec = "";
     this.keyed = false;

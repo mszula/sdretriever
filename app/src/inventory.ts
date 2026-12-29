@@ -16,7 +16,7 @@ import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
-import { mergeAtsc, mergeDvbt, mergeDvbt2 } from "./tv.ts";
+import { mergeAtsc, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
 import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type LrptHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
@@ -40,7 +40,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 56;
+export const RECOGNITION_VERSION = 57;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -714,7 +714,7 @@ export class Inventory {
     if (more.dvbt) e.identity.dvbt = mergeDvbt(old?.dvbt, more.dvbt);
     if (more.isdbt) e.identity.isdbt = more.isdbt;
     if (more.atsc) e.identity.atsc = mergeAtsc(old?.atsc, more.atsc);
-    if (more.dtmb) e.identity.dtmb = more.dtmb;
+    if (more.dtmb) e.identity.dtmb = mergeDtmb(old?.dtmb, more.dtmb);
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };
     if (dmr) e.identity.dmr = mergeDmr(old?.dmr, dmr, now, now);

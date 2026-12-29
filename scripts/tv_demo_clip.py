@@ -1,8 +1,11 @@
-"""The demo's television: three short HEVC clips made with the local ffmpeg from its own test sources, one for each
-television service of the demo's multiplex (Demo 1 HD, Demo 2 HD, Demo Sport), and a made-up sound for each, into
+"""The demo's television: short clips made with the local ffmpeg from its own test sources, one for each television
+service of the demo's multiplexes, and a made-up sound for each. For DVB-T2 (Demo 1 HD, Demo 2 HD, Demo Sport) three of
+HEVC with E-AC-3, for DVB-T (Demo One, Demo Kids) one of H.264 and one of MPEG-2 with MPEG audio, into
 
-  app/public/demo/tv-hevc.bin  each clip after its length (u32 big-endian)
-  app/public/demo/tv-eac3.bin  each sound after its length (u32 big-endian)
+  app/public/demo/tv-hevc.bin        each clip after its length (u32 big-endian)
+  app/public/demo/tv-eac3.bin        each sound after its length (u32 big-endian)
+  app/public/demo/tv-dvbt-video.bin  the same for DVB-T
+  app/public/demo/tv-dvbt-mp2.bin
 
 Each clip is an Annex B stream, 512x288 at 25 frames a second, 4 s long: a key frame every second with its parameter
 sets in front (a viewer may tune in at any of them), no B-pictures (the demo's PES packets carry no DTS), and access
@@ -13,7 +16,10 @@ exactly as long as its clip and looping with it without a seam (three loops are 
 first is a 440 Hz tone with a 1 kHz pip at every key frame, the second a sweep between 220 and 880 Hz, the third a
 chord that swells once a second.
 
-The Rust tests get the sounds too, and two short AC-3 recordings of tones (stereo with a little noise, and 5.1), in
+DVB-T's clips are 3 s long and interlaced, as its programmes mostly are, so that the demo shows them deinterlaced; 125
+frames of Layer II last as long. Their sounds are the first and the third.
+
+The Rust tests get the sounds of DVB-T2 too, and two short AC-3 recordings of tones (stereo with a little noise, and 5.1), in
 dsp/tests/data. Run from the repository root: python3 scripts/tv_demo_clip.py
 """
 import math
@@ -38,6 +44,24 @@ def clip(source, path):
          "-pix_fmt", "yuv420p", "-c:v", "libx265", "-x265-params", X265, "-f", "hevc", path],
         check=True,
     )
+    with open(path, "rb") as f:
+        return f.read()
+
+
+# fields of 50 pictures a second woven into 25, the upper one first
+WOVEN = ["-vf", "tinterlace=mode=interleave_top,format=yuv420p", "-flags", "+ildct+ilme", "-field_order", "tt"]
+DVBT = [
+    ("testsrc2=size=512x288:rate=50", "h264",
+     ["-c:v", "libx264", "-x264-params",
+      "tff=1:keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=0:repeat-headers=1:aud=1:bitrate=200:vbv-maxrate=300:vbv-bufsize=300"]),
+    ("mandelbrot=size=352x288:rate=50:start_scale=2.5:end_scale=0.6", "mpeg2video",
+     ["-c:v", "mpeg2video", "-aspect", "16:9", "-g", "25", "-bf", "0", "-b:v", "300k", "-maxrate", "400k", "-bufsize", "400k"]),
+]
+
+
+def dvbt_clip(source, codec, args, path):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", source, "-t", "3", *WOVEN, *args,
+                    "-f", codec, path], check=True)
     with open(path, "rb") as f:
         return f.read()
 
@@ -117,6 +141,21 @@ def sounds(tmp):
     return out
 
 
+def dvbt_sounds(tmp):
+    """Layer II, 125 frames of 24 ms out of the middle of three loops of 3 s: 288 bytes each at 96 kb/s."""
+    out = bytearray()
+    for k in (0, 2):
+        wav, mp2 = os.path.join(tmp, f"mp2-{k}.wav"), os.path.join(tmp, f"{k}.mp2")
+        write_wav(wav, [lambda t, k=k: tone(t, k)] * 2, 9 * RATE)
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", wav, "-c:a", "mp2", "-b:a", "96k", mp2], check=True)
+        with open(mp2, "rb") as f:
+            data = f.read()[125 * 288:250 * 288]
+        assert data[:2] == b"\xff\xfd"
+        out += struct.pack(">I", len(data)) + data
+        print(f"DVB-T sound {k}: {len(data)} bytes")
+    return out
+
+
 def test_tones(tmp):
     rng = random.Random(7)
     noise = [rng.uniform(-0.003, 0.003) for _ in range(RATE)]
@@ -138,11 +177,21 @@ def main():
             out += struct.pack(">I", len(data)) + data
             print(f"clip {i}: {len(data)} bytes")
         audio = sounds(tmp)
+        dvbt = bytearray()
+        for i, (source, codec, args) in enumerate(DVBT):
+            data = dvbt_clip(source, codec, args, os.path.join(tmp, f"{i}.{codec}"))
+            dvbt += struct.pack(">I", len(data)) + data
+            print(f"DVB-T clip {i}: {len(data)} bytes")
+        mp2 = dvbt_sounds(tmp)
         stereo, surround = test_tones(tmp)
     with open("app/public/demo/tv-hevc.bin", "wb") as f:
         f.write(out)
     with open("app/public/demo/tv-eac3.bin", "wb") as f:
         f.write(audio)
+    with open("app/public/demo/tv-dvbt-video.bin", "wb") as f:
+        f.write(dvbt)
+    with open("app/public/demo/tv-dvbt-mp2.bin", "wb") as f:
+        f.write(mp2)
     for name, data in (("tv-eac3.bin", audio), ("ac3-tone.bin", stereo), ("ac3-51.bin", surround)):
         with open(f"dsp/tests/data/{name}", "wb") as f:
             f.write(data)

@@ -25,6 +25,9 @@ const PIECE = 1 << 20;
 const PLAYED_S = 0.05;
 /** The longest capture that is made smaller as it comes (a VOR's), seconds. */
 const LONGEST_S = 20;
+/** Rates this close are the same (a file's name rounds DVB-T's 64/7 MS/s to a whole number): far less than any clock is
+ *  off, and changing one takes longer than a wide recording plays. */
+const SAME_RATE = 1e-6;
 
 /** Of a faster recording analogue video gets only its own part. */
 const MOST_PICTURE_FS = 20_500_000;
@@ -267,7 +270,7 @@ class RecordingWorker extends RadioWorker<At> {
 
   private async tuned({ fs, centerHz, rms, bursts }: Tuning): Promise<At> {
     const offset = centerHz - this.centerHz;
-    const retuner = fs === this.fs && Math.abs(offset) < 1 ? null : () => new Retuner(this.fs, fs, offset);
+    const retuner = Math.abs(fs / this.fs - 1) < SAME_RATE && Math.abs(offset) < 1 ? null : () => new Retuner(this.fs, fs, offset);
     const scale = !retuner && this.eightBit ? 1 : await this.scaleFor(retuner, rms, bursts);
     return { fs, centerHz, ppm: this.clock, gainDb: db(scale), retuner, scale, from: this.position() };
   }

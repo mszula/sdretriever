@@ -1,4 +1,4 @@
-//! MPEG transport stream, as DVB-T, DVB-T2, ISDB-T and ATSC carry it: packets, PSI sections and the service
+//! MPEG transport stream, as DVB-T, DVB-T2, ISDB-T, ATSC and DTMB carry it: packets, PSI sections and the service
 //! information that names what a multiplex carries.
 //!
 //! [`Demux`] takes 188-byte packets and keeps what the tables say: the services of the multiplex with their names
@@ -7,7 +7,7 @@
 //! else ATSC is used, the names and the channels' numbers are in a table of their own (the TVCT of ATSC A/65). Every
 //! section with a CRC is checked.
 //! Names are decoded from the character tables of EN 300 468 annex A: ISO/IEC 6937, the parts of ISO/IEC 8859 in use
-//! for broadcast, UCS-2 and UTF-8.
+//! for broadcast, UCS-2 and UTF-8. China's stations send theirs in GB 2312 without saying so.
 
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -52,6 +52,8 @@ pub struct Service {
     pub lcn: Option<u16>,
     /// The minor one: channel 10.2 is lcn 10, minor 2.
     pub minor: Option<u16>,
+    /// By the packets of its picture (a radio station's sound), and by the tables until some came. Tables may announce a
+    /// conditional access that the packets do without.
     pub scrambled: bool,
 }
 
@@ -89,15 +91,29 @@ pub struct Demux {
     lcn: BTreeMap<u16, u16>,
     minor: BTreeMap<u16, u16>,
     nit_pid: Option<u16>,
+    /// Whether the last packet of each PID was scrambled.
+    locked: BTreeMap<u16, bool>,
     s: Summary,
     /// PIDs whose packets are handed on whole (the streams of a programme being watched), and those packets.
     pass: Vec<u16>,
     passed: Vec<u8>,
+    /// Text that names no table may be Chinese.
+    chinese: bool,
 }
 
 impl Demux {
     pub fn new() -> Self {
         Demux::default()
+    }
+
+    /// For DTMB, China's system.
+    pub fn of_dtmb() -> Self {
+        Demux { chinese: true, ..Demux::default() }
+    }
+
+    fn text(&self, b: &[u8]) -> Option<String> {
+        let s = if self.chinese && in_gb2312(b) { gb2312(b) } else { dvb_text(b) };
+        Some(s).filter(|s| !s.is_empty())
     }
 
     /// Takes one packet, starting with its sync byte.
@@ -112,11 +128,14 @@ impl Demux {
         }
         let start = p[1] & 0x40 != 0;
         let pid = (p[1] as u16 & 0x1F) << 8 | p[2] as u16;
+        let (afc, cc) = (p[3] >> 4 & 3, p[3] & 15);
+        if pid != 0x1FFF && afc & 1 != 0 {
+            self.locked.insert(pid, p[3] & 0xC0 != 0);
+        }
         if self.pass.contains(&pid) {
             self.passed.extend_from_slice(&p[..PACKET]);
             return;
         }
-        let (afc, cc) = (p[3] >> 4 & 3, p[3] & 15);
         if pid == 0x1FFF || afc & 1 == 0 || p[3] & 0xC0 != 0 || !self.wanted(pid) {
             return;
         }
@@ -255,7 +274,7 @@ impl Demux {
                 let len = (body.first().copied().unwrap_or(0) as usize & 15) << 8 | *body.get(1).unwrap_or(&0) as usize;
                 if let Some(d) = body.get(2..2 + len) {
                     if let Some((_, n)) = descriptors(d).find(|&(t, _)| t == 0x40) {
-                        self.s.network_name = Some(dvb_text(n));
+                        self.s.network_name = self.text(n);
                     }
                 }
                 // the transport-stream loop that follows carries each service's channel number (descriptor 0x83)
@@ -286,18 +305,19 @@ impl Demux {
                     let free_ca = body[at + 3] & 0x10 != 0;
                     let len = (body[at + 3] as usize & 15) << 8 | body[at + 4] as usize;
                     let Some(d) = body.get(at + 5..at + 5 + len) else { break };
-                    let n = self.named.entry(id).or_default();
+                    let mut n = self.named.remove(&id).unwrap_or_default();
                     n.free_ca = free_ca;
                     if let Some((_, sd)) = descriptors(d).find(|&(t, _)| t == 0x48) {
                         if sd.len() >= 2 {
                             let pl = sd[1] as usize;
                             n.kind = Some(sd[0]);
-                            n.provider = sd.get(2..2 + pl).map(dvb_text).filter(|s| !s.is_empty());
+                            n.provider = sd.get(2..2 + pl).and_then(|b| self.text(b));
                             if let Some(&sl) = sd.get(2 + pl) {
-                                n.name = sd.get(3 + pl..3 + pl + sl as usize).map(dvb_text).filter(|s| !s.is_empty());
+                                n.name = sd.get(3 + pl..3 + pl + sl as usize).and_then(|b| self.text(b));
                             }
                         }
                     }
+                    self.named.insert(id, n);
                     at += 5 + len;
                 }
             }
@@ -311,7 +331,7 @@ impl Demux {
                 let Some(d) = ev.get(12..12 + len) else { return };
                 if let Some((_, se)) = descriptors(d).find(|&(t, _)| t == 0x4D) {
                     if let Some(&nl) = se.get(3) {
-                        if let Some(t) = se.get(4..4 + nl as usize).map(dvb_text).filter(|s| !s.is_empty()) {
+                        if let Some(t) = se.get(4..4 + nl as usize).and_then(|b| self.text(b)) {
                             if s[6] == 0 { &mut self.now } else { &mut self.next }.insert(ext, t);
                         }
                     }
@@ -333,8 +353,13 @@ impl Demux {
     /// them: the PAT names a programme before that.
     pub fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
         let p = self.programs.get(&service).filter(|p| !p.streams.is_empty())?;
-        let free_ca = self.named.get(&service).is_some_and(|n| n.free_ca);
-        Some((p.streams.clone(), p.ca || free_ca))
+        Some((p.streams.clone(), self.scrambled(service)))
+    }
+
+    fn scrambled(&self, service: u16) -> bool {
+        let (n, p) = (self.named.get(&service), self.programs.get(&service));
+        let of = |kinds: &[&str]| p?.streams.iter().find(|s| kinds.contains(&s.0)).and_then(|s| self.locked.get(&s.1)).copied();
+        of(&PICTURE).or_else(|| of(&SOUND)).unwrap_or_else(|| p.is_some_and(|p| p.ca) || n.is_some_and(|n| n.free_ca))
     }
 
     /// Hands the packets of `pids` on whole from now on, instead of the ones before.
@@ -366,7 +391,7 @@ impl Demux {
                     next: self.next.get(&id).cloned(),
                     lcn: self.lcn.get(&id).copied(),
                     minor: self.minor.get(&id).copied(),
-                    scrambled: p.is_some_and(|p| p.ca) || n.is_some_and(|n| n.free_ca),
+                    scrambled: self.scrambled(id),
                 }
             })
             .collect();
@@ -403,6 +428,10 @@ fn descriptors(d: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     })
 }
 
+/// The kinds of [`stream_kind`] that are a programme's picture, and its sound.
+const PICTURE: [&str; 5] = ["HEVC", "H.264", "MPEG-2", "AVS", "VVC"];
+const SOUND: [&str; 4] = ["E-AC-3", "AC-3", "MPEG audio", "AAC"];
+
 /// What an elementary stream carries, from its stream_type and descriptors; None for data.
 fn stream_kind(st: u8, d: &[u8]) -> Option<&'static str> {
     Some(match st {
@@ -410,6 +439,7 @@ fn stream_kind(st: u8, d: &[u8]) -> Option<&'static str> {
         0x1B => "H.264",
         0x24 => "HEVC",
         0x33 => "VVC",
+        0x42 => "AVS",
         0x03 | 0x04 => "MPEG audio",
         0x0F | 0x11 => "AAC",
         0x81 => "AC-3",
@@ -454,12 +484,66 @@ pub fn crc32_mpeg(data: &[u8]) -> u32 {
     crc
 }
 
+/// Whether text that names no table reads as GB 2312: ASCII and pairs of high bytes. An accent of ISO/IEC 6937, a high byte
+/// before a letter, breaks a pair.
+fn in_gb2312(b: &[u8]) -> bool {
+    let mut b = b.iter();
+    let (mut pairs, mut ok) = (0, true);
+    while let Some(&c) = b.next() {
+        if c >= 0x80 {
+            pairs += 1;
+            ok &= (0xA1..=0xF7).contains(&c) && b.next().is_some_and(|&d| (0xA1..=0xFE).contains(&d));
+        } else {
+            ok &= c >= 0x20;
+        }
+    }
+    ok && pairs > 0
+}
+
+fn gb2312(b: &[u8]) -> String {
+    chinese(b).chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string()
+}
+
+/// The table of the Chinese characters is the browser's.
+#[cfg(target_arch = "wasm32")]
+fn chinese(b: &[u8]) -> String {
+    TextDecoder::new("gb18030").decode(b)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    type TextDecoder;
+    #[wasm_bindgen(constructor)]
+    fn new(label: &str) -> TextDecoder;
+    #[wasm_bindgen(method)]
+    fn decode(this: &TextDecoder, bytes: &[u8]) -> String;
+}
+
+/// Outside of a browser the characters stay numbers.
+#[cfg(not(target_arch = "wasm32"))]
+fn chinese(b: &[u8]) -> String {
+    let mut out = String::new();
+    let mut b = b.iter();
+    while let Some(&c) = b.next() {
+        match b.as_slice().first() {
+            Some(&d) if c >= 0x80 => {
+                out += &format!("<{c:02X}{d:02X}>");
+                b.next();
+            }
+            _ => out.push(c as char),
+        }
+    }
+    out
+}
+
 /// Text of EN 300 468 annex A: an optional table selector, then the characters. Control codes are dropped, a line
 /// break becomes a space.
 pub fn dvb_text(b: &[u8]) -> String {
     let (table, rest): (u8, &[u8]) = match b.first() {
         None => return String::new(),
         Some(&0x10) if b.len() >= 3 => (b[2], &b[3..]),
+        Some(&0x13) => return gb2312(&b[1..]),
         Some(&0x15) => return String::from_utf8_lossy(&b[1..]).chars().filter(|c| !c.is_control()).collect(),
         Some(&0x11) => {
             let u: Vec<u16> = b[1..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
@@ -692,6 +776,9 @@ pub mod synth {
         feeds: Vec<Feed>,
         /// Packets a second, which times the feeds.
         packets_per_s: f64,
+        /// A stream to send instead of a made-up one, over and over, and the packet of it that is next.
+        replay: Vec<u8>,
+        replayed: usize,
     }
 
     impl Mux {
@@ -709,10 +796,17 @@ pub mod synth {
                 queue: VecDeque::new(),
                 feeds: Vec::new(),
                 packets_per_s: 0.0,
+                replay: Vec::new(),
+                replayed: 0,
             }
         }
 
-        /// Real video on `pid`: `units` (HEVC access units) looped at `fps`, each sent as it falls due in a stream of
+        /// A transport stream made elsewhere, sent over and over.
+        pub fn replay(ts: Vec<u8>) -> Mux {
+            Mux { replay: ts, ..Mux::new(0, 0, "", Vec::new(), 300, 0) }
+        }
+
+        /// Real video on `pid`: `units` (access units) looped at `fps`, each sent as it falls due in a stream of
         /// `packets_per_s`. Its PES packets carry no DTS, so the units must not be reordered (no B-pictures).
         pub fn feed(&mut self, pid: u16, units: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
@@ -721,7 +815,7 @@ pub mod synth {
             }
         }
 
-        /// Real sound on `pid`: AC-3 or E-AC-3 sync `frames` looped at `fps` frames a second, a PES packet each, timed
+        /// Real sound on `pid`: `frames` of AC-3, E-AC-3 or MPEG audio looped at `fps` frames a second, a PES packet each, timed
         /// on the same clock as the video, so that both loops begin together when they last as long.
         pub fn feed_sound(&mut self, pid: u16, frames: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
@@ -773,7 +867,7 @@ pub mod synth {
             };
             let services = vec![
                 service(0x0301, "Demo One", "Morning show", 0x19, vec![(0x1B, 0x111), (0x03, 0x112)]),
-                service(0x0302, "Demo Kids", "Cartoons", 0x19, vec![(0x1B, 0x211), (0x03, 0x212)]),
+                service(0x0302, "Demo Kids", "Cartoons", 0x01, vec![(0x02, 0x211), (0x03, 0x212)]),
                 service(0x0303, "Demo FM", "", 0x02, vec![(0x03, 0x311)]),
             ];
             Mux::new(0x0E01, 0x3E80, "Demo T", services, 300, 1_797_942_896)
@@ -852,6 +946,11 @@ pub mod synth {
 
         /// The next packet of the stream.
         pub fn packet(&mut self) -> Vec<u8> {
+            if self.replay.len() >= PACKET {
+                let at = self.replayed % (self.replay.len() / PACKET) * PACKET;
+                self.replayed += 1;
+                return self.replay[at..at + PACKET].to_vec();
+            }
             if self.count % self.every == 0 && self.queue.is_empty() {
                 self.tables();
             }
@@ -1003,6 +1102,31 @@ mod tests {
     }
 
     #[test]
+    fn a_programme_is_scrambled_when_its_packets_are_whatever_the_tables_announce() {
+        let mut d = Demux::new();
+        for p in multiplex() {
+            d.push(&p);
+        }
+        let services = |d: &Demux| d.summary().services.iter().map(|s| (s.id, s.scrambled)).collect::<Vec<_>>();
+        let [(tv, false), (radio, true)] = services(&d)[..] else { panic!("{:?}", services(&d)) };
+        let mut packet = |service: u16, stream: usize, control: u8| {
+            let pid = d.streams_of(service).unwrap().0[stream].1;
+            let mut p = [0u8; PACKET];
+            p[..4].copy_from_slice(&[0x47, (pid >> 8) as u8, pid as u8, control]);
+            d.push(&p);
+            (d.streams_of(service).unwrap().1, services(&d))
+        };
+        // the radio's sound goes in the clear, though its table says it is scrambled
+        assert_eq!(packet(radio, 0, 0x10), (false, vec![(tv, false), (radio, false)]));
+        // television goes by its picture, not its sound, and a packet without a payload says nothing
+        assert!(!packet(tv, 0, 0x10).0);
+        assert!(!packet(tv, 1, 0x90).0);
+        assert!(!packet(tv, 0, 0xA0).0);
+        assert_eq!(packet(tv, 0, 0x90), (true, vec![(tv, true), (radio, false)]));
+        assert!(!packet(tv, 0, 0x11).0);
+    }
+
+    #[test]
     fn sections_spanning_packets_and_sharing_them_come_back() {
         let mut long = Vec::new();
         for i in 0..12u16 {
@@ -1071,5 +1195,16 @@ mod tests {
         assert_eq!(dvb_text(b"\x11\x00A\x04\x16"), "AЖ");
         assert_eq!(dvb_text(b"\x86Two\x87\x8Alines "), "Two lines");
         assert_eq!(dvb_text(b"\x10\x00\x01Fran\xE7ais"), "Français");
+    }
+
+    #[test]
+    fn chinese_text_is_told_from_an_accent() {
+        let (dtmb, other) = (Demux::of_dtmb(), Demux::new());
+        assert_eq!(dtmb.text(b"\xD0\xC2\xCE\xC5 1").as_deref(), Some("<D0C2><CEC5> 1"));
+        assert_eq!(dtmb.text(b"Se\xC2nal").as_deref(), Some("Sen\u{301}al"));
+        assert_eq!(dtmb.text(b"\x15\xE6\x96\xB0").as_deref(), Some("新"));
+        assert_eq!(dtmb.text(b"News").as_deref(), Some("News"));
+        assert_eq!(other.text(b"\xE8\xC2od\xC2z").as_deref(), Some("Ło\u{301}dz\u{301}"));
+        assert_eq!(other.text(b"\x13\xD0\xC2").as_deref(), Some("<D0C2>"));
     }
 }

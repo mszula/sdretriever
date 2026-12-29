@@ -1,7 +1,8 @@
 // The services of digital TV multiplexes, as their transport streams name them.
-import type { AtscReport, Dvbt2Report, DvbtReport, TsService, TsSummary } from "./radio/protocol.ts";
+import { tr } from "./i18n.ts";
+import type { AtscReport, DtmbReport, Dvbt2Report, DvbtReport, TsService, TsSummary, TvSystem } from "./radio/protocol.ts";
 
-const VIDEO = ["HEVC", "H.264", "MPEG-2", "VVC"];
+const VIDEO = ["HEVC", "H.264", "MPEG-2", "AVS", "VVC"];
 
 /** A radio station: so its service type says, or it carries no picture. */
 export function isRadio(s: TsService): boolean {
@@ -16,6 +17,29 @@ export function videoCodec(s: TsService): string | null {
 /** A programme that can be watched: it has a picture, and it is not scrambled. */
 export function watchable(s: TsService): boolean {
   return !s.scrambled && !isRadio(s) && videoCodec(s) !== null;
+}
+
+/** The programmes to list: those with a name. Some multiplexes send no names, and the first look at any may miss them;
+ *  what can be watched is listed then too. */
+export function programmesOf(ts: TsSummary | undefined): TsService[] {
+  const all = ts?.services ?? [];
+  const named = all.filter((s) => s.name);
+  return named.length ? named : all.filter(watchable);
+}
+
+/** What to call a programme that may have no name. */
+export const programmeName = (s: Pick<TsService, "id" | "name">): string => s.name ?? tr("Programme {n}", { n: s.id });
+
+/** A multiplex whose programmes can be watched: its system, its channel's width and what its transport stream said. */
+export type Multiplex = { system: TvSystem; widthHz: number; ts: TsSummary | undefined };
+
+/** The multiplex that the decoders found in a signal. */
+export function multiplexOf(id: { dvbt2?: Dvbt2Report; dvbt?: DvbtReport; atsc?: AtscReport; dtmb?: DtmbReport } | null | undefined): Multiplex | null {
+  if (id?.dvbt2) return { system: "dvbt2", widthHz: id.dvbt2.bandwidth_mhz * 1e6, ts: id.dvbt2.data?.ts };
+  if (id?.dvbt) return { system: "dvbt", widthHz: id.dvbt.bandwidth_mhz * 1e6, ts: id.dvbt.data?.ts };
+  if (id?.atsc) return { system: "atsc", widthHz: 6e6, ts: id.atsc.data?.ts };
+  if (id?.dtmb) return { system: "dtmb", widthHz: id.dtmb.bandwidth_mhz * 1e6, ts: id.dtmb.data?.ts };
+  return null;
 }
 
 /** What a later look says about a service, over what earlier ones said: a look that missed a table keeps theirs. */
@@ -72,6 +96,13 @@ export function mergeDvbt(old: DvbtReport | undefined, now: DvbtReport): DvbtRep
 
 /** The same for ATSC. */
 export function mergeAtsc(old: AtscReport | undefined, now: AtscReport): AtscReport {
+  if (!old) return now;
+  if (!now.data) return { ...now, data: old.data ?? null };
+  return { ...now, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };
+}
+
+/** The same for DTMB. */
+export function mergeDtmb(old: DtmbReport | undefined, now: DtmbReport): DtmbReport {
   if (!old) return now;
   if (!now.data) return { ...now, data: old.data ?? null };
   return { ...now, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };

@@ -6,8 +6,8 @@
 //! - 595 symbols: the start of a sequence of 1023, the same in every frame.
 //!
 //! The data between them never repeats. The receiver looks for that repetition at the frames' own pace, with no copy of
-//! the sequences, so it does not depend on getting them right (nor on which of its phases a frame has). The data itself
-//! is not decoded.
+//! the sequences, so it does not depend on getting them right (nor on which of its phases a frame has). What the data
+//! says is read in `dtmb_data`.
 //!
 //! Works on a capture centred on the channel at 8/7 of its width (64/7 MS/s for 8 MHz). The symbols come at 7.56 MBd in
 //! 8 MHz and in proportion in 7 and 6.
@@ -15,6 +15,8 @@
 use rustfft::num_complex::{Complex32, Complex64};
 use serde::Serialize;
 
+use crate::constellation::Constellation;
+use crate::dtmb_data::Data;
 use crate::filter::resample_poly;
 
 /// Symbols of data in a frame.
@@ -38,6 +40,11 @@ pub struct Report {
     pub sync_quality: f32,
     pub bandwidth_mhz: f32,
     pub seconds: f32,
+    /// The data down to the transport stream; none when it was not tried or did not decode.
+    pub data: Option<Data>,
+    /// The equalised cells against the constellation the system information names: the card has it from `wasm.rs`.
+    #[serde(skip)]
+    pub cells: Option<Constellation>,
 }
 
 /// A header's length, how much later a part of it comes again and how long that part is, symbols.
@@ -56,7 +63,18 @@ pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
         sync_quality: quality as f32,
         bandwidth_mhz: (fs * 7.0 / 8.0 / 1e6).round() as f32,
         seconds: (iq.len() as f64 / fs) as f32,
+        data: None,
+        cells: None,
     })
+}
+
+/// The same with its data read, until every service has its name or `most` packets came.
+pub fn report_with_data(iq: &[Complex32], fs: f64, most: usize) -> Option<Report> {
+    let mut r = report(iq, fs)?;
+    if let Some((data, cells)) = crate::dtmb_data::read(iq, fs, most) {
+        (r.data, r.cells) = (Some(data), cells);
+    }
+    Some(r)
 }
 
 /// Frames of `frame` symbols in `x` in which `part` symbols come again `lag` later, and how well they do.
@@ -109,35 +127,14 @@ pub mod synth {
     use super::*;
     use rustfft::FftPlanner;
 
-    /// `len` symbols of the sequence whose every bit is the sum of those `taps` before it, after a one and zeros.
-    fn sequence(taps: &[usize], len: usize) -> Vec<f32> {
-        let n = *taps.iter().max().unwrap_or(&1);
-        let mut s = vec![0u8; n];
-        s[n - 1] = 1;
-        while s.len() < len {
-            let k = s.len();
-            s.push(taps.iter().fold(0, |a, &t| a ^ s[k - t]));
-        }
-        s[..len].iter().map(|&b| 1.0 - 2.0 * b as f32).collect()
-    }
-
     /// `frames` frames at the symbol rate with headers of `header` symbols.
     pub fn symbols(header: u16, frames: usize, seed: u64) -> Vec<Complex32> {
-        let (ring, before, amplitude) = match header {
-            420 => (sequence(&[1, 5, 6, 8], 255), 82, std::f32::consts::SQRT_2),
-            945 => (sequence(&[2, 7, 8, 9], 511), 217, std::f32::consts::SQRT_2),
-            _ => (sequence(&[3, 10], 1023), 0, 1.0),
-        };
+        let kind = crate::dtmb_data::headers().iter().position(|h| h.len == header as usize).unwrap_or(0);
         let mut rng = crate::ofdm::synth::Rng(seed);
         let ifft = FftPlanner::<f32>::new().plan_fft_inverse(BODY);
         let mut out = Vec::with_capacity(frames * (BODY + header as usize));
         for f in 0..frames {
-            // the short sequences start elsewhere in every frame
-            let start = if header == 595 { 0 } else { 7 * f + ring.len() - before };
-            out.extend((0..header as usize).map(|i| {
-                let v = ring[(start + i) % ring.len()] * amplitude * std::f32::consts::FRAC_1_SQRT_2;
-                Complex32::new(v, v)
-            }));
+            out.extend(crate::dtmb_data::synth::header(kind, f));
             let mut level = || (2.0 * (rng.next() * 8.0).floor() - 7.0) as f32 / 42f32.sqrt();
             let mut body: Vec<Complex32> = (0..BODY).map(|_| Complex32::new(level(), level())).collect();
             ifft.process(&mut body);

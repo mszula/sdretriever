@@ -27,6 +27,7 @@ import type {
   Sonde,
   TimecodeSummary,
   ToRadio,
+  TvSystem,
   Vdl2Summary,
   VoiceReport,
 } from "./protocol.ts";
@@ -101,7 +102,7 @@ export type Session = {
   channel?: Channel;
   retune?(s: Session): boolean;
   /** Watching television: the channel and the programme. */
-  tv?: { freqHz: number; service: number | null };
+  tv?: { system: TvSystem; freqHz: number; service: number | null };
   /** Listening: the stream broke off and the radio is opened again. It begins afresh then. */
   brokeOff?(): void;
 
@@ -215,9 +216,9 @@ function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post
 /** A TV channel's elementary rate: 64/7 MS/s for 8 MHz. */
 const TV_RATE_PER_HZ = 8 / 7;
 
-/** A DVB-T2 multiplex, tuned to its centre at its elementary rate; another programme of it needs no new stream. */
+/** A TV multiplex, tuned to its centre at its elementary rate; another programme of it needs no new stream. */
 function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Session {
-  const tv = { freqHz: m.freqHz, service: m.service };
+  const tv = { system: m.system, freqHz: m.freqHz, service: m.service };
   let chain: TvChain | null = null;
   const stop = () => {
     chain?.free();
@@ -228,13 +229,13 @@ function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Sessio
     tv,
     tuning: () => ({ fs: m.widthHz * TV_RATE_PER_HZ, centerHz: m.freqHz, rms: TARGET_RMS, bursts: false }),
     begin({ fs }) {
-      // a stream that started over goes on into the same chain: its cutter finds the frames again
-      chain ??= new TvChain(fs, tv.freqHz, tv.service, post);
+      // a stream that started over goes on into the same chain: it finds its way again
+      chain ??= new TvChain(tv.system, fs, tv.freqHz, tv.service, post);
       post(STATE.watch(tv.freqHz));
     },
     push: (b) => chain?.push(b),
     retune({ tv: to }) {
-      if (!to || to.freqHz !== tv.freqHz || !chain) return false;
+      if (!to || to.freqHz !== tv.freqHz || to.system !== tv.system || !chain) return false;
       tv.service = to.service;
       chain.select(to.service);
       return true;

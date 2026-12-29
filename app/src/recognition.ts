@@ -2,9 +2,10 @@
 // good look, the signals found by then that are worth a capture make a list, and the sweep stops while the list is
 // gone through to its end. What turns up meanwhile waits for the next round, so the list only gets shorter.
 import { nrNames } from "./carriers.ts";
-import type { Emitter } from "./inventory.ts";
+import type { Emitter, Identity } from "./inventory.ts";
 import type { CaptureTarget, DetectedSignal, Identified } from "./radio/protocol.ts";
 import { RADIOS, type RadioKind } from "./radio/radios.ts";
+import { multiplexOf } from "./tv.ts";
 
 /** A detection to capture, and the known emitter it belongs to. `probe`: no detection, a look where the sweep cannot
  *  see: GPS under the noise, or all of a recording at once. */
@@ -52,6 +53,9 @@ export function notWorth(s: DetectedSignal, kind: RadioKind): "weak" | "brief" |
  *  between "continuous" and "on and off" changes with every sweep. */
 const RECHECK_MS = 10 * 60_000;
 
+/** A TV multiplex whose data was read, but not the names of its programmes, which come round every second or two. */
+const unnamed = (id: Identity) => multiplexOf(id)?.ts?.services.every((s) => !s.name) ?? false;
+
 /** Whether a known signal waits for more than its captures so far gave: a station's name, a cell's SIB1, a decoder
  *  that confirms what it looks like. Each capture that leaves it waiting doubles the time to the next one
  *  (`Emitter.tries`, up to 16 times): many never give it, and retrying them every ten minutes would hold up the rest. */
@@ -64,6 +68,7 @@ export function waitsForMore(e: Emitter): boolean {
   if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return true;
   if (id.class === "nbiot" && id.nbiot?.cell_id === null) return true;
   if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return true;
+  if (unnamed(id)) return true;
   return id.class === "ofdm_dab" || id.class === "ofdm_dvbt";
 }
 
@@ -96,6 +101,8 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   const wait = (ms: number) => ms * 2 ** Math.min(4, Math.max(0, (e.tries ?? 1) - 1));
   // a station whose name has not come through yet is worth another short capture soon
   if (e.rds && !e.rds.ps_complete) return age > wait(60_000);
+  // the same for a TV multiplex
+  if (unnamed(id)) return age > wait(60_000);
   // a line one capture did not find: another soon tells whether it is the radio's own
   if (e.gone && !ownLine(e)) return age > wait(60_000);
   if (id.confidence < 0.6) return age > wait(1_800_000);

@@ -1351,8 +1351,8 @@ function stopListen(resume = true, announce = true) {
 
 // ---------- television ----------
 
-/** The demo's TV clips and their sounds (public/demo/tv-hevc.bin and tv-eac3.bin, scripts/tv_demo_clip.py). */
-let tvClips: Promise<[Uint8Array, Uint8Array]> | null = null;
+/** The demo's TV clips and their sounds by system (public/demo, scripts/tv_demo_clip.py). */
+const tvClips = new Map<string, Promise<[Uint8Array, Uint8Array]>>();
 let tvChain: TvChain | null = null;
 let tvTx: TvDemo | null = null;
 let tvTimer: ReturnType<typeof setInterval> | null = null;
@@ -1360,9 +1360,9 @@ let tvToken = 0;
 /** Watching, the clips loading included. */
 let tvOn = false;
 
-/** A demo DVB-T2 multiplex on air into the TV chain, at the pace of the clock, its programmes playing the demo's
+/** A demo multiplex (DVB-T2 or DVB-T) on air into the TV chain, at the pace of the clock, its programmes playing the demo's
  *  clips; another programme of the same multiplex goes on in the same stream. */
-async function startWatch(freqHz: number, widthHz: number, service: number | null) {
+async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio, { type: "watch" }>) {
   if (tvChain && tvChain.freqHz === freqHz) {
     tvChain.select(service);
     post({ type: "watching", freqHz });
@@ -1388,13 +1388,14 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   tuneTo(freqHz, fs);
   tvOn = true;
   const token = ++tvToken;
-  tvClips ??= Promise.all([clip("tv-hevc.bin"), clip("tv-eac3.bin")]);
-  const [clips, sounds] = await tvClips;
+  const files = system === "dvbt" ? ["tv-dvbt-video.bin", "tv-dvbt-mp2.bin"] : ["tv-hevc.bin", "tv-eac3.bin"];
+  if (!tvClips.has(system)) tvClips.set(system, Promise.all([clip(files[0]), clip(files[1])]));
+  const [clips, sounds] = await tvClips.get(system)!;
   // stopped or replaced while the clips loaded
   if (token !== tvToken) return;
   // the multiplex the sweep finds there: the second one has a second PLP
-  const tx = new TvDemo(freqHz, Math.max(0, T2_MUXES.findIndex((f) => Math.abs(f - freqHz) < 4e6)), clips, sounds, 13);
-  const c = new TvChain(fs, freqHz, service, post);
+  const tx = new TvDemo(system, freqHz, Math.max(0, T2_MUXES.findIndex((f) => Math.abs(f - freqHz) < 4e6)), clips, sounds, 13);
+  const c = new TvChain(system, fs, freqHz, service, post);
   [tvTx, tvChain] = [tx, c];
   post({ type: "watching", freqHz });
   const t0 = performance.now();
@@ -1479,7 +1480,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   // a stop the store asked for goes unannounced: the store has ended the session already, and a late "ended" would
   // end the next one of the same kind it may have started on this radio meanwhile
   else if (m.type === "stopListen") stopListen(true, false);
-  else if (m.type === "watch") void startWatch(m.freqHz, m.widthHz, m.service);
+  else if (m.type === "watch") void startWatch(m);
   else if (m.type === "stopWatch") stopWatch(true, false);
   else if (m.type === "track") track(m.freqHz, m.around);
   else if (m.type === "stopTrack") stopTrack(true, false);

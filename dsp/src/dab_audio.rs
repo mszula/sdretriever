@@ -639,7 +639,7 @@ pub struct Mp2Format {
 }
 
 /// Length and format of the Layer II frame whose header starts `b`.
-fn mp2_header(b: &[u8]) -> Option<(usize, Mp2Format)> {
+pub(crate) fn mp2_header(b: &[u8]) -> Option<(usize, Mp2Format)> {
     if b.len() < 4 || b[0] != 0xFF || b[1] & 0xF6 != 0xF4 {
         return None; // not a Layer II sync (MPEG-1 0xFFFC/D, MPEG-2 half rate 0xFFF4/5)
     }

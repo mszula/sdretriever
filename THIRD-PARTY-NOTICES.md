@@ -137,6 +137,37 @@ IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISI
 THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### FFmpeg (LGPL-2.1-or-later)
+
+`dsp/src/avs.rs`, the decoder of AVS and AVS+ video, is a port of `libavcodec/cavs*.c` and its tables from
+[FFmpeg](https://ffmpeg.org), (c) 2006 Stefan Gehrer and the FFmpeg developers. It is used here under the GPL, version 3
+or later, as the LGPL allows. The code tables in `dsp/src/mpeg2.rs` were checked against FFmpeg's; no code comes from
+there.
+
+### dtmb-sdr (MIT)
+
+The constants of GB 20600 in `dsp/src/dtmb_data.rs` (the vectors of the system information and the matrices of the LDPC
+codes) come from [dtmb-sdr](https://github.com/ningzichun/dtmb-sdr). The receiver itself is written from scratch.
+
+```text
+Copyright (c) 2026 Ning
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## Downloaded and built
 
 ### rtl_433 (GPL-2.0-or-later)

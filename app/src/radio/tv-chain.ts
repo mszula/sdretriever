@@ -1,11 +1,11 @@
-// Watching a DVB-T2 programme live, in a radio worker: the channel's stream is cut into T2-frames (TvCutter), each
-// frame decoded in one of a few workers of its own (tv-frame.worker.ts), since one core does not keep up with a
-// multiplex, the frames joined again in their order (TvWatch) into the multiplex's streams, and the programme's video
-// sent on to the main thread, whose decoder (WebCodecs) shows it, with its sound, decoded here (browsers decode neither
-// AC-3 nor E-AC-3).
+// Watching a TV programme live, in a radio worker: the channel's stream is cut into frames (TvCutter: DVB-T2's own, of
+// the other systems stretches that overlap), each decoded in one of a few workers of its own (tv-frame.worker.ts), since
+// one core does not keep up with a multiplex, the frames joined again in their order (TvWatch) into the multiplex's
+// streams, and the programme's video sent on to the main thread, which decodes and shows it, with its sound: AC-3 and
+// E-AC-3 decoded here, as no browser does, MPEG audio and AAC as they came.
 import { TvCutter, TvWatch } from "../dsp/pkg/sdretriever_dsp.js";
 import { FrameOrder } from "./frame-order.ts";
-import type { FromRadio, TvStatus } from "./protocol.ts";
+import type { FromRadio, TvSoundCodec, TvStatus, TvSystem } from "./protocol.ts";
 import type { FromTvFrame, ToTvFrame } from "./tv-frame.worker.ts";
 
 const STATUS_MS = 500;
@@ -21,9 +21,11 @@ type FrameWorker = { worker: Worker; busy: number };
 
 export class TvChain {
   private cutter: TvCutter;
-  private watch = new TvWatch();
+  private watch: TvWatch;
   private workers: FrameWorker[] = [];
   private order = new FrameOrder<Uint8Array>();
+  /** Where the frames not joined yet start in the stream (samples), in their order. */
+  private starts: number[] = [];
   private seq = 0;
   private lastStatus = 0;
   /** A frame's decoding on average, and the time a frame stands for, ms. */
@@ -32,15 +34,18 @@ export class TvChain {
   private lastStart: number | null = null;
   private readonly fs: number;
   private readonly post: (m: FromRadio, t?: Transferable[]) => void;
+  readonly system: TvSystem;
   readonly freqHz: number;
   service: number | null;
 
-  constructor(fs: number, freqHz: number, service: number | null, post: (m: FromRadio, t?: Transferable[]) => void) {
+  constructor(system: TvSystem, fs: number, freqHz: number, service: number | null, post: (m: FromRadio, t?: Transferable[]) => void) {
+    this.system = system;
     this.fs = fs;
     this.freqHz = freqHz;
     this.service = service;
     this.post = post;
-    this.cutter = new TvCutter(fs);
+    this.cutter = new TvCutter(system, fs);
+    this.watch = new TvWatch(system);
     this.watch.select(service ?? -1);
     for (let i = 0; i < workerCount(); i++) {
       const w: FrameWorker = { worker: new Worker(new URL("./tv-frame.worker.ts", import.meta.url), { type: "module" }), busy: 0 };
@@ -60,10 +65,12 @@ export class TvChain {
     for (let i = 0; i < n; i++) {
       const cs = this.cutter.take();
       if (!cs) break;
-      const [at, s1, s2, offsetHz, start] = this.cutter.meta();
+      const meta = this.cutter.meta();
+      const start = meta[0];
       if (this.lastStart !== null && start > this.lastStart) this.frameMs = ((start - this.lastStart) / this.fs) * 1000;
       this.lastStart = start;
-      this.send({ seq: this.seq++, cs8: cs, fs: this.fs, at, s1, s2, offsetHz });
+      this.starts.push(start);
+      this.send({ seq: this.seq++, system: this.system, fs: this.fs, cs8: cs, meta });
     }
     const now = performance.now();
     if (now - this.lastStatus > STATUS_MS) {
@@ -95,15 +102,21 @@ export class TvChain {
 
   private joined(frames: (Uint8Array | null)[]) {
     if (!frames.length) return;
-    for (const f of frames) this.watch.push(f ?? EMPTY);
+    for (const f of frames) this.watch.push(f ?? EMPTY, this.starts.shift()!);
     const samples = this.watch.take_sound();
     if (samples.length) {
       const meta = this.watch.sound_meta();
       this.post({ type: "tvAudio", service: this.service, samples, meta }, [samples.buffer, meta.buffer]);
     }
+    const coded = this.watch.take_coded();
+    if (coded.length) {
+      const [meta, codec] = [this.watch.coded_meta(), this.watch.sound_codec() as TvSoundCodec];
+      this.post({ type: "tvCoded", service: this.service, data: coded.buffer as ArrayBuffer, meta, codec }, [coded.buffer, meta.buffer]);
+    }
     const data = this.watch.take_units();
     if (!data.length) return;
     const meta = this.watch.unit_meta();
-    this.post({ type: "tvVideo", service: this.service, data: data.buffer as ArrayBuffer, meta, codec: this.watch.codec() ?? null }, [data.buffer, meta.buffer]);
+    const [codec, interlaced] = [this.watch.codec() ?? null, this.watch.interlaced()];
+    this.post({ type: "tvVideo", service: this.service, data: data.buffer as ArrayBuffer, meta, codec, interlaced }, [data.buffer, meta.buffer]);
   }
 }

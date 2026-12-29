@@ -53,6 +53,17 @@ test("a narrowband cell without a name is asked again, more and more rarely; one
   assert.ok(!needsCapture(emitter(cell(0x1234567)), 600 * MIN, V));
 });
 
+test("a TV multiplex whose programmes came without names is asked again soon, one that named them is left alone", () => {
+  const mux = (...names: (string | null)[]) => ({ class: "dtmb", dtmb: { bandwidth_mhz: 8, data: { ts: { services: names.map((name, id) => ({ id, name })) } } } }) as unknown as Partial<Emitter["identity"]>;
+  assert.ok(needsCapture(emitter(mux(null, null)), 1.1 * MIN, V));
+  assert.ok(!needsCapture(emitter(mux(null, null), { tries: 3 }), 1.1 * MIN, V));
+  assert.ok(waitsForMore(emitter(mux(null))));
+  for (const known of [mux("Demo 7", null), { class: "dtmb", dtmb: { bandwidth_mhz: 8 } } as unknown as Partial<Emitter["identity"]>]) {
+    assert.ok(!needsCapture(emitter(known), 600 * MIN, V));
+    assert.ok(!waitsForMore(emitter(known)));
+  }
+});
+
 test("a line that two captures did not find is the radio's own, until one finds it", () => {
   const after = (line: boolean, ...stands: (number | null)[]) => stands.reduce<number | undefined>((gone, s) => goneAfter({ gone, line }, s, true), undefined);
   assert.ok(!ownLine(undefined));

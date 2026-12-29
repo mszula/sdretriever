@@ -2,8 +2,8 @@
 //! elementary rate (8/7 of its width: 64/7 MS/s for 8 MHz, 8 for 7, 48/7 for 6), centred on the channel:
 //!   cargo run --release --example tv -- capture.cs8 [6|7|8]
 //! With `--synth dvbt|isdbt|dtmb|atsc` instead of a file it makes the signal itself (with noise, a frequency error and a
-//! drifting clock), to time the decoders. ATSC's and DVB-T's data is decoded down to the services, DVB-T's BITS=n bits
-//! out of Viterbi at most (4 million unless set).
+//! drifting clock), to time the decoders. The data of ATSC, DVB-T and DTMB is decoded down to the services, DVB-T's BITS=n
+//! bits out of Viterbi at most (4 million unless set).
 use rustfft::num_complex::Complex32;
 use sdretriever_dsp::filter::{cs8_to_complex, resample_poly};
 use sdretriever_dsp::{atsc, dtmb, dvbt, isdbt};
@@ -85,8 +85,21 @@ fn main() {
     }
     println!("  {} ms", t.elapsed().as_millis());
     let t = std::time::Instant::now();
-    match dtmb::report(&iq, fs) {
-        Some(r) => println!("DTMB {r:?}"),
+    match dtmb::report_with_data(&iq, fs, usize::MAX) {
+        Some(r) => {
+            println!("DTMB header {}, {} frames, quality {:.3}", r.header, r.frames, r.sync_quality);
+            match r.data {
+                Some(d) => {
+                    println!("  {} {} {} carriers, interleaver {}, {:.2} Mbit/s", d.constellation, d.code_rate, d.carriers, d.interleaver, d.bitrate_mbps);
+                    println!("  MER {:.1} dB, {} packets, {} uncorrectable", d.mer_db, d.packets, d.bad_packets);
+                    println!("  network {:?}", d.ts.network_name);
+                    for s in &d.ts.services {
+                        println!("  {:#06x} {:?} {:?} {:?}", s.id, s.name, s.provider, s.streams);
+                    }
+                }
+                None => println!("  data not decoded"),
+            }
+        }
         None => println!("no DTMB frame headers"),
     }
     println!("  {} ms", t.elapsed().as_millis());

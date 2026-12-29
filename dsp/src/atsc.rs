@@ -149,6 +149,11 @@ pub fn report_with_data(iq: &[Complex32], fs: f64) -> Option<Report> {
     Some(r)
 }
 
+/// Where the pilot is and about where the first field sync is, for `atsc_data::decode`.
+pub(crate) fn found(iq: &[Complex32], fs: f64) -> Option<(f64, usize)> {
+    look(iq, fs).map(|(r, sync)| (PILOT_HZ + r.pilot_offset_hz, sync))
+}
+
 /// ATSC 1.0 at the centre of a capture at 48/7 MS/s.
 pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
     look(iq, fs).map(|r| r.0)

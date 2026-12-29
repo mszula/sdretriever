@@ -1,9 +1,9 @@
 // The TV channels heard, across every multiplex: a list to watch from and to step through, as a set's channel keys
 // do.
-import type { TsService, TsSummary } from "./radio/protocol.ts";
+import type { TsService, TvSystem } from "./radio/protocol.ts";
 import { tvChannelAt } from "./region.ts";
 import type { Entry } from "./signals.ts";
-import { isRadio, watchable } from "./tv.ts";
+import { isRadio, multiplexOf, programmesOf, watchable } from "./tv.ts";
 
 export type Channel = {
   /** The same programme on two multiplexes (two transmitters of one network) has one key. */
@@ -14,29 +14,30 @@ export type Channel = {
   /** Where to tune for it: its channel's centre. */
   hz: number;
   widthHz: number;
-  /** It can be watched: DVB-T2, with a picture, not scrambled. */
+  system: TvSystem;
+  /** It can be watched: with a picture, not scrambled. */
   live: boolean;
 };
 
-/** Every television programme with a name, in the order of their multiplexes' frequencies and of their service
- *  ids. A programme heard on several multiplexes comes once, from the strongest of them. */
-export function channelsOf(entries: Entry[]): Channel[] {
+/** The centre of the TV channel holding `hz`, as the multiplex's name has it. */
+const centreInRegion = (hz: number) => tvChannelAt(hz)?.centreHz ?? hz;
+
+/** Every television programme to list, in the order of their multiplexes' frequencies and of their service
+ *  ids. A programme heard on several multiplexes comes once, from the strongest of them. `centreOf`: where to tune. */
+export function channelsOf(entries: Entry[], centreOf: (hz: number) => number = centreInRegion): Channel[] {
   const by = new Map<string, Channel>();
   for (const entry of [...entries].sort((a, b) => b.s.peak_db - a.s.peak_db)) {
-    const t2 = entry.identity?.dvbt2;
-    const { dvbt, atsc } = entry.identity ?? {};
-    const ts: TsSummary | undefined = t2?.data?.ts ?? dvbt?.data?.ts ?? atsc?.data?.ts;
-    if (!ts) continue;
-    // the centre of its channel, as the multiplex's name has it
-    const mid = (entry.s.freq_lo + entry.s.freq_hi) / 2;
-    const hz = tvChannelAt(mid)?.centreHz ?? mid;
-    for (const service of ts.services) {
-      if (!service.name || isRadio(service)) continue;
+    const mux = multiplexOf(entry.identity);
+    if (!mux?.ts) continue;
+    const { ts, system, widthHz } = mux;
+    const hz = centreOf((entry.s.freq_lo + entry.s.freq_hi) / 2);
+    for (const service of programmesOf(ts)) {
+      if (isRadio(service)) continue;
       // a programme is known by its network, its transport stream and its service id; without the stream's id, by
       // its multiplex
       const key = ts.ts_id != null ? `${ts.original_network_id ?? ts.network_id ?? ""}/${ts.ts_id}/${service.id}` : `${entry.key}/${service.id}`;
       if (by.has(key)) continue;
-      by.set(key, { key, service, entry, hz, widthHz: (t2?.bandwidth_mhz ?? dvbt?.bandwidth_mhz ?? (atsc ? 6 : 8)) * 1e6, live: !!t2 && watchable(service) });
+      by.set(key, { key, service, entry, hz, widthHz, system, live: watchable(service) });
     }
   }
   return [...by.values()].sort((a, b) => a.hz - b.hz || a.service.id - b.service.id);

@@ -449,20 +449,19 @@ mod tests {
             let y = received(&p, 0.0, 0.5, -3.6, 9.0, noise, 7);
             let c = report(&y, 48e6 / 7.0, None).expect("TMCC").cells.expect("cells");
             assert_eq!(c.modulation, "qam64");
-            // carrier by carrier: the middle segment is the other layer's, and the clock error spills most between the
+            // carrier by carrier: the middle segment is the other layer's, and 9 ppm of clock error leave nothing between the
             // carriers far from the middle
             let m = c.carriers.as_ref().expect("carriers");
             let (n, v) = (m.mer_db.len(), |i: usize| m.mer_db[i].unwrap());
             assert!(n == 96 && m.mer_db[n / 2].is_none() && (m.spacing_hz - 992.06).abs() < 0.1, "{m:?}");
             if noise == 0.0 {
-                assert!(v(0) < v(n / 2 - 8) - 10.0 && v(n - 1) < v(n / 2 + 8) - 10.0, "{:?}", m.mer_db);
+                assert!([v(0), v(n / 2 - 8), v(n / 2 + 8), v(n - 1)].iter().all(|&m| m > 40.0), "{:?}", m.mer_db);
             }
             c.mer_db
         };
         let (clean, a, b) = (mer(0.0), mer(0.03), mer(0.05));
-        assert!(clean > 30.0, "{clean}");
-        // 1/(2σ²) on each carrier, added to what limits the clean signal: mostly what 9 ppm of clock error spills
-        // between the carriers far from the middle
+        assert!(clean > 40.0, "{clean}");
+        // 1/(2σ²) on each carrier, added to what limits the clean signal
         let expected = |s: f32| -10.0 * (2.0 * s * s + 10f32.powf(-clean / 10.0)).log10();
         assert!((a - expected(0.03)).abs() < 1.0 && (b - expected(0.05)).abs() < 1.0, "{clean} {a} {b}");
     }

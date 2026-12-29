@@ -45,9 +45,9 @@ export type ToRadio =
    *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
   | { type: "listen"; freqHz: number; settings: ListenSettings; deemphasisUs: number }
   | { type: "stopListen" }
-  /** Pause the sweep and watch a DVB-T2 multiplex: `freqHz` its channel's centre, `widthHz` its width, `service` the
+  /** Pause the sweep and watch a multiplex: `freqHz` its channel's centre, `widthHz` its width, `service` the
    *  programme to show by its service id (null: none yet). Another programme of the same channel needs no retuning. */
-  | { type: "watch"; freqHz: number; widthHz: number; service: number | null }
+  | { type: "watch"; system: TvSystem; freqHz: number; widthHz: number; service: number | null }
   | { type: "stopWatch" }
   /** Pause the sweep and follow aircraft on Mode S (1090 MHz). `around`: where the demo's aircraft fly. */
   | { type: "track"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -147,12 +147,16 @@ export type FromRadio =
    *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
   | { type: "tvStatus"; status: TvStatus; decodeMs: number | null; frameMs: number | null; workers: number }
   /** The programme's video since the last: access units end to end, `meta` three numbers each (length, 1 where
-   *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known. `service`: whose it
-   *  is, since the last of one programme may come after another was chosen. */
-  | { type: "tvVideo"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: string | null }
+   *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known, or "mpeg2" or "avs",
+   *  which `TvPictures` decodes. `interlaced`: its pictures are to be deinterlaced after decoding. `service`: whose it is,
+   *  since the last of one programme may come after another was chosen. */
+  | { type: "tvVideo"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: string | null; interlaced: boolean }
   /** The programme's sound since the last, decoded (AC-3, E-AC-3): stereo interleaved, frame after frame, `meta`
    *  three numbers a frame (presentation time of its first sample in µs or NaN, sample rate, samples a channel). */
   | { type: "tvAudio"; service: number | null; samples: Float32Array; meta: Float64Array }
+  /** The same of a sound that the browser decodes (MPEG audio, AAC): frames end to end, `meta` two numbers a frame
+   *  (length, presentation time in µs or NaN). */
+  | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
@@ -769,14 +773,20 @@ export type TsService = {
   scrambled: boolean;
 };
 
-/** Watching a DVB-T2 multiplex (`TvWatch.status`): what its tables said, the frames joined, the programme. */
+/** The systems of digital television that can be watched. */
+export type TvSystem = "dvbt2" | "dvbt" | "atsc" | "dtmb";
+
+/** A programme's sound for the browser's decoder (`tv::SoundCodec`). */
+export type TvSoundCodec = { codec: string; sample_rate: number; channels: number; description: number[] };
+
+/** Watching a multiplex (`TvWatch.status`): what its tables said, the frames joined, the programme. */
 export type TvStatus = {
   services: TsService[];
   network_name: string | null;
-  /** Frames joined, and of them those lost (not decoded in time, or not at all). */
+  /** T2-frames, or stretches of the other systems, joined, and of them those lost (not decoded in time, or not at all). */
   frames: number;
   lost: number;
-  /** FEC blocks tried and good, all PLPs together. */
+  /** FEC blocks tried and good, all PLPs together; transport stream packets of the systems without. */
   blocks: number;
   good: number;
   mer_db: number | null;
@@ -787,7 +797,7 @@ export type TvStatus = {
   /** Its video: "HEVC", "H.264"…, and the codec string once a sequence parameter set came by. */
   video: string | null;
   codec: string | null;
-  /** Its sound when it is one the radio decodes ("E-AC-3", "AC-3"), and its frames decoded and dropped. */
+  /** Its sound ("E-AC-3", "AC-3", "MPEG audio" or "AAC"), and its frames decoded or handed on and those dropped. */
   audio: string | null;
   sound_frames: number;
   sound_dropped: number;
@@ -898,8 +908,27 @@ export type AtscData = {
   ts: TsSummary;
 };
 
-/** dsp/src/dtmb.rs: Report, DTMB from the headers of its frames, `header` (420, 595 or 945) symbols long. */
-export type DtmbReport = { header: number; frames: number; sync_quality: number; bandwidth_mhz: number; seconds: number };
+/** dsp/src/dtmb.rs: Report, DTMB from the headers of its frames, `header` (420, 595 or 945) symbols long. Results from
+ *  before the data was read have no `data`. */
+export type DtmbReport = { header: number; frames: number; sync_quality: number; bandwidth_mhz: number; seconds: number; data?: DtmbData | null };
+
+/** What DTMB's data gave (`dtmb_data::Data`). */
+export type DtmbData = {
+  /** 3780, or 1 for a single carrier. */
+  carriers: number;
+  /** "QPSK", "QPSK-NR", "16-QAM", "32-QAM" or "64-QAM". */
+  constellation: string;
+  /** "0.4", "0.6" or "0.8". */
+  code_rate: string;
+  /** Frames the time interleaver spreads the data over: 170 or 510. */
+  interleaver: number;
+  mer_db: number;
+  bitrate_mbps: number;
+  /** Transport stream packets that the codes bore out, and those they did not. */
+  packets: number;
+  bad_packets: number;
+  ts: TsSummary;
+};
 
 /** dsp/src/picture.rs: Status, how the reception of an analogue picture goes. */
 export type PictureStatus = {

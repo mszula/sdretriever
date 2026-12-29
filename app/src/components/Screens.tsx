@@ -5,10 +5,11 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { categoryLabel } from "../ble.ts";
 import { cellMessageKind, cellMessages } from "../bulletins.ts";
 import { nrBand } from "../carriers.ts";
+import { programmeName } from "../tv.ts";
 import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
-import { cdrStations, cdrTitle, programmeName } from "../cdr.ts";
+import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr.ts";
 import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
@@ -191,7 +192,7 @@ function RadioSummary({ entries, selected }: Props) {
             selected={selected}
             items={cdr.map((e) => {
               const name = cdrTitle(e) ?? freqText(shownFreq(e));
-              return { ...rowOf(e), name, sub: e.identity!.cdr!.programmes.map(programmeName).join(", ") || undefined };
+              return { ...rowOf(e), name, sub: e.identity!.cdr!.programmes.map(cdrProgrammeName).join(", ") || undefined };
             })}
           />
         </Part>
@@ -262,7 +263,7 @@ function TvSummary({ entries, selected }: Props) {
   const tv = entries.filter((e) => e.identity && e.family === "tv").sort(byFreq);
   const analogue = tv.filter((e) => e.identity!.class === "analog_tv");
   const multiplexes = tv.filter((e) => e.identity!.class !== "analog_tv");
-  const channels = channelsOf(tv);
+  const channels = channelsOf(tv, (hz) => store.tvCentre(hz));
   const showing = picturing && !picturing.fm ? picturing : null;
   if (!tv.length && !watching && !showing) return <Nothing idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
   return (
@@ -337,7 +338,7 @@ function AnalogueRows({ entries, selected, name }: { entries: Entry[]; selected:
 }
 
 const watches = (w: Watching | null, c: Channel) => !!w && w.service === c.service.id && Math.abs(w.freqHz - c.hz) < 1e6;
-const watch = (c: Channel) => store.watch(c.hz, c.widthHz, c.service.id, c.entry.emitter?.id);
+const watch = (c: Channel) => store.watch(c.system, c.hz, c.widthHz, c.service.id, c.entry.emitter?.id);
 
 /** The programme being watched, and keys to the channel before and after it, as on a set: over the whole list,
  *  from one multiplex to the next. The arrow and page keys do the same while the picture has the focus. */
@@ -356,7 +357,8 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
     e.preventDefault();
     step(n);
   };
-  const name = live?.name ?? ch?.service.name ?? tr("TV");
+  const service = live?.name ? live : (ch?.service ?? live);
+  const name = service ? programmeName(service) : tr("TV");
   return (
     <Part title={name} note={[live?.now ?? ch?.service.now, ch ? tvName(ch.entry) : freqText(w.freqHz)].filter(Boolean).join(", ")}>
       <div className="tv-watch" tabIndex={0} role="group" aria-label={name} onKeyDown={keys}>
@@ -374,7 +376,7 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
 }
 
 /** Every programme heard, each with a key to watch it; another one switches, retuning if it is on another
- *  multiplex. One that can't be watched (scrambled, or DVB-T) is listed without a key. */
+ *  multiplex. One that can't be watched (scrambled) is listed without a key. */
 function Channels({ channels, watching }: { channels: Channel[]; watching: Watching | null }) {
   const live = channels.filter((c) => c.live);
   // said once over the list, not at every key
@@ -385,7 +387,7 @@ function Channels({ channels, watching }: { channels: Channel[]; watching: Watch
       <Rows
         items={channels.map((c) => {
           const playing = watches(watching, c);
-          const name = c.service.name ?? String(c.service.id);
+          const name = programmeName(c.service);
           return {
             key: c.key,
             kind: "tv",

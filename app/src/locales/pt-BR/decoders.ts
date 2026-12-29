@@ -645,6 +645,7 @@ export const decoders: Dict = {
   "Watch {name}": "Assistir {name}",
   "This browser can't show {codec} video.": "Este navegador não consegue mostrar vídeo {codec}.",
   "Tuning in…": "Sintonizando…",
+  "Programme {n}": "Programa {n}",
   "This programme is scrambled.": "Este programa é codificado.",
   "Waiting for the picture…": "Aguardando a imagem…",
   "{pct}% of frames lost": "{pct}% dos quadros perdidos",

@@ -196,10 +196,11 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), and from the TMC traffic service what its messages tell of | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
 | DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, transmitters by their TII | `dab.rs`, `dab_audio.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
-| DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
+| DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
-| ATSC 1.0 (8VSB): field syncs and the pilot; the data gives the transport stream: channels with their names, numbers (from the TVCT) and streams | `atsc.rs`, `atsc_data.rs`, `rs.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 6` |
-| DTMB: the frame headers and which of the three they are | `dtmb.rs` | `tv -- FILE.cs8 8` |
+| ATSC 1.0 (8VSB): field syncs and the pilot; the data gives the transport stream: channels with their names, numbers (from the TVCT) and streams | `atsc.rs`, `atsc_data.rs`, `rs.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 6`, `tv_live -- atsc FILE.cs8 > out.ts` |
+| DTMB: the frame headers and which of the three they are; the data gives the modulation, code rate, interleaver and bit rate, and the transport stream: the network, services, their names and streams | `dtmb.rs`, `dtmb_data.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8`, `tv_live -- dtmb FILE.cs8 8 > out.ts` |
+| A TV programme's picture and sound, live: MPEG-2, AVS, AVS+, H.264 and HEVC; AC-3, E-AC-3, MPEG audio and AAC | `tv.rs`, `tv_live.rs`, `mpeg2.rs`, `avs.rs`, `yuv.rs`, `eac3.rs` | `ts_video -- FILE.ts [PID] > out.yuv`, `eac3 -- FILE.ec3 out.wav` |
 | Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
 | Its picture, in colour for PAL and NTSC, and its sound | `picture.rs` | `picture -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ OUT` writes the last picture and the sound |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
@@ -250,13 +251,23 @@ carrier, and a line through the field syncs the symbol clock. Twelve trellis cod
 goes through a Viterbi decoder of its own. After the interleaver RS (207,187) corrects the packets. The names and the
 channels' numbers are in ATSC's own table (the TVCT of A/65). The real station comes out at an MER of 28 dB, all of its
 packets right, both of its channels named in every half second. A strong echo has to be a few times nearer than the
-equaliser's 8.4 µs. The programmes' titles (the EIT of A/65) are not read, and neither is the picture.
+equaliser's 8.4 µs. The programmes' titles (the EIT of A/65) are not read.
 
 DTMB (GB 20600) sends a pseudo-random header in front of every 3780 symbols, 420, 595 or 945 symbols long at 7.56
 million a second. The headers of 420 and 945 symbols go on past the end of their sequence, so their start comes again
 within the header, and the one of 595 is the same in every frame. The data never repeats. `dtmb.rs` looks for that
-repetition at the pace of each kind of frame, which names the system and the header. The modulation, the code rate and the names of the programmes are not read. Checked on recordings of two real
-multiplexes, with the headers of 595 and 945, and on synthetic signals for the third.
+repetition at the pace of each kind of frame, which names the system and the header.
+
+`dtmb_data.rs` reads DTMB's data. The receiver knows each header, so the header gives the channel's echoes, averaged
+over the frames near it, and the carrier's phase. What the headers on both sides spill into the 3780 symbols between
+them is taken off and what those spill out is folded back, and then a division in the frequency domain undoes the
+channel. The 3780 are either carriers or symbols sent one after another, and 36 of them name the constellation, the code
+rate and the interleaver. The interleaver spreads a frame over the 170 or 510 that follow, a third of a second, so the
+app takes a second of a multiplex it knows to be DTMB. The LDPC code (7493 bits) and a BCH code of 762 bits correct what
+is left. Both recorded multiplexes, one of single symbols with the header of 595 and one of carriers with that of 945,
+come out with every packet right. The header of 420, the constellations they don't use and 4-QAM with its NR code have
+been checked on synthetic signals only. China's stations send their texts in GB 2312 without naming the table, so text
+from DTMB whose high bytes all come in pairs is taken for Chinese, and the browser's `TextDecoder` has the characters.
 
 `dvbt_data.rs` decodes DVB-T's data once the TPS are read. Here the standard's tables are needed: the continual
 pilots, which keep their phase from symbol to symbol, give the whole carriers of frequency error, and the TPS
@@ -301,29 +312,54 @@ look read, so the names come with a later one. The demo's multiplexes are made t
 transport streams. On a real multiplex with 64-QAM at 3/5, all 192 blocks of six frames decode with no errored
 packet; a 256-QAM PLP at 3/4 with an L1 MER of 8 dB does not decode.
 
-Watching a DVB-T2 programme live takes the same chain in pieces. The radio is tuned to the channel's centre at 8/7 of
-its width, and `Cutter` (`dvbt2.rs`) finds each P1 in what it sends and cuts the stream into T2-frames. A frame decodes
-on its own, its L1 and the blocks of its PLPs (`FrameDecoder`), so the radio worker hands frames to several workers of
-their own (`tv-chain.ts`, `tv-frame.worker.ts`: the processor's cores less two, from two to six) and puts what comes
-back in order. A frame that finds every worker two frames behind is dropped and counts as lost. `Streams` joins the
-frames' packets, a demultiplexer per PLP. Once the chosen programme's PMT has come, only its video PID and its first
-E-AC-3 or AC-3 audio PID go on, unless the programme is scrambled. `tv.rs` cuts the video PES into access units with
-their presentation times and reads the codec from the sequence parameter set. The browser decodes the units itself
-(WebCodecs, `tv-video.ts`) from the first key frame on. The sound sets the clock: it plays 0.7 s after it came in,
-because a T2-frame brings a tenth of a second or more at once, and the clock is set again when sound comes too late for
-it. Real multiplexes send the picture 0.4 to 0.9 s ahead of its sound, at 50 pictures a second, far more than a decoder
-can hold, so the units wait compressed and are decoded a few pictures before their time. The first picture stands on
-the screen until its time comes. HEVC and H.264 play wherever the browser has a decoder for them. Browsers decode
-neither AC-3 nor E-AC-3, which multiplexes mostly send, so the sound is decoded in the radio worker (`eac3.rs`):
-`tv.rs` finds the sync frames in the audio PES and gives each the time of the PES it starts in, or the time of the
-frame before it plus that frame's length, and the page plays the PCM through Web Audio (`tv-audio.ts`), and the picture
-keeps to its clock. A sound in another coding (AAC, MPEG audio) is not played. Watching needs a radio that takes a
-whole channel, so only HackRF offers it, and it has not been tried on one yet. The TV page lists the programmes of
-every multiplex heard as channels (`channels.ts`), a programme carried by two transmitters once, from the stronger one.
-It shows the picture above them, and its keys, or the arrow and page keys on the picture, go to the channel before or
-after, retuning when the next one is on another multiplex. Scrambled programmes and those of DVB-T are listed without a
-key. The demo puts lighter multiplexes on air (16-QAM at 1/2, ten blocks a frame; the second one with four more in a
-second PLP) whose programmes play clips and E-AC-3 tones made by `scripts/tv_demo_clip.py`.
+Watching a programme live takes the same chains in pieces, for DVB-T2, DVB-T, ATSC and DTMB. The radio is tuned to the
+channel's centre at 8/7 of its width. For DVB-T2 `Cutter` (`dvbt2.rs`) finds each P1 in what it sends and cuts the
+stream into T2-frames. A frame decodes on its own, its L1 and the blocks of its PLPs (`FrameDecoder`), so the radio
+worker hands frames to several workers of their own (`tv-chain.ts`, `tv-frame.worker.ts`: the processor's cores less
+two, from two to six) and puts what comes back in order. A frame that finds every worker two frames behind is dropped
+and counts as lost. `Streams` joins the frames' packets, a demultiplexer per PLP. The other systems have no frames that
+stand on their own, so `tv_live.rs` cuts their stream into stretches of 0.4 s (0.6 s for DTMB). A stretch goes on into
+the next one by as much as the interleaver spreads a packet and the receiver needs to settle: 35 ms for DVB-T, 40 ms for
+ATSC, 335 ms for DTMB. Each packet keeps the sample it began at, so `Joined` leaves out the ones that came twice. A
+stretch with samples missing costs its own packets and no others.
+
+Once the chosen programme's PMT has come, only its video PID and its first audio PID that can be played go on, unless
+the programme is scrambled. Whether it is, its packets say once some have come, and the tables until then, because some
+multiplexes announce a scrambling that they don't use. `tv.rs` cuts the video PES into access units with their
+presentation times and reads the codec from the sequence header or parameter set. HEVC and H.264 are decoded by the
+browser (WebCodecs, `tv-video.ts`) from the first key frame on. No browser decodes MPEG-2, which ATSC and older DVB-T
+and DTMB stations send, or China's AVS and AVS+, so a worker of the page does (`tv-picture.worker.ts`, with `mpeg2.rs`
+and `avs.rs`). Interlaced pictures, H.264's too, go through `yuv.rs` there: lines stay from both fields where nothing
+moves and are filled in from one where something does, 25 or 30 pictures a second.
+
+The sound sets the clock: it plays 0.7 s after it came in, because a T2-frame brings a tenth of a second or more at
+once, and the clock is set again when sound comes too late for it. Real multiplexes send the picture 0.4 to 0.9 s ahead
+of its sound, at 50 pictures a second, far more than a decoder can hold, so the units wait compressed and are decoded a
+few pictures before their time. The first picture stands on the screen until its time comes. Browsers decode neither
+AC-3 nor E-AC-3, so that sound is decoded in the radio worker (`eac3.rs`): `tv.rs` finds the sync frames in the audio
+PES and gives each the time of the PES it starts in, or the time of the frame before it plus that frame's length, and
+the page plays the PCM through Web Audio (`tv-audio.ts`), and the picture keeps to its clock. MPEG audio and AAC go to
+the browser's decoder, which counts time by samples and ignores a gap, so after one the page starts a new decoder.
+
+Watching needs a radio that takes a whole channel, so only HackRF offers it, and it has not been tried on one yet. It
+has been tried on recordings of a real ATSC station (MPEG-2 at 1080i and 480i, AC-3) and of two real DTMB multiplexes
+(MPEG-2 and AVS+ at 576i, MPEG audio), and for DVB-T on synthetic signals that carry H.264, MPEG-2, MPEG audio, AAC and
+AC-3.
+
+The TV page lists the programmes of every multiplex heard as channels (`channels.ts`), a programme carried by two
+transmitters once, from the stronger one. It shows the picture above them, and its keys, or the arrow and page keys on
+the picture, go to the channel before or after, retuning when the next one is on another multiplex. Scrambled programmes
+are listed without a key. A multiplex that names none of its programmes has them listed by number, and is looked at
+again for the names. The demo puts lighter multiplexes on air (16-QAM at 1/2, ten blocks a frame; the second one with
+four more in a second PLP) whose programmes play clips and E-AC-3 tones made by `scripts/tv_demo_clip.py`, and a DVB-T
+one with interlaced H.264 and MPEG-2 and MPEG audio.
+
+`mpeg2.rs` decodes MPEG-2 video (ISO/IEC 13818-2, Main profile, 4:2:0). What was lost stays as it was in the picture
+before. On the recorded stations its pictures are 64 to 69 dB from ffmpeg's, one or two levels of brightness at most.
+Streams of field pictures have not been met yet. `avs.rs` decodes AVS (GB/T 20090.2, Jizhun profile) and AVS+ (GY/T
+257.1, Broadcasting profile), which codes everything arithmetically. It is a port of FFmpeg's decoder and, like it,
+leaves out weighted prediction. AVS+ decodes from a recorded multiplex without an errored slice, and both codes are
+checked sample by sample on streams that a small encoder in the tests makes; plain AVS has not been met on air.
 
 `eac3.rs` decodes AC-3 and E-AC-3 (ETSI TS 102 366) to stereo. A sync frame counts only when both its CRCs hold; the
 first covers the first 5/8 of the frame, so a frame is checked before anything in it is decoded. Then come the

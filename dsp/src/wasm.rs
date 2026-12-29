@@ -329,6 +329,8 @@ struct Multiplex {
 const T2_BLOCKS: usize = 96;
 /// The same for DVB-T, in bits out of Viterbi: about as many as T2's blocks carry.
 const DVBT_BITS: usize = 4_000_000;
+/// The same for DTMB, in packets of the transport stream.
+const DTMB_PACKETS: usize = 6_000;
 
 /// The TV multiplex in a capture at a TV channel's elementary rate (8/7 of the channel's width), centred on the
 /// channel. The sweep breaks a multiplex into a dozen narrow pieces: one look at the channel answers for them all.
@@ -360,7 +362,7 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
     }
     // DTMB's 3780 carriers have no guard interval that repeats, so it looks like nothing in particular too
     let none_yet = dvbt2.is_none() && dvbt.is_none() && isdbt.is_none() && atsc.is_none();
-    let dtmb = if none_yet { crate::dtmb::report(iq, fs) } else { None };
+    let dtmb = if none_yet { crate::dtmb::report_with_data(iq, fs, DTMB_PACKETS) } else { None };
     if let Some(r) = &dtmb {
         classify::confirm_dtmb(&mut classification, r);
     }
@@ -606,6 +608,7 @@ impl Identified {
             .or_else(|| own(self.drm.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.cdr.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dvbt2.as_ref().and_then(|r| r.data.as_ref()?.constellation.as_ref())))
+            .or_else(|| own(self.dtmb.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.dvbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.isdbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.atsc.as_ref().and_then(|r| r.levels.as_ref())))
@@ -1717,90 +1720,149 @@ fn length_prefixed(mut rest: &[u8]) -> Vec<&[u8]> {
     out
 }
 
-/// The demo's live television on `channel_hz`: a light DVB-T2 multiplex whose television services carry the demo's
-/// HEVC clips (`clips`: each after its length, u32 big-endian; 25 frames a second, looped) and their sounds (`sounds`:
-/// E-AC-3 sync frames, the same way), as an endless cs8 stream at 64/7 MS/s centred on the channel.
+/// Sync frames of AC-3 or E-AC-3, or frames of Layer II, one after another.
+fn sound_frames(mut s: &[u8]) -> Vec<Vec<u8>> {
+    let len = |s: &[u8]| crate::eac3::info(s).map(|i| i.len).or(crate::dab_audio::mp2_header(s).map(|h| h.0));
+    let mut frames = Vec::new();
+    while let Some(n) = len(s).filter(|n| *n <= s.len()) {
+        frames.push(s[..n].to_vec());
+        s = &s[n..];
+    }
+    frames
+}
+
+enum OnAir {
+    T2(crate::dvbt2::LiveDemo),
+    T(crate::dvbt::synth::Live),
+}
+
+/// The demo's live television, an endless cs8 stream at 64/7 MS/s centred on its channel, whose television services
+/// carry the demo's clips (`clips`: each after its length, u32 big-endian; 25 frames a second, looped) and their sounds
+/// (`sounds`: frames, the same way): a light DVB-T2 multiplex on `channel_hz` with HEVC and E-AC-3, or a DVB-T one with
+/// H.264, MPEG-2 and Layer II.
 #[wasm_bindgen]
-pub struct TvDemo(crate::dvbt2::LiveDemo);
+pub struct TvDemo(OnAir);
 
 #[wasm_bindgen]
 impl TvDemo {
     #[wasm_bindgen(constructor)]
-    /// `variant`: 0 or 1, as `synth_dvbt2`'s.
-    pub fn new(channel_hz: f64, variant: u8, clips: &[u8], sounds: &[u8], seed: u32) -> Self {
-        let list = length_prefixed(clips).into_iter().map(crate::tv::access_units).collect();
-        let sounds = length_prefixed(sounds)
-            .into_iter()
-            .map(|mut s| {
-                let mut frames = Vec::new();
-                while let Some(i) = crate::eac3::info(s).filter(|i| i.len <= s.len()) {
-                    frames.push(s[..i.len].to_vec());
-                    s = &s[i.len..];
-                }
-                frames
-            })
-            .collect();
-        Self(crate::dvbt2::LiveDemo::new(channel_hz as u32, variant, list, 25.0, sounds, seed as u64))
+    /// `system`: "dvbt2" or "dvbt"; `variant`: 0 or 1, as `synth_dvbt2`'s.
+    pub fn new(system: &str, channel_hz: f64, variant: u8, clips: &[u8], sounds: &[u8], seed: u32) -> Self {
+        let clips = length_prefixed(clips);
+        let sounds = length_prefixed(sounds).into_iter().map(sound_frames).collect();
+        Self(if system == "dvbt" {
+            let videos = ["H.264", "MPEG-2"].into_iter().zip(clips).map(|(k, c)| crate::tv::access_units(k, c)).collect();
+            OnAir::T(crate::dvbt::synth::Live::demo(videos, sounds, seed as u64))
+        } else {
+            let list = clips.into_iter().map(|c| crate::tv::access_units("HEVC", c)).collect();
+            OnAir::T2(crate::dvbt2::LiveDemo::new(channel_hz as u32, variant, list, 25.0, sounds, seed as u64))
+        })
     }
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
-        self.0.next(samples)
+        match &mut self.0 {
+            OnAir::T2(tx) => tx.next(samples),
+            OnAir::T(tx) => tx.next(samples),
+        }
     }
 }
 
+enum Cutting {
+    T2(crate::dvbt2_data::Cutter),
+    /// DVB-T, ATSC and DTMB have no frames of their own that would do.
+    Stretches(crate::tv_live::Slicer),
+}
 
-/// Cuts the stream of a TV channel (at its elementary rate, centred on it) into T2-frames for the frame workers.
+/// Cuts the stream of a TV channel (at its elementary rate, centred on it) into pieces for the frame workers: the
+/// T2-frames of DVB-T2, stretches that overlap of the others.
 #[wasm_bindgen]
 pub struct TvCutter {
-    cutter: crate::dvbt2_data::Cutter,
-    cuts: std::collections::VecDeque<crate::dvbt2_data::Cut>,
+    cutter: Cutting,
+    cuts: std::collections::VecDeque<(Vec<u8>, Vec<f64>)>,
     meta: Vec<f64>,
 }
 
 #[wasm_bindgen]
 impl TvCutter {
+    /// `system`: "dvbt2", "dvbt", "atsc" or "dtmb".
     #[wasm_bindgen(constructor)]
-    pub fn new(fs: f64) -> Self {
-        Self { cutter: crate::dvbt2_data::Cutter::new(fs), cuts: Default::default(), meta: Vec::new() }
+    pub fn new(system: &str, fs: f64) -> Self {
+        let cutter = match crate::tv_live::System::parse(system) {
+            Some(s) => Cutting::Stretches(crate::tv_live::Slicer::new(s, fs)),
+            None => Cutting::T2(crate::dvbt2_data::Cutter::new(fs)),
+        };
+        Self { cutter, cuts: Default::default(), meta: Vec::new() }
     }
 
-    /// The next samples; how many frames are ready to be taken.
+    /// The next samples; how many pieces are ready to be taken.
     pub fn push(&mut self, cs8: &[u8]) -> usize {
-        let mut out = Vec::new();
-        self.cutter.push(cs8, &mut out);
-        self.cuts.extend(out);
+        match &mut self.cutter {
+            Cutting::T2(c) => {
+                let mut out = Vec::new();
+                c.push(cs8, &mut out);
+                self.cuts.extend(out.into_iter().map(|c| {
+                    let meta = vec![c.sample as f64, c.at as f64, c.p1.s1 as f64, c.p1.s2 as f64, c.p1.freq_offset_hz];
+                    (c.cs8, meta)
+                }));
+            }
+            Cutting::Stretches(s) => {
+                s.push(cs8);
+                while let Some((cut, at)) = s.take() {
+                    self.cuts.push_back((cut, vec![at as f64]));
+                }
+            }
+        }
         self.cuts.len()
     }
 
-    /// The next frame's samples, if one is ready; `meta` then tells about it.
+    /// The next piece's samples, if one is ready; `meta` then tells about it.
     pub fn take(&mut self) -> Option<Vec<u8>> {
-        let c = self.cuts.pop_front()?;
-        self.meta = vec![c.at as f64, c.p1.s1 as f64, c.p1.s2 as f64, c.p1.freq_offset_hz, c.sample as f64];
-        Some(c.cs8)
+        let (cs8, meta) = self.cuts.pop_front()?;
+        self.meta = meta;
+        Some(cs8)
     }
 
-    /// Of the frame last taken: where its P1 starts in its samples, S1, S2, its frequency offset (Hz), and where it
-    /// starts in the stream (samples).
+    /// Of the piece last taken, for `TvFrames.frame`: where it starts in the stream (samples), and of a T2-frame where
+    /// its P1 starts in its samples, S1, S2 and its frequency offset (Hz).
     pub fn meta(&self) -> Vec<f64> {
         self.meta.clone()
     }
 }
 
-/// Decodes T2-frames one at a time, in a frame worker.
+enum Decoding {
+    T2(crate::dvbt2_data::FrameDecoder),
+    Stretches(crate::tv_live::StretchDecoder),
+}
+
+/// Decodes the pieces one at a time, in a frame worker.
 #[wasm_bindgen]
-pub struct TvFrames(crate::dvbt2_data::FrameDecoder);
+pub struct TvFrames {
+    decoder: Decoding,
+    fs: f64,
+}
 
 #[wasm_bindgen]
 impl TvFrames {
     #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
-        Self(Default::default())
+    pub fn new(system: &str, fs: f64) -> Self {
+        let decoder = match crate::tv_live::System::parse(system) {
+            Some(s) => Decoding::Stretches(crate::tv_live::StretchDecoder::new(s, fs)),
+            None => Decoding::T2(Default::default()),
+        };
+        Self { decoder, fs }
     }
 
-    /// A frame cut by `TvCutter`, as bytes for `TvWatch.push`; empty when it did not decode.
-    pub fn frame(&mut self, cs8: &[u8], fs: f64, at: usize, s1: u8, s2: u8, freq_offset_hz: f64) -> Vec<u8> {
-        let p1 = crate::dvbt2::P1 { at_us: 0.0, s1, s2, quality: 1.0, freq_offset_hz };
-        self.0.frame(&crate::dvbt2_data::cs8_iq(cs8), fs, &p1, at).map(|f| f.to_bytes()).unwrap_or_default()
+    /// A piece cut by `TvCutter` with its `meta`, as bytes for `TvWatch.push`; empty when it did not decode.
+    pub fn frame(&mut self, cs8: &[u8], meta: &[f64]) -> Vec<u8> {
+        match &mut self.decoder {
+            Decoding::T2(d) => {
+                let &[_, at, s1, s2, freq_offset_hz] = meta else { return Vec::new() };
+                let p1 = crate::dvbt2::P1 { at_us: 0.0, s1: s1 as u8, s2: s2 as u8, quality: 1.0, freq_offset_hz };
+                d.frame(&crate::dvbt2_data::cs8_iq(cs8), self.fs, &p1, at as usize).map(|f| f.to_bytes())
+            }
+            Decoding::Stretches(d) => d.decode(cs8).map(|s| s.to_bytes()),
+        }
+        .unwrap_or_default()
     }
 }
 
@@ -1809,13 +1871,13 @@ impl TvFrames {
 struct TvStatus {
     services: Vec<crate::mpeg_ts::Service>,
     network_name: Option<String>,
-    /// Frames joined, and of them those lost (not decoded in time, or not at all).
+    /// Pieces joined, and of them those lost (not decoded in time, or not at all).
     frames: u32,
     lost: u32,
-    /// FEC blocks tried and good, all PLPs together.
+    /// FEC blocks tried and good, all PLPs of DVB-T2 together; of the other systems, transport stream packets.
     blocks: u32,
     good: u32,
-    /// The MER of the last frame decoded, dB.
+    /// The MER of the last piece decoded, dB.
     mer_db: Option<f32>,
     /// The programme watched, its streams once its PMT came, and whether it is scrambled.
     service: Option<u16>,
@@ -1824,83 +1886,136 @@ struct TvStatus {
     /// Its video's kind and codec string, once known.
     video: Option<&'static str>,
     codec: Option<String>,
-    /// Its sound's kind when it is one decoded here (AC-3, E-AC-3), and its frames decoded and dropped.
+    /// Its sound's kind, and the frames decoded or handed on and those dropped.
     audio: Option<&'static str>,
     sound_frames: u32,
     sound_dropped: u32,
 }
 
-/// Joins the frames from the workers in their order into the multiplex's streams, and takes the watched programme's
+/// The streams of a multiplex, out of the pieces in their order.
+enum Joining {
+    T2(crate::dvbt2_data::Streams),
+    Stretches(crate::tv_live::Joined),
+}
+
+/// Joins the pieces from the workers in their order into the multiplex's streams, and takes the watched programme's
 /// video and sound out of them.
 #[wasm_bindgen]
 pub struct TvWatch {
-    streams: crate::dvbt2_data::Streams,
+    streams: Joining,
     service: Option<u16>,
     scrambled: bool,
+    /// The programme's streams, once its PMT came by.
     streams_of: Vec<&'static str>,
-    /// Whether the programme's PMT came by.
-    found: bool,
     video: Option<crate::tv::Video>,
     units: Vec<crate::tv::Unit>,
     meta: Vec<f64>,
     audio: Option<crate::tv::Audio>,
     sounds: Vec<crate::tv::Sound>,
     sound_meta: Vec<f64>,
+    coded_meta: Vec<f64>,
     frames: u32,
     lost: u32,
     mer_db: Option<f32>,
 }
 
+impl TvWatch {
+    fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
+        match &self.streams {
+            Joining::T2(s) => s.streams_of(service),
+            Joining::Stretches(j) => j.demux.streams_of(service),
+        }
+    }
+
+    fn pass(&mut self, pids: &[u16]) {
+        match &mut self.streams {
+            Joining::T2(s) => s.pass(pids),
+            Joining::Stretches(j) => j.demux.pass(pids),
+        }
+    }
+
+    fn take_passed(&mut self) -> Vec<u8> {
+        match &mut self.streams {
+            Joining::T2(s) => s.take_passed(),
+            Joining::Stretches(j) => j.demux.take_passed(),
+        }
+    }
+
+    /// Joins a piece; its MER, if it is one.
+    fn join(&mut self, piece: &[u8], start: f64) -> Option<f32> {
+        match &mut self.streams {
+            Joining::T2(s) => {
+                let f = crate::dvbt2_data::Frame::from_bytes(piece);
+                s.push(f.as_ref());
+                f.map(|f| f.mer_db)
+            }
+            Joining::Stretches(j) => {
+                let s = crate::tv_live::Stretch::from_bytes(piece)?;
+                let _ = j.push(start as u64, &s);
+                Some(s.mer_db)
+            }
+        }
+    }
+}
+
 #[wasm_bindgen]
 impl TvWatch {
     #[wasm_bindgen(constructor)]
-    pub fn new() -> Self {
+    pub fn new(system: &str) -> Self {
+        let streams = match crate::tv_live::System::parse(system) {
+            Some(s) => Joining::Stretches(crate::tv_live::Joined::new(s)),
+            None => Joining::T2(Default::default()),
+        };
         Self {
-            streams: Default::default(),
+            streams,
             service: None,
             scrambled: false,
             streams_of: Vec::new(),
-            found: false,
             video: None,
             units: Vec::new(),
             meta: Vec::new(),
             audio: None,
             sounds: Vec::new(),
             sound_meta: Vec::new(),
+            coded_meta: Vec::new(),
             frames: 0,
             lost: 0,
             mer_db: None,
         }
     }
 
-    /// The next frame from the workers, in order; empty for one lost or not decoded.
-    pub fn push(&mut self, frame: &[u8]) {
+    /// The next piece from the workers, in order, and where it starts in the stream (samples); empty for one lost or not
+    /// decoded.
+    pub fn push(&mut self, piece: &[u8], start: f64) {
         self.frames += 1;
-        let f = crate::dvbt2_data::Frame::from_bytes(frame);
-        if f.is_none() {
-            self.lost += 1;
+        match self.join(piece, start) {
+            Some(mer) => self.mer_db = Some(mer),
+            None => self.lost += 1,
         }
-        if let Some(f) = &f {
-            self.mer_db = Some(f.mer_db);
-        }
-        self.streams.push(f.as_ref());
-        if let (Some(id), false) = (self.service, self.found) {
-            if let Some((list, scrambled)) = self.streams.streams_of(id) {
-                self.found = true;
+        if let Some(id) = self.service {
+            // the PMT may change on the way, and so may the scrambling
+            if let Some((list, scrambled)) = self.streams_of(id) {
                 self.streams_of = list.iter().map(|s| s.0).collect();
                 self.scrambled = scrambled;
-                // a scrambled picture or sound would only make the decoders fail; of several sounds, the first
-                let video = list.iter().find(|(k, _)| matches!(*k, "HEVC" | "H.264" | "MPEG-2"));
-                let audio = list.iter().find(|(k, _)| matches!(*k, "E-AC-3" | "AC-3"));
-                if !scrambled {
-                    self.streams.pass(&[video, audio].iter().flatten().map(|s| s.1).collect::<Vec<_>>());
-                    self.video = video.map(|&(kind, pid)| crate::tv::Video::new(pid, kind));
-                    self.audio = audio.map(|&(kind, pid)| crate::tv::Audio::new(pid, kind));
+                // a scrambled picture or sound would only make the decoders fail; of several sounds, the first, best of
+                // those that need no decoder of the browser's
+                let of = |kinds: &[&str]| list.iter().find(|(k, _)| !scrambled && kinds.contains(k)).copied();
+                let video = of(&["HEVC", "H.264", "MPEG-2", "AVS"]);
+                let audio = of(&["E-AC-3", "AC-3"]).or(of(&["MPEG audio", "AAC"]));
+                let now = (self.video.as_ref().map(|v| (v.kind, v.pid)), self.audio.as_ref().map(|a| (a.kind, a.pid)));
+                if now != (video, audio) {
+                    self.pass(&[video, audio].iter().flatten().map(|s| s.1).collect::<Vec<_>>());
+                    if now.0 != video {
+                        self.video = video.map(|(kind, pid)| crate::tv::Video::new(pid, kind));
+                    }
+                    if now.1 != audio {
+                        self.audio = audio.map(|(kind, pid)| crate::tv::Audio::new(pid, kind));
+                    }
                 }
             }
         }
         if self.video.is_some() || self.audio.is_some() {
-            let passed = self.streams.take_passed();
+            let passed = self.take_passed();
             if let Some(v) = &mut self.video {
                 self.units.extend(v.push(&passed));
             }
@@ -1916,11 +2031,11 @@ impl TvWatch {
         if id == self.service {
             return;
         }
-        (self.service, self.found, self.video, self.audio, self.scrambled) = (id, false, None, None, false);
+        (self.service, self.video, self.audio, self.scrambled) = (id, None, None, false);
         self.streams_of.clear();
         self.units.clear();
         self.sounds.clear();
-        self.streams.pass(&[]);
+        self.pass(&[]);
     }
 
     /// The video's access units since the last call, end to end; `unit_meta` tells them apart.
@@ -1951,20 +2066,50 @@ impl TvWatch {
         self.sound_meta.clone()
     }
 
-    /// The video's codec string, once a sequence parameter set came by.
+    /// The frames of sound since the last call that the browser is to decode, end to end; `coded_meta` tells them apart
+    /// and `sound_codec` what they are.
+    pub fn take_coded(&mut self) -> Vec<u8> {
+        let coded = self.audio.as_mut().map(|a| std::mem::take(&mut a.coded)).unwrap_or_default();
+        self.coded_meta = coded.iter().flat_map(|c| [c.data.len() as f64, c.pts_us.map_or(f64::NAN, |t| t as f64)]).collect();
+        coded.into_iter().flat_map(|c| c.data).collect()
+    }
+
+    /// For each of the frames last taken: its length and its presentation time (µs; NaN for none).
+    pub fn coded_meta(&self) -> Vec<f64> {
+        self.coded_meta.clone()
+    }
+
+    /// What the browser's decoder has to know of them (`tv::SoundCodec`), or null.
+    pub fn sound_codec(&self) -> Result<JsValue, JsValue> {
+        let codec = self.audio.as_ref().and_then(|a| a.codec.as_ref());
+        codec.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The video's codec string, once a sequence parameter set came by; "mpeg2" and "avs" for what `TvPictures` decodes.
     pub fn codec(&self) -> Option<String> {
         self.video.as_ref().and_then(|v| v.codec.clone())
     }
 
+    /// Whether the browser's decoder gives pictures of two fields, for `TvPictures` to deinterlace.
+    pub fn interlaced(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| v.interlaced)
+    }
+
     pub fn status(&self) -> Result<JsValue, JsValue> {
-        let d = self.streams.data();
+        let (ts, blocks, good) = match &self.streams {
+            Joining::T2(s) => {
+                let d = s.data();
+                (d.ts, d.plps.iter().map(|p| p.blocks).sum(), d.plps.iter().map(|p| p.good).sum())
+            }
+            Joining::Stretches(j) => (j.demux.summary(), j.good + j.bad, j.good),
+        };
         let s = TvStatus {
-            services: d.ts.services,
-            network_name: d.ts.network_name,
+            services: ts.services,
+            network_name: ts.network_name,
             frames: self.frames,
             lost: self.lost,
-            blocks: d.plps.iter().map(|p| p.blocks).sum(),
-            good: d.plps.iter().map(|p| p.good).sum(),
+            blocks,
+            good,
             mer_db: self.mer_db,
             service: self.service,
             streams: self.streams_of.clone(),
@@ -1976,6 +2121,91 @@ impl TvWatch {
             sound_dropped: self.audio.as_ref().map_or(0, |a| a.dropped),
         };
         s.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+enum Pictures {
+    Mpeg2(Box<crate::mpeg2::Decoder>),
+    Avs(Box<crate::avs::Decoder>),
+    /// Decoded by the browser.
+    Decoded,
+}
+
+/// The pictures of a programme that no browser decodes, MPEG-2 ("mpeg2") and AVS ("avs"), and those of interlaced
+/// video that it only decodes: whole, deinterlaced, in the order they are shown.
+#[wasm_bindgen]
+pub struct TvPictures {
+    decoder: Pictures,
+    screen: crate::yuv::Screen,
+    meta: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl TvPictures {
+    #[wasm_bindgen(constructor)]
+    pub fn new(codec: &str) -> Self {
+        let decoder = match codec {
+            "mpeg2" => Pictures::Mpeg2(Default::default()),
+            "avs" => Pictures::Avs(Default::default()),
+            _ => Pictures::Decoded,
+        };
+        Self { decoder, screen: Default::default(), meta: Vec::new() }
+    }
+
+    /// An access unit from `TvWatch`, and its presentation time (µs; NaN for none).
+    pub fn push(&mut self, unit: &[u8], pts_us: f64) {
+        let pts_us = pts_us.is_finite().then_some(pts_us as i64);
+        let mut out = Vec::new();
+        match &mut self.decoder {
+            Pictures::Mpeg2(d) => d.push(unit, pts_us, &mut out),
+            Pictures::Avs(d) => d.push(unit, pts_us, &mut out),
+            Pictures::Decoded => {}
+        }
+        out.into_iter().for_each(|s| self.screen.push(s));
+    }
+
+    /// A picture of two fields that the browser decoded: its planes end to end, Y, U and V, or with `pairs` Y and then U
+    /// and V in turn (NV12); `aspect` is its width to its height on the screen.
+    pub fn push_decoded(&mut self, planes: &[u8], width: usize, height: usize, pairs: bool, aspect_width: u32, aspect_height: u32, pts_us: f64) {
+        let Some(frame) = crate::yuv::Frame::of(planes, width, height, pairs) else { return };
+        self.screen.push(crate::yuv::Shown {
+            frame: std::sync::Arc::new(frame),
+            width,
+            height,
+            aspect: (aspect_width, aspect_height),
+            pts_us: Some(pts_us as i64),
+            duration_us: 0,
+            interlaced: true,
+            top_first: true,
+        });
+    }
+
+    /// The next picture to show, Y, U and V end to end, if one is ready; `meta` then tells about it.
+    pub fn take(&mut self) -> Option<Vec<u8>> {
+        let s = self.screen.take()?;
+        self.meta = vec![
+            s.width.next_multiple_of(2) as f64,
+            s.height.next_multiple_of(2) as f64,
+            s.aspect.0 as f64 / s.aspect.1.max(1) as f64,
+            s.pts_us.map_or(f64::NAN, |t| t as f64),
+        ];
+        Some(s.planes())
+    }
+
+    /// Of the picture last taken: its width and height in samples, its width to its height on the screen, and its
+    /// presentation time (µs; NaN for none).
+    pub fn meta(&self) -> Vec<f64> {
+        self.meta.clone()
+    }
+
+    /// The stream was interrupted: what comes next has nothing to do with what came before.
+    pub fn reset(&mut self) {
+        match &mut self.decoder {
+            Pictures::Mpeg2(d) => d.reset(),
+            Pictures::Avs(d) => d.reset(),
+            Pictures::Decoded => {}
+        }
+        self.screen = Default::default();
     }
 }
 
@@ -3131,6 +3361,52 @@ mod tv_tests {
         let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
         assert_eq!(names, ["Demo One", "Demo Kids", "Demo FM"], "{d:?}");
         assert!(m.classification.evidence.iter().any(|e| e.key == "dvbt_packets"), "{:?}", m.classification);
+    }
+
+    /// The way from the air to the screen that the app's workers take together.
+    #[test]
+    fn the_demo_dvbt_programmes_are_watched_live() {
+        let demo = |name: &str| std::fs::read(format!("{}/../app/public/demo/{name}", env!("CARGO_MANIFEST_DIR"))).expect("the demo's clips");
+        let fs = 64e6 / 7.0;
+        let mut air = TvDemo::new("dvbt", 666e6, 0, &demo("tv-dvbt-video.bin"), &demo("tv-dvbt-mp2.bin"), 3);
+        let (mut cutter, mut frames, mut watch) = (TvCutter::new("dvbt", fs), TvFrames::new("dvbt", fs), TvWatch::new("dvbt"));
+        let mut pictures = TvPictures::new("mpeg2");
+        let mut shown = Vec::new();
+        // the programme in H.264 first, then the one in MPEG-2, which is decoded here
+        watch.select(0x0301);
+        for n in 0..520 {
+            if n == 200 {
+                assert!(watch.codec().is_some_and(|c| c.starts_with("avc1.")) && watch.interlaced());
+                watch.select(0x0302);
+            }
+            cutter.push(&air.next(65_536));
+            while let Some(cut) = cutter.take() {
+                let meta = cutter.meta();
+                let frame = frames.frame(&cut, &meta);
+                assert!(!frame.is_empty());
+                watch.push(&frame, meta[0]);
+                let (units, coded) = (watch.take_units(), watch.take_coded());
+                let units_meta = watch.unit_meta();
+                assert_eq!(units_meta.chunks(3).map(|m| m[0] as usize).sum::<usize>(), units.len());
+                assert_eq!(watch.coded_meta().chunks(2).map(|m| m[0] as usize).sum::<usize>(), coded.len());
+                if watch.codec().as_deref() == Some("mpeg2") {
+                    let mut at = 0;
+                    for m in units_meta.chunks(3) {
+                        pictures.push(&units[at..at + m[0] as usize], m[2]);
+                        at += m[0] as usize;
+                    }
+                }
+                while let Some(p) = pictures.take() {
+                    assert_eq!(p.len(), 352 * 288 * 3 / 2);
+                    shown.push(pictures.meta());
+                }
+            }
+        }
+        assert!(shown.len() > 10, "{}", shown.len());
+        for (a, b) in shown.iter().zip(&shown[1..]) {
+            assert_eq!((a[0], a[1], (a[2] * 9.0).round(), b[3] - a[3]), (352.0, 288.0, 16.0, 40_000.0));
+        }
+        assert_eq!((watch.lost, watch.audio.as_ref().map(|a| (a.kind, a.dropped))), (0, Some(("MPEG audio", 0))));
     }
 
     #[test]

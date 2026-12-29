@@ -63,7 +63,7 @@ fn demux(i: usize, v: usize) -> usize {
 
 /// The 1 503 bytes of energy dispersal that follow a group's inverted sync byte (clause 4.3.1): 1 + X^14 + X^15
 /// from 100101010000000, its output left off the next seven sync bytes.
-fn dispersal() -> &'static [u8] {
+pub(crate) fn dispersal() -> &'static [u8] {
     static SEQ: OnceLock<Vec<u8>> = OnceLock::new();
     SEQ.get_or_init(|| {
         // stage i of the register is bit i − 1
@@ -173,46 +173,53 @@ fn encode(reg: &mut u32, bits: &[u8], rate: usize, out: &mut Vec<u8>) {
 }
 
 /// A Viterbi decoder for the mother code that runs on: it starts from no known state and hands over its bits as the
-/// paths merge.
+/// paths merge. Both polynomials have the newest bit and the oldest, so the four branches between a pair of states and the
+/// pair that follows it differ in sign alone, and all 32 such pairs go through the same steps side by side.
 struct Viterbi {
-    metric: [f32; 64],
-    /// For each step not yet handed over, bit t: state t came from the predecessor whose oldest bit was 1.
-    decisions: Vec<u64>,
-    /// ±1 for the X and Y bits of each register value.
-    signs: [[f32; 2]; 128],
+    metric: [i16; 64],
+    /// For each step not yet handed over and each state: whether it came from the predecessor whose oldest bit was 1.
+    decisions: Vec<[u8; 64]>,
+    /// ±1 for the X and Y bits of the even register values below 64.
+    signs: [[i16; 32]; 2],
 }
+
+/// Steps of a soft bit in a log-likelihood ratio of one, and the most of them.
+const SOFT: f32 = 4.0;
+const MOST: f32 = 100.0;
 
 impl Viterbi {
     fn new() -> Viterbi {
-        let mut signs = [[0f32; 2]; 128];
-        for (r, s) in signs.iter_mut().enumerate() {
-            *s = [GX, GY].map(|g| 1.0 - 2.0 * ((r as u32 & g).count_ones() & 1) as f32);
-        }
-        Viterbi { metric: [0.0; 64], decisions: Vec::new(), signs }
+        let signs = [GX, GY].map(|g| std::array::from_fn(|i| 1 - 2 * ((2 * i as u32 & g).count_ones() & 1) as i16));
+        Viterbi { metric: [0; 64], decisions: Vec::new(), signs }
     }
 
     /// One bit in: the LLRs (positive for 0) of its X and Y, zero where they were punctured.
+    #[inline(always)]
     fn step(&mut self, lx: f32, ly: f32) {
-        let mut next = [0f32; 64];
-        let mut d = 0u64;
-        for (t, m) in next.iter_mut().enumerate() {
-            // the register is the state's six bits and the new one; the bit that falls out tells the predecessor
-            let (s0, s1) = (t >> 1, t >> 1 | 32);
-            let (a, b) = (self.signs[t], self.signs[t | 64]);
-            let m0 = self.metric[s0] + lx * a[0] + ly * a[1];
-            let m1 = self.metric[s1] + lx * b[0] + ly * b[1];
-            if m1 > m0 {
-                *m = m1;
-                d |= 1 << t;
-            } else {
-                *m = m0;
-            }
+        let soft = |l: f32| (l * SOFT).clamp(-MOST, MOST) as i16;
+        let (lx, ly) = (soft(lx), soft(ly));
+        // the register is the state's six bits and the new one: from states i and i + 32 to 2i and 2i + 1
+        let (old, new) = self.metric.split_at(32);
+        let (mut even, mut odd, mut from_even, mut from_odd) = ([0i16; 32], [0i16; 32], [0u8; 32], [0u8; 32]);
+        for i in 0..32 {
+            let b = lx * self.signs[0][i] + ly * self.signs[1][i];
+            let (a, c) = (old[i] + b, new[i] - b);
+            even[i] = a.max(c);
+            from_even[i] = (c > a) as u8;
+            let (a, c) = (old[i] - b, new[i] + b);
+            odd[i] = a.max(c);
+            from_odd[i] = (c > a) as u8;
         }
-        if self.decisions.len() % 64 == 63 {
-            let top = next.iter().copied().fold(f32::MIN, f32::max);
-            next.iter_mut().for_each(|m| *m -= top);
+        let mut d = [0u8; 64];
+        for i in 0..32 {
+            (self.metric[2 * i], self.metric[2 * i + 1]) = (even[i], odd[i]);
+            (d[2 * i], d[2 * i + 1]) = (from_even[i], from_odd[i]);
         }
-        self.metric = next;
+        // the metrics lie within a dozen steps of each other: only the climb has to be kept in range
+        if self.decisions.len() % 32 == 31 {
+            let top = self.metric.iter().copied().fold(i16::MIN, i16::max);
+            self.metric.iter_mut().for_each(|m| *m -= top);
+        }
         self.decisions.push(d);
     }
 
@@ -222,14 +229,52 @@ impl Viterbi {
         if len <= keep {
             return;
         }
-        let mut t = (0..64).max_by(|&a, &b| self.metric[a].total_cmp(&self.metric[b])).unwrap_or(0);
-        let mut bits = vec![0u8; len];
-        for n in (0..len).rev() {
-            bits[n] = (t & 1) as u8;
-            t = t >> 1 | ((self.decisions[n] >> t & 1) as usize) << 5;
+        let mut t = (0..64).max_by_key(|&t| self.metric[t]).unwrap_or(0);
+        let first = out.len();
+        out.resize(first + len, 0);
+        for (bit, d) in out[first..].iter_mut().zip(&self.decisions).rev() {
+            *bit = (t & 1) as u8;
+            t = t >> 1 | (d[t] as usize) << 5;
         }
-        out.extend_from_slice(&bits[..len - keep]);
+        out.truncate(first + len - keep);
         self.decisions.drain(..len - keep);
+    }
+}
+
+/// The bits of one axis of a constellation as a table: by how much a level that means 0 is nearer than one that means 1
+/// (squared), for places along the axis [`FINE`] to a unit from -[`REACH`] on.
+struct Demap(Vec<[f32; 3]>);
+
+const FINE: f32 = 256.0;
+const REACH: f32 = 2.0;
+
+impl Demap {
+    /// For cells of `v` bits.
+    fn new(v: usize) -> Demap {
+        let half = v / 2;
+        let levels: Vec<(usize, f32)> = (0..1usize << half)
+            .map(|p| (p, t2::map_cell(&(0..v).map(|i| if i % 2 == 0 { (p >> (half - 1 - i / 2) & 1) as u8 } else { 0 }).collect::<Vec<_>>()).re))
+            .collect();
+        let near = |x: f32, j: usize, bit: usize| {
+            levels.iter().filter(|l| l.0 >> (half - 1 - j) & 1 == bit).map(|l| (x - l.1).powi(2)).fold(f32::INFINITY, f32::min)
+        };
+        let table = (0..=(2.0 * REACH * FINE) as usize).map(|i| {
+            let x = i as f32 / FINE - REACH;
+            std::array::from_fn(|j| if j < half { near(x, j, 1) - near(x, j, 0) } else { 0.0 })
+        });
+        Demap(table.collect())
+    }
+
+    /// The log-likelihood ratios (positive for 0) of a cell's bits, the even ones from its real part, `w` being the signal
+    /// over the noise where it lies.
+    #[inline]
+    fn cell(&self, z: Complex32, w: f32, out: &mut [f32]) {
+        for (axis, x) in [z.re, z.im].into_iter().enumerate() {
+            let at = ((x + REACH) * FINE + 0.5).clamp(0.0, 2.0 * REACH * FINE) as usize;
+            for (o, d) in out[axis..].iter_mut().step_by(2).zip(&self.0[at]) {
+                *o = d * w;
+            }
+        }
     }
 }
 
@@ -249,27 +294,34 @@ fn depuncture(llr: &[f32], rate: usize, vit: &mut Viterbi) {
 
 // ---------- from bits to packets ----------
 
+/// A packet out of the codes.
+pub(crate) struct Packet {
+    /// The decoded bit it began at.
+    pub at: usize,
+    /// Whether RS found it right or corrected it.
+    pub good: bool,
+    pub data: [u8; mpeg_ts::PACKET],
+}
+
 /// The decoded bits on their way to the transport stream.
+#[derive(Default)]
 struct Stream {
     /// Bits not yet made into bytes; before the sync bytes are found, all of them.
     bits: Vec<u8>,
     aligned: bool,
+    /// Bits left out before the first sync byte.
+    start: usize,
     /// The interleaved bytes, from a sync byte on.
     inter: Vec<u8>,
     /// The next packet to take out of the interleaver.
     next: usize,
     /// A packet whose sync byte was inverted: the start of a group of eight.
     group: Option<usize>,
-    demux: Demux,
-    good: u32,
-    bad: u32,
+    /// Packets ready, still with the energy dispersal while no group is known.
+    out: Vec<Packet>,
 }
 
 impl Stream {
-    fn new() -> Stream {
-        Stream { bits: Vec::new(), aligned: false, inter: Vec::new(), next: 0, group: None, demux: Demux::new(), good: 0, bad: 0 }
-    }
-
     fn push(&mut self, bits: &[u8]) {
         self.bits.extend_from_slice(bits);
         if !self.aligned {
@@ -283,6 +335,11 @@ impl Stream {
         }
     }
 
+    /// The packets since the last call, once their energy dispersal is known.
+    fn take(&mut self) -> Vec<Packet> {
+        if self.group.is_some() { std::mem::take(&mut self.out) } else { Vec::new() }
+    }
+
     /// Finds the sync bytes: they stay every 204th through the interleaver, which sends them with no delay.
     fn align(&mut self) {
         const PERIOD: usize = N * 8;
@@ -293,40 +350,38 @@ impl Stream {
         let byte = |p: usize| self.bits[p..p + 8].iter().fold(0u8, |v, &x| v << 1 | x);
         if let Some(p) = (0..PERIOD).find(|&p| (0..LOOKS).filter(|&i| matches!(byte(p + PERIOD * i), 0x47 | 0xB8)).count() >= LOOKS - 1) {
             self.bits.drain(..p);
+            self.start += p;
             self.aligned = true;
         } else {
             self.bits.drain(..PERIOD);
+            self.start += PERIOD;
         }
     }
 
     /// Every packet the interleaved bytes hold whole: byte n of the stream was sent (n mod 12) × 204 bytes late.
     fn packets(&mut self) {
-        let rs = reed_solomon();
-        let disp = dispersal();
+        let clear = |w: &mut [u8], k: usize| {
+            w[1..].iter_mut().zip(&dispersal()[mpeg_ts::PACKET * k..]).for_each(|(b, s)| *b ^= s);
+            w[0] = 0x47;
+        };
         while N * self.next + N - 1 + (BRANCHES - 1) * N < self.inter.len() {
             let base = N * self.next;
-            let mut w: Vec<u8> = (0..N).map(|m| self.inter[base + m + (m % BRANCHES) * N]).collect();
-            let ok = rs.correct(&mut w).is_some();
-            if ok {
-                self.good += 1;
-                if w[0] == 0xB8 {
-                    self.group = Some(self.next);
+            let mut w: [u8; N] = std::array::from_fn(|m| self.inter[base + m + (m % BRANCHES) * N]);
+            let good = reed_solomon().correct(&mut w).is_some();
+            let mut p = Packet { at: self.start + 8 * base, good, data: [0; mpeg_ts::PACKET] };
+            p.data.copy_from_slice(&w[..mpeg_ts::PACKET]);
+            if good && w[0] == 0xB8 {
+                if self.group.is_none() {
+                    // the ones before the first group end the group before it
+                    let n = self.out.len();
+                    self.out.iter_mut().enumerate().for_each(|(i, p)| clear(&mut p.data, (8 * n + i - n) % 8));
                 }
-            } else {
-                self.bad += 1;
+                self.group = Some(self.next);
             }
             if let Some(g) = self.group {
-                let k = (self.next - g) % 8;
-                for (b, s) in w[1..188].iter_mut().zip(&disp[188 * k..]) {
-                    *b ^= s;
-                }
-                w[0] = 0x47;
-                if !ok {
-                    // the transport error indicator: the demultiplexer counts the packet and leaves it
-                    w[1] |= 0x80;
-                }
-                self.demux.push(&w[..188]);
+                clear(&mut p.data, (self.next - g) % 8);
             }
+            self.out.push(p);
             self.next += 1;
         }
     }
@@ -405,6 +460,28 @@ pub(crate) fn cells(sym: &[Vec<Complex32>], mode: u8, most: usize) -> Vec<(Compl
 /// frequency error taken out), its TPS fields as their numbers. It decodes about `max_bits` bits at most, and stops
 /// when every service has its name.
 pub(crate) fn read(sym: &[Vec<Complex32>], mode: u8, constellation: u8, rate: u8, max_bits: usize) -> Option<Data> {
+    let mut demux = Demux::new();
+    let (mut good, mut bad, mut symbols) = (0u32, 0u32, 0u32);
+    packets(sym, mode, constellation, rate, &mut |_, per_symbol, packets| {
+        for mut p in packets {
+            if p.good {
+                good += 1;
+            } else {
+                // the transport error indicator: the demultiplexer counts the packet and leaves it
+                p.data[1] |= 0x80;
+                bad += 1;
+            }
+            demux.push(&p.data);
+        }
+        symbols += 1;
+        symbols as usize * per_symbol < max_bits && !demux.complete()
+    })?;
+    (good + bad > 0).then(|| Data { symbols, packets: good, bad_packets: bad, ts: demux.summary() })
+}
+
+/// The packets of the demodulated symbols: `sink` gets those that each symbol completed, with the symbol's number and the
+/// decoded bits in one, and says whether to go on. How far the cells lay from their points comes back, dB.
+pub(crate) fn packets(sym: &[Vec<Complex32>], mode: u8, constellation: u8, rate: u8, sink: &mut dyn FnMut(usize, usize, Vec<Packet>) -> bool) -> Option<f32> {
     let lay = Layout::new(mode)?;
     let v = [2usize, 4, 6].get(constellation as usize).copied()?;
     let rate = rate as usize;
@@ -421,17 +498,25 @@ pub(crate) fn read(sym: &[Vec<Complex32>], mode: u8, constellation: u8, rate: u8
     }
     let order = bit_order(lay.ndata, v);
     let (pattern, period) = PUNCTURE[rate];
-    let max_symbols = max_bits.div_ceil(lay.ndata * v / pattern.len() * period);
+    let per_symbol = lay.ndata * v / pattern.len() * period;
+    // the cells' levels are the odd numbers up to `side`, over `unit`
+    let (side, unit) = [(1f32, 2f32.sqrt()), (3.0, 10f32.sqrt()), (7.0, 42f32.sqrt())][constellation as usize];
+    let level = |v: f32| (((v * unit + side) / 2.0).round() * 2.0 - side).clamp(-side, side) / unit;
+    let (mut error, mut counted) = (0f32, 0u32);
     let mut vit = Viterbi::new();
-    let mut stream = Stream::new();
+    let mut stream = Stream::default();
     let mut bits = Vec::new();
     let mut words = vec![(Complex32::default(), 0f32); lay.ndata];
+    let demap = Demap::new(v);
     let mut word_llr = vec![0f32; lay.ndata * v];
     let mut llr = vec![0f32; lay.ndata * v];
-    let mut symbols = 0;
-    for (r, y) in sym.iter().enumerate().take(max_symbols) {
+    for (r, y) in sym.iter().enumerate() {
         let l = (l0 + r) % 68;
         let cells = equalise(&maps[l % 4], 1.0, &|k| y[bin(k)]);
+        for (z, _) in cells.iter().step_by(41) {
+            error += (z - Complex32::new(level(z.re), level(z.im))).norm_sqr();
+            counted += 1;
+        }
         // out of the symbol interleaver: y_H(q) = y'_q in even symbols, y_q = y'_H(q) in odd ones
         for (q, &h) in lay.h.iter().enumerate() {
             if l % 2 == 0 {
@@ -440,8 +525,8 @@ pub(crate) fn read(sym: &[Vec<Complex32>], mode: u8, constellation: u8, rate: u8
                 words[h] = cells[q];
             }
         }
-        for (q, &(z, w)) in words.iter().enumerate() {
-            t2::demap_cell(z, w, v, &mut word_llr[q * v..(q + 1) * v]);
+        for (&(z, w), llr) in words.iter().zip(word_llr.chunks_exact_mut(v)) {
+            demap.cell(z, w, llr);
         }
         for (x, &(w, e)) in order.iter().enumerate() {
             llr[x] = word_llr[w as usize * v + e as usize];
@@ -450,12 +535,11 @@ pub(crate) fn read(sym: &[Vec<Complex32>], mode: u8, constellation: u8, rate: u8
         vit.release(TRACEBACK, &mut bits);
         stream.push(&bits);
         bits.clear();
-        symbols += 1;
-        if stream.demux.complete() {
+        if !sink(r, per_symbol, stream.take()) {
             break;
         }
     }
-    (stream.good + stream.bad > 0).then(|| Data { symbols, packets: stream.good, bad_packets: stream.bad, ts: stream.demux.summary() })
+    Some(-10.0 * (error / counted.max(1) as f32).max(1e-6).log10())
 }
 
 // ---------- the transmitter (the synthesis) ----------

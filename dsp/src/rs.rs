@@ -8,9 +8,14 @@ pub struct ReedSolomon {
     log: [u8; 256],
     parity: usize,
     first: usize,
-    /// The generator, its highest term (1) left out.
+    /// The generator, its highest term (1) first.
     generator: Vec<u8>,
+    /// Each octet times the generator without that term: a step of the division by it.
+    steps: Vec<[u8; MOST]>,
 }
+
+/// The most parity octets of a code.
+const MOST: usize = 32;
 
 impl ReedSolomon {
     /// Tables to the base of β, so that the roots follow one another.
@@ -24,7 +29,7 @@ impl ReedSolomon {
                 x = x << 1 ^ if x & 0x80 != 0 { poly } else { 0 };
             }
         }
-        let mut code = Self { exp, log, parity, first, generator: Vec::new() };
+        let mut code = Self { exp, log, parity, first, generator: Vec::new(), steps: Vec::new() };
         let mut g = vec![1u8];
         for i in 0..parity {
             let root = code.pow(first + i);
@@ -33,6 +38,7 @@ impl ReedSolomon {
                 g[j] ^= code.mul(g[j - 1], root);
             }
         }
+        code.steps = (0..=255).map(|f| std::array::from_fn(|i| g.get(i + 1).map_or(0, |&c| code.mul(f, c)))).collect();
         code.generator = g;
         code
     }
@@ -56,12 +62,16 @@ impl ReedSolomon {
 
     /// The parity octets that follow `data`.
     pub fn parity(&self, data: &[u8]) -> Vec<u8> {
-        let mut rem = vec![0u8; self.parity];
+        self.remainder(data)[..self.parity].to_vec()
+    }
+
+    /// What is left of `data` and as many zeros as there are parity octets, divided by the generator.
+    fn remainder(&self, data: &[u8]) -> [u8; MOST + 1] {
+        let mut rem = [0u8; MOST + 1];
         for &d in data {
-            let f = d ^ rem.remove(0);
-            rem.push(0);
-            for (r, &c) in rem.iter_mut().zip(&self.generator[1..]) {
-                *r ^= self.mul(f, c);
+            let step = &self.steps[(d ^ rem[0]) as usize];
+            for i in 0..MOST {
+                rem[i] = rem[i + 1] ^ step[i];
             }
         }
         rem
@@ -75,10 +85,12 @@ impl ReedSolomon {
     /// not make a word of the code.
     pub fn correct(&self, word: &mut [u8]) -> Option<usize> {
         let (n, parity) = (word.len(), self.parity);
-        let s = self.syndromes(word);
-        if s.iter().all(|&v| v == 0) {
+        // most words are right, which the division tells much sooner
+        let (data, sent) = word.split_at(n - parity);
+        if self.remainder(data)[..parity] == *sent {
             return Some(0);
         }
+        let s = self.syndromes(word);
         // Berlekamp–Massey: the polynomial whose roots are the places of the errors
         let (mut c, mut b) = (vec![0u8; parity + 1], vec![0u8; parity + 1]);
         (c[0], b[0]) = (1, 1);

@@ -25,13 +25,13 @@ import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
-import { channelNumber, isRadio, videoCodec, watchable } from "../tv.ts";
+import { channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
 import type { AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
-import { cdrElsewhere, cdrFacts, cdrNetwork, programmeName, type CdrHeard } from "../cdr.ts";
+import { cdrElsewhere, cdrFacts, cdrNetwork, programmeName as cdrProgrammeName, type CdrHeard } from "../cdr.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
@@ -40,7 +40,7 @@ import { lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from 
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
 import { causeText, messagesText, placedStations, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
-import { dabBlock, dabBlockCentre, tvChannel, tvChannelCentre, wifiChannel } from "../screens.ts";
+import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts";
 import { kindText, shownFreq, shownWidth, type Entry } from "../signals.ts";
 import { DAB_WIDTH_HZ, listenerAt, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
 import { country, serviceLabel } from "../tetra.ts";
@@ -118,7 +118,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
   const dab = useDab(dabHz, emitter?.id);
-  const tv = useTv(identity?.dvbt2, freq, emitter?.id);
+  const tv = useTv(multiplexOf(identity), freq, emitter?.id);
   const picture = usePicture(entry);
 
   return (
@@ -197,10 +197,10 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.cdr && <CdrBlock cdr={identity.cdr} freq={freq} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} tv={tv} />}
-      {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} />}
+      {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} tv={tv} />}
       {identity?.isdbt && <IsdbtBlock r={identity.isdbt} freq={freq} />}
-      {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} />}
-      {identity?.dtmb && <DtmbBlock r={identity.dtmb} freq={freq} />}
+      {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} tv={tv} />}
+      {identity?.dtmb && <DtmbBlock r={identity.dtmb} freq={freq} tv={tv} />}
       {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
       {picture?.here && page !== (picture.fm ? "devices" : "tv") && <AnaloguePlayer p={picture.here} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
@@ -387,24 +387,24 @@ function ListenKey({ entry }: { entry: Entry }) {
   );
 }
 
-/** Playing a DAB ensemble centred on `hz`: whether it plays now, why it can't, and how to start a station. */
-/** Watching a DVB-T2 multiplex from its card: tuned to its channel's centre, the first programme with a picture to
+/** Watching a multiplex from its card: tuned to its channel's centre, the first programme with a picture to
  *  begin with, and the session if it is this multiplex's. */
-function useTv(t2: Dvbt2Report | null | undefined, freq: number, emitterId?: number) {
+function useTv(mux: Multiplex | null, freq: number, emitterId?: number) {
   const w = useStore().watching;
-  if (!t2) return null;
-  const hz = tvChannelCentre(freq) ?? freq;
-  const widthHz = t2.bandwidth_mhz * 1e6;
+  if (!mux) return null;
+  const hz = store.tvCentre(freq);
+  const { system, widthHz } = mux;
   return {
     here: w && Math.abs(w.freqHz - hz) < 1e6 ? w : null,
     whyNot: store.whyNotWatch(hz, widthHz),
-    first: (t2.data?.ts.services ?? []).find(watchable)?.id ?? null,
-    play: (service: number | null) => store.watch(hz, widthHz, service, emitterId),
+    first: (mux.ts?.services ?? []).find(watchable)?.id ?? null,
+    play: (service: number | null) => store.watch(system, hz, widthHz, service, emitterId),
   };
 }
 
 type TvWatch = ReturnType<typeof useTv>;
 
+/** Playing a DAB ensemble centred on `hz`: whether it plays now, why it can't, and how to start a station. */
 function useDab(hz: number | null, emitterId?: number) {
   const l = useStore().listening;
   const here = hz !== null && l?.settings.mode === "dab" && Math.abs(l.freqHz - hz) < 1e3 ? l : null;
@@ -590,7 +590,7 @@ function CdrBlock({ cdr, freq }: { cdr: CdrHeard; freq: number }) {
       <Facts
         rows={[
           [tr("Network"), cdrNetwork(cdr)],
-          ...cdr.programmes.map((p): [string, string] => [programmeName(p), joined(...cdrFacts(p)) || tr("too weak to read yet")]),
+          ...cdr.programmes.map((p): [string, string] => [cdrProgrammeName(p), joined(...cdrFacts(p)) || tr("too weak to read yet")]),
         ]}
       />
       <p className="t-small muted">
@@ -829,31 +829,46 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
   );
 }
 
-/** The services a multiplex's transport stream named, or that it named none yet. */
-/** The programmes of a multiplex; where it can be watched (`tv`), each with a picture gets a key that shows it. */
-function TvServices({ ts, tv }: { ts: TsSummary | undefined; tv?: TvWatch }) {
-  const named = (ts?.services ?? []).filter((s) => s.name);
-  if (!named.length) return <p className="muted">{tr("No programme names yet.")}</p>;
+/** The programmes of a multiplex, or that it named none yet; each with a picture gets a key that shows it, over them. */
+function TvServices({ ts, tv }: { ts: TsSummary | undefined; tv: TvWatch }) {
+  // the TV page shows the picture itself, over its channels
+  const elsewhere = useRoute().page !== "tv";
+  const list = programmesOf(ts);
+  const player = tv?.here && elsewhere && <TvPlayer w={tv.here} />;
+  if (!list.length) {
+    return (
+      <>
+        {player}
+        <p className="muted">{tr("No programme names yet.")}</p>
+      </>
+    );
+  }
   const playing = tv?.here?.service ?? null;
-  return (
+  const rows = (
     <Rows
-      items={named.map((s) => {
+      items={list.map((s) => {
         const radio = isRadio(s);
         return {
           key: String(s.id),
           kind: radio ? "fm" : "tv",
           ink: radio ? "radio" : "tv",
-          name: s.name,
+          name: programmeName(s),
           sub: joined(channelNumber(s), s.now, s.scrambled && tr("scrambled")) || s.provider || undefined,
           side: videoCodec(s) ?? undefined,
           now: playing === s.id || undefined,
           lead:
             tv && watchable(s) ? (
-              <PlayKey watch playing={playing === s.id} name={s.name ?? String(s.id)} disabled={!!tv.whyNot && !tv.here} onPlay={() => tv.play(s.id)} onStop={() => store.endWatching()} />
+              <PlayKey watch playing={playing === s.id} name={programmeName(s)} disabled={!!tv.whyNot && !tv.here} onPlay={() => tv.play(s.id)} onStop={() => store.endWatching()} />
             ) : undefined,
         };
       })}
     />
+  );
+  return (
+    <>
+      {player}
+      {rows}
+    </>
   );
 }
 
@@ -867,13 +882,13 @@ function TvFooter({ bw, frames, names }: { bw: number; frames: string; names?: b
   );
 }
 
-function DvbtBlock({ r, freq }: { r: DvbtReport; freq: number }) {
+function DvbtBlock({ r, freq, tv }: { r: DvbtReport; freq: number; tv: TvWatch }) {
   const ch = tvChannel(freq);
   // hierarchical modulation is not decoded past the TPS
   const decoded = r.alpha === null && r.mode !== "4K";
   return (
     <Reads title={ch ? tr("{system}, channel {ch}", { system: "DVB-T", ch }) : "DVB-T"}>
-      {decoded && <TvServices ts={r.data?.ts} />}
+      {decoded && <TvServices ts={r.data?.ts} tv={tv} />}
       <Facts
         rows={[
           [tr("Network"), r.data?.ts.network_name],
@@ -907,22 +922,34 @@ function IsdbtBlock({ r, freq }: { r: IsdbtReport; freq: number }) {
   );
 }
 
-function AtscBlock({ r, freq }: { r: AtscReport; freq: number }) {
+function AtscBlock({ r, freq, tv }: { r: AtscReport; freq: number; tv: TvWatch }) {
   const ch = tvChannel(freq);
   return (
     <Reads title={ch ? tr("{system}, channel {ch}", { system: "ATSC 1.0", ch }) : "ATSC 1.0"}>
-      {r.data && <TvServices ts={r.data.ts} />}
+      {r.data && <TvServices ts={r.data.ts} tv={tv} />}
       <p>{joined("8VSB", tr("pilot {db} dB above the signal", { db: num(r.pilot_db) }))}</p>
       <TvFooter bw={6} frames={trn(r.fields, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart")} names={!!r.data} />
     </Reads>
   );
 }
 
-function DtmbBlock({ r, freq }: { r: DtmbReport; freq: number }) {
+function DtmbBlock({ r, freq, tv }: { r: DtmbReport; freq: number; tv: TvWatch }) {
   const ch = tvChannel(freq);
+  const d = r.data;
   return (
     <Reads title={ch ? tr("{system}, channel {ch}", { system: "DTMB", ch }) : "DTMB"}>
-      <TvFooter bw={r.bandwidth_mhz} frames={joined(trn(r.frames, "{n} frame header", "{n} frame headers"), `PN${r.header}`)} />
+      {d && <TvServices ts={d.ts} tv={tv} />}
+      {d && (
+        <Facts
+          rows={[
+            [tr("Network"), d.ts.network_name],
+            [tr("Modulation"), joined(`C=${d.carriers}`, d.constellation)],
+            [tr("Code rate"), d.code_rate],
+            [tr("Bit rate"), `${num(d.bitrate_mbps, 1)} Mbit/s`],
+          ]}
+        />
+      )}
+      <TvFooter bw={r.bandwidth_mhz} frames={joined(trn(r.frames, "{n} frame header", "{n} frame headers"), `PN${r.header}`)} names={!!d} />
     </Reads>
   );
 }
@@ -946,8 +973,6 @@ function VideoBlock({ v, freq }: { v: VideoReport & { at: number }; freq: number
 }
 
 function Dvbt2Block({ t2, freq, tv }: { t2: Dvbt2Report; freq: number; tv: TvWatch }) {
-  // the TV page shows the picture itself, over its channels
-  const elsewhere = useRoute().page !== "tv";
   const ch = tvChannel(freq);
   const title = ch ? tr("DVB-T2, channel {ch}", { ch }) : "DVB-T2";
   const l1 = t2.l1;
@@ -958,7 +983,6 @@ function Dvbt2Block({ t2, freq, tv }: { t2: Dvbt2Report; freq: number; tv: TvWat
     const ts = t2.data?.ts;
     return (
       <Reads title={title}>
-        {tv?.here && elsewhere && <TvPlayer w={tv.here} />}
         <TvServices ts={ts} tv={tv} />
         <Facts
           rows={[

@@ -126,10 +126,13 @@ impl Code {
             vars.push((self.k + j) as u32);
             start.push(vars.len() as u32);
         }
-        // ln(1 + e^-x) in steps of 1/16, for the box-plus of belief propagation
-        let lut = (0..=LUT_LEN).map(|i| (-(i as f32) / 16.0).exp().ln_1p()).collect();
-        Decoder { n: self.n, start, vars, lut }
+        Decoder { n: self.n, start, vars, lut: box_plus() }
     }
+}
+
+/// ln(1 + e^-x) in steps of 1/16, for the box-plus of belief propagation.
+fn box_plus() -> Vec<f32> {
+    (0..=LUT_LEN).map(|i| (-(i as f32) / 16.0).exp().ln_1p()).collect()
 }
 
 /// Past 7 the correction of the box-plus is below a thousandth.
@@ -147,6 +150,15 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// A decoder for any LDPC code of `n` bits, from the bits that each of its parity checks holds (DTMB's).
+    pub fn from_checks(n: usize, checks: Vec<Vec<u32>>) -> Decoder {
+        let mut start = vec![0u32];
+        for c in &checks {
+            start.push(start[start.len() - 1] + c.len() as u32);
+        }
+        Decoder { n, start, vars: checks.concat(), lut: box_plus() }
+    }
+
     /// Decodes in place by layered belief propagation: `llr` holds one log-likelihood ratio per codeword bit (positive
     /// for 0, zero for a punctured bit, large for a known one), in true units (2y/σ² for BPSK), and ends as the
     /// a-posteriori values. True when every parity check holds. Gives up early once the checks stop improving.

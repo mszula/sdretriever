@@ -149,8 +149,20 @@ pub(crate) fn timing(x: &[Complex32], sizes: &[usize], dens: &[usize], probe: us
     Some(Timing { n, g, start, period, cfo, quality })
 }
 
+/// The phasors that start at `from` and turn by `step` each time. They are worked out anew every 32, so that no error
+/// piles up.
+fn turning(from: f64, step: f64) -> impl Iterator<Item = Complex32> {
+    let at: [Complex32; 32] = std::array::from_fn(|k| Complex32::from_polar(1.0, (step * k as f64) as f32));
+    (0..).flat_map(move |b| {
+        let first = Complex32::from_polar(1.0, ((from + step * (32 * b) as f64) % std::f64::consts::TAU) as f32);
+        at.map(|v| v * first)
+    })
+}
+
 /// Every whole symbol's carriers in FFT order (bin 0 is the centre), the frequency error and the clock's drift taken
-/// out: the window starts a quarter of the guard early and every bin gets its timing phase back.
+/// out: the window starts a quarter of the guard early and every bin gets its timing phase back. A clock that is off also
+/// makes a symbol longer or shorter than the FFT, and its carriers then leak into each other, 20 dB down at the edges of
+/// 8K with 20 ppm. The samples are moved to where they belong along their slope, which the FFT gives exactly.
 pub(crate) fn demodulate(x: &[Complex32], t: &Timing) -> Vec<Vec<Complex32>> {
     let n = t.n;
     let fft = FftPlanner::<f32>::new().plan_fft_forward(n);
@@ -159,6 +171,9 @@ pub(crate) fn demodulate(x: &[Complex32], t: &Timing) -> Vec<Vec<Complex32>> {
     let scale = 1.0 / (n as f32).sqrt();
     let mut out = Vec::new();
     let mut buf = vec![Complex32::default(); n];
+    let stretch = t.period / (n + t.g) as f64 - 1.0;
+    let ifft = (stretch.abs() * n as f64 > 0.01).then(|| FftPlanner::<f32>::new().plan_fft_inverse(n));
+    let mut slope = vec![Complex32::default(); n];
     for r in 0.. {
         let tr = t.start + r as f64 * t.period;
         let i = tr.floor();
@@ -170,18 +185,28 @@ pub(crate) fn demodulate(x: &[Complex32], t: &Timing) -> Vec<Vec<Complex32>> {
         if w0 + n > x.len() {
             break;
         }
-        for (m, v) in buf.iter_mut().enumerate() {
-            let s = (w0 + m) as f64;
-            *v = x[w0 + m] * Complex32::from_polar(scale, (w * s) as f32);
+        for ((v, x), t) in buf.iter_mut().zip(&x[w0..]).zip(turning((w * w0 as f64) % std::f64::consts::TAU, w)) {
+            *v = x * t * scale;
         }
         fft.process(&mut buf);
+        if let Some(ifft) = &ifft {
+            let by = std::f32::consts::TAU / n as f32 * stretch as f32 / n as f32;
+            for (b, (d, v)) in slope.iter_mut().zip(&buf).enumerate() {
+                let k = if b < n / 2 { b as f32 } else { b as f32 - n as f32 };
+                *d = Complex32::new(-v.im, v.re) * (k * by);
+            }
+            ifft.process(&mut slope);
+            for (m, d) in slope.iter_mut().enumerate() {
+                *d *= m as f32 - n as f32 / 2.0;
+            }
+            fft.process(&mut slope);
+            buf.iter_mut().zip(&slope).for_each(|(v, d)| *v += d);
+        }
         let tau = tr - i + back;
-        let sym: Vec<Complex32> = (0..n)
-            .map(|b| {
-                let k = if b < n / 2 { b as f64 } else { b as f64 - n as f64 };
-                buf[b] * Complex32::from_polar(1.0, (2.0 * std::f64::consts::PI * k * tau / n as f64) as f32)
-            })
-            .collect();
+        let step = 2.0 * std::f64::consts::PI * tau / n as f64;
+        let mut sym = Vec::with_capacity(n);
+        sym.extend(buf[..n / 2].iter().zip(turning(0.0, step)).map(|(v, t)| v * t));
+        sym.extend(buf[n / 2..].iter().zip(turning(-step * (n / 2) as f64, step)).map(|(v, t)| v * t));
         out.push(sym);
     }
     out

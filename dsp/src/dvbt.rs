@@ -163,6 +163,25 @@ pub fn report(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<Report> {
 
 /// [`report`], and the data down to the transport stream, about `max_bits` decoded bits at most.
 pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits: usize) -> Option<Report> {
+    let (mut r, sent, sym) = look(iq, fs, tu_us)?;
+    r.data = sent.filter(|_| max_bits > 0).and_then(|p| crate::dvbt_data::read(&sym, p.mode, p.constellation, p.rate, max_bits));
+    Some(r)
+}
+
+/// What it takes to decode the data of a multiplex that is not hierarchical, by the numbers in the TPS, and the length
+/// of its symbols without the guard and that of the guard, in samples.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sent {
+    pub mode: u8,
+    pub constellation: u8,
+    pub rate: u8,
+    pub n: usize,
+    pub g: usize,
+}
+
+/// The report without the data, what the data is sent as, and the demodulated symbols.
+#[allow(clippy::type_complexity)]
+pub(crate) fn look(iq: &[Complex32], fs: f64, tu_us: Option<f32>) -> Option<(Report, Option<Sent>, Vec<Vec<Complex32>>)> {
     let bandwidth_mhz = [6.0, 7.0, 8.0f64].into_iter().find(|w| (fs - w * 8e6 / 7.0).abs() < 10.0)? as f32;
     let sizes: Vec<usize> = [2048usize, 4096, 8192]
         .into_iter()
@@ -218,15 +237,14 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits:
         let tu = n as f64 / fs;
         bitrate(n, b, frac(&code_rate), code_rate_lp.as_deref().map(frac), tu, frac(guard_s)) as f32
     });
-    let data = (max_bits > 0 && alpha.is_none() && sym[0].len() == n)
-        .then(|| crate::dvbt_data::read(&sym, mode as u8, constellation as u8, cr_hp as u8, max_bits))
-        .flatten();
+    let sent = (alpha.is_none() && sym[0].len() == n)
+        .then_some(Sent { mode: mode as u8, constellation: constellation as u8, rate: cr_hp as u8, n: t.n, g: t.g });
     let cells = ideal(constellation, alpha.unwrap_or(1))
         .and_then(|(name, pts)| {
             let carriers = [1705u32, 6817, 3409][mode as usize];
             constellation::measure_carriers(name, &crate::dvbt_data::cells(&sym, mode as u8, CELL_SYMBOLS), carriers, fs / n as f64, &pts)
         });
-    Some(Report {
+    let report = Report {
         mode: ["2K", "8K", "4K"][mode as usize].into(),
         guard: guard_s.into(),
         constellation: ["QPSK", "16-QAM", "64-QAM"].get(constellation as usize)?.to_string(),
@@ -238,9 +256,10 @@ pub fn report_with_data(iq: &[Complex32], fs: f64, tu_us: Option<f32>, max_bits:
         frames: good.len() as u32,
         bandwidth_mhz,
         seconds: (iq.len() as f64 / fs) as f32,
-        data,
+        data: None,
         cells,
-    })
+    };
+    Some((report, sent, sym))
 }
 
 /// A DVB-T signal at the elementary rate of a `bw_mhz` channel: TPS, continual and scattered pilots where the
@@ -250,6 +269,7 @@ pub mod synth {
     use super::*;
     use rustfft::FftPlanner;
 
+    #[derive(Clone, Copy)]
     pub struct Params {
         /// 0: 2K, 1: 8K, 2: 4K.
         pub mode: u8,
@@ -264,72 +284,150 @@ pub mod synth {
     }
 
     pub fn signal(p: &Params, bw_mhz: f64, seconds: f64, seed: u64) -> Vec<Complex32> {
-        let n = [2048usize, 8192, 4096][p.mode as usize];
-        let kmax = [1704usize, 6816, 3408][p.mode as usize];
-        let g = n / [32usize, 16, 8, 4][p.guard as usize];
-        let fs = bw_mhz * 8e6 / 7.0;
-        let total = (seconds * fs) as usize;
-        let w = prbs(kmax + 1);
-        let reps = kmax / 1704;
-        // 1: TPS, 2: continual pilot
-        let mut kind = vec![0u8; kmax + 1];
-        for r in 0..reps {
-            CP_2K.iter().for_each(|k| kind[k + 1704 * r] = 2);
-            TPS_2K.iter().for_each(|k| kind[k + 1704 * r] = 1);
-        }
-        let bits_per = [2usize, 4, 6][p.constellation as usize];
-        let levels = 1usize << (bits_per / 2);
-        let alpha = [1.0f32, 1.0, 2.0, 4.0][(p.hierarchy & 3) as usize];
-        // a level of one axis, the inner ones α from the axis
-        let axis = |i: usize| {
-            let v = (2 * i) as f32 - (levels as f32 - 1.0);
-            v + v.signum() * (alpha - 1.0)
-        };
-        let norm = (2.0 * (0..levels).map(|i| axis(i) * axis(i)).sum::<f32>() / levels as f32).sqrt();
-        let mut rng = crate::ofdm::synth::Rng(seed);
-        let ifft = FftPlanner::<f32>::new().plan_fft_inverse(n);
-        let mut tps_state: Vec<f32> = vec![1.0; kmax + 1];
-        let mut source = (p.hierarchy == 0)
-            .then(|| crate::dvbt_data::Source::new(crate::mpeg_ts::synth::Mux::example_dvbt(), p.mode, p.constellation, p.cr_hp))
-            .flatten();
-        let mut out = Vec::with_capacity(total + n + g);
-        let mut frame_bits = Vec::new();
-        let mut idx = 0usize;
+        let total = (seconds * bw_mhz * 8e6 / 7.0) as usize;
+        let mut tx = Transmitter::new(p, crate::mpeg_ts::synth::Mux::example_dvbt(), seed);
+        let mut out = Vec::with_capacity(total);
         while out.len() < total {
-            let (frame, l) = (idx / 68, idx % 68);
+            out.extend(tx.symbol());
+        }
+        out.truncate(total);
+        out
+    }
+
+    /// The same signal symbol by symbol, for as long as one likes, `mux` in its data cells.
+    pub struct Transmitter {
+        p: Params,
+        source: Option<crate::dvbt_data::Source>,
+        /// The PRBS of the pilots; of each carrier whether it is a continual pilot (2) or has TPS (1).
+        w: Vec<u8>,
+        kind: Vec<u8>,
+        ifft: std::sync::Arc<dyn rustfft::Fft<f32>>,
+        tps_state: Vec<f32>,
+        frame_bits: Vec<u8>,
+        /// Symbols sent.
+        idx: usize,
+        rng: crate::ofdm::synth::Rng,
+    }
+
+    impl Transmitter {
+        pub fn new(p: &Params, mux: crate::mpeg_ts::synth::Mux, seed: u64) -> Transmitter {
+            let n = [2048usize, 8192, 4096][p.mode as usize];
+            let kmax = [1704usize, 6816, 3408][p.mode as usize];
+            let mut kind = vec![0u8; kmax + 1];
+            let reps = kmax / 1704;
+            for r in 0..reps {
+                CP_2K.iter().for_each(|k| kind[k + 1704 * r] = 2);
+                TPS_2K.iter().for_each(|k| kind[k + 1704 * r] = 1);
+            }
+            Transmitter {
+                source: (p.hierarchy == 0).then(|| crate::dvbt_data::Source::new(mux, p.mode, p.constellation, p.cr_hp)).flatten(),
+                w: prbs(kmax + 1),
+                kind,
+                ifft: FftPlanner::<f32>::new().plan_fft_inverse(n),
+                tps_state: vec![1.0; kmax + 1],
+                frame_bits: Vec::new(),
+                idx: 0,
+                rng: crate::ofdm::synth::Rng(seed),
+                p: *p,
+            }
+        }
+
+        /// The next symbol with its guard interval; the power of a sample is about that of a data cell times the carriers
+        /// over the FFT's size.
+        pub fn symbol(&mut self) -> Vec<Complex32> {
+            let p = &self.p;
+            let (n, kmax) = (self.ifft.len(), self.w.len() - 1);
+            let g = n / [32usize, 16, 8, 4][p.guard as usize];
+            let levels = 1usize << [1usize, 2, 3][p.constellation as usize];
+            let alpha = [1.0f32, 1.0, 2.0, 4.0][(p.hierarchy & 3) as usize];
+            // a level of one axis, the inner ones α from the axis
+            let axis = |i: usize| {
+                let v = (2 * i) as f32 - (levels as f32 - 1.0);
+                v + v.signum() * (alpha - 1.0)
+            };
+            let norm = (2.0 * (0..levels).map(|i| axis(i) * axis(i)).sum::<f32>() / levels as f32).sqrt();
+            let (frame, l) = (self.idx / 68, self.idx % 68);
             if l == 0 {
                 let f = (frame % 4) as u8;
                 let byte = p.cell_id.map(|c| if f % 2 == 0 { (c >> 8) as u8 } else { c as u8 });
-                frame_bits = tps_bits(f, p.constellation, p.hierarchy, p.cr_hp, p.cr_lp, p.guard, p.mode, byte);
+                self.frame_bits = tps_bits(f, p.constellation, p.hierarchy, p.cr_hp, p.cr_lp, p.guard, p.mode, byte);
             }
-            let cells = source.as_mut().map(|s| s.symbol(l));
+            let cells = self.source.as_mut().map(|s| s.symbol(l));
             let mut next = cells.iter().flatten();
             let mut x = vec![Complex32::default(); n];
             for k in 0..=kmax {
-                let ref_sign = 1.0 - 2.0 * w[k] as f32;
-                let v = if kind[k] == 1 {
-                    let s = if l == 0 { ref_sign } else { tps_state[k] * (1.0 - 2.0 * frame_bits[l] as f32) };
-                    tps_state[k] = s;
+                let ref_sign = 1.0 - 2.0 * self.w[k] as f32;
+                let v = if self.kind[k] == 1 {
+                    let s = if l == 0 { ref_sign } else { self.tps_state[k] * (1.0 - 2.0 * self.frame_bits[l] as f32) };
+                    self.tps_state[k] = s;
                     Complex32::new(s, 0.0)
-                } else if kind[k] == 2 || (k % 12 == 3 * (l % 4)) {
+                } else if self.kind[k] == 2 || (k % 12 == 3 * (l % 4)) {
                     Complex32::new(4.0 / 3.0 * ref_sign, 0.0)
                 } else if let Some(&c) = next.next() {
                     c
                 } else {
                     let lv = |r: f64| axis(((r * levels as f64) as usize).min(levels - 1));
-                    Complex32::new(lv(rng.next()), lv(rng.next())) / norm
+                    Complex32::new(lv(self.rng.next()), lv(self.rng.next())) / norm
                 };
                 let bin = (k as i64 - (kmax / 2) as i64).rem_euclid(n as i64) as usize;
                 x[bin] = v;
             }
-            ifft.process(&mut x);
+            self.ifft.process(&mut x);
             let scale = 1.0 / (n as f32).sqrt();
-            out.extend(x[n - g..].iter().map(|v| v * scale));
-            out.extend(x.iter().map(|v| v * scale));
-            idx += 1;
+            self.idx += 1;
+            x[n - g..].iter().chain(&x).map(|v| v * scale).collect()
         }
-        out.truncate(total);
-        out
+    }
+
+    /// A multiplex on the air for as long as one likes, in an 8 MHz channel as a radio tuned to it gives it.
+    pub struct Live {
+        tx: Transmitter,
+        mixer: crate::fm::Mixer,
+        rng: crate::ofdm::synth::Rng,
+        noise: f32,
+        ready: Vec<u8>,
+    }
+
+    impl Live {
+        /// The demo's multiplex, 8K with 16-QAM at 1/2 and a guard interval of 1/4, whose television services play `videos`
+        /// (access units of H.264, then of MPEG-2, 25 a second) and `sounds` (Layer II frames) over and over.
+        pub fn demo(videos: Vec<Vec<Vec<u8>>>, sounds: Vec<Vec<Vec<u8>>>, seed: u64) -> Live {
+            let p = Params { mode: 1, constellation: 1, hierarchy: 0, cr_hp: 0, cr_lp: 0, guard: 3, cell_id: Some(0x0E21) };
+            let mut mux = crate::mpeg_ts::synth::Mux::example_dvbt();
+            let packets_per_s = super::bitrate(8192, 4, 0.5, None, 896e-6, 0.25) * 1e6 / (8.0 * crate::mpeg_ts::PACKET as f64);
+            let pids: Vec<Vec<(u8, u16)>> = mux.services.iter().map(|s| s.streams.clone()).collect();
+            for (streams, units) in pids.iter().filter(|s| s.len() > 1).zip(videos) {
+                mux.feed(streams[0].1, units, 25.0, packets_per_s);
+            }
+            for (streams, frames) in pids.iter().zip(sounds) {
+                mux.feed_sound(streams[streams.len() - 1].1, frames, 48_000.0 / 1152.0, packets_per_s);
+            }
+            Live::new(&p, mux, 2_900.0, 0.05, seed)
+        }
+
+        /// `cfo_hz` off, with noise of `noise` RMS per component beside carriers of power 1.
+        pub fn new(p: &Params, mux: crate::mpeg_ts::synth::Mux, cfo_hz: f64, noise: f32, seed: u64) -> Live {
+            Live {
+                tx: Transmitter::new(p, mux, seed),
+                mixer: crate::fm::Mixer::new(-cfo_hz, 64e6 / 7.0),
+                rng: crate::ofdm::synth::Rng(seed ^ 0x5eed),
+                noise,
+                ready: Vec::new(),
+            }
+        }
+
+        /// The next samples, cs8 at 64/7 MS/s.
+        pub fn next(&mut self, samples: usize) -> Vec<u8> {
+            while self.ready.len() < 2 * samples {
+                let mut x = self.tx.symbol();
+                self.mixer.process(&mut x);
+                for v in x {
+                    let mut part = |v: f32| ((v + self.noise * self.rng.gauss()) * 23.0).round().clamp(-127.0, 127.0) as i8 as u8;
+                    self.ready.extend([part(v.re), part(v.im)]);
+                }
+            }
+            self.ready.drain(..2 * samples).collect()
+        }
     }
 
     /// The signal through a receiver: `cfo_hz` off, its clock `ppm` fast, noise of `noise` RMS per component.

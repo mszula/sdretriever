@@ -102,7 +102,7 @@ async function watch({ ms, ahead = 700, sound = true, gop = 50, away = [0, 0], r
       const meta: number[] = [];
       // the first key frame is the 20th picture
       for (; sent * 20 <= now; sent++) meta.push(1, sent % gop === 20 % gop ? 1 : 0, (BASE + on(sent * 20) + 100 + ahead) * 1000);
-      video.push({ type: "tvVideo", service: 1, data: new ArrayBuffer(meta.length / 3), meta: Float64Array.from(meta), codec: now > 400 ? "hev1" : null });
+      video.push({ type: "tvVideo", service: 1, data: new ArrayBuffer(meta.length / 3), meta: Float64Array.from(meta), codec: now > 400 ? "hev1" : null, interlaced: false });
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
