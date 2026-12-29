@@ -12,9 +12,9 @@ fn main() {
     match report(&iq, fs, offset, width) {
         Some(r) => println!(
             "{}: {} lines, {:.3} Hz a line ({:.2} Hz a field), sync {:.2} µs, {} harmonics, colour {:?}, sound {:?} MHz, \
-             system {:?}, negative {}, carrier {:+.0} Hz",
+             system {:?}, negative {}, console {}, carrier {:+.0} Hz",
             r.modulation, r.lines, r.line_hz, r.field_hz, r.sync_us, r.harmonics, r.colour, r.sound_mhz, r.system, r.negative,
-            r.carrier_offset_hz
+            r.console, r.carrier_offset_hz
         ),
         None => println!("no analogue video"),
     }

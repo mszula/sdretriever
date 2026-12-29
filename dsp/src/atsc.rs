@@ -19,12 +19,12 @@ use crate::constellation::{self, Constellation};
 
 /// Symbol rate: 4.5 MHz × 684/286.
 pub const SYMBOL_RATE: f64 = 4.5e6 * 684.0 / 286.0;
-const SEGMENT: usize = 832;
-const FIELD: usize = 313 * SEGMENT;
+pub(crate) const SEGMENT: usize = 832;
+pub(crate) const FIELD: usize = 313 * SEGMENT;
 /// The pilot sits a quarter of the symbol rate below the channel's centre.
 pub const PILOT_HZ: f64 = -SYMBOL_RATE / 4.0;
 /// Roll-off of the root-raised-cosine, whose symbol is twice ATSC's: the spectrum is half as wide.
-const ROLL_OFF: f64 = 0.1152;
+pub(crate) const ROLL_OFF: f64 = 0.1152;
 /// Segments demodulated for the levels, spread over the start of the capture, and timings tried in each symbol:
 /// TIMINGS over the whole symbol, then as many again between the best one's neighbours.
 const LEVEL_SEGMENTS: usize = 6;
@@ -53,6 +53,8 @@ pub struct Report {
     /// Where the pilot was against where it belongs: the receiver's frequency error, Hz.
     pub pilot_offset_hz: f64,
     pub seconds: f32,
+    /// What the data said, when it was asked for and could be read.
+    pub data: Option<crate::atsc_data::Data>,
 }
 
 /// The pilot: power spectrum in bins of fs/8192, its peak near −2.69 MHz against the median of the channel.
@@ -139,8 +141,21 @@ fn field_lag(iq: &[Complex32], nominal: usize, w: usize) -> usize {
         .map_or(coarse, |(_, lag)| lag)
 }
 
+/// ATSC 1.0 at the centre of a capture at 48/7 MS/s, and its data down to the names of the programmes.
+pub fn report_with_data(iq: &[Complex32], fs: f64) -> Option<Report> {
+    let (mut r, sync) = look(iq, fs)?;
+    // the window that repeats best lies within the sync segment, which is longer than it
+    r.data = crate::atsc_data::read(iq, fs, PILOT_HZ + r.pilot_offset_hz, sync);
+    Some(r)
+}
+
 /// ATSC 1.0 at the centre of a capture at 48/7 MS/s.
 pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
+    look(iq, fs).map(|r| r.0)
+}
+
+/// The report, and about where the first field sync is, in samples.
+fn look(iq: &[Complex32], fs: f64) -> Option<(Report, usize)> {
     if (fs - 48e6 / 7.0).abs() > 10.0 {
         return None;
     }
@@ -193,11 +208,12 @@ pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
     }
     let pairs = (0..k).filter(|&r| c[r * lag + d].norm() / e[r * lag + d].max(1e-20) > 0.3).count();
     let levels = levels(iq, fs, PILOT_HZ + pilot_offset_hz);
-    Some(Report { fields: pairs as u32 + 1, sync_quality: best, levels, pilot_db, pilot_offset_hz, seconds: (iq.len() as f64 / fs) as f32 })
+    let seconds = (iq.len() as f64 / fs) as f32;
+    Some((Report { fields: pairs as u32 + 1, sync_quality: best, levels, pilot_db, pilot_offset_hz, seconds, data: None }, d))
 }
 
 /// The root-raised-cosine at `t`, its symbol `tsym` long.
-fn rrc(t: f64, tsym: f64, a: f64) -> f64 {
+pub(crate) fn rrc(t: f64, tsym: f64, a: f64) -> f64 {
     let pi = std::f64::consts::PI;
     let x = t / tsym;
     if x.abs() < 1e-9 {
@@ -267,23 +283,11 @@ fn levels(iq: &[Complex32], fs: f64, pilot_hz: f64) -> Option<Constellation> {
 }
 
 /// An 8VSB signal centred on its channel at `fs`: field syncs (PN511, three PN63 with the middle one inverted
-/// every other field, VSB mode, reserved) and random 8-level data, the pilot's DC offset, and the VSB shape: a
-/// root-raised-cosine (α 0.1152) half as wide as the symbol rate, the symbols turned a quarter turn apiece.
+/// every other field, VSB mode, reserved) and 8-level data, random or a transport stream's (`atsc_data::synth`), the
+/// pilot's DC offset, and the VSB shape: a root-raised-cosine (α 0.1152) half as wide as the symbol rate, the symbols
+/// turned a quarter turn apiece.
 pub mod synth {
     use super::*;
-
-    fn pn(taps: &[usize], init: &[u8], len: usize) -> Vec<f64> {
-        let mut s = init.to_vec();
-        (0..len)
-            .map(|_| {
-                let out = s[s.len() - 1];
-                let fb = taps.iter().fold(0, |a, &t| a ^ s[t]);
-                s.rotate_right(1);
-                s[0] = fb;
-                if out == 1 { 5.0 } else { -5.0 }
-            })
-            .collect()
-    }
 
     pub fn signal(fs: f64, seconds: f64, freq_err_hz: f64, noise: f32, seed: u64) -> Vec<Complex32> {
         drifting(fs, seconds, freq_err_hz, 0.0, noise, seed)
@@ -291,25 +295,34 @@ pub mod synth {
 
     /// [`signal`] through a receiver whose clock is `ppm` fast, so that the symbols come that much slower.
     pub fn drifting(fs: f64, seconds: f64, freq_err_hz: f64, ppm: f64, noise: f32, seed: u64) -> Vec<Complex32> {
-        let pn511 = pn(&[8, 6, 5, 3, 2, 0], &[0, 1, 0, 0, 0, 0, 0, 0, 0], 511);
-        let pn63 = pn(&[5, 0], &[1, 0, 0, 1, 1, 1], 63);
         let mut rng = crate::ofdm::synth::Rng(seed);
+        carrying(&mut || 2.0 * (rng.next() * 8.0).floor() - 7.0, fs, seconds, freq_err_hz, ppm, noise, seed)
+    }
+
+    /// The same with the levels that `data` gives, one after another.
+    pub fn carrying(
+        data: &mut dyn FnMut() -> f64,
+        fs: f64,
+        seconds: f64,
+        freq_err_hz: f64,
+        ppm: f64,
+        noise: f32,
+        seed: u64,
+    ) -> Vec<Complex32> {
+        let syncs = [false, true].map(crate::atsc_data::training);
+        let mut rng = crate::ofdm::synth::Rng(seed ^ 0x51);
         let n_sym = (seconds * SYMBOL_RATE) as usize + 64;
         let mut a: Vec<f64> = Vec::with_capacity(n_sym);
         while a.len() < n_sym {
             let field = a.len() / FIELD;
-            let seg = (a.len() % FIELD) / SEGMENT;
-            a.extend([5.0, -5.0, -5.0, 5.0]);
-            if seg == 0 {
-                a.extend(&pn511);
-                a.extend(&pn63);
-                a.extend(pn63.iter().map(|v| if field % 2 == 1 { -v } else { *v }));
-                a.extend(&pn63);
+            if (a.len() % FIELD) / SEGMENT == 0 {
+                a.extend(syncs[field % 2].iter().map(|&v| v as f64));
                 a.extend((0..24).map(|i| if (i / 4) % 2 == 0 { -5.0 } else { 5.0 }));
                 a.extend((0..92).map(|i| if i % 3 == 0 { 5.0 } else { -5.0 }));
-                a.extend((0..12).map(|_| [-7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.0][(rng.next() * 8.0) as usize]));
+                a.extend((0..12).map(|_| 2.0 * (rng.next() * 8.0).floor() - 7.0));
             } else {
-                a.extend((0..828).map(|_| [-7.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 7.0][(rng.next() * 8.0) as usize]));
+                a.extend([5.0, -5.0, -5.0, 5.0]);
+                a.extend((0..828).map(|_| data()));
             }
         }
         // the pulse on a fine grid

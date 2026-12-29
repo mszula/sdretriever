@@ -73,7 +73,7 @@ function Version() {
 /** The pages of the app, by ink; the names are those of screens.ts. */
 const KINDS: [ink: Ink, name: string, what: string][] = [
   ["radio", msg("Radio"), msg("FM with RDS, DAB+, AM, DRM")],
-  ["tv", msg("TV"), "DVB-T2, DVB-T, ISDB-T, ATSC"],
+  ["tv", msg("TV"), "DVB-T2, DVB-T, ISDB-T, ATSC, DTMB"],
   ["cell", msg("Cellular"), "5G, LTE, NB-IoT, GSM"],
   ["wifi", msg("Wi-Fi and Bluetooth"), msg("networks, channels, Bluetooth LE devices")],
   ["air", msg("Aviation"), msg("aircraft, radiosondes, VOR, ACARS")],

@@ -38,7 +38,7 @@ export function videoFacts(v: VideoReport): string[] {
   return [
     trn(v.lines, "{n} line", "{n} lines"),
     v.colour ?? tr("black and white"),
-    v.system,
+    v.console ? tr("game console or home computer") : v.system,
     v.sound_mhz !== null && tr("sound {mhz} MHz", { mhz: num(v.sound_mhz, 1) }),
   ].filter((x): x is string => !!x);
 }

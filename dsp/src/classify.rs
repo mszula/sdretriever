@@ -265,7 +265,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
-        "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
+        "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" | "dtmb" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
         "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 7125.0)],
         "adsb" => &[(1085.0, 1095.0)],
@@ -310,7 +310,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -819,6 +819,15 @@ pub fn confirm_atsc(c: &mut Classification, r: &crate::atsc::Report) {
     c.confidence = 0.99;
     c.evidence.push(ev_d("atsc_fields", r.fields as f32, format!("{:.2}", r.sync_quality)));
     c.evidence.push(ev("atsc_pilot_db", r.pilot_db));
+}
+
+/// DTMB: headers that repeat within themselves (or from frame to frame) at the pace of its frames.
+pub fn confirm_dtmb(c: &mut Classification, r: &crate::dtmb::Report) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_"));
+    c.class = "dtmb";
+    c.family = "tv";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("dtmb_frames", r.frames as f32, format!("PN{}", r.header)));
 }
 
 /// Wi-Fi beacons with a good FCS: the access points have named themselves. DSSS bursts without one still say

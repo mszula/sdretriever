@@ -32,7 +32,7 @@ import { stationWhat } from "./aprs.ts";
 import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
-import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, tvChannelAt, type RegionGuess, type RegionId } from "./region.ts";
+import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { isDemo } from "./router.ts";
@@ -104,9 +104,9 @@ export const DAB_WIDTH_HZ = 1.536e6;
 /** DVB-T2: the channel's elementary rate (64/7 MS/s for 8 MHz, 8 MS/s for 7 MHz) and long enough for two P1
  *  symbols (a T2-frame lasts up to 250 ms). */
 /** DVB-T's elementary rate is 8/7 of the channel width (64/7 MS/s in 8 MHz, 8 MS/s in 7, 48/7 in 6). */
-const TV = { ratePerHz: 8 / 7, seconds: 0.5 };
+const TV = { ratePerHz: TV_RATE_PER_HZ, seconds: 0.5 };
 /** Classes of a whole TV channel: a capture of the channel answers for every piece the sweep broke it into. */
-const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc"]);
+const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb"]);
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
@@ -1858,7 +1858,7 @@ class Store {
       ...cluster(gsm, p.gsmSpan).map((ts) => this.job(id, ts, GSM.sampleRate, GSM.seconds, true)),
       ...lte.values(),
       ...nr.values(),
-      ...this.tvJobs(tv),
+      ...this.tvJobs(id, tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...wide.flatMap((t) => this.nrBlockJobs(t)),
       ...cluster(wide.filter((t) => !isWifi(t) && !nrCentres(t.freqHz, t.widthHz)), WIDE.span).map((ts) => this.job(id, ts, WIDE.sampleRate, WIDE.seconds, false)),
@@ -1883,7 +1883,11 @@ class Store {
   }
 
   /** One capture per TV channel, centred on it, at its elementary rate. */
-  private tvJobs(targets: CaptureTarget[]): CapturePlan[] {
+  private tvJobs(id: RadioId, targets: CaptureTarget[]): CapturePlan[] {
+    if (!targets.length) return [];
+    const { kind, minHz, maxHz } = this.snap.radios[id];
+    const recorded = RADIOS[kind].file ? tvChannelRecorded(minHz, maxHz) : null;
+    if (recorded) return [{ centerHz: recorded.centreHz, sampleRate: recorded.widthHz * TV.ratePerHz, seconds: TV.seconds, targets }];
     const by = new Map<number, CaptureTarget[]>();
     for (const t of targets) {
       const c = tvChannelCentre(t.freqHz)!;
@@ -2114,6 +2118,7 @@ class Store {
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,
+          dtmb: r.dtmb,
           constellation: constellationAt(r, at),
           eye: r.eye,
         });

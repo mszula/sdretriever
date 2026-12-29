@@ -3,7 +3,9 @@
 //!
 //! [`Demux`] takes 188-byte packets and keeps what the tables say: the services of the multiplex with their names
 //! and providers (SDT), the kind of each elementary stream (PMT), the network's name (NIT), the title of what each
-//! service is showing (EIT present/following) and the broadcaster's clock (TDT). Every section with a CRC is checked.
+//! service is showing (EIT present/following) and the broadcaster's clock (TDT). In North America, Korea and wherever
+//! else ATSC is used, the names and the channels' numbers are in a table of their own (the TVCT of ATSC A/65). Every
+//! section with a CRC is checked.
 //! Names are decoded from the character tables of EN 300 468 annex A: ISO/IEC 6937, the parts of ISO/IEC 8859 in use
 //! for broadcast, UCS-2 and UTF-8.
 
@@ -11,6 +13,8 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub const PACKET: usize = 188;
+/// Where ATSC sends its tables (A/65).
+const PSIP: u16 = 0x1FFB;
 
 /// What the tables of a multiplex said.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -43,8 +47,11 @@ pub struct Service {
     pub now: Option<String>,
     /// Title of the event the EIT says is on next.
     pub next: Option<String>,
-    /// Its channel number from the NIT (logical channel number descriptor), where the broadcaster gives one.
+    /// Its channel number from the NIT (logical channel number descriptor), where the broadcaster gives one, or the major
+    /// one of ATSC's two.
     pub lcn: Option<u16>,
+    /// The minor one: channel 10.2 is lcn 10, minor 2.
+    pub minor: Option<u16>,
     pub scrambled: bool,
 }
 
@@ -80,6 +87,7 @@ pub struct Demux {
     now: BTreeMap<u16, String>,
     next: BTreeMap<u16, String>,
     lcn: BTreeMap<u16, u16>,
+    minor: BTreeMap<u16, u16>,
     nit_pid: Option<u16>,
     s: Summary,
     /// PIDs whose packets are handed on whole (the streams of a programme being watched), and those packets.
@@ -155,7 +163,7 @@ impl Demux {
     }
 
     fn wanted(&self, pid: u16) -> bool {
-        matches!(pid, 0x00 | 0x10 | 0x11 | 0x12 | 0x14)
+        matches!(pid, 0x00 | 0x10 | 0x11 | 0x12 | 0x14 | PSIP)
             || Some(pid) == self.nit_pid
             || self.programs.values().any(|p| p.pmt_pid == pid)
     }
@@ -217,6 +225,29 @@ impl Demux {
                         prog.streams.push((k, (body[at + 1] as u16 & 0x1F) << 8 | body[at + 2] as u16));
                     }
                     at += 5 + len;
+                }
+            }
+            // ATSC's virtual channels: a name of seven UTF-16 letters, the two numbers and the programme each stands for
+            (PSIP, 0xC8) => {
+                let mut at = 2;
+                for _ in 0..body.get(1).copied().unwrap_or(0) {
+                    let Some(c) = body.get(at..at + 32) else { break };
+                    at += 32 + ((c[30] as usize & 3) << 8 | c[31] as usize);
+                    let program = u16::from_be_bytes([c[24], c[25]]);
+                    // a hidden channel is no one's to watch, and an analogue one, or one of another multiplex, has no
+                    // programme here
+                    if c[26] & 0x10 != 0 || program == 0 || program == 0xFFFF {
+                        continue;
+                    }
+                    let letters = c[..14].chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+                    let name = String::from_utf16_lossy(&letters.take_while(|&u| u != 0).collect::<Vec<_>>());
+                    let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
+                    self.lcn.insert(program, (c[14] as u16 & 15) << 6 | c[15] as u16 >> 2);
+                    self.minor.insert(program, (c[15] as u16 & 3) << 8 | c[16] as u16);
+                    // in DVB's service types: television and radio; the rest go by their streams
+                    let kind = match c[27] & 0x3F { 2 => Some(0x01), 3 => Some(0x02), _ => None };
+                    let free_ca = c[26] & 0x20 != 0;
+                    self.named.insert(program, Named { name, provider: None, kind, free_ca });
                 }
             }
             (p, 0x40) if p == 0x10 || Some(p) == self.nit_pid => {
@@ -334,6 +365,7 @@ impl Demux {
                     now: self.now.get(&id).cloned(),
                     next: self.next.get(&id).cloned(),
                     lcn: self.lcn.get(&id).copied(),
+                    minor: self.minor.get(&id).copied(),
                     scrambled: p.is_some_and(|p| p.ca) || n.is_some_and(|n| n.free_ca),
                 }
             })

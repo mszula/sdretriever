@@ -196,8 +196,9 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it) |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
-| ATSC 1.0 (8VSB): field syncs and the pilot | `atsc.rs` | `tv -- FILE.cs8 6` |
-| Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, never the picture | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
+| ATSC 1.0 (8VSB): field syncs and the pilot; the data gives the transport stream: channels with their names, numbers (from the TVCT) and streams | `atsc.rs`, `atsc_data.rs`, `rs.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 6` |
+| DTMB: the frame headers and which of the three they are | `dtmb.rs` | `tv -- FILE.cs8 8` |
+| Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it, never the picture | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 
@@ -221,19 +222,36 @@ across the band and over the frames, and noise does not. The card lists the tran
 strongest. FIG 0/22, where a network may say where its transmitters stand, is not read. TII has been checked on
 synthetic signals only, with three transmitters 6 dB apart, delays and noise.
 
-The app records a TV channel whole, at 8/7 of its width, and tries DVB-T2's P1 first. Without one, an OFDM symbol
-goes to DVB-T and then ISDB-T, and a 6 MHz channel with no OFDM to ATSC. DVB-T and ISDB-T send their signalling one
-bit per symbol by differential BPSK on a few carriers. `ofdm.rs` finds those carriers without the standards' tables:
-it times the symbols by their cyclic prefix, follows the receiver's clock drift, and keeps the carriers whose product
-with the previous symbol stays on one axis and changes sign together. So a frequency error of whole carrier spacings
-does not matter. A TPS frame counts when its sync word and BCH code agree. A TMCC frame counts when its parity checks.
-A TMCC frame lasts a quarter of a second, so one cut off by the end of a capture is completed from the bits before its
-sync word, which the frame before sent the same. ATSC is found by its field sync, which comes back every 24.2 ms while
-the data between never repeats. A receiver's clock 10 ppm off already makes a field 1.7 samples longer or shorter,
-enough to lose it, so the field's length is found first: in the capture summed over 8 samples, at lags 4 samples
-apart, then sample by sample at the sync it shows. That holds with the clock up to 60 ppm off, and the tests go to 50.
-ATSC 3.0 is not recognised. All three have been checked on synthetic signals only: the multiplexes heard so far were
-DVB-T2, and the new decoders find nothing in them.
+The app records a TV channel whole, at 8/7 of its width, and tries DVB-T2's P1 first. The channels are those of the
+region, except in a recording made at that rate, which holds one channel by itself and may come from anywhere. Without
+one, an OFDM symbol goes to DVB-T and then ISDB-T, a 6 MHz channel with no OFDM to ATSC, and what none of them claimed
+to DTMB. DVB-T and ISDB-T send their signalling one bit per symbol by differential BPSK on a few carriers. `ofdm.rs`
+finds those carriers without the standards' tables: it times the symbols by their cyclic prefix, follows the receiver's
+clock drift, and keeps the carriers whose product with the previous symbol stays on one axis and changes sign together.
+So a frequency error of whole carrier spacings does not matter. A TPS frame counts when its sync word and BCH code
+agree. A TMCC frame counts when its parity checks. A TMCC frame lasts a quarter of a second, so one cut off by the end
+of a capture is completed from the bits before its sync word, which the frame before sent the same. ATSC is found by its
+field sync, which comes back every 24.2 ms while the data between never repeats. A receiver's clock 10 ppm off already
+makes a field 1.7 samples longer or shorter, enough to lose it, so the field's length is found first: in the capture
+summed over 8 samples, at lags 4 samples apart, then sample by sample at the sync it shows. That holds with the clock up
+to 60 ppm off, and the tests go to 50. ATSC 3.0 is not recognised. DVB-T and ISDB-T have been checked on synthetic
+signals only: the multiplexes heard so far were DVB-T2, and these decoders find nothing in them. ATSC has been checked
+on a recording of a real station too.
+
+`atsc_data.rs` reads ATSC's data. 8VSB is a single carrier, so echoes are taken off by an equaliser instead of being
+measured carrier by carrier: 121 complex taps a symbol apart, solved for each field from the 704 symbols of its sync that
+are known beforehand, and held near those of the field before. The pilot, followed through the capture, gives the
+carrier, and a line through the field syncs the symbol clock. Twelve trellis codes take turns symbol by symbol, and each
+goes through a Viterbi decoder of its own. After the interleaver RS (207,187) corrects the packets. The names and the
+channels' numbers are in ATSC's own table (the TVCT of A/65). The real station comes out at an MER of 28 dB, all of its
+packets right, both of its channels named in every half second. A strong echo has to be a few times nearer than the
+equaliser's 8.4 µs. The programmes' titles (the EIT of A/65) are not read, and neither is the picture.
+
+DTMB (GB 20600) sends a pseudo-random header in front of every 3780 symbols, 420, 595 or 945 symbols long at 7.56
+million a second. The headers of 420 and 945 symbols go on past the end of their sequence, so their start comes again
+within the header, and the one of 595 is the same in every frame. The data never repeats. `dtmb.rs` looks for that
+repetition at the pace of each kind of frame, which names the system and the header. The modulation, the code rate and the names of the programmes are not read. Checked on recordings of two real
+multiplexes, with the headers of 595 and 945, and on synthetic signals for the third.
 
 `dvbt_data.rs` decodes DVB-T's data once the TPS are read. Here the standard's tables are needed: the continual
 pilots, which keep their phase from symbol to symbol, give the whole carriers of frequency error, and the TPS
@@ -333,7 +351,16 @@ taken for a mirror image. DVB-T2's P1 detector, which an analogue vision carrier
 energy spread over its 384 carriers, and wants those to carry one of the patterns of S1 and of S2, as a signal that
 only happens to repeat itself does not. Checked on synthetic PAL, NTSC and black and white video with drift and noise, a
 DVB-T multiplex, noise and a tone, and on 49 real recordings of Wi-Fi, LTE, 5G, DVB-T2 and VHF, where it finds
-nothing. No analogue transmitter has been heard yet.
+nothing, and on recordings of two real transmitters, one in AM and one in FM.
+
+In a video of FM a line may stand above the rest as a vision carrier does, when much of the picture is one brightness.
+So the level decides as well: AM's goes up and down with the lines, and FM's stays where it is.
+
+A game console or a home computer on a TV channel draws the same lines in every field, 262 or 312 of them with no half
+line, and its line rate may be 0.3% off the standard's. The lines are counted between the field syncs, and such a
+signal is said to come from a console and gets no broadcast system. The sweep breaks a TV channel into pieces (the
+vision carrier, the colour, the sound). When one of them turns out to be analogue TV, the pieces around it whose names
+nothing bore out get its name.
 
 AM broadcasting exists only up to 26.1 MHz, so `am.rs` names an AM signal a broadcaster only below that, and only
 when its carrier stays up for the whole capture: two-way radio keys off between overs, and CB, just above, is voice.
@@ -346,7 +373,8 @@ passes for a broadcaster. Checked on synthetic speech and music, a bare carrier 
 DRM (ETSI ES 201 980) is OFDM in a broadcast channel of 4.5 to 20 kHz. `drm.rs` brings the signal to 48 kHz, where
 every mode's symbol is a whole number of samples, and finds it by the three tones every mode sends 750, 2250 and 3000
 Hz above the reference frequency. The flat spectrum around them shows how wide the channel is, and the rest is filtered
-out, so that an AM station beside it does not drown the guard interval. The guard interval's repetition gives the mode
+out, so that an AM station beside it does not drown the guard interval. The sweep often finds several stations of the
+short waves as one signal, whose middle is no station's, so the three tones are looked for all over it. The guard interval's repetition gives the mode
 and the symbols' timing, the time references in the first symbol of each frame give the frames, and the gain
 references, whose phases the standard computes from small tables, give the channel. The pilots that are the same in
 every spectrum occupancy are enough for the FAC: 65 QPSK cells a frame, rate 3/5, a CRC-8. Its channel parameters give
@@ -355,9 +383,9 @@ the latter decoded level by level, with a CRC-16. A lone FAC block counts only w
 256 noises passes a CRC-8. The SDC's data entities give the labels (type 1) and how the audio is coded (type 9). A
 station spreads what does not fit in one SDC block over several super frames of 1.2 s, and the app keeps what each
 capture read. The audio itself (AAC or xHE-AAC in the MSC) is not decoded, and neither is mode E, DRM+ on VHF. DRM
-has been checked on synthetic signals only, in every mode and occupancy, through an echo, a clock 100 ppm off, a
-frequency error and noise down to about 2 dB over the whole 48 kHz, and beside an AM station 15 dB stronger. The
-recordings of 13.7 MHz hold no DRM station.
+has been checked on synthetic signals in every mode and occupancy, through an echo, a clock 100 ppm off, a frequency
+error and noise down to about 2 dB over the whole 48 kHz, and beside an AM station 15 dB stronger, and on recordings of
+three real stations, one of them only 12 dB over the noise.
 
 ## Cellular
 
@@ -654,8 +682,9 @@ sub-audible tone (CTCSS, one of 50 from 67 to 254.1 Hz) or a code (DCS, a 23-bit
 rotations, then for a tone within 1.2 Hz of a standard one, and tells speech by its rhythm. Only channels that no
 digital mode, pager or train claimed are tried. A narrow channel filter turns FM's deviation into a ripple of the
 envelope, which once passed for AM speech, so `am.rs` now also needs more than half the power in the carrier's own
-line, as AM always has and FM with speech or a tone has not. Analogue FM has been checked on synthetic signals only:
-the recordings scanned here had none.
+line, as AM always has and FM with speech or a tone has not. When a noise goes on behind the voice, the pauses are not
+quiet but only much quieter than the speech, and that counts too. Analogue FM has been checked on synthetic signals, and
+on a recording of one real channel, where 6 of the 16 looks at it, 1.5 s each, had enough speech in them to tell.
 
 Ships and coast stations call each other on VHF channel 70 before they talk on another channel, with digital selective
 calling (ITU-R M.493): FSK at 1200 bit/s, 2100 and 1300 Hz, over FM. Each character is a 7-bit symbol with a 3-bit

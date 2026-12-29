@@ -16,8 +16,9 @@ fn main() {
         let n = (fs / 6250.0).round() as usize;
         let fft = FftPlanner::new().plan_fft_forward(n);
         let mut acc = vec![0f32; n];
-        let segs = (iq.len() / n).min(400);
-        for s in 0..segs {
+        // 400 blocks over the whole recording: a call seldom starts with it
+        let blocks = iq.len() / n;
+        for s in (0..blocks).step_by((blocks / 400).max(1)) {
             let mut b: Vec<Complex32> = iq[s * n..(s + 1) * n].to_vec();
             fft.process(&mut b);
             for (x, v) in acc.iter_mut().zip(&b) {

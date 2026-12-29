@@ -1,12 +1,12 @@
-//! DVB-T's TPS, ISDB-T's TMCC and ATSC 1.0's field syncs in a cs8 capture at a TV channel's elementary rate
-//! (8/7 of its width: 64/7 MS/s for 8 MHz, 8 for 7, 48/7 for 6), centred on the channel:
+//! DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs and DTMB's frame headers in a cs8 capture at a TV channel's
+//! elementary rate (8/7 of its width: 64/7 MS/s for 8 MHz, 8 for 7, 48/7 for 6), centred on the channel:
 //!   cargo run --release --example tv -- capture.cs8 [6|7|8]
-//! With `--synth dvbt|isdbt|atsc` instead of a file it makes the signal itself (with noise, a frequency error and a
-//! drifting clock), to time the decoders. DVB-T's data is decoded down to the services, BITS=n bits out of Viterbi
-//! at most (4 million unless set).
+//! With `--synth dvbt|isdbt|dtmb|atsc` instead of a file it makes the signal itself (with noise, a frequency error and a
+//! drifting clock), to time the decoders. ATSC's and DVB-T's data is decoded down to the services, DVB-T's BITS=n bits
+//! out of Viterbi at most (4 million unless set).
 use rustfft::num_complex::Complex32;
 use sdretriever_dsp::filter::{cs8_to_complex, resample_poly};
-use sdretriever_dsp::{atsc, dvbt, isdbt};
+use sdretriever_dsp::{atsc, dtmb, dvbt, isdbt};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -21,6 +21,10 @@ fn main() {
                 let p = isdbt::synth::Params { mode: 3, den: 8, partial: true, emergency: false, layers: vec![(1, 1, 3, 1), (3, 2, 2, 12)] };
                 let (x, own) = isdbt::synth::signal(&p, 0.5, 1);
                 (resample_poly(&dvbt::synth::received(&x, own, 1_900.0, 9.0, 0.05, 1), 27, 32), 48e6 / 7.0)
+            }
+            "dtmb" => {
+                let fs = 64e6 / 7.0;
+                (dvbt::synth::received(&dtmb::synth::signal(945, 0.5, 1), fs, 2_700.0, 9.0, 0.05, 1), fs)
             }
             _ => (atsc::synth::signal(48e6 / 7.0, 0.5, 2_500.0, 0.05, 1), 48e6 / 7.0),
         }
@@ -63,9 +67,27 @@ fn main() {
     }
     println!("  {} ms", t.elapsed().as_millis());
     let t = std::time::Instant::now();
-    match atsc::report(&iq, fs) {
-        Some(r) => println!("ATSC {r:?}"),
+    match atsc::report_with_data(&iq, fs) {
+        Some(mut r) => {
+            let data = r.data.take();
+            println!("ATSC {} fields, quality {:.3}, pilot {:.1} dB, {:+.0} Hz off", r.fields, r.sync_quality, r.pilot_db, r.pilot_offset_hz);
+            match data {
+                Some(d) => {
+                    println!("  {} fields, MER {:.1} dB, {} packets, {} uncorrectable", d.fields, d.mer_db, d.packets, d.bad_packets);
+                    for s in &d.ts.services {
+                        println!("  {:#06x} {:?}.{:?} {:?} {:?}", s.id, s.lcn, s.minor, s.name, s.streams);
+                    }
+                }
+                None => println!("  data not decoded"),
+            }
+        }
         None => println!("no ATSC field syncs"),
+    }
+    println!("  {} ms", t.elapsed().as_millis());
+    let t = std::time::Instant::now();
+    match dtmb::report(&iq, fs) {
+        Some(r) => println!("DTMB {r:?}"),
+        None => println!("no DTMB frame headers"),
     }
     println!("  {} ms", t.elapsed().as_millis());
 }

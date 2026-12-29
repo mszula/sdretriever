@@ -726,8 +726,10 @@ export type TsService = {
   now: string | null;
   /** The programme on next (EIT present/following, section 1). */
   next?: string | null;
-  /** The channel number the broadcaster gives it (NIT logical channel number descriptor). */
+  /** The channel number the broadcaster gives it (NIT logical channel number descriptor), or the major one of ATSC's two. */
   lcn?: number | null;
+  /** The minor one: channel 10.2 is lcn 10, minor 2. */
+  minor?: number | null;
   scrambled: boolean;
 };
 
@@ -846,14 +848,29 @@ export type IsdbtReport = {
   seconds: number;
 };
 
-/** ATSC 1.0 from its field syncs and pilot (`atsc::Report`). */
-export type AtscReport = { fields: number; sync_quality: number; pilot_db: number; pilot_offset_hz: number; seconds: number };
+/** ATSC 1.0 from its field syncs and pilot (`atsc::Report`). Results from before the data was read have no `data`. */
+export type AtscReport = { fields: number; sync_quality: number; pilot_db: number; pilot_offset_hz: number; seconds: number; data?: AtscData | null };
+
+/** What ATSC's data gave (`atsc_data::Data`). */
+export type AtscData = {
+  fields: number;
+  /** Transport stream packets that RS found right or corrected, and those it could not. */
+  packets: number;
+  bad_packets: number;
+  /** How far the eight levels lie from their places after the equaliser. */
+  mer_db: number;
+  ts: TsSummary;
+};
+
+/** dsp/src/dtmb.rs: Report, DTMB from the headers of its frames, `header` (420, 595 or 945) symbols long. */
+export type DtmbReport = { header: number; frames: number; sync_quality: number; bandwidth_mhz: number; seconds: number };
 
 /** dsp/src/video.rs: Report, analogue video told by its lines. Never the picture. */
 export type VideoReport = {
   /** "am": broadcast TV (vestigial sideband); "fm": FPV and wireless cameras, amateur TV. */
   modulation: "am" | "fm";
-  lines: 525 | 625;
+  /** Of a picture: 525 or 625. A console draws the same ones in every field, so for it those of a field: about 262 or 312. */
+  lines: number;
   field_hz: number;
   line_hz: number;
   /** Width of the line sync pulse (4.7 µs by every standard). */
@@ -866,6 +883,8 @@ export type VideoReport = {
   sound_mhz: number | null;
   /** Broadcast TV's system from its lines and sound: "B/G", "I", "D/K", "L", "M" or "N". */
   system: string | null;
+  /** A game console or a home computer: a line rate no broadcaster uses. */
+  console: boolean;
   /** Sync tips at the most power: broadcast TV everywhere but in System L. */
   negative: boolean;
   /** The vision carrier (AM) or the middle of the signal (FM) against the centre of the capture. */
@@ -1386,6 +1405,7 @@ export type Identified = {
   dvbt: DvbtReport | null;
   isdbt: IsdbtReport | null;
   atsc: AtscReport | null;
+  dtmb: DtmbReport | null;
   vor: VorReport | null;
   gsm: GsmReport | null;
   dmr: DmrSummary | null;

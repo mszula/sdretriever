@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { regionOfMcc } from "./countries.ts";
-import { aprsHz, guessFromNetworks, guessFromTimeZone, setActiveRegion, tvChannelAt } from "./region.ts";
+import { aprsHz, guessFromNetworks, guessFromTimeZone, setActiveRegion, tvChannelAt, tvChannelRecorded } from "./region.ts";
 
 test("time zones", () => {
   const id = (z: string) => guessFromTimeZone(z).id;
@@ -66,4 +66,14 @@ test("TV channels in each raster", () => {
   assert.equal(at("china", 610), "25");
   assert.equal(at("china", 586), null); // the gap between DS-24 and DS-25
   setActiveRegion("europe", null);
+});
+
+test("a recording at a TV channel's rate holds that channel, whatever the region", () => {
+  setActiveRegion("europe", null);
+  const at = (mhz: number, fs: number) => tvChannelRecorded(mhz * 1e6 - fs / 2, mhz * 1e6 + fs / 2);
+  // an American channel, which Europe's raster would cut in two; the rate in a file's name is a whole number
+  assert.deepEqual(at(605, 6_857_143), { centreHz: 605e6, widthHz: 6e6 });
+  assert.deepEqual(at(658, 9_142_857), { centreHz: 658e6, widthHz: 8e6 });
+  assert.deepEqual(at(177.5, 8e6), { centreHz: 177.5e6, widthHz: 7e6 });
+  assert.equal(at(605, 10e6), null);
 });

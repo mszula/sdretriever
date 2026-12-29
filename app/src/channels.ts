@@ -24,7 +24,8 @@ export function channelsOf(entries: Entry[]): Channel[] {
   const by = new Map<string, Channel>();
   for (const entry of [...entries].sort((a, b) => b.s.peak_db - a.s.peak_db)) {
     const t2 = entry.identity?.dvbt2;
-    const ts: TsSummary | undefined = t2?.data?.ts ?? entry.identity?.dvbt?.data?.ts;
+    const { dvbt, atsc } = entry.identity ?? {};
+    const ts: TsSummary | undefined = t2?.data?.ts ?? dvbt?.data?.ts ?? atsc?.data?.ts;
     if (!ts) continue;
     // the centre of its channel, as the multiplex's name has it
     const mid = (entry.s.freq_lo + entry.s.freq_hi) / 2;
@@ -35,7 +36,7 @@ export function channelsOf(entries: Entry[]): Channel[] {
       // its multiplex
       const key = ts.ts_id != null ? `${ts.original_network_id ?? ts.network_id ?? ""}/${ts.ts_id}/${service.id}` : `${entry.key}/${service.id}`;
       if (by.has(key)) continue;
-      by.set(key, { key, service, entry, hz, widthHz: (t2?.bandwidth_mhz ?? 8) * 1e6, live: !!t2 && watchable(service) });
+      by.set(key, { key, service, entry, hz, widthHz: (t2?.bandwidth_mhz ?? dvbt?.bandwidth_mhz ?? (atsc ? 6 : 8)) * 1e6, live: !!t2 && watchable(service) });
     }
   }
   return [...by.values()].sort((a, b) => a.hz - b.hz || a.service.id - b.service.id);

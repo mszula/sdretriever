@@ -204,3 +204,13 @@ export function tvChannelAt(hz: number): TvChannel | null {
   if (!list) rasters.set(active.tv, (list = rasterChannels(active.tv)));
   return list.find((c) => Math.abs(hz - c.centreHz) <= c.widthHz / 2) ?? null;
 }
+
+/** A TV channel's elementary rate over its width: DVB-T's, and what every TV decoder takes. */
+export const TV_RATE_PER_HZ = 8 / 7;
+
+/** The TV channel that a recording from `minHz` to `maxHz` holds by itself, as one made at a channel's elementary rate
+ *  does. It may come from anywhere, so the active region's raster says nothing about it. */
+export function tvChannelRecorded(minHz: number, maxHz: number): { centreHz: number; widthHz: number } | null {
+  const widthHz = [6e6, 7e6, 8e6].find((w) => Math.abs(maxHz - minHz - w * TV_RATE_PER_HZ) < 10);
+  return widthHz === undefined ? null : { centreHz: Math.round((minHz + maxHz) / 2), widthHz };
+}

@@ -312,7 +312,7 @@ fn dab_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Opti
 }
 
 /// A TV multiplex: what the whole channel looks like, and what its signalling said: P1 symbols when it is DVB-T2,
-/// TPS when DVB-T, TMCC when ISDB-T, field syncs when ATSC 1.0.
+/// TPS when DVB-T, TMCC when ISDB-T, field syncs when ATSC 1.0, frame headers when DTMB.
 struct Multiplex {
     features: features::Features,
     classification: classify::Classification,
@@ -320,6 +320,7 @@ struct Multiplex {
     dvbt: Option<crate::dvbt::Report>,
     isdbt: Option<crate::isdbt::Report>,
     atsc: Option<crate::atsc::Report>,
+    dtmb: Option<crate::dtmb::Report>,
     video: Option<crate::video::Report>,
 }
 
@@ -352,22 +353,33 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
         }
     } else if width == 6e6 {
         // 8VSB is a single carrier: the looks name it nothing in particular
-        atsc = crate::atsc::report(iq, fs);
+        atsc = crate::atsc::report_with_data(iq, fs);
         if let Some(r) = &atsc {
             classify::confirm_atsc(&mut classification, r);
         }
     }
+    // DTMB's 3780 carriers have no guard interval that repeats, so it looks like nothing in particular too
+    let none_yet = dvbt2.is_none() && dvbt.is_none() && isdbt.is_none() && atsc.is_none();
+    let dtmb = if none_yet { crate::dtmb::report(iq, fs) } else { None };
+    if let Some(r) = &dtmb {
+        classify::confirm_dtmb(&mut classification, r);
+    }
     // a channel that is no digital multiplex may still carry analogue TV (or video in FM)
     let mut video = None;
-    if !matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc") {
+    if !matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "dtmb") {
         video = crate::video::report(iq, fs, 0.0, width);
         if let Some(r) = &video {
             classify::confirm_video(&mut classification, r);
         }
     }
     classify::realistic(&mut classification, center_hz);
-    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "analog_tv" | "fm_video")
-        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc, video })
+    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "analog_tv" | "fm_video")
+        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc, dtmb, video })
+}
+
+/// A name that no code or checksum bears out: from the features, or from the rhythm of speech.
+fn unproven(class: &str) -> bool {
+    classify::by_features(class) || class.starts_with("ofdm") || matches!(class, "carrier" | "am" | "fm_wide" | "am_voice" | "am_broadcast" | "fm_voice")
 }
 
 /// One target's result from an IQ capture.
@@ -387,10 +399,11 @@ struct Identified {
     wifi: Option<crate::wifi::Report>,
     dab: Option<crate::dab::Report>,
     dvbt2: Option<crate::dvbt2::Report>,
-    /// DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs: the multiplex that fills the channel.
+    /// DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs, DTMB's frame headers: the multiplex that fills the channel.
     dvbt: Option<crate::dvbt::Report>,
     isdbt: Option<crate::isdbt::Report>,
     atsc: Option<crate::atsc::Report>,
+    dtmb: Option<crate::dtmb::Report>,
     vor: Option<crate::vor::Report>,
     gsm: Option<crate::gsm::Report>,
     dmr: Option<crate::dmr::Summary>,
@@ -470,6 +483,7 @@ impl Identified {
             dvbt: None,
             isdbt: None,
             atsc: None,
+            dtmb: None,
             vor: None,
             gsm: None,
             dmr: None,
@@ -717,12 +731,13 @@ impl Identifier {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
                     freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz).or(m.video.as_ref().map(|v| center_hz + v.carrier_offset_hz)),
-                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some() || m.video.is_some()).then_some(center_hz),
+                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some() || m.dtmb.is_some() || m.video.is_some()).then_some(center_hz),
                     video: m.video.clone(),
                     dvbt2: m.dvbt2.clone(),
                     dvbt: m.dvbt.clone(),
                     isdbt: m.isdbt.clone(),
                     atsc: m.atsc.clone(),
+                    dtmb: m.dtmb.clone(),
                     ..Identified::new(key, m.features.clone(), m.classification.clone())
                 });
                 continue;
@@ -791,7 +806,8 @@ impl Identifier {
             // DRM where broadcasters use it, before AM: an OFDM channel up to 20 kHz wide with three pilot tones, then
             // the CRCs of its FAC and SDC
             let drm_at = *off + f.centre_hz.unwrap_or(0.0) as f64;
-            let drm = if center_hz + off < 30e6 && f.width_hz < 40e3 && iq.len() as f64 / fs >= 0.8 { crate::drm::report(&iq, fs, drm_at) } else { None };
+            let short_wave = center_hz + off < 30e6 && narrow(*w) && iq.len() as f64 / fs >= 0.8;
+            let mut drm = if short_wave && f.width_hz < 40e3 { crate::drm::report(&iq, fs, drm_at) } else { None };
             if let Some(r) = &drm {
                 classify::confirm_drm(&mut classification, r);
             }
@@ -800,6 +816,16 @@ impl Identifier {
             if let Some(r) = &am {
                 classify::confirm_am(&mut classification, r, center_hz + am_at.unwrap_or(*off));
             }
+            // A stronger station in the same target hides the DRM one from the features. It is this target's when no other
+            // target is nearer, and an AM broadcaster stays what it is
+            if short_wave && drm.is_none() && classification.class != "am_broadcast" {
+                let nearest = |at: f64| offsets.iter().all(|o| (at - off).abs() <= (at - o).abs());
+                drm = crate::drm::find(&iq, fs, *off, *w).filter(|r| nearest(r.reference_offset_hz));
+                if let Some(r) = &drm {
+                    classify::confirm_drm(&mut classification, r);
+                }
+            }
+            let am = am.filter(|_| drm.is_none());
             let wifi = if adsb.is_none() && ble.is_none() { wifi_report(&iq, fs, center_hz, center_hz + off) } else { None };
             if let Some(r) = &wifi {
                 classify::confirm_wifi(&mut classification, r);
@@ -1046,11 +1072,13 @@ impl Identifier {
                 classify::confirm_btc(&mut classification, r);
             }
             // analogue video, AM or FM, in a wide signal nothing else has named
-            let video = if *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && wifi.is_none() && dab.is_none() {
-                crate::video::report(&iq, fs, *off, *w)
-            } else {
-                None
-            };
+            let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && wifi.is_none() && dab.is_none();
+            // Outside the TV channels, a game console on a TV set's aerial lead for one, a sweep finds only the vision
+            // carrier, and what is on it passes for speech: the lines tell
+            let carrier = narrow(*w) && fs >= 2e6 && (40e6..900e6).contains(&hz) && unproven(classification.class);
+            let video = if wide || carrier { crate::video::report(&iq, fs, *off, *w) } else { None };
+            let nfm = nfm.filter(|_| video.is_none());
+            let am = am.filter(|_| video.is_none());
             if let Some(r) = &video {
                 classify::confirm_video(&mut classification, r);
             }
@@ -1198,7 +1226,17 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz, stands_db });
+        }
+        // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
+        let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
+        if let Some((v, freq_hz, c)) = tv {
+            let (lo, hi) = if v.console { (-6.75e6, 6.75e6) } else { (-1.25e6, 6.75e6) };
+            for (o, off) in out.iter_mut().zip(offsets) {
+                if o.video.is_none() && unproven(o.classification.class) && (lo..hi).contains(&(off - v.carrier_offset_hz)) {
+                    *o = Identified { freq_hz, video: Some(v.clone()), ..Identified::new(std::mem::take(&mut o.key), o.features.clone(), c.clone()) };
+                }
+            }
         }
         out
     }
@@ -2836,12 +2874,25 @@ mod tv_tests {
         assert_eq!(r.layers.len(), 2);
         assert_eq!(r.cells.map(|c| c.modulation), Some("qam64"));
 
-        let iq = crate::atsc::synth::signal(fs, 0.5, -2_300.0, 0.08, 5);
+        let iq = crate::atsc_data::synth::signal(fs, 0.5, -2_300.0, 6.0, 0.08, 5);
         let m = multiplex(&iq, fs, 575e6).expect("ATSC");
         assert_eq!(m.classification.class, "atsc", "{:?}", m.classification);
         let r = m.atsc.expect("field syncs");
         assert!(r.fields >= 15);
         assert_eq!(r.levels.map(|c| (c.modulation, c.dims)), Some(("vsb8", 1)));
+        let names: Vec<_> = r.data.expect("a transport stream").ts.services.into_iter().filter_map(|s| s.name).collect();
+        assert_eq!(names, ["DEMO-HD", "DEMO-FM"]);
+    }
+
+    #[test]
+    fn dtmb_in_an_8_mhz_channel() {
+        let fs = 64e6 / 7.0;
+        for header in [420, 595, 945] {
+            let iq = crate::dvbt::synth::received(&crate::dtmb::synth::signal(header, 0.2, 6), fs, 5_200.0, -8.0, 0.1, 6);
+            let m = multiplex(&iq, fs, 658e6).expect("DTMB");
+            assert_eq!((m.classification.class, m.classification.family), ("dtmb", "tv"), "{:?}", m.classification);
+            assert_eq!(m.dtmb.map(|r| r.header), Some(header));
+        }
     }
 }
 
@@ -2889,6 +2940,18 @@ mod demo_tests {
             assert_eq!(labels, ["Demo World", "Demo Music"], "{fs}");
             assert!(out[0].constellation().is_some());
         }
+        // an AM broadcaster 90 kHz from it, 14 dB stronger: each its own when the sweep tells them apart, and the DRM one
+        // where one target holds both and its middle is no broadcaster's
+        let (fs, drm, am) = (912e3, 13.81e6, 13.72e6);
+        let mut x = cs8_to_complex(&synth_drm(fs, drm - centre, 1.5, 8));
+        for (a, b) in x.iter_mut().zip(cs8_to_complex(&synth_am_station(fs, am - centre, 1.5, true, 5))) {
+            *a = *a * 0.4 + b;
+        }
+        let cs8 = to_cs8(&x);
+        let both = Identifier::new().identified(&cs8, fs, centre, &[am - centre, drm - centre], &[250e3; 2], vec!["am".into(), "drm".into()]);
+        assert_eq!([both[0].classification.class, both[1].classification.class], ["am_broadcast", "drm"]);
+        assert_eq!([both[0].channel_hz, both[1].channel_hz], [Some(am), Some(drm)]);
+        assert!(both[0].drm.is_none());
         let fs = 2.28e6;
         let cs8 = synth_am(fs, 11.9e6 - centre, 1.5, 3);
         let out = Identifier::new().identified(&cs8, fs, centre, &[11.9e6 - centre], &[20e3], vec!["am".into()]);
@@ -2914,6 +2977,26 @@ mod demo_tests {
             let out = Identifier::new().identified(&cs8, fs, centre, &[0.5e6], &[14e6], vec!["fpv".into()]);
             let c = &out[0].classification;
             assert_eq!((c.class, c.family), ("fm_video", family), "{centre}: {c:?}");
+        }
+    }
+
+    /// A game console's modulator outside the TV channels, where the app has only narrow targets: its vision carrier in a
+    /// narrow capture, and in a wide one the pieces of the picture beside it, are analogue TV and no voices.
+    #[test]
+    fn a_console_is_analogue_tv_piece_by_piece() {
+        let line = 15_602.2 * (1.0 + 20e-6);
+        let fs = 2.28e6;
+        let x = crate::video::synth::console(fs, 0.3e6, 1.0, line, 312, 0.01, 4);
+        let out = Identifier::new().identified(&to_cs8(&x), fs, 401.3e6, &[0.3e6], &[250e3], vec!["carrier".into()]);
+        assert_eq!(out[0].classification.class, "analog_tv", "{:?}", out[0].classification);
+        assert!((out[0].freq_hz.unwrap() - 401.6e6).abs() < 2e3 && out[0].nfm.is_none() && out[0].am.is_none());
+        let fs = 10e6;
+        let x = crate::video::synth::console(fs, 1.5e6, 0.4, line, 312, 0.01, 5);
+        let keys = ["whole", "beside", "sideband"].map(String::from).to_vec();
+        let out = Identifier::new().identified(&to_cs8(&x), fs, 400e6, &[0.0, 1.5e6 - 280e3, 1.5e6 + 2.2e6], &[7.5e6, 250e3, 250e3], keys);
+        for o in &out {
+            assert_eq!(o.classification.class, "analog_tv", "{}: {:?}", o.key, o.classification);
+            assert!(o.video.as_ref().is_some_and(|v| v.console && v.lines == 312), "{}", o.key);
         }
     }
 

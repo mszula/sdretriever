@@ -21,6 +21,17 @@ const LINE_525_MONO: f64 = 15_750.0;
 /// How far a measured line rate may be from a standard's: cameras' crystals and the radio's clock are a few tens of
 /// ppm off. GSM's TDMA puts a line at 15 600 Hz, 0.16% from 15 625.
 const LINE_TOLERANCE: f64 = 0.001;
+/// What game consoles and home computers send through their own modulators, as (line rate, 625 or 525 lines' kind).
+/// Their picture chips count whole pixels, so a line of theirs is not quite broadcast TV's, and they draw every field on
+/// the same lines, without interlace. The NES for PAL and its clones: 5.3203 MHz over 341 dots; the Mega Drive for PAL,
+/// the Atari 2600 for PAL and the ZX Spectrum 128: a 228th of 3.5469 MHz; the Mega Drive for NTSC: 53.693 MHz over 3420.
+/// The others' (the ZX Spectrum's 15 625, the C64's 15 639, the NES's 15 746 for NTSC) pass for broadcast TV's.
+const CONSOLES: [(f64, u16); 3] = [(15_602.2, 625), (15_556.6, 625), (15_699.8, 525)];
+/// Narrower than for a camera: GSM's 15 600 Hz is 0.014% from the NES's line.
+const CONSOLE_TOLERANCE: f64 = 0.0001;
+/// Broadcast TV's vision carrier holds most of the power within 1 MHz of it (0.63 to 0.8 in a real recording); the
+/// strongest line of video in FM a thirtieth.
+const CARRIER_SHARE: f64 = 0.2;
 /// The video is looked at this fast or a little faster: an eighth of the sync pulse a sample.
 const VIDEO_RATE: f64 = 4e6;
 /// How much of the capture is looked at: 7 fields at 50 Hz.
@@ -33,7 +44,7 @@ const HARMONICS_NEEDED: usize = 12;
 pub struct Report {
     /// "am" (a vision carrier with a vestigial sideband, as broadcast TV) or "fm" (FPV and wireless cameras).
     pub modulation: &'static str,
-    /// 625 (50 fields a second) or 525 (59.94).
+    /// 625 (50 fields a second) or 525 (59.94); a console's or a home computer's own count, 312 or 262 or so.
     pub lines: u16,
     pub field_hz: f32,
     /// The line rate as measured, Hz.
@@ -49,6 +60,8 @@ pub struct Report {
     pub sound_mhz: Option<f32>,
     /// The broadcast system the lines and the sound's distance make: "B/G", "D/K", "I", "L", "M" or "N".
     pub system: Option<&'static str>,
+    /// A game console or a home computer, told by a line rate that no broadcaster uses.
+    pub console: bool,
     /// Sync at the carrier's peak (AM's usual negative modulation, or FM with sync at the low frequency).
     pub negative: bool,
     /// The vision carrier (AM), or the middle of the FM signal, from the capture's centre, Hz.
@@ -75,53 +88,92 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Optio
     let rate = fs / d as f64;
     let lo = (offset_hz - width_hz / 2.0 - 0.5e6).max(-fs * 0.48);
     let hi = (offset_hz + width_hz / 2.0 + 0.5e6).min(fs * 0.48);
+    let low = lowpass(crate::filter::taps_for(65, 4e6, fs), (0.45 * rate).min(1.0e6), fs);
     // AM: the strongest line in the signal, if it stands well out of what is around it, is a vision carrier
-    let am = psd.peak(lo, hi).filter(|&(f, p)| p > 10.0 * psd.median(f - 1e6, f + 1e6)).and_then(|(vision, _)| {
-        let y = shift(x, fs, -vision);
-        let y = convolve_same(&y, &lowpass(crate::filter::taps_for(65, 4e6, fs), (0.45 * rate).min(1.0e6), fs));
+    let stands = |f: f64, p: f64| p > 10.0 * psd.median(f - 1e6, f + 1e6) && psd.share(f, 1e6) > CARRIER_SHARE;
+    let am = psd.peak(lo, hi).filter(|&(f, p)| stands(f, p)).and_then(|(vision, _)| {
+        let y = convolve_same(&shift(x, fs, -vision), &low);
         let env: Vec<f32> = y.iter().step_by(d).map(|v| v.norm()).collect();
-        lines(&env, rate).map(|l| (vision, l))
+        lines(&env, rate).map(|l| (vision, l, env))
     });
     // FM: about the signal's middle, the discriminator
     let centre = psd.centroid(lo, hi).unwrap_or(offset_hz);
-    let fm = if am.is_none() && width_hz > 1.5e6 {
+    let fm = (width_hz > 1.5e6).then(|| {
         let y = shift(x, fs, -centre);
         let cut = width_hz / 2.0 + 0.5e6;
         let y = if cut < 0.45 * fs { convolve_same(&y, &lowpass(crate::filter::taps_for(33, 4e6, fs), cut, fs)) } else { y };
         let disc: Vec<f32> = y.windows(2).map(|w| (w[1] * w[0].conj()).arg()).collect();
         let video: Vec<f32> = if d > 1 {
             let c: Vec<Complex32> = disc.iter().map(|&v| Complex32::new(v, 0.0)).collect();
-            let h = lowpass(crate::filter::taps_for(65, 4e6, fs), (0.45 * rate).min(1.0e6), fs);
-            convolve_same(&c, &h).iter().step_by(d).map(|v| v.re).collect()
+            convolve_same(&c, &low).iter().step_by(d).map(|v| v.re).collect()
         } else {
             disc.clone()
         };
-        lines(&video, rate).map(|l| (disc, l))
-    } else {
-        None
+        lines(&video, rate).map(|l| {
+            let level: Vec<f32> = y.iter().step_by(d).map(|v| v.norm()).collect();
+            (disc, l, video, level)
+        })
+    });
+    let fm = fm.flatten();
+    // A dark picture in FM stays at one frequency but for the syncs, which makes a strong line too, and the 2 MHz about it
+    // have an envelope with the syncs in it. The whole signal's level tells: in FM it is steady, in AM it is the video
+    let (am, fm) = match (am, fm) {
+        (Some((_, l, env)), Some(f)) if swing(&f.3, rate, l.line_hz) < 0.5 * swing(&env, rate, l.line_hz) => (None, Some(f)),
+        (Some(a), _) => (Some(a), None),
+        (None, f) => (None, f),
     };
-    let (modulation, carrier, l, sub) = match (am, fm) {
-        (Some((vision, l)), _) => ("am", vision, l, Subcarriers::am(&psd, vision)),
-        (None, Some((disc, l))) => ("fm", centre, l, Subcarriers::fm(&disc, fs)),
+    let (modulation, carrier, l, sub, video) = match (am, fm) {
+        (Some((vision, l, env)), _) => ("am", vision, l, Subcarriers::am(&psd, vision), env),
+        (None, Some((disc, l, video, _))) => ("fm", centre, l, Subcarriers::fm(&disc, fs), video),
         _ => return None,
     };
-    let lines_n: u16 = if (l.line_hz / LINE_625 - 1.0).abs() < LINE_TOLERANCE { 625 } else { 525 };
+    let console = console_lines(l.line_hz);
+    let lines_n = console.unwrap_or(if (l.line_hz / LINE_625 - 1.0).abs() < LINE_TOLERANCE { 625 } else { 525 });
     let colour = sub.colour(lines_n);
-    let sound_mhz = sub.sound;
+    let sound_mhz = sub.sound(lines_n, colour);
     let system = if modulation == "am" { system_of(lines_n, sound_mhz, l.negative) } else { None };
+    let per_field = console.map(|n| field_lines(&video, rate, l.line_hz, n / 2));
     Some(Report {
         modulation,
-        lines: lines_n,
-        field_hz: (l.line_hz * 2.0 / lines_n as f64) as f32,
+        lines: per_field.unwrap_or(lines_n),
+        field_hz: (l.line_hz / per_field.map_or(lines_n as f64 / 2.0, |n| n as f64)) as f32,
         line_hz: l.line_hz as f32,
         sync_us: l.sync_us as f32,
         harmonics: l.harmonics as u8,
         colour,
         sound_mhz,
         system,
+        console: console.is_some(),
         negative: l.negative,
         carrier_offset_hz: carrier,
     })
+}
+
+/// The kind of lines (625 or 525) of a console or a home computer that draws `line_hz` lines a second.
+fn console_lines(line_hz: f64) -> Option<u16> {
+    CONSOLES.iter().find(|&&(hz, _)| (line_hz / hz - 1.0).abs() < CONSOLE_TOLERANCE).map(|&(_, n)| n)
+}
+
+/// How many lines a console's field has, `about` or one or two off it: the count at which the next five fields are most
+/// like the first, each line taken for its mean. That leaves the field syncs, and little of the picture.
+fn field_lines(video: &[f32], rate: f64, line_hz: f64, about: u16) -> u16 {
+    let line = rate / line_hz;
+    let w = (line.round() as usize).max(1);
+    let mean = video.iter().sum::<f32>() as f64 / video.len().max(1) as f64;
+    let mut sum = video.iter().take(w).map(|&v| v as f64).sum::<f64>();
+    let mut smooth = Vec::with_capacity(video.len());
+    for i in 0..video.len().saturating_sub(w) {
+        smooth.push(sum / w as f64 - mean);
+        sum += (video[i + w] - video[i]) as f64;
+    }
+    let alike = |n: u16| -> f64 {
+        (1..=5)
+            .map(|k| ((k * n as usize) as f64 * line).round() as usize)
+            .filter(|&lag| lag < smooth.len())
+            .map(|lag| smooth.iter().zip(&smooth[lag..]).map(|(a, b)| a * b).sum::<f64>() / (smooth.len() - lag) as f64)
+            .sum()
+    };
+    (about - 1..=about + 2).map(|n| (n, alike(n))).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(about, |(n, _)| n)
 }
 
 fn system_of(lines: u16, sound_mhz: Option<f32>, negative: bool) -> Option<&'static str> {
@@ -173,9 +225,10 @@ fn lines(video: &[f32], rate: f64) -> Option<Lines> {
     // the rate whose harmonics together stand out most, near each standard's
     let score = |f: f64| -> f64 { (1..=top).map(|k| (at(k as f64 * f) / floor(k as f64 * f, f)).min(1e4).log10()).sum() };
     let mut best = (0.0, f64::MIN);
-    for centre in [LINE_625, LINE_525, LINE_525_MONO] {
-        let span = centre * LINE_TOLERANCE * 1.5;
-        let steps = 120;
+    let broadcast = [LINE_625, LINE_525, LINE_525_MONO].map(|hz| (hz, LINE_TOLERANCE, 120));
+    let consoles = CONSOLES.map(|(hz, _)| (hz, CONSOLE_TOLERANCE, 12));
+    for (centre, tolerance, steps) in broadcast.into_iter().chain(consoles) {
+        let span = centre * tolerance * 1.5;
         for i in 0..=steps {
             let f = centre - span + 2.0 * span * i as f64 / steps as f64;
             let s = score(f);
@@ -201,7 +254,7 @@ fn lines(video: &[f32], rate: f64) -> Option<Lines> {
     }
     let (line_hz, _, prof) = fine;
     let standard = [LINE_625, LINE_525, LINE_525_MONO].iter().any(|&s| (line_hz / s - 1.0).abs() < LINE_TOLERANCE);
-    if !standard {
+    if !standard && console_lines(line_hz).is_none() {
         return None;
     }
     let (sync_us, _, negative) = sync(&prof, line_hz)?;
@@ -220,6 +273,13 @@ fn fold(video: &[f32], rate: f64, line_hz: f64) -> Vec<f64> {
         count[b] += 1;
     }
     sum.iter().zip(&count).map(|(s, &c)| s / c.max(1) as f64).collect()
+}
+
+/// How far `level` goes up and down with the lines, of its mean.
+fn swing(level: &[f32], rate: f64, line_hz: f64) -> f64 {
+    let q = fold(level, rate, line_hz);
+    let (lo, hi) = q.iter().fold((f64::MAX, f64::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    (hi - lo) / (q.iter().sum::<f64>() / q.len() as f64).max(1e-30)
 }
 
 fn variance(x: &[f64]) -> f64 {
@@ -322,6 +382,13 @@ impl Psd {
         self.range(lo, hi).max_by(|&a, &b| self.p[a].total_cmp(&self.p[b])).map(|k| (self.hz(k), self.p[k]))
     }
 
+    /// How much of the power within `span` of `hz` lies in the line at `hz`.
+    fn share(&self, hz: f64, span: f64) -> f64 {
+        let hold = 3.0 * self.fs / Self::N as f64;
+        let sum = |s: f64| self.range(hz - s, hz + s).map(|k| self.p[k]).sum::<f64>();
+        sum(hold) / sum(span).max(1e-30)
+    }
+
     fn median(&self, lo: f64, hi: f64) -> f64 {
         let lo = lo.max(-self.fs * 0.48);
         let hi = hi.min(self.fs * 0.48);
@@ -359,7 +426,8 @@ impl Psd {
 struct Subcarriers {
     /// (system, how far its subcarrier stands out)
     colour: Vec<(&'static str, f64)>,
-    sound: Option<f32>,
+    /// (MHz, how far the sound there stands out)
+    sound: Vec<(f32, f64)>,
 }
 
 const PAL_HZ: f64 = 4_433_618.75;
@@ -392,13 +460,15 @@ impl Subcarriers {
             ("PAL-N", standout(PAL_N_HZ, 1.5e3)),
         ];
         // the sound: a carrier FM'd some 50 kHz each way, so the strongest bin within 60 kHz
-        let sound = SOUND_MHZ
-            .iter()
-            .map(|&mhz| (mhz, standout(mhz as f64 * 1e6, 60e3)))
-            .filter(|&(_, s)| s > 30.0)
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(mhz, _)| mhz);
+        let sound = SOUND_MHZ.iter().map(|&mhz| (mhz, standout(mhz as f64 * 1e6, 60e3))).collect();
         Subcarriers { colour, sound }
+    }
+
+    /// The sound that stands out most among those used with `lines` and `colour`: at 4.5 MHz with 525 lines or PAL-N, since
+    /// PAL's own colour subcarrier lies right beside it.
+    fn sound(&self, lines: u16, colour: Option<&str>) -> Option<f32> {
+        let fits = |mhz: f32| mhz > 5.0 || lines == 525 || colour != Some("PAL");
+        self.sound.iter().filter(|&&(mhz, s)| fits(mhz) && s > 30.0).max_by(|a, b| a.1.total_cmp(&b.1)).map(|&(mhz, _)| mhz)
     }
 
     /// The colour system that stands out most among those used with `lines`.
@@ -502,6 +572,22 @@ pub mod synth {
             .collect()
     }
 
+    /// A game console on a TV set's aerial socket: `line_hz` lines a second, every field on the same `per_field` ones,
+    /// black and white, from a modulator that sends both sidebands whole.
+    pub fn console(fs: f64, vision_hz: f64, seconds: f64, line_hz: f64, per_field: u16, sigma: f32, seed: u64) -> Vec<Complex32> {
+        let mut noise = Noise(seed);
+        (0..(fs * seconds) as usize)
+            .map(|i| {
+                let t = i as f64 / fs;
+                // the first field of a broadcast picture over and over, at the console's own pace
+                let v = composite((t * line_hz + 100.0) % per_field as f64 / LINE_625, 625, false);
+                let a = 0.4 * (1.0 - 0.875 * (v + 0.3));
+                Complex32::from_polar(a, (std::f64::consts::TAU * (vision_hz * t).fract()) as f32)
+                    + Complex32::new(sigma * noise.gauss(), sigma * noise.gauss())
+            })
+            .collect()
+    }
+
     /// Video sent in FM, as an FPV camera's transmitter sends it: `deviation_hz` for the whole span of the video, a
     /// sound subcarrier at `sound_mhz` in it, the middle `centre_hz` from the capture's centre.
     #[allow(clippy::too_many_arguments)]
@@ -564,6 +650,39 @@ mod tests {
         assert_eq!((r.lines, r.colour), (625, None), "{r:?}");
         let x = synth::fm(fs, 1e6, 0.08, 625, false, 6.0, 3e6, 0.0, 0.04, 5);
         assert_eq!(report(&x, fs, 1e6, 14e6).and_then(|r| r.sound_mhz), Some(6.0));
+    }
+
+    #[test]
+    fn a_strong_line_in_fm_is_no_vision_carrier() {
+        // a wireless TV sender with a dark picture: nearly all the time at one frequency, which makes a line far over the
+        // rest, and the syncs 1.2 MHz from it, so that what 2 MHz about the line hold has an envelope with the syncs in it
+        let fs = 20e6;
+        let mut noise = synth::Noise(6);
+        let mut phase = 0.0f64;
+        let x: Vec<Complex32> = (0..(fs * 0.14) as usize)
+            .map(|i| {
+                let v = synth::composite(i as f64 / fs, 625, false).min(0.04) as f64;
+                phase = (phase + (0.3e6 + 4e6 * v) / fs).fract();
+                Complex32::from_polar(0.4, (std::f64::consts::TAU * phase) as f32)
+                    + Complex32::new(0.03 * noise.gauss(), 0.03 * noise.gauss())
+            })
+            .collect();
+        let r = report(&x, fs, 0.0, 10e6).expect("video");
+        assert_eq!((r.modulation, r.lines), ("fm", 625), "{r:?}");
+    }
+
+    #[test]
+    fn game_consoles_draw_lines_of_their_own() {
+        let fs = 10e6;
+        for (hz, per_field, seed) in [(15_602.2, 312, 11), (15_556.6, 313, 12), (15_699.8, 262, 13)] {
+            // the console's crystal and the radio's together 60 ppm off
+            let x = synth::console(fs, 2.5e6, 0.14, hz * (1.0 + 60e-6), per_field, 0.02, seed);
+            let r = report(&x, fs, 0.0, 7.5e6).unwrap_or_else(|| panic!("{hz}"));
+            assert_eq!((r.modulation, r.lines, r.console), ("am", per_field, true), "{r:?}");
+            assert!((r.field_hz as f64 - hz / per_field as f64).abs() < 0.05, "{r:?}");
+        }
+        // GSM's frames repeat 15 600 times a second to a part in a million, the NES's lines 15 602
+        assert_eq!(console_lines(15_600.0 * (1.0 + 20e-6)), None);
     }
 
     #[test]

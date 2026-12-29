@@ -103,6 +103,7 @@ const CLASS_LABELS: Record<string, string> = {
   dvbt: "DVB-T",
   isdbt: "ISDB-T",
   atsc: "ATSC 1.0",
+  dtmb: "DTMB",
   get ofdm_dvbt() { return tr("OFDM like DVB-T"); },
   get ofdm() { return tr("Unknown OFDM"); },
   get fsk_packets() { return tr("FSK bursts"); },
@@ -279,6 +280,8 @@ export function evidenceText(e: Evidence): string | null {
     }
     case "atsc_fields":
       return trn(e.value, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart");
+    case "dtmb_frames":
+      return [trn(e.value, "{n} frame header", "{n} frame headers"), e.detail].filter(Boolean).join(", ");
     case "atsc_pilot_db":
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_l1":

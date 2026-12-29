@@ -169,7 +169,8 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | DVB-T2 | 470-694 | channel, parameters (FFT, GI, pilots, IDs) and each PLP's modulation, code rate and bit rate from the L1 signalling; channel names only from decoding the PLPs | our own (`dvbt2.rs`, `dvb_fec.rs`), after EN 302 755; the PLPs following gr-dvbs2rx | H | L1 exists, checked on real multiplexes; PLPs hard |
 | DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS | our own (`dvbt.rs`, `ofdm.rs`), after EN 300 744 | H | exists, checked on synthetic signals |
 | ISDB-T | 174-216, 470-806 | layers (segments, modulation, code rate, interleaving), one-seg, emergency warning flag from the TMCC | our own (`isdbt.rs`, `ofdm.rs`), after ARIB STD-B31 | H | exists, checked on synthetic signals |
-| ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot | our own (`atsc.rs`), after A/53 | H | exists, checked on synthetic signals |
+| ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot; the channels' names and numbers from the data | our own (`atsc.rs`, `atsc_data.rs`), after A/53 and A/65 | H | exists, checked on a real station |
+| DTMB | 470-862 | channel and the kind of frame header | our own (`dtmb.rs`), after GB 20600 | H | exists, checked on real multiplexes |
 | AM, shortwave | 0.5-30 | stations, audio, FT8/WSPR | our own (`am.rs`), ft8_lib (C) | R (V4) | hard because of hardware |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
 | ADS-B, Mode S | 1090 | callsign, altitude, position → map; squawk, heading, air speeds and autopilot settings from replies to radars; Mode A/C codes (squawk or altitude) | our own (`adsb.rs`) | R H | exists; Mode A/C and the replies to radars checked on synthetic signals |
@@ -182,7 +183,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
-| Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | our own (`nfm.rs`) | R H | exists, checked on synthetic signals |
+| Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | our own (`nfm.rs`) | R H | exists, checked on synthetic signals and one real channel |
 | POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | our own (`pocsag.rs`, `flex.rs`, `pager.rs`) | R H | exists, checked on synthetic signals |
 | DSC | 156.525 (VHF channel 70) | ships and coast stations: who calls whom, category, working channel; place and time of a distress | our own (`dsc.rs`), after ITU-R M.493 | R H | exists, checked on synthetic signals |
 | Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters, what beacons say | our own (`g3ruh.rs`, `aprs.rs`) | R H | exists, checked on synthetic signals |

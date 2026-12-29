@@ -1,5 +1,5 @@
 // The services of digital TV multiplexes, as their transport streams name them.
-import type { Dvbt2Report, DvbtReport, TsService, TsSummary } from "./radio/protocol.ts";
+import type { AtscReport, Dvbt2Report, DvbtReport, TsService, TsSummary } from "./radio/protocol.ts";
 
 const VIDEO = ["HEVC", "H.264", "MPEG-2", "VVC"];
 
@@ -27,6 +27,9 @@ function mergeService(old: TsService, now: TsService): TsService {
     kind: now.kind ?? old.kind,
     streams: now.streams.length ? now.streams : old.streams,
     now: now.now ?? old.now,
+    next: now.next ?? old.next,
+    lcn: now.lcn ?? old.lcn,
+    minor: now.minor ?? old.minor,
     scrambled: now.streams.length ? now.scrambled : old.scrambled,
   };
 }
@@ -65,4 +68,16 @@ export function mergeDvbt(old: DvbtReport | undefined, now: DvbtReport): DvbtRep
   const cell_id = now.cell_id ?? old.cell_id;
   if (!now.data) return { ...now, cell_id, data: old.data ?? null };
   return { ...now, cell_id, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };
+}
+
+/** The same for ATSC. */
+export function mergeAtsc(old: AtscReport | undefined, now: AtscReport): AtscReport {
+  if (!old) return now;
+  if (!now.data) return { ...now, data: old.data ?? null };
+  return { ...now, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };
+}
+
+/** The number viewers know an ATSC channel by, 10.2; null for DVB's services. */
+export function channelNumber(s: TsService): string | null {
+  return s.lcn != null && s.minor != null ? `${s.lcn}.${s.minor}` : null;
 }

@@ -735,6 +735,36 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     })
 }
 
+/// A DRM signal anywhere in a target `width_hz` wide about `offset_hz`. The sweep's bins are tens of kHz wide, so on the
+/// short waves a target holds several broadcasters, and the strongest of them is seldom the one in DRM.
+pub fn find(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Option<Report> {
+    const STEP: f64 = 30e3;
+    if (iq.len() as f64) < 0.5 * fs || fs < FS {
+        return None;
+    }
+    // the pilots show in a second and a half
+    let short = &iq[..iq.len().min((1.5 * fs) as usize)];
+    let n = (width_hz / STEP).ceil().max(1.0) as usize;
+    let mut found: Vec<(f32, f64)> = (0..n)
+        .map(|i| offset_hz + (i as f64 - 0.5 * (n - 1) as f64) * STEP)
+        .filter(|o| o.abs() < 0.5 * fs - 0.5 * STEP)
+        .filter_map(|o| reference(&to_rate(short, fs, o, FS)).map(|(f, _, _, score)| (score, o + f)))
+        .filter(|(_, f)| (f - offset_hz).abs() <= 0.5 * width_hz)
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // an AM station's sidebands may stand out like the pilots, and then the CRCs say no
+    let mut tried: Vec<f64> = Vec::new();
+    for (_, f) in found {
+        if tried.len() < 3 && tried.iter().all(|t| (t - f).abs() > 100.0) {
+            if let Some(r) = report(iq, fs, f).filter(|r| (r.reference_offset_hz - f).abs() < 100.0) {
+                return Some(r);
+            }
+            tried.push(f);
+        }
+    }
+    None
+}
+
 /// The signal at `offset_hz` at 48 kHz: a whole step down that leaves a rate 48 kHz is a simple fraction of, then the
 /// rest of the way.
 fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, out: f64) -> Vec<Complex32> {
@@ -757,7 +787,7 @@ fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, out: f64) -> Vec<Complex32
 
 /// A DRM signal in `x` at 48 kHz, its reference frequency within about 20 kHz of the middle.
 pub fn read(x: &[Complex32]) -> Option<Report> {
-    let (f_ref, lo, hi) = reference(x)?;
+    let (f_ref, lo, hi, _) = reference(x)?;
     let mut y = x.to_vec();
     // what is beside the signal (an AM station next to it) out, so that it does not dilute the guard interval's
     // repetition
@@ -877,8 +907,9 @@ pub fn read(x: &[Complex32]) -> Option<Report> {
 
 /// The reference frequency, Hz from the middle of `x`: where the three continuous pilots stand out of the spectrum
 /// 750, 2250 and 3000 Hz above it, each well over what is around it. With it, how far below and above it the signal
-/// reaches, Hz: whether it covers the half channel below the reference, and the channel above the first.
-fn reference(x: &[Complex32]) -> Option<(f64, f64, f64)> {
+/// reaches, Hz: whether it covers the half channel below the reference, and the channel above the first. The last is how
+/// many times the weakest of the pilots is over what is around it.
+fn reference(x: &[Complex32]) -> Option<(f64, f64, f64, f32)> {
     const N: usize = 16384;
     if x.len() < 2 * N {
         return None;
@@ -915,7 +946,7 @@ fn reference(x: &[Complex32]) -> Option<(f64, f64, f64)> {
             best = Some((score, b));
         }
     }
-    let (_, b) = best?;
+    let (score, b) = best?;
     // DRM is flat across its channel: where the spectrum keeps the level it has just above the reference, it is there
     let median = |from: f64, to: f64| {
         let i0 = b as isize + (from / df) as isize;
@@ -938,7 +969,7 @@ fn reference(x: &[Complex32]) -> Option<(f64, f64, f64)> {
         let d = if l - 2.0 * c + r < 0.0 { (0.5 * (l - r) / (l - 2.0 * c + r)).clamp(-0.5, 0.5) } else { 0.0 };
         f += (i as f64 + d as f64 - (N / 2) as f64) * df - t;
     }
-    Some((f / 3.0, lo, hi))
+    Some((f / 3.0, lo, hi, score))
 }
 
 /// The robustness mode whose guard interval repeats the end of its symbols best, where its symbols start (in
@@ -1564,6 +1595,25 @@ mod tests {
         }
         let r = read(&x).expect("DRM beside AM");
         check(&r, Mode::B, 3, false);
+    }
+
+    /// A sweep's target of 250 kHz on the short waves: two AM stations 14 dB over the DRM one, which is at its edge.
+    #[test]
+    fn finds_the_station_in_a_target_with_others() {
+        let fs = 912e3;
+        let mut x: Vec<Complex32> = crate::filter::cs8_to_complex(&synth_capture(fs, 82e3, 1.6, 9));
+        let p = (x.iter().map(|v| v.norm_sqr()).sum::<f32>() / x.len() as f32).sqrt();
+        for (at, seed) in [(-15e3, 3), (-105e3, 4)] {
+            let am = crate::filter::cs8_to_complex(&crate::am::synth_station(fs, at, 1.6, true, 0.1, seed));
+            let q = (am.iter().map(|v| v.norm_sqr()).sum::<f32>() / am.len() as f32).sqrt();
+            for (a, b) in x.iter_mut().zip(am) {
+                *a += b * (5.0 * p / q);
+            }
+        }
+        assert!(report(&x, fs, -15e3).is_none());
+        let r = find(&x, fs, 0.0, 250e3).expect("DRM");
+        assert!((r.reference_offset_hz - 82e3).abs() < 5.0, "{}", r.reference_offset_hz);
+        assert!(find(&x, fs, -90e3, 60e3).is_none(), "the AM stations alone");
     }
 
     #[test]

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FrameOrder } from "./radio/frame-order.ts";
-import type { Dvbt2Report, DvbtReport, TsService } from "./radio/protocol.ts";
-import { isRadio, mergeDvbt, mergeDvbt2, videoCodec, watchable } from "./tv.ts";
+import type { AtscReport, Dvbt2Report, DvbtReport, TsService } from "./radio/protocol.ts";
+import { channelNumber, isRadio, mergeAtsc, mergeDvbt, mergeDvbt2, videoCodec, watchable } from "./tv.ts";
 
 const service = (id: number, name: string | null, streams: string[], now: string | null = null, kind: number | null = null): TsService => ({
   id, name, provider: null, kind, streams, now, scrambled: false,
@@ -54,6 +54,20 @@ test("a DVB-T look without data keeps the services and the cell ID read before",
   const merged = mergeDvbt(mergeDvbt(first, dvbt(null, null)), dvbt([service(0x301, null, ["H.264"]), service(0x302, "Demo Kids", ["H.264"])], null));
   assert.equal(merged.cell_id, 0x0e21);
   assert.deepEqual(merged.data?.ts.services.map((s) => s.name), ["Demo One", "Demo Kids"]);
+});
+
+test("an ATSC look keeps the names read before, and gives the channels their numbers when the table comes", () => {
+  const atsc = (services: TsService[] | null): AtscReport => ({
+    fields: 20, sync_quality: 0.99, pilot_db: 27, pilot_offset_hz: 0, seconds: 0.5,
+    data: services && { fields: 20, packets: 6000, bad_packets: 0, mer_db: 28, ts: { ...look([]).data!.ts, services } },
+  });
+  // the first look caught the streams, not the names; a result from before the data was read has none at all
+  const { data: _, ...older } = atsc(null);
+  const first = mergeAtsc(older, atsc([service(3, null, ["MPEG-2", "AC-3"])]));
+  const named = mergeAtsc(first, atsc([{ ...service(3, "DEMO-HD", []), lcn: 97, minor: 1 }]));
+  const merged = mergeAtsc(named, atsc(null));
+  assert.deepEqual(merged.data?.ts.services.map((s) => [channelNumber(s), s.name, s.streams[0]]), [["97.1", "DEMO-HD", "MPEG-2"]]);
+  assert.equal(channelNumber({ ...service(0x101, "Demo 1 HD", ["HEVC"]), lcn: 1 }), null);
 });
 
 test("a programme can be watched when it has a picture and is not scrambled", () => {

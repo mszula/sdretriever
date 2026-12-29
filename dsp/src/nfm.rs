@@ -292,7 +292,10 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         rhythm = spread(&powers);
         let mut sorted = powers.clone();
         sorted.sort_by(f32::total_cmp);
-        let pauses = sorted[sorted.len() / 10] < 0.12 * sorted[sorted.len() / 2];
+        // silence between the words, or, with an engine or a room behind the voice, what is left there 12 dB under the
+        // loud ones (a real channel 50 dB over the noise never fell silent)
+        let quiet = sorted[sorted.len() / 10];
+        let pauses = quiet < 0.12 * sorted[sorted.len() / 2] || quiet < 0.06 * sorted[sorted.len() * 9 / 10];
         let loud = sorted[sorted.len() * 9 / 10].sqrt() > 250.0;
         tenths.sort_by(|a, b| b.iter().sum::<f32>().total_cmp(&a.iter().sum()));
         let goes_on = spread(&tenths[2..].concat()) > 0.35;
@@ -441,6 +444,36 @@ mod tests {
         assert!(r.speech, "rhythm {}", r.rhythm);
         assert!(r.ctcss_hz.is_none() && r.dcs.is_none());
         assert!((1.5..3.5).contains(&r.deviation_khz), "{}", r.deviation_khz);
+    }
+
+    /// An engine behind the voice, 50 dB over the radio's noise: the channel never falls silent between the words.
+    #[test]
+    fn tells_speech_with_a_noise_behind_it() {
+        let rate = 24_000.0;
+        let heard = |voice: f32, engine: f32| {
+            (0..6u64)
+                .filter(|&seed| {
+                    let speech = crate::am::synth_voice(rate, 1.6, seed);
+                    let peak = speech.iter().fold(0f32, |m, v| m.max(v.abs()));
+                    let mut g = crate::voice::Lcg(seed + 40);
+                    let hum = convolve_same_real(&(0..speech.len()).map(|_| g.next()).collect::<Vec<f32>>(), &lowpass(129, 2.5e3, rate));
+                    let rms = (hum.iter().map(|v| v * v).sum::<f32>() / hum.len() as f32).sqrt();
+                    let mut phase = 0f64;
+                    let iq: Vec<Complex32> = (0..(FS * 1.5) as usize)
+                        .map(|i| {
+                            let k = (i as f64 / FS * rate) as usize;
+                            let hz = voice * speech[k] / peak + engine * hum[k] / rms;
+                            phase = (phase + hz as f64 / FS).fract();
+                            Complex32::from_polar(0.3, (std::f64::consts::TAU * phase) as f32)
+                                + Complex32::new(1e-3 * g.next(), 1e-3 * g.next())
+                        })
+                        .collect();
+                    report(&iq, FS, 0.0).is_some_and(|r| r.speech)
+                })
+                .count()
+        };
+        assert!(heard(3000.0, 120.0) >= 4, "{} of 6", heard(3000.0, 120.0));
+        assert_eq!(heard(0.0, 800.0), 0, "the engine alone");
     }
 
     #[test]
