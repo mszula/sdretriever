@@ -41,7 +41,7 @@ export function replaces(old: (Earlier & { v?: number }) | undefined, c: Classif
 }
 
 /** What decoders read, as opposed to what the signal looks like. */
-export const READINGS = ["lte", "nr", "nbiot", "quality", "ble", "adsb", "tetra", "dect", "ism", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "sonde", "dmr", "voice", "gsm", "vor", "wifi", "pager", "eot", "uat", "meteor", "lrpt", "orbcomm", "fmVoice", "dme", "iridium", "gnss", "radar", "v2x", "dsc", "packet", "drm", "video", "constellation"] as const;
+export const READINGS = ["lte", "nr", "nbiot", "quality", "ble", "adsb", "tetra", "dect", "ism", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "sonde", "dmr", "voice", "gsm", "vor", "wifi", "pager", "eot", "uat", "meteor", "lrpt", "orbcomm", "fmVoice", "dme", "iridium", "gnss", "radar", "v2x", "dsc", "packet", "drm", "cdr", "video", "constellation"] as const;
 type Reading = (typeof READINGS)[number];
 
 /** What a replaced identity passes on to the one that takes its place: all that decoders read here, each report with

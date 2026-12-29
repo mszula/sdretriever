@@ -172,6 +172,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot; the channels' names and numbers from the data | our own (`atsc.rs`, `atsc_data.rs`), after A/53 and A/65 | H | exists, checked on a real station |
 | DTMB | 470-862 | channel and the kind of frame header | our own (`dtmb.rs`), after GB 20600 | H | exists, checked on real multiplexes |
 | AM, shortwave | 0.5-30 | stations, audio | our own (`am.rs`) | R (V4) | hard because of hardware |
+| CDR | 87.4-108.1 | the network's name, ID and frequencies, the programmes' IDs and how their audio is coded | our own (`cdr.rs`, `cdr_fec.rs`), after GY/T 268.1 and 268.2 | H R | exists, checked on a recording of one station, not live |
 | Time signals (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL) | 0.04-0.225 | the date and time that set radio-controlled clocks, summer time, a change of it or a leap second to come | our own (`timecode.rs`), after what PTB, NPL, NICT, NIST, LNE-SYRTE and GUM publish | Airspy HF+; HackRF Pro only 0.162 and 0.225 | exists, DCF77, MSF, ALS162 and e-CzasPL checked on a recording, the others on synthetic signals, not live |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
 | ADS-B, Mode S | 1090 | callsign, altitude, position → map; squawk, heading, air speeds and autopilot settings from replies to radars; Mode A/C codes (squawk or altitude) | our own (`adsb.rs`) | R H | exists; Mode A/C and the replies to radars checked on synthetic signals |

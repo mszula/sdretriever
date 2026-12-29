@@ -670,6 +670,8 @@ export const decoders: Dict = {
   "ships in an area": "statki w rejonie",
   "test": "test",
   "Digital DRM radio": "Radio cyfrowe DRM",
+  "Digital CDR radio": "Radio cyfrowe CDR",
+  "{ok} of {total} subframes error-free": "{ok} z {total} podramek bez błędów",
   "{n} FAC block": { one: "{n} blok FAC", few: "{n} bloki FAC", many: "{n} bloków FAC", other: "{n} bloku FAC" },
   "{n} SDC block": { one: "{n} blok SDC", few: "{n} bloki SDC", many: "{n} bloków SDC", other: "{n} bloku SDC" },
   "mode {mode}": "tryb {mode}",

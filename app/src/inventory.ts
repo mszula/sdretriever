@@ -12,6 +12,7 @@ import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
+import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
@@ -39,7 +40,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 54;
+export const RECOGNITION_VERSION = 55;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -120,6 +121,8 @@ export type Identity = Classification & {
   packet?: PacketHeard;
   /** A DRM multiplex: its services, their labels and how their audio is coded. */
   drm?: DrmHeard;
+  /** CDR, China's digital radio: beside this FM station, or the signal this is a part of. */
+  cdr?: CdrHeard;
   /** Analogue video, broadcast TV or a camera in FM: its lines, colour and sound, never its picture. */
   video?: VideoReport & { at: number };
   /** Where the symbols lay in the latest capture a decoder read. */
@@ -129,7 +132,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "packet" | "drm" | "video">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "packet" | "drm" | "cdr" | "video">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -755,6 +758,7 @@ export class Inventory {
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.drm) e.identity.drm = mergeDrm(old?.drm, more.drm, now);
+    if (more.cdr) e.identity.cdr = mergeCdr(old?.cdr, more.cdr, now);
     if (more.video) e.identity.video = { ...more.video, at: now };
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
     if (more.eye) e.identity.eye = { ...more.eye, at: now };

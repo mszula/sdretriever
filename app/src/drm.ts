@@ -37,7 +37,8 @@ export function mergeDrm(old: DrmHeard | undefined, r: DrmReport, now: number): 
 
 let languages: { locale: string; of: Intl.DisplayNames } | null = null;
 
-function languageName(code: string): string {
+/** A language by its ISO 639 code, of two letters or three. */
+export function languageName(code: string): string {
   if (languages?.locale !== locale()) languages = { locale: locale(), of: new Intl.DisplayNames([locale()], { type: "language" }) };
   return languages.of.of(code) ?? code;
 }

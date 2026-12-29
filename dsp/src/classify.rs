@@ -258,6 +258,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
         // VHF, is not read)
         "drm" => &[(0.148, 26.2)],
+        "cdr" => &[(87.0, 108.5)],
         "am_broadcast" => &[(0.148, 26.2)],
         // analogue TV from band I to the top of UHF, and amateur TV in AM on 23 cm
         "analog_tv" => &[(41.0, 960.0), (1240.0, 1300.0)],
@@ -312,7 +313,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -470,6 +471,15 @@ pub fn confirm_drm(c: &mut Classification, r: &crate::drm::Report) {
     c.family = "broadcast";
     c.confidence = 0.99;
     c.evidence.push(ev_d("drm_blocks", r.fac_ok as f32, r.sdc_ok.to_string()));
+}
+
+/// CDR: subframes whose system information passed its CRC-6 and agreed with the bands that the beacon was found in.
+pub fn confirm_cdr(c: &mut Classification, r: &crate::cdr::Report) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_") && e.key != "modulation");
+    c.class = "cdr";
+    c.family = "broadcast";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("cdr_subframes", r.subframes as f32, r.subframes_total.to_string()));
 }
 
 /// Packet radio at 9600 bit/s: AX.25 frames, descrambled, whose FCS held.

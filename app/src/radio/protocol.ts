@@ -1239,6 +1239,39 @@ export type DrmReport = {
   sdc_total: number;
 };
 
+/** dsp/src/cdr.rs: Programme, one of a CDR station's. */
+export type CdrProgramme = {
+  id: number | null;
+  /** Empty while only the tables were read. */
+  streams: { channels: "mono" | "stereo" | "5.1" | null; sample_rate_hz: number | null; language: string | null }[];
+  bit_rate: number | null;
+  data: boolean;
+};
+
+/** dsp/src/cdr.rs: Report, China's digital radio in the FM band. */
+export type CdrReport = {
+  /** The centre of the signal, and of the FM station it stands beside, against the centre of the capture. */
+  freq_offset_hz: number;
+  mode: number;
+  spectrum: number;
+  /** Beside an analogue station. */
+  hybrid: boolean;
+  bandwidth_hz: number;
+  span_hz: number;
+  modulation: string;
+  code_rate: string;
+  bit_rate: number;
+  /** `name_gb`: a name in Chinese characters, as sent (GB 18030). */
+  network: { id: number; country: string | null; name: string | null; name_gb: number[] | null; frequencies_hz: number[] } | null;
+  neighbours: { id: number; frequencies_hz: number[] }[];
+  programmes: CdrProgramme[];
+  emergency: boolean;
+  subframes: number;
+  subframes_total: number;
+  snr_db: number;
+  seconds: number;
+};
+
 /** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70. */
 export type DscCall = {
   at_s: number;
@@ -1462,6 +1495,7 @@ export type Identified = {
   dsc: DscReport | null;
   packet: PacketReport | null;
   drm: DrmReport | null;
+  cdr: CdrReport | null;
   video: VideoReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;

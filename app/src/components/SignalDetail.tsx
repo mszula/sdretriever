@@ -31,6 +31,7 @@ import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
+import { cdrElsewhere, cdrFacts, cdrNetwork, programmeName, type CdrHeard } from "../cdr.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
@@ -71,10 +72,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "cdr", "analog_tv", "fm_video"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "cdr", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -177,6 +178,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {drones.length > 0 && <DroneBlock drones={drones} home={home} />}
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
       {identity?.drm && <DrmBlock drm={identity.drm} />}
+      {identity?.cdr && <CdrBlock cdr={identity.cdr} freq={freq} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} tv={tv} />}
       {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} />}
@@ -560,6 +562,28 @@ function DrmBlock({ drm }: { drm: DrmHeard }) {
     <Reads title="DRM">
       <Facts rows={drm.services.map((s): [string, string] => [serviceName(s), joined(...drmFacts(s))])} />
       <p className="t-small muted">{joined(tr("mode {mode}", { mode: drm.mode }), formatWidth(drm.bandwidth_hz), drm.msc)}</p>
+    </Reads>
+  );
+}
+
+function CdrBlock({ cdr, freq }: { cdr: CdrHeard; freq: number }) {
+  const elsewhere = cdrElsewhere(cdr, freq);
+  return (
+    <Reads title="CDR">
+      <Facts
+        rows={[
+          [tr("Network"), cdrNetwork(cdr)],
+          ...cdr.programmes.map((p): [string, string] => [programmeName(p), joined(...cdrFacts(p)) || tr("too weak to read yet")]),
+        ]}
+      />
+      <p className="t-small muted">
+        {joined(
+          tr("mode {mode}", { mode: cdr.mode }),
+          formatWidth(cdr.bandwidth_hz),
+          `${cdr.modulation} ${cdr.code_rate}`,
+          elsewhere.length > 0 && tr("also on {freqs} MHz", { freqs: elsewhere.map((f) => num(f / 1e6, 1)).join(" / ") }),
+        )}
+      </p>
     </Reads>
   );
 }

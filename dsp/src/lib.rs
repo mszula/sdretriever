@@ -14,6 +14,8 @@ pub mod ble;
 pub mod ble_sensors;
 pub mod btc;
 pub mod cbs;
+pub mod cdr;
+mod cdr_fec;
 pub mod chirp;
 pub mod classify;
 pub mod constellation;
