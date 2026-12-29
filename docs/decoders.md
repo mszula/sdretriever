@@ -202,6 +202,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it, never the picture | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
+| Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz) and e-CzasPL (225 kHz): the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
 
 RDS takes its carrier and its bit clock from the stereo pilot, so it is read only where the pilot stands more than 10 dB
 over the noise beside it. Blocks A and B make a group, each with a CRC of 10 bits, and noise passes for that in about
@@ -387,6 +388,29 @@ capture read. The audio itself (AAC or xHE-AAC in the MSC) is not decoded, and n
 has been checked on synthetic signals in every mode and occupancy, through an echo, a clock 100 ppm off, a frequency
 error and noise down to about 2 dB over the whole 48 kHz, and beside an AM station 15 dB stronger, and on recordings of
 three real stations, one of them only 12 dB over the noise.
+
+Time signals set radio-controlled clocks. A station of long waves keys its carrier once a second, the length of each
+drop is a digit, and a minute of them spells the date and the time. `timecode.rs` follows what the operators publish:
+PTB for DCF77, NPL for MSF, NICT for JJY, NIST for WWVB, GUM for e-CzasPL. Every channel in the stream is brought down
+to 1 kS/s, the beat of the seconds is found by folding the carrier's power over the last ones, and each second is
+compared with the shapes its code has. A minute counts when it was heard from its first second to its last, no second
+was near the border between two shapes, every parity holds, the digits are digits and the weekday is that date's. At a
+noise where half of the minutes are lost, none of some 650 read on synthetic signals was wrong.
+
+- DCF77 has three parity bits and MSF four. Both spell the time of the minute that follows.
+- JJY has two parity bits, and in minutes 15 and 45 its call sign stands where the year is, so those are not read.
+- WWVB's code has no parity. NIST also sends the time in the carrier's phase, with an error-correcting code, and a
+  minute counts only when both were read and agree. Its time is UTC, for a country of several time zones.
+- e-CzasPL shares its carrier with a broadcaster, whose programme is in the amplitude. The phase turns by a tenth of a
+  circle, 50 bits a second, and a frame of two seconds, which can come every three, has the whole time with a
+  Reed-Solomon code and a CRC-8.
+- BPC on 68.5 kHz in China is left out, as its operator has not published the code.
+
+The monitor hears all of them in one stream around 180 kHz. Recognition doesn't look for them: its captures are 1.5 s
+long, and the sweep begins at 1 MHz. Of the radios, Airspy HF+ reaches them all, and HackRF Pro only 225 kHz. DCF77, MSF
+and e-CzasPL were checked on one recording, 97 s long, where the three agree to the second, JJY and WWVB on synthetic
+signals only. Nobody has tried it on a live radio yet. Long waves need a loop or a ferrite rod, away from chargers and
+screens.
 
 ## Cellular
 

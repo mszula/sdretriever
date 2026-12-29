@@ -9,6 +9,7 @@ import { nearest } from "./emitter-index.ts";
 import { msg } from "./i18n.ts";
 import type { AprsSaved, Emitter, Identity, JournalEvent, SavedDevice, Session, Sighting } from "./inventory.ts";
 import { COPY_FORMAT } from "./old-name.ts";
+import { stationKey } from "./timecode.ts";
 import type { Visit } from "./visits.ts";
 
 /** The rows of a copy, as the database holds them. */
@@ -49,7 +50,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.ais, isAis),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.ais, isAis),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -72,6 +73,7 @@ const isHfdl = (x: unknown) =>
   listOf((s) => isRow(s) && isNumber(s.id) && listOf(isNumber)(s.channels) && isTime(s.last))(x.stations) &&
   listOf((a) => isRow(a) && isTime(a.last) && ["icao", "flight", "reg"].every((k) => a[k] === null || isText(a[k])) && ["lat", "lon"].every((k) => a[k] === null || isNumber(a[k])))(x.aircraft) &&
   listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
+const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
 
 /** Reads a copy. `unread`: rows that make no sense, left out. */
@@ -163,6 +165,7 @@ function joinHfdl(here: HfdlHeard | undefined, copy: HfdlHeard | undefined): Hfd
 export function joinVisits(here: Visit, copy: Visit): Visit {
   const acars = joinAcars(here.acars, copy.acars);
   const hfdl = joinHfdl(here.hfdl, copy.hfdl);
+  const timecode = here.timecode && copy.timecode ? both(here.timecode, copy.timecode, stationKey) : (here.timecode ?? copy.timecode);
   const ais = joinAis(here.ais, copy.ais);
   return {
     ...joined(here, copy),
@@ -171,6 +174,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     start: Math.min(here.start, copy.start),
     ...(acars && { acars }),
     ...(hfdl && { hfdl }),
+    ...(timecode && { timecode }),
     ...(ais && { ais }),
   };
 }

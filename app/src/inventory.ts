@@ -8,6 +8,7 @@ import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
 import { addHfdl } from "./hfdl.ts";
+import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
@@ -27,7 +28,7 @@ import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, HfdlSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
@@ -422,7 +423,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.ais;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.ais;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -894,6 +895,12 @@ export class Inventory {
     const { heard, fresh } = addHfdl(v.hfdl, summary, startedAt, bursts);
     await this.updateVisit(v, { last: Date.now(), hfdl: heard });
     return fresh;
+  }
+
+  /** The time as the stations on long waves gave it last, from a stream that began at `startedAt`. */
+  async addTimecode(summary: TimecodeSummary, startedAt: number) {
+    const v = this.visit!;
+    await this.updateVisit(v, { last: Date.now(), timecode: addTimecode(v.timecode, summary, startedAt) });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */

@@ -7,6 +7,7 @@ import { afterEach, before, test } from "node:test";
 
 import { clockReading } from "./clock.ts";
 import { hfdlStops } from "./hfdl.ts";
+import { timecodeTuning } from "./timecode.ts";
 import type { FromIsm, ToIsm } from "./radio/ism.worker.ts";
 import type { FromRadio, Identified, ListenSettings, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import { kindOf } from "./radio/radios.ts";
@@ -90,6 +91,8 @@ const SIGNALS = {
   acars: () => on.fake.aired(131.625e6, 2_000_000, on.dsp.synth_acars(2_000_000, 131.625e6, 1, 2.2, 9), 0.1),
   // 8.942 and 8.977 MHz
   hfdl: () => on.fake.aired(8.96e6, 250_000, on.dsp.synth_hfdl(250_000, 2), 0.1),
+  // DCF77, MSF and e-CzasPL from a full hour on
+  timecode: () => on.fake.aired(180e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
   station: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_ism(500_000, 0, 15.5, 4, 1), 0.1),
   remote: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_remote(500_000, 0, 8.8, 4, 1), 0.1),
   meter(hz: number) {
@@ -585,6 +588,20 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     host.send({ type: "hfdl", freqHz: 5.4e6 });
     await host.post("hfdlListening", 10_000, (m) => m.freqHz === 5.4e6);
     assert.ok(!host.posts.some((m) => m.type === "hfdlListening" && m.freqHz === null));
+    await unplug();
+  });
+
+  test(`${name}: time signals on long waves`, { skip }, async () => {
+    const { radio, opened } = await open();
+    const freqHz = timecodeTuning(opened);
+    radio.onAir = [SIGNALS.timecode()];
+    host.send({ type: "timecode", freqHz });
+    // a whole time every three seconds; the others take a minute for it, but their seconds show at once
+    const { summary } = await host.post("timecode", 20_000, (m) => m.summary.stations.length > 0 && m.summary.beats.length > 1);
+    assert.deepEqual(summary.stations.map((s) => [s.id, s.hz, s.offset_min, s.summer]), [["e-CzasPL", 225e3, 60, false]]);
+    assert.ok(Math.abs(summary.stations[0].unix_s - 1_796_252_400) <= 6);
+    assert.deepEqual(summary.beats.map((b) => b.id), ["MSF", "DCF77"]);
+    host.send({ type: "stopTimecode" });
     await unplug();
   });
 

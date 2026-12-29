@@ -11,6 +11,8 @@ import { aside, nearest, nearestStep, reaches, unreached, type Range } from "./r
 const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor"];
 /** What reaches short waves. */
 const SHORT_WAVES = ["hfdl"];
+/** What only a radio that reaches long waves may offer. */
+const LONG_WAVES = ["timecode"];
 const RTL_IDS =
   "0bda:2832 0bda:2838 0413:6680 0413:6f0f 0458:707f 0ccd:00a9 0ccd:00b3 0ccd:00b4 0ccd:00b5 0ccd:00b7 0ccd:00b8 0ccd:00b9 " +
   "0ccd:00c0 0ccd:00c6 0ccd:00d3 0ccd:00d7 0ccd:00e0 1554:5020 15f4:0131 15f4:0133 185b:0620 185b:0650 185b:0680 1b80:d393 " +
@@ -22,7 +24,7 @@ const EXPECTED = {
     name: "HackRF",
     usb: "1d50:6089 1d50:604b 1d50:cc15",
     // the only one wide enough for a TV channel
-    features: [...EVERYTHING, ...SHORT_WAVES, "tv"],
+    features: [...EVERYTHING, ...SHORT_WAVES, ...LONG_WAVES, "tv"],
     sweep: { software: false, minSweeps: 20, lookMs: 30_000, checkDb: 10, detectorSweeps: 120, fingerprintSweeps: 20, spareOrder: 1 },
     capture: { narrow: { sampleRate: 4_560_000, seconds: 1.5, span: 2_000_000 }, gsmSpan: 1_400_000, wide: true, inSession: false },
     maxRecordFs: 20_000_000,
@@ -56,7 +58,7 @@ const EXPECTED = {
   airspyhf: {
     name: "Airspy HF+",
     usb: "03eb:800c",
-    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", ...SHORT_WAVES, "ais", "meteor"],
+    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", ...SHORT_WAVES, "ais", "meteor", ...LONG_WAVES],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
     capture: { narrow: { sampleRate: 912_000, seconds: 1.5, span: 140_000 }, shiftHz: 150_000, gsmSpan: 0, wide: false, inSession: true },
     maxWidthHz: 400_000,

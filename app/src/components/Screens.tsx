@@ -41,6 +41,7 @@ import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
 import { HfdlSection } from "./Hfdl.tsx";
+import { TimecodeSection } from "./Timecode.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
 import { AisSection } from "./Ais.tsx";
@@ -150,9 +151,10 @@ function RadioSummary({ entries, selected }: Props) {
   const dab = entries.filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab").sort(byFreq);
   const am = entries.filter((e) => e.identity?.class === "am_broadcast").sort(byFreq);
   const drm = entries.filter((e) => e.identity?.drm).sort(byFreq);
-  if (!fm.length && !dab.length && !am.length && !drm.length) return <Nothing idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />;
+  const none = !fm.length && !dab.length && !am.length && !drm.length;
   return (
     <>
+      {none && <Nothing idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />}
       {fm.length > 0 && (
         <Part title={tr("FM stations")} note={trn(fm.length, "{n} station", "{n} stations")}>
           <CannotPlay entries={fm} />
@@ -178,6 +180,7 @@ function RadioSummary({ entries, selected }: Props) {
           />
         </Part>
       )}
+      <TimecodeSection />
     </>
   );
 }

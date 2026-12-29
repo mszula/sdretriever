@@ -77,6 +77,9 @@ export type ToRadio =
   /** Pause the sweep and decode HFDL on every channel in the stream around `freqHz` (hfdlStops). */
   | { type: "hfdl"; freqHz: number }
   | { type: "stopHfdl" }
+  /** Pause the sweep and read the time signals of long waves in the stream around `freqHz` (timecodeTuning). */
+  | { type: "timecode"; freqHz: number }
+  | { type: "stopTimecode" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -158,6 +161,9 @@ export type FromRadio =
   | { type: "hfdlListening"; freqHz: number | null }
   /** Once a second while decoding HFDL around `freqHz`. */
   | { type: "hfdl"; freqHz: number; summary: HfdlSummary; seconds: number }
+  | { type: "timecodeListening"; freqHz: number | null }
+  /** Once a second while reading time signals. */
+  | { type: "timecode"; summary: TimecodeSummary; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -1495,6 +1501,29 @@ export type HfdlSummary = {
   stations: { id: number; name: string | null; squitters: number; channels_hz: number[]; last_s: number }[];
   aircraft: { icao: string | null; flight: string | null; reg: string | null; lat: number | null; lon: number | null; at_s: number | null; station: number; messages: number; last_s: number }[];
   messages: AcarsMessage[];
+};
+
+/** dsp/src/timecode.rs: Reading. The time a station gave last. */
+export type TimecodeReading = {
+  id: "DCF77" | "MSF" | "JJY" | "WWVB" | "e-CzasPL";
+  hz: number;
+  /** The time, s since 1970 UTC, and how far ahead of it the station's local time is. */
+  unix_s: number;
+  offset_min: number;
+  /** Null: the station doesn't say. */
+  summer: boolean | null;
+  /** Summer time is about to begin or end. */
+  change: boolean;
+  /** A leap second is announced. */
+  leap: boolean;
+  dut1_ms: number | null;
+};
+
+/** dsp/src/timecode.rs: Summary. `at_s`: when that time was, s of the stream. `beats`: carriers keyed like a station's,
+ *  with the seconds of the minute being heard (if `marked`, from its first), and how many minutes could not be read. */
+export type TimecodeSummary = {
+  stations: (TimecodeReading & { count: number; at_s: number })[];
+  beats: { id: TimecodeReading["id"]; hz: number; seconds: number[]; marked: boolean; missed: number }[];
 };
 
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,

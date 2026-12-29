@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HfdlListener, MeteorListener, MeteorTransmitter, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HfdlListener, MeteorListener, MeteorTransmitter, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
@@ -13,7 +13,7 @@ import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { meteorPass } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, HfdlSummary, Sonde, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, HfdlSummary, Sonde, TimecodeSummary, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -597,6 +597,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -646,6 +647,7 @@ function sense(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -722,6 +724,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -765,6 +768,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -799,6 +803,7 @@ function startDmr(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -837,6 +842,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -868,6 +874,7 @@ function startMeteor(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
@@ -908,6 +915,7 @@ function startVdl2(channels: number[]) {
   stopVdl2(false, false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -938,6 +946,7 @@ function startAcars(freqHz: number) {
   stopVdl2(false);
   stopAcars(false, false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -979,6 +988,7 @@ function startHfdl(freqHz: number) {
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false, false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1007,6 +1017,48 @@ function stopHfdl(resume = true, announce = true) {
   untune(resume);
 }
 
+let timecodeTimer: ReturnType<typeof setInterval> | null = null;
+let timecodeListener: TimecodeListener | null = null;
+
+/** DCF77, MSF and e-CzasPL in synthetic 300 kS/s. The first begins just before a minute, the one nearest to now, so that
+ *  the wait for a whole one is as short as it can be. */
+function startTimecode(freqHz: number) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false);
+  stopTimecode(false, false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  tuneTo(freqHz, 2e6);
+  const fs = 300e3;
+  const t = new TimecodeListener(fs, 180e3);
+  timecodeListener = t;
+  const start = Math.round(Date.now() / 60_000) * 60 - 2;
+  let second = 0;
+  post({ type: "timecodeListening", freqHz });
+  timecodeTimer = setInterval(() => {
+    t.push(synth_timecode(fs, start + second++, 1));
+    post({ type: "timecode", summary: t.summary() as TimecodeSummary, seconds: t.seconds() });
+  }, 1000);
+}
+
+function stopTimecode(resume = true, announce = true) {
+  if (!timecodeTimer) return;
+  clearInterval(timecodeTimer);
+  timecodeTimer = null;
+  timecodeListener?.free();
+  timecodeListener = null;
+  if (announce) post({ type: "timecodeListening", freqHz: null });
+  untune(resume);
+}
+
 let aisTimer: ReturnType<typeof setInterval> | null = null;
 let aisListener: AisListener | null = null;
 
@@ -1021,6 +1073,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
@@ -1131,6 +1184,7 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   stopVdl2(false);
   stopAcars(false);
   stopHfdl(false);
+  stopTimecode(false);
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
@@ -1216,7 +1270,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   if (m.type === "open") {
     clockPpm = 0;
     await ready;
-    post({ type: "opened", name: "HackRF (demo)", detail: msg("synthetic data"), minHz: 1e6, maxHz: 6000e6 });
+    post({ type: "opened", name: "HackRF (demo)", detail: msg("synthetic data"), minHz: 100e3, maxHz: 6000e6 });
   } else if (m.type === "scan") {
     if (inSession()) {
       lastScan = m.settings;
@@ -1247,6 +1301,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAcars") stopAcars(true, false);
   else if (m.type === "hfdl") startHfdl(m.freqHz);
   else if (m.type === "stopHfdl") stopHfdl(true, false);
+  else if (m.type === "timecode") startTimecode(m.freqHz);
+  else if (m.type === "stopTimecode") stopTimecode(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
@@ -1267,6 +1323,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopVdl2(false);
     stopAcars(false);
     stopHfdl(false);
+    stopTimecode(false);
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);

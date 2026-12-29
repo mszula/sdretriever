@@ -85,6 +85,7 @@ pub mod rtl_sweep;
 pub mod sonde;
 pub mod sweep;
 pub mod tetra;
+pub mod timecode;
 pub mod tmc;
 pub mod turbo;
 pub mod tv;

@@ -4,6 +4,7 @@
 import type { AcarsHeard } from "./acars.ts";
 import type { AisHeard } from "./ais.ts";
 import type { HfdlHeard } from "./hfdl.ts";
+import type { TimecodeHeard } from "./timecode.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -25,6 +26,8 @@ export type Visit = {
   acars?: AcarsHeard;
   /** Aircraft over oceans and their ground stations heard in it (HFDL). */
   hfdl?: HfdlHeard;
+  /** The time signals heard in it. */
+  timecode?: TimecodeHeard[];
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
 };

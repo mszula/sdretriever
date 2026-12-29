@@ -143,6 +143,16 @@ test("aircraft on short waves in both, known by different names there", () => {
   assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
+test("time signals in both: the later word of each station", () => {
+  const station = (id: string, unix_s: number, last: number) => ({ id, hz: 60e3, unix_s, offset_min: 0, summer: false, change: false, leap: false, dut1_ms: null, last });
+  const visit = (...timecode: object[]) => ({ id: T, start: T, last: T, timecode }) as unknown as Visit;
+  const here = visit(station("MSF", 120, T + MIN), station("DCF77", 60, T));
+  const copy = visit(station("MSF", 60, T), station("DCF77", 120, T + MIN), station("JJY", 60, T));
+  assert.deepEqual(joinVisits(here, copy).timecode!.map((s) => [s.id, s.unix_s]).sort(), [["DCF77", 120], ["JJY", 60], ["MSF", 120]]);
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ id: "MSF", hz: 60e3, last: T })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
+});
+
 test("a device heard here and in the copy is one", () => {
   const d = (last: number, count: number) => ({ key: "a", last, count });
   assert.deepEqual(joined(d(T, 1), d(T + 1, 5)), d(T + 1, 5));

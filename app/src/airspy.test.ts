@@ -201,6 +201,7 @@ test("Airspy HF+: LO in kHz big-endian, centre corrected by the reported delta, 
   await a.setSampleRate(912e3); // zero-IF: the LO goes to at least 180 kHz first
   assert.deepEqual(calls[0], { dir: "out", request: 2, value: 0, index: 0, data: [0, 0, 0, 180] });
   assert.deepEqual([calls[1].request, calls[1].index], [4, 0]);
+  assert.equal(await a.tune(180e3), 180e3 + (1000 * 1e3) / 1024); // off by the delta there as anywhere
   calls.length = 0;
   const centre = await a.tune(7_100_400);
   assert.deepEqual(calls[0].data, [0, 0, 0x1b, 0xbc]); // 7100 kHz

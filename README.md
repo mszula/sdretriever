@@ -62,11 +62,11 @@ The first run takes a few minutes, because it downloads rtl_433 and compiles it 
 | Radio | Range | What works |
 |---|---|---|
 | HackRF One | 1-6000 MHz, a full sweep in under a second | everything |
-| HackRF Pro | 0.1-6000 MHz, not tested on hardware yet | the same as HackRF One. It needs firmware 2026.01.3 or newer: older ones now and then deliver an inverted spectrum |
+| HackRF Pro | 0.1-6000 MHz, not tested on hardware yet | the same as HackRF One, and the time signal on 225 kHz. It needs firmware 2026.01.3 or newer: older ones now and then deliver an inverted spectrum |
 | RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or digital TV decoding |
 | Airspy R2 and Mini | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
-| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS; no DAB, ACARS, aircraft or radiosondes |
+| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, time signals; no DAB, ACARS, aircraft or radiosondes |
 
 You can connect several radios at once. A task goes to whichever one is free and can do it, so an RTL-SDR can play a
 station while the HackRF keeps scanning.
@@ -75,7 +75,7 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, DAB and DAB+, AM, DRM | station names, what is playing, live audio (not DRM's) |
+| Radio | FM with RDS, DAB and DAB+, AM, DRM, time signals on long waves (DCF77, MSF, JJY, WWVB, e-CzasPL) | station names, what is playing, live audio (not DRM's), the date and time that set radio-controlled clocks |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; DVB-T, DVB-T2 and ATSC programme names; a DVB-T2 programme's picture, live, on a HackRF, switching channels across multiplexes |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and GSM's messages to everybody |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |

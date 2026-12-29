@@ -6,6 +6,7 @@ import { afterEach, before, test } from "node:test";
 
 import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import type { Recording } from "./recordings.ts";
+import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
 
 type Row = Extract<FromRadio, { type: "row" }>;
@@ -233,6 +234,14 @@ test("a decoder hears a channel of a recording wider and slower than it wants", 
     host.send({ type: "close" });
     await host.post("closed");
   }
+});
+
+test("time signals in a recording narrower than the decoder's stream", { skip }, async () => {
+  const opened = await play({ centerHz: 180e3, sampleRate: 300_000, format: "ci8", samples: dsp.synth_timecode(300_000, 1_796_252_400, 9) });
+  host.send({ type: "timecode", freqHz: timecodeTuning(opened) });
+  const { summary } = await host.post("timecode", 15_000, (m) => m.summary.stations.length > 0);
+  assert.deepEqual(summary.stations.map((s) => [s.id, s.hz]), [["e-CzasPL", 225e3]]);
+  assert.ok(Math.abs(summary.stations[0].unix_s - 1_796_252_400) <= 9);
 });
 
 test("once its clock is known, its frequencies are on the true scale", { skip }, async () => {

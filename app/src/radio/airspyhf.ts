@@ -15,7 +15,7 @@ export const AIRSPYHF: RadioSpec = {
   usb: AIRSPYHF_USB_FILTERS,
   // Narrow signals up to 260 MHz, in at most 912 kS/s. Not the decoders above that, and not ACARS: its channels lie
   // further apart than the band is wide, so some would be missing.
-  features: new Set(["listen", "capture", "record", "aprs", "dmr", "vdl2", "hfdl", "ais", "meteor"]),
+  features: new Set(["listen", "capture", "record", "aprs", "dmr", "vdl2", "hfdl", "ais", "meteor", "timecode"]),
   sweep: SOFTWARE_SWEEP,
   capture: {
     // 912 kS/s is 2 × 456 kHz, so FM decimates evenly; ±345 kHz of it is good even where the firmware has only 768 kS/s
@@ -188,7 +188,10 @@ export class AirspyHf {
     if (i < 0) throw new Error(`Airspy HF+: no ${rate / 1e3} kS/s`);
     this.isLowIf = this.lowIf[i];
     await this.usb.clearHalt("in", ENDPOINT).catch(() => {});
-    if (!this.isLowIf && this.loKhz < MIN_LO_KHZ.zeroIf) await this.sendLo(MIN_LO_KHZ.zeroIf);
+    if (!this.isLowIf && this.loKhz < MIN_LO_KHZ.zeroIf) {
+      await this.sendLo(MIN_LO_KHZ.zeroIf);
+      this.loKhz = 0; // how far off it is there nobody has read: the next tuning sends it again, also to the same kHz
+    }
     await this.out(REQUEST.setSampleRate, 0, i);
     this.sampleRate = rate;
     try {

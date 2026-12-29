@@ -119,6 +119,7 @@ function endOf(snap: Snapshot, id: string): (() => void) | null {
   if (snap.vdl2?.radio === id) return () => store.endVdl2();
   if (snap.acars?.radio === id) return () => store.endAcars();
   if (snap.hfdl?.radio === id) return () => store.endHfdl();
+  if (snap.timecode?.radio === id) return () => store.endTimecode();
   if (snap.ais?.radio === id) return () => store.endAis();
   return null;
 }

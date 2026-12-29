@@ -403,7 +403,7 @@ pub fn build_data(x: &Fix, layout: u8) -> [u64; 9] {
 }
 
 /// Year, month and day of a day since the Unix epoch, by looking for it.
-fn date_of(day: i64) -> (u64, u64, u64) {
+pub(crate) fn date_of(day: i64) -> (u64, u64, u64) {
     let at = |y: i64, m: i64, d: i64| date_ms(y, m, d).map(|ms| (ms / 86_400_000.0) as i64);
     let mut y = 2005;
     while at(y + 1, 1, 1).is_some_and(|n| n <= day) {

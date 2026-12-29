@@ -2780,6 +2780,38 @@ pub fn synth_hfdl(fs: f64, turn: u32) -> Vec<u8> {
     to_cs8(&crate::hfdl::demo(turn, fs))
 }
 
+/// The time signals of long waves in a stream: DCF77, MSF, JJY, WWVB and e-CzasPL.
+#[wasm_bindgen]
+pub struct TimecodeListener {
+    inner: crate::timecode::Listener,
+}
+
+#[wasm_bindgen]
+impl TimecodeListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { inner: crate::timecode::Listener::new(fs, center_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's time signals from `start_s` (seconds since 1970 UTC), as cs8 at `fs` around 180 kHz.
+#[wasm_bindgen]
+pub fn synth_timecode(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
+    to_cs8(&crate::timecode::demo(start_s, seconds, fs, start_s as u64))
+}
+
 /// AIS on both its channels, from a stream tuned to `center_hz`: ships, shore stations and buoys.
 #[wasm_bindgen]
 pub struct AisListener {

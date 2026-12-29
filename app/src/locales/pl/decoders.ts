@@ -269,6 +269,23 @@ export const decoders: Dict = {
   "Aircraft on HFDL: {name}": "Samolot w HFDL: {name}",
   "{n} HFDL burst": { one: "{n} paczka HFDL", few: "{n} paczki HFDL", many: "{n} paczek HFDL", other: "{n} paczki HFDL" },
 
+  // time signals on long waves
+  "Time signals": "Sygnały czasu",
+  "The stations on long waves that set radio-controlled clocks.": "Stacje na falach długich, które ustawiają zegary sterowane radiowo.",
+  "Listening. A station spells the time over a whole minute.": "Słucham. Stacja nadaje czas przez całą minutę.",
+  "Long waves need a loop or a ferrite rod for an antenna.": "Fale długie wymagają pętli albo pręta ferrytowego jako anteny.",
+  "Listen to time signals": "Słuchaj sygnałów czasu",
+  "listening to time signals": "słucha sygnałów czasu",
+  "time signal": "sygnał czasu",
+  "summer time": "czas letni",
+  "winter time": "czas zimowy",
+  "clock in UTC": "zegar w UTC",
+  "clocks change soon": "wkrótce zmiana czasu",
+  "leap second soon": "wkrótce sekunda przestępna",
+  "too weak to read yet": "na razie za słaby, żeby odczytać",
+  "{n} of 60 s": "{n} z 60 s",
+  "waiting for a minute to begin": "czeka na początek minuty",
+
   // Zigbee and Thread in 2.4 GHz
   "Zigbee or Thread": "Zigbee lub Thread",
   "Zigbee, Thread and Z-Wave": "Zigbee, Thread i Z-Wave",

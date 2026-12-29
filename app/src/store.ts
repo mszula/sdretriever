@@ -27,6 +27,7 @@ import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
+import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -57,6 +58,7 @@ import type {
   Vdl2Summary,
   AcarsMessage,
   HfdlSummary,
+  TimecodeSummary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -180,6 +182,7 @@ function alive(m: FromRadio): boolean {
     case "vdl2":
     case "acars":
     case "hfdl":
+    case "timecode":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -195,6 +198,7 @@ function alive(m: FromRadio): boolean {
     case "meteorListening":
     case "acarsListening":
     case "hfdlListening":
+    case "timecodeListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -404,6 +408,17 @@ export type HfdlSession = {
   startedAt: number;
 };
 
+/** Listening to time signals on long waves; what they gave goes on the visit's list (inventory.visit.timecode). */
+export type TimecodeSession = {
+  radio: RadioId;
+  freqHz: number;
+  summary: TimecodeSummary;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Following a Meteor-M pass for its pictures; the picture goes on the card it was started from. */
 export type MeteorSession = {
   radio: RadioId;
@@ -569,6 +584,7 @@ export type Snapshot = {
   vdl2Heard: Vdl2Session | null;
   acars: AcarsSession | null;
   hfdl: HfdlSession | null;
+  timecode: TimecodeSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
@@ -693,6 +709,7 @@ class Store {
     vdl2Heard: null,
     acars: null,
     hfdl: null,
+    timecode: null,
     ais: null,
     meteor: null,
     skyHeard: null,
@@ -967,6 +984,7 @@ class Store {
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (s.acars?.radio === id) this.set({ acars: null });
     if (s.hfdl?.radio === id) this.set({ hfdl: null });
+    if (s.timecode?.radio === id) this.set({ timecode: null });
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1113,6 +1131,7 @@ class Store {
     if (s.vdl2?.radio === id) return "vdl2";
     if (s.acars?.radio === id) return "acars";
     if (s.hfdl?.radio === id) return "hfdl";
+    if (s.timecode?.radio === id) return "timecode";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1171,6 +1190,7 @@ class Store {
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
+    if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1415,6 +1435,23 @@ class Store {
         if (news > 0) void this.keepHfdl(m.summary, h.startedAt, news);
         if (h.stops.length > 1 && next.seconds - next.heardS > HFDL_QUIET_S) this.nextHfdlStop(next);
         else this.set({ hfdl: next });
+        break;
+      }
+      case "timecodeListening":
+        if (this.snap.timecode?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.set({ timecode: null });
+          this.freed(id);
+        } else {
+          this.set({ timecode: { ...this.snap.timecode, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "timecode": {
+        const t = this.snap.timecode;
+        if (t?.radio !== id) break;
+        const count = (x: TimecodeSummary) => x.stations.reduce((n, s) => n + s.count, 0);
+        this.set({ timecode: { ...t, summary: m.summary, seconds: m.seconds } });
+        if (count(m.summary) > count(t.summary)) void this.keepTimecode(m.summary, t.startedAt);
         break;
       }
       case "aisListening":
@@ -2746,6 +2783,37 @@ class Store {
     for (const a of fresh) void this.log({ at: Date.now(), kind: "aircraft", count: 1, detail: `HFDL: ${planeName(a)}`, family: "aviation" });
   }
 
+  // ---------- time signals ----------
+
+  /** The frequency of a time signal to ask about (canDo, whyNot): the lowest one within reach. */
+  get timecodeHz(): number {
+    return TIMECODE_HZ.find((hz) => this.canDo("timecode", hz)) ?? TIMECODE_HZ[0];
+  }
+
+  /** Listens to every time signal of long waves at once; the sweep pauses meanwhile. */
+  listenTimecode() {
+    const cur = this.snap.timecode;
+    const id = this.takeRadio("timecode", this.timecodeHz, cur?.radio);
+    if (!id) return;
+    if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopTimecode" });
+    const freqHz = timecodeTuning(this.snap.radios[id]);
+    this.set({ timecode: { radio: id, freqHz, summary: { stations: [], beats: [] }, seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "timecode", freqHz });
+  }
+
+  endTimecode() {
+    const t = this.snap.timecode;
+    if (!t) return;
+    this.toRadio(t.radio, { type: "stopTimecode" });
+    this.set({ timecode: null });
+    this.freed(t.radio);
+  }
+
+  private async keepTimecode(summary: TimecodeSummary, startedAt: number) {
+    await this.inventory.addTimecode(summary, startedAt);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -3036,7 +3104,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3288,6 +3356,7 @@ class Store {
     if (this.snap.vdl2) this.endVdl2();
     if (this.snap.acars) this.endAcars();
     if (this.snap.hfdl) this.endHfdl();
+    if (this.snap.timecode) this.endTimecode();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();
