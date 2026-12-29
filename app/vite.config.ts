@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
@@ -16,18 +16,26 @@ const isolation = {
   "Cross-Origin-Embedder-Policy": "credentialless",
 };
 
-// Dev only: the app's recent IQ captures to ../skany/dumps (store.dumpCaptures()), for looking at them natively
+// Dev only: the app's recent IQ captures to ../skany/dumps (store.dumpCaptures()), for looking at them natively, and the
+// first one of each kind of signal that a decoder read to ../skany/first (firsts.ts). GET lists the latter
 const dumps: Plugin = {
   name: "sdretriever-dumps",
   configureServer(server) {
-    const dir = resolve(__dirname, "../skany/dumps");
+    const [dumped, first] = ["../skany/dumps", "../skany/first"].map((d) => resolve(__dirname, d));
     server.middlewares.use("/__dump", (req, res) => {
+      if (req.method === "GET") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(existsSync(first) ? readdirSync(first).filter((f) => f.endsWith(".cs8")) : []));
+        return;
+      }
       if (req.method !== "POST") {
         res.statusCode = 405;
         res.end();
         return;
       }
-      const name = (new URL(req.url ?? "", "http://x").searchParams.get("name") ?? "capture.cs8").replace(/[^\w.-]/g, "_");
+      const asked = new URL(req.url ?? "", "http://x").searchParams;
+      const dir = asked.has("first") ? first : dumped;
+      const name = (asked.get("name") ?? "capture.cs8").replace(/[^\w.-]/g, "_");
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {

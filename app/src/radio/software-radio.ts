@@ -498,7 +498,7 @@ class SoftwareWorker extends RadioWorker<At> {
       const at = await this.tune(s.tuning());
       if (this.session !== s) return;
       s.begin(at);
-      const feed = this.feed(s);
+      const feed = this.feed(s, at);
       await this.read(at.tuner, (b) => {
         if (this.session !== s || !this.usb) return false;
         feed(this.heard(at, b));

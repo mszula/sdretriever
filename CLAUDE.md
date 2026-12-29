@@ -59,7 +59,8 @@ cd app && npm run build
 Check changes in the interface at `http://localhost:5180/app?demo`, which needs no radio.
 
 On the dev server the browser console has the store as `sdretriever`. `sdretriever.dumpCaptures()` writes the latest IQ
-captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
+captures to `skany/dumps/`, so that you can run them through `dsp/examples/`. The first capture in which a decoder reads
+some kind of signal off a real radio goes to `skany/first/` by itself (`app/src/firsts.ts`).
 
 ## Rules
 

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
+import { keepFirst, kindsIn } from "./firsts.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
@@ -683,7 +684,7 @@ class Store {
   readonly audio = new AudioPlayer();
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   /** Dev only: the last few captures, for dumpCaptures(). */
-  private dumps: { name: string; cs8: ArrayBuffer }[] = [];
+  private dumps: { name: string; cs8: ArrayBuffer; id: number; centerHz: number; fs: number }[] = [];
   /** Each radio's workers. Recognition (`identifier`) has one of its own, from the first capture on: it can take
    *  seconds, and one that fails can start over without the detector losing its sweeps. `owner`: whose clock readings
    *  the radio gets and adds to (clockOwner). */
@@ -1385,7 +1386,7 @@ class Store {
         this.sent.delete(m.id);
         // a pulse capture is a list of pulses, not IQ
         if (import.meta.env.DEV && !job?.pulses) {
-          this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0) });
+          this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0), id: m.id, centerHz: m.centerHz, fs: m.sampleRate });
           if (this.dumps.length > 6) this.dumps.shift();
         }
         if (job) {
@@ -1796,6 +1797,8 @@ class Store {
       // a capture from the visit before would put another place's stations on this one's cards
       const a = this.analyzing.get(m.id);
       const elsewhere = a !== undefined && a.visit !== this.inventory.visit?.id;
+      const dump = isDemo() || this.snap.playback ? undefined : this.dumps.find((d) => d.id === m.id);
+      if (dump) void keepFirst(kindsIn(m.results), dump, () => [dump.cs8]);
       if (m.failed) this.restartIdentifier(id, m.id);
       else this.analyzing.delete(m.id);
       if (!elsewhere) {

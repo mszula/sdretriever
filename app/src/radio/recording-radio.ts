@@ -64,6 +64,7 @@ class RecordingWorker extends RadioWorker<At> {
   private loop: Promise<void> = Promise.resolve();
 
   protected readonly radarRms = PULSE_RMS;
+  protected readonly offAir = false;
 
   constructor() {
     const rates: Rates = { max: Infinity, ...WIDE_RATES };
@@ -367,7 +368,7 @@ class RecordingWorker extends RadioWorker<At> {
       if (this.session !== s) return;
       r = at.retuner?.() ?? null;
       s.begin(at);
-      const feed = this.feed(s);
+      const feed = this.feed(s, at);
       const count = Math.ceil(this.fs * PLAYED_S);
       let from = at.from;
       let due = performance.now();

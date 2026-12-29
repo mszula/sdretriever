@@ -91,8 +91,8 @@ export type Session = {
    *  stream had to start over: the same decoder carries on then, with what it heard. */
   begin(at: Place): void;
   push(cs8: Uint8Array): void;
-  /** Every second: what it heard so far, unless it says so as it goes. */
-  report?(): void;
+  /** Every second: tells the app what it heard so far, unless it says so as it goes; returns what it told. */
+  report?(): FromRadio | undefined;
   /** Frees the decoder. `replaced`: another session of the kind follows at once. */
   free(replaced?: boolean): void;
   /** The app ended it, and knows: a late "ended" would end the next one of the kind it may have started meanwhile. */
@@ -167,7 +167,10 @@ function decoding<D extends { push(cs8: Uint8Array): void; free(): void }>({ pos
     },
     push: (b) => d?.push(b),
     report() {
-      if (d) post(heard(d));
+      if (!d) return undefined;
+      const m = heard(d);
+      post(m);
+      return m;
     },
     free() {
       d?.free();
