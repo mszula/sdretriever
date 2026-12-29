@@ -740,13 +740,14 @@ fn adsl_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widt
 #[wasm_bindgen]
 pub struct Identifier {
     rds: HashMap<String, rds::Accumulator>,
+    warnings: HashMap<String, crate::lte_warnings::Warnings>,
 }
 
 #[wasm_bindgen]
 impl Identifier {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
-        Self { rds: HashMap::new() }
+        Self { rds: HashMap::new(), warnings: HashMap::new() }
     }
 
     /// `cs8` captured at `fs` around `center_hz`; targets as offsets from the centre and widths (Hz), with keys.
@@ -1351,8 +1352,16 @@ impl Identifier {
         out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// The messages to everybody that the LTE carrier `offset_hz` from the centre sends in this capture, long enough
+    /// for them to come round (lte_warnings.rs): their pages.
+    pub fn lte_warnings(&mut self, cs8: &[u8], fs: f64, offset_hz: f64, key: String) -> Result<JsValue, JsValue> {
+        let pages = self.warnings.entry(key).or_default().read(cs8, fs, offset_hz);
+        pages.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     pub fn forget(&mut self, key: &str) {
         self.rds.remove(key);
+        self.warnings.remove(key);
     }
 }
 
@@ -2715,7 +2724,8 @@ pub fn synth_gsm(fs: f64, offset_hz: f64, seconds: f64, railway: bool, seed: u32
 /// TDD) as cs8 at `fs`, each `offsets[i]` from the centre, starting at frame number `t0 · 100`.
 #[wasm_bindgen]
 pub fn synth_lte(fs: f64, offsets: &[f64], which: &[u32], t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    use crate::lte_cell::synth::{Cell, downlink, sib1_bits_tdd};
+    use crate::lte_cell::synth::{Cell, downlink, sib1_bits_warning};
+    use crate::lte_warnings::synth as warning;
     let n = (seconds * fs) as usize;
     let mut sum = vec![Complex32::default(); n];
     let ms = (seconds * 1e3).ceil() as usize + 1;
@@ -2728,8 +2738,10 @@ pub fn synth_lte(fs: f64, offsets: &[f64], which: &[u32], t0: f64, seconds: f64,
             3 => (77, 50, 2, ("260", "06"), 4444, (30583 << 8) | 4, 38, Some(2u8)),
             _ => (204, 75, 4, ("260", "06"), 3333, (11259 << 8) | 3, 3, None),
         };
-        let sib1 = sib1_bits_tdd(&[plmn], tac, cell_id, band, tdd.map(|t| (t, 7)));
-        let c = Cell { pci, n_rb, ports, sfn0, sib1, use_1c: w == 1, tdd };
+        // the first one tests its warnings
+        let warnings = if w == 0 { vec![warning::sib12(0x111C, 0x4010, 0x01, 0, 1, &warning::message("SDRetriever demo: a test of public warnings, no danger."))] } else { Vec::new() };
+        let sib1 = sib1_bits_warning(&[plmn], tac, cell_id, band, tdd.map(|t| (t, 7)), (w == 0).then_some(12));
+        let c = Cell { pci, n_rb, ports, sfn0, sib1, use_1c: w == 1, tdd, warnings };
         let (x, fs_c) = downlink(&c, ms, 0.0, seed as u64 + w as u64);
         let g = crate::filter::resample_poly(&x, fs.round() as usize, fs_c.round() as usize);
         let mut g = g[..n.min(g.len())].to_vec();

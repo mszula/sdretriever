@@ -40,7 +40,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 57;
+export const RECOGNITION_VERSION = 58;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -53,7 +53,8 @@ export type Identity = Classification & {
   v?: number;
   /** When a decoder last stood behind the class (`at` is the latest capture, whatever it brought). */
   confirmed?: number;
-  lte?: LteCarrier;
+  /** With the warnings its cell sent. */
+  lte?: LteCarrier & { broadcasts?: HeardPage[] };
   /** The 5G cell on this carrier. */
   nr?: NrCell;
   /** The narrowband IoT carrier. */
@@ -132,7 +133,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "packet" | "drm" | "cdr" | "video">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "packet" | "drm" | "cdr" | "video" | "broadcasts">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -701,6 +702,8 @@ export class Inventory {
       e.identity = { ...c, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}), ...carried(old, RECOGNITION_VERSION), ...(lte?.cells.length ? { lte } : {}) };
     // checked by this version too, and kept: not one to capture again every round
     else e.identity = { ...old!, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}) };
+    const warnings = mergePages(old?.lte?.broadcasts, more.broadcasts, now);
+    if (e.identity.lte && warnings.length) e.identity.lte = { ...e.identity.lte, broadcasts: warnings };
     if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
     if (adsb?.aircraft.length || adsb?.mode_ac?.length) e.identity.adsb = mergeAircraft(e.identity.adsb, adsb, now);
     if (tetra) e.identity.tetra = tetra;

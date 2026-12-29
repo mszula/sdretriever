@@ -56,6 +56,9 @@ const RECHECK_MS = 10 * 60_000;
 /** A TV multiplex whose data was read, but not the names of its programmes, which come round every second or two. */
 const unnamed = (id: Identity) => multiplexOf(id)?.ts?.services.every((s) => !s.name) ?? false;
 
+/** An LTE cell with warnings to everybody on the air. */
+const warns = (id: Identity) => id.class === "lte" && !!id.lte?.cell?.sib1?.warnings_ms;
+
 /** Whether a known signal waits for more than its captures so far gave: a station's name, a cell's SIB1, a decoder
  *  that confirms what it looks like. Each capture that leaves it waiting doubles the time to the next one
  *  (`Emitter.tries`, up to 16 times): many never give it, and retrying them every ten minutes would hold up the rest. */
@@ -65,6 +68,8 @@ export function waitsForMore(e: Emitter): boolean {
   if (e.rds && !e.rds.ps_complete) return true;
   if (id.confidence < 0.6) return true;
   if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return true;
+  // warnings announced, and none of them whole in the last capture
+  if (warns(id) && !id.lte!.broadcasts?.some((p) => p.at === id.at)) return true;
   if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return true;
   if (id.class === "nbiot" && id.nbiot?.cell_id === null) return true;
   if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return true;
@@ -108,6 +113,9 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   if (id.confidence < 0.6) return age > wait(1_800_000);
   // an LTE carrier known by its PCI only: its SIB1 (operator, cell identity) may still come through
   if (id.class === "lte" && id.lte?.cells.length && !id.lte.cell?.sib1) return age > wait(600_000);
+  // warnings go on for a while, and change; a cell without any says so when it has some
+  if (warns(id)) return age > wait(120_000);
+  if (id.class === "lte" && id.lte?.cell?.sib1) return age > 900_000;
   // the same for a 5G cell, if it broadcasts one
   if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return age > wait(600_000);
   // and a narrowband one, whose SIB1 comes round slowly

@@ -201,7 +201,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | wM-Bus | 868.95, 169.4 | meter number, maker, what it measures; the readings of meters that don't encrypt, and of Diehl/IZAR water meters (PRIOS), shown only locally or for your own meter | our own (`wmbus.rs`, `mbus.rs`) for modes T and C on 868.95 and mode N on 169.4, rtl_433 for mode S | R H | exists; mode N checked on synthetic signals |
 | V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings, latest position and speed; no identities | our own (`v2x.rs`, `wifi_ofdm.rs`), after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | exists, checked on synthetic signals |
 | Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | our own (`remote_id.rs`) from Wi-Fi beacons and Bluetooth LE | H | exists |
-| LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast | our own (`lte.rs`, `lte_cell.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
+| LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast; public warnings with their text | our own (`lte.rs`, `lte_cell.rs`, `lte_warnings.rs`, `turbo.rs`), modelled on srsRAN | H | exists |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | our own (`nr.rs`, `polar.rs`, `ldpc.rs`) | H | exists, checked on synthetic signals |
 | NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | our own (`nbiot.rs`) | R H | exists |
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels, Cell Broadcast messages | our own (`gsm.rs`, `cbs.rs`), modelled on gr-gsm and osmocom | H | exists |
@@ -298,7 +298,7 @@ weather satellites). From all other systems we read what they send in the clear 
 included: meter readings, sensors, the state of devices, positions, and texts sent to everybody. This is a decision from
 2026-12-23. Before it, non-public systems (5G, LTE, NB-IoT, GSM, TETRA, DMR, P25, NXDN, dPMR, pagers, LoRaWAN, wM-Bus,
 Bluetooth, Zigbee, Thread, Z-Wave) were read only to the level of open broadcast metadata. Where there was more in the
-clear (GSM's Cell Broadcast, wM-Bus, Bluetooth sensors, Z-Wave, V2X) the decoders read it now; the rest encrypt what
+clear (Cell Broadcast on GSM and LTE, wM-Bus, Bluetooth sensors, Z-Wave, V2X) the decoders read it now; the rest encrypt what
 they carry or carry only private traffic, and stay at that level.
 
 What stays out: breaking encryption or using a key nobody published, voice calls, messages addressed to a person or a

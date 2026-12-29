@@ -61,6 +61,7 @@ pub mod isdbt;
 pub mod ldpc;
 pub mod lte;
 pub mod lte_cell;
+pub mod lte_warnings;
 pub mod lora;
 pub mod lora_mac;
 pub mod m10;

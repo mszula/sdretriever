@@ -95,6 +95,14 @@ test("a cell that has not given its name yet waits longer after each capture wit
   assert.ok(needsCapture(emitter(lte(false)), 11 * MIN, V));
   assert.ok(!needsCapture(emitter(lte(false), { tries: 3 }), 11 * MIN, V));
   assert.ok(needsCapture(emitter(lte(false), { tries: 3 }), 41 * MIN, V));
+  // a cell read is looked at again for warnings, and more often while it has any
+  assert.ok(!needsCapture(emitter(lte(true)), 11 * MIN, V));
+  assert.ok(needsCapture(emitter(lte(true)), 16 * MIN, V));
+  const warning = (at: number) => ({ class: "lte", confidence: 0.99, lte: { cells: [{ pci: 1 }], cell: { sib1: { warnings_ms: 320 } }, broadcasts: [{ at }] } }) as unknown as Partial<Emitter["identity"]>;
+  assert.ok(waitsForMore(emitter(warning(-1))));
+  assert.ok(!waitsForMore(emitter(warning(0))));
+  assert.ok(needsCapture(emitter(warning(0)), 3 * MIN, V));
+  assert.ok(!needsCapture(emitter(warning(-1), { tries: 4 }), 11 * MIN, V));
   // OFDM that looks like DAB or DVB-T: a decoder may still name it
   assert.ok(waitsForMore(emitter({ class: "ofdm_dab", confidence: 0.8 })));
   // a confident answer waits for nothing

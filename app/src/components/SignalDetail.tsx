@@ -6,7 +6,7 @@ import { isAprs } from "../aprs.ts";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
-import { cellMessageKind, cellMessages, trafficText } from "../bulletins.ts";
+import { cellMessageKind, cellMessages, trafficText, type HeardPage } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
 import { audioServices, dabKind } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
@@ -26,7 +26,7 @@ import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn
 import { nrBand, nrNames, strongestCell } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
-import type { AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
+import type { AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
@@ -477,7 +477,17 @@ const signal = (text: string, trend?: number[]) => (
   </>
 );
 
-function LteBlock({ lte, trend }: { lte: LteCarrier; trend?: number[] }) {
+/** What a cell writes to everybody. */
+function CellMessages({ pages }: { pages?: HeardPage[] }) {
+  return cellMessages(pages).map((m) => (
+    <Fragment key={m.key}>
+      <p className="big">{quoted(m.text)}</p>
+      <p className="t-small muted">{joined(cellMessageKind(m.kind), ago(m.at))}</p>
+    </Fragment>
+  ));
+}
+
+function LteBlock({ lte, trend }: { lte: NonNullable<Identity["lte"]>; trend?: number[] }) {
   const cell = lte.cell ?? null;
   const main = strongestCell(lte);
   const db = (v: number) => `${num(v, 0)} dB`;
@@ -486,6 +496,7 @@ function LteBlock({ lte, trend }: { lte: LteCarrier; trend?: number[] }) {
   const width = mib ? lteWidthMhz(mib.n_rb) : 0;
   return (
     <Reads title={sib?.plmns.length ? `${sib.plmns.map((p) => operatorName(p.mcc, p.mnc)).join(", ")}, LTE` : "LTE"}>
+      <CellMessages pages={lte.broadcasts} />
       <Facts
         rows={[
           [
@@ -1170,15 +1181,9 @@ function estimateText(e: Estimate, from: Point, fromYou: boolean): string {
 function GsmBlock({ gsm, freq, trend }: { gsm: NonNullable<Identity["gsm"]>; freq: number; trend?: number[] }) {
   const ch = arfcnOf(freq);
   const neighbours = gsm.neighbours.filter((n) => n !== ch);
-  const messages = cellMessages(gsm.broadcasts);
   return (
     <Reads title={joined(gsm.mcc && gsm.mnc && operatorName(gsm.mcc, gsm.mnc), gsmName(freq))}>
-      {messages.map((m) => (
-        <Fragment key={m.key}>
-          <p className="big">{quoted(m.text)}</p>
-          <p className="t-small muted">{joined(cellMessageKind(m.kind), ago(m.at))}</p>
-        </Fragment>
-      ))}
+      <CellMessages pages={gsm.broadcasts} />
       {gsmName(freq) === "GSM-R" && <p>{tr("The railway's own network: train drivers and dispatchers talk on it, and it carries train control data.")}</p>}
       <Facts
         rows={[

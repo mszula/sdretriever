@@ -724,7 +724,8 @@ struct Transmission {
 
 /// Decodes the control region and, if there is an SI-RNTI assignment, picks up the PDSCH soft bits. In TDD the
 /// PHICH may take none, one or two times its groups (m_i), which moves every PDCCH quadruplet: each is tried.
-fn read_si(grid: &Grid, lay: Layout, pci: u16, sf: usize, mib: &Mib, sfn: u16, tdd: bool) -> (Option<u8>, Option<Transmission>) {
+/// `k` counts the transmissions of the block: DCI format 1C leaves the redundancy version to it (TS 36.321, 5.3.1).
+fn read_si(grid: &Grid, lay: Layout, pci: u16, sf: usize, mib: &Mib, k: usize, tdd: bool) -> (Option<u8>, Option<Transmission>) {
     let ports = mib.ports as usize;
     let est = estimate(grid, lay, pci, sf, ports);
     let (cfi, conf) = decode_pcfich(grid, &est, lay, pci, sf, ports);
@@ -756,8 +757,7 @@ fn read_si(grid: &Grid, lay: Layout, pci: u16, sf: usize, mib: &Mib, sfn: u16, t
     let ns = 2 * sf as u32;
     let n = llr.len();
     descramble(&mut llr, &gold(SI_RNTI * (1 << 14) + (ns / 2) * (1 << 9) + pci as u32, n));
-    let k = (sfn as usize / 2) % 4;
-    let rv = dci.rv.unwrap_or((3 * k).div_ceil(2) % 4);
+    let rv = dci.rv.unwrap_or((3 * (k % 4)).div_ceil(2) % 4);
     (Some(cfi), Some(Transmission { dci, rv, llr }))
 }
 
@@ -780,6 +780,22 @@ fn decode_tb(tx: &[&Transmission]) -> Option<Vec<u8>> {
         return None;
     }
     Some(bits[f..f + tbs].to_vec())
+}
+
+/// The transmissions of one block so far.
+#[derive(Default)]
+struct Repeats(Vec<Transmission>);
+
+impl Repeats {
+    /// With another one: alone first, then combined with the earlier ones of the same size.
+    fn add(&mut self, t: Transmission) -> Option<Vec<u8>> {
+        let tbs = t.dci.tbs;
+        self.0.push(t);
+        decode_tb(&[self.0.last()?]).or_else(|| {
+            let same: Vec<&Transmission> = self.0.iter().filter(|x| x.dci.tbs == tbs).collect();
+            (same.len() > 1).then(|| decode_tb(&same)).flatten()
+        })
+    }
 }
 
 /// One PLMN of SIB1.
@@ -805,10 +821,23 @@ pub struct Sib1 {
     pub band: Option<u16>,
     /// SIB numbers announced in the scheduling list.
     pub sibs: Vec<u8>,
+    /// The messages they come in, in the order of their windows.
+    #[serde(skip)]
+    pub si: Vec<SiMessage>,
+    /// How often the message with warnings to everybody comes (SIB10, 11 or 12), when there are any.
+    pub warnings_ms: Option<u16>,
     pub si_window_ms: Option<u16>,
     pub value_tag: Option<u8>,
     /// TDD only: uplink–downlink configuration (0…6) and special subframe pattern (0…8).
     pub tdd: Option<TddConfig>,
+}
+
+/// A system information message: every how many frames it comes, and the SIBs in it (SIB2, always in the first one, is
+/// not listed).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiMessage {
+    pub period: u16,
+    pub sibs: Vec<u8>,
 }
 
 /// How a TDD cell splits its frame (TS 36.211 Tables 4.2-1 and 4.2-2).
@@ -832,6 +861,13 @@ const TDD_MI: [[u8; 10]; 7] = [
     [0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
     [1, 1, 0, 0, 0, 1, 1, 0, 0, 1],
 ];
+
+impl SiMessage {
+    /// Earthquakes and tsunamis (SIB10, 11), and every other warning (SIB12).
+    pub fn warns(&self) -> bool {
+        self.sibs.iter().any(|s| (10..=12).contains(s))
+    }
+}
 
 pub(crate) struct Bits<'a> {
     pub(crate) b: &'a [u8],
@@ -903,8 +939,9 @@ fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
     s.band = (band != BAND_ABOVE).then_some(band);
     let n_si = r.take(5)? as usize + 1;
     for _ in 0..n_si {
-        r.take(3)?; // si-Periodicity
+        let period = 8 << r.take(3)?;
         let n_sib = r.take(5)? as usize;
+        let mut sibs = Vec::new();
         for _ in 0..n_sib {
             let ext = r.take(1)?;
             let t = if ext == 1 {
@@ -913,9 +950,12 @@ fn sib1_rest(r: &mut Bits, s: &mut Sib1, opt: u32) -> Option<()> {
             } else {
                 r.take(4)?
             };
-            s.sibs.push(t as u8 + 3);
+            sibs.push(t as u8 + 3);
         }
+        s.sibs.extend(&sibs);
+        s.si.push(SiMessage { period, sibs });
     }
+    s.warnings_ms = s.si.iter().filter(|m| m.warns()).map(|m| 10 * m.period).min();
     if opt & 0b010 != 0 {
         let sa = r.take(3)? as u8;
         let ssp = r.take(4)? as u8;
@@ -974,6 +1014,9 @@ pub struct CellInfo {
     pub si_tries: u32,
     pub si_found: u32,
     pub sib1: Option<Sib1>,
+    /// Where a frame begins, s into the capture, and its number.
+    #[serde(skip)]
+    pub frame: Option<(f64, u16)>,
     /// The broadcast channel of the frames whose MIB agreed.
     #[serde(skip)]
     pub constellation: Option<crate::constellation::Constellation>,
@@ -1173,7 +1216,7 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Op
     let p0 = subframe0_parity(&y1, pos, pci, tdd)?;
     let t1 = pss_time(lay1, n2);
     let mut info =
-        CellInfo { pci, tdd, cfo_hz: cfo1 as f32, frames: 0, mib_ok: 0, mib: None, si_tries: 0, si_found: 0, sib1: None, constellation: None };
+        CellInfo { pci, tdd, cfo_hz: cfo1 as f32, frames: 0, mib_ok: 0, mib: None, si_tries: 0, si_found: 0, sib1: None, frame: None, constellation: None };
     // MIB of every whole frame, and where its broadcast channel's symbols lay
     let mut mibs: Vec<(usize, Mib)> = Vec::new();
     let mut points: Vec<(usize, Vec<Complex32>)> = Vec::new();
@@ -1226,8 +1269,12 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Op
     let cfo2 = cfo_cp(&y, lay, sf_start_n, stride);
     Mixer::new(cfo2, lay.fs()).process(&mut y);
     info.cfo_hz += cfo2 as f32;
+    // the first one that is whole
+    let cut = (first < off) as usize;
+    let start = first + cut * 19200 * m - off;
+    info.frame = Some((start as f64 / lay.fs(), (mib.sfn as i64 + cut as i64 - f_ref as i64).rem_euclid(1024) as u16));
     let demod = Demod::new(lay);
-    let mut tx: Vec<Transmission> = Vec::new();
+    let mut tx = Repeats::default();
     for frame in 0.. {
         let sfn = ((mib.sfn as i64 + frame as i64 - f_ref as i64).rem_euclid(1024)) as u16;
         let expect5 = first + frame * 19200 * m + 9600 * m;
@@ -1240,29 +1287,78 @@ pub fn read(iq: &[Complex32], fs: f64, offset_hz: f64, pci: Option<u16>, tdd: Op
         let at = best_pss(&y, &t, expect5, 3 * m).unwrap_or(expect5);
         let Some(g) = demod.subframe(&y, at - off) else { break };
         info.si_tries += 1;
-        let (_, found) = read_si(&g, lay, pci, 5, &mib, sfn, tdd);
+        let (_, found) = read_si(&g, lay, pci, 5, &mib, sfn as usize / 2, tdd);
         let Some(found) = found else { continue };
         info.si_found += 1;
-        // alone first, then combined with the earlier transmissions of the same block
-        if let Some(bits) = decode_tb(&[&found]) {
-            info.sib1 = parse_sib1(&bits);
-            if info.sib1.is_some() {
-                return Some(info);
-            }
+        info.sib1 = tx.add(found).and_then(|bits| parse_sib1(&bits));
+        if info.sib1.is_some() {
+            return Some(info);
         }
-        tx.push(found);
-        let tbs = tx.last().unwrap().dci.tbs;
-        let same: Vec<&Transmission> = tx.iter().filter(|x| x.dci.tbs == tbs).collect();
-        if same.len() > 1 {
-            if let Some(bits) = decode_tb(&same) {
-                info.sib1 = parse_sib1(&bits);
-                if info.sib1.is_some() {
-                    return Some(info);
+    }
+    Some(info)
+}
+
+/// A capture without the receiver's own line in the middle.
+pub(crate) fn centred(cs8: &[u8]) -> Vec<Complex32> {
+    let mut iq = crate::filter::cs8_to_complex(cs8);
+    let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
+    iq.iter_mut().for_each(|v| *v -= mean);
+    iq
+}
+
+/// The `n`-th system information message (counted from 0) of the cell `read` found in the beginning of this capture,
+/// each time it comes: TS 36.331, 5.2.3 has the frames and the subframes of its windows. Only the windows are worked
+/// through, so the capture may be seconds long. The receiver's clock runs at its own pace, so each window is found by
+/// the synchronisation signal before it.
+pub fn si_messages(cs8: &[u8], fs: f64, offset_hz: f64, cell: &CellInfo, n: usize) -> Vec<Vec<u8>> {
+    /// How far off a radio's clock may be.
+    const CLOCK: f64 = 30e-6;
+    let (Some(mib), Some(sib1), Some((at_s, sfn0))) = (&cell.mib, &cell.sib1, cell.frame) else { return Vec::new() };
+    let (Some(message), Some(window)) = (sib1.si.get(n), sib1.si_window_ms) else { return Vec::new() };
+    let lay = Layout::for_rb(mib.n_rb as usize);
+    let (m, off, pss) = (lay.m(), lay.pss_offset(cell.tdd), pss_time(lay, (cell.pci % 3) as u8));
+    let demod = Demod::new(lay);
+    let kinds = sib1.tdd.map_or("DDDDDDDDDD", |t| t.frame).as_bytes();
+    let x = n * window as usize;
+    let seconds = cs8.len() as f64 / 2.0 / fs;
+    // when a subframe counted from that frame begins, as last corrected
+    let (mut origin, mut seen_ms) = (at_s, 0usize);
+    let mut out = Vec::new();
+    for frame in 0..((seconds - at_s) * 100.0).max(0.0) as usize {
+        let sfn = (sfn0 as usize + frame) % 1024;
+        if sfn % message.period as usize != x / 10 {
+            continue;
+        }
+        let begins = 10 * frame + x % 10;
+        let mut blocks = Repeats::default();
+        // by half-frames, each with its synchronisation signal
+        for half in begins / 5..(begins + window as usize).div_ceil(5) {
+            let slack = (CLOCK * (5 * half).saturating_sub(seen_ms) as f64 * 1e-3 * lay.fs()) as usize + 8 * m;
+            let from = origin + half as f64 * 5e-3 - (slack + lay.subframe_len() / 4) as f64 / lay.fs();
+            if from < 0.0 {
+                continue;
+            }
+            let from = (from * fs).round() as usize;
+            let Some(piece) = cs8.get(2 * from..2 * (from + (8e-3 * fs) as usize)) else { return out };
+            let expect = (origin + half as f64 * 5e-3 - from as f64 / fs) * lay.fs();
+            let y = to_rate(&centred(piece), fs, offset_hz + cell.cfo_hz as f64, lay.fs());
+            let Some(at) = best_pss(&y, &pss, expect.round() as usize + off, slack) else { continue };
+            origin += ((at - off) as f64 - expect) / lay.fs();
+            seen_ms = 5 * half;
+            for ms in (5 * half).max(begins)..(5 * half + 5).min(begins + window as usize) {
+                let sf = ms % 10;
+                // SIB1 has its own places, and the uplink is not for reading
+                if sf == 5 && (sfn0 as usize + ms / 10) % 2 == 0 || kinds[sf] != b'D' {
+                    continue;
+                }
+                let Some(g) = demod.subframe(&y, at - off + (ms - 5 * half) * lay.subframe_len()) else { continue };
+                if let (_, Some(t)) = read_si(&g, lay, cell.pci, sf, mib, ms - begins, cell.tdd) {
+                    out.extend(blocks.add(t).filter(|b| !out.contains(b)));
                 }
             }
         }
     }
-    Some(info)
+    out
 }
 
 /// Grouping of what's needed to make a synthetic cell (tests and the demo).
@@ -1280,6 +1376,9 @@ pub mod synth {
         pub use_1c: bool,
         /// TDD with this uplink–downlink configuration (and special subframe pattern 7: 10 symbols of DwPTS).
         pub tdd: Option<u8>,
+        /// System information messages with warnings (lte_warnings.rs), one after another every 80 ms, if SIB1 has them
+        /// (`sib1_bits_warning`).
+        pub warnings: Vec<Vec<u8>>,
     }
 
     struct W<'a>(&'a mut Vec<u8>);
@@ -1296,6 +1395,11 @@ pub mod synth {
 
     /// The same, of a TDD cell when `tdd` holds its (subframe assignment, special subframe pattern).
     pub fn sib1_bits_tdd(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u16, tdd: Option<(u8, u8)>) -> Vec<u8> {
+        sib1_bits_warning(plmns, tac, cell_id, band, tdd, None)
+    }
+
+    /// The same, of a cell that has SIB `warning` in its third message, every 80 ms.
+    pub fn sib1_bits_warning(plmns: &[(&str, &str)], tac: u16, cell_id: u32, band: u16, tdd: Option<(u8, u8)>, warning: Option<u8>) -> Vec<u8> {
         let mut b = Vec::new();
         let mut w = W(&mut b);
         w.put(0, 1); // c1
@@ -1323,7 +1427,7 @@ pub mod synth {
         w.put((-64i32 + 70) as u32, 6); // -128 dBm
         w.put((23 + 30) as u32, 6); // p-Max 23 dBm
         w.put(band.min(64) as u32 - 1, 6);
-        w.put(1, 5); // two SI messages
+        w.put(1 + warning.is_some() as u32, 5); // two SI messages, or three
         w.put(0, 3);
         w.put(1, 5);
         w.put(0, 1);
@@ -1334,6 +1438,12 @@ pub mod synth {
         w.put(1, 4); // SIB4
         w.put(0, 1);
         w.put(2, 4); // SIB5
+        if let Some(sib) = warning {
+            w.put(0, 3);
+            w.put(1, 5);
+            w.put(0, 1);
+            w.put(sib as u32 - 3, 4);
+        }
         if let Some((sa, ssp)) = tdd {
             w.put(sa as u32, 3);
             w.put(ssp as u32, 4);
@@ -1503,17 +1613,19 @@ pub mod synth {
         // PDCCH: an SI-RNTI assignment in CCEs 0…3 of subframe 5 in even frames, filler elsewhere
         let quads = pdcch_quads(lay, c.pci, c.ports, cfi, &mib, mi);
         let mut bits: Vec<u8> = (0..8 * quads.len()).map(|_| rng.bit()).collect();
-        let si = sf == 5 && sfn % 2 == 0;
+        let sent = c.on_air(sfn, sf).filter(|_| kind == b'D');
+        let si = sent.is_some();
+        let (block, times) = sent.unwrap_or((&c.sib1, 0));
         let tbs;
         let prbs: [Vec<usize>; 2];
-        let rv = ((3 * ((sfn as usize / 2) % 4)).div_ceil(2)) % 4;
+        let rv = (3 * (times % 4)).div_ceil(2) % 4;
         if c.use_1c {
             let step = n_step_1c(c.n_rb);
             let nv = n_vrb_gap1(c.n_rb) / step;
-            let (start, len) = (2usize, 2usize); // in steps
+            let (start, len) = (2usize, (block.len() / 300).max(2)); // in steps
             let riv_v = nv * (len - 1) + start;
             let size = size_1c(c.n_rb);
-            let i_tbs = TBS_1C.iter().position(|&t| t as usize >= c.sib1.len()).unwrap();
+            let i_tbs = TBS_1C.iter().position(|&t| t as usize >= block.len()).unwrap();
             tbs = TBS_1C[i_tbs] as usize;
             let mut a = Vec::new();
             if c.n_rb >= 50 {
@@ -1527,9 +1639,9 @@ pub mod synth {
                 encode_dci(&a, &mut bits);
             }
         } else {
-            let i_tbs = TBS_3.iter().position(|&t| t as usize >= c.sib1.len()).unwrap();
+            let i_tbs = TBS_3.iter().position(|&t| t as usize >= block.len()).unwrap();
             tbs = TBS_3[i_tbs] as usize;
-            let (start, len) = (c.n_rb / 2 - 3, 4usize);
+            let (start, len) = (c.n_rb / 2 - 3, (block.len() / 150).max(4));
             let riv_v = c.n_rb * (len - 1) + start;
             let size = size_1a(c.n_rb, tdd);
             let mut a = vec![1u8, 0];
@@ -1556,7 +1668,7 @@ pub mod synth {
             }
         }
         if si {
-            let mut a = c.sib1.clone();
+            let mut a = block.to_vec();
             a.resize(tbs, 0);
             a.extend(bits_of(crc24a(&a), 24));
             let k = block_size(a.len()).unwrap();
@@ -1605,6 +1717,16 @@ pub mod synth {
     impl Cell {
         fn n_rb_index(&self) -> usize {
             BANDWIDTHS.iter().position(|&b| b == self.n_rb).unwrap()
+        }
+
+        /// What a subframe has of the system information, and which transmission of it that is.
+        fn on_air(&self, sfn: u16, sf: usize) -> Option<(&[u8], usize)> {
+            if sf == 5 && sfn % 2 == 0 {
+                return Some((&self.sib1, sfn as usize / 2));
+            }
+            // the third message's window: 15 ms from the fourth frame of eight on
+            let i = (10 * (sfn as usize % 8) + sf).checked_sub(30).filter(|i| i % 3 == 1 && *i < 15)?;
+            self.warnings.get(sfn as usize / 8 % self.warnings.len().max(1)).map(|w| (w.as_slice(), i))
         }
     }
 
@@ -1726,6 +1848,7 @@ mod tests {
             sib1: synth::sib1_bits(&[("260", "02")], 0x2B4D, 0x01E_2A33, 20),
             use_1c,
             tdd: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -1738,6 +1861,7 @@ mod tests {
             sib1: synth::sib1_bits_tdd(&[("001", "01")], 0x0C1A, 0x09B_3F02, 38, Some((config, 7))),
             use_1c,
             tdd: Some(config),
+            warnings: Vec::new(),
         }
     }
 

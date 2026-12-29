@@ -369,6 +369,8 @@ export type LteSib1 = {
   p_max_dbm: number | null;
   band: number | null;
   sibs: number[];
+  /** How often its warnings to everybody come (SIB10 to 12), null when it has none on the air. */
+  warnings_ms?: number | null;
   si_window_ms: number | null;
   value_tag: number | null;
   /** A TDD cell's frame: its configuration (0–6), the special subframe's pattern, and the frame as D, S and U. */
@@ -1573,6 +1575,8 @@ export type Identified = {
   eye?: Eye | null;
   /** LTE and 5G: one for each carrier whose broadcast channel was read, with its `freq_hz`. */
   carrier_constellations?: Constellation[];
+  /** An LTE cell's warnings, from a capture long enough for them (dsp/src/lte_warnings.rs), added by the analysis worker. */
+  broadcasts?: BroadcastPage[];
 };
 
 /** dsp/src/acars.rs: Acars, a message as VHF ACARS and VDL2 carry it. */
@@ -1841,7 +1845,7 @@ export type GsmReport = {
   seconds: number;
 };
 
-/** dsp/src/cbs.rs: Page. A message (or a page of one) to everybody in a cell. */
+/** dsp/src/cbs.rs: Page. A message (or a page of one) to everybody in a cell. Without a text the identifier says it all. */
 export type BroadcastPage = { id: number; serial: number; kind: "alert" | "test" | "info"; language: string | null; page: number; of: number; text: string };
 
 /** dsp/src/vor.rs: Report. A VOR beacon or an ILS localizer from a narrow capture of ~20 s. */
@@ -1875,7 +1879,7 @@ export type ToAnalysis =
   /** The radio's own fingerprint for the current grid and gains (null: none). */
   | { type: "baseline"; mean: Float32Array | null }
   | { type: "clear" }
-  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean };
+  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean; warningsHz?: number };
 
 export type FromAnalysis =
   | {

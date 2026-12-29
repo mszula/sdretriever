@@ -7,11 +7,21 @@ export type HeardPage = BroadcastPage & { at: number };
 
 const KEPT_PAGES = 30;
 
-/** The pages heard over time; one that came again is the same page. */
+/** The pages heard over time; one that came again is the same page. An earthquake's first word goes when its text comes. */
 export function mergePages(old: HeardPage[] | undefined, pages: BroadcastPage[] | undefined, now: number): HeardPage[] {
-  const key = (p: BroadcastPage) => `${p.id}|${p.serial}|${p.page}`;
-  const fresh = new Set((pages ?? []).map(key));
-  return [...(old ?? []).filter((p) => !fresh.has(key(p))), ...(pages ?? []).map((p) => ({ ...p, at: now }))].slice(-KEPT_PAGES);
+  const message = (p: BroadcastPage) => `${p.id}|${p.serial}`;
+  const key = (p: BroadcastPage) => `${message(p)}|${p.page}`;
+  const told = new Set([...(old ?? []), ...(pages ?? [])].filter((p) => p.text).map(message));
+  const news = (pages ?? []).filter((p) => p.text || !told.has(message(p)));
+  const fresh = new Set(news.map(key));
+  return [...(old ?? []).filter((p) => !fresh.has(key(p)) && (p.text || !told.has(message(p)))), ...news.map((p) => ({ ...p, at: now }))].slice(-KEPT_PAGES);
+}
+
+/** What a warning without a text is about: 3GPP TS 23.041, 9.4.1.2.2. */
+function wordless(p: BroadcastPage): string {
+  if (p.id === 0x1100) return tr("Earthquake");
+  if (p.id === 0x1101) return tr("Tsunami");
+  return p.id === 0x1102 || p.id === 0x1103 ? tr("Earthquake and tsunami") : cellMessageKind(p.kind);
 }
 
 export type CellMessage = { key: string; kind: BroadcastPage["kind"]; text: string; at: number };
@@ -24,7 +34,7 @@ export function cellMessages(pages: HeardPage[] | undefined): CellMessage[] {
     .map(([key, list]) => ({
       key,
       kind: list[0].kind,
-      text: Array.from({ length: list[0].of }, (_, k) => list.find((p) => p.page === k + 1)?.text ?? "…").join(" "),
+      text: Array.from({ length: list[0].of }, (_, k) => list.find((p) => p.page === k + 1)?.text ?? "…").join(" ") || wordless(list[0]),
       at: Math.max(...list.map((p) => p.at)),
     }))
     .sort((a, b) => Number(b.kind === "alert") - Number(a.kind === "alert") || b.at - a.at);

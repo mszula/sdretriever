@@ -1,7 +1,7 @@
 //! Cell Broadcast: short messages a mobile network sends to everybody in a cell, warnings above all (EU-Alert, WEA,
 //! ETWS), and here and there the name of the area or advertising. Pages of 82 octets, as 3GPP TS 23.041 (9.4.1) puts
 //! them together, in the letters of TS 23.038: seven bits of the GSM alphabet or UCS-2. What is written to one phone
-//! goes another way and is not read.
+//! goes another way and is not read. LTE sends the same pages in its system information (lte_warnings.rs).
 
 use serde::Serialize;
 
@@ -96,6 +96,11 @@ fn tidy(s: &str) -> Option<String> {
 pub fn page(b: &[u8]) -> Option<Page> {
     let (&[s1, s2, i1, i2, coding, pages], text) = b.split_first_chunk::<6>()?;
     let (page, of) = if pages >> 4 == 0 || pages & 15 == 0 { (1, 1) } else { (pages >> 4, pages & 15) };
+    read(u16::from_be_bytes([i1, i2]), u16::from_be_bytes([s1, s2]), coding, page, of, text)
+}
+
+/// A page's text, in the letters that `coding` says (TS 23.038, 5).
+pub fn read(id: u16, serial: u16, coding: u8, page: u8, of: u8, text: &[u8]) -> Option<Page> {
     if page > of {
         return None;
     }
@@ -118,11 +123,15 @@ pub fn page(b: &[u8]) -> Option<Page> {
         _ => return None,
     };
     let language = language.filter(|l| l.len() == 2 && l.bytes().all(|c| c.is_ascii_lowercase()));
-    let id = u16::from_be_bytes([i1, i2]);
     if for_machines(id) {
         return None;
     }
-    Some(Page { id, serial: u16::from_be_bytes([s1, s2]), kind: kind(id), language, page, of, text: tidy(&text)? })
+    Some(Page { id, serial, kind: kind(id), language, page, of, text: tidy(&text)? })
+}
+
+/// A warning with no text of its own: an earthquake's or a tsunami's, which the identifier tells.
+pub fn wordless(id: u16, serial: u16) -> Page {
+    Page { id, serial, kind: kind(id), language: None, page: 1, of: 1, text: String::new() }
 }
 
 /// A page of seven-bit text, filled up with carriage returns.

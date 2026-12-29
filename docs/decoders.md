@@ -511,6 +511,7 @@ signals only. Nobody has tried it on a live radio yet. Long waves need a loop or
 |---|---|---|
 | LTE carriers, cell IDs, FDD or TDD from PSS and SSS | `lte.rs` | `lte` |
 | LTE MIB and SIB1: bandwidth, operator, TAC, cell, band, a TDD cell's frame | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
+| LTE public warnings: earthquake and tsunami alerts (ETWS), and those of CMAS, WEA and EU-Alert with their text | `lte_warnings.rs`, `lte_cell.rs`, `cbs.rs` | `lte_cell`, on a recording of a second or more |
 | 5G NR: cell ID and beam from the synchronisation block, then MIB and SIB1: operator, TAC, cell, band, width | `nr.rs`, `polar.rs`, `ldpc.rs` | `nr -- FILE.cs8 3650 20e6` |
 | GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours, and the messages of Cell Broadcast; GSM-R (the railways' network) the same way | `gsm.rs`, `cbs.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
 | NB-IoT: cell ID, where the carrier sits, then operator, TAC and cell | `nbiot.rs` | `nbiot -- FILE.cs8 820.6 4.56e6` |
@@ -537,6 +538,13 @@ leave in it gets no values. The card also draws how the strongest cell's SINR ch
 its synchronisation signals, NB-IoT's and GSM's SNR where there is no LTE). Checked on synthetic cells, with noise and
 with a second cell from another site.
 
+A cell with a warning on the air lists SIB10, 11 or 12 in SIB1's schedule, with how often they come. Then the app records
+its carrier for longer, four of their rounds and at most 2 s, and `lte_warnings.rs` reads the messages in the windows
+the schedule gives them, joining repeats of a transmission that one alone would not give. A long text comes in segments,
+one a round, so the decoder keeps those it has for the next recording. A cell without warnings is looked at again every
+quarter of an hour, one with them every two minutes. Read after TS 36.331, 36.321 and 23.041, and checked on synthetic
+cells only, FDD and TDD, in noise and off a drifting clock: real warnings are rare, and a cell shows nothing between them.
+
 5G hides its synchronisation block anywhere in the carrier, on a raster of its own, so `nr.rs` searches the raster over
 the whole capture: PSS, SSS, then the PBCH with a polar decoder. The MIB says where CORESET 0 is, a DCI there says where
 SIB1 is, and SIB1 goes through an LDPC decoder. The app covers a wide block (up to 100 MHz) with several captures and
@@ -556,7 +564,8 @@ channel alone tells the two apart once a cell has been read.
 
 Cell Broadcast is how a network writes to every phone in a cell at once: public warnings, tests of them, and the
 operator's own notices. When system information type 4 says that the cell has the channel for it on the same carrier,
-`gsm.rs` reads its blocks and `cbs.rs` the pages in them, in the GSM alphabet or UCS-2. A page takes the first four of
+`gsm.rs` reads its blocks and `cbs.rs` the pages in them, in the GSM alphabet or UCS-2 (LTE carries the same pages its
+own way, above). A page takes the first four of
 every eight multiframes, so a 2 s capture holds a whole one about half of the time, and the app joins the pages that
 several captures caught. A channel that hops over other carriers is not read. SMS goes to one phone, is encrypted and is
 never touched. Cell Broadcast has been checked against the specifications (TS 23.041, 23.038, 44.012 and 45.002) and on

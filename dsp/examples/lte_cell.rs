@@ -1,4 +1,5 @@
-//! MIB and SIB1 of the strongest cell (or a given PCI) on an LTE carrier in a cs8 capture:
+//! MIB and SIB1 of the strongest cell (or a given PCI) on an LTE carrier in a cs8 capture, and the warnings to everybody
+//! in one of a second or more:
 //!   cargo run --release --example lte_cell -- capture.cs8 FC_MHz FS CARRIER_MHz [PCI]
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::lte_cell::read;
@@ -26,4 +27,8 @@ fn main() {
     let t = std::time::Instant::now();
     let info = read(&iq, fs, (carrier - fc) * 1e6, pci, None);
     println!("{info:#?}\n({} ms)", t.elapsed().as_millis());
+    if info.and_then(|i| i.sib1).is_some_and(|s| s.warnings_ms.is_some()) {
+        let pages = sdretriever_dsp::lte_warnings::Warnings::default().read(&std::fs::read(&a[0]).unwrap(), fs, (carrier - fc) * 1e6);
+        println!("{pages:#?}");
+    }
 }

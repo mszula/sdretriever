@@ -74,6 +74,7 @@ import type {
   IsmDevice,
   IsmEvent,
   ListenSettings,
+  LteCellInfo,
   DabStatus,
   RadioId,
   RdsStation,
@@ -136,8 +137,9 @@ const HEARD_AGO_MS = 3_000;
  *  (CaptureSpec). */
 const GSM = { sampleRate: 13e6 / 6, seconds: 2 };
 /** LTE: a capture centred on a confirmed carrier, so all of it (up to 10 MHz; 15 and 20 MHz carriers lose their
- *  edges to the 15 MHz filter) is there for SIB1; 80 ms holds four of its transmissions. */
-const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
+ *  edges to the 15 MHz filter) is there for SIB1; 80 ms holds four of its transmissions. Warnings come round more
+ *  slowly: up to `warningsS` for them, which is 80 MB. */
+const LTE = { sampleRate: 20_000_000, seconds: 0.08, warningsS: 2 };
 /** 5G: a capture centred on a cell's synchronisation block, wide enough for the channel with SIB1 beside it; long
  *  enough for one that sends SIB1 only every 160 ms. */
 const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
@@ -594,8 +596,8 @@ export function radioLabel(id: RadioId): string {
 export const listenerAt = ({ geo, playback }: Pick<Snapshot, "geo" | "playback">): { lat: number; lon: number } | null =>
   geo.status === "ok" && !playback ? { lat: geo.position.lat, lon: geo.position.lon } : null;
 
-/** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. */
-type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number; pulses?: boolean };
+/** A recognition capture. `carrierKhz`: the LTE carrier it is centred on. `warningsHz`: the one to read warnings from. */
+type CapturePlan = { centerHz: number; sampleRate: number; seconds: number; targets: CaptureTarget[]; narrow?: boolean; filterHz?: number; carrierKhz?: number; pulses?: boolean; warningsHz?: number };
 /** `signals`: how many of the round's signals are done with once it is. */
 type CaptureJob = CapturePlan & { signals: number };
 
@@ -1392,7 +1394,7 @@ class Store {
         if (job) {
           this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id, ppm: m.ppm ?? 0 });
           this.identifierOf(id)?.postMessage(
-            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses } satisfies ToAnalysis,
+            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses, warningsHz: job.warningsHz } satisfies ToAnalysis,
             [m.cs8],
           );
         }
@@ -2060,12 +2062,14 @@ class Store {
     const vor = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && isNavaid(c.s)).map((c) => targetOf(c.s, c.e));
     // narrow carriers in the base stations' bands: GSM, read at its own rate
     const gsm = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && isGsm(c.s)).map((c) => targetOf(c.s, c.e));
-    // LTE carriers confirmed earlier but still without SIB1: a capture centred on each carrier
+    // LTE carriers confirmed earlier: a capture centred on each, for all the pieces the sweep breaks it into
     const lte = new Map<number, CapturePlan>();
     for (const c of candidates.filter((c) => lteOwn(c.e))) {
       const hz = c.e!.identity!.lte!.freq_hz;
       const k = Math.round(hz / 1e5);
-      if (!lte.has(k)) lte.set(k, this.lteJob(targetOf(c.s, c.e), hz, c.e!.identity!.lte!.cell?.mib?.n_rb));
+      const plan = lte.get(k);
+      if (plan) plan.targets.push(targetOf(c.s, c.e));
+      else lte.set(k, this.lteJob(targetOf(c.s, c.e), hz, c.e!.identity!.lte!.cell));
     }
     // 5G cells known by their number only: the same, centred on the synchronisation block
     const nr = new Map<number, CapturePlan>();
@@ -2138,10 +2142,13 @@ class Store {
   }
 
   /** An LTE carrier: a capture centred on it; one known (from its MIB) to be 15 or 20 MHz wide gets the 20 MHz
-   *  filter, which lets a little of the neighbours fold onto its edges but no longer cuts them off. */
-  private lteJob(t: CaptureTarget, carrierHz: number, nRb?: number): CapturePlan {
-    const filterHz = nRb !== undefined && nRb >= 75 ? 20e6 : undefined;
-    return { centerHz: carrierHz, sampleRate: LTE.sampleRate, seconds: LTE.seconds, targets: [t], filterHz, carrierKhz: Math.round(carrierHz / 1e3) };
+   *  filter, which lets a little of the neighbours fold onto its edges but no longer cuts them off. One whose cell has
+   *  warnings on the air gets a capture that holds a few of their rounds. */
+  private lteJob(t: CaptureTarget, carrierHz: number, cell?: LteCellInfo | null): CapturePlan {
+    const filterHz = (cell?.mib?.n_rb ?? 0) >= 75 ? 20e6 : undefined;
+    const round = cell?.sib1?.warnings_ms;
+    const seconds = round ? Math.min(LTE.warningsS, LTE.seconds + (4 * round) / 1e3) : LTE.seconds;
+    return { centerHz: carrierHz, sampleRate: LTE.sampleRate, seconds, targets: [t], filterHz, carrierKhz: Math.round(carrierHz / 1e3), warningsHz: round ? carrierHz : undefined };
   }
 
   /** A navaid: one long narrow capture centred on it. */
@@ -2358,6 +2365,7 @@ class Store {
           dtmb: r.dtmb,
           constellation: constellationAt(r, at),
           eye: r.eye,
+          broadcasts: r.broadcasts,
         });
         // the sweep never finds the satellites, nor what fills a recording: the look keeps them listed, as an analysis
         // keeps what it found
@@ -2394,7 +2402,7 @@ class Store {
     // centred on it, by a radio that captures wide
     for (const r of results)
       for (const c of r.lte)
-        if (c.cells.length && !c.cell?.sib1) this.captureCell(r, c.freq_hz, (t) => this.lteJob({ ...t, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell?.mib?.n_rb));
+        if (c.cells.length && !c.cell?.sib1) this.captureCell(r, c.freq_hz, (t) => this.lteJob({ ...t, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell));
   }
 
   /** One more capture, for a cell of its own, unless it had one lately. */
@@ -3879,8 +3887,8 @@ function recordingPlan(e: Entry, r?: RadioState): RecordingPlan {
 const isTv = (s: DetectedSignal, e?: Emitter) =>
   tvChannelCentre(s.freq) !== null && ((s.freq >= 470e6 && s.freq <= region().tvTopHz) || TV_CLASSES.has(e?.identity?.class ?? ""));
 
-/** An LTE carrier confirmed earlier but still without SIB1: it gets a capture centred on it. */
-const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length && !e.identity.lte.cell?.sib1;
+/** An LTE carrier confirmed earlier, looked at again for its SIB1 or for warnings in it: it gets a capture centred on it. */
+const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length;
 
 /** A 5G cell found earlier but still without SIB1, if it broadcasts one: a capture centred on it. */
 const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNames(e.identity.nr);

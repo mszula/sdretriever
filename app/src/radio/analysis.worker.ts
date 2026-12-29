@@ -10,7 +10,7 @@ import { wpanEvents } from "../zigbee.ts";
 import { zwaveEvents } from "../zwave.ts";
 import { decode433 } from "./rtl433.ts";
 import { scope } from "./scope.ts";
-import type { DetectedSignal, FromAnalysis, Identified, ToAnalysis } from "./protocol.ts";
+import type { BroadcastPage, DetectedSignal, FromAnalysis, Identified, ToAnalysis } from "./protocol.ts";
 
 const MIN_INTERVAL_MS = 1000;
 
@@ -105,7 +105,16 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
   }
 };
 
+/** So much of a long capture of an LTE carrier tells what it is, s; the rest is for its warnings. */
+const LTE_LOOK_S = 0.08;
+
 async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<Identified[]> {
+  if (m.warningsHz !== undefined) {
+    const results = await identify({ ...m, warningsHz: undefined, cs8: m.cs8.slice(0, 2 * Math.round(LTE_LOOK_S * m.sampleRate)) });
+    const pages = identifier!.lte_warnings(new Uint8Array(m.cs8), m.sampleRate, m.warningsHz - m.centerHz, String(Math.round(m.warningsHz / 1e5))) as BroadcastPage[];
+    for (const r of results) if (r.lte.length) r.broadcasts = pages;
+    return results;
+  }
   // the recogniser lives as long as the worker, so RDS keeps filling in across captures
   identifier ??= new Identifier();
   const cs8 = new Uint8Array(m.cs8);

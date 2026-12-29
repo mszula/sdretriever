@@ -23,6 +23,15 @@ test("an alert goes before newer notices", () => {
   assert.deepEqual(cellMessages(pages).map((m) => [cellMessageKind(m.kind), m.text]), [["Alert", "Storm"], ["Message to everybody", "Hello"]]);
 });
 
+test("an earthquake's first word gives way to its text", () => {
+  const quake = page({ id: 0x1100, kind: "alert", language: null, text: "" });
+  const first = mergePages(undefined, [quake], 1);
+  assert.deepEqual(cellMessages(first).map((m) => m.text), ["Earthquake"]);
+  const told = mergePages(first, [quake, page({ id: 0x1100, kind: "alert", of: 2, text: "Strong shaking" }), page({ id: 0x1100, kind: "alert", of: 2, page: 2, text: "in Demo City" })], 2);
+  assert.deepEqual(cellMessages(told).map((m) => m.text), ["Strong shaking in Demo City"]);
+  assert.deepEqual(mergePages(told, [quake], 3), told);
+});
+
 test("a new weather report replaces the older one of its kind and place", () => {
   const a = mergeWeather(undefined, [{ kind: "METAR", place: "KAAA", text: "old" }, { kind: "TAF", place: "KAAA", text: "taf" }], 1);
   const b = mergeWeather(a, [{ kind: "METAR", place: "KAAA", text: "new" }], 2);

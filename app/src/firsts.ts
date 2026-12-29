@@ -11,9 +11,10 @@ import type { Kind } from "./radio/sessions.ts";
 export const KEEPS_FIRSTS = typeof import.meta.env !== "undefined" && import.meta.env.DEV === true;
 
 /** What decoders read in a capture: the classes they stood behind, and each model of device. */
-export function kindsIn(results: readonly Pick<Identified, "classification" | "ism">[]): string[] {
-  const kinds = results.flatMap(({ classification: c, ism }) => [
+export function kindsIn(results: readonly Pick<Identified, "classification" | "ism" | "broadcasts">[]): string[] {
+  const kinds = results.flatMap(({ classification: c, ism, broadcasts }) => [
     ...(c.confidence >= DECODED && c.family !== "voice" && c.class !== "ism_device" ? [c.class] : []),
+    ...(broadcasts?.length ? ["lte_warnings"] : []),
     ...(ism ?? []).map((e) => e.model).filter((m) => m !== PULSES),
   ]);
   return [...new Set(kinds)];

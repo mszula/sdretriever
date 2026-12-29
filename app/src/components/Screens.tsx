@@ -442,7 +442,11 @@ function CellularSummary({ entries }: Props) {
   const gsm = entries.filter((e) => e.identity?.gsm?.mcc).sort(byFreq);
   const systems = ["GSM", "GSM-R"].map((name) => ({ name, cells: gsm.filter((e) => gsmName(shownFreq(e)) === name) })).filter((x) => x.cells.length > 0);
   // every cell of a network sends the same ones
-  const broadcasts = [...new Map(gsm.flatMap((e) => cellMessages(e.identity!.gsm!.broadcasts).map((m) => [`${e.identity!.gsm!.mnc} ${m.text}`, { e, m }] as const))).values()];
+  const said = [
+    ...lte.map((e) => ({ e, net: e.identity!.lte!.cell?.sib1?.plmns[0], pages: e.identity!.lte!.broadcasts })),
+    ...gsm.map((e) => ({ e, net: { mcc: e.identity!.gsm!.mcc!, mnc: e.identity!.gsm!.mnc! }, pages: e.identity!.gsm!.broadcasts })),
+  ];
+  const broadcasts = [...new Map(said.flatMap(({ e, net, pages }) => cellMessages(pages).map((m) => [`${net?.mnc} ${m.text}`, { e, net, m }] as const))).values()];
   const nbiot = entries.filter((e) => e.identity?.nbiot).sort((a, b) => a.identity!.nbiot!.freq_hz - b.identity!.nbiot!.freq_hz || Number(!!b.identity!.nbiot!.plmns.length) - Number(!!a.identity!.nbiot!.plmns.length));
   const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.nbiot && !e.identity.gsm);
   const nr = entries
@@ -536,7 +540,7 @@ function CellularSummary({ entries }: Props) {
       )}
       {broadcasts.length > 0 && (
         <Part title={tr("Messages to everybody")}>
-          <Rows items={broadcasts.map(({ e, m }) => ({ key: `${e.key} ${m.key}`, name: m.text, sub: `${cellMessageKind(m.kind)}, ${operatorName(e.identity!.gsm!.mcc!, e.identity!.gsm!.mnc!)}`, side: when(m.at), entry: e }))} />
+          <Rows items={broadcasts.map(({ e, net, m }) => ({ key: `${e.key} ${m.key}`, name: m.text, sub: [cellMessageKind(m.kind), net && operatorName(net.mcc, net.mnc)].filter(Boolean).join(", "), side: when(m.at), entry: e }))} />
         </Part>
       )}
       {systems.map(({ name, cells }) => (

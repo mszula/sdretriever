@@ -66,7 +66,7 @@ export function lteWidthMhz(nRb: number): number {
 
 /** What a cell's scheduled SIBs broadcast (LTE, EN 36.331): the open capabilities worth naming — emergency
  *  warnings above all (ETWS SIB10/11, CMAS SIB12), the neighbour lists and the time — with the rest left as their
- *  numbers. The SIBs are known from SIB1's schedule; their contents are not decoded here. */
+ *  numbers. The SIBs are known from SIB1's schedule; of their contents only the warnings are read (lte_warnings.rs). */
 export function sibInfoLte(sibs: number[]): string[] {
   const has = (n: number) => sibs.includes(n);
   const out: string[] = [];
