@@ -67,7 +67,7 @@ test("an ATSC look keeps the names read before, and gives the channels their num
   const named = mergeAtsc(first, atsc([{ ...service(3, "DEMO-HD", []), lcn: 97, minor: 1 }]));
   const merged = mergeAtsc(named, atsc(null));
   assert.deepEqual(merged.data?.ts.services.map((s) => [channelNumber(s), s.name, s.streams[0]]), [["97.1", "DEMO-HD", "MPEG-2"]]);
-  assert.equal(channelNumber({ ...service(0x101, "Demo 1 HD", ["HEVC"]), lcn: 1 }), null);
+  assert.deepEqual([7, 0, null].map((lcn) => channelNumber({ ...service(0x101, "Demo 1 HD", ["HEVC"]), lcn })), ["7", null, null]);
 });
 
 test("a DTMB look keeps the names read before, and tells how to watch it", () => {

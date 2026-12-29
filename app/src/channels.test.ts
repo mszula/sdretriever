@@ -59,6 +59,16 @@ test("the channels of every multiplex, a programme heard twice once, from the st
   assert.deepEqual(list.map((c) => [c.system, c.widthHz / 1e6]), [...Array(4).fill(["dvbt2", 8]), ["dvbt", 7]]);
 });
 
+test("the numbers from the air put the channels in order, across multiplexes", () => {
+  const numbered = (id: number, name: string, lcn: number | null, minor?: number) => service(id, name, ["H.264"], { lcn, minor });
+  const list = channelsOf([
+    mux("a", 554e6, 30, { dvbt2: t2(ts(1, [numbered(1, "Nine", 9), numbered(2, "None", null), numbered(3, "Two", 2), numbered(4, "Hidden", 0)])) }),
+    mux("b", 626e6, 22, { dvbt2: t2(ts(2, [numbered(1, "One", 1), numbered(2, "Two, elsewhere", 2), numbered(3, "Ten", 10, 2), numbered(4, "Ten, first", 10, 1)])) }),
+  ]);
+  assert.deepEqual(list.map((c) => c.service.name), ["One", "Two", "Two, elsewhere", "Nine", "Ten, first", "Ten", "None", "Hidden"]);
+  assert.equal(stepChannel(list, 626e6, 1, 1)?.service.name, "Two");
+});
+
 test("a multiplex that sends no names lists what can be watched, tuned where the store says", () => {
   const list = channelsOf([mux("a", 653e6, 30, { dvbt2: t2(ts(null, [service(1, null, ["MPEG-2"]), service(2, null, ["AAC"]), service(3, null, ["AVS"], { scrambled: true })])) })], () => 654e6);
   assert.deepEqual(list.map((c) => [c.service.id, c.live, c.hz]), [[1, true, 654e6]]);

@@ -108,7 +108,8 @@ export function mergeDtmb(old: DtmbReport | undefined, now: DtmbReport): DtmbRep
   return { ...now, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };
 }
 
-/** The number viewers know an ATSC channel by, 10.2; null for DVB's services. */
+/** The number viewers know a channel by, the one the broadcaster gives it: 7, or 10.2 in ATSC. DVB's 0 is none. */
 export function channelNumber(s: TsService): string | null {
-  return s.lcn != null && s.minor != null ? `${s.lcn}.${s.minor}` : null;
+  if (!s.lcn) return null;
+  return s.minor != null ? `${s.lcn}.${s.minor}` : String(s.lcn);
 }

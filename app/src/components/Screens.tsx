@@ -5,7 +5,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { categoryLabel } from "../ble.ts";
 import { cellMessageKind, cellMessages } from "../bulletins.ts";
 import { nrBand } from "../carriers.ts";
-import { programmeName } from "../tv.ts";
+import { channelNumber, programmeName } from "../tv.ts";
 import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
@@ -393,7 +393,7 @@ function Channels({ channels, watching }: { channels: Channel[]; watching: Watch
             kind: "tv",
             ink: "tv",
             name,
-            sub: [c.service.now, c.service.scrambled && tr("scrambled")].filter(Boolean).join(", ") || undefined,
+            sub: [channelNumber(c.service), c.service.now, c.service.scrambled && tr("scrambled")].filter(Boolean).join(", ") || undefined,
             side: tvName(c.entry),
             now: playing || undefined,
             dim: !c.live || undefined,

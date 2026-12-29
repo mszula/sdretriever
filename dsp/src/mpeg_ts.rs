@@ -277,13 +277,15 @@ impl Demux {
                         self.s.network_name = self.text(n);
                     }
                 }
-                // the transport-stream loop that follows carries each service's channel number (descriptor 0x83)
+                // the transport-stream loop that follows carries each service's channel number (descriptor 0x83); other
+                // multiplexes of the network are in it too, and may use the same service ids
                 if let Some(ts) = body.get(2 + len..).filter(|t| t.len() >= 2) {
                     let tsl = ((ts[0] as usize & 0x0F) << 8 | ts[1] as usize).min(ts.len() - 2);
                     let mut at = 2;
                     while at + 6 <= 2 + tsl {
                         let dl = (ts[at + 4] as usize & 0x0F) << 8 | ts[at + 5] as usize;
-                        if let Some(d) = ts.get(at + 6..at + 6 + dl) {
+                        let own = self.s.ts_id.is_none_or(|t| t == u16::from_be_bytes([ts[at], ts[at + 1]]));
+                        if let Some(d) = ts.get(at + 6..at + 6 + dl).filter(|_| own) {
                             if let Some((_, c)) = descriptors(d).find(|&(t, _)| t == 0x83) {
                                 for e in c.chunks_exact(4) {
                                     self.lcn.insert(u16::from_be_bytes([e[0], e[1]]), u16::from_be_bytes([e[2], e[3]]) & 0x03FF);
@@ -910,7 +912,11 @@ pub mod synth {
                 &ld,
             ]
             .concat();
-            let ts_loop = [&[0xF0 | (ts_entry.len() >> 8) as u8, ts_entry.len() as u8][..], &ts_entry].concat();
+            // and of the network's other multiplex, with the same service ids: 101, 102, 103…
+            let mut other = ts_entry.clone();
+            other[1] ^= 1;
+            other[8..].chunks_exact_mut(4).for_each(|e| e[3] += 100);
+            let ts_loop = [&[0xF0 | (2 * ts_entry.len() >> 8) as u8, 2 * ts_entry.len() as u8][..], &ts_entry, &other].concat();
             tables.push((0x10, section(0x40, self.network_id, &[&[0xF0, nd.len() as u8][..], &nd, &ts_loop].concat())));
             let mjd = (self.utc / 86400 + 40587) as u16;
             let bcd = |v: u64| ((v / 10) << 4 | v % 10) as u8;
