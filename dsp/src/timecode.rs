@@ -42,6 +42,9 @@ const BEAT_S: usize = 8;
 const SURE: f64 = 0.25;
 /// How far from its shape a second may be, of the step between the two powers (root mean square).
 const FITS: f64 = 0.3;
+/// How much of its power a second may lack, in the same measure. Noise takes up to 0.33 where a minute is still read, and
+/// a second without the station lacks more than 0.5. Power there is too much of is crackle, and doesn't count.
+const LACKS: f64 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Code {
@@ -616,7 +619,13 @@ impl Keyed {
                 let miss = |s: &[f32]| y.iter().zip(s).map(|(y, s)| (y - *s as f64).powi(2)).sum::<f64>();
                 let misses: Vec<f64> = shapes.iter().map(|s| miss(s)).collect();
                 let apart = |a: usize, b: usize| shapes[a].iter().zip(&shapes[b]).map(|(a, b)| (a - b).powi(2) as f64).sum::<f64>();
-                nearest(&misses, apart, y.len() as f64)
+                let second = nearest(&misses, apart, y.len() as f64);
+                // a gap in the stream looks like a long dash
+                let lacks = y.iter().zip(&shapes[second.shape as usize]).map(|(y, s)| (*s as f64 - y).max(0.0).powi(2)).sum::<f64>();
+                if lacks > LACKS * LACKS * y.len() as f64 {
+                    return Second { sure: 0.0, ..second };
+                }
+                second
             })
             .collect()
     }
@@ -1501,6 +1510,31 @@ mod tests {
         let mut l = Listener::new(fs, center);
         assert_eq!(l.push(&vec![Complex32::default(); 100 * fs as usize]), 0);
         assert!(l.summary.beats.is_empty(), "{:?}", l.summary);
+    }
+
+    #[test]
+    fn a_gap_in_the_stream_is_no_dash() {
+        let fs = 12e3;
+        for (code, hz) in [(Code::Dcf77, 77.5e3), (Code::Msf, 60e3), (Code::Jjy, 40e3), (Code::Wwvb, 60e3)] {
+            let clean = synth(&[Sent::new(code, hz)], T0 as f64 - 2.0, 66.0, fs, hz - 500.0, Path { noise: 0.05, ..Path::default() }, 1);
+            let read = |iq: &[Complex32]| {
+                let mut l = Listener::new(fs, hz - 500.0);
+                iq.chunks(6000).map(|c| l.push(c)).sum::<usize>()
+            };
+            assert_eq!(read(&clean), 1, "{code:?}");
+            // two seconds, so that the parity may hold
+            for s in 15..57 {
+                let mut iq = clean.clone();
+                iq[((s as f64 + 1.9) * fs) as usize..((s as f64 + 4.1) * fs) as usize].fill(Complex32::default());
+                assert_eq!(read(&iq), 0, "{code:?}, seconds {s} and {}", s + 1);
+            }
+            // while a crackle in the middle of a second is heard through
+            let mut iq = clean;
+            for s in (13..60).step_by(20) {
+                iq[((s as f64 + 2.6) * fs) as usize..((s as f64 + 2.8) * fs) as usize].iter_mut().for_each(|v| *v *= 3.0);
+            }
+            assert_eq!(read(&iq), 1, "{code:?} with a crackle");
+        }
     }
 
     #[test]
