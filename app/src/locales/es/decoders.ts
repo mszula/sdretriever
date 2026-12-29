@@ -242,7 +242,7 @@ export const decoders: Dict = {
   // time signals on long waves
   "Time signals": "Señales horarias",
   "The stations on long waves that set radio-controlled clocks.": "Las estaciones de onda larga que ponen en hora los relojes radiocontrolados.",
-  "Listening. A station spells the time over a whole minute.": "Escuchando. Una estación tarda un minuto entero en dar la hora.",
+  "Listening. Most stations spell the time over a whole minute.": "Escuchando. La mayoría de las estaciones tarda un minuto entero en dar la hora.",
   "Long waves need a loop or a ferrite rod for an antenna.": "La onda larga necesita una antena de cuadro o una varilla de ferrita.",
   "Listen to time signals": "Escuchar señales horarias",
   "listening to time signals": "escucha señales horarias",
@@ -613,6 +613,8 @@ export const decoders: Dict = {
   "ships in an area": "barcos de una zona",
   "test": "prueba",
   "Digital DRM radio": "Radio digital DRM",
+  "Digital CDR radio": "Radio digital CDR",
+  "{ok} of {total} subframes error-free": "{ok} de {total} subtramas sin errores",
   "{n} FAC block": { one: "{n} bloque FAC", other: "{n} bloques FAC" },
   "{n} SDC block": { one: "{n} bloque SDC", other: "{n} bloques SDC" },
   "mode {mode}": "modo {mode}",

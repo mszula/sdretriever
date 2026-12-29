@@ -765,9 +765,9 @@ pub fn find(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Option<
     None
 }
 
-/// The signal at `offset_hz` at 48 kHz: a whole step down that leaves a rate 48 kHz is a simple fraction of, then the
+/// The signal at `offset_hz` at `out`: a whole step down that leaves a rate of which `out` is a simple fraction, then the
 /// rest of the way.
-fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, out: f64) -> Vec<Complex32> {
+pub(crate) fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, out: f64) -> Vec<Complex32> {
     let whole = (fs - fs.round()).abs() < 1e-6;
     let most = ((fs / (2.0 * out)).floor() as usize).max(1);
     let dec = (1..=most).rev().find(|&d| whole && (fs.round() as u64).is_multiple_of(d as u64)).unwrap_or(most);

@@ -8,6 +8,7 @@ import { nrBand } from "../carriers.ts";
 import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
+import { cdrStations, cdrTitle, programmeName } from "../cdr.ts";
 import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
@@ -154,7 +155,8 @@ function RadioSummary({ entries, selected }: Props) {
   const dab = entries.filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab").sort(byFreq);
   const am = entries.filter((e) => e.identity?.class === "am_broadcast").sort(byFreq);
   const drm = entries.filter((e) => e.identity?.drm).sort(byFreq);
-  const none = !fm.length && !dab.length && !am.length && !drm.length;
+  const cdr = cdrStations(entries).sort(byFreq);
+  const none = !fm.length && !dab.length && !am.length && !drm.length && !cdr.length;
   return (
     <>
       {none && <Nothing idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />}
@@ -179,6 +181,17 @@ function RadioSummary({ entries, selected }: Props) {
             items={drm.map((e) => {
               const name = e.emitter?.label || drmName(e.identity!.drm!) || freqText(shownFreq(e));
               return { ...rowOf(e), name, sub: e.identity!.drm!.services.map(serviceName).filter((n) => n !== name).join(", ") || undefined };
+            })}
+          />
+        </Part>
+      )}
+      {cdr.length > 0 && (
+        <Part title="CDR" note={trn(cdr.length, "{n} station", "{n} stations")}>
+          <Rows
+            selected={selected}
+            items={cdr.map((e) => {
+              const name = cdrTitle(e) ?? freqText(shownFreq(e));
+              return { ...rowOf(e), name, sub: e.identity!.cdr!.programmes.map(programmeName).join(", ") || undefined };
             })}
           />
         </Part>

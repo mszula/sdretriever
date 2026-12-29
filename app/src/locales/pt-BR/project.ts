@@ -13,7 +13,7 @@ export const project: Dict = {
   "Earlier results": "Resultados anteriores",
   "Open the demo": "Abrir a demo",
   "What it recognises": "O que reconhece",
-  "FM with RDS, DAB+, AM, DRM": "FM com RDS, DAB+, AM, DRM",
+  "FM with RDS, DAB+, AM, DRM, CDR": "FM com RDS, DAB+, AM, DRM, CDR",
   "networks, channels, Bluetooth LE devices": "redes, canais, dispositivos Bluetooth LE",
   "aircraft, radiosondes, VOR, ACARS": "aeronaves, radiossondas, VOR, ACARS",
   "sensors, LoRaWAN, Meshtastic, Zigbee": "sensores, LoRaWAN, Meshtastic, Zigbee",

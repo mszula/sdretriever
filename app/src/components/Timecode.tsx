@@ -46,7 +46,7 @@ export function TimecodeSection() {
       <Tool
         text={
           s
-            ? tr("Listening. A station spells the time over a whole minute.") + (weak ? " " + tr("Long waves need a loop or a ferrite rod for an antenna.") : "")
+            ? tr("Listening. Most stations spell the time over a whole minute.") + (weak ? " " + tr("Long waves need a loop or a ferrite rod for an antenna.") : "")
             : tr("The stations on long waves that set radio-controlled clocks.")
         }
         running={!!s}

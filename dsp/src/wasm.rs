@@ -377,6 +377,50 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
         .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc, dtmb, video })
 }
 
+/// Looks for CDR beside the FM stations among `out`, and around the targets that nothing named: its bands lie up to 200 kHz
+/// from the centre of a channel, and the sweep may have found them on their own.
+fn beside_fm(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64], out: &mut [Identified]) {
+    let channel = |hz: f64| (hz / 100e3).round() * 100e3;
+    let in_band = |hz: &f64| crate::cdr::BAND_HZ.contains(hz);
+    let nameless = |o: &Identified| unproven(o.classification.class) && o.channel_hz.is_none();
+    // the stations first: a signal found beside one accounts for its bands
+    let mut places: Vec<f64> = Vec::new();
+    for (o, off) in out.iter().zip(offsets).filter(|(o, _)| o.classification.class.starts_with("fm_broadcast")) {
+        places.push(channel(o.channel_hz.or(o.freq_hz).unwrap_or(center_hz + off)));
+    }
+    for ((_, off), _) in out.iter().zip(offsets).zip(widths).filter(|((o, _), w)| nameless(o) && **w <= 500e3) {
+        places.extend([0.0, 174e3, -174e3, 125e3, -125e3].map(|d| channel(center_hz + off + d)));
+    }
+    if !places.iter().any(in_band) {
+        return;
+    }
+    let Some(finder) = crate::cdr::Finder::new(iq, fs) else { return };
+    let mut found: Vec<(f64, crate::cdr::Report)> = Vec::new();
+    let mut tried: Vec<f64> = Vec::new();
+    for hz in places.into_iter().filter(in_band) {
+        if tried.contains(&hz) || found.iter().any(|(at, _)| (hz - at).abs() < 250e3) {
+            continue;
+        }
+        tried.push(hz);
+        found.extend(finder.report(iq, hz - center_hz).map(|r| (hz, r)));
+    }
+    for (hz, r) in found {
+        for (o, off) in out.iter_mut().zip(offsets) {
+            let at = center_hz + off;
+            if o.classification.class.starts_with("fm_broadcast") {
+                if o.channel_hz.is_some_and(|c| (c - hz).abs() < 50e3) || (at - hz).abs() < 50e3 {
+                    o.cdr = Some(r.clone());
+                }
+            } else if nameless(o) && (at - hz).abs() < 0.5 * r.span_hz as f64 + 30e3 {
+                let mut c = o.classification.clone();
+                classify::confirm_cdr(&mut c, &r);
+                let place = Identified { freq_hz: Some(center_hz + r.freq_offset_hz), channel_hz: Some(hz), cdr: Some(r.clone()), ..Identified::new(std::mem::take(&mut o.key), o.features.clone(), c) };
+                *o = place;
+            }
+        }
+    }
+}
+
 /// A name that no code or checksum bears out: from the features, or from the rhythm of speech.
 fn unproven(class: &str) -> bool {
     classify::by_features(class) || class.starts_with("ofdm") || matches!(class, "carrier" | "am" | "fm_wide" | "am_voice" | "am_broadcast" | "fm_voice")
@@ -452,6 +496,8 @@ struct Identified {
     packet: Option<crate::g3ruh::Report>,
     /// DRM on the long, medium and short waves: the multiplex and its services' labels.
     drm: Option<crate::drm::Report>,
+    /// CDR, China's digital radio: beside this FM station, or the signal this target is a part of.
+    cdr: Option<crate::cdr::Report>,
     /// Analogue video, AM or FM: its lines, colour and sound. The picture is `PictureListener`'s.
     video: Option<crate::video::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
@@ -517,6 +563,7 @@ impl Identified {
             dsc: None,
             packet: None,
             drm: None,
+            cdr: None,
             video: None,
             freq_hz: None,
             channel_hz: None,
@@ -557,6 +604,7 @@ impl Identified {
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.drm.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.cdr.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dvbt2.as_ref().and_then(|r| r.data.as_ref()?.constellation.as_ref())))
             .or_else(|| own(self.dvbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.isdbt.as_ref().and_then(|r| r.cells.as_ref())))
@@ -1245,7 +1293,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -1257,6 +1305,7 @@ impl Identifier {
                 }
             }
         }
+        beside_fm(&iq, fs, center_hz, offsets, widths, &mut out);
         // A camera's FM takes a dozen megahertz and has no edges, and its spectrum moves with the picture: a sweep makes
         // narrow pieces of it, and none is wide enough for its lines to show. So about the strongest piece that nobody
         // has named, all there is is looked at at once
@@ -3215,6 +3264,37 @@ mod demo_tests {
         let cs8 = synth_am(fs, 11.9e6 - centre, 1.5, 3);
         let out = Identifier::new().identified(&cs8, fs, centre, &[11.9e6 - centre], &[20e3], vec!["am".into()]);
         assert!(out[0].drm.is_none() && out[0].classification.class != "drm", "{:?}", out[0].classification);
+    }
+
+    /// CDR at the edges of an FM station's channel: the station keeps its name and says what is beside it, the bands the
+    /// sweep found on their own are CDR, and another station's neighbour is not. CDR alone is found from one of its bands.
+    #[test]
+    fn cdr_is_read_beside_its_fm_station_and_alone() {
+        use crate::cdr::synth::{Path, Station, received};
+        let (fs, centre, at) = (2.28e6, 98.4e6, 98.7e6);
+        let path = Path { fs, from: 0.4, seconds: 1.5, offset_hz: at - centre + 600.0, ppm: 6.0, snr_db: 40.0 };
+        let cdr = received(&Station::default(), path);
+        let fm = cs8_to_complex(&synth_fm(fs, 1.5, &[at - centre, -500e3], &[1, 2], 3));
+        let x: Vec<Complex32> = cdr.iter().zip(&fm).map(|(c, f)| c * 0.05 + f).collect();
+        let offsets = [at - centre, at + 172e3 - centre, at - 180e3 - centre, -500e3, -320e3];
+        let widths = [180e3, 60e3, 60e3, 180e3, 60e3];
+        let keys = || (0..5).map(|i| i.to_string()).collect::<Vec<_>>();
+        let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &offsets, &widths, keys());
+        let is = |o: &Identified| (o.classification.class, o.channel_hz, o.cdr.is_some());
+        assert_eq!(is(&out[0]), ("fm_broadcast", Some(at), true));
+        assert!(out[0].rds.is_some());
+        for o in &out[1..3] {
+            assert_eq!(is(o), ("cdr", Some(at), true), "{:?}", o.classification);
+            assert_eq!(o.classification.family, "broadcast");
+            assert!((o.freq_hz.unwrap() - at - 600.0).abs() < 20.0 && o.constellation().is_some());
+        }
+        assert_eq!(is(&out[3]), ("fm_broadcast", Some(centre - 500e3), false));
+        assert!(out[4].cdr.is_none() && out[4].classification.class != "cdr", "{:?}", out[4].classification);
+        // alone, in two bands of 100 kHz side by side
+        let alone = received(&Station { spectrum: 2, mode: 2, ..Default::default() }, Path { snr_db: 12.0, ..path });
+        let x: Vec<Complex32> = alone.iter().map(|v| v * 0.1).collect();
+        let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &[at + 40e3 - centre], &[210e3], vec!["a".into()]);
+        assert_eq!(is(&out[0]), ("cdr", Some(at), true), "{:?}", out[0].classification);
     }
 
     /// Analogue TV in a UHF channel's capture names every piece of the channel; an FPV camera on 5.8 GHz in a wide

@@ -98,6 +98,7 @@ an estimate.
 | LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |
 | NB-IoT | the broadcast channel (NPBCH) on the ports the MIB was read with |
 | DRM | the QPSK of the fast access channel (FAC), from the blocks whose CRC held |
+| CDR | the service data channel, from the subframes whose system information held |
 | DVB-T2 | the first cells of the PLP with the richest constellation that a block held in, a rotated one turned back with its imaginary part from the cell that carried it |
 | DVB-T | the equalised data cells of eight symbols against the constellation the TPS names, α's points when hierarchical |
 | ISDB-T | the data cells of the layer with the most segments, when every segment is coherent |
@@ -203,7 +204,8 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | Its picture, in colour for PAL and NTSC, and its sound | `picture.rs` | `picture -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ OUT` writes the last picture and the sound |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
-| Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz), ALS162 (162 kHz) and e-CzasPL (225 kHz): the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
+| CDR, China's digital radio in the FM band, beside an analogue station or alone (modes 1 to 3): the network's name, ID, country and frequencies, the neighbouring networks' frequencies, the programmes with their IDs, audio coding and language, modulation, code rate | `cdr.rs`, `cdr_fec.rs` | `cdr -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
+| Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz), ALS162 (162 kHz), e-CzasPL (225 kHz), and DCF49 (129.1 kHz), HGA22 (135.6 kHz) and DCF39 (139 kHz) of EFR: the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs`, `efr.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
 
 RDS takes its carrier and its bit clock from the stereo pilot, so it is read only where the pilot stands more than 10 dB
 over the noise beside it. Blocks A and B make a group, each with a CRC of 10 bits, and noise passes for that in about
@@ -419,6 +421,19 @@ has been checked on synthetic signals in every mode and occupancy, through an ec
 error and noise down to about 2 dB over the whole 48 kHz, and beside an AM station 15 dB stronger, and on recordings of
 three real stations, one of them only 12 dB over the noise.
 
+CDR (GY/T 268.1 and 268.2, system H of ITU-R BS.1114) is OFDM in the FM band. A station sends it in two bands of 50 or
+100 kHz, at both edges of its analogue neighbour's channel or in place of it. Every 160 ms comes a beacon, a known
+sequence sent twice in a row. `cdr.rs` takes one spectrum of the capture and, for each FM station and each signal that
+nothing named, cuts the bands beside it out of that, so that the analogue station does not drown them, and looks for
+the repetition. The sequence then gives the mode, the bands in use, the timing and the frequency error. The system
+information of every subframe (CRC-6) says how the rest is sent, the service description (CRC-8, CRC-32) names the
+network and its programmes, and the data channel (LDPC of 9216 bits at rates 1/4, 1/3, 1/2 and 3/4, CRC-32) carries
+headers that say how the audio is coded. Bands that the sweep found on their own get the name CDR, and the FM station
+between them keeps its own and has the CDR on its card. The audio (DRA+) is not decoded, since browsers can't play it,
+and the programmes' names, which the standard puts in the electronic guide, are not read. CDR has been checked on
+synthetic signals in every mode, with the frame spread or not, a clock 40 ppm off, a frequency error and noise down to
+7 dB, and beside a stronger FM station, and on a recording of one real station in mode 1.
+
 Time signals set radio-controlled clocks. A station of long waves keys its carrier once a second, the length of each
 drop is a digit, and a minute of them spells the date and the time. `timecode.rs` follows what the operators publish:
 PTB for DCF77, NPL for MSF, NICT for JJY, NIST for WWVB, LNE-SYRTE for ALS162, GUM for e-CzasPL. Every channel in the
@@ -440,13 +455,19 @@ on synthetic signals was wrong, nor any of the 1169 read from ALS162 at several 
 - e-CzasPL shares its carrier with a broadcaster, whose programme is in the amplitude. The phase turns by a tenth of a
   circle, 50 bits a second, and a frame of two seconds, which can come every three, has the whole time with a
   Reed-Solomon code and a CRC-8.
+- DCF49, DCF39 and HGA22 belong to EFR, which switches street lights, tariffs and solar plants for power companies. In
+  between they send the time, about every ten seconds, for the clocks in those receivers. `efr.rs` reads these telegrams
+  alone: bytes at 200 Bd in FSK with 340 Hz between the tones, each with its parity, in a frame with a sum. No operator's
+  description is public, so this follows what K. Betke worked out in 2001 and an example in the German Wikipedia. On the
+  recording the second a telegram names begins 0.1 s before its end. The telegrams to the receivers carry 16 bytes that
+  look encrypted, and are left alone.
 - BPC on 68.5 kHz in China is left out, as its operator has not published the code.
 
-The monitor hears all of them in one stream around 187 kHz, where neither the radio's DC spike nor a mirror image falls
-on a station. Recognition doesn't look for them: its captures are 1.5 s long, and the sweep begins at 1 MHz. Of the
-radios, Airspy HF+ reaches them all, and HackRF Pro only 162 and 225 kHz. DCF77, MSF, ALS162 and e-CzasPL were checked
-on one recording, 97 s long, where the four agree to the second, JJY and WWVB on synthetic signals only. Nobody has
-tried it on a live radio yet. Long waves need a loop or a ferrite rod, away from chargers and screens.
+The monitor hears all of them in one stream around 187.75 kHz, where neither the radio's DC spike nor a mirror image
+falls on a station. Recognition doesn't look for them: its captures are 1.5 s long, and the sweep begins at 1 MHz. Of the
+radios, Airspy HF+ reaches them all, and HackRF Pro only those from 129.1 kHz up. DCF77, MSF, ALS162, e-CzasPL and the
+three of EFR were checked on one recording, 97 s long, where all seven agree to the second, JJY and WWVB on synthetic
+signals only. Nobody has tried it on a live radio yet. Long waves need a loop or a ferrite rod, away from chargers and screens.
 
 ## Cellular
 

@@ -1117,7 +1117,7 @@ function stopHfdl(resume = true, announce = true) {
 let timecodeTimer: ReturnType<typeof setInterval> | null = null;
 let timecodeListener: TimecodeListener | null = null;
 
-/** DCF77, MSF, ALS162 and e-CzasPL in synthetic 300 kS/s. The first begins just before a minute, the one nearest to now,
+/** DCF77, MSF, ALS162, e-CzasPL, DCF49 and HGA22 in synthetic 300 kS/s. The first begins just before a minute, the one nearest to now,
  *  so that the wait for a whole one is as short as it can be. */
 function startTimecode(freqHz: number) {
   stopListen(false);
@@ -1138,7 +1138,7 @@ function startTimecode(freqHz: number) {
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 300e3;
-  const t = new TimecodeListener(fs, 187e3);
+  const t = new TimecodeListener(fs, 187.75e3);
   timecodeListener = t;
   const start = Math.round(Date.now() / 60_000) * 60 - 2;
   let second = 0;

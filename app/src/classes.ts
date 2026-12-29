@@ -97,6 +97,7 @@ const CLASS_LABELS: Record<string, string> = {
   wifi_dsss: "Wi-Fi 802.11b",
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
   get drm() { return tr("Digital DRM radio"); },
+  get cdr() { return tr("Digital CDR radio"); },
   get analog_tv() { return tr("Analogue TV"); },
   get fm_video() { return tr("Analogue video (FM)"); },
   get dab() { return tr("DAB+ multiplex"); },
@@ -283,6 +284,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart");
     case "dtmb_frames":
       return [trn(e.value, "{n} frame header", "{n} frame headers"), e.detail].filter(Boolean).join(", ");
+    case "cdr_subframes":
+      return tr("{ok} of {total} subframes error-free", { ok: num(e.value), total: e.detail ?? "" });
     case "atsc_pilot_db":
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_l1":
