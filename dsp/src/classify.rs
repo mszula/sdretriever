@@ -255,6 +255,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ais" => &[(161.9, 162.1)],
         // VHF channel 70
         "dsc" => &[(156.5, 156.55)],
+        "sarsat" => &[(405.9, 406.2)],
         // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
         // VHF, is not read)
         "drm" => &[(0.148, 26.2)],
@@ -313,7 +314,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "sarsat", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -468,6 +469,14 @@ pub fn confirm_dsc(c: &mut Classification, r: &crate::dsc::Report) {
     stations.sort_unstable();
     stations.dedup();
     c.evidence.push(ev_d("dsc_calls", r.calls.len() as f32, stations.len().to_string()));
+}
+
+/// Distress beacons: bursts whose synchronisation and BCH codes held.
+pub fn confirm_sarsat(c: &mut Classification, r: &crate::sarsat::Report) {
+    c.class = "sarsat";
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("sarsat_bursts", r.bursts as f32, r.beacons.len().to_string()));
 }
 
 /// DRM: FAC blocks whose CRC-8 held and that agree with each other, or one borne out by an SDC block's CRC-16.

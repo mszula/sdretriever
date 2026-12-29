@@ -31,6 +31,7 @@ import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
+import { isSarsat, SARSAT } from "./sarsat.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -2046,6 +2047,9 @@ class Store {
     // (below, Wi-Fi's captures read them too)
     const radar = candidates.filter((c) => isRadar(c.s, c.e)).map((c) => targetOf(c.s, c.e));
     const v2x = candidates.filter((c) => !isRadar(c.s, c.e) && isV2x(c.s)).map((c) => targetOf(c.s, c.e));
+    // a flash where only distress beacons are: their whole band, for as long as one takes to come round again
+    const sarsat = candidates.filter((c) => !c.probe && isSarsat(c.s)).map((c) => targetOf(c.s, c.e));
+    candidates = candidates.filter((c) => c.probe || !isSarsat(c.s));
     candidates = candidates.filter((c) => !isRadar(c.s, c.e) && !isV2x(c.s));
     // Mode S on 1090 MHz is wider than a narrow capture's targets, but 80 ms of a wide capture hold a few frames and
     // no code of the replies to modes A and C three times: a narrow capture of its own, centred on the channel
@@ -2093,6 +2097,7 @@ class Store {
       ...cluster(narrow, p.narrow.span).map((ts) => this.job(id, ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
+      ...(sarsat.length ? [{ centerHz: SARSAT.hz, sampleRate: SARSAT.sampleRate, seconds: SARSAT.seconds, targets: sarsat, narrow: true }] : []),
       ...cluster(gsm, p.gsmSpan).map((ts) => this.job(id, ts, GSM.sampleRate, GSM.seconds, true)),
       ...lte.values(),
       ...nr.values(),
@@ -2355,6 +2360,7 @@ class Store {
           radar: r.radar,
           v2x: r.v2x,
           dsc: r.dsc,
+          sarsat: r.sarsat,
           packet: r.packet,
           drm: r.drm,
           cdr: r.cdr,

@@ -784,6 +784,7 @@ real one.
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
+| Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
@@ -839,6 +840,18 @@ keeps a call only when its format agrees in two copies and the check character h
 distress), what is proposed and the working channel. A distress alert, and the relays and acknowledgements that follow
 it, also say where the ship is, to a minute of arc, and when it was there. It has been checked on synthetic calls
 only, and on the recordings here for false finds.
+
+Distress beacons send half a second every 50 s on 406.0–406.1 MHz, which has nothing else in it anywhere: EPIRBs of
+ships, ELTs of aircraft and PLBs that people carry, for the satellites of COSPAS-SARSAT (C/S T.001). A burst is 160 ms of
+bare carrier, then 112 or 144 bits at 400 bit/s as ±1.1 rad of phase. `sarsat.rs` looks for lines that stand for 50 ms or
+more, takes the frequency off the line, follows the phase on what the modulation leaves of it, and finds the 24 bits of
+synchronisation, which a self-test sends the other way round. The first 61 bits are under a BCH code that corrects
+three, the rest of a long message under one that corrects two. The sweep sees at most a flash, so one is enough for the
+app to record the whole band for 54 s, at 125 kS/s, while the sweep waits. A ship is named by its MMSI or call sign, an
+aircraft by its registration or ICAO address, as in AIS and ADS-B, with the position they send. A person's beacon is
+shown with its country and with whether it sends a position, but neither the position nor its serial number. The second
+generation (spread spectrum, C/S T.018) is not read. Checked on the specification's own examples and on synthetic
+bursts, 12 dB for a bit, a hundredth off the bit rate and off the frequency; no real one has been heard yet.
 
 Coast stations broadcast warnings, forecasts and rescue calls to all ships as text: NAVTEX, on 518 kHz in English, on 490
 and 4209.5 kHz in the language of the country, and in the same form on the channels of maritime safety information on

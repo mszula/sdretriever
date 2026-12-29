@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_sarsat, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
@@ -45,6 +45,7 @@ const SCENE: Emitter[] = [
   { mhz: 144.8, widthKhz: 12, db: 24, duty: 0.15 },
   { mhz: 161.975, widthKhz: 20, db: 22, duty: 0.2 }, // AIS, both channels
   { mhz: 162.025, widthKhz: 20, db: 22, duty: 0.2 },
+  { mhz: 406.028, widthKhz: 3, db: 24, duty: 0.05 }, // a yacht's EPIRB in its self-test
   { mhz: 156.525, widthKhz: 12, db: 22, duty: 0.15 }, // DSC on channel 70: the ferry calls a yacht, the coast station all ships
   { mhz: 223.936, widthKhz: 1536, db: 24, duty: 1 },
   { mhz: 229.072, widthKhz: 1536, db: 20, duty: 1 },
@@ -344,6 +345,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   if (navaid && fs === 125_000) {
     const cs8 = synth_vor(fs, navaid.hz - centerHz, seconds, navaid.radial, navaid.ddm, navaid.ident, id);
     captured(id, cs8, fs, centerHz, 20);
+    return;
+  }
+  // a yacht's distress beacon in its self-test, half a second in every fifty
+  if (Math.abs(406.028e6 - centerHz) < Math.min(fs / 2 - 10e3, 200e3)) {
+    captured(id, synth_sarsat(fs, 406.028e6 - centerHz, performance.now() / 1000, seconds, id), fs, centerHz, 20);
     return;
   }
   // a radiosonde on 403.0 MHz, ten minutes into its flight

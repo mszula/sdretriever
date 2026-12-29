@@ -10,10 +10,13 @@ import type { Kind } from "./radio/sessions.ts";
 /** Not under the test runner either, where Vite's `import.meta.env` is not there. */
 export const KEEPS_FIRSTS = typeof import.meta.env !== "undefined" && import.meta.env.DEV === true;
 
+/** Data among the classes of two-way radio. */
+const NO_VOICE = new Set(["ais", "dsc", "sarsat"]);
+
 /** What decoders read in a capture: the classes they stood behind, and each model of device. */
 export function kindsIn(results: readonly Pick<Identified, "classification" | "ism" | "broadcasts">[]): string[] {
   const kinds = results.flatMap(({ classification: c, ism, broadcasts }) => [
-    ...(c.confidence >= DECODED && c.family !== "voice" && c.class !== "ism_device" ? [c.class] : []),
+    ...(c.confidence >= DECODED && (c.family !== "voice" || NO_VOICE.has(c.class)) && c.class !== "ism_device" ? [c.class] : []),
     ...(broadcasts?.length ? ["lte_warnings"] : []),
     ...(ism ?? []).map((e) => e.model).filter((m) => m !== PULSES),
   ]);

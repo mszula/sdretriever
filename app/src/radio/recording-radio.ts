@@ -23,8 +23,8 @@ const AS_MUCH_AS_THERE_IS = [NARROW.sampleRate, 20_000_000];
 const PIECE = 1 << 20;
 /** A piece of a session's stream, seconds. */
 const PLAYED_S = 0.05;
-/** The longest capture that is made smaller as it comes (a VOR's), seconds. */
-const LONGEST_S = 20;
+/** The longest capture that is made smaller as it comes (of the distress beacons' band), seconds. */
+const LONGEST_S = 54;
 /** Rates this close are the same (a file's name rounds DVB-T's 64/7 MS/s to a whole number): far less than any clock is
  *  off, and changing one takes longer than a wide recording plays. */
 const SAME_RATE = 1e-6;

@@ -494,6 +494,7 @@ struct Identified {
     v2x: Option<crate::v2x::Report>,
     /// Digital selective calling on VHF channel 70: ships' and coast stations' calls, never a distress position.
     dsc: Option<crate::dsc::Report>,
+    sarsat: Option<crate::sarsat::Report>,
     /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
     packet: Option<crate::g3ruh::Report>,
     /// DRM on the long, medium and short waves: the multiplex and its services' labels.
@@ -563,6 +564,7 @@ impl Identified {
             radar: None,
             v2x: None,
             dsc: None,
+            sarsat: None,
             packet: None,
             drm: None,
             cdr: None,
@@ -969,7 +971,13 @@ impl Identifier {
             if let Some(r) = &dsc {
                 classify::confirm_dsc(&mut classification, r);
             }
-            let quiet = dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
+            // distress beacons, half a second in fifty, in a band of their own the same everywhere
+            let (b_lo, b_hi) = crate::sarsat::BAND_HZ;
+            let sarsat = if (b_lo - 60e3..=b_hi + 60e3).contains(&hz) { crate::sarsat::report(&iq, fs, center_hz) } else { None };
+            if let Some(r) = &sarsat {
+                classify::confirm_sarsat(&mut classification, r);
+            }
+            let quiet = sarsat.is_none() && dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
             // pagers where they work: POCSAG's and FLEX's words pass a BCH code
             let paging = [(25e6, 54e6), (66e6, 88e6), (136e6, 175e6), (400e6, 512e6), (901e6, 902e6), (929e6, 932e6), (940e6, 941e6)];
             let pager_at = (quiet && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
@@ -992,7 +1000,7 @@ impl Identifier {
                 classify::confirm_meters(&mut classification, r);
             }
             // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
-            let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) {
+            let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) && sarsat.is_none() {
                 let l = crate::sonde::heard(&iq, fs, crate::am::carrier_offset(&iq, fs, *off));
                 let kind = l.unnamed();
                 (l.sondes.into_iter().next(), kind)
@@ -1118,7 +1126,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || sarsat.is_some() || packet.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -1231,6 +1239,7 @@ impl Identifier {
                     (f0, n.or(Some(crate::wmbus::CHANNEL_HZ)))
                 }
                 "dsc" => (Some(crate::dsc::CHANNEL_HZ), Some(crate::dsc::CHANNEL_HZ)),
+                "sarsat" => (sarsat.as_ref().map(|r| r.beacons[0].freq_hz), None),
                 // the reference frequency, on a whole kHz as broadcasters announce it
                 "drm" => {
                     let f0 = drm.as_ref().map(|r| center_hz + r.reference_offset_hz);
@@ -1297,7 +1306,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, sarsat, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2457,6 +2466,14 @@ pub fn synth_dsc(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> V
     to_cs8(&x)
 }
 
+/// The demo's distress beacon on 406 MHz, as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into its schedule.
+#[wasm_bindgen]
+pub fn synth_sarsat(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((fs * seconds) as usize, 0.03, seed);
+    crate::sarsat::add_demo(&mut x, fs, offset_hz, t0);
+    to_cs8(&x)
+}
+
 /// The demo satellite's 9600 bit/s packet telemetry, as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into
 /// its schedule.
 #[wasm_bindgen]
@@ -3510,6 +3527,18 @@ mod demo_tests {
 
     /// The demo's DRM station on short wave at the rates the radios that reach it capture narrow signals with
     /// (HackRF, an RTL-SDR, Airspy HF+), the sweep's target beside it and wider; an AM station is not taken for it.
+    /// The demo's beacon in the long narrow capture that the app makes of its band, whatever the sweep's bin said.
+    #[test]
+    fn the_demo_beacon_is_read_in_a_minute_of_its_band() {
+        let fs = 125e3;
+        let cs8 = synth_sarsat(fs, 406.028e6 - 406.05e6, 31.0, 55.0, 6);
+        let r = Identifier::new().identified(&cs8, fs, 406.05e6, &[40e3], &[100e3], vec!["e1".into()]);
+        assert_eq!((r.len(), r[0].classification.class), (1, "sarsat"), "{:?}", r[0].classification);
+        let s = r[0].sarsat.as_ref().expect("a beacon");
+        assert_eq!((s.bursts, s.beacons[0].message.alert, s.beacons[0].message.country), (1, "self_test", 211), "{s:?}");
+        assert!((r[0].freq_hz.unwrap() - 406.028e6).abs() < 5.0);
+    }
+
     #[test]
     fn an_hfdl_burst_goes_to_the_nearest_target() {
         use crate::hfdl::{Path, Sent, synth_capture, squitter};

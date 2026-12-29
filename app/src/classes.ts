@@ -8,6 +8,7 @@ import { isMeter } from "./meters.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
 import { pulsesText } from "./radars.ts";
+import { burstsText } from "./sarsat.ts";
 
 export type Family =
   | "broadcast"
@@ -88,6 +89,7 @@ const CLASS_LABELS: Record<string, string> = {
   hfdl: "HFDL",
   get ais() { return tr("Ships (AIS)"); },
   get dsc() { return tr("Ship calls (DSC)"); },
+  get sarsat() { return tr("Distress beacon (406 MHz)"); },
   get packet() { return tr("Packet radio (9600 bit/s)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
@@ -371,6 +373,8 @@ export function evidenceText(e: Evidence): string | null {
       return `${trn(e.value, "{n} FAC block", "{n} FAC blocks")}, ${trn(Number(e.detail), "{n} SDC block", "{n} SDC blocks")}`;
     case "dsc_calls":
       return `${trn(e.value, "{n} DSC call", "{n} DSC calls")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
+    case "sarsat_bursts":
+      return burstsText(e.value, Number(e.detail));
     case "packet_frames": {
       const n = trn(e.value, "{n} AX.25 frame", "{n} AX.25 frames");
       return e.detail ? `${n} (${e.detail})` : n;

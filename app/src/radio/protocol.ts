@@ -1356,6 +1356,32 @@ export type DscCall = {
 
 export type DscReport = { calls: DscCall[]; seconds: number };
 
+/** dsp/src/sarsat.rs: Beacon, a distress beacon on 406 MHz and its last message. */
+export type SarsatBeacon = {
+  at_s: number;
+  freq_hz: number;
+  /** `cancelled`: the aircraft took its alert back; `calibration`: one of the system's own; `security`: a ship under attack. */
+  alert: "distress" | "self_test" | "test" | "calibration" | "security" | "cancelled";
+  /** Of a ship, an aircraft or a person; null where the format doesn't say. */
+  beacon: "epirb" | "elt" | "plb" | null;
+  /** The country it is registered in, as in an MMSI. */
+  country: number;
+  owner: { kind: "mmsi" | "call_sign" | "registration" | "icao" | "operator"; value: string } | null;
+  /** It sends a position; where, only for ships and aircraft. */
+  placed: boolean;
+  lat: number | null;
+  lon: number | null;
+  within_m: number | null;
+  emergency: ("fire" | "flooding" | "collision" | "grounding" | "listing" | "sinking" | "adrift" | "abandoning" | "medical" | "disabled")[];
+  automatic: boolean | null;
+  homing: boolean | null;
+  /** The lower and the upper edge of an aircraft's altitude, m. */
+  altitude_m: [number, number | null] | null;
+  acknowledged: boolean;
+};
+
+export type SarsatReport = { beacons: SarsatBeacon[]; bursts: number; seconds: number };
+
 /** dsp/src/g3ruh.rs: Packet, an AX.25 frame at 9600 bit/s: who to whom, and what a frame to everybody (UI)
  *  says, as `text` or as `data` in hex. */
 export type Packet = {
@@ -1554,6 +1580,7 @@ export type Identified = {
   radar: RadarReport | null;
   v2x: V2xReport | null;
   dsc: DscReport | null;
+  sarsat: SarsatReport | null;
   packet: PacketReport | null;
   drm: DrmReport | null;
   cdr: CdrReport | null;

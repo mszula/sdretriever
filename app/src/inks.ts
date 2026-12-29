@@ -113,6 +113,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   hfdl: "vdl2",
   ais: "vdl2",
   dsc: "vdl2",
+  sarsat: "vdl2",
   drm: "dab",
   cdr: "dab",
   packet: "sensor",

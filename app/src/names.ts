@@ -8,6 +8,7 @@ import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { gsmName, operatorName } from "./plmn.ts";
 import { eotFacts, pagerFacts, pagerName } from "./paging.ts";
 import { station } from "./dsc.ts";
+import { beaconName } from "./sarsat.ts";
 import { cdrName, programmeName } from "./cdr.ts";
 import { drmName, serviceName } from "./drm.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
@@ -139,6 +140,7 @@ function readings(e: Entry): string {
   if (i.pager) return pagerFacts(i.pager).join(", ");
   if (i.eot) return i.eot.units.map((u) => `${u.unit} ${eotFacts(u)[0]}`).join(", ");
   if (i.dsc) return [...new Set(i.dsc.calls.map((c) => station(c.from)))].join(", ");
+  if (i.sarsat) return i.sarsat.beacons.map(beaconName).join(", ");
   if (i.packet) return i.packet.stations.map((s) => s.call).join(", ");
   // the first label is the name already
   if (i.drm) return ["DRM", ...i.drm.services.map(serviceName).filter((n) => n !== drmName(i.drm!))].join(", ");

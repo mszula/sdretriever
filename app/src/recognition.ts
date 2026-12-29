@@ -5,6 +5,7 @@ import { nrNames } from "./carriers.ts";
 import type { Emitter, Identity } from "./inventory.ts";
 import type { CaptureTarget, DetectedSignal, Identified } from "./radio/protocol.ts";
 import { RADIOS, type RadioKind } from "./radio/radios.ts";
+import { isSarsat } from "./sarsat.ts";
 import { multiplexOf } from "./tv.ts";
 
 /** A detection to capture, and the known emitter it belongs to. `probe`: no detection, a look where the sweep cannot
@@ -42,10 +43,11 @@ export function lookProgress(kind: RadioKind, look: Look | undefined, now: numbe
 }
 
 /** Why a detection is not worth a capture (null: it is): too weak for the kind of radio that found it, or it flashed in
- *  a single sweep out of dozens, so a capture of a second or so would find nothing there. */
+ *  a single sweep out of dozens, so a capture of a second or so would find nothing there. A distress beacon does just
+ *  that, and gets a capture as long as it needs. */
 export function notWorth(s: DetectedSignal, kind: RadioKind): "weak" | "brief" | null {
   if (s.peak_db < RADIOS[kind].sweep.checkDb) return "weak";
-  if (s.kind === "bursts" && s.bursts < 2) return "brief";
+  if (s.kind === "bursts" && s.bursts < 2 && !isSarsat(s)) return "brief";
   return null;
 }
 
@@ -138,9 +140,10 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
 /** Between rounds that nothing urges (only bursts, or signals checked before) the radio sweeps at least this long. */
 export const CALM_MS = 120_000;
 
-/** A steady signal nobody has looked at yet: reason enough for a round as soon as the look is over. */
+/** A steady signal nobody has looked at yet, or a flash in the distress beacons' band: reason enough for a round as soon
+ *  as the look is over. */
 export function urges(c: Candidate): boolean {
-  return !c.e?.identity && c.s.kind !== "bursts";
+  return !c.e?.identity && (c.s.kind !== "bursts" || isSarsat(c.s));
 }
 
 /** What a capture of this signal is worth: the ones never looked at first, steady before bursts, then strong. */
