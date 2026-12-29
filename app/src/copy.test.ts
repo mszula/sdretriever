@@ -163,6 +163,16 @@ test("NAVTEX in both: a message once, its better copy", () => {
   assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
+test("radio amateurs in both: a station once, with what the later one lacks", () => {
+  const s = (call: string, last: number, locator: string | null) => ({ call, mode: "ft8", hz: 14_074e3, db: -10, locator, power: null, text: null, first: last - 1000, last });
+  const visit = (...hams: object[]) => ({ id: T, start: T, last: T, hams }) as unknown as Visit;
+  const here = visit(s("K1ABC", T, "FN42"));
+  const copy = visit(s("K1ABC", T + MIN, null), s("G0XYZ", T, null));
+  assert.deepEqual(joinVisits(here, copy).hams!.map((x) => [x.call, x.locator, x.first, x.last]), [["K1ABC", "FN42", T - 1000, T + MIN], ["G0XYZ", null, T - 1000, T]]);
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ call: "K1ABC", last: T })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
+});
+
 test("a device heard here and in the copy is one", () => {
   const d = (last: number, count: number) => ({ key: "a", last, count });
   assert.deepEqual(joined(d(T, 1), d(T + 1, 5)), d(T + 1, 5));

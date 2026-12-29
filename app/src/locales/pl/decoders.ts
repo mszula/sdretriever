@@ -286,6 +286,19 @@ export const decoders: Dict = {
   "{n} of 60 s": "{n} z 60 s",
   "waiting for a minute to begin": "czeka na początek minuty",
 
+  // Radio amateurs in FT8 and WSPR
+  "Radio amateurs (FT8, WSPR)": "Krótkofalowcy (FT8, WSPR)",
+  "Call signs, places and short messages that radio amateurs send across continents, read out of the noise.": "Znaki, miejsca i krótkie wiadomości, które krótkofalowcy wysyłają między kontynentami, odczytane z szumu.",
+  "Monitor FT8 and WSPR": "Nasłuchuj FT8 i WSPR",
+  "reading radio amateurs on {band}": "czyta krótkofalowców na {band}",
+  "Listening on {band}.": "Słucham na {band}.",
+  "Listening on {band}: {stations}, {countries}.": "Słucham na {band}: {stations}, {countries}.",
+  "{stations}, {countries}, last heard {ago}.": "{stations}, {countries}, ostatnio słychać {ago}.",
+  "all bands in turn": "wszystkie pasma po kolei",
+  "Map of radio amateurs": "Mapa krótkofalowców",
+  "{n} country": { one: "{n} kraj", few: "{n} kraje", many: "{n} krajów", other: "{n} kraju" },
+  "{n} more station": { one: "{n} stacja więcej", few: "{n} stacje więcej", many: "{n} stacji więcej", other: "{n} stacji więcej" },
+
   // NAVTEX
   "Broadcasts to ships (NAVTEX)": "Komunikaty dla statków (NAVTEX)",
   "Warnings, weather forecasts and rescue calls that coast stations send to ships as text.": "Ostrzeżenia, prognozy pogody i wezwania ratunkowe, które stacje brzegowe nadają statkom jako tekst.",

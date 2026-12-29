@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, before, test } from "node:test";
 
 import { clockReading } from "./clock.ts";
+import { hamsStops } from "./hams.ts";
 import { hfdlStops } from "./hfdl.ts";
 import { navtexStops } from "./navtex.ts";
 import { timecodeTuning } from "./timecode.ts";
@@ -96,6 +97,8 @@ const SIGNALS = {
   timecode: () => on.fake.aired(187e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
   // 490 and 518 kHz
   navtex: () => on.fake.aired(504e3, 96_000, on.dsp.synth_navtex(96_000, 0, 12), 0.1),
+  // FT8 and WSPR on 20 m, from a full quarter of an hour on
+  hams: () => on.fake.aired(14.085e6, 48_000, on.dsp.synth_hams(48_000, 0, 15), 0.1),
   station: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_ism(500_000, 0, 15.5, 4, 1), 0.1),
   remote: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_remote(500_000, 0, 8.8, 4, 1), 0.1),
   meter(hz: number) {
@@ -622,6 +625,17 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     assert.deepEqual([warning?.hz, harbour?.hz, warning?.lost, harbour?.lost], [518e3, 490e3, 0, 0]);
     assert.ok(warning!.text.startsWith("291130 UTC") && harbour!.text.startsWith("DEMO HARB"), JSON.stringify(summary.messages));
     host.send({ type: "stopNavtex" });
+    await unplug();
+  });
+
+  test(`${name}: radio amateurs in FT8`, { skip }, async () => {
+    const { radio, opened } = await open();
+    const [freqHz] = hamsStops(opened);
+    radio.onAir = [SIGNALS.hams()];
+    host.send({ type: "hams", freqHz });
+    const { summary } = await host.post("hams", 40_000, (m) => m.summary.read >= 3);
+    assert.ok(summary.stations.every((s) => s.mode === "ft8" && s.dial_hz === 14_074e3 && s.text?.includes(s.call)), JSON.stringify(summary));
+    host.send({ type: "stopHams" });
     await unplug();
   });
 

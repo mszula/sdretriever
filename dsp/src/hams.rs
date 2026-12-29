@@ -1,0 +1,227 @@
+//! Radio amateurs in FT8 and WSPR, both at once: the channels of either that a stream holds, and who was heard in them.
+
+use std::f64::consts::TAU;
+
+use rustfft::num_complex::Complex32;
+use serde::Serialize;
+
+use crate::{ft8, ft8_message, wspr, wspr_message};
+
+/// Who was heard. Times in seconds of the stream.
+#[derive(Clone, Debug, Serialize)]
+pub struct Station {
+    pub call: String,
+    /// "ft8" or "wspr".
+    pub mode: &'static str,
+    /// Where its mode is on the band.
+    pub dial_hz: f64,
+    /// The last strength, against the noise in 2500 Hz.
+    pub db: f32,
+    /// Where it says it is: a square of 2° by 1°, or a smaller one.
+    pub locator: Option<String>,
+    /// The power it says it has, dBm. Only in WSPR.
+    pub power_dbm: Option<i32>,
+    /// The last message in FT8.
+    pub text: Option<String>,
+    /// Transmissions heard.
+    pub count: u32,
+    pub first_s: f64,
+    pub last_s: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Summary {
+    /// The last heard at the end.
+    pub stations: Vec<Station>,
+    /// Transmissions read, those that don't say who sends them too.
+    pub read: u32,
+}
+
+/// More stations than this are not kept: they are the app's by then.
+const MOST: usize = 300;
+/// Pieces of work a second of the stream: more than the busiest band has. There is a limit so that a stream isn't held up
+/// by many at once.
+const STEPS_PER_S: f64 = 150.0;
+
+pub struct Listener {
+    fs: f64,
+    samples: u64,
+    ft8: Vec<ft8::Channel>,
+    wspr: Vec<wspr::Channel>,
+    names: ft8_message::Calls,
+    beacons: wspr_message::Calls,
+    steps: f64,
+    pub summary: Summary,
+}
+
+impl Listener {
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self {
+            fs,
+            samples: 0,
+            ft8: ft8::DIALS_HZ.into_iter().filter(|&d| ft8::Channel::fits(fs, center_hz, d)).map(|d| ft8::Channel::new(fs, center_hz, d)).collect(),
+            wspr: wspr::DIALS_HZ.into_iter().filter(|&d| wspr::Channel::fits(fs, center_hz, d)).map(|d| wspr::Channel::new(fs, center_hz, d)).collect(),
+            names: Default::default(),
+            beacons: Default::default(),
+            steps: 0.0,
+            summary: Summary::default(),
+        }
+    }
+
+    /// The computer's clock: the next even minute, when the beacons' two minutes begin, is `s` seconds after the beginning
+    /// of the stream. They are read sooner so, and just as well with a clock that is wrong.
+    pub fn even_minute_in(&mut self, s: f64) {
+        self.wspr.iter_mut().for_each(|c| c.due(s + 1.0));
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.samples as f64 / self.fs
+    }
+
+    /// New samples; returns how many transmissions were read in them.
+    pub fn push(&mut self, iq: &[Complex32]) -> usize {
+        self.samples += iq.len() as u64;
+        self.steps = self.steps.fract() + iq.len() as f64 / self.fs * STEPS_PER_S;
+        let steps = self.steps as usize;
+        let (mut said, mut seen) = (Vec::new(), Vec::new());
+        self.ft8.iter_mut().for_each(|c| c.push(iq, steps, &mut self.names, &mut said));
+        self.wspr.iter_mut().for_each(|c| c.push(iq, steps, &mut self.beacons, &mut seen));
+        let read = said.len() + seen.len();
+        self.summary.read += read as u32;
+        for d in said {
+            let Some(call) = d.message.from else { continue };
+            self.heard(Station {
+                call, mode: "ft8", dial_hz: d.dial_hz, db: d.db, locator: d.message.locator, power_dbm: None, text: Some(d.message.text), count: 1, first_s: d.at_s, last_s: d.at_s,
+            });
+        }
+        for d in seen {
+            let Some(call) = d.report.call else { continue };
+            self.heard(Station {
+                call, mode: "wspr", dial_hz: d.dial_hz, db: d.db, locator: d.report.locator, power_dbm: Some(d.report.power), text: None, count: 1, first_s: d.at_s, last_s: d.at_s,
+            });
+        }
+        read
+    }
+
+    fn heard(&mut self, mut now: Station) {
+        let all = &mut self.summary.stations;
+        if let Some(i) = all.iter().position(|s| s.call == now.call && s.dial_hz == now.dial_hz) {
+            let old = all.remove(i);
+            // most messages have no place in them, and one of six characters comes after one of four or the other way round
+            let closer = |l: &Option<String>| l.as_ref().map_or(0, String::len);
+            let moved = old.locator.as_ref().zip(now.locator.as_ref()).is_some_and(|(a, b)| a[..4] != b[..4]);
+            if !moved && closer(&old.locator) > closer(&now.locator) {
+                now.locator = old.locator;
+            }
+            now.count += old.count;
+            now.first_s = old.first_s.min(now.first_s);
+        } else if all.len() >= MOST {
+            all.remove(0);
+        }
+        all.push(now);
+    }
+}
+
+/// Where the demo's receiver is tuned.
+pub const DEMO_HZ: f64 = 14.085e6;
+
+/// Contacts of the demo: who calls, who answers, their places, their frequencies above the dial and strengths. The call
+/// signs are made up: those that end in a Q code aren't given to anybody.
+const CONTACTS: [([&str; 2], [&str; 2], [f64; 2], [f64; 2]); 6] = [
+    (["DL5QRP", "JA1QSO"], ["JO62", "PM95"], [812.0, 815.5], [-6.0, -14.0]),
+    (["W1QTH", "EA8QRX"], ["FN42", "IL18"], [1204.0, 1240.0], [-11.0, -3.0]),
+    (["PY2QSB", "VK3QRN"], ["GG66", "QF22"], [1533.0, 1533.0], [-15.0, -17.0]),
+    (["ZS6QRT", "SM0QSY"], ["KG33", "JO89"], [1871.0, 640.0], [-12.0, -9.0]),
+    (["VU2QTC", "G4QRO"], ["MK83", "IO91"], [2210.0, 2212.0], [-16.0, -5.0]),
+    (["4X1QRL", "LU4QSL"], ["KM72", "GF05"], [455.0, 2604.0], [-10.0, -18.0]),
+];
+const BEACONS: [(&str, f64, f64); 4] = [("VE3QRG FN03 23", 1432.0, -22.0), ("ZL1QSK RF73 37", 1487.0, -27.0), ("OH2QRV KP20 20", 1521.0, -19.0), ("TF3QTR HP94 30", 1566.0, -24.0)];
+
+/// What the demo hears in the `seconds` from `start_s` on: contacts in FT8, each from the call to the goodbye and then
+/// again, and four beacons.
+pub fn demo(start_s: f64, seconds: f64, fs: f64) -> Vec<Complex32> {
+    let mut g = crate::voice::Lcg(start_s as u64 + 1);
+    let noise = 0.06;
+    let mut out: Vec<Complex32> = (0..(seconds * fs) as usize).map(|_| Complex32::new(noise * g.next(), noise * g.next())).collect();
+    // either part of it is even from −0.5 to 0.5, a twelfth on average when squared
+    let floor = noise as f64 * noise as f64 / 6.0 * 2500.0 / fs;
+    let strength = |db: f64| (floor * 10f64.powf(db / 10.0)).sqrt() as f32;
+    let mut add = |begins: f64, symbols: &[u8], symbol_s: f64, hz: f64, db: f64| {
+        // a tone goes round a whole number of times more than another in a symbol, so each begins where the last ended
+        let from = ((begins - start_s) * fs).max(0.0) as usize;
+        for (i, o) in out.iter_mut().enumerate().skip(from) {
+            let t = start_s + i as f64 / fs - begins;
+            let Some(&s) = symbols.get((t / symbol_s) as usize) else { break };
+            *o += Complex32::from_polar(strength(db), (TAU * ((hz - DEMO_HZ) * t + s as f64 * (t / symbol_s).fract()) % TAU) as f32);
+        }
+    };
+    let near = |every: f64| (start_s / every).floor() as i64 - 1..=((start_s + seconds) / every) as i64;
+    for slot in near(15.0).filter(|s| *s >= 0) {
+        for (k, (calls, places, hz, db)) in CONTACTS.iter().enumerate() {
+            // one begins later than the other, and a pause comes after each
+            let at = (slot as usize + 3 * k) % 8;
+            let ([a, b], who) = (calls, at % 2);
+            let text = match at {
+                0 => format!("CQ {a} {}", places[0]),
+                1 => format!("{a} {b} {}", places[1]),
+                2 => format!("{b} {a} {:+03}", db[1]),
+                3 => format!("{a} {b} R{:+03}", db[0]),
+                4 => format!("{b} {a} RR73"),
+                5 => format!("{a} {b} 73"),
+                _ => continue,
+            };
+            let bits = ft8_message::write(&text).unwrap();
+            add(slot as f64 * 15.0 + 0.5, &ft8::tones(&bits), 0.16, 14.074e6 + hz[who], db[who]);
+        }
+    }
+    for slot in near(120.0).filter(|s| *s >= 0) {
+        for (text, hz, db) in BEACONS {
+            add(slot as f64 * 120.0 + 1.0, &wspr_message::symbols(wspr_message::write(text).unwrap()), 8192.0 / 12_000.0, 14.0956e6 + hz, db);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_is_a_band_at_night() {
+        let fs = 48e3;
+        let mut l = Listener::new(fs, DEMO_HZ);
+        assert_eq!((l.ft8.len(), l.wspr.len()), (1, 1));
+        (0..124).for_each(|s| {
+            l.push(&demo(s as f64, 1.0, fs));
+        });
+        let of = |call: &str| l.summary.stations.iter().find(|s| s.call == call).unwrap_or_else(|| panic!("{call}"));
+        for (calls, places, _, db) in CONTACTS {
+            for k in 0..2 {
+                let s = of(calls[k]);
+                assert_eq!((s.mode, s.locator.as_deref(), s.dial_hz), ("ft8", Some(places[k]), 14.074e6), "{s:?}");
+                assert!(s.count > 1 && s.text.as_ref().unwrap().contains(calls[k]) && (s.db as f64 - db[k]).abs() < 3.0, "{s:?}");
+            }
+        }
+        for (text, _, db) in BEACONS {
+            let mut words = text.split(' ');
+            let s = of(words.next().unwrap());
+            assert_eq!((s.mode, s.locator.as_deref(), s.power_dbm), ("wspr", words.next(), words.next().unwrap().parse().ok()));
+            assert!((s.db as f64 - db).abs() < 3.0 && s.count == 1 && (s.last_s - 1.0).abs() < 0.2, "{s:?}");
+        }
+        assert_eq!(l.summary.stations.len(), 16);
+    }
+
+    #[test]
+    fn a_clock_brings_the_beacons_before_the_turn_is_over() {
+        let fs = 48e3;
+        // whenever the stream began
+        for ahead in [0.6, 4.1, 7.0] {
+            let mut l = Listener::new(fs, DEMO_HZ);
+            l.even_minute_in(ahead);
+            (0..118 + ahead as u32).for_each(|s| {
+                l.push(&demo(120.0 - ahead + s as f64, 1.0, fs));
+            });
+            assert_eq!(l.summary.stations.iter().filter(|s| s.mode == "wspr").count(), BEACONS.len(), "{ahead}");
+        }
+    }
+}

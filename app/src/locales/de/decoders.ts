@@ -259,6 +259,19 @@ export const decoders: Dict = {
   "{n} of 60 s": "{n} von 60 s",
   "waiting for a minute to begin": "wartet auf den Beginn einer Minute",
 
+  // Radio amateurs in FT8 and WSPR
+  "Radio amateurs (FT8, WSPR)": "Funkamateure (FT8, WSPR)",
+  "Call signs, places and short messages that radio amateurs send across continents, read out of the noise.": "Rufzeichen, Orte und kurze Nachrichten, die Funkamateure über Kontinente senden, aus dem Rauschen gelesen.",
+  "Monitor FT8 and WSPR": "FT8 und WSPR empfangen",
+  "reading radio amateurs on {band}": "liest Funkamateure auf {band}",
+  "Listening on {band}.": "Empfang auf {band}.",
+  "Listening on {band}: {stations}, {countries}.": "Empfang auf {band}: {stations}, {countries}.",
+  "{stations}, {countries}, last heard {ago}.": "{stations}, {countries}, zuletzt gehört {ago}.",
+  "all bands in turn": "alle Bänder nacheinander",
+  "Map of radio amateurs": "Karte der Funkamateure",
+  "{n} country": { one: "{n} Land", other: "{n} Länder" },
+  "{n} more station": { one: "{n} weitere Station", other: "{n} weitere Stationen" },
+
   // NAVTEX
   "Broadcasts to ships (NAVTEX)": "Meldungen an Schiffe (NAVTEX)",
   "Warnings, weather forecasts and rescue calls that coast stations send to ships as text.": "Warnungen, Wetterberichte und Notrufe, die Küstenfunkstellen als Text an Schiffe senden.",

@@ -61,12 +61,12 @@ The first run takes a few minutes, because it downloads rtl_433 and compiles it 
 
 | Radio | Range | What works |
 |---|---|---|
-| HackRF One | 1-6000 MHz, a full sweep in under a second | everything but what is below 1 MHz: the time signals, and NAVTEX's own channels |
-| HackRF Pro | 0.1-6000 MHz, not tested on hardware yet | the same as HackRF One, the time signals on 162 and 225 kHz, and NAVTEX on 490 and 518 kHz. It needs firmware 2026.01.3 or newer: older ones now and then deliver an inverted spectrum |
+| HackRF One | 1-6000 MHz, a full sweep in under a second | everything but what is below 1 MHz: the time signals, NAVTEX's own channels, and radio amateurs on 136 and 474 kHz |
+| HackRF Pro | 0.1-6000 MHz, not tested on hardware yet | the same as HackRF One, the time signals on 162 and 225 kHz, NAVTEX on 490 and 518 kHz, and radio amateurs on 136 and 474 kHz. It needs firmware 2026.01.3 or newer: older ones now and then deliver an inverted spectrum |
 | RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or digital TV decoding |
 | Airspy R2 and Mini | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
-| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, time signals; no DAB, ACARS, aircraft or radiosondes |
+| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, FT8 and WSPR, time signals; no DAB, ACARS, aircraft or radiosondes |
 
 You can connect several radios at once. A task goes to whichever one is free and can do it, so an RTL-SDR can play a
 station while the HackRF keeps scanning.
@@ -80,7 +80,7 @@ station while the HackRF keeps scanning.
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and GSM's messages to everybody |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
 | Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF, VDL2 and HFDL, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, weather reports for pilots, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |
-| Radio comms | TETRA, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, AIS, DSC, NAVTEX, POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts and positions, a radio's squelch tone or code, stations and ships on a map, warnings and forecasts for ships, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
+| Radio comms | TETRA, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, FT8 and WSPR, AIS, DSC, NAVTEX, POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts and positions, on short waves from other continents, a radio's squelch tone or code, stations and ships on a map, warnings and forecasts for ships, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
 | Devices | over 200 protocols through rtl_433, wireless M-Bus (868 and 169 MHz), LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread, Z-Wave, analogue video in FM | weather sensors, remotes, meters, mesh nodes, smart home networks, FPV drones and wireless cameras (not their picture) |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone

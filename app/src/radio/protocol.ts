@@ -83,6 +83,10 @@ export type ToRadio =
   /** Pause the sweep and read NAVTEX on every channel of it in the stream around `freqHz` (navtexStops). */
   | { type: "navtex"; freqHz: number }
   | { type: "stopNavtex" }
+  /** Pause the sweep and read radio amateurs' FT8 and WSPR, whatever of them is in the stream around `freqHz`
+   *  (hamsStops). */
+  | { type: "hams"; freqHz: number }
+  | { type: "stopHams" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -170,6 +174,9 @@ export type FromRadio =
   | { type: "navtexListening"; freqHz: number | null }
   /** Once a second while reading NAVTEX around `freqHz`. */
   | { type: "navtex"; freqHz: number; summary: NavtexSummary; seconds: number }
+  | { type: "hamsListening"; freqHz: number | null }
+  /** Once a second while reading FT8 and WSPR around `freqHz`. */
+  | { type: "hams"; freqHz: number; summary: HamsSummary; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -1538,6 +1545,14 @@ export type TimecodeSummary = {
 export type NavtexSummary = {
   on_air: { hz: number; off_hz: number; phasing: boolean }[];
   messages: { hz: number; id: string | null; text: string; at_s: number; last_s: number; chars: number; lost: number; open: boolean; whole: boolean }[];
+};
+
+/** dsp/src/hams.rs: Summary. Who was heard on this stream, the last at the end: `dial_hz` where their mode is on the band,
+ *  `db` against the noise in 2500 Hz, `text` the last message in FT8, `power_dbm` what WSPR says of the transmitter;
+ *  `read` counts the transmissions. */
+export type HamsSummary = {
+  stations: { call: string; mode: "ft8" | "wspr"; dial_hz: number; db: number; locator: string | null; power_dbm: number | null; text: string | null; count: number; first_s: number; last_s: number }[];
+  read: number;
 };
 
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,

@@ -6,6 +6,7 @@ import { afterEach, before, test } from "node:test";
 
 import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import type { Recording } from "./recordings.ts";
+import { hamsStops } from "./hams.ts";
 import { navtexStops } from "./navtex.ts";
 import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
@@ -253,6 +254,15 @@ test("NAVTEX in a narrow recording", { skip }, async () => {
   const { summary } = await host.post("navtex", 30_000, (m) => m.summary.messages.some((x) => x.whole));
   const [m] = summary.messages.filter((x) => x.whole);
   assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
+});
+
+test("radio amateurs in a narrow recording", { skip }, async () => {
+  const opened = await play({ centerHz: 14.085e6, sampleRate: 48_000, format: "ci8", samples: dsp.synth_hams(48_000, 0, 15) });
+  const [freqHz] = hamsStops(opened);
+  assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz);
+  host.send({ type: "hams", freqHz });
+  const { summary } = await host.post("hams", 60_000, (m) => m.summary.read >= 3);
+  assert.ok(summary.stations.every((s) => s.mode === "ft8" && s.dial_hz === 14_074e3), JSON.stringify(summary));
 });
 
 test("once its clock is known, its frequencies are on the true scale", { skip }, async () => {

@@ -1,7 +1,8 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
+import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -13,7 +14,7 @@ import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { meteorPass } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, HfdlSummary, NavtexSummary, Sonde, TimecodeSummary, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, HamsSummary, HfdlSummary, NavtexSummary, Sonde, TimecodeSummary, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -599,6 +600,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -650,6 +652,7 @@ function sense(freqHz: number) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -728,6 +731,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -773,6 +777,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -809,6 +814,7 @@ function startDmr(freqHz: number) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -849,6 +855,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -882,6 +889,7 @@ function startMeteor(freqHz: number) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
@@ -924,6 +932,7 @@ function startVdl2(channels: number[]) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -956,6 +965,7 @@ function startAcars(freqHz: number) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -999,6 +1009,7 @@ function startHfdl(freqHz: number) {
   stopHfdl(false, false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1044,6 +1055,7 @@ function startTimecode(freqHz: number) {
   stopHfdl(false);
   stopTimecode(false, false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1086,6 +1098,7 @@ function startNavtex(freqHz: number) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false, false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1111,6 +1124,52 @@ function stopNavtex(resume = true, announce = true) {
   untune(resume);
 }
 
+let hamsTimer: ReturnType<typeof setInterval> | null = null;
+let hamsListener: HamsListener | null = null;
+const HAMS_HZ = 14.085e6;
+
+/** Twelve made-up radio amateurs and four beacons on 20 m in synthetic 48 kS/s, a second at a time and by the clock, as
+ *  real ones are; the other bands are closed. */
+function startHams(freqHz: number) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false);
+  stopTimecode(false);
+  stopNavtex(false);
+  stopHams(false, false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  tuneTo(freqHz, 2e6);
+  const fs = 48e3;
+  const open = Math.abs(freqHz - HAMS_HZ) < 1e6;
+  const h = new HamsListener(fs, open ? HAMS_HZ : freqHz, evenMinuteIn(Date.now()));
+  hamsListener = h;
+  // the band repeats itself every quarter of an hour
+  let second = Math.floor(Date.now() / 1000) % 900;
+  post({ type: "hamsListening", freqHz });
+  hamsTimer = setInterval(() => {
+    if (open) h.push(synth_hams(fs, second++, 1));
+    post({ type: "hams", freqHz, summary: h.summary() as HamsSummary, seconds: h.seconds() });
+  }, 1000);
+}
+
+function stopHams(resume = true, announce = true) {
+  if (!hamsTimer) return;
+  clearInterval(hamsTimer);
+  hamsTimer = null;
+  hamsListener?.free();
+  hamsListener = null;
+  if (announce) post({ type: "hamsListening", freqHz: null });
+  untune(resume);
+}
+
 let aisTimer: ReturnType<typeof setInterval> | null = null;
 let aisListener: AisListener | null = null;
 
@@ -1127,6 +1186,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
@@ -1239,6 +1299,7 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   stopHfdl(false);
   stopTimecode(false);
   stopNavtex(false);
+  stopHams(false);
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
@@ -1359,6 +1420,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopTimecode") stopTimecode(true, false);
   else if (m.type === "navtex") startNavtex(m.freqHz);
   else if (m.type === "stopNavtex") stopNavtex(true, false);
+  else if (m.type === "hams") startHams(m.freqHz);
+  else if (m.type === "stopHams") stopHams(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
@@ -1381,6 +1444,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopHfdl(false);
     stopTimecode(false);
     stopNavtex(false);
+    stopHams(false);
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);

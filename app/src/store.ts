@@ -29,6 +29,7 @@ import { ACARS_HZ } from "./acars.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
+import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -61,6 +62,7 @@ import type {
   HfdlSummary,
   TimecodeSummary,
   NavtexSummary,
+  HamsSummary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -186,6 +188,7 @@ function alive(m: FromRadio): boolean {
     case "hfdl":
     case "timecode":
     case "navtex":
+    case "hams":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -203,6 +206,7 @@ function alive(m: FromRadio): boolean {
     case "hfdlListening":
     case "timecodeListening":
     case "navtexListening":
+    case "hamsListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -438,6 +442,22 @@ export type NavtexSession = {
   startedAt: number;
 };
 
+/** Reading radio amateurs' FT8 and WSPR, one band after another or one alone; who was heard goes on the visit's list
+ *  (inventory.visit.hams). */
+export type HamsSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  summary: HamsSummary;
+  /** Seconds at this stop, and at those before it. */
+  seconds: number;
+  before: number;
+  live: boolean;
+  /** When the stream of this stop started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Following a Meteor-M pass for its pictures; the picture goes on the card it was started from. */
 export type MeteorSession = {
   radio: RadioId;
@@ -605,6 +625,7 @@ export type Snapshot = {
   hfdl: HfdlSession | null;
   timecode: TimecodeSession | null;
   navtex: NavtexSession | null;
+  hams: HamsSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
@@ -731,6 +752,7 @@ class Store {
     hfdl: null,
     timecode: null,
     navtex: null,
+    hams: null,
     ais: null,
     meteor: null,
     skyHeard: null,
@@ -1010,6 +1032,10 @@ class Store {
       void this.keepNavtex(s.navtex);
       this.set({ navtex: null });
     }
+    if (s.hams?.radio === id) {
+      void this.keepHams(s.hams);
+      this.set({ hams: null });
+    }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1158,6 +1184,7 @@ class Store {
     if (s.hfdl?.radio === id) return "hfdl";
     if (s.timecode?.radio === id) return "timecode";
     if (s.navtex?.radio === id) return "navtex";
+    if (s.hams?.radio === id) return "hams";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1218,6 +1245,7 @@ class Store {
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
     if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
     if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
+    if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1501,6 +1529,26 @@ class Store {
         // each message as it ends, and one that is still coming now and then
         if (ended(m.summary) !== ended(n.summary) || Date.now() - this.navtexSavedAt > 15_000) void this.keepNavtex(next);
         if (n.stops.length > 1 && next.seconds - next.heardS > NAVTEX_QUIET_S) this.nextNavtexStop(next);
+        break;
+      }
+      case "hamsListening":
+        if (this.snap.hams?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepHams(this.snap.hams);
+          this.set({ hams: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.hams.freqHz) {
+          this.set({ hams: { ...this.snap.hams, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "hams": {
+        const h = this.snap.hams;
+        // a last word from the band before may still come
+        if (h?.radio !== id || !h.live || m.freqHz !== h.freqHz) break;
+        const next = { ...h, summary: m.summary, seconds: m.seconds };
+        this.set({ hams: next });
+        if (m.summary.read !== h.summary.read) void this.keepHams(next);
+        if (h.stops.length > 1 && hadItsTurn(h.startedAt, Date.now())) this.nextHamsStop(next);
         break;
       }
       case "aisListening":
@@ -2919,6 +2967,63 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- radio amateurs ----------
+
+  /** A frequency of FT8 or WSPR to ask about (canDo, whyNot): the first one within reach. */
+  get hamsHz(): number {
+    return HAMS_HZ.find((hz) => this.canDo("hams", hz)) ?? HAMS_HZ[0];
+  }
+
+  /** The stops of the radio that reads them, or would, from the lowest band up. */
+  hamsBands(): number[] {
+    const id = this.snap.hams?.radio ?? this.radiosFor("hams", this.hamsHz)[0];
+    return id ? hamsStops(this.snap.radios[id]).sort((a, b) => a - b) : [];
+  }
+
+  /** Reads FT8 and WSPR on `only` this stop of a radio's (hamsStops), or on all in turn; the sweep pauses meanwhile. */
+  listenHams(only: number | null = null) {
+    const cur = this.snap.hams;
+    const id = this.takeRadio("hams", only ?? this.hamsHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepHams(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopHams" });
+    }
+    const stops = only === null ? hamsStops(this.snap.radios[id]) : [only];
+    this.tuneHams({ radio: id, stops, freqHz: stops[0], before: 0 });
+  }
+
+  private tuneHams(at: Pick<HamsSession, "radio" | "stops" | "freqHz" | "before">) {
+    this.set({ hams: { ...at, summary: { stations: [], read: 0 }, seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "hams", freqHz: at.freqHz });
+  }
+
+  /** On to the next band. */
+  private nextHamsStop(h: HamsSession) {
+    this.tuneHams({ radio: h.radio, stops: h.stops, freqHz: h.stops[(h.stops.indexOf(h.freqHz) + 1) % h.stops.length], before: h.before + h.seconds });
+  }
+
+  endHams() {
+    const h = this.snap.hams;
+    if (!h) return;
+    this.toRadio(h.radio, { type: "stopHams" });
+    void this.keepHams(h);
+    this.set({ hams: null });
+    this.freed(h.radio);
+  }
+
+  /** The radio amateurs of the visit, with this session's among them. */
+  hamsHeard(h = this.snap.hams): HamStation[] {
+    const kept = this.inventory.visit?.hams;
+    return h?.summary.stations.length ? addHams(kept, h.summary, h.startedAt) : (kept ?? []);
+  }
+
+  private async keepHams(h: HamsSession) {
+    if (!h.summary.stations.length) return;
+    await this.inventory.saveHams(this.hamsHeard(h));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -3209,7 +3314,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.hams || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3463,6 +3568,7 @@ class Store {
     if (this.snap.hfdl) this.endHfdl();
     if (this.snap.timecode) this.endTimecode();
     if (this.snap.navtex) this.endNavtex();
+    if (this.snap.hams) this.endHams();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

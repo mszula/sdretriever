@@ -29,12 +29,16 @@ const ISO: Record<number, string> = {
 
 let names: { locale: string; of: Intl.DisplayNames } | null = null;
 
+/** The name of a country with this ISO code in the interface language. */
+export function regionName(iso: string): string {
+  if (names?.locale !== locale()) names = { locale: locale(), of: new Intl.DisplayNames([locale()], { type: "region" }) };
+  return names.of.of(iso) ?? iso;
+}
+
 /** The country's name in the interface language, or "country 901" for a code not in the table. */
 export function country(mcc: number): string {
   const code = ISO[mcc];
-  if (!code) return tr("country {mcc}", { mcc });
-  if (names?.locale !== locale()) names = { locale: locale(), of: new Intl.DisplayNames([locale()], { type: "region" }) };
-  return names.of.of(code) ?? code;
+  return code ? regionName(code) : tr("country {mcc}", { mcc });
 }
 
 /** The region of a network's country. ITU Region 1 (Europe, Africa, the Middle East, Russia and Central Asia)

@@ -193,10 +193,18 @@ export function compass(deg: number): string {
   return DIRECTIONS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]();
 }
 
-/** Distance and bearing from a to b, metres and degrees from north. */
+/** Distance and bearing from a to b, metres and degrees from north, as if the ground were flat: up to some hundreds of kilometres. */
 export function offset(a: { lat: number; lon: number }, b: { lat: number; lon: number }): { m: number; deg: number } {
   const kx = M_PER_DEG_LON * Math.cos((((a.lat + b.lat) / 2) * Math.PI) / 180);
   const dx = (b.lon - a.lon) * kx;
   const dy = (b.lat - a.lat) * M_PER_DEG_LAT;
   return { m: Math.hypot(dx, dy), deg: ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360 };
+}
+
+/** The same over the round Earth, the shortest way. */
+export function farOffset(a: { lat: number; lon: number }, b: { lat: number; lon: number }): { m: number; deg: number } {
+  const [p, q, d] = [a.lat, b.lat, b.lon - a.lon].map((x) => (x * Math.PI) / 180);
+  const h = Math.sin((q - p) / 2) ** 2 + Math.cos(p) * Math.cos(q) * Math.sin(d / 2) ** 2;
+  const deg = Math.atan2(Math.sin(d) * Math.cos(q), Math.cos(p) * Math.sin(q) - Math.sin(p) * Math.cos(q) * Math.cos(d));
+  return { m: 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h))), deg: ((deg * 180) / Math.PI + 360) % 360 };
 }

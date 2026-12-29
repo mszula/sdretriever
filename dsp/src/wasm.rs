@@ -2844,6 +2844,41 @@ pub fn synth_navtex(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
     to_cs8(&crate::navtex::demo(start_s, seconds, fs))
 }
 
+/// Radio amateurs in FT8 and WSPR, on every channel of either that a stream holds.
+#[wasm_bindgen]
+pub struct HamsListener {
+    inner: crate::hams::Listener,
+}
+
+#[wasm_bindgen]
+impl HamsListener {
+    #[wasm_bindgen(constructor)]
+    /// `even_minute_in`: how many seconds after the beginning of the stream the computer's clock is at an even minute.
+    pub fn new(fs: f64, center_hz: f64, even_minute_in: f64) -> Self {
+        let mut inner = crate::hams::Listener::new(fs, center_hz);
+        inner.even_minute_in(even_minute_in);
+        Self { inner }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's radio amateurs on 20 m from `start_s`, as cs8 at `fs` around 14.085 MHz.
+#[wasm_bindgen]
+pub fn synth_hams(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
+    to_cs8(&crate::hams::demo(start_s, seconds, fs))
+}
+
 /// AIS on both its channels, from a stream tuned to `center_hz`: ships, shore stations and buoys.
 #[wasm_bindgen]
 pub struct AisListener {

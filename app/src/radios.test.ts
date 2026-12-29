@@ -10,7 +10,7 @@ import { aside, nearest, nearestStep, reaches, unreached, type Range } from "./r
 
 const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor"];
 /** What reaches short waves. */
-const SHORT_WAVES = ["hfdl", "navtex"];
+const SHORT_WAVES = ["hfdl", "navtex", "hams"];
 /** What only a radio that reaches long waves may offer. */
 const LONG_WAVES = ["timecode"];
 const RTL_IDS =
