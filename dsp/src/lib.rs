@@ -58,6 +58,7 @@ pub mod m17;
 pub mod mbus;
 pub mod meteor;
 pub mod msumr;
+pub mod navtex;
 pub mod nbiot;
 pub mod nfm;
 pub mod radar;

@@ -1,7 +1,7 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures and time signals. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, time signals and NAVTEX. A radio runs one at a time (radio-worker.ts), and a new one ends the one
 // before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HfdlListener, MeteorListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -20,6 +20,7 @@ import type {
   ListenSettings,
   MeteorPicture,
   MeteorSummary,
+  NavtexSummary,
   Sonde,
   TimecodeSummary,
   ToRadio,
@@ -42,6 +43,7 @@ export const STATE = {
   acars: (freqHz: number | null): FromRadio => ({ type: "acarsListening", freqHz }),
   hfdl: (freqHz: number | null): FromRadio => ({ type: "hfdlListening", freqHz }),
   timecode: (freqHz: number | null): FromRadio => ({ type: "timecodeListening", freqHz }),
+  navtex: (freqHz: number | null): FromRadio => ({ type: "navtexListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
 };
@@ -62,6 +64,7 @@ export const STOPS = {
   stopAcars: "acars",
   stopHfdl: "hfdl",
   stopTimecode: "timecode",
+  stopNavtex: "navtex",
   stopAis: "ais",
   stopMeteor: "meteor",
 } satisfies Partial<Record<ToRadio["type"], Kind>>;
@@ -350,6 +353,13 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
         make: ({ fs, centerHz }) => new TimecodeListener(fs, centerHz),
         heard: (t) => ({ type: "timecode", summary: t.summary() as TimecodeSummary, seconds: t.seconds() }),
+      });
+    // every channel in the stream
+    case "navtex":
+      return decoding(kit, "navtex", m.freqHz, {
+        tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new NavtexListener(fs, centerHz),
+        heard: (n) => ({ type: "navtex", freqHz: m.freqHz, summary: n.summary() as NavtexSummary, seconds: n.seconds() }),
       });
     // both channels, the frequency halfway between them
     case "ais":

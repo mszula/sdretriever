@@ -39,6 +39,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (snap.acars?.radio === r.id) return { phase: "decode", text: tr("decoding ACARS messages from aircraft") };
   if (snap.hfdl?.radio === r.id) return { phase: "decode", text: tr("decoding HFDL around {freq}", { freq: f(snap.hfdl.freqHz) }) };
   if (snap.timecode?.radio === r.id) return { phase: "decode", text: tr("listening to time signals") };
+  if (snap.navtex?.radio === r.id) return { phase: "decode", text: tr("reading NAVTEX around {freq}", { freq: f(snap.navtex.freqHz) }) };
   if (snap.ais?.radio === r.id) return { phase: "decode", text: tr("decoding AIS messages from ships") };
   if (r.recording) {
     return {

@@ -5,6 +5,7 @@ import type { AcarsHeard } from "./acars.ts";
 import type { AisHeard } from "./ais.ts";
 import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
+import type { NavtexMessage } from "./navtex.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -28,6 +29,8 @@ export type Visit = {
   hfdl?: HfdlHeard;
   /** The time signals heard in it. */
   timecode?: TimecodeHeard[];
+  /** What coast stations broadcast to ships (NAVTEX), the latest first. */
+  navtex?: NavtexMessage[];
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
 };

@@ -688,6 +688,7 @@ real one.
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
+| NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
 | Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, where they are and how fast they go | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
 
@@ -740,6 +741,17 @@ keeps a call only when its format agrees in two copies and the check character h
 distress), what is proposed and the working channel. A distress alert, and the relays and acknowledgements that follow
 it, also say where the ship is, to a minute of arc, and when it was there. It has been checked on synthetic calls
 only, and on the recordings here for false finds.
+
+Coast stations broadcast warnings, forecasts and rescue calls to all ships as text: NAVTEX, on 518 kHz in English, on 490
+and 4209.5 kHz in the language of the country, and in the same form on the channels of maritime safety information on
+short waves (ITU-R M.540, with the code of M.476). It is FSK at 100 bit/s, 170 Hz between the tones. A character is seven
+bits with four of one kind, sent twice, 280 ms apart. `navtex.rs` looks for the frequency and the bit where the second
+copies agree with the first, adds both copies up and takes the four strongest bits of the sum, so there is no CRC to go
+by: a character that isn't clear is shown as `*`, and a message without a clear name has none. On synthetic signals, all
+of a message is there from 10 dB in the 100 Hz of a bit, 1 % of the characters are lost at 8 dB and 4 % at 7 dB. The
+first letter of a message's name is its station, and says when it sends again: on medium waves they take turns of ten
+minutes, every four hours. It has been checked on synthetic signals only, with noise, crackles, fading and a radio that is
+off, and on the recordings of short and long waves here for false finds: none of them has a NAVTEX station in it.
 
 Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
 frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the

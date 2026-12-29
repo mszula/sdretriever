@@ -158,6 +158,8 @@
 .rows .entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 14px; align-items: center; padding: 8px 0; }
 .rows .entry > div { min-width: 0; }
 .entry { overflow-wrap: anywhere; }
+.entry > p { grid-column: 1 / -1; }
+.telex { white-space: pre-wrap; overflow-wrap: anywhere; }
 .morse { letter-spacing: 0.12em; }
 .code { display: block; padding: 8px 10px; border-radius: var(--radius-field); background: var(--groove); font-size: 13px; line-height: 18px; overflow-x: auto; white-space: pre; user-select: all; }
 .ramp { flex: none; width: 96px; height: 8px; }

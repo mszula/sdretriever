@@ -7,9 +7,10 @@ import { afterEach, before, test } from "node:test";
 
 import { clockReading } from "./clock.ts";
 import { hfdlStops } from "./hfdl.ts";
+import { navtexStops } from "./navtex.ts";
 import { timecodeTuning } from "./timecode.ts";
 import type { FromIsm, ToIsm } from "./radio/ism.worker.ts";
-import type { FromRadio, Identified, ListenSettings, ScanSettings, ToRadio } from "./radio/protocol.ts";
+import type { FromRadio, Identified, ListenSettings, NavtexSummary, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import { kindOf } from "./radio/radios.ts";
 import type { FakeAirspy, FakeAirspyHf } from "./testing/fake-airspy.ts";
 import { noRtl433, noWasm, WorkerHost } from "./testing/worker-host.ts";
@@ -93,6 +94,8 @@ const SIGNALS = {
   hfdl: () => on.fake.aired(8.96e6, 250_000, on.dsp.synth_hfdl(250_000, 2), 0.1),
   // DCF77, MSF, ALS162 and e-CzasPL from a full hour on
   timecode: () => on.fake.aired(187e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
+  // 490 and 518 kHz
+  navtex: () => on.fake.aired(504e3, 96_000, on.dsp.synth_navtex(96_000, 0, 12), 0.1),
   station: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_ism(500_000, 0, 15.5, 4, 1), 0.1),
   remote: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_remote(500_000, 0, 8.8, 4, 1), 0.1),
   meter(hz: number) {
@@ -144,8 +147,8 @@ async function hearsDmr(freqHz: number) {
 /** A call in another mode, which the same session listens for. */
 async function hearsVoice(freqHz: number, mode: string, call: string) {
   host.send({ type: "dmr", freqHz });
-  // one of which only the end was heard has no names
-  const named = (m: Dmr) => m.voice.calls.find((c) => c.from !== null);
+  // one of which only the end was heard has no names, or one of the two
+  const named = (m: Dmr) => m.voice.calls.find((c) => c.from !== null && c.to !== null);
   const heard = await host.post("dmr", 10_000, (m) => named(m) !== undefined);
   const { voice, summary } = heard;
   assert.deepEqual(voice.modes, [mode]);
@@ -602,6 +605,23 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     assert.ok(Math.abs(summary.stations[0].unix_s - 1_796_252_400) <= 6);
     assert.deepEqual(summary.beats.map((b) => b.id), ["MSF", "DCF77", "ALS162"]);
     host.send({ type: "stopTimecode" });
+    await unplug();
+  });
+
+  test(`${name}: NAVTEX on both its channels`, { skip }, async () => {
+    const { radio, opened } = await open();
+    const [freqHz, ...more] = navtexStops(opened);
+    assert.deepEqual(more, []);
+    radio.onAir = [SIGNALS.navtex()];
+    host.send({ type: "navtex", freqHz });
+    // twelve seconds over and over: the beginnings, once a message was heard from its name on
+    const named = (s: NavtexSummary) => ["FA12", "LA07"].map((id) => s.messages.find((m) => m.id === id && m.text.length > 9));
+    const { summary } = await host.post("navtex", 30_000, (m) => named(m.summary).every(Boolean));
+    assert.deepEqual(summary.on_air.map((s) => s.hz), [490e3, 518e3]);
+    const [warning, harbour] = named(summary);
+    assert.deepEqual([warning?.hz, harbour?.hz, warning?.lost, harbour?.lost], [518e3, 490e3, 0, 0]);
+    assert.ok(warning!.text.startsWith("291130 UTC") && harbour!.text.startsWith("DEMO HARB"), JSON.stringify(summary.messages));
+    host.send({ type: "stopNavtex" });
     await unplug();
   });
 

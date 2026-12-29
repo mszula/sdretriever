@@ -6,6 +6,7 @@ import { afterEach, before, test } from "node:test";
 
 import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import type { Recording } from "./recordings.ts";
+import { navtexStops } from "./navtex.ts";
 import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
 
@@ -242,6 +243,16 @@ test("time signals in a recording narrower than the decoder's stream", { skip },
   const { summary } = await host.post("timecode", 15_000, (m) => m.summary.stations.length > 0);
   assert.deepEqual(summary.stations.map((s) => [s.id, s.hz]), [["e-CzasPL", 225e3]]);
   assert.ok(Math.abs(summary.stations[0].unix_s - 1_796_252_400) <= 9);
+});
+
+test("NAVTEX in a narrow recording", { skip }, async () => {
+  const opened = await play({ centerHz: 504e3, sampleRate: 96_000, format: "ci8", samples: dsp.synth_navtex(96_000, 0, 24) });
+  const [freqHz] = navtexStops(opened);
+  assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz);
+  host.send({ type: "navtex", freqHz });
+  const { summary } = await host.post("navtex", 30_000, (m) => m.summary.messages.some((x) => x.whole));
+  const [m] = summary.messages.filter((x) => x.whole);
+  assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
 });
 
 test("once its clock is known, its frequencies are on the true scale", { skip }, async () => {

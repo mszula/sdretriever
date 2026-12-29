@@ -28,6 +28,7 @@ import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHear
 import { ACARS_HZ } from "./acars.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
+import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -59,6 +60,7 @@ import type {
   AcarsMessage,
   HfdlSummary,
   TimecodeSummary,
+  NavtexSummary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -183,6 +185,7 @@ function alive(m: FromRadio): boolean {
     case "acars":
     case "hfdl":
     case "timecode":
+    case "navtex":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -199,6 +202,7 @@ function alive(m: FromRadio): boolean {
     case "acarsListening":
     case "hfdlListening":
     case "timecodeListening":
+    case "navtexListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -419,6 +423,21 @@ export type TimecodeSession = {
   startedAt: number;
 };
 
+/** Reading NAVTEX, one stop after another; the messages go on the visit's list (inventory.visit.navtex). */
+export type NavtexSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  summary: NavtexSummary;
+  /** Seconds at this stop, and when a station was last on the air there. */
+  seconds: number;
+  heardS: number;
+  live: boolean;
+  /** When the stream of this stop started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Following a Meteor-M pass for its pictures; the picture goes on the card it was started from. */
 export type MeteorSession = {
   radio: RadioId;
@@ -585,6 +604,7 @@ export type Snapshot = {
   acars: AcarsSession | null;
   hfdl: HfdlSession | null;
   timecode: TimecodeSession | null;
+  navtex: NavtexSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
@@ -710,6 +730,7 @@ class Store {
     acars: null,
     hfdl: null,
     timecode: null,
+    navtex: null,
     ais: null,
     meteor: null,
     skyHeard: null,
@@ -985,6 +1006,10 @@ class Store {
     if (s.acars?.radio === id) this.set({ acars: null });
     if (s.hfdl?.radio === id) this.set({ hfdl: null });
     if (s.timecode?.radio === id) this.set({ timecode: null });
+    if (s.navtex?.radio === id) {
+      void this.keepNavtex(s.navtex);
+      this.set({ navtex: null });
+    }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1132,6 +1157,7 @@ class Store {
     if (s.acars?.radio === id) return "acars";
     if (s.hfdl?.radio === id) return "hfdl";
     if (s.timecode?.radio === id) return "timecode";
+    if (s.navtex?.radio === id) return "navtex";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1191,6 +1217,7 @@ class Store {
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
     if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
+    if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1452,6 +1479,28 @@ class Store {
         const count = (x: TimecodeSummary) => x.stations.reduce((n, s) => n + s.count, 0);
         this.set({ timecode: { ...t, summary: m.summary, seconds: m.seconds } });
         if (count(m.summary) > count(t.summary)) void this.keepTimecode(m.summary, t.startedAt);
+        break;
+      }
+      case "navtexListening":
+        if (this.snap.navtex?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepNavtex(this.snap.navtex);
+          this.set({ navtex: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.navtex.freqHz) {
+          this.set({ navtex: { ...this.snap.navtex, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "navtex": {
+        const n = this.snap.navtex;
+        // a last word from the stop before may still come
+        if (n?.radio !== id || !n.live || m.freqHz !== n.freqHz) break;
+        const next = { ...n, summary: m.summary, seconds: m.seconds, heardS: m.summary.on_air.length ? m.seconds : n.heardS };
+        this.set({ navtex: next });
+        const ended = (s: NavtexSummary) => s.messages.filter((x) => !x.open).length;
+        // each message as it ends, and one that is still coming now and then
+        if (ended(m.summary) !== ended(n.summary) || Date.now() - this.navtexSavedAt > 15_000) void this.keepNavtex(next);
+        if (n.stops.length > 1 && next.seconds - next.heardS > NAVTEX_QUIET_S) this.nextNavtexStop(next);
         break;
       }
       case "aisListening":
@@ -2814,6 +2863,62 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- NAVTEX ----------
+
+  /** A frequency of NAVTEX to ask about (canDo, whyNot): the first one within reach. */
+  get navtexHz(): number {
+    return NAVTEX_HZ.find((hz) => this.canDo("navtex", hz)) ?? NAVTEX_HZ[0];
+  }
+
+  private navtexSavedAt = 0;
+
+  /** Reads NAVTEX on medium waves, or on short ones for a radio that begins above them; the sweep pauses meanwhile. */
+  listenNavtex() {
+    const cur = this.snap.navtex;
+    const id = this.takeRadio("navtex", this.navtexHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepNavtex(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopNavtex" });
+    }
+    const stops = navtexStops(this.snap.radios[id]);
+    this.tuneNavtex({ radio: id, stops, freqHz: stops[0] });
+  }
+
+  private tuneNavtex(at: Pick<NavtexSession, "radio" | "stops" | "freqHz">) {
+    this.navtexSavedAt = Date.now();
+    this.set({ navtex: { ...at, summary: { on_air: [], messages: [] }, seconds: 0, heardS: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "navtex", freqHz: at.freqHz });
+  }
+
+  /** Nobody sends here: on to the next channel. */
+  private nextNavtexStop(n: NavtexSession) {
+    void this.keepNavtex(n);
+    this.tuneNavtex({ radio: n.radio, stops: n.stops, freqHz: n.stops[(n.stops.indexOf(n.freqHz) + 1) % n.stops.length] });
+  }
+
+  endNavtex() {
+    const n = this.snap.navtex;
+    if (!n) return;
+    this.toRadio(n.radio, { type: "stopNavtex" });
+    void this.keepNavtex(n);
+    this.set({ navtex: null });
+    this.freed(n.radio);
+  }
+
+  /** The messages of the visit, with this session's among them. */
+  navtexHeard(n = this.snap.navtex): NavtexMessage[] {
+    const kept = this.inventory.visit?.navtex;
+    return n?.summary.messages.length ? addNavtex(kept, n.summary, n.startedAt) : (kept ?? []);
+  }
+
+  private async keepNavtex(n: NavtexSession) {
+    if (!n.summary.messages.length) return;
+    this.navtexSavedAt = Date.now();
+    await this.inventory.saveNavtex(this.navtexHeard(n));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -3104,7 +3209,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3357,6 +3462,7 @@ class Store {
     if (this.snap.acars) this.endAcars();
     if (this.snap.hfdl) this.endHfdl();
     if (this.snap.timecode) this.endTimecode();
+    if (this.snap.navtex) this.endNavtex();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

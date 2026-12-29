@@ -80,6 +80,9 @@ export type ToRadio =
   /** Pause the sweep and read the time signals of long waves in the stream around `freqHz` (timecodeTuning). */
   | { type: "timecode"; freqHz: number }
   | { type: "stopTimecode" }
+  /** Pause the sweep and read NAVTEX on every channel of it in the stream around `freqHz` (navtexStops). */
+  | { type: "navtex"; freqHz: number }
+  | { type: "stopNavtex" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -164,6 +167,9 @@ export type FromRadio =
   | { type: "timecodeListening"; freqHz: number | null }
   /** Once a second while reading time signals. */
   | { type: "timecode"; summary: TimecodeSummary; seconds: number }
+  | { type: "navtexListening"; freqHz: number | null }
+  /** Once a second while reading NAVTEX around `freqHz`. */
+  | { type: "navtex"; freqHz: number; summary: NavtexSummary; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -1524,6 +1530,14 @@ export type TimecodeReading = {
 export type TimecodeSummary = {
   stations: (TimecodeReading & { count: number; at_s: number })[];
   beats: { id: TimecodeReading["id"]; hz: number; seconds: number[]; marked: boolean; missed: number }[];
+};
+
+/** dsp/src/navtex.rs: Summary. Stations on the air now, `phasing` between messages, and the last messages: `id` the
+ *  station's letter, the subject's and two digits, null when it was missed; `*` in the text for a character lost; `open`
+ *  while it is coming, `whole` from its name to its end. */
+export type NavtexSummary = {
+  on_air: { hz: number; off_hz: number; phasing: boolean }[];
+  messages: { hz: number; id: string | null; text: string; at_s: number; last_s: number; chars: number; lost: number; open: boolean; whole: boolean }[];
 };
 
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
