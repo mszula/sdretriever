@@ -199,7 +199,8 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot; the data gives the transport stream: channels with their names, numbers (from the TVCT) and streams | `atsc.rs`, `atsc_data.rs`, `rs.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 6` |
 | DTMB: the frame headers and which of the three they are | `dtmb.rs` | `tv -- FILE.cs8 8` |
-| Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it, never the picture | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
+| Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
+| Its picture, in colour for PAL and NTSC, and its sound | `picture.rs` | `picture -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ OUT` writes the last picture and the sound |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 | Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz), ALS162 (162 kHz) and e-CzasPL (225 kHz): the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
@@ -345,11 +346,13 @@ the line rate, or a radar, has no such shape. The colour system comes from the c
 spectrum: PAL at 4.43 MHz (or PAL's pair of lines half the line rate either side of it), NTSC at 3.58 MHz, PAL-M and
 PAL-N near it. SECAM is not named, because its subcarriers sit on harmonics of the line rate, where the picture puts
 lines too. The sound subcarrier at 4.5, 5.5, 6.0 or 6.5 MHz, with the number of lines and the polarity of the sync,
-gives broadcast TV's system (B/G, I, D/K, L, M, N). Nothing rebuilds the picture: a camera's picture is someone's
-private life. The app tries it on a TV channel with no digital multiplex in it, and on any signal wider than 1.5 MHz
+gives broadcast TV's system (B/G, I, D/K, L, M, N). The app tries it on a TV channel with no digital multiplex in it, and on any signal wider than 1.5 MHz
 that nothing else has named. Analogue TV goes to the TV page, video in FM to Devices. Video in FM is real only on the
 bands that FPV, wireless cameras and amateur TV use (70 cm, 0.9 to 1.4, 2.4, 3.3 and 5 to 6 GHz); elsewhere it is
-taken for a mirror image. DVB-T2's P1 detector, which an analogue vision carrier used to pass, now also wants the
+taken for a mirror image. Such a signal is some 15 MHz wide, has no edges and moves with the picture, so a sweep finds
+only pieces of it, too narrow for the lines to show. On those bands the 10 MHz about the strongest piece that nothing has
+named are therefore looked at too, and the pieces within 7 MHz of a camera found there are that camera, one entry in the
+lists. DVB-T2's P1 detector, which an analogue vision carrier used to pass, now also wants the
 energy spread over its 384 carriers, and wants those to carry one of the patterns of S1 and of S2, as a signal that
 only happens to repeat itself does not. Checked on synthetic PAL, NTSC and black and white video with drift and noise, a
 DVB-T multiplex, noise and a tone, and on 49 real recordings of Wi-Fi, LTE, 5G, DVB-T2 and VHF, where it finds
@@ -363,6 +366,33 @@ line, and its line rate may be 0.3% off the standard's. The lines are counted be
 signal is said to come from a console and gets no broadcast system. The sweep breaks a TV channel into pieces (the
 vision carrier, the colour, the sound). When one of them turns out to be analogue TV, the pieces around it whose names
 nothing bore out get its name.
+
+`picture.rs` turns that signal into pictures and sound, live. In AM a loop follows the vision carrier every 128 samples,
+because a console's modulator wanders by kilohertz, and a filter with a slope through the carrier (Nyquist's) makes the
+rest of the lower sideband and the upper one add up to a flat video. Where both sidebands are whole, as from a console,
+the video is the envelope instead, so that a modulator whose phase moves with the brightness does no harm. In FM it is
+the discriminator's output, and the de-emphasis of CCIR 405 comes on when the edges of the sync overshoot, because some
+cameras send with the emphasis and some without.
+
+The start of every line comes from a loop that weighs the area before and after both edges of the sync, and goes on by
+itself through lines that noise has spoilt. A line counts when its sync is about as deep as the ones before. Three broad
+half-lines in a row begin a field, and whether they come at the start of a line or in the middle of one tells which field
+it is. A console's fields, all alike, are counted and then taken as they are. Each field gives one picture 640 pixels
+across: the lines of the other field stay where nothing moved, and are drawn between their neighbours where something did.
+
+The burst before each line gives the phase of the colour subcarrier. PAL turns one of its two parts over on every other
+line, which the burst shows too, and two lines averaged take a phase error out as a loss of colour rather than a wrong
+one. Without a steady burst the picture is black and white, and so is SECAM. While there is colour the brightness stops
+below the subcarrier. The sound is the FM carrier above the picture, one channel, and silent where there is no clean
+carrier. There is no AM sound (system L), no second sound channel and no NICAM.
+
+A TV channel takes 10 MS/s, a camera 20 MS/s, which only HackRF streams. An RTL-SDR or an Airspy tunes with the vision
+carrier near the lower edge of its 2.5 MS/s, where the brightness is, and gets a soft picture in black and white without
+sound. The decoder has a worker of its own. When the computer falls behind, a long piece of the stream is left out at
+once, because after each gap the lines have to be found again. The app shows a picture only when asked to, and keeps
+nothing of it. Checked on synthetic PAL, NTSC and black and white video in AM and FM with noise, clock drift, a frequency
+offset and gaps, and on recordings of a console in AM and of a wireless video sender in FM (PAL, with sound). Nobody has
+tried it live on a radio, nor on a recording of NTSC or of a broadcaster's AM.
 
 AM broadcasting exists only up to 26.1 MHz, so `am.rs` names an AM signal a broadcaster only below that, and only
 when its carrier stays up for the whole capture: two-way radio keys off between overs, and CB, just above, is voice.

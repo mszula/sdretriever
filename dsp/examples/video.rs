@@ -1,5 +1,5 @@
 //! Analogue video in a cs8 recording: broadcast TV in AM or a camera in FM, OFFSET_HZ from the centre and WIDTH_HZ wide.
-//! It prints the standard, never the picture:
+//! It prints the standard; the picture is `picture`'s:
 //!   cargo run --release --example video -- capture.cs8 FS OFFSET_HZ WIDTH_HZ
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::video::report;

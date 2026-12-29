@@ -36,6 +36,8 @@ export type Rates = {
   vdl2(channels: number[]): Place;
   /** The monitor of devices around a frequency, for a radio that hears more of the band than 2.4 MS/s of it. */
   sense?(freqHz: number): Place;
+  /** Analogue video, where not at the place `p` that a radio would take: a recording has the stream it has. */
+  picture?(p: Place): Place;
   /** Zigbee and Thread, a stretch of their band at a time: only for a radio whose worker can (hardware-radio.ts), and
    *  that delivers 20 MS/s, four of their channels. */
   stretch?: number;

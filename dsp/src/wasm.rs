@@ -452,7 +452,7 @@ struct Identified {
     packet: Option<crate::g3ruh::Report>,
     /// DRM on the long, medium and short waves: the multiplex and its services' labels.
     drm: Option<crate::drm::Report>,
-    /// Analogue video, AM or FM: its lines, colour and sound, never its picture.
+    /// Analogue video, AM or FM: its lines, colour and sound. The picture is `PictureListener`'s.
     video: Option<crate::video::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
     freq_hz: Option<f64>,
@@ -1254,6 +1254,25 @@ impl Identifier {
             for (o, off) in out.iter_mut().zip(offsets) {
                 if o.video.is_none() && unproven(o.classification.class) && (lo..hi).contains(&(off - v.carrier_offset_hz)) {
                     *o = Identified { freq_hz, video: Some(v.clone()), ..Identified::new(std::mem::take(&mut o.key), o.features.clone(), c.clone()) };
+                }
+            }
+        }
+        // A camera's FM takes a dozen megahertz and has no edges, and its spectrum moves with the picture: a sweep makes
+        // narrow pieces of it, and none is wide enough for its lines to show. So about the strongest piece that nobody
+        // has named, all there is is looked at at once
+        let beside = |o: &Identified, off: f64| unproven(o.classification.class) && classify::exists("fm_video", center_hz + off);
+        let found = out.iter().find(|o| o.classification.class == "fm_video").and_then(|o| Some((o.video.clone()?, o.classification.clone())));
+        let camera = found.or_else(|| {
+            let strongest = out.iter().zip(offsets).filter(|&(o, off)| fs >= 4e6 && beside(o, *off)).max_by(|a, b| a.0.features.snr_db.total_cmp(&b.0.features.snr_db))?;
+            let r = crate::video::report(&iq, fs, *strongest.1, 10e6).filter(|r| r.modulation == "fm")?;
+            let mut c = classify::Classification { evidence: Vec::new(), ..strongest.0.classification.clone() };
+            classify::confirm_video(&mut c, &r);
+            Some((r, c))
+        });
+        if let Some((v, c)) = camera {
+            for (o, off) in out.iter_mut().zip(offsets) {
+                if o.video.is_none() && beside(o, *off) && (off - v.carrier_offset_hz).abs() < 7e6 {
+                    *o = Identified { freq_hz: Some(center_hz + v.carrier_offset_hz), video: Some(v.clone()), ..Identified::new(std::mem::take(&mut o.key), o.features.clone(), c.clone()) };
                 }
             }
         }
@@ -2604,6 +2623,84 @@ impl SondeListener {
     }
 }
 
+/// The picture and the sound of analogue video, live (`picture.rs`): broadcast TV, consoles, cameras and drones.
+#[wasm_bindgen]
+pub struct PictureListener {
+    inner: crate::picture::Listener,
+    meta: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl PictureListener {
+    /// Video `offset_hz` from the centre of a stream at `fs`, about `width_hz` wide.
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64, width_hz: f64) -> Self {
+        Self { inner: crate::picture::Listener::new(fs, offset_hz, width_hz), meta: Vec::new() }
+    }
+
+    /// The next samples; how many pictures wait to be taken.
+    pub fn push(&mut self, cs8: &[u8]) -> usize {
+        self.inner.push(cs8);
+        self.inner.pictures.len()
+    }
+
+    /// `samples` of the stream were left out.
+    pub fn skip(&mut self, samples: f64) {
+        self.inner.skip(samples as u64);
+    }
+
+    /// The oldest picture waiting, as RGBA; `picture_meta` then tells about it.
+    pub fn picture(&mut self) -> Option<Vec<u8>> {
+        let p = self.inner.pictures.pop_front()?;
+        self.meta = vec![crate::picture::WIDTH as f64, p.height as f64, p.at_s];
+        Some(p.rgba)
+    }
+
+    /// Of the picture last taken: its width and height, and when it began in the stream, s.
+    pub fn picture_meta(&self) -> Vec<f64> {
+        self.meta.clone()
+    }
+
+    /// The sound since it was last taken, ±1 in one channel at `sound_rate`.
+    pub fn sound(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.inner.sound)
+    }
+
+    pub fn sound_rate(&self) -> f64 {
+        self.inner.sound_rate()
+    }
+
+    /// When the sound that `sound` is about to give began in the stream, s: the pictures go by the same clock.
+    pub fn sound_at(&self) -> f64 {
+        self.inner.sound_at_s()
+    }
+
+    pub fn status(&self) -> Result<JsValue, JsValue> {
+        self.inner.status().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's analogue transmitters, which keep sending: a TV channel with a test card, or a drone's camera.
+#[wasm_bindgen]
+pub struct PictureTransmitter {
+    inner: crate::picture::synth::Transmitter,
+}
+
+#[wasm_bindgen]
+impl PictureTransmitter {
+    /// `offset_hz`: the vision carrier's, or the middle of the camera's signal, from the centre of a stream at `fs`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(camera: bool, fs: f64, offset_hz: f64) -> Self {
+        use crate::picture::synth::Transmitter;
+        Self { inner: if camera { Transmitter::drone(fs, offset_hz, 6e6) } else { Transmitter::card(fs, offset_hz) } }
+    }
+
+    /// The next `samples` as cs8.
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        self.inner.next(samples)
+    }
+}
+
 /// The pictures of a Meteor-M pass, followed as it comes.
 #[wasm_bindgen]
 pub struct MeteorListener {
@@ -3140,6 +3237,30 @@ mod demo_tests {
             let c = &out[0].classification;
             assert_eq!((c.class, c.family), ("fm_video", family), "{centre}: {c:?}");
         }
+    }
+
+    /// What a sweep finds of a wireless camera are narrow pieces, in a wide capture or in one that holds only a part of its
+    /// FM. All are that camera, with its middle for their frequency; where nothing else is, nothing is found.
+    #[test]
+    fn a_camera_is_told_from_the_pieces_a_sweep_finds() {
+        let keys = || ["a", "b", "c"].map(String::from).to_vec();
+        for (fs, seconds) in [(20e6, 0.25), (4.56e6, 0.4)] {
+            // the narrow capture's filter leaves a part of it
+            let up = if fs < 10e6 { 4 } else { 1 };
+            let x = crate::video::synth::fm(fs * up as f64, 0.4e6, seconds, 625, true, 6.0, 3e6, 20e-6, 0.02, 6);
+            let x: Vec<Complex32> = if up > 1 { crate::filter::convolve_same(&x, &crate::filter::lowpass(97, 2e6, fs * up as f64)).into_iter().step_by(up).collect() } else { x };
+            let out = Identifier::new().identified(&to_cs8(&x), fs, 2414e6, &[-0.8e6, 0.3e6, 1.2e6], &[400e3, 250e3, 1.2e6], keys());
+            for o in &out {
+                assert_eq!(o.classification.class, "fm_video", "{fs} {}: {:?}", o.key, o.classification);
+                assert!((o.freq_hz.unwrap() - 2414.4e6).abs() < 1.5e6, "{fs}: {:?}", o.freq_hz);
+            }
+        }
+        // noise as uneven as a sum of a few uniform ones
+        let mut seed = 3u32;
+        let mut noise = || (0..4).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 8) as f32 / (1 << 24) as f32 - 0.5 }).sum::<f32>();
+        let x: Vec<Complex32> = (0..4_000_000).map(|_| Complex32::new(noise(), noise()) * 0.2).collect();
+        let out = Identifier::new().identified(&to_cs8(&x), 20e6, 2414e6, &[-0.8e6, 0.3e6, 1.2e6], &[400e3, 250e3, 1.2e6], keys());
+        assert!(out.iter().all(|o| o.video.is_none()));
     }
 
     /// A game console's modulator outside the TV channels, where the app has only narrow targets: its vision carrier in a

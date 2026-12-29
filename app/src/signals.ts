@@ -8,6 +8,7 @@ import type { DetectedSignal, RadioId, RdsStation } from "./radio/protocol.ts";
 import { DEFAULT_RADIO } from "./radio/radios.ts";
 import { ownLine } from "./recognition.ts";
 import { tvChannelCentre } from "./screens.ts";
+import { sameVideo } from "./video-pieces.ts";
 import { store, type BandPlan, type RadioState } from "./store.ts";
 
 export type Entry = {
@@ -102,7 +103,9 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
   for (const e of out) {
     const ch = e.identity?.channelHz;
     if (ch === undefined) {
-      rest.push(e);
+      const i = e.identity?.video ? rest.findIndex((x) => sameVideo(x, e)) : -1;
+      if (i < 0) rest.push(e);
+      else rest[i] = both(rest[i], e);
       continue;
     }
     const k = `${e.radio}|${ch}`;
@@ -111,9 +114,7 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
       byChannel.set(k, e);
       continue;
     }
-    // detected now if either piece is
-    const heardAt = prev.heardAt !== undefined && e.heardAt !== undefined ? Math.max(prev.heardAt, e.heardAt) : undefined;
-    byChannel.set(k, { ...(e.s.peak_db > prev.s.peak_db ? e : prev), s: joined(prev.s, e.s), heardAt });
+    byChannel.set(k, both(prev, e));
   }
   return [...byChannel.values(), ...rest];
 }
@@ -158,7 +159,13 @@ export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 
   // most recently heard
   out.sort((a, b) => b.emitter!.lastSeen - a.emitter!.lastSeen);
   const seen = new Set<string>();
+  const videos: Entry[] = [];
   return out.filter((e) => {
+    if (e.identity!.video && e.identity!.channelHz === undefined) {
+      if (videos.some((x) => sameVideo(x, e))) return false;
+      videos.push(e);
+      return true;
+    }
     const at = shownFreq(e);
     const tv = e.family === "tv" ? tvChannelCentre((e.s.freq_lo + e.s.freq_hi) / 2) : null;
     const k = `${e.identity!.class}|${tv ?? Math.round((e.identity!.lte?.freq_hz ?? at) / 2e5)}`;
@@ -166,6 +173,12 @@ export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 
     seen.add(k);
     return true;
   });
+}
+
+/** Two entries for one transmitter as one: the stronger, over both ranges, detected now if either is. */
+function both(a: Entry, b: Entry): Entry {
+  const heardAt = a.heardAt !== undefined && b.heardAt !== undefined ? Math.max(a.heardAt, b.heardAt) : undefined;
+  return { ...(b.s.peak_db > a.s.peak_db ? b : a), s: joined(a.s, b.s), heardAt };
 }
 
 /** Two detections of one transmitter as one: the stronger one's peak over both ranges. */

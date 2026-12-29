@@ -68,6 +68,10 @@ export type ToRadio =
   /** Pause the sweep and follow a Meteor-M pass on `freqHz` for its pictures. */
   | { type: "meteor"; freqHz: number }
   | { type: "stopMeteor" }
+  /** Pause the sweep and show analogue video: broadcast TV in AM, `freqHz` its vision carrier, or a camera's in FM
+   *  (`fm`), `freqHz` its middle. */
+  | { type: "picture"; freqHz: number; fm: boolean }
+  | { type: "stopPicture" }
   /** Pause the sweep and decode VDL2 on these channels (Hz, within 1 MHz of each other: the region's). */
   | { type: "vdl2"; channels: number[] }
   | { type: "stopVdl2" }
@@ -161,6 +165,7 @@ export type FromRadio =
   | { type: "dmrListening"; freqHz: number | null }
   | { type: "sondeListening"; freqHz: number | null }
   | { type: "meteorListening"; freqHz: number | null }
+  | { type: "picturing"; freqHz: number | null }
   | { type: "vdl2Listening"; on: boolean }
   | { type: "acarsListening"; freqHz: number | null }
   /** Once a second while decoding ACARS. */
@@ -187,6 +192,12 @@ export type FromRadio =
   | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
   | { type: "meteorPass"; summary: MeteorSummary; picture: MeteorPicture | null }
+  /** Analogue video as it comes: a picture for every field, RGBA, to be shown as 4:3, `atS` seconds into the stream. */
+  | { type: "pictureFrame"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; atS: number }
+  /** Its sound, one channel, by the same clock. */
+  | { type: "pictureSound"; samples: Float32Array<ArrayBuffer>; rate: number; atS: number }
+  /** Twice a second meanwhile; `dropped`: the share of the stream the decoder had no time for lately. */
+  | { type: "pictureStatus"; status: PictureStatus; dropped: number }
   /** Once a second while decoding digital voice: DMR, and the other modes. */
   | { type: "dmr"; summary: DmrSummary; recent: DmrBurst[]; voice: VoiceReport; seconds: number }
   /** Once a second while decoding APRS: stations heard this session and the last packets. */
@@ -890,7 +901,26 @@ export type AtscData = {
 /** dsp/src/dtmb.rs: Report, DTMB from the headers of its frames, `header` (420, 595 or 945) symbols long. */
 export type DtmbReport = { header: number; frames: number; sync_quality: number; bandwidth_mhz: number; seconds: number };
 
-/** dsp/src/video.rs: Report, analogue video told by its lines. Never the picture. */
+/** dsp/src/picture.rs: Status, how the reception of an analogue picture goes. */
+export type PictureStatus = {
+  /** What the signal is, once something was found. */
+  video: VideoReport | null;
+  /** The lines are in step: there is a picture. */
+  locked: boolean;
+  /** The colour system shown; null in black and white. */
+  colour: string | null;
+  sound_mhz: number | null;
+  /** The sound's carrier is good enough to hear. */
+  sound: boolean;
+  /** White over the noise. */
+  snr_db: number | null;
+  pictures: number;
+  /** The stream is too narrow for the colour. */
+  narrow: boolean;
+  seconds: number;
+};
+
+/** dsp/src/video.rs: Report, analogue video told by its lines. */
 export type VideoReport = {
   /** "am": broadcast TV (vestigial sideband); "fm": FPV and wireless cameras, amateur TV. */
   modulation: "am" | "fm";

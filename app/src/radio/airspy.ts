@@ -21,7 +21,7 @@ export const AIRSPY: RadioSpec = {
   name: "Airspy",
   usb: AIRSPY_USB_FILTERS,
   // what an R2 at 2.5 MS/s and a Mini at 3 MS/s can both do: the same as an RTL-SDR
-  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor"]),
+  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "picture"]),
   sweep: SOFTWARE_SWEEP,
   capture: {
     // 2.28 MS/s (5 × 456 kHz, so FM decimates evenly)

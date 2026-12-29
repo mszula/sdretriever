@@ -314,6 +314,11 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 /// mirror image of a strong signal elsewhere.
 const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
 
+/// Whether the service of a class is on `freq_hz` anywhere in the world.
+pub fn exists(class: &str, freq_hz: f64) -> bool {
+    service_ranges(class).is_none_or(|r| r.iter().any(|&(lo, hi)| (lo..=hi).contains(&(freq_hz / 1e6))))
+}
+
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
 pub fn realistic(c: &mut Classification, freq_hz: f64) {

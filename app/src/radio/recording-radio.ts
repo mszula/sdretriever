@@ -6,7 +6,7 @@ import { Retuner, RtlSweep } from "../dsp/pkg/sdretriever_dsp.js";
 import { floats, SAMPLE_BYTES, type Recording } from "../recordings.ts";
 import type { ToRadio } from "./protocol.ts";
 import { post, RadioWorker, textOf, type Capture, type Open, type Tuned } from "./radio-worker.ts";
-import { PULSE_RMS, TARGET_RMS, WIDE_RATES, type Band, type OnData, type Tuning } from "./reception.ts";
+import { PULSE_RMS, TARGET_RMS, WIDE_RATES, type Band, type OnData, type Rates, type Tuning } from "./reception.ts";
 import { ROW_MS } from "./recording.ts";
 import { STATE, type Kind, type Session } from "./sessions.ts";
 import { NARROW } from "./spec.ts";
@@ -25,6 +25,9 @@ const PIECE = 1 << 20;
 const PLAYED_S = 0.05;
 /** The longest capture that is made smaller as it comes (a VOR's), seconds. */
 const LONGEST_S = 20;
+
+/** Of a faster recording analogue video gets only its own part. */
+const MOST_PICTURE_FS = 20_500_000;
 
 /** `retuner`: makes what cuts the band out, null where it is the recording's own. `scale`: what brings its samples to the
  *  level asked for. `from`: the sample that was being played. */
@@ -60,7 +63,10 @@ class RecordingWorker extends RadioWorker<At> {
   protected readonly radarRms = PULSE_RMS;
 
   constructor() {
-    super({ max: Infinity, ...WIDE_RATES });
+    const rates: Rates = { max: Infinity, ...WIDE_RATES };
+    super(rates);
+    // as recorded: making it over would cost more than the picture does
+    rates.picture = (p) => (this.fs > MOST_PICTURE_FS ? p : { fs: this.fs, centerHz: this.centerHz });
   }
 
   // ---------- messages ----------

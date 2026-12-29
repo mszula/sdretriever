@@ -28,7 +28,7 @@ import { region } from "../region.ts";
 import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
-import { DAB_WIDTH_HZ, listenerAt, skyOf, store, useStore, type Watching } from "../store.ts";
+import { DAB_WIDTH_HZ, listenerAt, skyOf, store, useStore, type Picturing, type Watching } from "../store.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
@@ -52,6 +52,7 @@ import { openCard, PlayKey, Rows, Tool, type Row } from "./parts.tsx";
 import { ReachBlock } from "./Reach.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
 import { sondeFacts } from "./Sonde.tsx";
+import { AnaloguePlayer, pictureOf } from "./AnaloguePlayer.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
 import { Empty, IconButton, Key, LinkButton, PageHead, Part } from "./ui.tsx";
 import { useSmall } from "./Glass.tsx";
@@ -244,19 +245,80 @@ function Ensemble({ e, selected }: { e: Entry; selected?: Entry }) {
 }
 
 function TvSummary({ entries, selected }: Props) {
-  const { watching } = useStore();
+  const { watching, picturing } = useStore();
   const tv = entries.filter((e) => e.identity && e.family === "tv").sort(byFreq);
+  const analogue = tv.filter((e) => e.identity!.class === "analog_tv");
+  const multiplexes = tv.filter((e) => e.identity!.class !== "analog_tv");
   const channels = channelsOf(tv);
-  if (!tv.length && !watching) return <Nothing idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
+  const showing = picturing && !picturing.fm ? picturing : null;
+  if (!tv.length && !watching && !showing) return <Nothing idle={tr("TV multiplexes show up here. Start the scan.")} busy={tr("No multiplex yet.")} />;
   return (
     <>
       {watching && <OnTv w={watching} channels={channels} />}
+      {showing && <OnScreen p={showing} name={nameOnScreen(showing, analogue)} />}
       {channels.length > 0 && <Channels channels={channels} watching={watching} />}
-      {tv.length > 0 && (
-        <Part title={tr("Multiplexes")} note={trn(tv.length, "{n} multiplex", "{n} multiplexes")}>
-          <Rows selected={selected} items={tv.map((e) => ({ ...rowOf(e), name: tvName(e), sub: classLabel(e.identity!, e.rds), side: freqText((e.s.freq_lo + e.s.freq_hi) / 2) }))} />
+      {analogue.length > 0 && (
+        <Part title={tr("Analogue TV")} note={trn(analogue.length, "{n} channel", "{n} channels")}>
+          <AnalogueRows entries={analogue} selected={selected} name={tvName} />
         </Part>
       )}
+      {multiplexes.length > 0 && (
+        <Part title={tr("Multiplexes")} note={trn(multiplexes.length, "{n} multiplex", "{n} multiplexes")}>
+          <Rows selected={selected} items={multiplexes.map((e) => ({ ...rowOf(e), name: tvName(e), sub: classLabel(e.identity!, e.rds), side: freqText((e.s.freq_lo + e.s.freq_hi) / 2) }))} />
+        </Part>
+      )}
+    </>
+  );
+}
+
+/** The analogue picture being shown, with the key that ends it. */
+function OnScreen({ p, name }: { p: Picturing; name: string }) {
+  return (
+    <Part title={name} note={freqText(p.freqHz)}>
+      <div className="tv-watch">
+        <AnaloguePlayer p={p} />
+        <div className="tv-keys">
+          <Key light on icon="stop" onClick={() => store.endPicture()}>
+            {tr("Stop watching")}
+          </Key>
+        </div>
+      </div>
+    </Part>
+  );
+}
+
+const nameOnScreen = (p: Picturing, entries: Entry[]) => {
+  const e = entries.find((x) => pictureOf(x, p)?.here);
+  return e ? tvName(e) : tr("Analogue TV");
+};
+
+/** Analogue TV channels or cameras, each with a key to its picture. */
+function AnalogueRows({ entries, selected, name }: { entries: Entry[]; selected: Props["selected"]; name: (e: Entry) => string }) {
+  const { picturing } = useStore();
+  const list = entries.map((e) => ({ e, pic: pictureOf(e, picturing) }));
+  // said once over the list, not at every key
+  const why = [...new Set(list.map(({ pic }) => (picturing ? null : pic?.whyNot)).filter((x) => x != null))];
+  return (
+    <>
+      {why.map((reason) => (
+        <p key={reason} className="t-small muted">
+          {reason}
+        </p>
+      ))}
+      <Rows
+        selected={selected}
+        items={list.map(({ e, pic }) => {
+          const v = e.identity!.video;
+          return {
+            ...rowOf(e),
+            name: name(e),
+            sub: v && videoFacts(v).join(", "),
+            side: v ? when(v.at) : undefined,
+            now: !!pic?.here || undefined,
+            lead: pic ? <PlayKey watch playing={!!pic.here} name={name(e)} disabled={!!pic.whyNot} onPlay={pic.play} onStop={() => store.endPicture()} /> : undefined,
+          };
+        })}
+      />
     </>
   );
 }
@@ -887,6 +949,7 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
     }));
   return (
     <>
+      {snap.picturing?.fm && <OnScreen p={snap.picturing} name={tr("Analogue video")} />}
       <Part title={tr("Device monitoring")}>
         <p>
           {sensing
@@ -943,14 +1006,8 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
       )}
       {video.length > 0 && (
         <Part title={tr("Analogue video")} note={trn(video.length, "{n} transmitter", "{n} transmitters")}>
-          <Rows
-            selected={selected}
-            items={video.map((e) => {
-              const v = e.identity!.video;
-              return { ...rowOf(e), name: freqText(shownFreq(e)), sub: v && videoFacts(v).join(", "), side: v ? when(v.at) : undefined };
-            })}
-          />
-          <p className="t-small muted">{tr("FPV drones and wireless cameras. Only the standard is read, never the picture.")}</p>
+          <AnalogueRows entries={video} selected={selected} name={(e) => freqText(shownFreq(e))} />
+          <p className="t-small muted">{tr("FPV drones and wireless cameras.")}</p>
         </Part>
       )}
       {sensors.length > 0 && (

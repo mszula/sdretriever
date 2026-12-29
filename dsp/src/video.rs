@@ -6,7 +6,7 @@
 //! show the sync pulse itself, 4.7 µs wide by every standard. Colour (PAL or NTSC, not SECAM) and sound come from their
 //! subcarriers.
 //!
-//! What a camera sees is never rebuilt: only the standard is reported.
+//! This only tells what the signal is. The picture and the sound are in `picture.rs`, which begins with this report.
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
@@ -147,6 +147,12 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Optio
         negative: l.negative,
         carrier_offset_hz: carrier,
     })
+}
+
+/// The line rate that a measured one stands for: a standard's, or a console's.
+pub(crate) fn nominal_line(line_hz: f64) -> f64 {
+    let all = [LINE_625, LINE_525, LINE_525_MONO].into_iter().chain(CONSOLES.iter().map(|&(hz, _)| hz));
+    all.min_by(|a, b| (line_hz - a).abs().total_cmp(&(line_hz - b).abs())).unwrap_or(LINE_625)
 }
 
 /// The kind of lines (625 or 525) of a console or a home computer that draws `line_hz` lines a second.
@@ -345,7 +351,7 @@ fn sync(prof: &[f64], line_hz: f64) -> Option<(f64, f64, bool)> {
 }
 
 /// A power spectrum, averaged over the capture.
-struct Psd {
+pub(crate) struct Psd {
     p: Vec<f64>,
     fs: f64,
 }
@@ -353,7 +359,7 @@ struct Psd {
 impl Psd {
     const N: usize = 16384;
 
-    fn of(x: &[Complex32], fs: f64) -> Psd {
+    pub(crate) fn of(x: &[Complex32], fs: f64) -> Psd {
         let fft = FftPlanner::new().plan_fft_forward(Self::N);
         let w = crate::sweep::hann(Self::N);
         let mut p = vec![0f64; Self::N];
@@ -378,7 +384,7 @@ impl Psd {
         (a..=c).map(|k| k.rem_euclid(Self::N as isize) as usize)
     }
 
-    fn peak(&self, lo: f64, hi: f64) -> Option<(f64, f64)> {
+    pub(crate) fn peak(&self, lo: f64, hi: f64) -> Option<(f64, f64)> {
         self.range(lo, hi).max_by(|&a, &b| self.p[a].total_cmp(&self.p[b])).map(|k| (self.hz(k), self.p[k]))
     }
 
@@ -430,10 +436,10 @@ struct Subcarriers {
     sound: Vec<(f32, f64)>,
 }
 
-const PAL_HZ: f64 = 4_433_618.75;
-const NTSC_HZ: f64 = 3_579_545.45;
-const PAL_M_HZ: f64 = 3_575_611.49;
-const PAL_N_HZ: f64 = 3_582_056.25;
+pub(crate) const PAL_HZ: f64 = 4_433_618.75;
+pub(crate) const NTSC_HZ: f64 = 3_579_545.45;
+pub(crate) const PAL_M_HZ: f64 = 3_575_611.49;
+pub(crate) const PAL_N_HZ: f64 = 3_582_056.25;
 const SOUND_MHZ: [f32; 4] = [4.5, 5.5, 6.0, 6.5];
 
 impl Subcarriers {

@@ -6,7 +6,7 @@ export const RTLSDR: RadioSpec = {
   name: "RTL-SDR",
   usb: RTL_USB_FILTERS,
   // every decoder runs at 2–2.4 MS/s, within what the stick delivers; IQ recording only for narrow signals (maxRecordFs)
-  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "hfdl", "navtex", "hams"]),
+  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "hfdl", "navtex", "hams", "picture"]),
   sweep: SOFTWARE_SWEEP,
   capture: {
     // 2.28 MS/s (5 × 456 kHz, so FM decimates evenly); the RTL2832U filter leaves about ±0.9 MHz of it usable

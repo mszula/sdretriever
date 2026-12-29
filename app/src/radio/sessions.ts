@@ -1,5 +1,5 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, time signals, NAVTEX and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one
 // before. A new decoder is added here, for all radios.
 import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { evenMinuteIn } from "../hams.ts";
@@ -7,6 +7,7 @@ import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
+import { PictureChain, picturePlace } from "./picture-chain.ts";
 import { TvChain } from "./tv-chain.ts";
 import type {
   AcarsSummary,
@@ -49,6 +50,7 @@ export const STATE = {
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
+  picture: (freqHz: number | null): FromRadio => ({ type: "picturing", freqHz }),
 };
 
 /** A kind of session: the type of the message that asks for it. */
@@ -71,6 +73,7 @@ export const STOPS = {
   stopHams: "hams",
   stopAis: "ais",
   stopMeteor: "meteor",
+  stopPicture: "picture",
 } satisfies Partial<Record<ToRadio["type"], Kind>>;
 
 type Asked = Extract<ToRadio, { type: Kind }>;
@@ -240,6 +243,28 @@ function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Sessio
   };
 }
 
+/** Analogue video: broadcast TV by its vision carrier, or a camera's FM by its middle. */
+function picturing({ freqHz, fm }: Extract<ToRadio, { type: "picture" }>, { rates, post }: Kit): Session {
+  let chain: PictureChain | null = null;
+  return {
+    kind: "picture",
+    tuning() {
+      const p = picturePlace(freqHz, fm, rates.max);
+      return { ...(rates.picture?.(p) ?? p), rms: TARGET_RMS, bursts: false };
+    },
+    begin(at) {
+      // a stream that started over goes on into the same decoder, which finds the lines again
+      chain ??= new PictureChain(freqHz, fm, at, post);
+      post(STATE.picture(freqHz));
+    },
+    push: (b) => chain?.push(b),
+    free() {
+      chain?.free();
+      chain = null;
+    },
+  };
+}
+
 const SENSE_FS = 2_400_000; // ±1.08 MHz usable
 const SENSE_OFFSET_HZ = 300e3;
 /** Where to tune to monitor `freqHz` at that rate: 300 kHz below it, off the DC spike. On Europe's 868 MHz band higher
@@ -301,6 +326,8 @@ export function sessionFor(m: Asked, kit: Kit): Session {
       return listening(m, kit);
     case "watch":
       return watching(m, kit);
+    case "picture":
+      return picturing(m, kit);
     case "sense":
       return rates.stretch && wpanRange(m.freqHz) ? sensingWpan(m.freqHz, rates.stretch, kit) : sensing(m.freqHz, kit);
     // Mode S

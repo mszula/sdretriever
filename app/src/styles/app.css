@@ -122,6 +122,9 @@
 .tv { margin: 0 0 8px; display: grid; gap: 6px; }
 .tv-screen { position: relative; aspect-ratio: 16 / 9; background: var(--chassis); border-radius: var(--radius-key); overflow: hidden; }
 .tv-screen canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* 4:3, whatever the pixels; the edges, where half lines and the first transients are, stay out as on a set */
+.tv-screen.analogue { aspect-ratio: 4 / 3; }
+.tv-screen.analogue canvas { object-fit: fill; transform: scale(1.025); }
 .tv-watch { display: grid; gap: 4px; max-width: 760px; border-radius: var(--radius-key); }
 .tv-keys { display: flex; gap: 8px; align-items: center; }
 .tv-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--on-chassis-2); }

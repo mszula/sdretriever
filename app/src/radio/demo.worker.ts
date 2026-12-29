@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
@@ -9,6 +9,7 @@ import { DabChain } from "./dab-chain.ts";
 import { TvChain } from "./tv-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
+import { PictureChain, picturePlace } from "./picture-chain.ts";
 import { LiveSpectrum } from "./live.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
@@ -69,6 +70,9 @@ const SCENE: Emitter[] = [
   { mhz: 169.43125, widthKhz: 8, db: 24, duty: 0.15 }, // gas meter, Wireless M-Bus mode N at 2.4 kbit/s
   { mhz: 153.35, widthKhz: 16, db: 22, duty: 0.6 }, // and FLEX at 1600 symbols/s
   { mhz: 554, widthKhz: 7600, db: 26, duty: 1 },
+  { mhz: 575.25, widthKhz: 150, db: 33, duty: 1 }, // an analogue TV channel: its vision carrier, the picture and the sound
+  { mhz: 577.5, widthKhz: 6000, db: 19, duty: 1 },
+  { mhz: 580.75, widthKhz: 100, db: 24, duty: 1 },
   { mhz: 626, widthKhz: 7600, db: 22, duty: 1 },
   { mhz: 666, widthKhz: 7600, db: 20, duty: 1 }, // an older DVB-T multiplex
   { mhz: 777.76, widthKhz: 9000, db: 26, duty: 1 }, // 5G, band n28
@@ -276,6 +280,8 @@ const DRM_HZ = 13.81e6;
 const AM_STATION_HZ = 9.42e6;
 /** The FPV camera's channel (F1 of the usual 5.8 GHz raster). */
 const FPV_HZ = 5740e6;
+/** The vision carrier of the analogue TV channel, on the lower part of channel 34. */
+const ANALOGUE_TV_HZ = 575.25e6;
 /** Just before the demo meter calls (every 8 s, from the third second on). */
 const METER_T0 = 2.8;
 /** Just before the demo gas meter calls (every 15 s, from the sixth second on). */
@@ -472,6 +478,13 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     captured(id, synth_dvbt(666e6 - centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
+  // the analogue TV channel, whole or its vision carrier alone
+  if (Math.abs(ANALOGUE_TV_HZ - centerHz) < fs / 2 - 300e3) {
+    const tx = new PictureTransmitter(false, fs, ANALOGUE_TV_HZ - centerHz);
+    captured(id, tx.next(Math.round(fs * seconds)), fs, centerHz, 20);
+    tx.free();
+    return;
+  }
   // DAB: the scene's two ensembles (blocks 12A and 12D) when the capture is at DAB's rate
   const dab = [223.936e6, 229.072e6].findIndex((f) => Math.abs(f - centerHz) < 0.8e6);
   if (dab >= 0 && fs === 2_048_000) {
@@ -604,6 +617,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
   const dab = settings.mode === "dab";
   tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
@@ -656,6 +670,7 @@ function sense(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz - SENSE_OFFSET, SENSE_FS);
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
   if (wpanRange(freqHz)) {
@@ -735,6 +750,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz, 2e6);
   sky = around ?? DEMO_SKY;
   const t = new AdsbTracker();
@@ -781,6 +797,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const a = new AprsListener(2e6, 300e3);
@@ -818,6 +835,7 @@ function startDmr(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const fs = 250e3;
   const tape = (VOICES.find((v) => Math.abs(v.hz - freqHz) < 10e3)?.synth ?? synth_dmr)(fs, 50e3, 12, 7);
@@ -859,6 +877,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
   const fs = 250e3;
@@ -893,6 +912,7 @@ function startMeteor(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
+  stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const fs = 600e3;
   const m = { listener: new MeteorListener(fs, 100e3), tx: new MeteorTransmitter(fs, 100e3, 11) };
@@ -916,6 +936,59 @@ function stopMeteor(resume = true, announce = true) {
   untune(resume);
 }
 
+let pictureTimer: ReturnType<typeof setInterval> | null = null;
+let picture: { chain: PictureChain; tx: PictureTransmitter } | null = null;
+
+/** The demo's analogue TV channel or its drone's camera on air, into the chain that a radio's worker has. */
+function startPicture(freqHz: number, fm: boolean) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false);
+  stopTimecode(false);
+  stopNavtex(false);
+  stopHams(false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  stopPicture(false, false);
+  const at = picturePlace(freqHz, fm, 20e6);
+  tuneTo(at.centerHz, at.fs);
+  const p = { chain: new PictureChain(freqHz, fm, at, post), tx: new PictureTransmitter(fm, at.fs, (fm ? FPV_HZ : ANALOGUE_TV_HZ) - at.centerHz) };
+  picture = p;
+  post({ type: "picturing", freqHz });
+  const t0 = performance.now();
+  let made = 0;
+  pictureTimer = setInterval(() => {
+    let due = ((performance.now() - t0) / 1000) * at.fs - made;
+    // a tab in the background is woken once a second: what it could not send then is lost
+    if (due > at.fs / 2) {
+      made += due - at.fs / 10;
+      due = at.fs / 10;
+    }
+    for (; due >= 131_072; due -= 131_072) {
+      p.chain.push(p.tx.next(131_072));
+      made += 131_072;
+    }
+  }, 10);
+}
+
+function stopPicture(resume = true, announce = true) {
+  if (!pictureTimer) return;
+  clearInterval(pictureTimer);
+  pictureTimer = null;
+  picture?.chain.free();
+  picture?.tx.free();
+  picture = null;
+  if (announce) post({ type: "picturing", freqHz: null });
+  untune(resume);
+}
+
 let vdl2Timer: ReturnType<typeof setInterval> | null = null;
 let vdl2Listener: Vdl2Listener | null = null;
 
@@ -936,6 +1009,7 @@ function startVdl2(channels: number[]) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(Math.min(...channels) - 200e3, 2e6);
   const fs = 250e3;
   const v = new Vdl2Listener(fs, Float64Array.from([50e3]));
@@ -969,6 +1043,7 @@ function startAcars(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 1e6;
   const a = new AcarsListener(fs, freqHz);
@@ -1013,6 +1088,7 @@ function startHfdl(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 250e3;
   const h = new HfdlListener(fs, 8.96e6);
@@ -1059,6 +1135,7 @@ function startTimecode(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 300e3;
   const t = new TimecodeListener(fs, 187e3);
@@ -1102,6 +1179,7 @@ function startNavtex(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 96e3;
   const n = new NavtexListener(fs, 504e3);
@@ -1146,6 +1224,7 @@ function startHams(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 48e3;
   const open = Math.abs(freqHz - HAMS_HZ) < 1e6;
@@ -1190,6 +1269,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
+  stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   sky = around ?? DEMO_SKY;
   const fs = 1e6;
@@ -1303,6 +1383,7 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
+  stopPicture(false);
   const fs = (widthHz * 8) / 7;
   tuneTo(freqHz, fs);
   tvOn = true;
@@ -1426,6 +1507,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
   else if (m.type === "stopMeteor") stopMeteor(true, false);
+  else if (m.type === "picture") startPicture(m.freqHz, m.fm);
+  else if (m.type === "stopPicture") stopPicture(true, false);
   // nothing to power: it says what a HackRF would
   else if (m.type === "antennaPower") post({ type: "antennaPower", on: m.on });
   else if (m.type === "clock") {
@@ -1448,6 +1531,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);
+    stopPicture(false);
     lastScan = null;
     deferred = false;
     hold = false;

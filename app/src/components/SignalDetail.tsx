@@ -61,6 +61,7 @@ import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
 import { PlayKey, Reads, Rows } from "./parts.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
+import { AnaloguePlayer, usePicture } from "./AnaloguePlayer.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
 import { WeatherList } from "./Weather.tsx";
 import { MeteorBlock } from "./Meteor.tsx";
@@ -85,6 +86,8 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   // measured around the frequency the capture found, or the sweep's range
   const { freqHz, widthHz } = identity ?? {};
   const [lo, hi] = freqHz !== undefined && widthHz !== undefined ? [freqHz - widthHz / 2, freqHz + widthHz / 2] : [s.freq_lo, s.freq_hi];
+  // the TV and device pages show the picture themselves
+  const { page } = useRoute();
   const rds = snap.listening && snap.listening.emitterId === emitter?.id ? (snap.listening.station ?? entry.rds) : entry.rds;
   const canRecognize = store.canRecognize(s);
   const trackingHere = snap.tracking && Math.abs(snap.tracking.freqHz - s.freq) < 2e6 ? snap.tracking : null;
@@ -115,6 +118,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
   const dab = useDab(dabHz, emitter?.id);
   const tv = useTv(identity?.dvbt2, freq, emitter?.id);
+  const picture = usePicture(entry);
 
   return (
     <aside className="card" ref={ref} aria-label={tr("Signal")}>
@@ -139,6 +143,18 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
               disabled={!!tv.whyNot}
               onStart={() => tv.play(tv.first)}
               onEnd={() => store.endWatching()}
+            />
+          </Why>
+        ) : picture ? (
+          <Why reason={picture.here ? null : picture.whyNot}>
+            <JobKey
+              light={false}
+              running={!!picture.here}
+              start={picture.fm ? tr("Watch the picture") : tr("Watch TV")}
+              end={tr("Stop watching")}
+              disabled={!!picture.whyNot}
+              onStart={picture.play}
+              onEnd={() => store.endPicture()}
             />
           </Why>
         ) : dabHz !== null ? (
@@ -184,6 +200,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} />}
       {identity?.dtmb && <DtmbBlock r={identity.dtmb} freq={freq} />}
       {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
+      {picture?.here && page !== (picture.fm ? "devices" : "tv") && <AnaloguePlayer p={picture.here} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
       {identity?.class === "hfdl" && <HfdlBlock />}
@@ -886,7 +903,7 @@ function DtmbBlock({ r, freq }: { r: DtmbReport; freq: number }) {
   );
 }
 
-/** Analogue video: its standard, never its picture (a camera's picture is someone's private life). */
+/** Analogue video: its standard. The picture comes only when the user asks for it (AnaloguePlayer). */
 function VideoBlock({ v, freq }: { v: VideoReport & { at: number }; freq: number }) {
   const name = v.modulation === "am" ? tr("Analogue TV") : tr("Analogue video (FM)");
   const ch = v.modulation === "am" ? tvChannel(freq) : null;
@@ -900,7 +917,6 @@ function VideoBlock({ v, freq }: { v: VideoReport & { at: number }; freq: number
           [tr("Last heard"), clock(v.at)],
         ]}
       />
-      <p className="t-small muted">{tr("Only the standard is read, never the picture.")}</p>
     </Reads>
   );
 }

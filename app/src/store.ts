@@ -57,6 +57,7 @@ import type {
   MeteorPicture,
   MeteorSummary,
   Sonde,
+  PictureStatus,
   Vdl2Summary,
   AcarsMessage,
   HfdlSummary,
@@ -193,6 +194,8 @@ function alive(m: FromRadio): boolean {
     case "tvStatus":
     case "tvVideo":
     case "tvAudio":
+    case "pictureFrame":
+    case "pictureStatus":
       return true;
     case "listening":
     case "watching":
@@ -202,6 +205,7 @@ function alive(m: FromRadio): boolean {
     case "dmrListening":
     case "sondeListening":
     case "meteorListening":
+    case "picturing":
     case "acarsListening":
     case "hfdlListening":
     case "timecodeListening":
@@ -350,6 +354,22 @@ export type Watching = {
   /** The radio confirmed it is tuned and receiving. */
   live: boolean;
 };
+
+/** Analogue video being shown: a TV channel by its vision carrier, or a camera's FM (`fm`) by its middle. */
+export type Picturing = {
+  radio: RadioId;
+  freqHz: number;
+  fm: boolean;
+  emitterId?: number;
+  status: PictureStatus | null;
+  /** The share of the stream the decoder had no time for lately. */
+  dropped: number;
+  /** The radio confirmed it is tuned and receiving. */
+  live: boolean;
+};
+
+/** Its pictures and sound as the radio sends them on. */
+export type PictureChunk = Extract<FromRadio, { type: "pictureFrame" | "pictureSound" }>;
 
 /** The programme's video and sound as the radio sends them on (`tvVideo`, `tvAudio`). */
 export type TvVideoChunk = Extract<FromRadio, { type: "tvVideo" }>;
@@ -606,6 +626,7 @@ export type Snapshot = {
   };
   listening: Listening | null;
   watching: Watching | null;
+  picturing: Picturing | null;
   recording: Recording | null;
   /** What plays is being recorded: whole seconds in the file under way. */
   taping: number | null;
@@ -737,6 +758,7 @@ class Store {
     },
     listening: null,
     watching: null,
+    picturing: null,
     recording: null,
     taping: null,
     sounds: [],
@@ -1000,6 +1022,7 @@ class Store {
       void this.audio.stop();
     }
     if (s.watching?.radio === id) this.set({ watching: null });
+    if (s.picturing?.radio === id) this.set({ picturing: null });
     if (s.tracking?.radio === id) {
       void this.keepSky(s.tracking);
       this.set({ tracking: null });
@@ -1173,6 +1196,7 @@ class Store {
     const s = this.snap;
     if (s.listening?.radio === id) return "listen";
     if (s.watching?.radio === id) return "tv";
+    if (s.picturing?.radio === id) return s.picturing.fm ? "camera" : "picture";
     if (s.tracking?.radio === id) return "track";
     if (s.sensing?.radio === id) return "sense";
     if (s.aprs?.radio === id) return "aprs";
@@ -1234,6 +1258,7 @@ class Store {
     this.dropJobs(id);
     if (this.snap.listening?.radio === id && f !== "listen") void this.endListening();
     if (this.snap.watching?.radio === id && f !== "tv") this.endWatching();
+    if (this.snap.picturing?.radio === id && f !== "picture" && f !== "camera") this.endPicture();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
     if (this.snap.sensing?.radio === id && f !== "sense") this.endSensing();
     if (this.snap.aprs?.radio === id && f !== "aprs") this.endAprs();
@@ -1410,6 +1435,24 @@ class Store {
       case "tvVideo":
       case "tvAudio":
         if (this.snap.watching?.radio === id) for (const f of this.tvSinks) f(m);
+        break;
+      case "picturing":
+        if (this.snap.picturing?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.set({ picturing: null });
+          this.freed(id);
+        } else {
+          this.set({ picturing: { ...this.snap.picturing, live: true } });
+        }
+        break;
+      case "pictureStatus": {
+        const p = this.snap.picturing;
+        if (p?.radio === id) this.set({ picturing: { ...p, status: m.status, dropped: m.dropped } });
+        break;
+      }
+      case "pictureFrame":
+      case "pictureSound":
+        if (this.snap.picturing?.radio === id) for (const f of this.pictureSinks) f(m);
         break;
       case "tracking":
         if (this.snap.tracking?.radio !== id) break;
@@ -2610,6 +2653,40 @@ class Store {
     return () => void this.tvSinks.delete(f);
   }
 
+  // ---------- analogue video ----------
+
+  /** Shows analogue video live: the TV channel whose vision carrier is on `freqHz`, or the FM of a camera about it. That
+   *  radio's sweep pauses meanwhile. Nothing of the picture is kept. */
+  showPicture(freqHz: number, fm: boolean, emitterId?: number) {
+    const cur = this.snap.picturing;
+    const id = this.takeRadio(fm ? "camera" : "picture", freqHz, cur?.radio);
+    if (!id) return;
+    if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopPicture" });
+    this.set({ picturing: { radio: id, freqHz, fm, emitterId, status: null, dropped: 0, live: false } });
+    this.toRadio(id, { type: "picture", freqHz, fm });
+  }
+
+  /** Why no radio can show it (null: one can). */
+  whyNotPicture(freqHz: number, fm: boolean): string | null {
+    return this.whyNot(fm ? "camera" : "picture", freqHz);
+  }
+
+  endPicture() {
+    const p = this.snap.picturing;
+    if (!p) return;
+    this.toRadio(p.radio, { type: "stopPicture" });
+    this.set({ picturing: null });
+    this.freed(p.radio);
+  }
+
+  private pictureSinks = new Set<(c: PictureChunk) => void>();
+
+  /** The pictures and the sound as they come, for the player; returns what stops it. */
+  onPicture(f: (c: PictureChunk) => void): () => void {
+    this.pictureSinks.add(f);
+    return () => void this.pictureSinks.delete(f);
+  }
+
   private tape: { tape: SoundTape; start: Date; freqHz: number; name: string | null } | null = null;
 
   /** Records what the receiver plays from now on, whatever it is tuned to, until endSound or the end of the listening. */
@@ -3314,7 +3391,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.hams || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.hams || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3561,6 +3638,7 @@ class Store {
     this.dropJobs();
     if (this.snap.listening) void this.endListening();
     if (this.snap.watching) this.endWatching();
+    if (this.snap.picturing) this.endPicture();
     if (this.snap.tracking) this.endTracking();
     if (this.snap.sensing) this.endSensing();
     if (this.snap.vdl2) this.endVdl2();

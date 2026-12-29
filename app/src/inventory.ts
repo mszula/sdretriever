@@ -39,7 +39,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 54;
+export const RECOGNITION_VERSION = 56;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -120,7 +120,7 @@ export type Identity = Classification & {
   packet?: PacketHeard;
   /** A DRM multiplex: its services, their labels and how their audio is coded. */
   drm?: DrmHeard;
-  /** Analogue video, broadcast TV or a camera in FM: its lines, colour and sound, never its picture. */
+  /** Analogue video, broadcast TV or a camera in FM: its lines, colour and sound. The picture is shown live only (picture.worker.ts) and never kept. */
   video?: VideoReport & { at: number };
   /** Where the symbols lay in the latest capture a decoder read. */
   constellation?: Constellation & { at: number };

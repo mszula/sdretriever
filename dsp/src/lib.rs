@@ -74,6 +74,7 @@ pub mod orbcomm;
 pub mod osd;
 pub mod p25;
 pub mod pager;
+pub mod picture;
 pub mod pocsag;
 pub mod polar;
 pub mod psk;
