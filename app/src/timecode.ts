@@ -6,15 +6,16 @@ import type { TimecodeReading, TimecodeSummary } from "./radio/protocol.ts";
 import { nearest, type Range } from "./radio/spec.ts";
 
 /** Where they transmit, Hz (CHANNELS in timecode.rs). */
-export const TIMECODE_HZ = [40e3, 60e3, 77.5e3, 225e3];
+export const TIMECODE_HZ = [40e3, 60e3, 77.5e3, 162e3, 225e3];
 
-/** One stream takes in all of them from here. The radio's DC spike and the mirror images of the stations are then off
- *  their channels, and an Airspy HF+ streaming at zero IF tunes no lower. */
-const TUNE_HZ = 180e3;
+/** One stream takes in all of them from here. The radio's DC spike and the mirror images of the stations and of
+ *  broadcasters are then off their channels. An Airspy HF+ streaming at zero IF tunes no lower than 180 kHz, where the
+ *  image of 198 kHz would fall on ALS162. */
+const TUNE_HZ = 187e3;
 
 export const timecodeTuning = (r: Range): number => nearest(r, TUNE_HZ);
 
-const COUNTRY: Record<TimecodeReading["id"], string> = { DCF77: "DE", MSF: "GB", JJY: "JP", WWVB: "US", "e-CzasPL": "PL" };
+const COUNTRY: Record<TimecodeReading["id"], string> = { DCF77: "DE", MSF: "GB", JJY: "JP", WWVB: "US", ALS162: "FR", "e-CzasPL": "PL" };
 
 /** Where a station is, in the interface language. */
 export const stationCountry = (id: TimecodeReading["id"]): string => new Intl.DisplayNames([locale()], { type: "region" }).of(COUNTRY[id]) ?? COUNTRY[id];

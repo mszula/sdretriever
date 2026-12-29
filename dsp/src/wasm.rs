@@ -2780,7 +2780,7 @@ pub fn synth_hfdl(fs: f64, turn: u32) -> Vec<u8> {
     to_cs8(&crate::hfdl::demo(turn, fs))
 }
 
-/// The time signals of long waves in a stream: DCF77, MSF, JJY, WWVB and e-CzasPL.
+/// The time signals of long waves in a stream: DCF77, MSF, JJY, WWVB, ALS162 and e-CzasPL.
 #[wasm_bindgen]
 pub struct TimecodeListener {
     inner: crate::timecode::Listener,
@@ -2806,7 +2806,7 @@ impl TimecodeListener {
     }
 }
 
-/// The demo's time signals from `start_s` (seconds since 1970 UTC), as cs8 at `fs` around 180 kHz.
+/// The demo's time signals from `start_s` (seconds since 1970 UTC), as cs8 at `fs` around 187 kHz.
 #[wasm_bindgen]
 pub fn synth_timecode(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
     to_cs8(&crate::timecode::demo(start_s, seconds, fs, start_s as u64))

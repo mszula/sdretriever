@@ -1,4 +1,4 @@
-//! Time signals from a cs8 recording of long waves: DCF77, MSF, JJY, WWVB and e-CzasPL, listened to at once:
+//! Time signals from a cs8 recording of long waves: DCF77, MSF, JJY, WWVB, ALS162 and e-CzasPL, listened to at once:
 //!   cargo run --release --example timecode -- capture.cs8 FC_MHz FS
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::timecode::Listener;

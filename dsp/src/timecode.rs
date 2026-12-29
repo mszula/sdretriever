@@ -6,6 +6,8 @@
 //! - JJY, Japan, 40 and 60 kHz (NICT): full power for 800, 500 or 200 ms, then a tenth.
 //! - WWVB, the USA, 60 kHz (NIST SP 250-67 and "Enhanced WWVB broadcast format"): reduced power for 200, 500 or
 //!   800 ms. That code has no parity, so a minute counts only with the second code, in the carrier's phase, which has.
+//! - ALS162, France, 162 kHz (LNE-SYRTE, which refers to B. Dubouis, Bulletin BNM 63-64, 1986): the power stays, the
+//!   phase swings by a radian there and back, once around the second for a 0 and twice for a 1.
 //! - e-CzasPL, Poland, 225 kHz (GUM, "Opis ramki czasu"): the carrier of a broadcaster of long waves turns by a tenth of
 //!   a circle, 50 bits a second, and a frame of two seconds has the whole time.
 //!
@@ -47,14 +49,16 @@ pub enum Code {
     Msf,
     Jjy,
     Wwvb,
+    Als162,
     ECzas,
 }
 
 /// Where to listen, and for which codes there.
-const CHANNELS: [(f64, &[Code]); 4] = [
+const CHANNELS: [(f64, &[Code]); 5] = [
     (40e3, &[Code::Jjy]),
     (60e3, &[Code::Msf, Code::Wwvb, Code::Jjy]),
     (77.5e3, &[Code::Dcf77]),
+    (162e3, &[Code::Als162]),
     (225e3, &[Code::ECzas]),
 ];
 
@@ -65,6 +69,7 @@ impl Code {
             Code::Msf => "MSF",
             Code::Jjy => "JJY",
             Code::Wwvb => "WWVB",
+            Code::Als162 => "ALS162",
             Code::ECzas => "e-CzasPL",
         }
     }
@@ -97,6 +102,21 @@ impl Code {
             _ => [(0.84, 0.96), (0.03, 0.17)],
         }
     }
+}
+
+/// How long before a second of ALS162 its swings begin, and how long one takes, s.
+const SWING_BEFORE_S: f64 = 0.05;
+const SWING_S: f64 = 0.1;
+
+/// The phase of ALS162 `t` seconds into a second, radians: up, down through the second itself, and back. The mark has no
+/// swing. From 0.15 s to 0.85 s the station sends something else, in swings too, which that paper leaves out.
+fn swing(shape: u8, t: f64) -> f64 {
+    let u = (t + SWING_BEFORE_S) / SWING_S;
+    if shape == 2 || !(0.0..shape as f64 + 1.0).contains(&u) {
+        return 0.0;
+    }
+    let quarter = 4.0 * u.fract();
+    if quarter < 1.0 { quarter } else if quarter < 3.0 { 2.0 - quarter } else { quarter - 4.0 }
 }
 
 /// What a minute (or a frame of e-CzasPL) said.
@@ -192,6 +212,11 @@ fn read_dcf77(s: &[u8]) -> Option<Reading> {
     let local = moment(n(50, 8)?, n(45, 5)?, n(36, 6)?, weekday % 7, n(29, 6)?, n(21, 7)?)?;
     let offset_min = if one(17) { 120 } else { 60 };
     Some(Reading { unix_s: local - offset_min as i64 * 60, offset_min, summer: Some(one(17)), change: one(16), leap: one(19), dut1_ms: None })
+}
+
+/// A minute of ALS162. From second 15 its table is DCF77's, but second 19 announces no leap second: it is always 0.
+fn read_als162(s: &[u8]) -> Option<Reading> {
+    read_dcf77(s).filter(|r| !r.leap)
 }
 
 /// A minute of MSF, from its mark; it describes the one that follows.
@@ -403,6 +428,11 @@ fn line(x: &[Complex32]) -> f64 {
     if at >= 0.5 { at - 1.0 } else { at }
 }
 
+/// How much the carrier that stands in `z` turns a sample, radians, from pieces of `step` samples.
+fn offset(z: &[Complex32], step: usize) -> f64 {
+    TAU * line(&z.chunks_exact(step).map(|c| c.iter().sum()).collect::<Vec<Complex32>>()) / step as f64
+}
+
 /// Running sums, so that the sum of any stretch is one subtraction.
 fn sums(z: impl Iterator<Item = Complex32>) -> Vec<Complex64> {
     let mut at = Complex64::default();
@@ -428,6 +458,20 @@ fn smooth(x: &[f32], w: usize) -> Vec<f32> {
         .collect()
 }
 
+/// What the seconds of a channel are told by.
+enum Wave {
+    /// The power of a keyed carrier, smoothed.
+    Power(Vec<f32>),
+    /// A carrier whose phase swings, with its offset taken away, smoothed.
+    Carrier(Vec<Complex32>),
+}
+
+/// The shapes of a code's seconds, smoothed like the wave, over `window`.
+enum Shapes {
+    Power(Vec<Vec<f32>>),
+    Carrier(Vec<Vec<Complex32>>),
+}
+
 /// A second as it was heard.
 #[derive(Clone, Copy)]
 struct Second {
@@ -437,11 +481,42 @@ struct Second {
     off: f64,
 }
 
+/// The second whose shape misses the least, given how far apart two shapes are; `size` is what a miss of 1 would be.
+fn nearest(misses: &[f64], apart: impl Fn(usize, usize) -> f64, size: f64) -> Second {
+    let best = (0..misses.len()).min_by(|&a, &b| misses[a].total_cmp(&misses[b])).unwrap_or(0);
+    let sure = (0..misses.len()).filter(|&k| k != best).map(|k| (misses[k] - misses[best]) / apart(k, best).max(1e-9)).fold(1.0, f64::min);
+    Second { shape: best as u8, sure, off: (misses[best] / size.max(1.0)).sqrt() }
+}
+
+/// The second at the start of `w`, whatever the carrier's power and phase are in it.
+fn swung(shapes: &[Vec<Complex32>], w: &[Complex32]) -> Second {
+    let power = |x: &[Complex32]| x.iter().map(|v| v.norm_sqr() as f64).sum::<f64>();
+    let shared = |x: &[Complex32], y: &[Complex32]| x.iter().zip(y).map(|(x, y)| x * y.conj()).sum::<Complex32>().norm_sqr() as f64;
+    let w = &w[..shapes[0].len().min(w.len())];
+    let total = power(w).max(1e-20);
+    // what is left of the second once each shape, as strong and as turned as fits best, is taken away
+    let misses: Vec<f64> = shapes.iter().map(|s| (1.0 - shared(w, s) / power(s) / total).max(0.0)).collect();
+    let apart = |a: usize, b: usize| (1.0 - misses[b]) * (1.0 - shared(&shapes[a], &shapes[b]) / power(&shapes[a]) / power(&shapes[b]));
+    nearest(&misses, apart, 1.0)
+}
+
+/// Into how many parts a second is cut to find where it starts.
+const BINS: usize = 500;
+
+/// The mean of all seconds.
+fn fold(x: &[f32], rate: f64) -> Vec<f64> {
+    let mut fold = [(0f64, 0u32); BINS];
+    for (i, v) in x.iter().enumerate() {
+        let f = &mut fold[((i as f64 / rate).fract() * BINS as f64) as usize % BINS];
+        *f = (f.0 + *v as f64, f.1 + 1);
+    }
+    fold.iter().map(|f| f.0 / f.1.max(1) as f64).collect()
+}
+
 /// A code whose seconds are looked for on a channel.
 struct Keyed {
     code: Code,
-    /// The shapes, smoothed like the signal, from 20 ms before the second to 960 ms into it.
-    shapes: Vec<Vec<f32>>,
+    shapes: Shapes,
     /// Where the last second taken ended, in the channel's samples.
     last: f64,
     /// The newest seconds: a minute, and the one before it.
@@ -449,43 +524,76 @@ struct Keyed {
     missed: u32,
 }
 
-const BEFORE_S: f64 = 0.02;
-const UNTIL_S: f64 = 0.96;
+/// Which part of a second is compared with the shapes: from how long before it to how long into it, s. ALS162 has other
+/// data next to its swings.
+fn window(code: Code) -> (f64, f64) {
+    if code == Code::Als162 { (0.135, 0.14) } else { (0.02, 0.96) }
+}
+
+/// How the phase of a smoothed carrier turns within 24 ms around each sample, whatever the power.
+fn turning(w: &[Complex32], rate: f64) -> Vec<f32> {
+    let h = (0.012 * rate) as usize;
+    (0..w.len())
+        .map(|i| {
+            let v = w[(i + h).min(w.len() - 1)] * w[i.saturating_sub(h)].conj();
+            v.im / v.norm().max(1e-12)
+        })
+        .collect()
+}
 
 impl Keyed {
     fn new(code: Code, rate: f64, widths: [usize; 2]) -> Self {
         let pad = (0.2 * rate) as usize;
-        let (a, b) = (pad - (BEFORE_S * rate) as usize, pad + (UNTIL_S * rate) as usize);
-        let shapes = (0..code.shapes())
-            .map(|k| {
-                let x: Vec<f32> = (0..b + pad).map(|i| code.full(k, (i as f64 - pad as f64) / rate) as u8 as f32).collect();
-                smooth(&smooth(&x, widths[0]), widths[1])[a..b].to_vec()
-            })
-            .collect();
+        let (before, until) = window(code);
+        let (a, b) = (pad - (before * rate) as usize, pad + (until * rate) as usize);
+        let at = |i: usize| (i as f64 - pad as f64) / rate;
+        let power = |k| {
+            let x: Vec<f32> = (0..b + pad).map(|i| code.full(k, at(i)) as u8 as f32).collect();
+            smooth(&smooth(&x, widths[0]), widths[1])[a..b].to_vec()
+        };
+        let carrier = |k| {
+            let x: Vec<Complex32> = (0..b + pad).map(|i| Complex32::from_polar(1.0, swing(k, at(i)) as f32)).collect();
+            mean_around(&x, widths[0])[a..b].to_vec()
+        };
+        let all = 0..code.shapes();
+        let shapes = if code == Code::Als162 { Shapes::Carrier(all.map(carrier).collect()) } else { Shapes::Power(all.map(power).collect()) };
         Self { code, shapes, last: f64::NEG_INFINITY, seconds: Vec::new(), missed: 0 }
     }
 
-    /// Where in a second it starts, 0 to 1: the power falls there (rises for JJY) in all of them.
-    fn phase(&self, env: &[f32], rate: f64) -> f64 {
-        const BINS: usize = 500;
-        let mut fold = [(0f64, 0u32); BINS];
-        for (i, v) in env.iter().enumerate() {
-            let f = &mut fold[((i as f64 / rate).fract() * BINS as f64) as usize % BINS];
-            *f = (f.0 + *v as f64, f.1 + 1);
-        }
-        let mean: Vec<f64> = fold.iter().map(|f| f.0 / f.1.max(1) as f64).collect();
-        let reach = BINS * 9 / 100;
-        let around = |k: usize, lo: usize| (lo..lo + reach).map(|j| mean[(k + j) % BINS]).sum::<f64>();
-        let sign = if self.code == Code::Jjy { -1.0 } else { 1.0 };
-        let step: Vec<f64> = (0..BINS).map(|k| sign * (around(k, BINS - reach) - around(k, 0))).collect();
-        let k = (0..BINS).max_by(|&a, &b| step[a].total_cmp(&step[b])).unwrap_or(0);
-        k as f64 / BINS as f64
+    /// Where in a second it starts, 0 to 1: the power falls there (rises for JJY), or the phase swings, in all of them.
+    fn phase(&self, wave: &Wave, rate: f64) -> f64 {
+        let fits: Vec<f64> = match (wave, &self.shapes) {
+            (Wave::Power(env), _) => {
+                let mean = fold(env, rate);
+                let reach = BINS * 9 / 100;
+                let around = |k: usize, lo: usize| (lo..lo + reach).map(|j| mean[(k + j) % BINS]).sum::<f64>();
+                let sign = if self.code == Code::Jjy { -1.0 } else { 1.0 };
+                (0..BINS).map(|k| sign * (around(k, BINS - reach) - around(k, 0))).collect()
+            }
+            // the swing of a 0 is in a 1 as well
+            (Wave::Carrier(w), Shapes::Carrier(shapes)) => {
+                let (mean, swing) = (fold(&turning(w, rate), rate), turning(&shapes[0], rate));
+                let bin = |i: usize| ((i as f64 / rate - window(self.code).0).rem_euclid(1.0) * BINS as f64) as usize;
+                (0..BINS).map(|k| swing.iter().enumerate().map(|(i, v)| *v as f64 * mean[(k + bin(i)) % BINS]).sum()).collect()
+            }
+            _ => return 0.0,
+        };
+        (0..BINS).max_by(|&a, &b| fits[a].total_cmp(&fits[b])).unwrap_or(0) as f64 / BINS as f64
     }
 
     /// The seconds that end at `end` (in samples), as many as there are up to a minute and one.
-    fn cut(&mut self, env: &[f32], rate: f64, end: f64) {
-        let whole = (((end / rate - 2.0 * BEFORE_S) as usize).min(61)) as i64;
+    fn cut(&mut self, wave: &Wave, rate: f64, end: f64) {
+        let before = window(self.code).0;
+        let whole = (((end / rate - 2.0 * before) as usize).min(61)) as i64;
         let starts: Vec<f64> = (0..whole).map(|k| end - (whole - k) as f64 * rate).collect();
+        self.seconds = match (wave, &self.shapes) {
+            (Wave::Power(env), Shapes::Power(shapes)) => self.powers(shapes, env, rate, &starts),
+            (Wave::Carrier(w), Shapes::Carrier(shapes)) => starts.iter().map(|s| swung(shapes, &w[(s - before * rate).round() as usize..])).collect(),
+            _ => Vec::new(),
+        };
+    }
+
+    fn powers(&self, shapes: &[Vec<f32>], env: &[f32], rate: f64, starts: &[f64]) -> Vec<Second> {
         let part = |s: f64, (a, b): (f64, f64)| {
             let x = &env[(s + a * rate) as usize..((s + b * rate) as usize).min(env.len())];
             x.iter().sum::<f32>() as f64 / x.len().max(1) as f64
@@ -495,7 +603,7 @@ impl Keyed {
         let mut lows: Vec<f64> = starts.iter().map(|&s| part(s, low)).collect();
         lows.sort_by(f64::total_cmp);
         let low = lows.get(lows.len() / 2).copied().unwrap_or(0.0);
-        self.seconds = (0..starts.len())
+        (0..starts.len())
             .map(|k| {
                 // the power around here, as it may fade
                 let near = &highs[k.saturating_sub(2)..(k + 3).min(highs.len())];
@@ -503,23 +611,23 @@ impl Keyed {
                 if step < 0.6 * low {
                     return Second { shape: 0, sure: 0.0, off: 1.0 };
                 }
-                let from = (starts[k] - BEFORE_S * rate).round() as usize;
-                let y: Vec<f64> = env[from..(from + self.shapes[0].len()).min(env.len())].iter().map(|v| ((*v as f64 - low) / step).min(1.5)).collect();
+                let from = (starts[k] - window(self.code).0 * rate).round() as usize;
+                let y: Vec<f64> = env[from..(from + shapes[0].len()).min(env.len())].iter().map(|v| ((*v as f64 - low) / step).min(1.5)).collect();
                 let miss = |s: &[f32]| y.iter().zip(s).map(|(y, s)| (y - *s as f64).powi(2)).sum::<f64>();
-                let misses: Vec<f64> = self.shapes.iter().map(|s| miss(s)).collect();
-                let best = (0..misses.len()).min_by(|&a, &b| misses[a].total_cmp(&misses[b])).unwrap_or(0);
-                let apart = |k: usize| self.shapes[k].iter().zip(&self.shapes[best]).map(|(a, b)| (a - b).powi(2) as f64).sum::<f64>();
-                let sure = (0..misses.len()).filter(|&k| k != best).map(|k| (misses[k] - misses[best]) / apart(k)).fold(1.0, f64::min);
-                Second { shape: best as u8, sure, off: (misses[best] / y.len().max(1) as f64).sqrt() }
+                let misses: Vec<f64> = shapes.iter().map(|s| miss(s)).collect();
+                let apart = |a: usize, b: usize| shapes[a].iter().zip(&shapes[b]).map(|(a, b)| (a - b).powi(2) as f64).sum::<f64>();
+                nearest(&misses, apart, y.len() as f64)
             })
-            .collect();
+            .collect()
     }
 
     /// How far the seconds are from the code's shapes. None until there are enough, and for a carrier that doesn't beat.
     fn off(&self) -> Option<f64> {
         let n = self.seconds.len();
         let mean = self.seconds.iter().map(|s| s.off.min(1.0)).sum::<f64>() / n.max(1) as f64;
-        (n >= BEAT_S && mean < FITS).then_some(mean)
+        // to a code in the phase a steady carrier is a row of marks
+        let marks = self.seconds.iter().filter(|s| s.shape == 2).count();
+        (n >= BEAT_S && mean < FITS && (self.code != Code::Als162 || 4 * marks < n)).then_some(mean)
     }
 
     /// How many of the newest seconds are of the minute that is being heard, if its mark was.
@@ -528,7 +636,7 @@ impl Keyed {
         let mark = |k: usize| s[k].shape == self.code.shapes() - 1 && s[k].sure >= SURE;
         // the mark is before the minute's first second, that second, or both
         (0..=n).rev().find(|&k| match self.code {
-            Code::Dcf77 => k > 0 && mark(k - 1),
+            Code::Dcf77 | Code::Als162 => k > 0 && mark(k - 1),
             Code::Msf => k < n && mark(k),
             _ => k > 0 && k < n && mark(k - 1) && mark(k),
         })
@@ -611,10 +719,10 @@ impl Channel {
 
     fn look(&mut self, read: &mut Vec<(Code, f64, Reading)>) {
         if !self.keyed.is_empty() {
-            let env = envelope(&self.z, self.rate);
             let mut keyed = std::mem::take(&mut self.keyed);
+            let wave = if keyed[0].code == Code::Als162 { Wave::Carrier(self.carrier()) } else { Wave::Power(envelope(&self.z, self.rate)) };
             for k in &mut keyed {
-                read.extend(self.seconds(k, &env).into_iter().map(|(at, r)| (k.code, at, r)));
+                read.extend(self.seconds(k, &wave).into_iter().map(|(at, r)| (k.code, at, r)));
             }
             self.keyed = keyed;
         }
@@ -624,12 +732,12 @@ impl Channel {
     }
 
     /// The seconds that have ended since the last look, and the minutes that ended with them.
-    fn seconds(&self, k: &mut Keyed, env: &[f32]) -> Vec<(f64, Reading)> {
+    fn seconds(&self, k: &mut Keyed, wave: &Wave) -> Vec<(f64, Reading)> {
         let mut read = Vec::new();
-        let (rate, n) = (self.rate, env.len() as f64);
+        let (rate, n) = (self.rate, self.z.len() as f64);
         // the smoothing has nothing to go by at the very end
         let settled = n - 0.05 * rate;
-        let phase = k.phase(env, rate) * rate;
+        let phase = k.phase(wave, rate) * rate;
         let mut end = phase + ((settled - phase) / rate).floor() * rate;
         let mut ends = Vec::new();
         while end > 2.0 * rate && self.gone as f64 + end > k.last + 0.5 * rate {
@@ -638,12 +746,12 @@ impl Channel {
         }
         for end in ends.into_iter().rev() {
             k.last = self.gone as f64 + end;
-            k.cut(env, rate, end);
+            k.cut(wave, rate, end);
             let Some(first) = k.seconds.len().checked_sub(60).filter(|_| k.off().is_some()) else { continue };
             let minute = &k.seconds[first..];
             let mark = |i: usize| minute[i].shape == k.code.shapes() - 1;
             let whole = match k.code {
-                Code::Dcf77 => mark(59),
+                Code::Dcf77 | Code::Als162 => mark(59),
                 Code::Msf => mark(0),
                 _ => mark(0) && mark(59),
             };
@@ -651,11 +759,12 @@ impl Channel {
                 continue;
             }
             let s: Vec<u8> = minute.iter().map(|s| s.shape).collect();
-            // DCF77's first seconds are the weather's, in a code of its own
-            let sure = (0..60).all(|i| minute[i].sure >= SURE || (k.code == Code::Dcf77 && (1..15).contains(&i)));
+            // DCF77's first seconds are the weather's, in a code of its own, and ALS162's say nothing of the time either
+            let sure = (0..60).all(|i| minute[i].sure >= SURE || (matches!(k.code, Code::Dcf77 | Code::Als162) && (1..15).contains(&i)));
             let told = match k.code {
                 _ if !sure => None,
                 Code::Dcf77 => read_dcf77(&s),
+                Code::Als162 => read_als162(&s),
                 Code::Msf => read_msf(&s),
                 Code::Jjy => read_jjy(&s),
                 _ => read_wwvb_power(&s),
@@ -671,6 +780,13 @@ impl Channel {
             }
         }
         read
+    }
+
+    /// The channel with the carrier's offset taken away, smoothed.
+    fn carrier(&self) -> Vec<Complex32> {
+        let turn = offset(&self.z, (BIT_S * self.rate).round() as usize);
+        let still: Vec<Complex32> = self.z.iter().enumerate().map(|(i, v)| v * Complex32::from_polar(1.0, -((turn * i as f64) % TAU) as f32)).collect();
+        mean_around(&still, widths(self.rate)[0])
     }
 
     /// A minute of WWVB's phases, a bit a second, from the turn a tenth into it.
@@ -719,7 +835,7 @@ impl Channel {
         let span = n.min((9.0 * rate) as usize).max(n - from);
         let all = &self.z[n - span..];
         let step = bit.round() as usize;
-        let turn = TAU * line(&all.chunks_exact(step).map(|c| c.iter().sum()).collect::<Vec<Complex32>>()) / step as f64;
+        let turn = offset(all, step);
         let sum = sums(self.z[from..].iter().enumerate().map(|(i, v)| v * Complex32::from_polar(1.0, -((turn * i as f64) % TAU) as f32)));
         // a bit without its edges
         let part = |start: usize, k: usize| {
@@ -808,16 +924,21 @@ fn widths(rate: f64) -> [usize; 2] {
     [(0.024 * rate) as usize, (0.03 * rate) as usize]
 }
 
-fn envelope(z: &[Complex32], rate: f64) -> Vec<f32> {
-    let [narrow, wide] = widths(rate);
-    let (half, sum) = (narrow / 2, sums(z.iter().copied()));
-    let power: Vec<f32> = (0..z.len())
+/// A moving mean over `w` samples, centred.
+fn mean_around(z: &[Complex32], w: usize) -> Vec<Complex32> {
+    let (half, sum) = (w / 2, sums(z.iter().copied()));
+    (0..z.len())
         .map(|i| {
             let (a, b) = (i.saturating_sub(half), (i + half + 1).min(z.len()));
-            ((sum[b] - sum[a]).norm() / (b - a) as f64) as f32
+            let v = (sum[b] - sum[a]) / (b - a) as f64;
+            Complex32::new(v.re as f32, v.im as f32)
         })
-        .collect();
-    smooth(&power, wide)
+        .collect()
+}
+
+fn envelope(z: &[Complex32], rate: f64) -> Vec<f32> {
+    let [narrow, wide] = widths(rate);
+    smooth(&mean_around(z, narrow).iter().map(|v| v.norm()).collect::<Vec<f32>>(), wide)
 }
 
 /// Every station in a stream, listened to at once.
@@ -907,7 +1028,7 @@ impl Sent {
     /// A station with nothing to announce, on winter time.
     pub fn new(code: Code, hz: f64) -> Self {
         let offset_min = match code {
-            Code::Dcf77 | Code::ECzas => 60,
+            Code::Dcf77 | Code::Als162 | Code::ECzas => 60,
             Code::Jjy => 540,
             _ => 0,
         };
@@ -942,13 +1063,16 @@ fn minute_of(x: &Sent, unix_s: i64) -> [u8; 60] {
     let local = |unix_s: i64| clock(unix_s + x.offset_min as i64 * 60);
     let count = |s: &[u8], lo: usize, hi: usize| s[lo..=hi].iter().filter(|v| **v & 1 == 1).count() as u8;
     match x.code {
-        Code::Dcf77 => {
+        Code::Dcf77 | Code::Als162 => {
             let [y, m, d, w, h, min] = local(unix_s + 60);
-            // weather, which means nothing here
+            // weather, and ALS162's own matters: they mean nothing here
             (1..15).for_each(|k| s[k] = (k as i64 * 7 + min) as u8 % 5 % 2);
             (s[16], s[17], s[18], s[19], s[20]) = (x.change as u8, (x.offset_min == 120) as u8, (x.offset_min == 60) as u8, x.leap as u8, 1);
             for (v, first, n) in [(min, 21, 7), (h, 29, 6), (d, 36, 6), ((w + 6) % 7 + 1, 42, 3), (m, 45, 5), (y, 50, 8)] {
                 put(&mut s, v, &from(first, &UP[..n]), 1);
+            }
+            if x.code == Code::Als162 {
+                s[19] = 0;
             }
             (s[28], s[35], s[58]) = (count(&s, 21, 27) % 2, count(&s, 29, 34) % 2, count(&s, 36, 57) % 2);
             s[59] = 2;
@@ -1073,6 +1197,21 @@ pub fn synth(sent: &[Sent], start_s: f64, seconds: f64, fs: f64, center_hz: f64,
                 let goal = if one == 1 { 0.0 } else { -TAU / 10.0 };
                 // a turn takes 4 ms
                 angle += (goal - angle).clamp(-TAU / 40.0, TAU / 40.0);
+            } else if x.code == Code::Als162 {
+                // a second's swings begin before it, in the minute before for the first one
+                let ahead = t + SWING_BEFORE_S;
+                let at = ahead.div_euclid(60.0) as i64;
+                if at != minute {
+                    (minute, shapes) = (at, minute_of(x, at * 60));
+                }
+                let shape = shapes[ahead.rem_euclid(60.0) as usize];
+                let s = ahead.rem_euclid(1.0) - SWING_BEFORE_S;
+                // the other data: a new angle to go to every 25 ms
+                let any = ahead as i64 % 97 * 31;
+                let to = |k: usize| if (1..28).contains(&k) { ((any as usize + k * k * 7) % 5 % 3) as f64 - 1.0 } else { 0.0 };
+                let step = (s - 0.15).clamp(0.0, 0.7) / 0.025;
+                let other = to(step as usize) + step.fract() * (to(step as usize + 1) - to(step as usize));
+                angle = if s < 0.15 { swing(shape, s) } else if shape == 2 { 0.0 } else { other };
             } else {
                 let at = t.div_euclid(60.0) as i64;
                 if at != minute {
@@ -1115,13 +1254,13 @@ fn european_summer(unix_s: i64) -> bool {
 }
 
 /// Where the demo's receiver is tuned.
-pub const DEMO_HZ: f64 = 180e3;
+pub const DEMO_HZ: f64 = 187e3;
 
-/// What the demo hears in the `seconds` from `start_s` (seconds since 1970 UTC): the German, the British and the Polish
-/// station.
+/// What the demo hears in the `seconds` from `start_s` (seconds since 1970 UTC): the German, the British, the French and
+/// the Polish station.
 pub fn demo(start_s: f64, seconds: f64, fs: f64, seed: u64) -> Vec<Complex32> {
     let summer = european_summer(start_s as i64) as i32 * 60;
-    let sent = [(Code::Dcf77, 77.5e3, 0.12), (Code::Msf, 60e3, 0.05), (Code::ECzas, 225e3, 0.2)].map(|(code, hz, power)| {
+    let sent = [(Code::Dcf77, 77.5e3, 0.12), (Code::Msf, 60e3, 0.05), (Code::Als162, 162e3, 0.2), (Code::ECzas, 225e3, 0.2)].map(|(code, hz, power)| {
         let x = Sent::new(code, hz);
         Sent { power, offset_min: x.offset_min + summer, ..x }
     });
@@ -1159,6 +1298,30 @@ mod tests {
         }
         let beats = &l.summary.beats;
         assert_eq!(beats.iter().map(|b| (b.id, b.seconds.len(), b.marked, b.missed)).collect::<Vec<_>>(), [("MSF", 2, true, 0), ("DCF77", 2, true, 0)]);
+    }
+
+    #[test]
+    fn a_french_minute_with_the_tuning_and_the_clock_off() {
+        let sent = [Sent { offset_min: 120, change: true, ..Sent::new(Code::Als162, 162e3) }];
+        let path = Path { noise: 0.3, off_hz: -9.0, drift_ppm: -60.0 };
+        let mut l = Listener::new(FS, 150e3);
+        synth(&sent, T0 as f64 - 7.3, 130.0, FS, 150e3, path, 6).chunks(7001).for_each(|c| {
+            l.push(c);
+        });
+        let s = &l.summary.stations[0];
+        assert_eq!((s.id, s.count, s.unix_s, s.offset_min, s.summer, s.change, s.leap), ("ALS162", 2, T0 + 120, 120, Some(true), true, false));
+        assert!((s.at_s - 127.3 * (1.0 + 60e-6)).abs() < 0.004, "{}", s.at_s);
+        let b = &l.summary.beats[0];
+        assert_eq!((b.id, b.seconds.len(), b.marked, b.missed), ("ALS162", 2, true, 0));
+    }
+
+    #[test]
+    fn a_french_minute_as_it_was_sent() {
+        // from the air, 2 December 2026: the minute before 22:30 UTC, with something in seconds 3 to 5 that the paper has not
+        let sent = shapes("0001110000 0000000010 1000011001 1000110100 0011001001 011001000M");
+        let r = read_als162(&sent).expect("a minute");
+        assert_eq!(r, Reading { unix_s: T0 + 60, offset_min: 60, summer: Some(false), change: false, leap: false, dut1_ms: None });
+        assert_eq!(minute_of(&Sent::new(Code::Als162, 162e3), T0)[15..], sent[15..]);
     }
 
     /// A minute as the documents write it: 0, 1 and M for the mark.
@@ -1211,7 +1374,8 @@ mod tests {
     fn every_code_reads_back_what_was_sent() {
         let (day, year) = (DAY_S, 366 * DAY_S);
         for start in [T0, T0 + 91 * 60, T0 + 28 * day, T0 + 29 * day + 5400, T0 + 100 * day, T0 + year, T0 + 5 * year + 777 * 60] {
-            for (k, offsets) in [(Code::Dcf77, [60, 120]), (Code::Msf, [0, 60]), (Code::Jjy, [540, 540]), (Code::Wwvb, [0, 0]), (Code::ECzas, [60, 120])] {
+            let european = [(Code::Dcf77, [60, 120]), (Code::Als162, [60, 120]), (Code::ECzas, [60, 120]), (Code::Msf, [0, 60])];
+            for (k, offsets) in european.into_iter().chain([(Code::Jjy, [540, 540]), (Code::Wwvb, [0, 0])]) {
                 for (offset_min, change) in offsets.into_iter().zip([false, true]) {
                     let x = Sent { offset_min, change, leap: change, dut1_ms: if change { -300 } else { 200 }, ..Sent::new(k, 0.0) };
                     let (told, r) = match k {
@@ -1219,6 +1383,7 @@ mod tests {
                         Code::Msf => (start + 60, read_msf(&minute_of(&x, start))),
                         Code::Jjy => (start, read_jjy(&minute_of(&x, start))),
                         Code::Wwvb => (start, read_wwvb_power(&minute_of(&x, start))),
+                        Code::Als162 => (start + 60, read_als162(&minute_of(&x, start))),
                         Code::ECzas => (start, read_eczas(&frame_of(&x, start))),
                     };
                     let r = r.unwrap_or_else(|| panic!("{k:?} at {start}"));
@@ -1229,7 +1394,7 @@ mod tests {
                     };
                     assert_eq!((r.unix_s, r.offset_min, r.summer), (told, offset_min, summer), "{k:?}");
                     assert_eq!(r.change, change && k != Code::Jjy, "{k:?}");
-                    assert_eq!(r.leap, change && k != Code::Msf, "{k:?}");
+                    assert_eq!(r.leap, change && !matches!(k, Code::Msf | Code::Als162), "{k:?}");
                     assert_eq!(r.dut1_ms, matches!(k, Code::Msf | Code::Wwvb).then_some(x.dut1_ms), "{k:?}");
                 }
             }
@@ -1242,11 +1407,12 @@ mod tests {
         let covered = |k: Code| -> Vec<usize> {
             match k {
                 Code::Dcf77 => [0, 17, 18, 20].into_iter().chain(21..59).collect(),
+                Code::Als162 => (17..59).collect(),
                 Code::Msf => (17..60).collect(),
                 _ => (1..38).filter(|k| k % 10 != 9 && *k != 38).chain(50..53).collect(),
             }
         };
-        for (k, read) in [(Code::Dcf77, read_dcf77 as fn(&[u8]) -> Option<Reading>), (Code::Msf, read_msf), (Code::Jjy, read_jjy)] {
+        for (k, read) in [(Code::Dcf77, read_dcf77 as fn(&[u8]) -> Option<Reading>), (Code::Als162, read_als162), (Code::Msf, read_msf), (Code::Jjy, read_jjy)] {
             let sent = minute_of(&Sent::new(k, 0.0), T0);
             assert!(read(&sent).is_some());
             for i in covered(k) {
@@ -1292,50 +1458,81 @@ mod tests {
         assert!((s.at_s - 16.9).abs() < 0.004, "{}", s.at_s);
     }
 
+    /// How many of 30 minutes are read at a noise, none of them wrong. 12 kS/s around the station alone, for speed.
+    fn minutes_read(code: Code, hz: f64, noise: f32) -> usize {
+        let (fs, center) = (12e3, hz - 500.0);
+        let mut l = Listener::new(fs, center);
+        let read = (0..30).filter(|&turn| {
+            let start = T0 + turn * 60;
+            let read = l.push(&synth(&[Sent::new(code, hz)], start as f64, 60.0, fs, center, Path { noise, off_hz: 2.0, drift_ppm: 0.0 }, turn as u64 + 7)) > 0;
+            if read {
+                let s = &l.summary.stations[0];
+                assert_eq!(s.unix_s, T0 + (s.at_s / 60.0).round() as i64 * 60, "{code:?}, noise {noise}");
+            }
+            read
+        });
+        read.count()
+    }
+
     #[test]
     fn a_weak_station_is_read_or_missed_but_never_wrong() {
-        // 12 kS/s around DCF77 alone, for speed
-        let (fs, center) = (12e3, 77e3);
-        let mut read = [0; 3];
-        for (k, noise) in [0.2, 0.7, 1.4].into_iter().enumerate() {
-            let mut l = Listener::new(fs, center);
-            for turn in 0..30 {
-                let start = T0 + turn * 60;
-                if l.push(&synth(&[Sent::new(Code::Dcf77, 77.5e3)], start as f64, 60.0, fs, center, Path { noise, off_hz: 2.0, drift_ppm: 0.0 }, turn as u64 + 7)) > 0 {
-                    read[k] += 1;
-                    let s = &l.summary.stations[0];
-                    assert_eq!(s.unix_s, T0 + (s.at_s / 60.0).round() as i64 * 60, "noise {noise}");
-                }
-            }
-        }
         // the first two pushes have no whole minute yet. At the last level, 400 minutes gave 209 readings and no wrong one
+        let read = [0.2, 0.7, 1.4].map(|noise| minutes_read(Code::Dcf77, 77.5e3, noise));
         assert!(read[0] == 28 && read[1] >= 26 && (5..25).contains(&read[2]), "{read:?}");
     }
 
     #[test]
+    fn a_weak_french_station_too() {
+        // from 0.3 to 2, 2800 minutes gave 1169 readings and no wrong one
+        let read = [0.6, 1.1].map(|noise| minutes_read(Code::Als162, 162e3, noise));
+        assert!(read[0] >= 26 && (3..25).contains(&read[1]), "{read:?}");
+    }
+
+    #[test]
+    fn a_french_minute_with_silence_in_it_is_no_time() {
+        let (fs, center) = (12e3, 161.5e3);
+        let mut iq = synth(&[Sent::new(Code::Als162, 162e3)], T0 as f64 - 2.0, 126.0, fs, center, Path::default(), 1);
+        // two seconds, so that the parity may hold
+        iq[(23.8 * fs) as usize..(25.8 * fs) as usize].fill(Complex32::default());
+        let mut l = Listener::new(fs, center);
+        assert_eq!(iq.chunks(6000).map(|c| l.push(c)).sum::<usize>(), 1, "{:?}", l.summary);
+        assert_eq!((l.summary.stations[0].unix_s, l.summary.beats[0].missed), (T0 + 120, 1));
+        // and nothing but silence
+        let mut l = Listener::new(fs, center);
+        assert_eq!(l.push(&vec![Complex32::default(); 100 * fs as usize]), 0);
+        assert!(l.summary.beats.is_empty(), "{:?}", l.summary);
+    }
+
+    #[test]
     fn noise_a_carrier_and_morse_are_no_clock() {
-        let mut iq = synth(&[], 0.0, 200.0, 12e3, 77e3, Path { noise: 0.3, ..Default::default() }, 8);
-        for (i, v) in iq.iter_mut().enumerate() {
-            let t = i as f64 / 12e3;
-            // a carrier for a minute, then dashes, one a second for a while
-            let on = t < 60.0 || (t < 130.0 && t.fract() > 0.3) || (t > 130.0 && (t / 0.7).fract() > 0.4);
-            *v += Complex32::from_polar(if on { 0.1 } else { 0.0 }, (TAU * (500.0 * t).fract()) as f32);
+        for center in [77e3, 161.5e3] {
+            let mut iq = synth(&[], 0.0, 200.0, 12e3, center, Path { noise: 0.3, ..Default::default() }, 8);
+            for (i, v) in iq.iter_mut().enumerate() {
+                let t = i as f64 / 12e3;
+                // a carrier for a minute, then dashes, one a second for a while
+                let on = t < 60.0 || (t < 130.0 && t.fract() > 0.3) || (t > 130.0 && (t / 0.7).fract() > 0.4);
+                *v += Complex32::from_polar(if on { 0.1 } else { 0.0 }, (TAU * (500.0 * t).fract()) as f32);
+            }
+            let mut l = Listener::new(12e3, center);
+            for c in iq.chunks(6000) {
+                assert_eq!(l.push(c), 0);
+                // the dashes beat like DCF77 for a while, but no power is a beat of ALS162
+                assert!(center < 100e3 || l.summary.beats.is_empty(), "{:.1} s: {:?}", l.seconds(), l.summary);
+            }
+            assert!(l.summary.stations.is_empty() && l.summary.beats.is_empty(), "{:?}", l.summary);
         }
-        let mut l = Listener::new(12e3, 77e3);
-        assert_eq!(l.push(&iq), 0);
-        assert!(l.summary.stations.is_empty() && l.summary.beats.is_empty(), "{:?}", l.summary);
     }
 
     #[test]
     fn a_wide_stream_and_the_demo() {
         let mut l = Listener::new(2e6, DEMO_HZ);
-        assert_eq!(l.channels.len(), 4);
+        assert_eq!(l.channels.len(), 5);
         // half a second at a time, as the demo makes it
         for k in 0..132 {
             l.push(&demo(T0 as f64 - 2.0 + 0.5 * k as f64, 0.5, 2e6, k));
         }
         let s = &l.summary.stations;
-        assert_eq!(s.iter().map(|s| (s.id, s.unix_s)).collect::<Vec<_>>(), [("e-CzasPL", T0 + 60), ("MSF", T0 + 60), ("DCF77", T0 + 60)]);
+        assert_eq!(s.iter().map(|s| (s.id, s.unix_s)).collect::<Vec<_>>(), [("e-CzasPL", T0 + 60), ("MSF", T0 + 60), ("DCF77", T0 + 60), ("ALS162", T0 + 60)]);
         assert!(s.iter().all(|s| (s.at_s - 62.0).abs() < 0.004), "{s:?}");
     }
 

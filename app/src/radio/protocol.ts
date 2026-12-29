@@ -1505,7 +1505,7 @@ export type HfdlSummary = {
 
 /** dsp/src/timecode.rs: Reading. The time a station gave last. */
 export type TimecodeReading = {
-  id: "DCF77" | "MSF" | "JJY" | "WWVB" | "e-CzasPL";
+  id: "DCF77" | "MSF" | "JJY" | "WWVB" | "ALS162" | "e-CzasPL";
   hz: number;
   /** The time, s since 1970 UTC, and how far ahead of it the station's local time is. */
   unix_s: number;
