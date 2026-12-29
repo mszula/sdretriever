@@ -50,6 +50,7 @@ import { isWpan, wpanRange } from "../zigbee.ts";
 import { isZwave, saysThings } from "../zwave.ts";
 import { AcarsBlock } from "./Acars.tsx";
 import { AisBlock } from "./Ais.tsx";
+import { HfdlBlock } from "./Hfdl.tsx";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
 import { ConstellationBlock, EyeBlock } from "./Constellation.tsx";
@@ -70,10 +71,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
+const DATA_ONLY = new Set(["lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet", "drm", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -95,7 +96,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "btc", "adsl"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee and Bluetooth Classic only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"].includes(identity?.class ?? "")));
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "dsc", "packet"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
@@ -185,6 +186,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
       {identity?.vor && <VorBlock vor={identity.vor} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
+      {identity?.class === "hfdl" && <HfdlBlock />}
       {identity?.class === "ais" && <AisBlock />}
       {identity?.gsm && <GsmBlock gsm={identity.gsm} freq={freq} trend={trendOf(identity, "gsm")} />}
       {(identity?.sonde || canSonde || (snap.sonde && Math.abs(snap.sonde.freqHz - freq) < 10e3)) && (

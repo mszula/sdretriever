@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, MeteorListener, MeteorTransmitter, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HfdlListener, MeteorListener, MeteorTransmitter, SondeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
@@ -13,7 +13,7 @@ import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { meteorPass } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, Sonde, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, FromRadio, HfdlSummary, Sonde, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -596,6 +596,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -644,6 +645,7 @@ function sense(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -719,6 +721,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -761,6 +764,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -794,6 +798,7 @@ function startDmr(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -831,6 +836,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopSonde(false, false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -861,6 +867,7 @@ function startMeteor(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
@@ -900,6 +907,7 @@ function startVdl2(channels: number[]) {
   stopSonde(false);
   stopVdl2(false, false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -929,6 +937,7 @@ function startAcars(freqHz: number) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false, false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -955,6 +964,49 @@ function stopAcars(resume = true, announce = true) {
   untune(resume);
 }
 
+let hfdlTimer: ReturnType<typeof setInterval> | null = null;
+let hfdlListener: HfdlListener | null = null;
+
+/** The demo's flights over the North Atlantic, wherever on short waves it was asked to listen: turns of 4 s of synthetic
+ *  250 kS/s, a second at a time. */
+function startHfdl(freqHz: number) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false, false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  tuneTo(freqHz, 2e6);
+  const fs = 250e3;
+  const h = new HfdlListener(fs, 8.96e6);
+  hfdlListener = h;
+  let turn: Uint8Array = new Uint8Array();
+  let second = 0;
+  post({ type: "hfdlListening", freqHz });
+  hfdlTimer = setInterval(() => {
+    if (second % 4 === 0) turn = synth_hfdl(fs, second / 4);
+    h.push(turn.subarray((second % 4) * 2 * fs, ((second % 4) + 1) * 2 * fs));
+    second++;
+    post({ type: "hfdl", freqHz, summary: h.summary() as HfdlSummary, seconds: h.seconds() });
+  }, 1000);
+}
+
+function stopHfdl(resume = true, announce = true) {
+  if (!hfdlTimer) return;
+  clearInterval(hfdlTimer);
+  hfdlTimer = null;
+  hfdlListener?.free();
+  hfdlListener = null;
+  if (announce) post({ type: "hfdlListening", freqHz: null });
+  untune(resume);
+}
+
 let aisTimer: ReturnType<typeof setInterval> | null = null;
 let aisListener: AisListener | null = null;
 
@@ -968,6 +1020,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
@@ -1077,6 +1130,7 @@ async function startWatch(freqHz: number, widthHz: number, service: number | nul
   stopSonde(false);
   stopVdl2(false);
   stopAcars(false);
+  stopHfdl(false);
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
@@ -1191,6 +1245,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopVdl2") stopVdl2(true, false);
   else if (m.type === "acars") startAcars(m.freqHz);
   else if (m.type === "stopAcars") stopAcars(true, false);
+  else if (m.type === "hfdl") startHfdl(m.freqHz);
+  else if (m.type === "stopHfdl") stopHfdl(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
@@ -1210,6 +1266,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopSonde(false);
     stopVdl2(false);
     stopAcars(false);
+    stopHfdl(false);
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { joined, joinEmitters, joinVisits, NotACopy, pairs, readCopy, type Rows } from "./copy.ts";
 import type { AisSaved } from "./ais.ts";
 import type { Emitter, Identity } from "./inventory.ts";
+import type { Visit } from "./visits.ts";
 
 const T = Date.UTC(2026, 11, 1, 12);
 const MIN = 60_000;
@@ -127,6 +128,19 @@ test("a visit gone on with in two browsers has the ships and aircraft of both", 
   assert.deepEqual([v.name, v.last, v.opened, v.ais?.messages, v.acars?.count], ["Harbour", T + 5 * MIN, T, 9, 2]);
   assert.deepEqual(v.ais?.ships.map((s) => [s.mmsi, s.name]), [[3, null], [1, "ONE"], [2, null]]);
   assert.deepEqual(v.acars?.aircraft.map((a) => a.reg), ["N-2", "N-1"]);
+});
+
+test("aircraft on short waves in both, known by different names there", () => {
+  const plane = (p: object, last: number) => ({ icao: null, flight: null, reg: null, lat: null, lon: null, there: null, station: 7, first: T, last, ...p });
+  const station = (id: number, last: number) => ({ id, name: null, channels: [8.942e6], last });
+  const visit = (hfdl: object) => ({ id: T, start: T, last: T, hfdl }) as unknown as Visit;
+  const here = visit({ bursts: 3, stations: [station(7, T)], aircraft: [plane({ icao: "abcdef", flight: "XY0123" }, T + MIN)], messages: [] });
+  const copy = visit({ bursts: 5, stations: [station(3, T + MIN), station(7, T + MIN)], aircraft: [plane({ flight: "XY0123" }, T), plane({ reg: "G-ABCD" }, T)], messages: [] });
+  const v = joinVisits(here, copy).hfdl!;
+  assert.deepEqual([v.bursts, v.stations.map((s) => s.id).sort()], [5, [3, 7]]);
+  assert.deepEqual(v.aircraft.map((a) => a.icao ?? a.reg), ["abcdef", "G-ABCD"]);
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ bursts: 1, stations: [], aircraft: [{ last: "yesterday" }], messages: [] })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
 test("a device heard here and in the copy is one", () => {

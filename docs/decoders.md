@@ -90,6 +90,7 @@ an estimate.
 | TETRA | π/4-DQPSK on its eight phases, the carrier taken from the eighth power |
 | Iridium, Meteor, Orbcomm | the burst's or the stream's points on four phases |
 | VDL2 | D8PSK where the decoder's carrier loop left it, only bursts whose Reed–Solomon held |
+| HFDL | the data symbols after the equaliser, descrambled, of the latest burst with a good CRC |
 | DMR | the four levels of 4FSK, read between samples at each burst's best instant |
 | Wi-Fi, V2X | the equalised data carriers of frames with a good FCS, the richest modulation heard ten symbols or more |
 | DAB | the change of phase between symbols, each carrier against its own level |
@@ -482,6 +483,7 @@ Wi-Fi NAN or Bluetooth long range.
 | ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position, emitter category, how good the position is (NACp) and the ADS-B version, the autopilot's selected altitude, heading and pressure setting, a declared emergency; from replies to radars the squawk, altitude, magnetic heading, air speeds, Mach number and bank; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
 | VDL Mode 2 on 136 MHz with ACARS messages | `vdl2.rs` | `vdl2 -- FILE.cs8 134 8e6` |
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
+| HFDL on short waves, 2.8-22 MHz: ground stations, aircraft over oceans with their positions, ACARS messages | `hfdl.rs` | `hfdl -- FILE.cs8 13.31 384e3` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
@@ -499,6 +501,19 @@ Wi-Fi NAN or Bluetooth long range.
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
 CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel
 within 1 MHz of 131.5 MHz, and only messages with a good CRC count. It has been checked on synthetic messages only.
+
+HFDL is the data link of aircraft that no station on VHF hears. Some fifteen ground stations cover the world, each on a
+few frequencies between 2.8 and 22 MHz that change with the time of day. A burst is a carrier 1440 Hz above its channel,
+then 1800 symbols a second in two, four or eight phases with a convolutional code. Short waves arrive by several paths
+milliseconds apart, so the symbols go through an equaliser fitted to the burst's opening and refitted at every probe.
+All the channels in the stream are listened to at once. An aircraft says its ICAO address when it logs on and gets a
+number from the station, and later bursts carry the number alone: the two are put together when both were heard.
+
+The monitor tunes to one part of the aircraft's bands after another, the one around 9 MHz first. Every station repeats
+itself every 32 s on each of its frequencies, so it moves on after 40 s without a word and stays where it hears somebody.
+A burst lasts over two seconds, longer than most captures of recognition, so the monitor is what finds HFDL. It was
+checked on synthetic signals and on public recordings: three of them, two made for DRM, held bursts from Auckland, Muan
+and Hat Yai. Nobody has tried it live yet. Short waves need a long wire or a loop, the whip of a VHF radio hears little.
 
 A sonde's channel goes to all three decoders at once, because only the frames say who made it. What comes out is the same
 for each: number, position, height, climb, drift and a rough landing spot, and the temperature and humidity of the air

@@ -416,6 +416,8 @@ struct Identified {
     /// 5G cells inside the target, also on carriers LTE shares with them.
     nr: Vec<crate::nr::Cell>,
     acars: Option<crate::acars::Summary>,
+    /// Aircraft's data link on short waves, where a capture is long enough for a burst.
+    hfdl: Option<crate::hfdl::Summary>,
     ais: Option<crate::ais::Summary>,
     /// Zigbee and Thread networks nearer to this target than to any other in the capture.
     wpan: Option<crate::wpan::Report>,
@@ -494,6 +496,7 @@ impl Identified {
             meters: None,
             nr: Vec::new(),
             acars: None,
+            hfdl: None,
             ais: None,
             wpan: None,
             zwave: None,
@@ -543,6 +546,7 @@ impl Identified {
         own(self.tetra.as_ref().and_then(|r| r.constellation.as_ref()))
             .or_else(|| self.dmr.as_ref().and_then(|r| r.constellation()))
             .or_else(|| self.vdl2.as_ref().and_then(|r| r.constellation()))
+            .or_else(|| self.hfdl.as_ref().and_then(|r| r.constellation()))
             .or_else(|| own(self.iridium.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.meteor.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.orbcomm.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -825,7 +829,18 @@ impl Identifier {
                     classify::confirm_drm(&mut classification, r);
                 }
             }
-            let am = am.filter(|_| drm.is_none());
+            // aircraft's data link on short waves: a burst lasts two seconds and more, which few captures do
+            let (lo, hi) = (center_hz + off - w / 2.0, center_hz + off + w / 2.0);
+            let hfdl = if short_wave && drm.is_none() && iq.len() as f64 / fs >= 2.4 && crate::hfdl::in_range(lo, hi) {
+                let nearest = |at: f64| offsets.iter().all(|o| (at - off).abs() <= (at - o).abs());
+                crate::hfdl::report(&iq, fs, center_hz, *off, w / 2.0).filter(|s| s.channels_hz.iter().any(|c| nearest(c - center_hz)))
+            } else {
+                None
+            };
+            if let Some(s) = &hfdl {
+                classify::confirm_hfdl(&mut classification, s);
+            }
+            let am = am.filter(|_| drm.is_none() && hfdl.is_none());
             let wifi = if adsb.is_none() && ble.is_none() { wifi_report(&iq, fs, center_hz, center_hz + off) } else { None };
             if let Some(r) = &wifi {
                 classify::confirm_wifi(&mut classification, r);
@@ -1101,6 +1116,10 @@ impl Identifier {
                     let f0 = acars.as_ref().and_then(|s| s.channels_hz.first().copied());
                     (f0, f0)
                 }
+                "hfdl" => {
+                    let f0 = hfdl.as_ref().and_then(|s| s.channels_hz.first().copied());
+                    (f0, f0)
+                }
                 "wpan" => {
                     let best = wpan.as_ref().and_then(|r| r.networks.iter().max_by_key(|n| n.packets));
                     (best.map(|n| center_hz + n.offset_hz), best.map(|n| crate::wpan::channel_hz(n.channel)))
@@ -1226,7 +1245,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2729,6 +2748,38 @@ pub fn synth_acars(fs: f64, center_hz: f64, t0: f64, seconds: f64, seed: u32) ->
         .collect()
 }
 
+/// HFDL on every channel of a stream of short waves: the stations and the aircraft that talk to them.
+#[wasm_bindgen]
+pub struct HfdlListener {
+    inner: crate::hfdl::Listener,
+}
+
+#[wasm_bindgen]
+impl HfdlListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { inner: crate::hfdl::Listener::new(fs, center_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The `turn`-th four seconds of the demo's HFDL as cs8 at `fs` around 8.96 MHz.
+#[wasm_bindgen]
+pub fn synth_hfdl(fs: f64, turn: u32) -> Vec<u8> {
+    to_cs8(&crate::hfdl::demo(turn, fs))
+}
+
 /// AIS on both its channels, from a stream tuned to `center_hz`: ships, shore stations and buoys.
 #[wasm_bindgen]
 pub struct AisListener {
@@ -2926,6 +2977,18 @@ mod demo_tests {
 
     /// The demo's DRM station on short wave at the rates the radios that reach it capture narrow signals with
     /// (HackRF, an RTL-SDR, Airspy HF+), the sweep's target beside it and wider; an AM station is not taken for it.
+    #[test]
+    fn an_hfdl_burst_goes_to_the_nearest_target() {
+        use crate::hfdl::{Path, Sent, synth_capture, squitter};
+        let (fs, centre, at) = (2.28e6, 9.2e6, 8.942e6);
+        let iq = synth_capture(&[Sent { start_s: 0.4, channel_hz: at, rate: 300, octets: squitter(7) }], Path { noise: 0.05, ..Default::default() }, 3.0, fs, centre, 2);
+        let out = Identifier::new().identified(&to_cs8(&iq), fs, centre, &[at + 30e3 - centre, at - 120e3 - centre], &[250e3; 2], vec!["a".into(), "b".into()]);
+        assert_eq!((out[0].classification.class, out[0].channel_hz), ("hfdl", Some(at)));
+        assert_eq!(out[0].hfdl.as_ref().unwrap().stations[0].name, Some("Shannon"));
+        assert!(out[0].constellation().is_some() && out[0].am.is_none());
+        assert!(out[1].hfdl.is_none(), "{:?}", out[1].classification);
+    }
+
     #[test]
     fn the_demo_drm_station_is_read_and_am_stays_am() {
         let centre = 13.7e6;

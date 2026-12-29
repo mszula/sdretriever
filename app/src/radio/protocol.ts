@@ -74,6 +74,9 @@ export type ToRadio =
   /** Pause the sweep and decode ACARS on every channel within 1 MHz of `freqHz`. */
   | { type: "acars"; freqHz: number }
   | { type: "stopAcars" }
+  /** Pause the sweep and decode HFDL on every channel in the stream around `freqHz` (hfdlStops). */
+  | { type: "hfdl"; freqHz: number }
+  | { type: "stopHfdl" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -152,6 +155,9 @@ export type FromRadio =
   | { type: "acarsListening"; freqHz: number | null }
   /** Once a second while decoding ACARS. */
   | { type: "acars"; summary: AcarsSummary; seconds: number }
+  | { type: "hfdlListening"; freqHz: number | null }
+  /** Once a second while decoding HFDL around `freqHz`. */
+  | { type: "hfdl"; freqHz: number; summary: HfdlSummary; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -1413,6 +1419,7 @@ export type Identified = {
   sonde: Sonde | null;
   vdl2: Vdl2Summary | null;
   acars: AcarsSummary | null;
+  hfdl: HfdlSummary | null;
   ais: AisSummary | null;
   lora: LoraReport | null;
   meters: { telegrams: MeterTelegram[]; seconds: number } | null;
@@ -1476,6 +1483,17 @@ export type AcarsSummary = {
   count: number;
   channels_hz: number[];
   aircraft: { reg: string; flight: string | null; messages: number; first_s: number; last_s: number }[];
+  messages: AcarsMessage[];
+};
+
+/** dsp/src/hfdl.rs: Summary. `bursts` read, `lost` only noticed; `at_s` a second of the UTC day, `icao` in hex,
+ *  `messages` the last hundred. */
+export type HfdlSummary = {
+  bursts: number;
+  lost: number;
+  channels_hz: number[];
+  stations: { id: number; name: string | null; squitters: number; channels_hz: number[]; last_s: number }[];
+  aircraft: { icao: string | null; flight: string | null; reg: string | null; lat: number | null; lon: number | null; at_s: number | null; station: number; messages: number; last_s: number }[];
   messages: AcarsMessage[];
 };
 

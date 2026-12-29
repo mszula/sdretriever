@@ -85,6 +85,7 @@ const CLASS_LABELS: Record<string, string> = {
   tacan: "TACAN",
   vdl2: "VDL2 (ACARS)",
   acars: "ACARS",
+  hfdl: "HFDL",
   get ais() { return tr("Ships (AIS)"); },
   get dsc() { return tr("Ship calls (DSC)"); },
   get packet() { return tr("Packet radio (9600 bit/s)"); },
@@ -359,6 +360,8 @@ export function evidenceText(e: Evidence): string | null {
       const planes = Number(e.detail);
       return planes ? `${messages}, ${trn(planes, "{n} aircraft", "{n} aircraft")}` : messages;
     }
+    case "hfdl_bursts":
+      return `${trn(e.value, "{n} HFDL burst", "{n} HFDL bursts")} (${e.detail ?? ""})`;
     case "ais_messages":
       return `${trn(e.value, "{n} AIS message", "{n} AIS messages")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
     case "drm_blocks":

@@ -35,7 +35,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -57,6 +57,7 @@ export function Home({ entries }: { entries: Entry[] }) {
         sky: (saved) => skyOf(snap, saved),
         aprs: store.inventory.aprs.size,
         acars: store.inventory.visit?.acars?.aircraft.length ?? 0,
+        hfdl: store.inventory.visit?.hfdl?.aircraft.length ?? 0,
         ships: store.shipsHeard()?.ships.length ?? 0,
         monitored: store.devicesBeside(),
       })
@@ -241,7 +242,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -430,6 +431,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const { entry, d } of beside.gliders) items.push({ key: `g${d.key}`, label: String(d.message.name ?? d.message.id ?? gliderFacts(d.message)[0]), sub: ismModel(d.message), entry });
       for (const d of beside.drones) items.push({ key: `d${d.key}`, label: droneName(d.drone), sub: "Remote ID", entry: d.entry });
       if (beside.acars) items.push({ key: "acars", label: "ACARS", sub: trn(beside.acars, "{n} aircraft", "{n} aircraft") });
+      if (beside.hfdl) items.push({ key: "hfdl", label: "HFDL", sub: trn(beside.hfdl, "{n} aircraft", "{n} aircraft") });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;
         one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));

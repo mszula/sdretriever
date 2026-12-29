@@ -110,6 +110,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   tacan: "vor",
   vdl2: "vdl2",
   acars: "vdl2",
+  hfdl: "vdl2",
   ais: "vdl2",
   dsc: "vdl2",
   drm: "dab",

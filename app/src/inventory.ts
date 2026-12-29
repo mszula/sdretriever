@@ -7,6 +7,7 @@ import { bandAt, type Category } from "./bands.ts";
 import { keepNamedDab } from "./dab-identity.ts";
 import { EmitterIndex, nearest } from "./emitter-index.ts";
 import { addAcars } from "./acars.ts";
+import { addHfdl } from "./hfdl.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
@@ -26,7 +27,7 @@ import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, HfdlSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { Visit } from "./visits.ts";
 
@@ -35,7 +36,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 53;
+export const RECOGNITION_VERSION = 54;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -420,7 +421,8 @@ export class Inventory {
   /** Anything was heard in a visit. */
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!this.visits.get(visit)?.acars || !!this.visits.get(visit)?.ais;
+    const v = this.visits.get(visit);
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.ais;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -883,6 +885,14 @@ export class Inventory {
     const v = this.visit!;
     const { heard, fresh } = addAcars(v.acars, messages, startedAt);
     await this.updateVisit(v, { last: Date.now(), acars: heard });
+    return fresh;
+  }
+
+  /** HFDL the same way, `bursts` of it new. */
+  async addHfdl(summary: HfdlSummary, startedAt: number, bursts: number) {
+    const v = this.visit!;
+    const { heard, fresh } = addHfdl(v.hfdl, summary, startedAt, bursts);
+    await this.updateVisit(v, { last: Date.now(), hfdl: heard });
     return fresh;
   }
 

@@ -22,7 +22,7 @@ use sdretriever_dsp::detector::Detector;
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::rtl_sweep::RtlSweep;
 use sdretriever_dsp::wasm::Identifier;
-use sdretriever_dsp::{ais, aprs, dsc, gnss, uat, wmbus};
+use sdretriever_dsp::{ais, aprs, dsc, gnss, hfdl, uat, wmbus};
 use serde_json::{Map, Value, json};
 
 /// Samples in one go: the app never records more at once than about this, and a longer file is cut into pieces.
@@ -287,6 +287,18 @@ fn recognise(r: &Recording, known: Option<&[Target]>) -> Outcome {
             flatten(&format!("[{}]", s.call), &station, &mut facts);
         }
         read.insert("APRS, followed".into(), facts);
+    }
+    // nor HFDL, whose bursts are longer than most captures
+    let mut l = hfdl::Listener::new(r.fs, r.center_hz);
+    if l.covers() {
+        cs8.chunks(1 << 19).for_each(|c| {
+            l.push(&cs8_to_complex(c));
+        });
+        if l.summary.bursts + l.summary.lost > 0 {
+            let mut facts = Facts::new();
+            flatten("", &serde_json::to_value(&l.summary).expect("results are plain data"), &mut facts);
+            read.insert("HFDL, followed".into(), facts);
+        }
     }
     Outcome { targets, read, ms: t0.elapsed().as_millis() as u64 }
 }

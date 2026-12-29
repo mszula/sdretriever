@@ -26,6 +26,7 @@ import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./scree
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
+import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -55,6 +56,7 @@ import type {
   Sonde,
   Vdl2Summary,
   AcarsMessage,
+  HfdlSummary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -177,6 +179,7 @@ function alive(m: FromRadio): boolean {
     case "meteorPass":
     case "vdl2":
     case "acars":
+    case "hfdl":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -191,6 +194,7 @@ function alive(m: FromRadio): boolean {
     case "sondeListening":
     case "meteorListening":
     case "acarsListening":
+    case "hfdlListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -383,6 +387,23 @@ export type AcarsSession = {
   startedAt: number;
 };
 
+/** Decoding HFDL, one stop after another; what was heard goes on the visit's list (inventory.visit.hfdl). */
+export type HfdlSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  /** Bursts read at this stop, and the second of the latest one. */
+  bursts: number;
+  heardS: number;
+  /** Seconds at this stop, and at those before it. */
+  seconds: number;
+  before: number;
+  live: boolean;
+  /** When the stream of this stop started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Following a Meteor-M pass for its pictures; the picture goes on the card it was started from. */
 export type MeteorSession = {
   radio: RadioId;
@@ -547,6 +568,7 @@ export type Snapshot = {
   /** What the last VDL2 session heard (it stays after stopping, until the page reloads). */
   vdl2Heard: Vdl2Session | null;
   acars: AcarsSession | null;
+  hfdl: HfdlSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
@@ -670,6 +692,7 @@ class Store {
     vdl2: null,
     vdl2Heard: null,
     acars: null,
+    hfdl: null,
     ais: null,
     meteor: null,
     skyHeard: null,
@@ -943,6 +966,7 @@ class Store {
     }
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (s.acars?.radio === id) this.set({ acars: null });
+    if (s.hfdl?.radio === id) this.set({ hfdl: null });
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1088,6 +1112,7 @@ class Store {
     if (s.meteor?.radio === id) return "meteor";
     if (s.vdl2?.radio === id) return "vdl2";
     if (s.acars?.radio === id) return "acars";
+    if (s.hfdl?.radio === id) return "hfdl";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1145,6 +1170,7 @@ class Store {
     if (this.snap.meteor?.radio === id && f !== "meteor") this.endMeteor();
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
+    if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1369,6 +1395,26 @@ class Store {
         const news = m.summary.count > a.count ? m.summary.messages.slice(a.count - m.summary.count) : [];
         this.set({ acars: { ...a, count: m.summary.count, seconds: m.seconds } });
         if (news.length) void this.keepAcars(news, a.startedAt);
+        break;
+      }
+      case "hfdlListening":
+        if (this.snap.hfdl?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.set({ hfdl: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.hfdl.freqHz) {
+          this.set({ hfdl: { ...this.snap.hfdl, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "hfdl": {
+        const h = this.snap.hfdl;
+        // a last word from the stop before may still come
+        if (h?.radio !== id || !h.live || m.freqHz !== h.freqHz) break;
+        const news = m.summary.bursts - h.bursts;
+        const next = { ...h, bursts: m.summary.bursts, heardS: news > 0 ? m.seconds : h.heardS, seconds: m.seconds };
+        if (news > 0) void this.keepHfdl(m.summary, h.startedAt, news);
+        if (h.stops.length > 1 && next.seconds - next.heardS > HFDL_QUIET_S) this.nextHfdlStop(next);
+        else this.set({ hfdl: next });
         break;
       }
       case "aisListening":
@@ -2144,6 +2190,7 @@ class Store {
       if (beside.length) await this.addDevices(beside);
       if (r.ais) await this.addShips(r.ais, Date.now() - HEARD_AGO_MS);
       if (r.acars?.messages.length) await this.keepAcars(r.acars.messages, Date.now() - HEARD_AGO_MS);
+      if (r.hfdl) await this.keepHfdl(r.hfdl, Date.now() - HEARD_AGO_MS, r.hfdl.bursts);
     }
     this.setRecognition({ done: this.snap.recognition.done + results.length });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -2657,6 +2704,48 @@ class Store {
     }
   }
 
+  // ---------- HFDL ----------
+
+  /** A frequency of HFDL's to ask about (canDo, whyNot): in a recording, one that it holds. */
+  get hfdlHz(): number {
+    const recorded = this.snap.playback && Object.values(this.snap.radios).find((r) => RADIOS[r.kind].file);
+    return (recorded && hfdlStops(recorded)[0]) || HFDL_HZ;
+  }
+
+  /** Decodes HFDL on the aircraft's short waves, a part of them at a time; the sweep pauses meanwhile. */
+  listenHfdl() {
+    const cur = this.snap.hfdl;
+    const id = this.takeRadio("hfdl", this.hfdlHz, cur?.radio);
+    if (!id) return;
+    if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopHfdl" });
+    const r = this.snap.radios[id];
+    const stops = hfdlStops(r, RADIOS[r.kind].maxWidthHz);
+    this.set({ hfdl: { radio: id, stops, freqHz: stops[0], bursts: 0, heardS: 0, seconds: 0, before: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "hfdl", freqHz: stops[0] });
+  }
+
+  /** Nobody spoke for longer than the stations keep quiet: on to the next part. */
+  private nextHfdlStop(h: HfdlSession) {
+    const freqHz = h.stops[(h.stops.indexOf(h.freqHz) + 1) % h.stops.length];
+    this.set({ hfdl: { ...h, freqHz, bursts: 0, heardS: 0, seconds: 0, before: h.before + h.seconds, live: false } });
+    this.toRadio(h.radio, { type: "hfdl", freqHz });
+  }
+
+  endHfdl() {
+    const h = this.snap.hfdl;
+    if (!h) return;
+    this.toRadio(h.radio, { type: "stopHfdl" });
+    this.set({ hfdl: null });
+    this.freed(h.radio);
+  }
+
+  /** What a stream gave so far, `bursts` of it new, for the visit's list; aircraft go in the journal as with ACARS. */
+  private async keepHfdl(summary: HfdlSummary, startedAt: number, bursts: number) {
+    const fresh = await this.inventory.addHfdl(summary, startedAt, bursts);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    for (const a of fresh) void this.log({ at: Date.now(), kind: "aircraft", count: 1, detail: `HFDL: ${planeName(a)}`, family: "aviation" });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -2947,7 +3036,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3198,6 +3287,7 @@ class Store {
     if (this.snap.sensing) this.endSensing();
     if (this.snap.vdl2) this.endVdl2();
     if (this.snap.acars) this.endAcars();
+    if (this.snap.hfdl) this.endHfdl();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

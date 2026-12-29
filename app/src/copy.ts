@@ -2,6 +2,7 @@
 // here. The copy may come from this browser, from another one or from somebody else, and be older or newer than what
 // is here, so it only ever adds: of two states of one thing the one heard later stays, with what only the other knows.
 import type { AcarsHeard } from "./acars.ts";
+import { samePlane, type HfdlHeard } from "./hfdl.ts";
 import type { AisHeard } from "./ais.ts";
 import { carried } from "./confirmed.ts";
 import { nearest } from "./emitter-index.ts";
@@ -48,7 +49,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.ais, isAis),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.ais, isAis),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -65,6 +66,12 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
 };
 const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last))(x.aircraft) && listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
+const isHfdl = (x: unknown) =>
+  isRow(x) &&
+  isNumber(x.bursts) &&
+  listOf((s) => isRow(s) && isNumber(s.id) && listOf(isNumber)(s.channels) && isTime(s.last))(x.stations) &&
+  listOf((a) => isRow(a) && isTime(a.last) && ["icao", "flight", "reg"].every((k) => a[k] === null || isText(a[k])) && ["lat", "lon"].every((k) => a[k] === null || isNumber(a[k])))(x.aircraft) &&
+  listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
 
 /** Reads a copy. `unread`: rows that make no sense, left out. */
@@ -140,8 +147,22 @@ function joinAcars(here: AcarsHeard | undefined, copy: AcarsHeard | undefined): 
   return { count: Math.max(here.count, copy.count), aircraft: both(here.aircraft, copy.aircraft, (a) => a.reg), messages: [...messages.values()].sort((a, b) => a.at - b.at) };
 }
 
+function joinHfdl(here: HfdlHeard | undefined, copy: HfdlHeard | undefined): HfdlHeard | undefined {
+  if (!here || !copy) return here ?? copy;
+  const messages = new Map([...here.messages, ...copy.messages].map((m) => [`${m.at}|${m.acars.reg}|${m.acars.block_id}`, m]));
+  // the later word on an aircraft, whatever it was known by
+  const aircraft = [...here.aircraft, ...copy.aircraft].sort((a, b) => b.last - a.last);
+  return {
+    bursts: Math.max(here.bursts, copy.bursts),
+    stations: both(here.stations, copy.stations, (s) => s.id),
+    aircraft: aircraft.filter((a, i) => !aircraft.slice(0, i).some((b) => samePlane(a, b))),
+    messages: [...messages.values()].sort((a, b) => a.at - b.at),
+  };
+}
+
 export function joinVisits(here: Visit, copy: Visit): Visit {
   const acars = joinAcars(here.acars, copy.acars);
+  const hfdl = joinHfdl(here.hfdl, copy.hfdl);
   const ais = joinAis(here.ais, copy.ais);
   return {
     ...joined(here, copy),
@@ -149,6 +170,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     opened: here.opened,
     start: Math.min(here.start, copy.start),
     ...(acars && { acars }),
+    ...(hfdl && { hfdl }),
     ...(ais && { ais }),
   };
 }

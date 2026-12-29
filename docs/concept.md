@@ -180,6 +180,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | our own (`vor.rs`) | H | exists |
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
+| HFDL | 2.85-22 | aircraft over oceans: position, flight, registration, ACARS messages; ground stations and their frequencies | our own (`hfdl.rs`), after ICAO Annex 10 | H, Airspy HF+ | exists, checked on recordings, not live |
 | AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |

@@ -249,6 +249,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "radiosonde" => &[(400.0, 406.1), (1668.0, 1700.0)],
         // aeronautical VHF data links: 136.0–137 MHz in Europe, the airband elsewhere
         "vdl2" | "acars" => &[(118.0, 137.0)],
+        // the aeronautical mobile bands on short waves
+        "hfdl" => &[(2.8, 22.1)],
         // both channels, the same all over the world
         "ais" => &[(161.9, 162.1)],
         // VHF channel 70
@@ -310,7 +312,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "analog_tv", "fm_video"];
 
 /// Keeps the class realistic for `freq_hz`. A class known only from its looks, outside every range its service has
 /// anywhere, falls back to a technical description; a decoded one stays and is marked as a probable image.
@@ -432,6 +434,15 @@ pub fn confirm_acars(c: &mut Classification, s: &crate::acars::Summary) {
     c.family = "aviation";
     c.confidence = 0.99;
     c.evidence.push(ev_d("acars_messages", s.count as f32, s.aircraft.len().to_string()));
+}
+
+/// HFDL: bursts whose check sequences held, from aircraft over oceans and the stations they talk to.
+pub fn confirm_hfdl(c: &mut Classification, s: &crate::hfdl::Summary) {
+    c.class = "hfdl";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    let stations: Vec<String> = s.stations.iter().map(|x| x.name.map_or(format!("#{}", x.id), str::to_string)).collect();
+    c.evidence.push(ev_d("hfdl_bursts", s.bursts as f32, stations.join(", ")));
 }
 
 /// AIS: messages with a good CRC, from ships, shore stations and buoys.

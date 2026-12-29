@@ -1,7 +1,7 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, AIS and Meteor's pictures. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS and Meteor's pictures. A radio runs one at a time (radio-worker.ts), and a new one ends the one
 // before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, MeteorListener, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HfdlListener, MeteorListener, SondeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -16,6 +16,7 @@ import type {
   DmrBurst,
   DmrSummary,
   FromRadio,
+  HfdlSummary,
   ListenSettings,
   MeteorPicture,
   MeteorSummary,
@@ -38,6 +39,7 @@ export const STATE = {
   sonde: (freqHz: number | null): FromRadio => ({ type: "sondeListening", freqHz }),
   vdl2: (freqHz: number | null): FromRadio => ({ type: "vdl2Listening", on: freqHz !== null }),
   acars: (freqHz: number | null): FromRadio => ({ type: "acarsListening", freqHz }),
+  hfdl: (freqHz: number | null): FromRadio => ({ type: "hfdlListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
 };
@@ -56,6 +58,7 @@ export const STOPS = {
   stopSonde: "sonde",
   stopVdl2: "vdl2",
   stopAcars: "acars",
+  stopHfdl: "hfdl",
   stopAis: "ais",
   stopMeteor: "meteor",
 } satisfies Partial<Record<ToRadio["type"], Kind>>;
@@ -330,6 +333,13 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         tuning: () => faint({ fs: DECODER_FS, centerHz: m.freqHz }),
         make: ({ fs, centerHz }) => new AcarsListener(fs, centerHz),
         heard: (a) => ({ type: "acars", summary: a.summary() as AcarsSummary, seconds: a.seconds() }),
+      });
+    // whatever part of the aircraft's short waves is in the stream
+    case "hfdl":
+      return decoding(kit, "hfdl", m.freqHz, {
+        tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new HfdlListener(fs, centerHz),
+        heard: (h) => ({ type: "hfdl", freqHz: m.freqHz, summary: h.summary() as HfdlSummary, seconds: h.seconds() }),
       });
     // both channels, the frequency halfway between them
     case "ais":

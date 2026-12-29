@@ -44,6 +44,7 @@ pub mod fm;
 pub mod g3ruh;
 pub mod gnss;
 pub mod gsm;
+pub mod hfdl;
 pub mod ism;
 pub mod iridium;
 pub mod isdbt;

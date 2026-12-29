@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, before, test } from "node:test";
 
 import { clockReading } from "./clock.ts";
+import { hfdlStops } from "./hfdl.ts";
 import type { FromIsm, ToIsm } from "./radio/ism.worker.ts";
 import type { FromRadio, Identified, ListenSettings, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import { kindOf } from "./radio/radios.ts";
@@ -87,6 +88,8 @@ const SIGNALS = {
   sonde: (hz: number) => on.fake.aired(hz, 240_000, on.dsp.synth_rs41(240_000, 0, 600.7, 4, 10, 20, 8), 0.1),
   // 131.525 and 131.725 MHz
   acars: () => on.fake.aired(131.625e6, 2_000_000, on.dsp.synth_acars(2_000_000, 131.625e6, 1, 2.2, 9), 0.1),
+  // 8.942 and 8.977 MHz
+  hfdl: () => on.fake.aired(8.96e6, 250_000, on.dsp.synth_hfdl(250_000, 2), 0.1),
   station: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_ism(500_000, 0, 15.5, 4, 1), 0.1),
   remote: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_remote(500_000, 0, 8.8, 4, 1), 0.1),
   meter(hz: number) {
@@ -566,6 +569,22 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     assert.ok(v.summary.frames > 0, "the channel farthest from the middle");
     const centre = radio.tunings[radio.tunings.length - 1];
     assert.ok(VDL2.every((hz) => Math.abs(hz - centre) >= 24e3 && Math.abs(hz - centre) < 300e3), `${centre}`);
+    await unplug();
+  });
+
+  test(`${name}: aircraft on short waves`, { skip }, async () => {
+    const { radio, opened } = await open();
+    const [freqHz] = hfdlStops(opened, 400e3);
+    radio.onAir = [SIGNALS.hfdl()];
+    host.send({ type: "hfdl", freqHz });
+    const h = await host.post("hfdl", 20_000, (m) => m.summary.bursts > 1);
+    assert.equal(h.freqHz, freqHz);
+    assert.deepEqual(h.summary.channels_hz, [8.942e6, 8.977e6]);
+    // the stop that follows takes the place of this one
+    host.posts.length = 0;
+    host.send({ type: "hfdl", freqHz: 5.4e6 });
+    await host.post("hfdlListening", 10_000, (m) => m.freqHz === 5.4e6);
+    assert.ok(!host.posts.some((m) => m.type === "hfdlListening" && m.freqHz === null));
     await unplug();
   });
 

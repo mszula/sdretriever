@@ -230,6 +230,18 @@ export const decoders: Dict = {
   "decoding ACARS messages from aircraft": "decodificando mensagens ACARS de aeronaves",
   "Aircraft on ACARS: {name}": "Aeronave em ACARS: {name}",
 
+  // HFDL on short waves
+  "Listening around {freq}: {aircraft}, {ground}.": "Escutando em torno de {freq}: {aircraft}, {ground}.",
+  "Short waves need a long wire or a loop for an antenna.": "As ondas curtas pedem um fio longo ou uma antena loop.",
+  "Where aircraft over oceans are and what they send to airlines, on short waves. Range is thousands of kilometres.": "Onde estão os aviões sobre os oceanos e o que enviam às companhias aéreas, em ondas curtas. O alcance é de milhares de quilômetros.",
+  "Aircraft over oceans (HFDL)": "Aviões sobre os oceanos (HFDL)",
+  "Monitor HFDL": "Monitorar HFDL",
+  "talks to {station}": "fala com {station}",
+  "Ground stations: {names}.": "Estações de solo: {names}.",
+  "decoding HFDL around {freq}": "decodifica HFDL em torno de {freq}",
+  "Aircraft on HFDL: {name}": "Avião no HFDL: {name}",
+  "{n} HFDL burst": { one: "{n} rajada HFDL", other: "{n} rajadas HFDL" },
+
   // Zigbee and Thread in 2.4 GHz
   "Zigbee or Thread": "Zigbee ou Thread",
   "Zigbee, Thread and Z-Wave": "Zigbee, Thread e Z-Wave",

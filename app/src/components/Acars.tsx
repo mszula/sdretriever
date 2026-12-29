@@ -7,7 +7,7 @@ import { Reads, Rows, Tool } from "./parts.tsx";
 import { JobKey, Part } from "./ui.tsx";
 
 /** The latest messages first: when, who, what kind, and the text. */
-function Messages({ heard, max, channelHz }: { heard: AcarsHeard; max: number; channelHz?: number }) {
+export function Messages({ heard, max, channelHz }: { heard: Pick<AcarsHeard, "messages">; max: number; channelHz?: number }) {
   const messages = heard.messages.filter((m) => channelHz === undefined || Math.abs(m.channelHz - channelHz) < 12.5e3);
   if (!messages.length) return null;
   return (
