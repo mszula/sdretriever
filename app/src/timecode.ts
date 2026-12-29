@@ -1,21 +1,21 @@
 // The time signals of long waves heard in a visit: the stations that set radio-controlled clocks
-// (dsp/src/timecode.rs). Only from the monitor: a station spells its time over a whole minute, far longer than the
-// captures of recognition.
+// (dsp/src/timecode.rs, efr.rs). Only from the monitor: most of them spell the time over a whole minute, far longer
+// than the captures of recognition.
 import { locale } from "./i18n.ts";
 import type { TimecodeReading, TimecodeSummary } from "./radio/protocol.ts";
 import { nearest, type Range } from "./radio/spec.ts";
 
-/** Where they transmit, Hz (CHANNELS in timecode.rs). */
-export const TIMECODE_HZ = [40e3, 60e3, 77.5e3, 162e3, 225e3];
+/** Where they transmit, Hz (CHANNELS in timecode.rs, STATIONS in efr.rs). */
+export const TIMECODE_HZ = [40e3, 60e3, 77.5e3, 129.1e3, 135.6e3, 139e3, 162e3, 225e3];
 
 /** One stream takes in all of them from here. The radio's DC spike and the mirror images of the stations and of
  *  broadcasters are then off their channels. An Airspy HF+ streaming at zero IF tunes no lower than 180 kHz, where the
  *  image of 198 kHz would fall on ALS162. */
-const TUNE_HZ = 187e3;
+const TUNE_HZ = 187.75e3;
 
 export const timecodeTuning = (r: Range): number => nearest(r, TUNE_HZ);
 
-const COUNTRY: Record<TimecodeReading["id"], string> = { DCF77: "DE", MSF: "GB", JJY: "JP", WWVB: "US", ALS162: "FR", "e-CzasPL": "PL" };
+const COUNTRY: Record<TimecodeReading["id"], string> = { DCF77: "DE", MSF: "GB", JJY: "JP", WWVB: "US", ALS162: "FR", "e-CzasPL": "PL", DCF49: "DE", DCF39: "DE", HGA22: "HU" };
 
 /** Where a station is, in the interface language. */
 export const stationCountry = (id: TimecodeReading["id"]): string => new Intl.DisplayNames([locale()], { type: "region" }).of(COUNTRY[id]) ?? COUNTRY[id];

@@ -239,11 +239,11 @@ test("a decoder hears a channel of a recording wider and slower than it wants", 
 });
 
 test("time signals in a recording narrower than the decoder's stream", { skip }, async () => {
-  const opened = await play({ centerHz: 187e3, sampleRate: 300_000, format: "ci8", samples: dsp.synth_timecode(300_000, 1_796_252_400, 9) });
+  const opened = await play({ centerHz: 187.75e3, sampleRate: 300_000, format: "ci8", samples: dsp.synth_timecode(300_000, 1_796_252_400, 9) });
   host.send({ type: "timecode", freqHz: timecodeTuning(opened) });
-  const { summary } = await host.post("timecode", 15_000, (m) => m.summary.stations.length > 0);
-  assert.deepEqual(summary.stations.map((s) => [s.id, s.hz]), [["e-CzasPL", 225e3]]);
-  assert.ok(Math.abs(summary.stations[0].unix_s - 1_796_252_400) <= 9);
+  const { summary } = await host.post("timecode", 15_000, (m) => m.summary.stations.length > 2);
+  assert.deepEqual(summary.stations.map((s) => s.id).sort(), ["DCF49", "HGA22", "e-CzasPL"]);
+  assert.ok(summary.stations.every((s) => Math.abs(s.unix_s - 1_796_252_400) <= 9));
 });
 
 test("NAVTEX in a narrow recording", { skip }, async () => {

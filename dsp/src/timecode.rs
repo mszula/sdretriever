@@ -10,6 +10,7 @@
 //!   phase swings by a radian there and back, once around the second for a 0 and twice for a 1.
 //! - e-CzasPL, Poland, 225 kHz (GUM, "Opis ramki czasu"): the carrier of a broadcaster of long waves turns by a tenth of
 //!   a circle, 50 bits a second, and a frame of two seconds has the whole time.
+//! - DCF49, DCF39 and HGA22, Germany and Hungary, 129.1, 139 and 135.6 kHz: telegrams, which `efr` reads.
 //!
 //! BPC (China, 68.5 kHz) is left out: its operator has published no description of the code.
 //!
@@ -23,6 +24,7 @@ use rustfft::num_complex::{Complex32, Complex64};
 use serde::Serialize;
 
 use crate::dfm::date_of;
+use crate::efr;
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::fm::Mixer;
 use crate::sonde::date_ms;
@@ -144,7 +146,7 @@ pub struct Reading {
 pub struct Station {
     pub id: &'static str,
     pub hz: f64,
-    /// Minutes read (e-CzasPL: frames).
+    /// Minutes read (e-CzasPL: frames; the stations of EFR: telegrams).
     pub count: u32,
     /// When that time was, s of the stream.
     pub at_s: f64,
@@ -959,19 +961,24 @@ pub struct Listener {
     /// How late that is, s.
     late_s: f64,
     channels: Vec<Channel>,
+    efr: Vec<efr::Channel>,
     pub summary: Summary,
 }
 
 impl Listener {
     pub fn new(fs: f64, center_hz: f64) -> Self {
-        let heard: Vec<_> = CHANNELS.iter().filter(|c| (c.0 - center_hz).abs() < 0.46 * fs).collect();
-        let far = heard.iter().map(|c| (c.0 - center_hz).abs()).fold(0.0, f64::max);
+        let within = |hz: f64| (hz - center_hz).abs() < 0.46 * fs;
+        let heard: Vec<_> = CHANNELS.iter().filter(|c| within(c.0)).collect();
+        let telegrams: Vec<_> = efr::STATIONS.into_iter().filter(|s| within(s.0)).collect();
+        let far = heard.iter().map(|c| c.0).chain(telegrams.iter().map(|s| s.0)).map(|hz| (hz - center_hz).abs()).fold(0.0, f64::max);
         let by = ((fs / (2.6 * far + 40e3)) as usize).max(1);
         let fs1 = fs / by as f64;
         let taps = (3.3 * fs / (fs1 - 2.0 * far)) as usize | 1;
         let narrow = (by > 1).then(|| ComplexDecimator::new(lowpass(taps, fs1 / 2.0, fs), by));
         let late_s = if by > 1 { (taps - 1) as f64 / 2.0 / fs } else { 0.0 };
-        Self { fs, samples: 0, narrow, late_s, channels: heard.iter().map(|c| Channel::new(fs1, center_hz, c.0, c.1)).collect(), summary: Summary::default() }
+        let channels = heard.iter().map(|c| Channel::new(fs1, center_hz, c.0, c.1)).collect();
+        let efr = telegrams.into_iter().map(|s| efr::Channel::new(fs1, center_hz, s)).collect();
+        Self { fs, samples: 0, narrow, late_s, channels, efr, summary: Summary::default() }
     }
 
     pub fn seconds(&self) -> f64 {
@@ -989,22 +996,26 @@ impl Listener {
             }
             None => iq,
         };
-        let mut read = 0;
+        let mut read: Vec<(&'static str, f64, f64, Reading)> = Vec::new();
         for c in &mut self.channels {
-            for (code, at_s, r) in c.push(iq) {
-                read += 1;
-                let of = |s: &&mut Station| s.id == code.id() && s.hz == c.hz;
-                let count = self.summary.stations.iter_mut().find(of).map_or(0, |s| s.count) + 1;
-                let Reading { unix_s, offset_min, summer, change, leap, dut1_ms } = r;
-                let station = Station { id: code.id(), hz: c.hz, count, at_s: at_s - self.late_s, unix_s, offset_min, summer, change, leap, dut1_ms };
-                match self.summary.stations.iter_mut().find(of) {
-                    Some(s) => *s = station,
-                    None => self.summary.stations.push(station),
-                }
+            read.extend(c.push(iq).into_iter().map(|(code, at_s, r)| (code.id(), c.hz, at_s, r)));
+        }
+        for c in &mut self.efr {
+            read.extend(c.push(iq).into_iter().map(|(at_s, r)| (c.id, c.hz, at_s, r)));
+        }
+        let count = read.len();
+        for (id, hz, at_s, r) in read {
+            let of = |s: &&mut Station| s.id == id && s.hz == hz;
+            let count = self.summary.stations.iter_mut().find(of).map_or(0, |s| s.count) + 1;
+            let Reading { unix_s, offset_min, summer, change, leap, dut1_ms } = r;
+            let station = Station { id, hz, count, at_s: at_s - self.late_s, unix_s, offset_min, summer, change, leap, dut1_ms };
+            match self.summary.stations.iter_mut().find(of) {
+                Some(s) => *s = station,
+                None => self.summary.stations.push(station),
             }
         }
         self.summary.beats = self.channels.iter().filter_map(Channel::beat).collect();
-        read
+        count
     }
 }
 
@@ -1263,17 +1274,21 @@ fn european_summer(unix_s: i64) -> bool {
 }
 
 /// Where the demo's receiver is tuned.
-pub const DEMO_HZ: f64 = 187e3;
+pub const DEMO_HZ: f64 = 187.75e3;
 
 /// What the demo hears in the `seconds` from `start_s` (seconds since 1970 UTC): the German, the British, the French and
-/// the Polish station.
+/// the Polish station, and two that send telegrams.
 pub fn demo(start_s: f64, seconds: f64, fs: f64, seed: u64) -> Vec<Complex32> {
     let summer = european_summer(start_s as i64) as i32 * 60;
     let sent = [(Code::Dcf77, 77.5e3, 0.12), (Code::Msf, 60e3, 0.05), (Code::Als162, 162e3, 0.2), (Code::ECzas, 225e3, 0.2)].map(|(code, hz, power)| {
         let x = Sent::new(code, hz);
         Sent { power, offset_min: x.offset_min + summer, ..x }
     });
-    synth(&sent, start_s, seconds, fs, DEMO_HZ, Path { noise: 0.1, off_hz: 0.0, drift_ppm: 0.0 }, seed)
+    let mut out = synth(&sent, start_s, seconds, fs, DEMO_HZ, Path { noise: 0.1, off_hz: 0.0, drift_ppm: 0.0 }, seed);
+    for ((hz, _), power) in efr::STATIONS.into_iter().zip([0.1, 0.06]) {
+        efr::send(&mut out, fs, hz - DEMO_HZ, start_s, power, 60 + summer, 0.0);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1560,14 +1575,16 @@ mod tests {
     #[test]
     fn a_wide_stream_and_the_demo() {
         let mut l = Listener::new(2e6, DEMO_HZ);
-        assert_eq!(l.channels.len(), 5);
+        assert_eq!((l.channels.len(), l.efr.len()), (5, 3));
         // half a second at a time, as the demo makes it
         for k in 0..132 {
             l.push(&demo(T0 as f64 - 2.0 + 0.5 * k as f64, 0.5, 2e6, k));
         }
-        let s = &l.summary.stations;
-        assert_eq!(s.iter().map(|s| (s.id, s.unix_s)).collect::<Vec<_>>(), [("e-CzasPL", T0 + 60), ("MSF", T0 + 60), ("DCF77", T0 + 60), ("ALS162", T0 + 60)]);
-        assert!(s.iter().all(|s| (s.at_s - 62.0).abs() < 0.004), "{s:?}");
+        let mut s = l.summary.stations.clone();
+        s.sort_by(|a, b| a.hz.total_cmp(&b.hz));
+        let last = |id| if id == "DCF49" || id == "HGA22" { T0 + 62 } else { T0 + 60 };
+        assert_eq!(s.iter().map(|s| (s.id, s.unix_s - last(s.id))).collect::<Vec<_>>(), ["MSF", "DCF77", "DCF49", "HGA22", "ALS162", "e-CzasPL"].map(|id| (id, 0)));
+        assert!(s.iter().all(|s| (s.at_s + (T0 - 2 - s.unix_s) as f64).abs() < 0.004), "{s:?}");
     }
 
     #[test]

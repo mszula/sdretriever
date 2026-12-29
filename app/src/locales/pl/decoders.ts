@@ -272,7 +272,7 @@ export const decoders: Dict = {
   // time signals on long waves
   "Time signals": "Sygnały czasu",
   "The stations on long waves that set radio-controlled clocks.": "Stacje na falach długich, które ustawiają zegary sterowane radiowo.",
-  "Listening. A station spells the time over a whole minute.": "Słucham. Stacja nadaje czas przez całą minutę.",
+  "Listening. Most stations spell the time over a whole minute.": "Słucham. Większość stacji nadaje czas przez całą minutę.",
   "Long waves need a loop or a ferrite rod for an antenna.": "Fale długie wymagają pętli albo pręta ferrytowego jako anteny.",
   "Listen to time signals": "Słuchaj sygnałów czasu",
   "listening to time signals": "słucha sygnałów czasu",

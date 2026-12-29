@@ -93,8 +93,8 @@ const SIGNALS = {
   acars: () => on.fake.aired(131.625e6, 2_000_000, on.dsp.synth_acars(2_000_000, 131.625e6, 1, 2.2, 9), 0.1),
   // 8.942 and 8.977 MHz
   hfdl: () => on.fake.aired(8.96e6, 250_000, on.dsp.synth_hfdl(250_000, 2), 0.1),
-  // DCF77, MSF, ALS162 and e-CzasPL from a full hour on
-  timecode: () => on.fake.aired(187e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
+  // DCF77, MSF, ALS162, e-CzasPL, DCF49 and HGA22 from a full hour on
+  timecode: () => on.fake.aired(187.75e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
   // 490 and 518 kHz
   navtex: () => on.fake.aired(504e3, 96_000, on.dsp.synth_navtex(96_000, 0, 12), 0.1),
   // FT8 and WSPR on 20 m, from a full quarter of an hour on
@@ -602,10 +602,11 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     const freqHz = timecodeTuning(opened);
     radio.onAir = [SIGNALS.timecode()];
     host.send({ type: "timecode", freqHz });
-    // a whole time every three seconds; the others take a minute for it, but their seconds show at once
-    const { summary } = await host.post("timecode", 20_000, (m) => m.summary.stations.length > 0 && m.summary.beats.length > 2);
-    assert.deepEqual(summary.stations.map((s) => [s.id, s.hz, s.offset_min, s.summer]), [["e-CzasPL", 225e3, 60, false]]);
-    assert.ok(Math.abs(summary.stations[0].unix_s - 1_796_252_400) <= 6);
+    // a whole time every three or ten seconds; the others take a minute for it, but their seconds show at once
+    const { summary } = await host.post("timecode", 20_000, (m) => m.summary.stations.length > 2 && m.summary.beats.length > 2);
+    const stations = summary.stations.sort((a, b) => a.hz - b.hz);
+    assert.deepEqual(stations.map((s) => [s.id, s.hz, s.offset_min, s.summer]), [["DCF49", 129.1e3, 60, false], ["HGA22", 135.6e3, 60, false], ["e-CzasPL", 225e3, 60, false]]);
+    assert.ok(stations.every((s) => Math.abs(s.unix_s - 1_796_252_400) <= 6));
     assert.deepEqual(summary.beats.map((b) => b.id), ["MSF", "DCF77", "ALS162"]);
     host.send({ type: "stopTimecode" });
     await unplug();

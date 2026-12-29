@@ -245,7 +245,7 @@ export const decoders: Dict = {
   // time signals on long waves
   "Time signals": "Signaux horaires",
   "The stations on long waves that set radio-controlled clocks.": "Les stations en ondes longues qui règlent les horloges radio-pilotées.",
-  "Listening. A station spells the time over a whole minute.": "À l’écoute. Une station met une minute entière à donner l’heure.",
+  "Listening. Most stations spell the time over a whole minute.": "À l’écoute. La plupart des stations mettent une minute entière à donner l’heure.",
   "Long waves need a loop or a ferrite rod for an antenna.": "Les ondes longues demandent un cadre ou un barreau de ferrite comme antenne.",
   "Listen to time signals": "Écouter les signaux horaires",
   "listening to time signals": "écoute les signaux horaires",

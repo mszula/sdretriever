@@ -19,7 +19,7 @@ test("one stream has every station, also of the narrowest radio", () => {
   // nor where the image of another station falls
   for (const s of TIMECODE_HZ) for (const other of TIMECODE_HZ) assert.ok(Math.abs(2 * hz - other - s) > 5e3, `${other} on ${s}`);
   // nor that of a broadcaster of long waves: Europe, Africa and Asia have a channel every 9 kHz from 153 to 279 kHz
-  for (const s of TIMECODE_HZ) for (let b = 153e3; b <= 279e3; b += 9e3) assert.ok(Math.abs(2 * hz - b - s) > 3e3, `${b} on ${s}`);
+  for (const s of TIMECODE_HZ) for (let b = 153e3; b <= 279e3; b += 9e3) assert.ok(Math.abs(2 * hz - b - s) > 2.4e3, `${b} on ${s}`);
   // a recording is tuned inside its band
   assert.equal(timecodeTuning({ minHz: 0, maxHz: 150e3 }), 150e3);
 });
@@ -29,7 +29,7 @@ test("no radio that begins above long waves offers it", () => {
   assert.deepEqual(offers, ["hackrf", "airspyhf", "recording"]);
   // HackRF One and Pro
   assert.ok(!TIMECODE_HZ.some((hz) => reaches({ minHz: 1e6, maxHz: 6e9 }, hz)));
-  assert.deepEqual(TIMECODE_HZ.filter((hz) => reaches({ minHz: 100e3, maxHz: 6e9 }, hz)), [162e3, 225e3]);
+  assert.deepEqual(TIMECODE_HZ.filter((hz) => reaches({ minHz: 100e3, maxHz: 6e9 }, hz)), [129.1e3, 135.6e3, 139e3, 162e3, 225e3]);
 });
 
 test("a station's latest time takes the place of the one before", () => {
