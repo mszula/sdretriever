@@ -18,7 +18,8 @@ app records the carrier again, centred.
 
 The band and the EARFCN are guessed from the frequency until SIB1 names the band. Its own field for that ends at 64,
 which stands for every band above; which one, an extension says (freqBandIndicator-v9e0). Bands 87 and 88 at 420 to
-427 MHz need it, as they lie over each other. Read from one real cell in band 87.
+427 MHz need it, as they lie over each other. Read from one real cell in band 87. Bands 31, 72 and 73, between 460 and
+467.5 MHz, lie over each other too; those have been checked on synthetic cells only, 1.4, 3 and 5 MHz wide.
 
 A TDD cell (bands 33-48) puts its SSS three symbols before the PSS instead of one, and `lte.rs` tries both. The cell
 reader then skips the uplink subframes, finds the PHICH and the control region as the frame's configuration has them,

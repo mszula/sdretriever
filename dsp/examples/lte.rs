@@ -1,7 +1,7 @@
 //! LTE carriers and cell IDs in a cs8 capture:
 //!   cargo run --release --example lte -- capture.cs8 FC_MHz [FS]
 use sdretriever_dsp::filter::cs8_to_complex;
-use sdretriever_dsp::lte::{cells, earfcn, pss_strength, to_lte_rate};
+use sdretriever_dsp::lte::{MIN_PSS, cells, earfcn, pss_strength, to_lte_rate};
 use rustfft::num_complex::Complex32;
 
 fn main() {
@@ -24,7 +24,7 @@ fn main() {
     scan.sort_by(|x, y| y.0.total_cmp(&x.0));
     let mut chosen: Vec<f64> = Vec::new();
     for (s, f) in scan {
-        if s < 10f32.powf(1.8) {
+        if s < MIN_PSS {
             break;
         }
         if chosen.iter().all(|g| (f - g).abs() >= 1.4) {
@@ -32,7 +32,7 @@ fn main() {
         }
     }
     chosen.sort_by(f64::total_cmp);
-    println!("carriers with PSS over 18 dB: {chosen:.1?} ({} ms)", t.elapsed().as_millis());
+    println!("carriers with PSS over {:.1} dB: {chosen:.1?} ({} ms)", 10.0 * MIN_PSS.log10(), t.elapsed().as_millis());
     for f in chosen {
         let y = to_lte_rate(&iq, fs, (f - fc) * 1e6);
         let band = (earfcn(f * 1e6, false), earfcn(f * 1e6, true));

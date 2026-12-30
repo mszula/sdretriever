@@ -21,6 +21,11 @@ const PERIOD: usize = 9600; // 5 ms at 1.92 MS/s
 const SSS_BEFORE: usize = 137; // FDD: one symbol (128) plus a normal cyclic prefix (9) earlier
 /// TDD: the SSS ends subframe 0 (or 5), the PSS is the third symbol of subframe 1 (or 6): 137 + 138 + 137.
 const SSS_BEFORE_TDD: usize = 412;
+/// How far the PSS has to stand over the median (`pss_strength`) for a carrier. A busy one sends its data as strong as
+/// the PSS, whose 62 subcarriers then add up to some 62 times the median and hardly more, less with noise: a threshold
+/// of 63 lost every other synthetic one. Noise alone stays under 12, and what else correlates (Wi-Fi, Bluetooth,
+/// analogue video) has no SSS.
+pub const MIN_PSS: f32 = 45.0;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Cell {
@@ -274,7 +279,7 @@ pub fn earfcn(freq_hz: f64, tdd: bool) -> Option<(&'static str, u32)> {
 
 /// The same in the band `named`, if any.
 fn channel(freq_hz: f64, tdd: bool, named: Option<&str>) -> Option<(&'static str, u32)> {
-    const FDD: [(&str, f64, f64, u32); 8] = [
+    const FDD: [(&str, f64, f64, u32); 11] = [
         ("B20", 791.0, 821.0, 6150),
         ("B28", 758.0, 788.0, 9210),
         ("B8", 925.0, 960.0, 3450),
@@ -283,6 +288,9 @@ fn channel(freq_hz: f64, tdd: bool, named: Option<&str>) -> Option<(&'static str
         ("B7", 2620.0, 2690.0, 2750),
         ("B87", 420.0, 425.0, 70546),
         ("B88", 422.0, 427.0, 70596),
+        ("B31", 462.5, 467.5, 9870),
+        ("B72", 461.0, 466.0, 68936),
+        ("B73", 460.0, 465.0, 68986),
     ];
     const TDD: [(&str, f64, f64, u32); 12] = [
         ("B38", 2570.0, 2620.0, 37750),
@@ -553,6 +561,12 @@ pub mod tests {
         assert_eq!(earfcn(423.7e6, false), Some(("B87", 70583)));
         assert_eq!(channel(423.7e6, false, Some("B88")), Some(("B88", 70613)));
         assert_eq!(channel(423.7e6, false, Some("B20")), None);
+        // and three here
+        assert_eq!(earfcn(465.0e6, false), Some(("B31", 9895)));
+        assert_eq!(earfcn(461.8e6, false), Some(("B72", 68944)));
+        assert_eq!(earfcn(460.7e6, false), Some(("B73", 68993)));
+        assert_eq!(channel(463.5e6, false, Some("B72")), Some(("B72", 68961)));
+        assert_eq!(channel(463.5e6, false, Some("B73")), Some(("B73", 69021)));
     }
 }
 
@@ -583,7 +597,7 @@ pub fn decode_near(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64, sp
         .filter(|f| (f - center_hz).abs() < fs / 2.0 - 1e6)
         .map(|f| (f, pss_strength(iq, fs, f - center_hz, 0.06)))
         .fold((abs, 0f32), |m, x| if x.1 > m.1 { x } else { m });
-    if strength < 10f32.powf(1.8) {
+    if strength < MIN_PSS {
         return None;
     }
     let y = to_lte_rate(iq, fs, best - center_hz);

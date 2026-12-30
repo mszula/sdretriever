@@ -1590,10 +1590,11 @@ pub mod synth {
             }
             place(&mut g, &pbch_res(lay, c.pci), &qpsk(&bits), c.ports);
         }
-        // control region: two symbols
+        // control region: two symbols, or three in the narrowest cells, which have one more than the CFI says
         let cfi = 2usize;
+        let control = if c.n_rb <= 10 { cfi + 1 } else { cfi };
         for p_ in g.iter_mut() {
-            for l in 0..cfi {
+            for l in 0..control {
                 for v in p_[l].iter_mut() {
                     *v = Complex32::default();
                 }
@@ -1676,7 +1677,7 @@ pub mod synth {
             let mut cb = vec![0u8; f];
             cb.extend(&a);
             let d = turbo_encode(&cb);
-            let pres = pdsch_res(lay, c.pci, c.ports, sf, cfi, &prbs, tdd);
+            let pres = pdsch_res(lay, c.pci, c.ports, sf, control, &prbs, tdd);
             let e = turbo_rate_match(&d, f, 2 * pres.len(), rv);
             let scr = gold(SI_RNTI * (1 << 14) + ((2 * sf as u32) / 2) * (1 << 9) + c.pci as u32, e.len());
             let b: Vec<u8> = e.iter().zip(&scr).map(|(a, b)| a ^ b).collect();
@@ -1993,5 +1994,54 @@ mod tests {
         let sib1 = info.sib1.expect("SIB1");
         assert_eq!(sib1.tac, 0x2B4D);
         let _ = fs;
+    }
+
+    #[test]
+    fn a_busy_carrier_is_found_wherever_the_capture_starts() {
+        // every resource block sends data as strong as the PSS: how far that stands out depends on the data it meets
+        let c = synth::Cell { pci: 123, ..cell(2, 50, true) };
+        let (x, fs) = synth::downlink(&c, 280, 0.2, 9);
+        let n = (0.08 * fs) as usize;
+        let mut weakest = f32::MAX;
+        for k in 0..15 {
+            let at = (k as f64 * 0.01337 * fs) as usize;
+            let w = &x[at..at + n];
+            weakest = weakest.min(crate::lte::pss_strength(w, fs, 0.0, 0.06));
+            let found = crate::lte::decode_near(w, fs, 806e6, 0.0, 0.0).unwrap_or_else(|| panic!("no carrier in window {k}"));
+            assert_eq!(found.cells.first().map(|c| c.pci), Some(123), "window {k}: {:?}", found.cells);
+        }
+        assert!(weakest < 63.0, "{weakest}: not busy enough to test anything");
+        // and noise is no carrier
+        let mut rng = synth::Rng(5);
+        let noise: Vec<Complex32> = (0..n).map(|_| Complex32::new(rng.gauss(), rng.gauss())).collect();
+        assert!(crate::lte::decode_near(&noise, fs, 806e6, 0.0, 200e3).is_none());
+    }
+
+    #[test]
+    fn cells_of_the_450_mhz_bands() {
+        // the three bands lie over each other: the frequency gives a guess, SIB1 the band, and that the EARFCN
+        for (band, n_rb, down, mhz, guess, earfcn) in [
+            (31u16, 6usize, 12usize, 463.2, ("B31", 9877u32), 9877u32),
+            (31, 15, 24, 464.0, ("B31", 9885), 9885),
+            (31, 25, 48, 465.0, ("B31", 9895), 9895),
+            (72, 15, 24, 463.5, ("B31", 9880), 68961),
+            (73, 25, 48, 463.5, ("B31", 9880), 69021),
+        ] {
+            let c = synth::Cell { pci: 123, sib1: synth::sib1_bits(&[("001", "01")], 0x2B4D, 0x01E_2A33, band), ..cell(1, n_rb, false) };
+            let (x, _) = synth::downlink(&c, 80, 0.1, 13);
+            let mut up = resample_poly(&x, 125, down);
+            // the capture is centred 1.3 MHz above the carrier, and the radio's clock is off by 400 Hz
+            Mixer::new(1.3e6 + 400.0, 20e6).process(&mut up);
+            let half = n_rb as f64 * 90e3;
+            let mut found = crate::lte::carriers_in(&up, 20e6, mhz * 1e6 + 1.3e6, -1.3e6 - half, -1.3e6 + half);
+            let k = found.first_mut().unwrap_or_else(|| panic!("no carrier (B{band}, {n_rb} RB)"));
+            assert_eq!((k.band.as_deref(), k.earfcn, k.cells[0].pci), (Some(guess.0), Some(guess.1), 123));
+            k.cell = read(&up, 20e6, -1.3e6, Some(123), None);
+            let info = k.cell.as_ref().expect("a cell");
+            assert_eq!(info.mib.as_ref().map(|m| m.n_rb), Some(n_rb as u16));
+            assert_eq!(info.sib1.as_ref().map(|s| (s.tac, s.band)), Some((0x2B4D, Some(band))), "{n_rb} RB: {info:?}");
+            k.settle_band();
+            assert_eq!((k.band.clone(), k.earfcn), (Some(format!("B{band}")), Some(earfcn)));
+        }
     }
 }
