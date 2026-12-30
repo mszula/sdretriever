@@ -812,6 +812,7 @@ real one.
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
+| Cospas-Sarsat: distress beacons of ships, aircraft and people on 406.0-406.1 MHz, first generation | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 2.4e6` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | SSTV, pictures sent as sound in single sideband and FM, the space station's among them: 26 modes | `sstv.rs` | `sstv -- FILE.cs8 145.7 2e6` writes the pictures; add MHz for another FM channel |
@@ -878,6 +879,20 @@ of a message is there from 10 dB in the 100 Hz of a bit, 1 % of the characters a
 first letter of a message's name is its station, and says when it sends again: on medium waves they take turns of ten
 minutes, every four hours. It has been checked on synthetic signals only, with noise, crackles, fading and a radio that is
 off, and on the recordings of short and long waves here for false finds: none of them has a NAVTEX station in it.
+
+A distress beacon calls the rescue satellites for half a second every 50 seconds, in the clear, and whoever is near hears it
+as well. `sarsat.rs` reads the first generation, after the specification C/S T.001: ships' EPIRBs, aircraft's ELTs, people's
+PLBs and ships' silent alarms, by every protocol in it. A message says whose the beacon is, in which country it is
+registered, sometimes what happened, and where it is, to 100 m when its second half came through. BCH codes mend up to
+three wrong bits in the first half and two in the second, and what they can't mend is dropped. A self-test has a frame sync
+of its own, and the app never calls it an alert.
+
+A burst begins with 160 ms of bare carrier, so any number of beacons in the band are followed at once, each at its own
+frequency. On synthetic bursts all of 40 were read at 33 dBHz (a burst 10 dB above the noise in 200 Hz), 34 at 32 dBHz and 5
+at 30, none of them wrong. Clocks 0.9 % off did no harm, and speech, bare carriers and noise gave no beacon. The messages
+that the specification prints as examples come out as it says. Nobody has tried it on a beacon from the air yet. A capture
+for recognition seldom falls on a burst: the monitor is the way to hear them. Beacons of the second generation (C/S T.018,
+spread spectrum) are not read.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

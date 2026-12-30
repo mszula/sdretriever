@@ -26,7 +26,7 @@ test("a session has read a kind once it says something", () => {
 });
 
 test("every kind that a session reads has a name", () => {
-  for (const k of ["adsb", "aprs", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "radiosonde", "vdl2", "acars", "hfdl", "timecode", "navtex", "ft8", "wspr", "ais", "meteor_lrpt", "fm_broadcast", "dab", "fanet", "lora", "wmbus", "wpan", "zwave", "btc", "adsl", "ism_device"])
+  for (const k of ["adsb", "aprs", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "radiosonde", "vdl2", "acars", "hfdl", "timecode", "navtex", "ft8", "wspr", "ais", "sarsat", "meteor_lrpt", "fm_broadcast", "dab", "fanet", "lora", "wmbus", "wpan", "zwave", "btc", "adsl", "ism_device"])
     assert.notEqual(kindLabel(k), k);
 });
 

@@ -35,6 +35,7 @@ import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { HamStation } from "./hams.ts";
 import type { SstvPicture } from "./sstv.ts";
+import type { BeaconSaved } from "./sarsat.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -42,7 +43,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 58;
+export const RECOGNITION_VERSION = 59;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -187,7 +188,7 @@ export type JournalEvent = {
   /** The visit it happened in (Visit.id). */
   visit?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship" | "beacon";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -430,7 +431,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.sstv || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.sstv || !!v?.sarsat || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -931,6 +932,11 @@ export class Inventory {
   /** The SSTV pictures of a visit: they take a moment to pack, and another one may have begun meanwhile. */
   async saveSstv(v: Visit, sstv: SstvPicture[]) {
     await this.updateVisit(v, { last: Math.max(v.last, sstv[0].last), sstv });
+  }
+
+  /** Distress beacons heard in the visit, as they stand. */
+  async saveSarsat(sarsat: BeaconSaved[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), sarsat });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */

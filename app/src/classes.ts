@@ -67,6 +67,7 @@ const CLASS_LABELS: Record<string, string> = {
   get pocsag() { return tr("Pagers (POCSAG)"); },
   get flex() { return tr("Pagers (FLEX)"); },
   get eot() { return tr("End-of-train device"); },
+  get sarsat() { return tr("Distress beacon"); },
   get uat() { return tr("Aircraft (UAT)"); },
   get meteor_lrpt() { return tr("Meteor weather satellite"); },
   get orbcomm() { return tr("Orbcomm satellite"); },
@@ -401,6 +402,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} page", "{n} pages");
     case "eot_packets":
       return `${trn(e.value, "{n} end-of-train packet", "{n} end-of-train packets")}, ${trn(Number(e.detail), "{n} device", "{n} devices")}`;
+    case "sarsat_bursts":
+      return trn(e.value, "{n} message of a distress beacon", "{n} messages of distress beacons");
     case "uat_frames": {
       const frames = trn(e.value, "{n} UAT frame", "{n} UAT frames");
       const planes = Number(e.detail);

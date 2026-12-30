@@ -12,6 +12,7 @@ import type { AprsSaved, Emitter, Identity, JournalEvent, SavedDevice, Session, 
 import { COPY_FORMAT } from "./old-name.ts";
 import { joinHams } from "./hams.ts";
 import { joinSstv } from "./sstv.ts";
+import { joinSarsat } from "./sarsat.ts";
 import { joinNavtex } from "./navtex.ts";
 import { stationKey } from "./timecode.ts";
 import type { Visit } from "./visits.ts";
@@ -54,7 +55,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -83,6 +84,10 @@ const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));
 const isSstv = (x: unknown) => isRow(x) && [x.mode, x.image].every(isText) && [x.hz, x.width, x.rows].every(isNumber) && [x.at, x.last].every(isTime);
+const isBeacon = (x: unknown) =>
+  isRow(x) && isText(x.id) && [x.hz, x.mid].every(isNumber) && [x.first, x.last].every(isTime) && listOf(isText)(x.nature) &&
+  [x.lat, x.lon, x.within_m].every((v) => v === null || isNumber(v)) && [x.kind, x.mmsi, x.call, x.registration, x.icao, x.operator].every((v) => v === null || isText(v)) &&
+  (x.altitude_m === null || (Array.isArray(x.altitude_m) && isNumber(x.altitude_m[0]) && (x.altitude_m[1] === null || isNumber(x.altitude_m[1]))));
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
 
 const isDrawing = (image: unknown) => isText(image) && image.startsWith("data:image/jpeg;base64,");
@@ -181,6 +186,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
   const sstv = here.sstv && copy.sstv ? joinSstv(here.sstv, copy.sstv) : (here.sstv ?? copy.sstv);
+  const sarsat = here.sarsat && copy.sarsat ? joinSarsat(here.sarsat, copy.sarsat) : (here.sarsat ?? copy.sarsat);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
   return {
@@ -194,6 +200,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(navtex && { navtex }),
     ...(hams && { hams }),
     ...(sstv && { sstv }),
+    ...(sarsat && { sarsat }),
     ...(ais && { ais }),
     ...(air && { air }),
   };

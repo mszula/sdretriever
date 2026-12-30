@@ -94,6 +94,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   pocsag: "sensor",
   flex: "sensor",
   eot: "sensor",
+  sarsat: "vdl2",
   uat: "adsb",
   meteor_lrpt: "tetra",
   orbcomm: "tetra",

@@ -1,7 +1,7 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, distress beacons and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one
 // before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
@@ -27,6 +27,7 @@ import type {
   Drawn,
   MeteorSummary,
   NavtexSummary,
+  SarsatSummary,
   Sonde,
   TimecodeSummary,
   ToRadio,
@@ -53,6 +54,7 @@ export const STATE = {
   navtex: (freqHz: number | null): FromRadio => ({ type: "navtexListening", freqHz }),
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
   sstv: (freqHz: number | null): FromRadio => ({ type: "sstvListening", freqHz }),
+  sarsat: (freqHz: number | null): FromRadio => ({ type: "sarsatListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
   picture: (freqHz: number | null): FromRadio => ({ type: "picturing", freqHz }),
@@ -77,6 +79,7 @@ export const STOPS = {
   stopNavtex: "navtex",
   stopHams: "hams",
   stopSstv: "sstv",
+  stopSarsat: "sarsat",
   stopAis: "ais",
   stopMeteor: "meteor",
   stopPicture: "picture",
@@ -432,6 +435,13 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         heard: (l) => heard(l),
       });
     }
+    // the whole of their band
+    case "sarsat":
+      return decoding(kit, "sarsat", m.freqHz, {
+        tuning: () => faint(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new SarsatListener(fs, centerHz),
+        heard: (b) => ({ type: "sarsat", summary: b.summary() as SarsatSummary, seconds: b.seconds() }),
+      });
     // both channels, the frequency halfway between them
     case "ais":
       return decoding(kit, "ais", m.freqHz, {

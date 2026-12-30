@@ -27,7 +27,7 @@ export const station = (mmsi: string) => (mmsi.startsWith("00") ? tr("coast stat
 const CATEGORY: Record<number, () => string> = { 108: () => tr("safety"), 110: () => tr("urgency"), 112: () => tr("distress") };
 
 /** A place as ships give it, to a minute: "10°30′ S, 120°15′ W". */
-function position(lat: number, lon: number): string {
+export function position(lat: number, lon: number): string {
   const angle = (v: number, side: string) => {
     const minutes = Math.round(Math.abs(v) * 60);
     return `${Math.floor(minutes / 60)}°${String(minutes % 60).padStart(2, "0")}′ ${side}`;

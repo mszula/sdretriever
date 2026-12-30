@@ -45,6 +45,7 @@ import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
 import { AirbandSection } from "./Airband.tsx";
 import { HamsSection } from "./Hams.tsx";
+import { SarsatSection } from "./Sarsat.tsx";
 import { SstvSection } from "./Sstv.tsx";
 import { HfdlSection } from "./Hfdl.tsx";
 import { NavtexSection } from "./Navtex.tsx";
@@ -841,7 +842,7 @@ function VoiceSummary({ entries, selected }: Props) {
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   // what the monitors below heard is something, too
-  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0;
+  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.beaconsHeard().length > 0;
   const other = entries.filter(
     (e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
   );
@@ -883,7 +884,7 @@ function VoiceSummary({ entries, selected }: Props) {
     ...trains.flatMap((e) =>
       e.identity!.eot!.units.map((u) => ({ ...rowOf(e), key: `${rowOf(e).key}-${u.unit}`, name: tr("End of train {unit}", { unit: u.unit }), sub: [...eotFacts(u), when(u.seen)].join(", ") })),
     ),
-    ...other.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds), sub: e.identity!.class === "sstv" ? entryFacts(e) : undefined })),
+    ...other.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds), sub: ["sstv", "sarsat"].includes(e.identity!.class) ? entryFacts(e) : undefined })),
   ];
   return (
     <>
@@ -915,6 +916,7 @@ function VoiceSummary({ entries, selected }: Props) {
       <SstvSection />
       <AisSection />
       <NavtexSection />
+      <SarsatSection />
       {items.length === 0 && analogue.length === 0 && vehicles.length === 0 && !monitored && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );

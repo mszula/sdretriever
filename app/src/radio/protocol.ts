@@ -98,6 +98,9 @@ export type ToRadio =
    *  `moreHz` in FM. */
   | { type: "sstv"; freqHz: number; moreHz?: number }
   | { type: "stopSstv" }
+  /** Pause the sweep and read distress beacons in their band, `freqHz` its middle. */
+  | { type: "sarsat"; freqHz: number }
+  | { type: "stopSarsat" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -205,6 +208,9 @@ export type FromRadio =
   | { type: "sstvListening"; freqHz: number | null }
   /** Once a second while receiving SSTV around `freqHz`; `drawn`: the pictures that have grown, every few seconds. */
   | { type: "sstv"; freqHz: number; summary: SstvSummary; drawn: { id: number; picture: Drawn }[]; seconds: number }
+  | { type: "sarsatListening"; freqHz: number | null }
+  /** Once a second while reading distress beacons. */
+  | { type: "sarsat"; summary: SarsatSummary; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -1572,6 +1578,7 @@ export type Identified = {
   adsl: AdslReport | null;
   pager: PagerSummary | null;
   eot: EotReport | null;
+  sarsat: Pick<SarsatSummary, "beacons"> | null;
   uat: UatReport | null;
   meteor: MeteorReport | null;
   orbcomm: OrbcommReport | null;
@@ -1685,6 +1692,34 @@ export type HamsSummary = {
 export type SstvShown = { id: number; hz: number; mode: string; width: number; rows: number; height: number; header: boolean; over: boolean; db: number; at_s: number };
 /** The ones coming and the last few that ended. */
 export type SstvSummary = { pictures: SstvShown[] };
+
+/** dsp/src/sarsat.rs: Beacon. What a distress beacon's message says. `id`: the 15 hexadecimal digits it is registered under,
+ *  without its position; `kind`: "epirb", "elt", "plb", "ssas" or "reference"; `mid`: the country, as a ship's number begins;
+ *  `within_m`: how far off the position may be by its resolution; `altitude_m`: from, to. */
+export type SarsatBeacon = {
+  id: string;
+  kind: string | null;
+  mid: number;
+  test: boolean;
+  cancelled: boolean;
+  mmsi: string | null;
+  call: string | null;
+  registration: string | null;
+  icao: string | null;
+  operator: string | null;
+  serial: number | null;
+  approval: number | null;
+  lat: number | null;
+  lon: number | null;
+  within_m: number | null;
+  altitude_m: [number, number | null] | null;
+  nature: string[];
+  automatic: boolean | null;
+  homing: boolean;
+};
+
+/** dsp/src/sarsat.rs: Summary. Beacons, the latest at the end; times in seconds of the stream. */
+export type SarsatSummary = { beacons: (SarsatBeacon & { hz: number; db: number; bursts: number; first_s: number; last_s: number })[]; bursts: number };
 
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
  *  "base" a shore station, "aton" a buoy or a lighthouse, "sar" a rescue aircraft. */

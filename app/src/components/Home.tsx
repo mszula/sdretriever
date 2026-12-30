@@ -37,7 +37,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; hams: number; sstv: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; hams: number; sstv: number; sarsat: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -64,6 +64,7 @@ export function Home({ entries }: { entries: Entry[] }) {
     navtex: store.navtexHeard().length,
     hams: store.hamsHeard().length,
     sstv: store.sstvHeard().length,
+    sarsat: store.beaconsHeard().length,
     ships: store.shipsHeard()?.ships.length ?? 0,
     monitored: store.devicesBeside(),
   });
@@ -247,7 +248,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -459,7 +460,8 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dmr || x.identity?.voice)) one(e, modesHeard(e.identity!.dmr, e.identity!.voice).join(", "), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), freqText(shownFreq(e)));
-      const { aprs, ships, navtex, hams, sstv } = beside;
+      const { aprs, ships, navtex, hams, sstv, sarsat } = beside;
+      if (sarsat) items.push({ key: "sarsat", label: tr("Distress beacons"), sub: trn(sarsat, "{n} station", "{n} stations") });
       if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });
       if (ships) items.push({ key: "ais", label: "AIS", sub: trn(ships, "{n} station", "{n} stations") });
       if (navtex) items.push({ key: "navtex", label: "NAVTEX", sub: trn(navtex, "{n} message", "{n} messages") });

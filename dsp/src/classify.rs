@@ -290,6 +290,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // North America's end-of-train channel (and the head's)
         "eot" => &[(452.9, 453.0), (457.9, 458.0)],
         "uat" => &[(977.0, 979.0)],
+        // Cospas-Sarsat's distress beacons
+        "sarsat" => &[(405.99, 406.11)],
         // the satellites' band of 137-138 MHz
         "meteor_lrpt" | "orbcomm" => &[(137.0, 138.0)],
         // analogue two-way radio: CB and low VHF, VHF with marine, 1.25 m, UHF with PMR and FRS, 800/900 MHz, 23 cm
@@ -313,7 +315,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "sarsat", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -561,6 +563,15 @@ pub fn confirm_eot(c: &mut Classification, r: &crate::eot::Report) {
     c.family = "voice";
     c.confidence = 0.99;
     c.evidence.push(ev_d("eot_packets", r.packets as f32, r.units.len().to_string()));
+}
+
+/// A distress beacon: bursts whose code held, and what sent the last.
+pub fn confirm_sarsat(c: &mut Classification, r: &crate::sarsat::Report) {
+    c.class = "sarsat";
+    c.family = "voice";
+    c.confidence = 0.99;
+    let bursts: u32 = r.beacons.iter().map(|b| b.bursts).sum();
+    c.evidence.push(ev_d("sarsat_bursts", bursts as f32, r.beacons.last().map_or(String::new(), |b| b.beacon.id.clone())));
 }
 
 /// UAT: aircraft frames and ground uplinks whose Reed–Solomon code held.

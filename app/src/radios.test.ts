@@ -8,7 +8,7 @@ import type { ScanSettings } from "./radio/protocol.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, lnaSteps, RADIO_KINDS, RADIOS, sweepsFrom } from "./radio/radios.ts";
 import { aside, nearest, nearestStep, reaches, unreached, type Range } from "./radio/spec.ts";
 
-const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "sstv"];
+const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "sarsat", "meteor", "sstv"];
 /** What reaches short waves. */
 const SHORT_WAVES = ["hfdl", "navtex", "hams"];
 /** What only a radio that reaches long waves may offer. */

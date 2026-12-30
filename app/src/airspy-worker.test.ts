@@ -86,6 +86,7 @@ const SIGNALS = {
   vor: (hz: number) => on.fake.aired(hz + 60, 125_000, on.dsp.synth_vor(125_000, 0, 20, 57, 0, "TST", 3), 0.2),
   aprs: (hz: number) => on.fake.aired(hz, 250_000, on.dsp.synth_aprs(250_000, 0, 0, 3, 10, 20, 3), 0.1),
   ais: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_ais(500_000, hz, 0, 3, 10, 20, 6), 0.1),
+  sarsat: (hz: number) => on.fake.aired(hz, 240_000, on.dsp.synth_sarsat(240_000, hz, 3, 2, 10, 20), 0.1),
   adsb: (hz: number, fs: number) => on.fake.aired(hz, fs, on.dsp.synth_adsb(fs, 0, 0, 1, 10, 20, 5), 0.3),
   vdl2: (hz: number) => on.fake.aired(hz, 250_000, on.dsp.synth_vdl2(250_000, 0, 0, 4, 7), 0.1),
   dmr: (hz: number) => on.fake.aired(hz, 240_000, on.dsp.synth_dmr(240_000, 0, 3, 2), 0.1),
@@ -308,7 +309,7 @@ for (const [name, model, sweepFs, native] of [
 
   test(`${name}: decoders follow a stream`, { skip }, async () => {
     const { radio } = await open();
-    radio.onAir = [SIGNALS.aprs(144.8e6), SIGNALS.ais(162.0e6), SIGNALS.adsb(1090e6, 2 * native)];
+    radio.onAir = [SIGNALS.aprs(144.8e6), SIGNALS.ais(162.0e6), SIGNALS.sarsat(406.05e6), SIGNALS.adsb(1090e6, 2 * native)];
     host.send({ type: "aprs", freqHz: 144.8e6, around: null });
     assert.equal((await host.post("aprsListening")).freqHz, 144.8e6);
     const aprs = await host.post("aprs", 10_000, (m) => m.packets > 0);
@@ -323,7 +324,10 @@ for (const [name, model, sweepFs, native] of [
     host.send({ type: "track", freqHz: 1090e6, around: null });
     const adsb = await host.post("aircraft", 10_000, (m) => m.aircraft.length > 0);
     assert.ok(adsb.frames > 0);
-    host.send({ type: "stopTrack" });
+    host.send({ type: "sarsat", freqHz: 406.05e6 });
+    const { summary } = await host.post("sarsat", 10_000, (m) => m.summary.bursts > 0);
+    assert.equal(summary.beacons[0].mmsi, "261123456");
+    host.send({ type: "stopSarsat" });
     await unplug();
   });
 
