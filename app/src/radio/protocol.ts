@@ -496,6 +496,27 @@ export type NrCell = {
   others: number[];
 };
 
+/** Mirrors `umts::Cell`: a 3G carrier, from the strongest cell on it. */
+export type UmtsCell = {
+  freq_hz: number;
+  bands: string[];
+  /** Primary scrambling codes (0…511), the strongest cell's and the others'. */
+  code: number;
+  others: number[];
+  /** The pilot's share of everything received on the carrier. */
+  ec_io_db: number;
+  cfo_hz: number;
+  plmn: { mcc: string; mnc: string } | null;
+  lac: number | null;
+  rac: number | null;
+  /** 28 bits: the controller (RNC) and the cell under it. */
+  cell_id: number | null;
+  rnc: number | null;
+  sfn: number | null;
+  /** Blocks of the broadcast channel that passed their CRC. */
+  blocks: number;
+};
+
 /** Mirrors `nbiot::Cell`: a narrowband IoT carrier, from its synchronisation signals and broadcast channel. */
 export type NbiotCell = {
   pci: number;
@@ -1695,6 +1716,8 @@ export type Identified = {
   lte: LteCarrier[];
   /** 5G cells inside the target, the strongest on each frequency. */
   nr: NrCell[];
+  /** 3G carriers inside the target, each with its strongest cell. */
+  umts: UmtsCell[];
   /** The strongest NB-IoT cell inside the target. */
   nbiot: NbiotCell | null;
   ble: BleReport | null;

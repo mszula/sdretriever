@@ -74,7 +74,7 @@ function Version() {
 const KINDS: [ink: Ink, name: string, what: string][] = [
   ["radio", msg("Radio"), msg("FM with RDS, HD Radio, DAB+, AM, DRM, CDR")],
   ["tv", msg("TV"), "DVB-T2, DVB-T, ISDB-T, ATSC, DTMB"],
-  ["cell", msg("Cellular"), "5G, LTE, NB-IoT, GSM"],
+  ["cell", msg("Cellular"), "5G, LTE, NB-IoT, 3G, GSM"],
   ["wifi", msg("Wi-Fi and Bluetooth"), msg("networks, channels, Bluetooth LE devices")],
   ["air", msg("Aviation"), msg("aircraft, radiosondes, VOR, ACARS")],
   ["voice", msg("Radio comms"), "TETRA, DMR, AIS, APRS"],

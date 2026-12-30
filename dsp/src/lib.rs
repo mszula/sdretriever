@@ -128,6 +128,7 @@ pub mod turbo;
 pub mod tv;
 pub mod tv_live;
 pub mod uat;
+pub mod umts;
 pub mod v2x;
 pub mod video;
 pub mod vdl2;

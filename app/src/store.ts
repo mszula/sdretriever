@@ -177,6 +177,9 @@ const LTE = { sampleRate: 20_000_000, seconds: 0.08, warningsS: 2 };
 /** 5G: a capture centred on a cell's synchronisation block, wide enough for the channel with SIB1 beside it; long
  *  enough for one that sends SIB1 only every 160 ms. */
 const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
+/** 3G: a capture of one carrier, long enough for what a cell says of itself to come round (up to 640 ms, a repeat in
+ *  case one part is lost). */
+const UMTS = { sampleRate: 8_000_000, seconds: 1.3, widthHz: 4.5e6, filterHz: 5e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
 /** Navigation satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers one of their
@@ -2601,7 +2604,16 @@ class Store {
       const k = Math.round(hz / 1e5);
       if (!nr.has(k)) nr.set(k, this.nrJob(targetOf(c.s, c.e), hz));
     }
-    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s) && !lteOwn(c.e) && !nrOwn(c.e));
+    // and 3G ones that have not said who they are
+    const umts = new Map<number, CapturePlan>();
+    for (const c of candidates.filter((c) => umtsOwn(c.e))) {
+      const hz = c.e!.identity!.umts!.freq_hz;
+      const k = Math.round(hz / 1e5);
+      const plan = umts.get(k);
+      if (plan) plan.targets.push(targetOf(c.s, c.e));
+      else umts.set(k, this.umtsJob(targetOf(c.s, c.e), hz));
+    }
+    const others = candidates.filter((c) => !isDab(c.s) && !isTv(c.s, c.e) && !isNavaid(c.s) && !isGsm(c.s) && !lteOwn(c.e) && !nrOwn(c.e) && !umtsOwn(c.e));
     const narrowCands = others.filter((c) => c.s.freq_hi - c.s.freq_lo <= NARROW_MAX_HZ);
     const narrowAll = narrowCands.map((c) => targetOf(c.s, c.e));
     const narrow = narrowAll.filter((t) => !wifiPiece(t));
@@ -2620,6 +2632,7 @@ class Store {
       ...cluster(gsm, p.gsmSpan).map((ts) => this.job(id, ts, GSM.sampleRate, GSM.seconds, true)),
       ...lte.values(),
       ...nr.values(),
+      ...umts.values(),
       ...this.tvJobs(id, tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...wide.flatMap((t) => this.nrBlockJobs(t)),
@@ -2630,6 +2643,11 @@ class Store {
   /** A 5G cell: a capture centred on its synchronisation block. */
   private nrJob(t: CaptureTarget, blockHz: number): CapturePlan {
     return { centerHz: blockHz, sampleRate: NR.sampleRate, seconds: NR.seconds, targets: [{ ...t, freqHz: blockHz, widthHz: Math.min(t.widthHz, NR.filterHz) }], filterHz: NR.filterHz, carrierKhz: Math.round(blockHz / 1e3) };
+  }
+
+  /** A 3G carrier: a capture of it alone. */
+  private umtsJob(t: CaptureTarget, carrierHz: number): CapturePlan {
+    return { centerHz: carrierHz, sampleRate: UMTS.sampleRate, seconds: UMTS.seconds, targets: [{ ...t, freqHz: carrierHz, widthHz: UMTS.widthHz }], filterHz: UMTS.filterHz, carrierKhz: Math.round(carrierHz / 1e3) };
   }
 
   /** A block too wide for one capture, in a band 5G uses in such blocks: captures side by side, each looking at its own
@@ -2871,6 +2889,7 @@ class Store {
         // another radio, on another antenna, may not hear what this one's sweep does
         const stands = this.inventory.emitters.get(id)?.radios.includes(radio) ? r.stands_db : null;
         const notable = await this.inventory.setIdentity(id, at.c, r.rds, at.lte, r.ble, r.adsb, r.tetra, r.dect, { measured: r.freq_hz, channel: r.channel_hz, width: r.width_hz, stands, alone: key === r.key }, ism, r.wifi, r.dab, r.dvbt2, r.vor, r.gsm, r.dmr, r.sonde, at.nr, r.voice, r.nbiot, {
+          umts: at.umts,
           pager: r.pager,
           eot: r.eot,
           uat: r.uat,
@@ -2931,6 +2950,9 @@ class Store {
     // a 5G cell whose SIB1 lay outside the capture, the same way
     for (const r of results)
       for (const c of r.nr) if (c.cut_off && !c.sib1 && nrNames(c)) this.captureCell(r, c.freq_hz, (t) => this.nrJob(t, c.freq_hz));
+    // a 3G one says who it is over a longer time than a wide capture takes
+    for (const r of results)
+      for (const c of r.umts) if (c.cell_id === null || c.lac === null) this.captureCell(r, c.freq_hz, (t) => this.umtsJob(t, c.freq_hz));
     // an LTE carrier whose SIB1 did not come through (cut off at the capture's edge, most often): once more,
     // centred on it, by a radio that captures wide
     for (const r of results)
@@ -3031,6 +3053,7 @@ class Store {
         for (const p of i.lte?.cell?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
         for (const p of i.nr?.sib1?.plmns ?? []) mccs.push(Number(p.mcc));
         for (const p of i.nbiot?.plmns ?? []) mccs.push(Number(p.mcc));
+        if (i.umts?.plmn) mccs.push(Number(i.umts.plmn.mcc));
         if (i.tetra) mccs.push(i.tetra.mcc);
       }
       const g = guessFromNetworks(mccs) ?? guessFromTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -5192,6 +5215,9 @@ const lteOwn = (e?: Emitter) => !!e?.identity?.lte?.cells.length;
 
 /** A 5G cell found earlier but still without SIB1, if it broadcasts one: a capture centred on it. */
 const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNames(e.identity.nr);
+
+/** A 3G carrier found earlier whose cell is still without its number: a capture of its own. */
+const umtsOwn = (e?: Emitter) => e?.identity?.class === "umts" && e.identity.umts?.cell_id === null;
 
 /** Whether a radio captures this signal for recognition: a wideband one anything; a stick at 2.4 MS/s narrow
  *  signals (GSM and navaids among them) and DAB ensembles (1.5 MHz, at their own 2.048 MS/s); a slower one what fits

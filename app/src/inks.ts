@@ -67,6 +67,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   lte: "lte",
   nr: "lte",
   nbiot: "lte",
+  umts: "lte",
   gsm: "gsm",
   ble: "ble",
   btc: "ble",

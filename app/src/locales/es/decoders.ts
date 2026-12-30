@@ -473,6 +473,9 @@ export const decoders: Dict = {
   "Hearing a {kind} sonde. It needs up to half a minute to say its serial number.": "Se oye una sonda {kind}. Tarda hasta medio minuto en decir su número de serie.",
 
   // NB-IoT, the cellular network's narrow channels
+  "3G sync, scrambling code {code}": "sincronización 3G, código de aleatorización {code}",
+  "system information decoded, {detail}": "información del sistema leída, {detail}",
+  "RNC-cell": "RNC-celda",
   "NB-IoT sync, PCI {pci}": "sincronización NB-IoT, PCI {pci}",
   "NB-IoT, for meters and trackers": "NB-IoT, para contadores y localizadores",
   "A narrow channel of the cellular network for meters, trackers and sensors that send little and run on a battery for years.": "Un canal estrecho de la red móvil para contadores, localizadores y sensores que envían poco y funcionan años con una pila.",

@@ -24,7 +24,7 @@ import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.t
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AirChannel } from "./airband.ts";
 import type { AisHeard } from "./ais.ts";
-import { cellQuality, keepLteCell, mergeNbiot } from "./carriers.ts";
+import { cellQuality, keepLteCell, mergeNbiot, mergeUmts } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
 import { asOneVisit, COPY_VERSION, joined, joinEmitters, joinVisits, pairs, type Rows } from "./copy.ts";
 import { distanceM, type Position } from "./geo.ts";
@@ -34,7 +34,7 @@ import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
-import type { Constellation, Eye } from "./radio/protocol.ts";
+import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
 import type { TeletypeText } from "./teletype.ts";
@@ -50,7 +50,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 66;
+export const RECOGNITION_VERSION = 67;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -69,6 +69,7 @@ export type Identity = Classification & {
   nr?: NrCell;
   /** The narrowband IoT carrier. */
   nbiot?: NbiotCell;
+  umts?: UmtsCell;
   /** How clearly each capture heard the cell on this carrier (`cellQuality`), oldest first. */
   quality?: Level[];
   ble?: BleReport & { at: number };
@@ -146,7 +147,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -750,6 +751,7 @@ export class Inventory {
     if (nbiot) {
       e.identity.nbiot = mergeNbiot(old?.nbiot, nbiot);
     }
+    if (more.umts) e.identity.umts = mergeUmts(old?.umts, more.umts);
     if (dab && (dab.fibs_ok > 0 || !e.identity.dab)) e.identity.dab = { ...mergeDab(e.identity.dab, dab), at: now };
     if (dvbt2) e.identity.dvbt2 = mergeDvbt2(old?.dvbt2, dvbt2);
     if (more.dvbt) e.identity.dvbt = mergeDvbt(old?.dvbt, more.dvbt);
@@ -805,7 +807,7 @@ export class Inventory {
     if (more.video) e.identity.video = { ...more.video, at: now };
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
     if (more.eye) e.identity.eye = { ...more.eye, at: now };
-    const q = cellQuality({ lte, nr, nbiot, gsm });
+    const q = cellQuality({ lte, nr, umts: more.umts, nbiot, gsm });
     if (q !== null) e.identity.quality = [...(old?.quality ?? []), { at: now, db: q }].slice(-QUALITY_KEPT);
     // where the capture found the signal, and how wide: under an answer it did not replace, only if it saw the same
     if (fresh || c.class === e.identity.class) {
@@ -823,7 +825,7 @@ export class Inventory {
     const cur = e.identity;
     const changed = cur.family !== "unknown" && cur.confidence >= 0.6 && (!old || old.class !== cur.class);
     // a cell that named its operator for the first time
-    const named = (!!cur.lte?.cell?.sib1 && !old?.lte?.cell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1) || (!!cur.nbiot?.plmns.length && !old?.nbiot?.plmns.length);
+    const named = (!!cur.lte?.cell?.sib1 && !old?.lte?.cell?.sib1) || (!!cur.nr?.sib1 && !oldNr?.sib1) || (!!cur.nbiot?.plmns.length && !old?.nbiot?.plmns.length) || (!!cur.umts?.plmn && !old?.umts?.plmn);
     return changed || named || (!hadName && !!e.rds?.ps_complete);
   }
 

@@ -67,6 +67,7 @@ an estimate.
 | DAB | the change of phase between symbols, each carrier against its own level |
 | 5G NR | the broadcast channel (PBCH) of the block whose MIB was read |
 | LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |
+| UMTS | the broadcast channel (P-CCPCH) of the frames it was read from, the paths put together |
 | NB-IoT | the broadcast channel (NPBCH) on the ports the MIB was read with |
 | DRM | the QPSK of the fast access channel (FAC), from the blocks whose CRC held |
 | CDR | the service data channel, from the subframes whose system information held |
@@ -82,7 +83,7 @@ an estimate.
 | Sigfox | the strongest frame's symbols on their two phases, the carrier followed from symbol to symbol |
 | UAT | the two levels of every bit of frames whose Reed–Solomon code held |
 
-One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
+One LTE, 5G or 3G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
 signal shows only that of the carrier it is on.
 
 DVB-T equalises each symbol from its scattered pilots, whose signs come from the standard's sequence. ISDB-T's start

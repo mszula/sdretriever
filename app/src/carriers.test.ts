@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { carriersAt, cellQuality, constellationAt, keepLteCell, mergeNbiot, nrBand, nrCentres, nrNames, strongestCell } from "./carriers.ts";
-import type { Classification, Constellation, LteCarrier, NbiotCell, NrCell } from "./radio/protocol.ts";
+import { carriersAt, cellQuality, constellationAt, keepLteCell, mergeNbiot, mergeUmts, nrBand, nrCentres, nrNames, strongestCell, umtsBand, umtsCellName } from "./carriers.ts";
+import type { Classification, Constellation, LteCarrier, NbiotCell, NrCell, UmtsCell } from "./radio/protocol.ts";
 
 const cls = (c: string): Classification => ({ class: c, family: "cellular", confidence: 0.95, evidence: [] }) as Classification;
 
@@ -51,7 +51,7 @@ test("a capture without SIB1 keeps the cell read before, and the band it named",
 });
 
 test("LTE and 5G side by side in one capture: each piece gets its own", () => {
-  const r = { classification: cls("lte"), lte: [lte(763e6)], nr: [nr(777.75e6, { scs_khz: 15 })] };
+  const r = { classification: cls("lte"), lte: [lte(763e6)], nr: [nr(777.75e6, { scs_khz: 15 })], umts: [] };
   const left = carriersAt(r, 763.4e6);
   assert.equal(left.lte?.freq_hz, 763e6);
   assert.equal(left.nr, null);
@@ -64,7 +64,7 @@ test("LTE and 5G side by side in one capture: each piece gets its own", () => {
 
 test("each piece shows the constellation of its own carrier", () => {
   const k = (freq_hz: number | undefined, mer_db: number): Constellation => ({ modulation: "qpsk", dims: 2, points: [], ideal: [], mer_db, symbols: 480, freq_hz });
-  const r = { classification: cls("lte"), lte: [lte(1815e6, 18e6), lte(1835e6, 18e6), lte(1855e6, 18e6)], nr: [nr(1843e6, { scs_khz: 15, bands: ["n3"] })] };
+  const r = { classification: cls("lte"), lte: [lte(1815e6, 18e6), lte(1835e6, 18e6), lte(1855e6, 18e6)], nr: [nr(1843e6, { scs_khz: 15, bands: ["n3"] })], umts: [] };
   const one = { ...r, constellation: null, carrier_constellations: [k(1815e6, 21), k(1835e6, 14), k(1843e6, 9)] };
   const mer = (hz: number) => constellationAt(one, carriersAt(r, hz))?.mer_db;
   assert.deepEqual([mer(1816e6), mer(1834e6)], [21, 14]);
@@ -77,7 +77,7 @@ test("each piece shows the constellation of its own carrier", () => {
 });
 
 test("one carrier shared by LTE and 5G keeps both", () => {
-  const both = carriersAt({ classification: cls("lte"), lte: [lte(1840e6, 18e6)], nr: [nr(1843e6, { scs_khz: 15, bands: ["n3"] })] }, 1839e6);
+  const both = carriersAt({ classification: cls("lte"), lte: [lte(1840e6, 18e6)], nr: [nr(1843e6, { scs_khz: 15, bands: ["n3"] })], umts: [] }, 1839e6);
   assert.ok(both.lte && both.nr);
   assert.equal(both.c.class, "lte");
 });
@@ -85,15 +85,15 @@ test("one carrier shared by LTE and 5G keeps both", () => {
 test("a 5G cell found elsewhere in the capture names nothing here", () => {
   // SIB1 says the carrier is 20 MHz wide around 3500 MHz
   const cell = nr(3498e6, { sib1: sib1(3500e6, 51, 30) });
-  const off = carriersAt({ classification: cls("nr"), lte: [], nr: [cell] }, 3515e6);
+  const off = carriersAt({ classification: cls("nr"), lte: [], nr: [cell], umts: [] }, 3515e6);
   assert.equal(off.nr, null);
   assert.equal(off.c.class, "ofdm_lte_nr");
-  assert.equal(carriersAt({ classification: cls("nr"), lte: [], nr: [cell] }, 3507e6).nr, cell);
+  assert.equal(carriersAt({ classification: cls("nr"), lte: [], nr: [cell], umts: [] }, 3507e6).nr, cell);
 });
 
 test("a capture with neither leaves the answer as it is", () => {
   const c = cls("ofdm");
-  assert.deepEqual(carriersAt({ classification: c, lte: [], nr: [] }, 500e6), { c, lte: null, nr: null });
+  assert.deepEqual(carriersAt({ classification: c, lte: [], nr: [], umts: [] }, 500e6), { c, lte: null, nr: null, umts: null });
 });
 
 test("cells that work only beside LTE never name themselves", () => {
@@ -149,4 +149,45 @@ test("a cell's quality is the strongest LTE cell's SINR, else what 5G, NB-IoT or
   assert.equal(cellQuality({ lte: lte(806e6), nr: nr(806e6) }), 14);
   assert.equal(cellQuality({ nbiot: { snr_db: 6 } as NbiotCell }), 6);
   assert.equal(cellQuality({}), null);
+});
+
+const umts = (freq_hz: number, o: Partial<UmtsCell> = {}): UmtsCell => ({ freq_hz, bands: ["1", "4", "10"], code: 137, others: [], ec_io_db: -9, cfo_hz: 40, plmn: null, lac: null, rac: null, cell_id: null, rnc: null, sfn: null, blocks: 3, ...o });
+
+test("3G beside LTE in one capture: each piece gets its own, and the rest nothing", () => {
+  const r = { classification: cls("lte"), lte: [lte(2115e6)], nr: [], umts: [umts(2122.4e6), umts(2127.4e6)] };
+  const third = carriersAt(r, 2126.9e6);
+  assert.deepEqual([third.c.class, third.umts?.freq_hz, third.lte], ["umts", 2127.4e6, null]);
+  const left = carriersAt(r, 2113e6);
+  assert.deepEqual([left.c.class, left.umts, left.lte?.freq_hz], ["lte", null, 2115e6]);
+  // the target was named after its 3G carrier, and this piece lies beside it
+  const only = { classification: cls("umts"), lte: [], nr: [], umts: [umts(2122.4e6)] };
+  assert.equal(carriersAt(only, 2122e6).c.class, "umts");
+  assert.deepEqual([carriersAt(only, 2131e6).c.class, carriersAt(only, 2131e6).umts], ["unknown", null]);
+  assert.equal(carriersAt({ ...only, lte: [lte(2132e6)] }, 2131e6).c.class, "lte");
+});
+
+test("a 3G cell keeps what an earlier capture read of it", () => {
+  const read = umts(2122.4e6, { plmn: { mcc: "001", mnc: "01" }, lac: 7, rac: 1, cell_id: (77 << 16) | 1234, rnc: 77, others: [300] });
+  assert.equal(umtsCellName(read), "77-1234");
+  assert.equal(umtsCellName(umts(2122.4e6)), null);
+  const again = mergeUmts(read, umts(2122.4e6, { ec_io_db: -12 }));
+  assert.deepEqual([again.lac, again.cell_id, again.ec_io_db, again.others], [7, read.cell_id, -12, []]);
+  // another cell is the strongest now and has not said who it is: the one that has stays, until the other does
+  const other = umts(2122.4e6, { code: 300, others: [137], ec_io_db: -8 });
+  assert.deepEqual([mergeUmts(read, other).code, mergeUmts(read, other).others], [137, [300]]);
+  const named = { ...other, cell_id: 5 };
+  assert.equal(mergeUmts(read, named), named);
+  // another carrier, and a cell that is gone
+  assert.equal(mergeUmts(read, umts(2127.4e6)).cell_id, null);
+  assert.equal(mergeUmts(read, umts(2122.4e6, { code: 8 })).cell_id, null);
+  assert.equal(cellQuality({ umts: read }), -9);
+});
+
+test("a 3G carrier's band, once its network says where it is", () => {
+  const of = (mcc: string | null, bands: string[]) => umtsBand(umts(2122.4e6, { bands, plmn: mcc ? { mcc, mnc: "01" } : null }));
+  assert.equal(of(null, ["1", "4", "10"]), "1/4/10");
+  assert.equal(of("262", ["1", "4", "10"]), "1");
+  assert.equal(of("310", ["1", "4", "10"]), "4");
+  assert.equal(of("440", ["5", "19", "26"]), "19");
+  assert.equal(of("505", ["5", "19", "26"]), "5");
 });

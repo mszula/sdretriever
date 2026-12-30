@@ -1,9 +1,9 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { getLang, num, tr, trn } from "./i18n.ts";
-import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VideoReport, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, UmtsCell, VideoReport, WifiNetwork } from "./radio/protocol.ts";
 import { stationName } from "./bulletins.ts";
-import { nrBand } from "./carriers.ts";
+import { nrBand, umtsBand } from "./carriers.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isMeter } from "./meters.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
@@ -45,6 +45,7 @@ const CLASS_LABELS: Record<string, string> = {
   lte: "LTE",
   nr: "5G",
   nbiot: "NB-IoT",
+  umts: "3G",
   ble: "Bluetooth LE",
   btc: "Bluetooth Classic",
   get adsl() { return tr("Light aircraft (ADS-L)"); },
@@ -146,7 +147,7 @@ const GNSS_BANDS: Record<number, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport; video?: VideoReport },
+  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; umts?: UmtsCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport; video?: VideoReport },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -201,6 +202,11 @@ export function classLabel(
     const name = plmn ? `5G ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "5G";
     const band = nrBand(c.nr);
     return band ? tr("{name}, band {band}", { name, band }) : name;
+  }
+  if (c.class === "umts" && c.umts) {
+    const plmn = c.umts.plmn;
+    const name = plmn ? `3G ${operatorName(plmn.mcc, plmn.mnc).replace(/ \(.*\)$/, "")}` : "3G";
+    return tr("{name}, band {band}", { name, band: umtsBand(c.umts) });
   }
   if (c.class === "nbiot" && c.nbiot) {
     const plmn = c.nbiot.plmns[0];
@@ -285,6 +291,10 @@ export function evidenceText(e: Evidence): string | null {
       return tr("5G sync, PCI {pci}", { pci: e.detail ?? "" });
     case "nr_sib1":
       return tr("SIB1 decoded, {detail}", { detail: e.detail ?? "" });
+    case "umts_cells":
+      return tr("3G sync, scrambling code {code}", { code: e.detail ?? "" });
+    case "umts_sib":
+      return tr("system information decoded, {detail}", { detail: e.detail ?? "" });
     case "nbiot_cell":
       return tr("NB-IoT sync, PCI {pci}", { pci: e.detail ?? "" });
     case "nbiot_sib1":

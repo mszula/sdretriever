@@ -4,7 +4,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 
 import { categoryLabel } from "../ble.ts";
 import { cellMessageKind, cellMessages, stationName } from "../bulletins.ts";
-import { nrBand } from "../carriers.ts";
+import { nrBand, umtsBand, umtsCellName } from "../carriers.ts";
 import { channelNumber, programmeName } from "../tv.ts";
 import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
@@ -460,11 +460,12 @@ function CellularSummary({ entries }: Props) {
   ];
   const broadcasts = [...new Map(said.flatMap(({ e, net, pages }) => cellMessages(pages).map((m) => [`${net?.mnc} ${m.text}`, { e, net, m }] as const))).values()];
   const nbiot = entries.filter((e) => e.identity?.nbiot).sort((a, b) => a.identity!.nbiot!.freq_hz - b.identity!.nbiot!.freq_hz || Number(!!b.identity!.nbiot!.plmns.length) - Number(!!a.identity!.nbiot!.plmns.length));
-  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.nbiot && !e.identity.gsm);
+  const other = entries.filter((e) => e.identity && !e.identity.lte && !e.identity.nr && !e.identity.nbiot && !e.identity.umts && !e.identity.gsm);
+  const umts = entries.filter((e) => e.identity?.umts).sort((a, b) => a.identity!.umts!.freq_hz - b.identity!.umts!.freq_hz || Number(!!b.identity!.umts!.plmn) - Number(!!a.identity!.umts!.plmn));
   const nr = entries
     .filter((e) => e.identity?.nr)
     .sort((a, b) => a.identity!.nr!.freq_hz - b.identity!.nr!.freq_hz || Number(!!b.identity!.nr!.sib1) - Number(!!a.identity!.nr!.sib1));
-  if (!lte.length && !nr.length && !nbiot.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
+  if (!lte.length && !nr.length && !nbiot.length && !umts.length && !gsm.length && !other.length) return <Nothing idle={tr("Base stations show up here. Start the scan.")} busy={tr("No base station yet.")} />;
   // one row per carrier: pieces of one carrier point at the same EARFCN, or the same 5G synchronisation block
   const once = (list: Entry[], hz: (e: Entry) => number) => {
     const seen = new Set<number>();
@@ -477,6 +478,7 @@ function CellularSummary({ entries }: Props) {
   };
   const carriers = once(lte, (e) => e.identity!.lte!.freq_hz);
   const cells5g = once(nr, (e) => e.identity!.nr!.freq_hz);
+  const cells3g = once(umts, (e) => e.identity!.umts!.freq_hz);
   const cellsIot = once(nbiot, (e) => e.identity!.nbiot!.freq_hz);
   const network = (e: Entry, name: string) => <LinkButton onClick={() => openCard(e)}>{name}</LinkButton>;
   const unread = other.length > 0 && <p className="muted">{trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}</p>;
@@ -528,6 +530,20 @@ function CellularSummary({ entries }: Props) {
             })}
           />
           {unread}
+        </Part>
+      )}
+      {cells3g.length > 0 && (
+        <Part wide title="3G" note={trn(cells3g.length, "{n} carrier", "{n} carriers")}>
+          <Table
+            head={[tr("Network"), tr("Band"), "LAC", tr("RNC-cell"), "PSC", tr("Frequency")]}
+            rows={cells3g.map((e) => {
+              const c = e.identity!.umts!;
+              return {
+                key: e.key,
+                cells: [network(e, c.plmn ? operatorName(c.plmn.mcc, c.plmn.mnc) : tr("unknown network")), umtsBand(c), c.lac ?? "–", umtsCellName(c) ?? "–", [c.code, ...c.others].join(", "), freqText(c.freq_hz)],
+              };
+            })}
+          />
         </Part>
       )}
       {cellsIot.length > 0 && (

@@ -42,7 +42,7 @@ export const SCREENS: Screen[] = [
   {
     id: "cellular",
     label: msg("Cellular"),
-    about: msg("GSM, LTE, 5G and NB-IoT base stations with operator and cell number."),
+    about: msg("GSM, 3G, LTE, 5G and NB-IoT base stations with operator and cell number."),
     bands: [
       [617, 652], // 5G's n71
       [700, 960],

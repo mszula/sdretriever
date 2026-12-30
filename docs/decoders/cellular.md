@@ -8,6 +8,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | LTE MIB and SIB1: bandwidth, operator, TAC, cell, band, a TDD cell's frame | `lte_cell.rs`, `turbo.rs` | `lte_cell -- FILE.cs8 801 20e6 796` |
 | LTE public warnings: earthquake and tsunami alerts (ETWS), and those of CMAS, WEA and EU-Alert with their text | `lte_warnings.rs`, `lte_cell.rs`, `cbs.rs` | `lte_cell`, on a recording of a second or more |
 | 5G NR: cell ID and beam from the synchronisation block, then MIB and SIB1: operator, TAC, cell, band, width | `nr.rs`, `polar.rs`, `ldpc.rs` | `nr -- FILE.cs8 3650 20e6` |
+| UMTS (3G): scrambling codes of the cells on a carrier, then operator, LAC, RAC and cell of the strongest | `umts.rs` | `umts -- FILE.cs8 2140 20e6` |
 | GSM broadcast carrier: BSIC, operator, LAC, cell, neighbours, and the messages of Cell Broadcast; GSM-R (the railways' network) the same way | `gsm.rs`, `cbs.rs` | `gsm -- FILE.cs8 952.35 2166666.6667 952.8` |
 | NB-IoT: cell ID, where the carrier sits, then operator, TAC and cell | `nbiot.rs` | `nbiot -- FILE.cs8 820.6 4.56e6` |
 
@@ -30,7 +31,7 @@ neighbouring reference signals, which noise and the other cells do not add to; w
 power gives the SINR, and the power of the whole symbols gives the RSRQ. The receiver's gain is not known, so RSRP is
 shown against the strongest cell, never in dBm. A cell too weak for its correlation to stand out of what the others
 leave in it gets no values. The card also draws how the strongest cell's SINR changed over the checks (5G's SINR in
-its synchronisation signals, NB-IoT's and GSM's SNR where there is no LTE). Checked on synthetic cells, with noise and
+its synchronisation signals, NB-IoT's and GSM's SNR, the share of 3G's pilot in its carrier where there is no LTE). Checked on synthetic cells, with noise and
 with a second cell from another site.
 
 A cell with a warning on the air lists SIB10, 11 or 12 in SIB1's schedule, with how often they come. Then the app records
@@ -53,6 +54,19 @@ up, so a cell is read well below the noise of its channel. It has read a real ca
 sectors of the same site on it. Carriers inside LTE and on a channel of their own have been checked on synthetic signals
 only. The app looks for NB-IoT where the sweep found a narrow signal, so it does not see one inside a wide LTE carrier.
 TDD carriers are not read.
+
+UMTS puts all the cells of a network on one frequency, 3.84 million chips a second, and tells them apart by one of 512
+scrambling codes. Under many calls it looks like a flat block of noise 4 MHz wide, but the pilot and the synchronisation
+codes come again every 10 ms, so `umts.rs` first compares the spectrum with itself 10 ms later: where the two agree over
+the width of a carrier, one is worth a search. LTE repeats itself the same way, so its carriers are left out. The
+primary synchronisation code, the same in every cell, gives the slots and the frequency error, the secondary ones the
+frame and the group of codes, and the pilot which code of the eight in the group it is. The strongest cell's broadcast
+channel is then read from up to five paths, from one antenna or two: the master block names the operator, system
+information 1 the location and routing area, and system information 3 the cell. A wide capture of 80 ms finds the cells
+and mostly the operator, and the rest takes one of 1.3 s on the carrier alone. Read after TS 25.211, 25.212, 25.213 and
+25.331, and checked on synthetic cells only: with noise as strong as the carrier and 6 dB stronger, a drifting clock, an
+echo, a second cell 5 dB weaker, two antennas, and at the 2.4 MS/s of an RTL-SDR. No recording of a real one was at hand,
+and many countries have switched 3G off. TDD, which only China used, is not read.
 
 GSM-R is GSM on channels 940-974 (918.2-925 MHz), which the standard sets aside for railways in every country, so the
 channel alone tells the two apart once a cell has been read.

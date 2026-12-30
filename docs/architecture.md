@@ -65,7 +65,7 @@ Radios are a pool: any number can be connected, and a task goes to a free one th
 ### A radio's clock
 
 A crystal without temperature control is off by a few to a few dozen ppm: 20 ppm is 18 kHz at 900 MHz. Transmitters
-whose frequency is exact measure it (`clock.ts`), such as a DAB ensemble or a GSM cell. Each radio keeps its last
+whose frequency is exact measure it (`clock.ts`), such as a DAB ensemble, a GSM or a 3G cell. Each radio keeps its last
 readings by its USB ids and serial number, and their median is made up for in the radio's worker: a radio off by e is
 asked for f / (1 + e) to be on f, and what it says about its frequencies is multiplied by (1 + e).
 

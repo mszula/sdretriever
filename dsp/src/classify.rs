@@ -215,6 +215,23 @@ pub fn confirm_nr(c: &mut Classification, cells: &[crate::nr::Cell]) {
     }
 }
 
+/// UMTS: cells whose scrambling code was found, and what the strongest one's broadcast channel said. In a target with LTE
+/// in it as well the class stays LTE's and the 3G cells go along.
+pub fn confirm_umts(c: &mut Classification, cells: &[crate::umts::Cell]) {
+    if c.class != "lte" {
+        c.class = "umts";
+        c.family = "cellular";
+        c.confidence = if cells.iter().any(|x| x.blocks > 0) { 0.99 } else { 0.95 };
+    }
+    let codes: Vec<String> = cells.iter().flat_map(|x| std::iter::once(&x.code).chain(&x.others)).map(|k| k.to_string()).collect();
+    c.evidence.push(ev_d("umts_cells", codes.len() as f32, codes.join(", ")));
+    for (x, p) in cells.iter().filter_map(|x| Some((x, x.plmn.as_ref()?))) {
+        let lac = x.lac.map_or(String::new(), |l| format!(" LAC {l}"));
+        let id = x.cell_id.map_or(String::new(), |id| format!(" CI {}-{}", id >> 16, id & 0xffff));
+        c.evidence.push(ev_d("umts_sib", x.lac.unwrap_or(0) as f32, format!("{}-{}{lac}{id}", p.mcc, p.mnc)));
+    }
+}
+
 /// NB-IoT: a cell's synchronisation signals, and its system information when the capture was long enough for it.
 pub fn confirm_nbiot(c: &mut Classification, cell: &crate::nbiot::Cell) {
     c.class = "nbiot";
@@ -276,6 +293,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" | "dtmb" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
         "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 7125.0)],
+        // base stations of every FDD band
+        "umts" => &[(728.0, 960.0), (1475.0, 1511.0), (1805.0, 1990.0), (2110.0, 2170.0), (2620.0, 2690.0), (3510.0, 3590.0)],
         "adsb" => &[(1085.0, 1095.0)],
         "ble" | "btc" => &[(2398.0, 2485.0)],
         // 802.11b DSSS exists only in 2.4 GHz
@@ -323,7 +342,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {

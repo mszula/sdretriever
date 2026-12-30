@@ -9,7 +9,7 @@ import { hdStations } from "../hdradio.ts";
 import { drmName } from "../drm.ts";
 import { isBtc } from "../btc.ts";
 import { stationName } from "../bulletins.ts";
-import { nrBand } from "../carriers.ts";
+import { nrBand, umtsBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
 import { droneName, dronesOf, type HeardDrone } from "../drones.ts";
 import { gliderFacts, isGlider } from "../gliders.ts";
@@ -451,6 +451,13 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
         blocks.add(k);
         const p = c.sib1?.plmns[0];
         one(e, p ? `${brand(p.mcc, p.mnc)} 5G` : "5G", [nrBand(c), freqText(c.sib1?.carrier?.center_hz ?? c.freq_hz)].filter(Boolean).join(", "));
+      }
+      const third = new Set<number>();
+      for (const e of entries.filter((x) => x.identity?.umts).sort(byStrength)) {
+        const c = e.identity!.umts!;
+        if (third.has(c.freq_hz)) continue;
+        third.add(c.freq_hz);
+        one(e, c.plmn ? `${brand(c.plmn.mcc, c.plmn.mnc)} 3G` : "3G", [umtsBand(c), freqText(c.freq_hz)].join(", "));
       }
       const iot = new Set<number>();
       for (const e of entries.filter((x) => x.identity?.nbiot).sort(byStrength)) {

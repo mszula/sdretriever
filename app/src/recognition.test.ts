@@ -103,6 +103,9 @@ test("a cell that has not given its name yet waits longer after each capture wit
   assert.ok(!waitsForMore(emitter(warning(0))));
   assert.ok(needsCapture(emitter(warning(0)), 3 * MIN, V));
   assert.ok(!needsCapture(emitter(warning(-1), { tries: 4 }), 11 * MIN, V));
+  const third = (cell_id: number | null) => ({ class: "umts", confidence: 0.99, umts: { cell_id } }) as unknown as Partial<Emitter["identity"]>;
+  assert.ok(waitsForMore(emitter(third(null))) && needsCapture(emitter(third(null)), 11 * MIN, V));
+  assert.ok(!waitsForMore(emitter(third(5))) && !needsCapture(emitter(third(5)), 11 * MIN, V));
   // OFDM that looks like DAB or DVB-T: a decoder may still name it
   assert.ok(waitsForMore(emitter({ class: "ofdm_dab", confidence: 0.8 })));
   // a confident answer waits for nothing

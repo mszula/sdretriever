@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CLOCK_KEPT, clockOwner, clockPpm, clockReading, ownedClocks, radioHz, trueHz, withReading } from "./clock.ts";
-import type { DabReport, GsmReport } from "./radio/protocol.ts";
+import type { DabReport, GsmReport, UmtsCell } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
 const dab = { fibs_ok: 100 } as DabReport;
@@ -11,16 +11,21 @@ const gsm = { sch_ok: 6 } as GsmReport;
 
 test("a decoded DAB ensemble or GSM cell gives the radio's clock error", () => {
   // a radio 12 ppm slow hears the ensemble on 223.936 MHz 2.7 kHz up
-  const d = clockReading({ dab, gsm: null, freq_hz: 223.936e6 / (1 - 12e-6), channel_hz: 223.936e6 }, NOW)!;
+  const d = clockReading({ umts: [], dab, gsm: null, freq_hz: 223.936e6 / (1 - 12e-6), channel_hz: 223.936e6 }, NOW)!;
   assert.equal(d.on, "dab");
   assert.ok(Math.abs(d.ppm + 12) < 1e-6, String(d.ppm));
-  const g = clockReading({ dab: null, gsm, freq_hz: 952.8e6 / (1 + 3e-6), channel_hz: 952.8e6 }, NOW)!;
+  const g = clockReading({ umts: [], dab: null, gsm, freq_hz: 952.8e6 / (1 + 3e-6), channel_hz: 952.8e6 }, NOW)!;
   assert.equal(g.on, "gsm");
   assert.ok(Math.abs(g.ppm - 3) < 1e-6, String(g.ppm));
+  // a 3G cell whose broadcast channel was read, where it is the only one in the target
+  const umts = { blocks: 2 } as UmtsCell;
+  const u = clockReading({ umts: [umts], dab: null, gsm: null, freq_hz: 2122.4e6 / (1 + 5e-6), channel_hz: 2122.4e6 }, NOW)!;
+  assert.deepEqual([u.on, Math.round(u.ppm * 1e6) / 1e6], ["umts", 5]);
+  assert.equal(clockReading({ umts: [{ ...umts, blocks: 0 }], dab: null, gsm: null, freq_hz: 2122.4e6, channel_hz: 2122.4e6 }, NOW), null);
   // nothing decoded, or no channel to measure against: nothing to say
-  assert.equal(clockReading({ dab: { ...dab, fibs_ok: 0 }, gsm: null, freq_hz: 223.94e6, channel_hz: 223.936e6 }, NOW), null);
-  assert.equal(clockReading({ dab: null, gsm: { ...gsm, sch_ok: 0 }, freq_hz: 952.81e6, channel_hz: 952.8e6 }, NOW), null);
-  assert.equal(clockReading({ dab: null, gsm, freq_hz: 952.81e6, channel_hz: null }, NOW), null);
+  assert.equal(clockReading({ umts: [], dab: { ...dab, fibs_ok: 0 }, gsm: null, freq_hz: 223.94e6, channel_hz: 223.936e6 }, NOW), null);
+  assert.equal(clockReading({ umts: [], dab: null, gsm: { ...gsm, sch_ok: 0 }, freq_hz: 952.81e6, channel_hz: 952.8e6 }, NOW), null);
+  assert.equal(clockReading({ umts: [], dab: null, gsm, freq_hz: 952.81e6, channel_hz: null }, NOW), null);
 });
 
 test("a radio's readings are its own, whichever place in the pool it gets", () => {
@@ -52,10 +57,10 @@ test("the clock error is the median of the latest readings", () => {
 
 test("a reading from a corrected radio is its whole error, not what is left over", () => {
   // the radio is 12 ppm slow and was tuned with 10 of them made up for: the cell comes in 2 ppm high
-  const g = clockReading({ dab: null, gsm, freq_hz: 952.8e6 * (1 - 10e-6) / (1 - 12e-6), channel_hz: 952.8e6 }, NOW, -10)!;
+  const g = clockReading({ umts: [], dab: null, gsm, freq_hz: 952.8e6 * (1 - 10e-6) / (1 - 12e-6), channel_hz: 952.8e6 }, NOW, -10)!;
   assert.ok(Math.abs(g.ppm + 12) < 1e-6, String(g.ppm));
   // with all of it made up for, the cell is on its raster and the reading stays where it was
-  const d = clockReading({ dab, gsm: null, freq_hz: 223.936e6, channel_hz: 223.936e6 }, NOW, -12)!;
+  const d = clockReading({ umts: [], dab, gsm: null, freq_hz: 223.936e6, channel_hz: 223.936e6 }, NOW, -12)!;
   assert.ok(Math.abs(d.ppm + 12) < 1e-9, String(d.ppm));
 });
 

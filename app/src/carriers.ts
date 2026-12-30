@@ -1,7 +1,7 @@
-// Which of the LTE and 5G carriers found in a capture a detected piece of spectrum belongs to, and what a 5G cell says
-// about where it is. A capture often holds several operators' carriers, and the sweep breaks one carrier into pieces.
+// Which of the LTE, 5G and 3G carriers found in a capture a detected piece of spectrum belongs to, and what a 5G cell
+// says about where it is. A capture often holds several operators' carriers, and the sweep breaks one carrier into pieces.
 import { lteWidthMhz } from "./plmn.ts";
-import type { Classification, Constellation, GsmReport, Identified, LteCarrier, LteCell, NbiotCell, NrCell } from "./radio/protocol.ts";
+import type { Classification, Constellation, GsmReport, Identified, LteCarrier, LteCell, NbiotCell, NrCell, UmtsCell } from "./radio/protocol.ts";
 
 const lteWidth = (c: LteCarrier) =>
   // the width the cell gave in its MIB, else the occupied block it was found in
@@ -27,11 +27,26 @@ function nrFor(cells: NrCell[], freq: number): NrCell | null {
   return cells.filter((c) => dist(c) <= reach(c)).sort((a, b) => dist(a) - dist(b))[0] ?? null;
 }
 
+type Carriers = { lte: LteCarrier | null; nr: NrCell | null; umts: UmtsCell | null };
+
+/** How far from its middle a 3G carrier's power falls off: half of 3.84 MHz and its roll-off. */
+const UMTS_HALF_HZ = 2.35e6;
+
 /** What a capture says about the piece at `freq`: its carrier (both, when LTE and 5G share one) and the class that
  *  goes with it. */
-export function carriersAt(r: Pick<Identified, "classification" | "lte" | "nr">, freq: number | undefined): { c: Classification; lte: LteCarrier | null; nr: NrCell | null } {
+export function carriersAt(r: Pick<Identified, "classification" | "lte" | "nr" | "umts">, freq: number | undefined): { c: Classification } & Carriers {
   const c = r.classification;
-  if (freq === undefined || (!r.lte.length && !r.nr.length)) return { c, lte: null, nr: null };
+  if (freq === undefined) return { c, lte: null, nr: null, umts: null };
+  const umts = r.umts.find((u) => Math.abs(u.freq_hz - freq) <= UMTS_HALF_HZ) ?? null;
+  if (umts) return { c: { ...c, class: "umts" }, lte: null, nr: null, umts };
+  // a 3G carrier in the capture, but not on this piece: what is here, nobody said
+  const at = besideUmts(r, freq);
+  return c.class === "umts" && !at.lte && !at.nr ? { c: { ...c, class: "unknown", family: "unknown", confidence: 0.2 }, lte: null, nr: null, umts } : { ...at, umts };
+}
+
+function besideUmts(r: Pick<Identified, "classification" | "lte" | "nr">, freq: number): { c: Classification } & Omit<Carriers, "umts"> {
+  const c = r.classification;
+  if (!r.lte.length && !r.nr.length) return { c, lte: null, nr: null };
   let lte = lteFor(r.lte, freq);
   let nr = nrFor(r.nr, freq);
   if (lte && nr) {
@@ -39,17 +54,18 @@ export function carriersAt(r: Pick<Identified, "classification" | "lte" | "nr">,
     // dynamic spectrum sharing: one carrier with both
     else if (!covers(lte, nr.freq_hz)) nr = null;
   }
-  if (nr && !lte && c.class === "lte") return { c: { ...c, class: "nr" }, lte, nr };
+  if (nr && !lte && (c.class === "lte" || c.class === "umts")) return { c: { ...c, class: "nr" }, lte, nr };
+  if (lte && c.class === "umts") return { c: { ...c, class: "lte" }, lte, nr };
   // a cell found in the capture, but not on this piece
   if (!nr && c.class === "nr") return { c: { ...c, class: "ofdm_lte_nr", confidence: 0.7 }, lte, nr };
   return { c, lte, nr };
 }
 
-/** The piece's constellation: from its decoder, or that of the LTE or 5G carrier `carriersAt` put it on, never a
- *  neighbouring carrier's. */
-export function constellationAt(r: Pick<Identified, "constellation" | "carrier_constellations">, at: { lte: LteCarrier | null; nr: NrCell | null }): Constellation | null | undefined {
+/** The piece's constellation: from its decoder, or that of the carrier `carriersAt` put it on, never a neighbouring
+ *  one's. */
+export function constellationAt(r: Pick<Identified, "constellation" | "carrier_constellations">, at: Carriers): Constellation | null | undefined {
   const of = (c: { freq_hz: number } | null) => (c ? r.carrier_constellations?.find((k) => k.freq_hz === c.freq_hz) : undefined);
-  return r.constellation ?? of(at.lte) ?? of(at.nr);
+  return r.constellation ?? of(at.umts) ?? of(at.lte) ?? of(at.nr);
 }
 
 /** This carrier broadcasts SIB1 (operator, cell identity): k_SSB below 24 (TS 38.213, 4.1). The others work only
@@ -67,11 +83,32 @@ export function keepLteCell(old: LteCarrier | null | undefined, lte: LteCarrier)
 export const strongestCell = (c: LteCarrier): LteCell | null => c.cells.find((x) => x.rsrp_db === 0) ?? null;
 
 /** How clearly one capture heard a cell, in dB: the strongest LTE cell's SINR, 5G's in its synchronisation signals,
- *  NB-IoT's and GSM's SNR. */
-export function cellQuality(r: { lte?: LteCarrier | null; nr?: NrCell | null; nbiot?: NbiotCell | null; gsm?: GsmReport | null }): number | null {
+ *  NB-IoT's and GSM's SNR, the share of the 3G pilot in its carrier. */
+export function cellQuality(r: { lte?: LteCarrier | null; nr?: NrCell | null; umts?: UmtsCell | null; nbiot?: NbiotCell | null; gsm?: GsmReport | null }): number | null {
   const lte = r.lte ? strongestCell(r.lte)?.sinr_db : null;
-  return lte ?? r.nr?.snr_db ?? r.nbiot?.snr_db ?? r.gsm?.snr_db ?? null;
+  return lte ?? r.nr?.snr_db ?? r.umts?.ec_io_db ?? r.nbiot?.snr_db ?? r.gsm?.snr_db ?? null;
 }
+
+/** A 3G carrier over several captures: what the cell says of itself takes up to a second to come round, so an earlier one
+ *  may have read what this one missed, and which cell is the strongest changes. */
+export function mergeUmts(old: UmtsCell | undefined, c: UmtsCell): UmtsCell {
+  const codes = [c.code, ...c.others];
+  if (!old || Math.abs(old.freq_hz - c.freq_hz) >= 50e3 || !codes.includes(old.code)) return c;
+  if (old.code === c.code) return { ...c, plmn: c.plmn ?? old.plmn, lac: c.lac ?? old.lac, rac: c.rac ?? old.rac, cell_id: c.cell_id ?? old.cell_id, rnc: c.rnc ?? old.rnc };
+  // another cell, not read yet, does not take the place of one that was
+  return c.cell_id !== null || old.cell_id === null ? c : { ...old, ec_io_db: c.ec_io_db, others: codes.filter((k) => k !== old.code) };
+}
+
+/** The bands of base stations lie over each other between regions: the Americas have 2, 4 and 5 (and 10 and 26 around
+ *  them), Japan 9, 11 and 19, the rest of the world 1, 3 and 8. The network's country tells, once it is read. */
+export function umtsBand(c: UmtsCell): string {
+  const mcc = c.plmn?.mcc ?? "";
+  const here = mcc === "440" || mcc === "441" ? ["1", "9", "11", "19"] : /^[37]/.test(mcc) ? ["2", "4", "5", "7", "12", "13", "14"] : mcc ? ["1", "3", "5", "7", "8", "22"] : [];
+  return c.bands.find((b) => here.includes(b)) ?? c.bands.join("/");
+}
+
+/** The controller and the cell under it, as networks number them. */
+export const umtsCellName = (c: UmtsCell): string | null => (c.cell_id === null ? null : `${c.cell_id >> 16}-${c.cell_id & 0xffff}`);
 
 /** An NB-IoT carrier over several captures: SIB1 takes a couple of seconds to come round, so an earlier one may have read
  *  what this one missed, and which of a site's sectors is the strongest changes. */

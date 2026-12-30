@@ -493,6 +493,8 @@ struct Identified {
     meters: Option<crate::wmbus::Report>,
     /// 5G cells inside the target, also on carriers LTE shares with them.
     nr: Vec<crate::nr::Cell>,
+    /// 3G carriers inside the target, each with its strongest cell.
+    umts: Vec<crate::umts::Cell>,
     acars: Option<crate::acars::Summary>,
     /// Aircraft's data link on short waves, where a capture is long enough for a burst.
     hfdl: Option<crate::hfdl::Summary>,
@@ -586,6 +588,7 @@ impl Identified {
             lora: None,
             meters: None,
             nr: Vec::new(),
+            umts: Vec::new(),
             acars: None,
             hfdl: None,
             ais: None,
@@ -681,7 +684,7 @@ impl Identified {
             .or_else(|| own(self.zwave.as_ref().and_then(|r| r.eye.as_ref())))
     }
 
-    /// LTE and 5G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
+    /// LTE, 5G and 3G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
     /// app gives a signal the one of the carrier it is on.
     fn carrier_constellations(&self) -> Vec<crate::constellation::Constellation> {
         use crate::constellation::Constellation;
@@ -690,6 +693,7 @@ impl Identified {
             .iter()
             .filter_map(|c| on(c.cell.as_ref()?.constellation.as_ref(), c.freq_hz))
             .chain(self.nr.iter().filter_map(|c| on(c.constellation.as_ref(), c.freq_hz)))
+            .chain(self.umts.iter().filter_map(|c| on(c.constellation.as_ref(), c.freq_hz)))
             .collect()
     }
 
@@ -915,8 +919,20 @@ impl Identifier {
             if lte.iter().any(|c| !c.cells.is_empty()) {
                 classify::confirm_lte(&mut classification, &lte);
             }
+            // 3G, outside the LTE carriers: both repeat themselves every 10 ms
+            let umts = if *w > 1.2e6 {
+                let taken: Vec<(f64, f64)> = lte.iter().filter(|c| !c.cells.is_empty()).map(|c| (c.freq_hz - center_hz, c.occupied_hz.max(1.08e6) / 2.0)).map(|(at, half)| (at - half, at + half)).collect();
+                crate::umts::cells(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0, &taken)
+            } else {
+                Vec::new()
+            };
+            if !umts.is_empty() {
+                classify::confirm_umts(&mut classification, &umts);
+            }
             // 5G: its synchronisation block, wherever it sits in the carrier (rarely in the middle)
-            let nr = if *w > 1.2e6 || classification.class == "ofdm_lte_nr" || classification.class == "lte" {
+            let nr = if !umts.is_empty() && *w < 6e6 {
+                Vec::new()
+            } else if *w > 1.2e6 || classification.class == "ofdm_lte_nr" || classification.class == "lte" {
                 crate::nr::cells(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0)
             } else {
                 Vec::new()
@@ -1239,7 +1255,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || homing.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || homing.is_some() || packet.is_some();
             let elrs = elrses[i].take().filter(|_| !claimed);
             if let Some(r) = &elrs {
                 classify::confirm_elrs(&mut classification, r);
@@ -1264,7 +1280,7 @@ impl Identifier {
                 classify::confirm_btc(&mut classification, r);
             }
             // analogue video, AM or FM, in a wide signal nothing else has named
-            let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && wifi.is_none() && dab.is_none();
+            let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && umts.is_empty() && wifi.is_none() && dab.is_none();
             // Outside the TV channels, a game console on a TV set's aerial lead for one, a sweep finds only the vision
             // carrier, and what is on it passes for speech: the lines tell
             let carrier = narrow(*w) && fs >= 2e6 && (40e6..900e6).contains(&hz) && unproven(classification.class);
@@ -1282,6 +1298,8 @@ impl Identifier {
                     (Some(f0), snap(f0, 0.0, 50e3, 12e3))
                 }
                 "lte" => (lte.first().map(|c| c.freq_hz), lte.first().map(|c| c.freq_hz)),
+                // as the radio's clock has it, and as it is
+                "umts" if umts.len() == 1 => (Some(umts[0].freq_hz + umts[0].cfo_hz as f64), Some(umts[0].freq_hz)),
                 "gps" => (Some(crate::gnss::L1_HZ), Some(crate::gnss::L1_HZ)),
                 "beidou" => (Some(crate::gnss::B1I_HZ), Some(crate::gnss::B1I_HZ)),
                 "glonass" => (Some(crate::gnss::G1_HZ), Some(crate::gnss::G1_HZ)),
@@ -1451,7 +1469,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2968,6 +2986,16 @@ pub fn add_gliders(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64, lat: f64, l
 #[wasm_bindgen]
 pub fn synth_nbiot(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::nbiot::synth::downlink(fs, offset_hz, t0, seconds, 0.02, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+/// The demo's 3G cell on `freq_hz` as cs8 at `fs` around `center_hz`, `t0` seconds into its frames, heard by a
+/// radio whose clock is `slow_ppm` slow.
+#[wasm_bindgen]
+pub fn synth_umts(fs: f64, center_hz: f64, freq_hz: f64, slow_ppm: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::umts::synth::downlink(fs, center_hz, freq_hz, slow_ppm, t0, seconds, 0.02, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()

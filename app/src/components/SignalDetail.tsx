@@ -23,10 +23,10 @@ import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from 
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
-import { nrBand, nrNames, strongestCell } from "../carriers.ts";
+import { nrBand, nrNames, strongestCell, umtsBand, umtsCellName } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
-import type { AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, VorReport } from "../radio/protocol.ts";
+import type { AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, UmtsCell, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
@@ -80,10 +80,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["sarsat", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
+const DATA_ONLY = new Set(["sarsat", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["sarsat", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["sarsat", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -201,6 +201,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
       {identity?.lte && <LteBlock lte={identity.lte} trend={trendOf(identity, "lte")} />}
       {identity?.nr && <NrBlock cell={identity.nr} trend={trendOf(identity, "nr")} />}
+      {identity?.umts && <UmtsBlock cell={identity.umts} trend={trendOf(identity, "umts")} />}
       {identity?.nbiot && <NbiotBlock cell={identity.nbiot} trend={trendOf(identity, "nbiot")} />}
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {drones.length > 0 && <DroneBlock drones={drones} home={home} />}
@@ -488,9 +489,9 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
 }
 
 /** The cell quality line goes with the block whose reading it follows (`cellQuality`'s order). */
-function trendOf(i: Identity, kind: "lte" | "nr" | "nbiot" | "gsm"): number[] | undefined {
+function trendOf(i: Identity, kind: "lte" | "nr" | "umts" | "nbiot" | "gsm"): number[] | undefined {
   const lte = i.lte && strongestCell(i.lte)?.sinr_db != null;
-  const source = lte ? "lte" : i.nr ? "nr" : i.nbiot ? "nbiot" : i.gsm ? "gsm" : null;
+  const source = lte ? "lte" : i.nr ? "nr" : i.umts ? "umts" : i.nbiot ? "nbiot" : i.gsm ? "gsm" : null;
   return source === kind ? i.quality?.map((q) => q.db) : undefined;
 }
 
@@ -582,6 +583,22 @@ function NrBlock({ cell, trend }: { cell: NrCell; trend?: number[] }) {
             ? tr("This carrier works only together with LTE, so it doesn't say whose it is.")
             : tr("Operator and cell ID will come with SIB1.")}
       </p>
+    </Reads>
+  );
+}
+
+function UmtsBlock({ cell, trend }: { cell: UmtsCell; trend?: number[] }) {
+  return (
+    <Reads title={cell.plmn ? `${operatorName(cell.plmn.mcc, cell.plmn.mnc)}, 3G` : "3G"}>
+      <Facts
+        rows={[
+          [tr("Band"), umtsBand(cell)],
+          cell.lac !== null && ["LAC", cell.rac !== null ? `${cell.lac}, RAC ${cell.rac}` : cell.lac],
+          cell.cell_id !== null && [tr("RNC-cell"), umtsCellName(cell)!],
+          ["PSC", [cell.code, ...cell.others].join(", ")],
+          [tr("Signal"), signal(`Ec/Io ${num(cell.ec_io_db)} dB`, trend)],
+        ]}
+      />
     </Reads>
   );
 }

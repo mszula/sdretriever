@@ -62,6 +62,7 @@ How each works: [decoders/cellular.md](decoders/cellular.md).
 | LTE | 700-3800 | PCI, FDD or TDD; from MIB the bandwidth and antennas, from SIB1 the operator, TAC, eNodeB and sector → location of the mast; public warnings with their text | `lte.rs`, `lte_cell.rs`, `lte_warnings.rs`, `turbo.rs`, modelled on srsRAN | H | air; TDD and public warnings synthetic |
 | 5G NR | 600-3800, up to 5000 outside Europe | PCI and beam from the SSB block; from SIB1 the operator, TAC, cell, band and width | `nr.rs`, `polar.rs`, `ldpc.rs` | H | air, one cell |
 | NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | `nbiot.rs` | R H | air, beside an LTE carrier; elsewhere synthetic |
+| UMTS (3G) | 730-960, 1475-1511, 1805-1990, 2110-2170, 2620-2690 | scrambling codes of the cells; operator, LAC, RAC, RNC and cell of the strongest | `umts.rs`, after TS 25.211 to 25.213 and 25.331 | H | synthetic |
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels, Cell Broadcast messages | `gsm.rs`, `cbs.rs`, modelled on gr-gsm and osmocom | H | air; GSM-R and Cell Broadcast synthetic |
 
 ### Wi-Fi and Bluetooth

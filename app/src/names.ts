@@ -14,6 +14,7 @@ import { drmName, serviceName } from "./drm.ts";
 import { hdPrograms } from "./hdradio.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
+import { umtsCellName } from "./carriers.ts";
 import type { BleReport } from "./radio/protocol.ts";
 import { DEFAULT_RADIO, kindOfId, RADIOS } from "./radio/radios.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
@@ -58,6 +59,7 @@ export function flagName(e: Entry): string | null {
     const p = i.nr.sib1?.plmns[0];
     return p ? `${brand(p.mcc, p.mnc)} 5G` : "5G";
   }
+  if (i.umts) return i.umts.plmn ? `${brand(i.umts.plmn.mcc, i.umts.plmn.mnc)} 3G` : "3G";
   if (i.nbiot) {
     const p = i.nbiot.plmns[0];
     return p ? `${brand(p.mcc, p.mnc)} NB-IoT` : "NB-IoT";
@@ -166,6 +168,10 @@ function readings(e: Entry): string {
   if (i.nr) {
     const s = i.nr.sib1;
     return [s?.tac != null && `TAC ${s.tac}`, s && `NCI ${s.cell_id}`, `PCI ${[i.nr.pci, ...i.nr.others].join(", ")}`].filter(Boolean).join(", ");
+  }
+  if (i.umts) {
+    const c = i.umts;
+    return [c.lac !== null && `LAC ${c.lac}`, umtsCellName(c), `PSC ${[c.code, ...c.others].join(", ")}`].filter(Boolean).join(", ");
   }
   if (i.nbiot) {
     const c = i.nbiot;

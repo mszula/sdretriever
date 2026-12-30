@@ -4,7 +4,7 @@ import type { Identified } from "./radio/protocol.ts";
 
 /** One measurement: when, how far off (positive: the radio tunes high), ppm, and on what. Always the radio's own error,
  *  whatever correction it was tuned with. */
-export type ClockReading = { at: number; ppm: number; on: "dab" | "gsm" };
+export type ClockReading = { at: number; ppm: number; on: "dab" | "gsm" | "umts" };
 
 /** Readings kept per radio. */
 export const CLOCK_KEPT = 12;
@@ -23,13 +23,14 @@ export const clockOwner = (kind: string, vendorId: number, productId: number, se
 export const ownedClocks = <T>(saved: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(saved).filter(([k]) => k.includes("/")));
 
 /** What a capture says about the radio's clock, or null. A DAB ensemble that gave its FIC sits on its block's centre,
- *  and a GSM cell whose synchronisation burst decoded sits on its 200 kHz raster, both to a small fraction of a ppm
+ *  and a GSM cell whose synchronisation burst decoded, or a 3G one whose broadcast channel did, sits on its 200 kHz
+ *  raster, all to a small fraction of a ppm
  *  (DAB's transmitters are synchronised, base stations keep 0.05 ppm). A radio whose crystal is off by e hears a signal
  *  on f at f / (1 + e). `ppm`: the correction the capture was tuned with (radioHz); what is left over is added to it,
  *  so a corrected radio keeps measuring its whole error rather than drifting towards zero. */
-export function clockReading(r: Pick<Identified, "dab" | "gsm" | "freq_hz" | "channel_hz">, at: number, ppm = 0): ClockReading | null {
+export function clockReading(r: Pick<Identified, "dab" | "gsm" | "umts" | "freq_hz" | "channel_hz">, at: number, ppm = 0): ClockReading | null {
   if (r.freq_hz === null || r.channel_hz === null || r.freq_hz <= 0) return null;
-  const on = (r.dab?.fibs_ok ?? 0) > 0 ? "dab" : (r.gsm?.sch_ok ?? 0) > 0 ? "gsm" : null;
+  const on = (r.dab?.fibs_ok ?? 0) > 0 ? "dab" : (r.gsm?.sch_ok ?? 0) > 0 ? "gsm" : r.umts.length === 1 && r.umts[0].blocks > 0 ? "umts" : null;
   return on ? { at, ppm: (r.channel_hz / radioHz(r.freq_hz, ppm) - 1) * 1e6, on } : null;
 }
 
