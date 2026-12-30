@@ -218,6 +218,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
 | Z-Wave | 865-869, 908-926 | networks (home ID), number of devices; what devices say without encryption, shown only locally or for your own network | our own (`zwave.rs`, `zwave_data.rs`) | R H | exists, checked on synthetic signals |
 | Sigfox | 865-869, 902.2, 920.8-923.3 | devices (number), messages, whether they wait for a reply; the bytes shown only locally or for your own device | our own (`sigfox.rs`), after the open specification renard | R H | exists, checked on synthetic signals and published frames |
+| ExpressLRS | 423-438, 863-870, 902-928 | links between a remote control and a drone: version, rate, telemetry; never the number that pairs the two | our own (`elrs.rs`), after ExpressLRS's source | R H | exists, checked on synthetic signals; nothing on 2.4 GHz |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |

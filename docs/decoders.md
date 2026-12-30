@@ -1009,6 +1009,16 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
   synthetic signals only. In noise it reads nine frames of ten from 11 dB in the width of the symbol rate. A frame at
   100 Bd takes up to two seconds, longer than most captures of the scan, so in Europe it is the monitor that hears
   them.
+- ExpressLRS below 1 GHz: `elrs.rs`, tried with `elrs -- FILE.cs8 4e6 868e6`. It is the link between a remote control
+  and a drone or a model aircraft: LoRa at 500 kHz without a header, 25 to 200 short packets a second, on one channel
+  after another. A packet's CRC starts from a number that comes from the phrase the two were paired with, so one packet
+  proves nothing. The decoder runs the CRC backwards to that number, and says there is a link when at least four packets
+  agree on it. It tells the version (3 or 4), the rate, and how often the aircraft answers. The number would help
+  somebody to take the aircraft over, so it never leaves the decoder, and the positions of the sticks are not read. The
+  format, the rates and the channels of all regions are from ExpressLRS's own source. It reads all six rates down to
+  about -2 dB in the channel. The rates at SF5 and in FSK, which only the newest modules have, are not read, and nothing
+  on 2.4 GHz is: most links are there, but how LoRa interleaves its bits on that band has not been published. It has
+  been checked on synthetic signals only.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
   LoRaWAN, Meshtastic and MeshCore headers, and what the two mesh networks send to everybody: the nodes' names, types
   and places, sensor readings, and the texts on the public channels, whose keys their projects publish. A Meshtastic

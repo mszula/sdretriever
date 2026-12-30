@@ -287,6 +287,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "zwave" => &[(865.0, 870.0), (908.0, 927.0)],
         // India, Europe, Russia; the Americas, Asia and the Pacific
         "sigfox" => &[(865.0, 869.0), (902.0, 902.4), (920.6, 923.5)],
+        "elrs" => &[(423.0, 438.5), (862.9, 870.0), (902.3, 927.7)],
         // paging: low VHF, VHF, UHF, and the narrowband PCS and paging bands of 900 MHz
         "pocsag" | "flex" => &[(25.0, 54.0), (66.0, 88.0), (136.0, 175.0), (400.0, 512.0), (901.0, 902.0), (929.0, 932.0), (940.0, 941.0)],
         // North America's end-of-train channel (and the head's)
@@ -317,7 +318,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "sarsat", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "sarsat", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -550,6 +551,14 @@ pub fn confirm_sigfox(c: &mut Classification, r: &crate::sigfox::Report) {
     c.confidence = 0.99;
     let devices: std::collections::BTreeSet<u32> = r.messages.iter().map(|m| m.id).collect();
     c.evidence.push(ev_d("sigfox_frames", r.messages.iter().map(|m| m.copies.len()).sum::<usize>() as f32, devices.len().to_string()));
+}
+
+/// ExpressLRS: packets whose CRCs agree on where they started from.
+pub fn confirm_elrs(c: &mut Classification, r: &crate::elrs::Report) {
+    c.class = "elrs";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev("elrs_packets", r.links.iter().map(|l| l.packets).sum::<usize>() as f32));
 }
 
 /// LoRa: a run of upchirps, the sync word and downchirps (nothing else chirps like that); a header whose checksum

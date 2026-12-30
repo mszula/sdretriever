@@ -268,9 +268,93 @@ pub fn resample_poly(x: &[Complex32], up: usize, down: usize) -> Vec<Complex32> 
     y
 }
 
+/// The band around `offset_hz` of a long signal, brought to zero and to the rate `out_fs`: whole as far as `pass_hz` from
+/// its middle, nothing from `stop_hz` on. `read` hands out the samples. Output sample k lies at k / `out_fs` seconds (to a
+/// few millionths when the two rates have nothing in common, as in `resample_poly`).
+///
+/// It goes by FFTs over blocks that overlap by a quarter (the part a block's own edges spoil), which takes a few times
+/// less than a filter sample by sample.
+pub fn cut_out(len: usize, fs: f64, offset_hz: f64, (pass_hz, stop_hz): (f64, f64), out_fs: f64, read: impl Fn(usize, &mut [Complex32])) -> Vec<Complex32> {
+    let (a, b) = (out_fs.round() as usize, fs.round() as usize);
+    let g = gcd(a, b);
+    let (up, down) = (a / g, b / g);
+    let (up, down) = if up.max(down) > MAX_FACTOR { small_ratio(up, down) } else { (up, down) };
+    // blocks of some two thousand samples out, in eighths
+    let times = 8 * (256usize.div_ceil(up.min(256))).next_power_of_two();
+    let (n, m) = (down * times, up * times);
+    let bin = fs / n as f64;
+    let k0 = (offset_hz / bin).round() as i64;
+    let mut planner = rustfft::FftPlanner::new();
+    let (forward, back) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(m));
+    // (bin out, bin in, gain)
+    let half = ((m.min(n) - 1) / 2) as i64;
+    let gains: Vec<(usize, usize, f32)> = (-half..=half)
+        .filter_map(|j| {
+            let f = (j as f64 * bin).abs();
+            let g = match f {
+                _ if f <= pass_hz => 1.0,
+                _ if f >= stop_hz => return None,
+                _ => 0.5 + 0.5 * (std::f64::consts::PI * (f - pass_hz) / (stop_hz - pass_hz)).cos(),
+            };
+            Some((j.rem_euclid(m as i64) as usize, (j + k0).rem_euclid(n as i64) as usize, (g / n as f64) as f32))
+        })
+        .collect();
+    let total = (len as u64 * up as u64).div_ceil(down as u64) as usize;
+    let mut out = Vec::with_capacity(total + m);
+    let (mut x, mut y) = (vec![Complex32::default(); n], vec![Complex32::default(); m]);
+    let mut scratch = vec![Complex32::default(); forward.get_inplace_scratch_len().max(back.get_inplace_scratch_len())];
+    let mut b = 0i64;
+    while out.len() < total {
+        // this block's samples, with silence before the first and after the last
+        let from = b * (n as i64 / 4 * 3) - n as i64 / 8;
+        let (lo, hi) = (from.clamp(0, len as i64), (from + n as i64).clamp(0, len as i64));
+        x.fill(Complex32::default());
+        if hi > lo {
+            read(lo as usize, &mut x[(lo - from) as usize..(hi - from) as usize]);
+        }
+        forward.process_with_scratch(&mut x, &mut scratch);
+        // the shift to zero, as if it had gone on since the first sample
+        let turn = Complex32::from_polar(1.0, (-std::f64::consts::TAU * (k0 * (6 * b - 1)).rem_euclid(8) as f64 / 8.0) as f32);
+        y.fill(Complex32::default());
+        for &(j, k, g) in &gains {
+            y[j] = x[k] * turn * g;
+        }
+        back.process_with_scratch(&mut y, &mut scratch);
+        out.extend_from_slice(&y[m / 8..m / 8 * 7]);
+        b += 1;
+    }
+    out.truncate(total);
+    // what is left of the shift, less than a bin
+    crate::fm::Mixer::new(offset_hz - k0 as f64 * bin, fs * up as f64 / down as f64).process(&mut out);
+    out
+}
+
 #[cfg(test)]
 mod resample_tests {
     use super::*;
+
+    /// Tones inside and outside the band, over many blocks, from a rate with a simple ratio and from an odd one.
+    #[test]
+    fn a_band_cut_out_keeps_what_is_in_it() {
+        for (fs, out_fs) in [(4e6, 2e6), (2.4e6, 2e6), (4e6, 4e6 / 12.0), (2.048e6, 1e6), (2_400_013.0, 500e3)] {
+            let tone = |f: f64, i: usize| Complex32::from_polar(1.0, (std::f64::consts::TAU * (f * i as f64 / fs).rem_euclid(1.0)) as f32);
+            let (offset, pass, stop) = (-371_234.5, 0.3 * out_fs, 0.45 * out_fs);
+            let cut = |f: f64| {
+                cut_out(60_000, fs, offset, (pass, stop), out_fs, |at, x| x.iter_mut().enumerate().for_each(|(i, v)| *v = tone(offset + f, at + i)))
+            };
+            let inside = 0.21 * out_fs;
+            let y = cut(inside);
+            assert_eq!(y.len(), (60_000.0 * out_fs / fs).ceil() as usize, "{fs}");
+            for (k, v) in y.iter().enumerate().skip(200).take(y.len() - 400) {
+                let want = Complex32::from_polar(1.0, (std::f64::consts::TAU * (inside * k as f64 / out_fs).rem_euclid(1.0)) as f32);
+                // an odd rate goes by a ratio nearby, a few millionths off
+                assert!((v - want).norm() < 0.02 + 1e-5 * k as f32, "{fs} to {out_fs}, sample {k}: {v} for {want}");
+            }
+            // the signal's own two ends spread everywhere
+            let leak = cut(0.6 * out_fs)[200..y.len() - 200].iter().map(|v| v.norm()).fold(0.0, f32::max);
+            assert!(leak < 0.02, "{fs}: {leak}");
+        }
+    }
 
     #[test]
     fn rates_with_nothing_in_common_get_a_small_ratio() {

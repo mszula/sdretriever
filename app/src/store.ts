@@ -54,6 +54,7 @@ import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type Cloc
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
+import { isElrs } from "./elrs.ts";
 import { isSigfox } from "./sigfox.ts";
 import { isZwave } from "./zwave.ts";
 import type {
@@ -4314,7 +4315,7 @@ const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) ? Number
 const deviceFamily = (ev: IsmEvent) => (isGlider(ev) ? "aviation" : isBtc(ev) ? "wifi" : "data");
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isElrs(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }

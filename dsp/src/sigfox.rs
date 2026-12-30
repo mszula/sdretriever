@@ -22,7 +22,7 @@ use rustfft::num_complex::{Complex32, Complex64};
 use serde::Serialize;
 
 use crate::constellation::{Constellation, measure, onto_phases, phases};
-use crate::filter::{cs8_to_complex, lowpass};
+use crate::filter::{cs8_to_complex, cut_out, lowpass};
 use crate::fm::Mixer;
 
 /// Where devices send, anywhere in the world: the middle of the channel and its symbol rates.
@@ -195,30 +195,8 @@ struct Line {
 
 /// The channel at `offset_hz` from the centre, brought to zero and a lower rate.
 fn channel(len: usize, fs: f64, offset_hz: f64, read: &impl Fn(usize, &mut [Complex32])) -> (Vec<Complex32>, f64) {
-    let dec = ((fs / FS) as usize).max(1);
-    let f1 = fs / dec as f64;
-    let taps = 12 * dec + 1;
-    let h = lowpass(taps, f1 / 2.0, fs);
-    let mut mixer = Mixer::new(offset_hz, fs);
-    let mut out = Vec::with_capacity(len / dec + 1);
-    // from half a filter before the first sample, so that output k is sample k·dec
-    let mut buf = vec![Complex32::default(); taps / 2];
-    let mut piece = vec![Complex32::default(); 65536];
-    let mut at = 0;
-    while at < len {
-        let n = piece.len().min(len - at);
-        read(at, &mut piece[..n]);
-        mixer.process(&mut piece[..n]);
-        buf.extend_from_slice(&piece[..n]);
-        at += n;
-        let mut i = 0;
-        while i + taps <= buf.len() {
-            out.push(sum(&buf[i..i + taps], &h));
-            i += dec;
-        }
-        buf.drain(..i);
-    }
-    (out, f1)
+    let f1 = fs / ((fs / FS) as usize).max(1) as f64;
+    (cut_out(len, fs, offset_hz, (HALF + SLACK, f1 / 2.0), f1, read), f1)
 }
 
 /// A filter's output, four sums side by side, which the compiler can do at once.

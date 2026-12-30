@@ -1215,6 +1215,27 @@ export type SigfoxMessage = {
 
 export type SigfoxReport = { messages: SigfoxMessage[] };
 
+/** dsp/src/elrs.rs: Link (an ExpressLRS remote control and its aircraft). */
+export type ElrsLink = {
+  /** 3 or 4: the two don't understand each other. */
+  version: number;
+  packets_per_s: number;
+  /** 8, or 13 at full resolution. */
+  bytes: number;
+  /** The aircraft answers in one slot of this many, 0: never, null: not heard yet. */
+  telemetry: number | null;
+  /** Packets that agreed with each other, and the channels they were on. */
+  packets: number;
+  channels: number[];
+  /** Each packet: when it began, s, and on which channel, Hz. */
+  heard: [number, number][];
+  first_s: number;
+  packet_s: number;
+  snr_db: number;
+};
+
+export type ElrsReport = { links: ElrsLink[] };
+
 /** dsp/src/btc.rs: Piconet (a Bluetooth Classic connection, by the access code its packets begin with). */
 export type BtcPiconet = {
   /** The lower half of the address of the device that runs it. */
@@ -1624,6 +1645,7 @@ export type Identified = {
   btc: BtcReport | null;
   zwave: ZwaveReport | null;
   sigfox: SigfoxReport | null;
+  elrs: ElrsReport | null;
   adsl: AdslReport | null;
   pager: PagerSummary | null;
   eot: EotReport | null;

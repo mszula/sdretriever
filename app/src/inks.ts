@@ -84,6 +84,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   wpan: "sensor",
   zwave: "sensor",
   sigfox: "sensor",
+  elrs: "sensor",
   dmr: "dmr",
   dstar: "dmr",
   ysf: "dmr",

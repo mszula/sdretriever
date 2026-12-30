@@ -56,6 +56,7 @@ const CLASS_LABELS: Record<string, string> = {
   get wpan() { return tr("Zigbee or Thread"); },
   zwave: "Z-Wave",
   sigfox: "Sigfox",
+  elrs: "ExpressLRS",
   gsm: "GSM",
   dmr: "DMR",
   dstar: "D-STAR",
@@ -168,6 +169,10 @@ export function classLabel(
   if (c.class === "sigfox" && c.ism?.devices.length) {
     const ds = c.ism.devices;
     return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "Sigfox, {n} device", "Sigfox, {n} devices");
+  }
+  if (c.class === "elrs" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "ExpressLRS, {n} link", "ExpressLRS, {n} links");
   }
   if (c.class === "btc" && c.ism?.devices.length) return trn(c.ism.devices.length, "Bluetooth Classic, {n} connection", "Bluetooth Classic, {n} connections");
   if (c.class === "adsl" && c.ism?.devices.length) {
@@ -397,6 +402,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} Z-Wave frame", "{n} Z-Wave frames");
     case "sigfox_frames":
       return trn(e.value, "{n} Sigfox frame", "{n} Sigfox frames");
+    case "elrs_packets":
+      return trn(e.value, "{n} ExpressLRS packet", "{n} ExpressLRS packets");
     case "btc_packets":
       return trn(e.value, "{n} Bluetooth Classic packet", "{n} Bluetooth Classic packets");
     case "adsl_packets":
