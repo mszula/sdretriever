@@ -64,6 +64,7 @@ import { fullView } from "./Dial.tsx";
 import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
 import { PlayKey, Reads, Rows } from "./parts.tsx";
+import { rhythmFor, SignalHours } from "./Hours.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
 import { AnaloguePlayer, usePicture } from "./AnaloguePlayer.tsx";
@@ -120,6 +121,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const canMeteor = store.canDo("meteor", freq) && (identity?.class === "meteor_lrpt" || (lrptRange(freq) && width > 60e3 && width < 250e3));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
   const named = !!(emitter?.label || emitter?.note);
+  const rhythm = emitter && rhythmFor(emitter);
   const drones = dronesOf([entry]);
   // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
@@ -253,6 +255,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.constellation && !(identity.eye && identity.eye.at > identity.constellation.at) && <ConstellationBlock c={identity.constellation} ink={entryInk(entry)} />}
       {identity?.eye && !(identity.constellation && identity.constellation.at >= identity.eye.at) && <EyeBlock e={identity.eye} ink={entryInk(entry)} />}
 
+      {rhythm && !rhythm.steady && (
+        <Reads title={tr("Hour by hour")}>
+          <div data-fam={entryInk(entry)}>
+            <SignalHours shares={rhythm.shares} />
+          </div>
+        </Reads>
+      )}
+
       <Reads title={tr("Details")}>
         <Facts
           rows={[
@@ -269,7 +279,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
                 <Meter db={s.peak_db} /> +{num(s.peak_db)} dB
               </span>,
             ],
-            [tr("Transmits"), kindText(s)],
+            [tr("Transmits"), rhythm?.steady ? joined(kindText(s), tr("every hour")) : kindText(s)],
             entry.hint && [
               tr("Band plan"),
               <span key="b" title={tr("The band plan is only a hint. Identification relies on the signal itself.")}>

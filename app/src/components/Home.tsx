@@ -16,7 +16,8 @@ import { tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { Identity, SeenNetwork } from "../inventory.ts";
 import { heardDevices, ismFacts, ismModel, type HeardDevice } from "../ism.ts";
-import { brand, freqText, tvName } from "../names.ts";
+import { brand, entryName, freqText, tvName } from "../names.ts";
+import { compare } from "../compare.ts";
 import { gsmName } from "../plmn.ts";
 import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
 import { go, href, linkTo } from "../router.ts";
@@ -253,15 +254,22 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
   const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: [...shelf.pictures.values()].filter((p) => p.kind === "fax").length, passes: [...shelf.pictures.values()].filter((p) => p.kind === "lrpt").length, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, meteors: echoesIn(visit.trails), ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
+      {comparing && <Compared visit={visit} known={known} />}
       {renaming ? (
         <RenameVisit visit={visit} onDone={() => setRenaming(false)} />
       ) : (
         <div className="line">
+          {visit.recording === undefined && known.length > 0 && (
+            <Button aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
+              {comparing ? tr("Hide the comparison") : tr("Compare with now")}
+            </Button>
+          )}
           {/* a recording's goes on when the recording is opened again */}
           {visit.recording === undefined && <Button onClick={() => void store.switchVisit(visit.id)}>{tr("Continue this session")}</Button>}
           <Button onClick={() => setRenaming(true)}>{tr("Rename")}</Button>
@@ -274,6 +282,43 @@ function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; na
           </Button>
         </div>
       )}
+    </>
+  );
+}
+
+/** What a visit heard that the current one doesn't, and the other way round. */
+function Compared({ visit, known }: { visit: Visit; known: Entry[] }) {
+  const { inventoryVersion } = useStore();
+  const found = useMemo(() => {
+    const { visit: now, emitters } = store.inventory;
+    return compare({ known, all: [...store.inventory.shelfOf(visit.id).emitters.values()], looks: visit.looks }, { known: knownEntries(emitters, Infinity), all: [...emitters.values()], looks: now?.looks });
+  }, [inventoryVersion, visit, known]);
+  if (!found) return <p>{tr("There is nothing to compare yet. Scan the same range first.")}</p>;
+  const { gone, fresh, both } = found;
+  const list = (title: string, entries: Entry[]) =>
+    entries.length > 0 && (
+      <section className="group">
+        <div className="group-head plain">
+          <h3>{title}</h3>
+          <span className="muted">{trn(entries.length, "{n} signal", "{n} signals")}</span>
+        </div>
+        <ul className="things">
+          {entries.map((e) => (
+            <li key={e.key}>
+              <span className="thing">
+                <b>{entryName(e)}</b>
+                <small>{freqText(shownFreq(e))}</small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  return (
+    <>
+      {list(tr("Only then"), gone)}
+      {list(tr("Only now"), fresh)}
+      <p className="both">{gone.length || fresh.length ? trn(both, "{n} signal is in both.", "{n} signals are in both.") : tr("The same signals as now.")}</p>
     </>
   );
 }

@@ -63,6 +63,8 @@
 .lately h2 { margin-bottom: 8px; }
 .lately .link { margin-top: 10px; }
 .group-head h3 { font-size: 20px; line-height: 24px; }
+.group-head.plain { grid-template-columns: 1fr; }
+.both { margin-bottom: 16px; }
 .things > li { min-width: 0; }
 .thing:not(button) { cursor: default; }
 .thing:not(button):hover b { text-decoration: none; }
@@ -160,6 +162,18 @@
 .hours li { position: relative; flex: 0 1 32px; display: flex; align-items: flex-end; }
 .hours i { width: 100%; min-height: 1px; background: var(--fam); border-radius: 4px 4px 0 0; }
 .hours:hover li:not([data-on]) i { opacity: 0.55; }
+/* signals down, hours across: an empty box is silence, no box an hour nobody listened */
+.when table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.when thead td, .when tbody th { width: 38%; }
+.when thead th { position: relative; height: 20px; padding: 0; }
+.when thead span { position: absolute; left: 1px; bottom: 4px; font-size: 13px; line-height: 16px; font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+.when tbody th { padding: 3px 12px 3px 0; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.when tbody small { font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+.when tbody td { height: 26px; padding: 1px; }
+.when tbody i { display: block; height: 100%; border-radius: 3px; background: var(--line); }
+.when tbody b { display: block; height: 100%; border-radius: 3px; background: var(--fam, var(--ink-2)); }
+.when td[data-on] i { outline: 2px solid var(--ink); }
+.when > p { margin: 8px 0 14px; }
 .hours small { position: absolute; top: 100%; left: 0; padding-top: 4px; color: var(--ink-2); white-space: nowrap; }
 .constellation.eye polyline { fill: none; stroke: currentColor; stroke-opacity: 0.35; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .reach .axis { fill: none; }

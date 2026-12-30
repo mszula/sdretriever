@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import { ALERT_KINDS } from "../alerts.ts";
+import { canStayAwake } from "../awake.ts";
 import { formatFreq, planLabel } from "../bands.ts";
 import { clockPpm } from "../clock.ts";
 import { NotACopy } from "../copy.ts";
@@ -59,6 +60,7 @@ export function SettingsPanel() {
       <LocationSettings />
       <GpsSettings gps={snap.gps} />
       <Notices />
+      <LongScans />
       <Recordings />
       <SavedSignals />
     </>
@@ -403,6 +405,20 @@ function Notices() {
           ))}
         </div>
       </Why>
+    </Part>
+  );
+}
+
+/** For a scan that runs through the night. */
+function LongScans() {
+  const { awake, awakeRefused } = useStore();
+  if (!canStayAwake()) return null;
+  return (
+    <Part title={tr("Long scans")}>
+      <Switch checked={awake} onChange={(e) => store.setAwake(e.target.checked)} hint={tr("While a radio works and this page is in front. The screen stays on.")}>
+        {tr("Don't let the computer fall asleep")}
+      </Switch>
+      {awakeRefused && <p role="alert">{tr("The browser refused. The battery may be low.")}</p>}
     </Part>
   );
 }

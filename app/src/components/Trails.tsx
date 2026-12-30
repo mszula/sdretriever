@@ -1,5 +1,5 @@
 // Meteors on the Aviation screen, counted by the echoes of a radar beyond the horizon.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { formatFreq } from "../bands.ts";
 import { heat } from "../heat.ts";
@@ -7,7 +7,8 @@ import { ago, clock, num, tr, trn } from "../i18n.ts";
 import { region } from "../region.ts";
 import { store, useStore } from "../store.ts";
 import { useTheme } from "../theme.ts";
-import { echoesIn, hoursShown, LONG_S, rateOf, TRAILS_COLUMNS, TRAILS_ROWS, type Echo, type EchoHour, type TrailsHeard } from "../trails.ts";
+import { echoesIn, hoursShown, LONG_S, rateOf, TRAILS_COLUMNS, TRAILS_ROWS, type Echo, type EchoHour } from "../trails.ts";
+import { HourBars } from "./Hours.tsx";
 import { Rows, Tool } from "./parts.tsx";
 import { More, Part } from "./ui.tsx";
 
@@ -48,39 +49,9 @@ function Strip({ strip }: { strip: Uint8Array }) {
   );
 }
 
-function perHour(h: EchoHour): string {
-  const n = Math.round(rateOf(h)!);
-  return trn(n, "{n} an hour", "{n} an hour");
-}
-
 function hourText(h: EchoHour): string {
-  const span = `${clock(h.at)}–${clock(h.at + 3_600_000)}`;
-  return [`${span}: ${perHour(h)}`, h.long > 0 && trn(h.long, "{n} longer than a second", "{n} longer than a second")].filter(Boolean).join(", ");
-}
-
-/** Echoes an hour, hour by hour. The line under it is about the bar pointed at, or the highest. */
-function Hours({ heard }: { heard: TrailsHeard }) {
-  const [at, setAt] = useState<number | null>(null);
-  const hours = hoursShown(heard);
-  if (!hours.length) return null;
-  const known = hours.flatMap((h) => h.hour ?? []);
-  const most = known.reduce((a, b) => (rateOf(b)! > rateOf(a)! ? b : a));
-  const top = Math.max(1, rateOf(most)!);
-  const about = known.find((h) => h.at === at) ?? most;
-  const step = hours.length > 12 ? 6 : hours.length > 6 ? 3 : 1;
-  return (
-    <div className="hours-chart" data-fam="air">
-      <ol className="hours" aria-label={tr("Echoes hour by hour")} onPointerLeave={() => setAt(null)}>
-        {hours.map(({ at: t, hour }) => (
-          <li key={t} data-on={about.at === t || undefined} aria-label={hour ? hourText(hour) : `${clock(t)}: ${tr("not listening")}`} onPointerEnter={() => setAt(t)}>
-            {hour && <i style={{ height: `${(100 * rateOf(hour)!) / top}%` }} />}
-            {new Date(t).getHours() % step === 0 && <small aria-hidden>{clock(t)}</small>}
-          </li>
-        ))}
-      </ol>
-      <p className="t-small muted">{hourText(about)}</p>
-    </div>
-  );
+  const n = Math.round(rateOf(h)!);
+  return [trn(n, "{n} an hour", "{n} an hour"), h.long > 0 && trn(h.long, "{n} longer than a second", "{n} longer than a second")].filter(Boolean).join(", ");
 }
 
 const echoRow = (e: Echo) => ({ key: String(e.at), name: clock(e.at, true), sub: tr("lasted {s} s", { s: num(e.for_s, e.for_s < LONG_S ? 2 : 1) }), db: Math.round(e.db) });
@@ -109,7 +80,11 @@ export function MeteorsSection() {
         onEnd={() => store.endTrails()}
       />
       {s?.live && <Strip strip={s.strip} />}
-      {heard && <Hours heard={heard} />}
+      {heard && (
+        <div data-fam="air">
+          <HourBars label={tr("Echoes hour by hour")} bars={hoursShown(heard).map(({ at, hour }) => ({ at, value: hour ? rateOf(hour) : null, text: hour ? hourText(hour) : "" }))} />
+        </div>
+      )}
       {heard && heard.latest.length > 0 && <Rows items={heard.latest.slice(0, LISTED).map(echoRow)} />}
       {heard && heard.latest.length > LISTED && (
         <More title={tr("Earlier echoes")}>

@@ -31,6 +31,7 @@ import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
+import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye } from "./radio/protocol.ts";
@@ -170,6 +171,8 @@ export type Emitter = {
   lastSeen: number;
   /** How many analyses saw it. */
   seen: number;
+  /** The same by the hour, out of the visit's `looks`. */
+  hours?: HeardHours;
   radios: RadioId[];
   places: Sighting[];
   label?: string;
@@ -586,12 +589,15 @@ export class Inventory {
     return i;
   }
 
-  /** Records an analysis. Writes to the database at most every 10 s per radio, unless `always`. */
-  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null, always = false): Promise<Recorded> {
+  /** Records an analysis of the band from `lo` to `hi`. Writes to the database at most every 10 s per radio, unless
+   *  `always`. */
+  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null, always = false, [lo, hi]: [number, number] = [0, 0]): Promise<Recorded> {
     const now = Date.now();
     const last = this.lastSave.get(radio);
     if (!always && now - (last ?? 0) < SAVE_EVERY_MS) return { saved: false, confirmed: [], reappeared: [] };
     this.lastSave.set(radio, now);
+    // the hours of a recording are those of playing it
+    if (hi && this.visit?.recording === undefined) this.visit!.looks = addLook(this.visit!.looks, now, lo, hi);
     return (await this.keep(radio, signals, where, now, last)).out;
   }
 
@@ -650,6 +656,8 @@ export class Inventory {
       }
       e.lastSeen = now;
       e.seen += 1;
+      // two peaks of one signal are one look
+      if (!apart && !heard.has(e) && this.visit?.recording === undefined) e.hours = addHeard(e.hours, now);
       if (e.seen === CONFIRM_SEEN && !e.clockSpur) out.confirmed.push(e);
       if (!e.radios.includes(radio)) e.radios.push(radio);
       if (where) addPlace(e, where, s.peak_db);

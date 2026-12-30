@@ -7,6 +7,7 @@ import { inkOf, signatureOf, type SignatureKind } from "../inks.ts";
 import type { Flag, JournalEvent } from "../inventory.ts";
 import type { Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
+import { HoursSection } from "./Hours.tsx";
 import { openCard } from "./parts.tsx";
 import { Signature } from "./Signature.tsx";
 import { Empty, Icon, PageHead, type IconName } from "./ui.tsx";
@@ -125,6 +126,7 @@ export function Journal({ entries }: { entries: Entry[] }) {
   return (
     <div className="narrow">
       <PageHead title={tr("Journal")} sub={tr("What happened on the air, newest first.")} />
+      <HoursSection entries={entries} />
       {!events.length && <Empty kind="unknown" title={tr("Nothing written yet")}>{tr("Start a scan to log new signals and identifications here.")}</Empty>}
       {days.map((d) => (
         <section key={d.label} className="day" aria-label={d.label}>

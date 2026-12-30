@@ -31,6 +31,7 @@ describes each decoder.
 - `app/src/store.ts`: the state of the app, the pool of radios and who does what.
 - `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to
   check next, `visits.ts` splits results into sessions, `region.ts` holds what depends on the country.
+- `app/src/hours.ts`: how often each signal was heard, hour by hour, and `compare.ts`: an earlier visit against this one.
 - `app/src/passes.ts`: satellites worth waiting for and when they pass (`orbits.ts` is the mathematics). It is one of the
   two places that ask an outside service for anything, the other is the map. Never tell it where the listener is.
 - `app/src/components/`: the interface. `app/src/locales/`: translations.

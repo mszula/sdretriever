@@ -13,6 +13,7 @@ import type { SstvPicture } from "./sstv.ts";
 import type { BeaconSaved } from "./sarsat.ts";
 import type { TrailsHeard } from "./trails.ts";
 import { distanceM, type Position } from "./geo.ts";
+import type { Looks } from "./hours.ts";
 import { locale } from "./i18n.ts";
 
 export type Visit = {
@@ -51,6 +52,8 @@ export type Visit = {
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */
   air?: AirChannel[];
+  /** How many times the sweep looked at the band, hour by hour (Emitter.hours: how many of them heard a signal). */
+  looks?: Looks[];
 };
 
 /** Without a location, silence this long means another visit. */

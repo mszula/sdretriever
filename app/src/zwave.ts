@@ -2,7 +2,7 @@
 // words: one entry a network, with the devices that talk and what they said of themselves without encryption. Lamps,
 // locks and sensors tell whether somebody is at home, so that is shown under the same rule as meters' readings.
 import { num, tr, trn } from "./i18n.ts";
-import { readingsVisible } from "./meters.ts";
+import { readingsVisible, SHOW_ALL_READINGS } from "./meters.ts";
 import type { IsmEvent, ZwaveReport } from "./radio/protocol.ts";
 import { readingsText, type Reading } from "./readings.ts";
 
@@ -24,6 +24,9 @@ export function zwaveEvents(r: ZwaveReport, at = 0): IsmEvent[] {
     ...Object.fromEntries((n.devices ?? []).flatMap((d) => d.readings.map((r) => [`${d.node}.${r.what}`, r.value]))),
   }));
 }
+
+/** A smart home is busy when somebody is in it, so when its networks are on the air is under the same rule. */
+export const hoursVisible = (networks: IsmEvent[]): boolean => SHOW_ALL_READINGS || (networks.length > 0 && networks.every(readingsVisible));
 
 /** What each device said last. */
 function devicesOf(ev: IsmEvent): Map<number, Reading[]> {

@@ -37,6 +37,7 @@ import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
 import { doppler } from "./orbits.ts";
+import { Awake } from "./awake.ts";
 import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
@@ -765,6 +766,10 @@ export type Snapshot = {
   justKept: number[];
   /** Keep a recording of each kind of signal from when it is first read. `keptFull`: there is no more room for them. */
   keepFirst: boolean;
+  /** The computer is not to fall asleep while a radio works. */
+  awake: boolean;
+  /** The browser said no to that. */
+  awakeRefused: boolean;
   keptFull: boolean;
   /** The kinds of signals to notify the user of (announce.ts). */
   announced: string[];
@@ -813,6 +818,7 @@ const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const TELL_ME_KEY = "sdretriever.tellMe";
 const PASSES_KEY = "sdretriever.passes";
 const KEEP_FIRST_KEY = "sdretriever.keepFirst";
+const AWAKE_KEY = "sdretriever.awake";
 const ANNOUNCED_KEY = "sdretriever.announced";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
@@ -840,6 +846,7 @@ class Store {
   private closing = new Map<RadioId, () => void>();
   private leaving: Promise<void> | null = null;
   private listeners = new Set<() => void>();
+  private wake = new Awake((awakeRefused) => this.set({ awakeRefused }));
   private sessionId: number | null = null;
   private recordings: Partial<Record<RadioId, { sum: Float64Array; count: Uint16Array; done: number; target: number }>> = {};
   /** Recognition captures waiting, per radio. */
@@ -927,6 +934,8 @@ class Store {
     kept: [],
     justKept: [],
     keepFirst: typeof localStorage !== "undefined" && localStorage.getItem(KEEP_FIRST_KEY) === "on",
+    awake: typeof localStorage !== "undefined" && localStorage.getItem(AWAKE_KEY) === "on",
+    awakeRefused: false,
     keptFull: false,
     announced: [],
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
@@ -1021,6 +1030,8 @@ class Store {
 
   private set(patch: Partial<Snapshot>) {
     this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
+    const { awake, scanning, passes, radios } = this.snap;
+    this.wake.want(awake && Object.values(radios).some((r) => scanning || passes.auto || this.busyWith(r.id) !== null));
     for (const l of this.listeners) l();
   }
 
@@ -2200,7 +2211,7 @@ class Store {
     const round = !this.beginning.has(id) && this.due(id) !== null;
     if (round) this.beginning.add(id);
     void this.inventory
-      .record(id, signals, this.here, round)
+      .record(id, signals, this.here, round, r?.grid ? [r.grid.startHz, r.grid.startHz + r.grid.bins * r.grid.binHz] : undefined)
       .then((rec) => {
         if (rec.saved) {
           this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -3184,6 +3195,11 @@ class Store {
   setKeepFirst(on: boolean) {
     localStorage.setItem(KEEP_FIRST_KEY, on ? "on" : "off");
     this.set({ keepFirst: on, keptFull: false });
+  }
+
+  setAwake(on: boolean) {
+    localStorage.setItem(AWAKE_KEY, on ? "on" : "off");
+    this.set({ awake: on });
   }
 
   setVolume(v: number) {

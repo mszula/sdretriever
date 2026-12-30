@@ -98,6 +98,10 @@ The Aviation page lists when the Meteor weather satellites, the space station an
 pass over you in the next 24 hours. The app receives one while it passes, and if you want, it takes the pictures of every
 Meteor by itself, between its scans.
 
+A scan can go on for days. The Journal shows hour by hour when each signal was on the air, and an earlier session can be
+compared with the current one: what was there only then, and what only now. A switch in the settings keeps the computer
+awake while a radio works.
+
 The app can notify you when a kind of signal you picked, such as a weather balloon or a paraglider, comes on the air, and
 of calls for help, aircraft in an emergency, public warnings and drones, whichever signal they come from.
 

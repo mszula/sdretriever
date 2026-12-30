@@ -10,7 +10,7 @@ const BUCKET_HZ = 1e6;
 type Range = Pick<DetectedSignal, "freq" | "freq_lo" | "freq_hi">;
 
 /** The emitter that a detection's peak falls inside the band of (± 100 kHz), or the other way round. */
-function hits(s: Range, e: Emitter): boolean {
+export function hits(s: Range, e: Emitter): boolean {
   return (
     (s.freq >= e.freqLo - TOLERANCE_HZ && s.freq <= e.freqHi + TOLERANCE_HZ) ||
     (e.freq >= s.freq_lo - TOLERANCE_HZ && e.freq <= s.freq_hi + TOLERANCE_HZ)

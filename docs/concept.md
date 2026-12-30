@@ -292,6 +292,13 @@ Chrome, localhost (Vite)
    at the speed it was recorded. The detector looks for what stands out of the noise, and a carrier that fills the
    recording has no noise beside it, so recognition also looks at all of the recording at once.
 
+10. **Hour by hour.** Every ten seconds the sweep's result goes to the inventory. That is one look, and the visit counts
+    them by the hour and the range (`hours.ts`), each signal the looks that heard it. So silence is told from an hour in
+    which nobody listened, or in which the radio was busy with something else. A week is kept. Two visits are compared
+    (`compare.ts`) only where both looked for at least a minute, by the rule the inventory knows a signal again by. When a
+    Z-Wave network is on the air tells whether somebody is at home, so its hours are shown as its devices' readings are:
+    in the local build, or to the owner.
+
 ## Risks
 
 - **Only Chrome/Edge.** WebUSB and Web Serial do not work in Safari or Firefox.
