@@ -20,6 +20,7 @@ const LABELS: Record<string, string> = {
   navtex: "NAVTEX",
   get fax() { return tr("Weather charts"); },
   ft8: "FT8",
+  ft4: "FT4",
   wspr: "WSPR",
   fanet: "FANET",
   get timecode() { return tr("Time signals"); },

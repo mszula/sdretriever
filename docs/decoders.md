@@ -858,7 +858,7 @@ real one.
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
-| Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
+| Radio amateurs' FT8 and FT4, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | SSTV, pictures sent as sound in single sideband and FM, the space station's among them: 26 modes | `sstv.rs` | `sstv -- FILE.cs8 145.7 2e6` writes the pictures; add MHz for another FM channel |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
@@ -1012,8 +1012,9 @@ of short waves gave nothing. Codes that correct errors (SITOR, except for NAVTEX
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one
-beside the other, and takes turns by the clock, four times a minute. WSPR is a beacon: 50 bits in 111 s within 6 Hz, four
-tones, a convolutional code of 32 stages. Both are described by their authors: FT8 in QEX of July 2020, WSPR in the
+beside the other, and takes turns by the clock, four times a minute. FT4 is the same message and code in 5 s, on four
+tones 20.8 Hz apart, eight times a minute, for contests. WSPR is a beacon: 50 bits in 111 s within 6 Hz, four
+tones, a convolutional code of 32 stages. All are described by their authors: FT8 and FT4 in QEX of July 2020, WSPR in the
 source of WSJT-X, whose table of frequencies is used here too. For WSPR on 60 m no source gave one, so it isn't there.
 
 `ft8.rs` and `wspr.rs` look for a beginning at any moment, so the clock of the computer may be wrong: it only says when
@@ -1022,15 +1023,17 @@ what it covered is looked for again. A word that belief propagation doesn't find
 what came (`osd.rs`), which is also how WSPR is read. WSPR has no CRC, so a word has to be much nearer than chance would
 bring it, and its message has to make sense. On synthetic signals, against the noise in 2500 Hz as amateurs give it, FT8
 is read every time at -20 dB, in three of four cases at -21 dB and in one of five at -22 dB; WSPR every time at -30 dB,
-in four of five cases at -31 dB. Ten minutes of noise gave no false FT8, and eight hours no false WSPR.
+in four of five cases at -31 dB. FT4 is read every time at -15 dB and in two of three cases at -17 dB. Ten minutes of
+noise gave no false FT8 or FT4, and eight hours no false WSPR.
 
 A call sign too long for the message is sent as a hash, and the app shows it once it has heard the whole one. The country
 comes from the ITU's series (`callsigns.ts`), so it says who gave the call sign, and nothing for a station at sea. The
 place is the middle of a locator's square, about 100 km wide. The monitor goes from band to band, 20 m first, and stays
 on each for one whole transmission of WSPR, two minutes by the computer's clock, or stays on the band that was chosen. A
 transmission is longer than the captures of recognition, so only the monitor finds them. FT8 was checked on synthetic
-signals and on one public recording made for DRM, which held 20 messages of 13 stations on 20 m. WSPR was checked on
-synthetic signals only: the recordings here are shorter than one of its transmissions. Nobody has tried either live yet.
+signals and on one public recording made for DRM, which held 20 messages of 13 stations on 20 m. FT4, of which it held
+nothing, and WSPR, for which the recordings here are too short, were checked on synthetic signals only. Nobody has tried
+any of them live yet.
 
 SSTV sends a picture as one tone, from 1500 Hz for black to 2300 Hz for white, line by line, with a pulse of 1200 Hz in
 each. `sstv.rs` has the modes of the Dayton Paper by J. L. Barber (N7CXI) and of the SSTV Handbook by M. Bruchanov

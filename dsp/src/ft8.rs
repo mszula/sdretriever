@@ -1,9 +1,11 @@
 //! FT8: what radio amateurs send most on short waves, a call sign and a few words in 12.6 seconds, up to twenty and more
-//! at once in 3 kHz, and still read far below what an ear can hear. After Franke, Somerville and Taylor, "The FT4 and FT8
-//! Communication Protocols" (QEX, July 2020).
+//! at once in 3 kHz, and still read far below what an ear can hear. And FT4, the same in 5 seconds for contests. After
+//! Franke, Somerville and Taylor, "The FT4 and FT8 Communication Protocols" (QEX, July 2020).
 //!
-//! Eight tones 6.25 Hz apart, 79 of them 160 ms each: three times the same seven (a Costas array) and between them 58
-//! that carry three bits each.
+//! FT8 has eight tones 6.25 Hz apart, 79 of them 160 ms each: three times the same seven (a Costas array) and between them
+//! 58 that carry three bits each. FT4 has four tones 20.8 Hz apart, 105 of them 48 ms each: four arrays of four, between
+//! them 87 that carry two bits each, and at either end one that only lets the transmitter come up and go down. The messages
+//! and the code are the same.
 //!
 //! The way in: the strength of all tones at all times; the places where those of the Costas arrays are stronger than their
 //! neighbours; around each a narrow stream of its own, in which time and frequency are found exactly; how sure each bit is,
@@ -23,22 +25,96 @@ use crate::ft8_fec::{self as fec, MESSAGE, WORD};
 use crate::ft8_message::{self as message, Calls, Message};
 use crate::narrow::Narrow;
 
-/// Where they meet: the frequency a radio for one sideband is set to, and the signals are up to 3 kHz above it. Most of
-/// them are in the table of WSJT-X.
-pub const DIALS_HZ: [f64; 16] = [
-    1.84e6, 3.573e6, 5.357e6, 7.074e6, 10.136e6, 14.074e6, 18.1e6, 21.074e6, 24.915e6, 28.074e6, 50.313e6, 50.323e6, 70.154e6, 144.174e6,
-    432.174e6, 1296.174e6,
-];
+/// What one mode has different from the other.
+pub struct Mode {
+    pub name: &'static str,
+    /// Where they meet: the frequency a radio for one sideband is set to, and the signals are up to 3 kHz above it. Most
+    /// of them are in the table of WSJT-X.
+    pub dials_hz: &'static [f64],
+    tones: usize,
+    tone_hz: f64,
+    symbol_s: f64,
+    symbols: usize,
+    /// The Costas arrays, and the symbols they begin with.
+    arrays: &'static [(usize, &'static [u8])],
+    /// Where the symbols are that carry the message, so many at each place.
+    blocks: &'static [usize],
+    /// Bits a symbol, and the tone of each.
+    bits: usize,
+    gray: &'static [u8],
+    /// The Gaussian that the frequency follows, in how many times narrower than a symbol it is.
+    bt: f64,
+    /// How long the strength goes up and down at the ends, in symbols.
+    ramp: f64,
+    /// So many symbols together say how sure a bit is.
+    together: [usize; 3],
+    /// What the message is mixed with, so that a call to everybody isn't a row of zeros.
+    mixed: Option<&'static [u8; MESSAGE]>,
+    /// The rate its stream has at least, a whole number of samples a symbol.
+    rate: usize,
+    /// How long a piece is that is looked through at a time, with all of the signals that begin in it.
+    piece_s: f64,
+    /// Transmissions begin so often.
+    slot_s: f64,
+    /// Of the symbols of the arrays, so many have to be the strongest.
+    arrays_heard: usize,
+    /// A word found by trying the nearest ones has to have this much of the power on its tones: a real one at the limit of
+    /// what can be read has 0.34 in FT8 and 0.5 in FT4, one made of noise up to 0.45 in FT4.
+    least: f32,
+}
 
-const TONE_HZ: f64 = 6.25;
-const SYMBOL_S: f64 = 0.16;
-const SYMBOLS: usize = 79;
-const COSTAS: [u8; 7] = [3, 1, 4, 0, 6, 5, 2];
-/// The symbols that carry the message: 29 after the first array, 29 after the second.
-const HALVES: [usize; 2] = [7, 43];
-const HALF: usize = 29;
-/// The tone of three bits.
-const GRAY: [u8; 8] = [0, 1, 3, 2, 5, 6, 4, 7];
+pub static FT8: Mode = Mode {
+    name: "ft8",
+    dials_hz: &[
+        1.84e6, 3.573e6, 5.357e6, 7.074e6, 10.136e6, 14.074e6, 18.1e6, 21.074e6, 24.915e6, 28.074e6, 50.313e6, 50.323e6, 70.154e6, 144.174e6,
+        432.174e6, 1296.174e6,
+    ],
+    tones: 8,
+    tone_hz: 6.25,
+    symbol_s: 0.16,
+    symbols: 79,
+    arrays: &[(0, &[3, 1, 4, 0, 6, 5, 2]), (36, &[3, 1, 4, 0, 6, 5, 2]), (72, &[3, 1, 4, 0, 6, 5, 2])],
+    blocks: &[7, 43],
+    bits: 3,
+    gray: &[0, 1, 3, 2, 5, 6, 4, 7],
+    bt: 2.0,
+    ramp: 0.125,
+    together: [1, 2, 3],
+    mixed: None,
+    rate: 6400,
+    piece_s: 25.6,
+    slot_s: 15.0,
+    arrays_heard: 8,
+    least: 0.3,
+};
+
+pub static FT4: Mode = Mode {
+    name: "ft4",
+    dials_hz: &[3.575e6, 7.0475e6, 10.14e6, 14.08e6, 18.104e6, 21.14e6, 24.919e6, 28.18e6, 50.318e6, 144.17e6],
+    tones: 4,
+    tone_hz: 12_000.0 / 576.0,
+    symbol_s: 0.048,
+    symbols: 105,
+    arrays: &[(1, &[0, 1, 3, 2]), (34, &[1, 0, 2, 3]), (67, &[2, 3, 1, 0]), (100, &[3, 2, 0, 1])],
+    blocks: &[5, 38, 71],
+    bits: 2,
+    gray: &[0, 1, 3, 2],
+    bt: 1.0,
+    ramp: 1.0,
+    together: [1, 2, 4],
+    mixed: Some(&[
+        0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1,
+        0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1,
+    ]),
+    rate: 6000,
+    piece_s: 12.0,
+    slot_s: 7.5,
+    arrays_heard: 8,
+    least: 0.47,
+};
+
+/// The symbols of the message in one block.
+const BLOCK: usize = 29;
 
 /// The middle of the channel above the dial.
 const MIDDLE_HZ: f64 = 1500.0;
@@ -46,27 +122,21 @@ const MIDDLE_HZ: f64 = 1500.0;
 const FROM_HZ: f64 = 100.0;
 const TO_HZ: f64 = 3100.0;
 
-/// The stream of a signal alone.
-const OWN_RATE: usize = 200;
+/// The stream of a signal alone has so many samples a symbol.
 const OWN_SYMBOL: usize = 32;
 
-/// How long a piece is that is looked through at a time, with all of the signals that begin in it.
-const PIECE_S: f64 = 25.6;
-/// Before the first start in it.
+/// Before the first start in a piece.
 const BEFORE_S: f64 = 1.0;
-/// Starts are looked for in so much at a time: a third of a slot.
-const TURN_S: f64 = 5.0;
-const SLOT_S: f64 = 15.0;
-/// The tones of the arrays have to be so many times stronger than those next to them.
+/// The tones of the arrays have to be so many times stronger than the others.
 const STANDS_OUT: f32 = 2.0;
-/// Of the 21 symbols of the arrays, so many have to be the strongest.
-const ARRAYS_HEARD: usize = 8;
 const CANDIDATES: usize = 120;
 const PASSES: usize = 3;
 
 pub struct Decode {
     /// When it began, seconds of the stream.
     pub at_s: f64,
+    /// "ft8" or "ft4".
+    pub mode: &'static str,
     pub dial_hz: f64,
     /// Its lowest tone above the dial, as programs show it.
     pub audio_hz: f64,
@@ -99,6 +169,7 @@ struct Candidate {
 }
 
 pub struct Channel {
+    pub mode: &'static Mode,
     pub dial_hz: f64,
     narrow: Narrow,
     rate: usize,
@@ -115,21 +186,23 @@ pub struct Channel {
 }
 
 impl Channel {
-    pub fn new(fs: f64, center_hz: f64, dial_hz: f64) -> Self {
-        let rate = if dial_hz < 60e6 { 6400 } else { 12_800 };
+    pub fn new(mode: &'static Mode, fs: f64, center_hz: f64, dial_hz: f64) -> Self {
+        let rate = if dial_hz < 60e6 { mode.rate } else { 2 * mode.rate };
         let plan = &mut FftPlanner::new();
-        let piece = (PIECE_S * rate as f64) as usize;
+        let piece = (mode.piece_s * rate as f64).round() as usize;
+        let symbol = (mode.symbol_s * rate as f64).round() as usize;
         Self {
+            mode,
             dial_hz,
             narrow: Narrow::new(fs, dial_hz + MIDDLE_HZ - center_hz, rate, BEFORE_S),
             rate,
-            reach_hz: (30e-6 * dial_hz).min(0.45 * rate as f64 - (TO_HZ - MIDDLE_HZ) - 8.0 * TONE_HZ),
+            reach_hz: (30e-6 * dial_hz).min(0.45 * rate as f64 - (TO_HZ - MIDDLE_HZ) - mode.tones as f64 * mode.tone_hz),
             next: 0,
             slot: None,
             job: None,
             whole: plan.plan_fft_forward(piece),
-            tones: plan.plan_fft_forward(2 * (SYMBOL_S * rate as f64) as usize),
-            own: plan.plan_fft_inverse((PIECE_S * OWN_RATE as f64) as usize),
+            tones: plan.plan_fft_forward(2 * symbol),
+            own: plan.plan_fft_inverse(piece / (symbol / OWN_SYMBOL)),
         }
     }
 
@@ -137,6 +210,11 @@ impl Channel {
     pub fn fits(fs: f64, center_hz: f64, dial_hz: f64) -> bool {
         let off = dial_hz + MIDDLE_HZ - center_hz;
         off.abs() + 1600.0 < 0.46 * fs
+    }
+
+    /// All that are in a stream.
+    pub fn all(mode: &'static Mode, fs: f64, center_hz: f64) -> Vec<Self> {
+        mode.dials_hz.iter().filter(|&&d| Self::fits(fs, center_hz, d)).map(|&d| Self::new(mode, fs, center_hz, d)).collect()
     }
 
     /// New samples, then work on those that are there; `steps` limits it, so that it doesn't hold up what comes in.
@@ -147,7 +225,7 @@ impl Channel {
 
     /// What is left at the end of a recording.
     pub fn finish(&mut self, calls: &mut Calls, out: &mut Vec<Decode>) {
-        self.narrow.silence(14.0);
+        self.narrow.silence(self.mode.slot_s);
         self.work(usize::MAX, calls, out);
     }
 
@@ -175,7 +253,8 @@ impl Channel {
     /// The next piece, when all of a signal that starts at its end has come.
     fn begin(&mut self) -> bool {
         let rate = self.rate as f64;
-        let turn = (TURN_S * rate) as u64;
+        // starts are looked for in a third of a slot at a time
+        let turn = (self.mode.slot_s / 3.0 * rate) as u64;
         let end = match self.slot {
             // signals start in the middle of a turn
             Some(slot) => {
@@ -185,7 +264,7 @@ impl Channel {
             }
             None => self.next + turn,
         };
-        if self.narrow.all() < end + ((SYMBOLS as f64 * SYMBOL_S + 0.2) * rate) as u64 {
+        if self.narrow.all() < end + ((self.mode.symbols as f64 * self.mode.symbol_s + 0.2) * rate) as u64 {
             return false;
         }
         let from = self.next.saturating_sub((BEFORE_S * rate) as u64).max(self.narrow.gone);
@@ -197,25 +276,26 @@ impl Channel {
 
     /// Bins of half a tone from the middle of the channel to `hz` above the dial.
     fn bin(&self, hz: f64) -> i32 {
-        ((hz - MIDDLE_HZ) / (TONE_HZ / 2.0)).round() as i32
+        ((hz - MIDDLE_HZ) / (self.mode.tone_hz / 2.0)).round() as i32
     }
 
     /// Where signals may be in the piece, the likeliest at the end.
     fn look(&self, job: &mut Job) {
         job.pass += 1;
         job.found = 0;
+        let mode = self.mode;
         let mut x = self.narrow.piece(job.from, self.whole.len());
-        let symbol = (SYMBOL_S * self.rate as f64) as usize;
+        let symbol = self.tones.len() / 2;
         let step = symbol / 4;
         let (low, high) = (self.bin(FROM_HZ - self.reach_hz), self.bin(TO_HZ + self.reach_hz));
         let width = (high - low + 16) as usize;
-        let last = job.starts.1 + SYMBOLS * symbol;
+        let last = job.starts.1 + mode.symbols * symbol;
         let times = (last - job.starts.0) / step;
-        // the strength of each half tone, and of the eight tones from it on
+        // the strength of each half tone, and of all the tones from it on
         let mut power = vec![0f32; times * width];
-        let mut eight = vec![0f32; times * width];
+        let mut every = vec![0f32; times * width];
         let mut z = vec![Complex32::default(); 2 * symbol];
-        for (k, (p, e)) in power.chunks_exact_mut(width).zip(eight.chunks_exact_mut(width)).enumerate() {
+        for (k, (p, e)) in power.chunks_exact_mut(width).zip(every.chunks_exact_mut(width)).enumerate() {
             let at = job.starts.0 + k * step;
             z.fill(Complex32::default());
             if at + symbol <= x.len() {
@@ -226,7 +306,7 @@ impl Channel {
                 *p = z[(low + i as i32).rem_euclid(2 * symbol as i32) as usize].norm_sqr();
             }
             for i in 0..width - 14 {
-                e[i] = (0..8).map(|t| p[i + 2 * t]).sum();
+                e[i] = (0..mode.tones).map(|t| p[i + 2 * t]).sum();
             }
         }
         // the noise: what a third of the times at the frequencies around stays below
@@ -243,14 +323,14 @@ impl Channel {
         for (t, row) in score.chunks_exact_mut(width).enumerate() {
             for (f, s) in row[..width - 16].iter_mut().enumerate() {
                 let (mut right, mut all) = (0.0, 0.0);
-                for a in [0, 36, 72] {
-                    for (k, &c) in COSTAS.iter().enumerate() {
+                for (a, array) in mode.arrays {
+                    for (k, &c) in array.iter().enumerate() {
                         let at = (t + 4 * (a + k)) * width + f;
                         right += power[at + 2 * c as usize];
-                        all += eight[at];
+                        all += every[at];
                     }
                 }
-                *s = 7.0 * right / (all - right).max(f32::MIN_POSITIVE);
+                *s = (mode.tones - 1) as f32 * right / (all - right).max(f32::MIN_POSITIVE);
             }
         }
         let highest = |t: usize, f: usize| {
@@ -271,44 +351,49 @@ impl Channel {
     /// A narrow stream around `hz` of the channel, itself at 0.
     fn own_stream(&self, job: &Job, hz: f64) -> (Vec<Complex32>, f64) {
         let n = self.whole.len() as i64;
-        let middle = (hz * PIECE_S).round();
+        let (piece_s, tone_hz) = (self.mode.piece_s, self.mode.tone_hz);
+        let middle = (hz * piece_s).round();
         let mut z = vec![Complex32::default(); self.own.len()];
         // all of its tones, and an edge that falls softly
-        let (flat, end) = ((31.0 * PIECE_S) as i64, (50.0 * PIECE_S) as i64);
+        let half = self.mode.tones as f64 / 2.0 + 1.0;
+        let (flat, end) = ((half * tone_hz * piece_s) as i64, ((half + 3.0) * tone_hz * piece_s) as i64);
         for k in -end..=end {
             let fall = ((k.abs() - flat).max(0) as f32 / (end - flat) as f32 * std::f32::consts::PI).cos() * 0.5 + 0.5;
             z[k.rem_euclid(self.own.len() as i64) as usize] = job.spectrum[(middle as i64 + k).rem_euclid(n) as usize] * (fall / n as f32);
         }
         self.own.process(&mut z);
-        (z, middle / PIECE_S)
+        (z, middle / piece_s)
     }
 
     fn read(&mut self, job: &mut Job, c: Candidate, calls: &mut Calls) -> Option<Decode> {
-        let hz = c.bin as f64 * TONE_HZ / 2.0;
-        // the lowest tone is 3.5 below the middle of the eight
-        let below = 3.5 * TONE_HZ;
+        let mode = self.mode;
+        let hz = c.bin as f64 * mode.tone_hz / 2.0;
+        // the lowest tone is so far below the middle of them all
+        let below = (mode.tones - 1) as f64 / 2.0 * mode.tone_hz;
         let (z, middle) = self.own_stream(job, hz + below);
-        let per = self.rate / OWN_RATE;
+        let per = self.tones.len() / 2 / OWN_SYMBOL;
         let coarse = (c.at / per) as i32;
         // exactly when and where
         let mut best = (0.0, 0, 0.0);
         let turns = |off: f64| -> Vec<[Complex32; OWN_SYMBOL]> {
-            (0..8).map(|t| std::array::from_fn(|n| Complex64::from_polar(1.0, -TAU * (off + t as f64 * TONE_HZ) * n as f64 / OWN_RATE as f64)).map(|v: Complex64| Complex32::new(v.re as f32, v.im as f32))).collect()
+            let step = mode.symbol_s / OWN_SYMBOL as f64;
+            (0..mode.tones).map(|t| std::array::from_fn(|n| Complex64::from_polar(1.0, -TAU * (off + t as f64 * mode.tone_hz) * n as f64 * step)).map(|v: Complex64| Complex32::new(v.re as f32, v.im as f32))).collect()
         };
         // how far the phase of a symbol is when it begins at `off`
         let on = |off: f64, k: usize| {
-            let v = Complex64::from_polar(1.0, -TAU * off * k as f64 * SYMBOL_S);
+            let v = Complex64::from_polar(1.0, -TAU * off * k as f64 * mode.symbol_s);
             Complex32::new(v.re as f32, v.im as f32)
         };
         for step in -8..=8 {
-            let off = hz - middle + 0.25 * step as f64;
+            let off = hz - middle + 0.04 * mode.tone_hz * step as f64;
             let turn = turns(off);
             for at in coarse - 8..=coarse + 8 {
                 // the phase goes on within an array, so its symbols add up before their strength is taken
-                let sum: f32 = [0, 36, 72]
+                let sum: f32 = mode
+                    .arrays
                     .iter()
-                    .map(|a| {
-                        let all: Complex32 = COSTAS
+                    .map(|(a, array)| {
+                        let all: Complex32 = array
                             .iter()
                             .enumerate()
                             .map(|(k, &t)| tone(&z, at + ((a + k) * OWN_SYMBOL) as i32, &turn[t as usize]) * on(off, k))
@@ -323,36 +408,47 @@ impl Channel {
         }
         let (_, at, off) = best;
         let turn = turns(off);
-        let heard: Vec<[Complex32; 8]> = (0..SYMBOLS).map(|k| std::array::from_fn(|t| tone(&z, at + (k * OWN_SYMBOL) as i32, &turn[t]) * on(off, k))).collect();
-        let strongest = |s: &[Complex32; 8]| (0..8).max_by(|&a: &usize, &b: &usize| s[a].norm_sqr().total_cmp(&s[b].norm_sqr())).unwrap() as u8;
-        let arrays = [0, 36, 72].iter().flat_map(|a| (0..7).map(move |k| (a + k, COSTAS[k]))).filter(|&(k, t)| strongest(&heard[k]) == t).count();
-        if arrays < ARRAYS_HEARD {
+        let heard: Vec<Heard> = (0..mode.symbols)
+            .map(|k| std::array::from_fn(|t| turn.get(t).map_or(Complex32::default(), |turn| tone(&z, at + (k * OWN_SYMBOL) as i32, turn) * on(off, k))))
+            .collect();
+        let strongest = |s: &Heard| (0..mode.tones).max_by(|&a: &usize, &b: &usize| s[a].norm_sqr().total_cmp(&s[b].norm_sqr())).unwrap() as u8;
+        let arrays = mode.arrays.iter().flat_map(|(a, array)| array.iter().enumerate().map(move |(k, &t)| (a + k, t))).filter(|&(k, t)| strongest(&heard[k]) == t).count();
+        if arrays < mode.arrays_heard {
             return None;
         }
-        let sure: Vec<[f32; WORD]> = (1..=3).map(|n| bits(&heard, n)).collect();
-        let bits = sure.iter().find_map(fec::decode).or_else(|| sure.iter().find_map(|s| fec::decode_hard(s, NEAR)))?;
-        let tones = tones(&bits);
+        let sure = mode.together.map(|n| bits(mode, &heard, n));
+        // how much of all there is, is on the tones of a word
+        let share = |bits: &[u8; MESSAGE]| {
+            let (on, all) = heard.iter().zip(symbols(mode, bits)).fold((0.0, 0.0), |(on, all), (s, t)| (on + s[t as usize].norm_sqr(), all + s.iter().map(|v| v.norm_sqr()).sum::<f32>()));
+            on / all
+        };
+        let near = || sure.iter().find_map(|s| fec::decode_hard(s, NEAR)).filter(|bits| share(bits) > mode.least);
+        let bits = sure.iter().find_map(fec::decode).or_else(near)?;
+        let tones = symbols(mode, &bits);
         let start = at as f64 * per as f64;
         // over half a second
-        self.narrow.subtract(job.from as f64 + start, &wave(&tones, middle + off, self.rate as f64), self.rate / 4);
+        self.narrow.subtract(job.from as f64 + start, &wave(mode, &tones, middle + off, self.rate as f64), self.rate / 4);
         if job.seen.iter().any(|s| s[..] == bits[..]) {
             return None;
         }
         job.seen.push(bits.to_vec());
-        let message = message::read(&bits, calls)?;
+        let message = message::read(&mixed(mode, &bits), calls)?;
         let hz = middle + off;
         // its power, and that of the noise in one hertz
-        let power = heard.iter().zip(&tones).map(|(s, &t)| s[t as usize].norm_sqr()).sum::<f32>() / SYMBOLS as f32 / (OWN_SYMBOL * OWN_SYMBOL) as f32;
+        let power = heard.iter().zip(&tones).map(|(s, &t)| s[t as usize].norm_sqr()).sum::<f32>() / mode.symbols as f32 / (OWN_SYMBOL * OWN_SYMBOL) as f32;
         let place = ((c.bin - self.bin(FROM_HZ - self.reach_hz)) as usize / 8).min(job.floor.len() - 1);
-        let noise = (job.floor[place] / (SYMBOL_S * self.rate as f64) as f32 / self.rate as f32).max(f32::MIN_POSITIVE);
-        let db = 10.0 * ((power / noise - TONE_HZ as f32).max(1.0) / 2500.0).log10();
+        let noise = (job.floor[place] / (mode.symbol_s * self.rate as f64) as f32 / self.rate as f32).max(f32::MIN_POSITIVE);
+        let db = 10.0 * ((power / noise - mode.tone_hz as f32).max(1.0) / 2500.0).log10();
         let at_s = self.narrow.seconds(job.from as f64 + start);
-        let since = self.slot.map_or(0.0, |s| (at_s - s + SLOT_S / 2.0).rem_euclid(SLOT_S) - SLOT_S / 2.0);
+        let since = self.slot.map_or(0.0, |s| (at_s - s + mode.slot_s / 2.0).rem_euclid(mode.slot_s) - mode.slot_s / 2.0);
         // most start together; one whose clock is wrong moves it a little
-        self.slot = Some(self.slot.map_or(at_s, |s| s + since.clamp(-0.1, 0.1)).rem_euclid(SLOT_S));
-        Some(Decode { at_s, dial_hz: self.dial_hz, audio_hz: hz + MIDDLE_HZ, db, message })
+        self.slot = Some(self.slot.map_or(at_s, |s| s + since.clamp(-0.1, 0.1)).rem_euclid(mode.slot_s));
+        Some(Decode { at_s, mode: mode.name, dial_hz: self.dial_hz, audio_hz: hz + MIDDLE_HZ, db, message })
     }
 }
+
+/// How much of each tone there is in a symbol; FT4 has only the first four.
+type Heard = [Complex32; 8];
 
 /// How much of what was heard may speak against a word that was found by trying the nearest ones.
 const NEAR: f32 = 0.12;
@@ -365,23 +461,24 @@ fn tone(z: &[Complex32], at: i32, turn: &[Complex32; OWN_SYMBOL]) -> Complex32 {
 
 /// How sure each bit is, from `n` symbols at a time: the strongest of all they could be with a 0 there against the
 /// strongest with a 1.
-fn bits(heard: &[[Complex32; 8]], n: usize) -> [f32; WORD] {
+fn bits(mode: &Mode, heard: &[Heard], n: usize) -> [f32; WORD] {
+    let each = mode.bits;
     let mut soft = [0f32; WORD];
-    for (h, half) in HALVES.iter().enumerate() {
-        for first in (0..HALF).step_by(n) {
+    for (b, block) in mode.blocks.iter().enumerate() {
+        for first in (0..BLOCK).step_by(n) {
             // the last ones reach back, for symbols that were done already
-            let at = first.min(HALF - n);
+            let at = first.min(BLOCK - n);
             let mut best = [[0f32; 2]; 9];
-            for all in 0..1usize << (3 * n) {
-                let sum: Complex32 = (0..n).map(|k| heard[half + at + k][GRAY[all >> (3 * (n - 1 - k)) & 7] as usize]).sum();
+            for all in 0..1usize << (each * n) {
+                let sum: Complex32 = (0..n).map(|k| heard[block + at + k][mode.gray[all >> (each * (n - 1 - k)) & ((1 << each) - 1)] as usize]).sum();
                 let strength = sum.norm_sqr();
-                for (b, best) in best[..3 * n].iter_mut().enumerate() {
-                    let v = &mut best[all >> (3 * n - 1 - b) & 1];
+                for (i, best) in best[..each * n].iter_mut().enumerate() {
+                    let v = &mut best[all >> (each * n - 1 - i) & 1];
                     *v = v.max(strength);
                 }
             }
-            for b in 3 * (first - at)..3 * n {
-                soft[3 * (h * HALF + at) + b] = best[b][0].sqrt() - best[b][1].sqrt();
+            for i in each * (first - at)..each * n {
+                soft[each * (b * BLOCK + at) + i] = best[i][0].sqrt() - best[i][1].sqrt();
             }
         }
     }
@@ -389,15 +486,25 @@ fn bits(heard: &[[Complex32; 8]], n: usize) -> [f32; WORD] {
     soft.map(|s| s * 2.83 / rms)
 }
 
+/// The message as it is mixed for sending, and back.
+fn mixed(mode: &Mode, message: &[u8; MESSAGE]) -> [u8; MESSAGE] {
+    mode.mixed.map_or(*message, |m| std::array::from_fn(|i| message[i] ^ m[i]))
+}
+
 /// The symbols of a message.
-pub fn tones(message: &[u8; MESSAGE]) -> [u8; SYMBOLS] {
+pub fn tones(mode: &Mode, message: &[u8; MESSAGE]) -> Vec<u8> {
+    symbols(mode, &mixed(mode, message))
+}
+
+/// The symbols of a message that is mixed already.
+fn symbols(mode: &Mode, message: &[u8; MESSAGE]) -> Vec<u8> {
     let word = fec::encode(message);
-    let mut t = [0; SYMBOLS];
-    for a in [0, 36, 72] {
-        t[a..a + 7].copy_from_slice(&COSTAS);
+    let mut t = vec![0; mode.symbols];
+    for (a, array) in mode.arrays {
+        t[*a..a + array.len()].copy_from_slice(array);
     }
-    for (k, b) in word.chunks_exact(3).enumerate() {
-        t[HALVES[k / HALF] + k % HALF] = GRAY[(b[0] << 2 | b[1] << 1 | b[2]) as usize];
+    for (k, b) in word.chunks_exact(mode.bits).enumerate() {
+        t[mode.blocks[k / BLOCK] + k % BLOCK] = mode.gray[b.iter().fold(0, |v, &b| v << 1 | b as usize)];
     }
     t
 }
@@ -409,14 +516,13 @@ fn erf(x: f64) -> f64 {
     y * x.signum()
 }
 
-/// A transmission of strength 1, its lowest tone at `hz`. The frequency goes from tone to tone along a Gaussian, twice as
-/// wide as a symbol is long.
-pub fn wave(tones: &[u8], hz: f64, rate: f64) -> Vec<Complex32> {
-    let symbol = SYMBOL_S * rate;
+/// A transmission of strength 1, its lowest tone at `hz`. The frequency goes from tone to tone along a Gaussian.
+pub fn wave(mode: &Mode, tones: &[u8], hz: f64, rate: f64) -> Vec<Complex32> {
+    let symbol = mode.symbol_s * rate;
     let n = (tones.len() as f64 * symbol).round() as usize;
-    let k = std::f64::consts::PI * (2.0 / std::f64::consts::LN_2).sqrt() * 2.0;
+    let k = std::f64::consts::PI * (2.0 / std::f64::consts::LN_2).sqrt() * mode.bt;
     let pulse = |t: f64| 0.5 * (erf(k * (t + 0.5)) - erf(k * (t - 0.5)));
-    let ramp = symbol / 8.0;
+    let ramp = symbol * mode.ramp;
     let mut phase = 0.0f64;
     (0..n)
         .map(|i| {
@@ -428,7 +534,7 @@ pub fn wave(tones: &[u8], hz: f64, rate: f64) -> Vec<Complex32> {
             let edge = (i as f64 + 0.5).min(n as f64 - i as f64 - 0.5);
             let a = if edge < ramp { 0.5 - 0.5 * (std::f64::consts::PI * edge / ramp).cos() } else { 1.0 };
             let v = Complex64::from_polar(a, phase);
-            phase = (phase + TAU * (hz + b * TONE_HZ) / rate) % TAU;
+            phase = (phase + TAU * (hz + b * mode.tone_hz) / rate) % TAU;
             Complex32::new(v.re as f32, v.im as f32)
         })
         .collect()
@@ -452,15 +558,18 @@ mod tests {
     }
 
     const FS: f64 = 48_000.0;
-    const CENTER: f64 = 14.08e6;
-    const DIAL: f64 = 14.074e6;
+    const CENTER: f64 = 14.085e6;
+
+    fn dial(mode: &Mode) -> f64 {
+        *mode.dials_hz.iter().find(|d| (14e6..15e6).contains(*d)).unwrap()
+    }
 
     /// Signals in noise of 1 in 2500 Hz: text, start, audio frequency, dB.
-    fn air(seconds: f64, signals: &[(&str, f64, f64, f64)], seed: u32) -> Vec<Complex32> {
+    fn air(mode: &Mode, seconds: f64, signals: &[(&str, f64, f64, f64)], seed: u32) -> Vec<Complex32> {
         let mut r = Noise(seed);
         let mut x: Vec<Complex32> = (0..(seconds * FS) as usize).map(|_| r.sample((FS / 2500.0).sqrt())).collect();
         for &(text, at, hz, db) in signals {
-            let w = wave(&tones(&message::write(text).unwrap()), DIAL + hz - CENTER, FS);
+            let w = wave(mode, &tones(mode, &message::write(text).unwrap()), dial(mode) + hz - CENTER, FS);
             let a = 10f64.powf(db / 20.0) as f32;
             let turn = Complex32::from_polar(a, (r.next() * TAU) as f32);
             w.iter().enumerate().for_each(|(k, w)| if let Some(x) = x.get_mut((at * FS) as usize + k) { *x += w * turn });
@@ -468,8 +577,8 @@ mod tests {
         x
     }
 
-    fn hear(x: &[Complex32]) -> Vec<Decode> {
-        let (mut c, mut calls, mut out) = (Channel::new(FS, CENTER, DIAL), Calls::default(), Vec::new());
+    fn hear(mode: &'static Mode, x: &[Complex32]) -> Vec<Decode> {
+        let (mut c, mut calls, mut out) = (Channel::new(mode, FS, CENTER, dial(mode)), Calls::default(), Vec::new());
         x.chunks(12_000).for_each(|p| c.push(p, usize::MAX, &mut calls, &mut out));
         c.finish(&mut calls, &mut out);
         out
@@ -481,33 +590,50 @@ mod tests {
 
     #[test]
     fn a_call_and_an_answer() {
-        let d = hear(&air(35.0, &[("CQ K1ABC FN42", 3.5, 1234.0, -10.0), ("K1ABC G0XYZ IO91", 18.7, 2100.5, -15.0)], 1));
-        assert_eq!(texts(&d), ["CQ K1ABC FN42", "K1ABC G0XYZ IO91"]);
-        for (d, (at, hz, db)) in d.iter().zip([(3.5, 1234.0, -10.0), (18.7, 2100.5, -15.0)]) {
-            println!("{} {} {}", d.at_s, d.audio_hz, d.db);
-            assert!((d.at_s - at).abs() < 0.02 && (d.audio_hz - hz).abs() < 0.6 && (d.db - db).abs() < 1.5, "{} {} {}", d.at_s, d.audio_hz, d.db);
+        for (mode, second) in [(&FT8, 18.7), (&FT4, 11.2)] {
+            let d = hear(mode, &air(mode, 35.0, &[("CQ K1ABC FN42", 3.5, 1234.0, -10.0), ("K1ABC G0XYZ IO91", second, 2100.5, -13.0)], 1));
+            assert_eq!(texts(&d), ["CQ K1ABC FN42", "K1ABC G0XYZ IO91"], "{}", mode.name);
+            for (d, (at, hz, db)) in d.iter().zip([(3.5, 1234.0, -10.0), (second, 2100.5, -13.0)]) {
+                assert!((d.at_s - at).abs() < 0.02 && (d.audio_hz - hz).abs() < 0.1 * mode.tone_hz && (d.db - db).abs() < 1.5, "{} {} {} {}", mode.name, d.at_s, d.audio_hz, d.db);
+            }
         }
+    }
+
+    /// A contest: many at once, some on top of others, and none of them read as the other mode.
+    #[test]
+    fn a_full_channel_of_ft4() {
+        let own: Vec<String> = (0..12).map(|k| format!("CQ K{}ABC FN4{}", k % 10, k % 7)).collect();
+        let signals: Vec<_> = own.iter().enumerate().map(|(k, t)| (t.as_str(), 1.3 + 0.04 * k as f64, 250.0 + (k / 2) as f64 * 420.0 + (k % 2) as f64 * 55.0, [-3.0, -11.0][k % 2])).collect();
+        let d = hear(&FT4, &air(&FT4, 9.0, &signals, 7));
+        for t in &own {
+            assert!(texts(&d).contains(&t.as_str()), "{t}: {:?}", texts(&d));
+        }
+        assert_eq!(d.len(), own.len());
+        let mut near = air(&FT4, 20.0, &signals, 8);
+        near.iter_mut().enumerate().for_each(|(i, x)| *x *= Complex32::from_polar(1.0, (TAU * ((dial(&FT8) - dial(&FT4)) * i as f64 / FS).fract()) as f32));
+        assert!(hear(&FT8, &near).is_empty());
     }
 
     /// `cargo test --profile ci --lib ft8::tests::how_it_does -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn how_it_does() {
-        for db in [-18.0, -19.0, -20.0, -21.0, -22.0] {
-            let (mut read, mut wrong) = (0, 0);
-            for seed in 0..5 {
-                let signals: Vec<_> = (0..10).map(|k| ("CQ K1ABC FN42", 2.5 + 0.13 * k as f64, 300.0 + 251.3 * k as f64, db)).collect();
-                // the same message at many places counts at each, so they are given their own
-                let own: Vec<String> = (0..10).map(|k| format!("CQ K{k}ABC FN4{k}")).collect();
-                let signals: Vec<_> = signals.iter().zip(&own).map(|(s, t)| (t.as_str(), s.1, s.2, s.3)).collect();
-                let d = hear(&air(17.0, &signals, 100 + seed));
-                read += texts(&d).iter().filter(|t| own.iter().any(|o| o == *t)).count();
-                wrong += texts(&d).iter().filter(|t| !own.iter().any(|o| o == *t)).count();
+        for (mode, levels) in [(&FT8, [-18.0, -19.0, -20.0, -21.0, -22.0]), (&FT4, [-14.0, -15.0, -16.0, -17.0, -18.0])] {
+            for db in levels {
+                let (mut read, mut wrong) = (0, 0);
+                for seed in 0..5 {
+                    // the same message at many places counts at each, so they are given their own
+                    let own: Vec<String> = (0..10).map(|k| format!("CQ K{k}ABC FN4{k}")).collect();
+                    let signals: Vec<_> = own.iter().enumerate().map(|(k, t)| (t.as_str(), 2.5 + 0.13 * k as f64, 300.0 + 251.3 * k as f64, db)).collect();
+                    let d = hear(mode, &air(mode, 17.0, &signals, 100 + seed));
+                    read += texts(&d).iter().filter(|t| own.iter().any(|o| o == *t)).count();
+                    wrong += texts(&d).iter().filter(|t| !own.iter().any(|o| o == *t)).count();
+                }
+                println!("{} at {db} dB: {read} of 50, {wrong} wrong", mode.name);
             }
-            println!("{db} dB: {read} of 50, {wrong} wrong");
+            let t = std::time::Instant::now();
+            let d = hear(mode, &air(mode, 600.0, &[], 5));
+            println!("ten minutes of noise in {:?}: {:?}", t.elapsed(), texts(&d));
         }
-        let t = std::time::Instant::now();
-        let d = hear(&air(600.0, &[], 5));
-        println!("ten minutes of noise in {:?}: {:?}", t.elapsed(), texts(&d));
     }
 }

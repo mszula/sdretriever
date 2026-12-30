@@ -22,9 +22,9 @@ interface Schema extends DBSchema {
 }
 
 /** The bytes to keep of a session's stream when it first reads a kind: five seconds or more of most
- *  monitors'. FT8 takes a slot of 15 s; of the other slow ones as many seconds would hold nothing to read. */
+ *  monitors'. FT8 takes a slot of 15 s, FT4 half of it; of the other slow ones as many seconds would hold nothing to read. */
 const FIRST_BYTES = 24e6;
-const FIRST_BYTES_OF: Record<string, number> = { ft8: 96e6, wspr: 0, navtex: 0, fax: 0, timecode: 0 };
+const FIRST_BYTES_OF: Record<string, number> = { ft8: 96e6, ft4: 48e6, wspr: 0, navtex: 0, fax: 0, timecode: 0 };
 
 export const firstBytes = (kind: string): number => FIRST_BYTES_OF[kind] ?? FIRST_BYTES;
 

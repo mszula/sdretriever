@@ -1,4 +1,4 @@
-// Radio amateurs in FT8 and WSPR on the Radio comms screen: the monitor, which goes from band to band or stays on one,
+// Radio amateurs in FT8, FT4 and WSPR on the Radio comms screen: the monitor, which goes from band to band or stays on one,
 // a map of the places they give, and the list with the latest first.
 import L from "leaflet";
 import { useEffect } from "react";
@@ -89,11 +89,11 @@ export function HamsSection() {
   const stops = store.hamsBands();
   const more = heard.slice(LISTED);
   return (
-    <Part title={tr("Radio amateurs (FT8, WSPR)")}>
+    <Part title={tr("Radio amateurs (FT8, FT4, WSPR)")}>
       <Tool
         text={text}
         running={!!s}
-        start={tr("Monitor FT8 and WSPR")}
+        start={tr("Monitor FT8, FT4 and WSPR")}
         end={tr("End monitoring")}
         blocked={store.whyNot("hams", store.hamsHz)}
         onStart={() => store.listenHams()}

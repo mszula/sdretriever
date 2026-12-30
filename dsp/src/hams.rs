@@ -1,4 +1,4 @@
-//! Radio amateurs in FT8 and WSPR, both at once: the channels of either that a stream holds, and who was heard in them.
+//! Radio amateurs in FT8, FT4 and WSPR, all at once: the channels of each that a stream holds, and who was heard in them.
 
 use std::f64::consts::TAU;
 
@@ -11,7 +11,7 @@ use crate::{ft8, ft8_message, wspr, wspr_message};
 #[derive(Clone, Debug, Serialize)]
 pub struct Station {
     pub call: String,
-    /// "ft8" or "wspr".
+    /// "ft8", "ft4" or "wspr".
     pub mode: &'static str,
     /// Where its mode is on the band.
     pub dial_hz: f64,
@@ -21,7 +21,7 @@ pub struct Station {
     pub locator: Option<String>,
     /// The power it says it has, dBm. Only in WSPR.
     pub power_dbm: Option<i32>,
-    /// The last message in FT8.
+    /// The last message in FT8 or FT4.
     pub text: Option<String>,
     /// Transmissions heard.
     pub count: u32,
@@ -46,6 +46,7 @@ const STEPS_PER_S: f64 = 150.0;
 pub struct Listener {
     fs: f64,
     samples: u64,
+    /// Those of FT4 too.
     ft8: Vec<ft8::Channel>,
     wspr: Vec<wspr::Channel>,
     names: ft8_message::Calls,
@@ -59,7 +60,7 @@ impl Listener {
         Self {
             fs,
             samples: 0,
-            ft8: ft8::DIALS_HZ.into_iter().filter(|&d| ft8::Channel::fits(fs, center_hz, d)).map(|d| ft8::Channel::new(fs, center_hz, d)).collect(),
+            ft8: [&ft8::FT8, &ft8::FT4].into_iter().flat_map(|m| ft8::Channel::all(m, fs, center_hz)).collect(),
             wspr: wspr::DIALS_HZ.into_iter().filter(|&d| wspr::Channel::fits(fs, center_hz, d)).map(|d| wspr::Channel::new(fs, center_hz, d)).collect(),
             names: Default::default(),
             beacons: Default::default(),
@@ -91,7 +92,7 @@ impl Listener {
         for d in said {
             let Some(call) = d.message.from else { continue };
             self.heard(Station {
-                call, mode: "ft8", dial_hz: d.dial_hz, db: d.db, locator: d.message.locator, power_dbm: None, text: Some(d.message.text), count: 1, first_s: d.at_s, last_s: d.at_s,
+                call, mode: d.mode, dial_hz: d.dial_hz, db: d.db, locator: d.message.locator, power_dbm: None, text: Some(d.message.text), count: 1, first_s: d.at_s, last_s: d.at_s,
             });
         }
         for d in seen {
@@ -127,7 +128,8 @@ pub const DEMO_HZ: f64 = 14.085e6;
 
 /// Contacts of the demo: who calls, who answers, their places, their frequencies above the dial and strengths. The call
 /// signs are made up: those that end in a Q code aren't given to anybody.
-const CONTACTS: [([&str; 2], [&str; 2], [f64; 2], [f64; 2]); 6] = [
+type Contact = ([&'static str; 2], [&'static str; 2], [f64; 2], [f64; 2]);
+const CONTACTS: [Contact; 6] = [
     (["DL5QRP", "JA1QSO"], ["JO62", "PM95"], [812.0, 815.5], [-6.0, -14.0]),
     (["W1QTH", "EA8QRX"], ["FN42", "IL18"], [1204.0, 1240.0], [-11.0, -3.0]),
     (["PY2QSB", "VK3QRN"], ["GG66", "QF22"], [1533.0, 1533.0], [-15.0, -17.0]),
@@ -135,10 +137,14 @@ const CONTACTS: [([&str; 2], [&str; 2], [f64; 2], [f64; 2]); 6] = [
     (["VU2QTC", "G4QRO"], ["MK83", "IO91"], [2210.0, 2212.0], [-16.0, -5.0]),
     (["4X1QRL", "LU4QSL"], ["KM72", "GF05"], [455.0, 2604.0], [-10.0, -18.0]),
 ];
+const CONTEST: [Contact; 2] = [
+    (["LZ1QRX", "K5QSB"], ["KN12", "EM12"], [1120.0, 1320.0], [-4.0, -12.0]),
+    (["CT1QTH", "9A2QRL"], ["IM58", "JN75"], [1790.0, 1790.0], [-8.0, -7.0]),
+];
 const BEACONS: [(&str, f64, f64); 4] = [("VE3QRG FN03 23", 1432.0, -22.0), ("ZL1QSK RF73 37", 1487.0, -27.0), ("OH2QRV KP20 20", 1521.0, -19.0), ("TF3QTR HP94 30", 1566.0, -24.0)];
 
-/// What the demo hears in the `seconds` from `start_s` on: contacts in FT8, each from the call to the goodbye and then
-/// again, and four beacons.
+/// What the demo hears in the `seconds` from `start_s` on: contacts in FT8 and FT4, each from the call to the goodbye and
+/// then again, and four beacons.
 pub fn demo(start_s: f64, seconds: f64, fs: f64) -> Vec<Complex32> {
     let mut g = crate::voice::Lcg(start_s as u64 + 1);
     let noise = 0.06;
@@ -156,22 +162,24 @@ pub fn demo(start_s: f64, seconds: f64, fs: f64) -> Vec<Complex32> {
         }
     };
     let near = |every: f64| (start_s / every).floor() as i64 - 1..=((start_s + seconds) / every) as i64;
-    for slot in near(15.0).filter(|s| *s >= 0) {
-        for (k, (calls, places, hz, db)) in CONTACTS.iter().enumerate() {
-            // one begins later than the other, and a pause comes after each
-            let at = (slot as usize + 3 * k) % 8;
-            let ([a, b], who) = (calls, at % 2);
-            let text = match at {
-                0 => format!("CQ {a} {}", places[0]),
-                1 => format!("{a} {b} {}", places[1]),
-                2 => format!("{b} {a} {:+03}", db[1]),
-                3 => format!("{a} {b} R{:+03}", db[0]),
-                4 => format!("{b} {a} RR73"),
-                5 => format!("{a} {b} 73"),
-                _ => continue,
-            };
-            let bits = ft8_message::write(&text).unwrap();
-            add(slot as f64 * 15.0 + 0.5, &ft8::tones(&bits), 0.16, 14.074e6 + hz[who], db[who]);
+    for (mode, contacts, every, symbol_s, dial_hz) in [(&ft8::FT8, &CONTACTS[..], 15.0, 0.16, 14.074e6), (&ft8::FT4, &CONTEST[..], 7.5, 0.048, 14.08e6)] {
+        for slot in near(every).filter(|s| *s >= 0) {
+            for (k, (calls, places, hz, db)) in contacts.iter().enumerate() {
+                // one begins later than the other, and a pause comes after each
+                let at = (slot as usize + 3 * k) % 8;
+                let ([a, b], who) = (calls, at % 2);
+                let text = match at {
+                    0 => format!("CQ {a} {}", places[0]),
+                    1 => format!("{a} {b} {}", places[1]),
+                    2 => format!("{b} {a} {:+03}", db[1]),
+                    3 => format!("{a} {b} R{:+03}", db[0]),
+                    4 => format!("{b} {a} RR73"),
+                    5 => format!("{a} {b} 73"),
+                    _ => continue,
+                };
+                let bits = ft8_message::write(&text).unwrap();
+                add(slot as f64 * every + 0.5, &ft8::tones(mode, &bits), symbol_s, dial_hz + hz[who], db[who]);
+            }
         }
     }
     for slot in near(120.0).filter(|s| *s >= 0) {
@@ -190,15 +198,15 @@ mod tests {
     fn the_demo_is_a_band_at_night() {
         let fs = 48e3;
         let mut l = Listener::new(fs, DEMO_HZ);
-        assert_eq!((l.ft8.len(), l.wspr.len()), (1, 1));
+        assert_eq!((l.ft8.len(), l.wspr.len()), (2, 1));
         (0..124).for_each(|s| {
             l.push(&demo(s as f64, 1.0, fs));
         });
         let of = |call: &str| l.summary.stations.iter().find(|s| s.call == call).unwrap_or_else(|| panic!("{call}"));
-        for (calls, places, _, db) in CONTACTS {
+        for ((calls, places, _, db), mode, dial_hz) in CONTACTS.map(|c| (c, "ft8", 14.074e6)).into_iter().chain(CONTEST.map(|c| (c, "ft4", 14.08e6))) {
             for k in 0..2 {
                 let s = of(calls[k]);
-                assert_eq!((s.mode, s.locator.as_deref(), s.dial_hz), ("ft8", Some(places[k]), 14.074e6), "{s:?}");
+                assert_eq!((s.mode, s.locator.as_deref(), s.dial_hz), (mode, Some(places[k]), dial_hz), "{s:?}");
                 assert!(s.count > 1 && s.text.as_ref().unwrap().contains(calls[k]) && (s.db as f64 - db[k]).abs() < 3.0, "{s:?}");
             }
         }
@@ -208,7 +216,7 @@ mod tests {
             assert_eq!((s.mode, s.locator.as_deref(), s.power_dbm), ("wspr", words.next(), words.next().unwrap().parse().ok()));
             assert!((s.db as f64 - db).abs() < 3.0 && s.count == 1 && (s.last_s - 1.0).abs() < 0.2, "{s:?}");
         }
-        assert_eq!(l.summary.stations.len(), 16);
+        assert_eq!(l.summary.stations.len(), 20, "{:#?}", l.summary.stations);
     }
 
     #[test]

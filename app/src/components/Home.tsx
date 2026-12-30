@@ -472,7 +472,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       if (navtex) items.push({ key: "navtex", label: "NAVTEX", sub: trn(navtex, "{n} message", "{n} messages") });
       if (teletype) items.push({ key: "teletype", label: "RTTY", sub: trn(teletype, "{n} message", "{n} messages") });
       if (charts) items.push({ key: "charts", label: tr("Weather charts"), sub: trn(charts, "{n} chart", "{n} charts") });
-      if (hams) items.push({ key: "hams", label: "FT8, WSPR", sub: trn(hams, "{n} station", "{n} stations") });
+      if (hams) items.push({ key: "hams", label: "FT8, FT4, WSPR", sub: trn(hams, "{n} station", "{n} stations") });
       if (sstv) items.push({ key: "sstv", label: "SSTV", sub: trn(sstv, "{n} picture", "{n} pictures") });
       for (const e of entries.filter((x) => x.identity && !x.identity.tetra && !x.identity.dmr && !x.identity.voice && !x.identity.dect && x.identity.class !== "ais").sort(byStrength))
         one(e, e.emitter?.label || classLabel(e.identity!, e.rds), freqText(shownFreq(e)));

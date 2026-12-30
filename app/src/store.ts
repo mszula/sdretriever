@@ -529,7 +529,7 @@ export type FaxSession = {
   startedAt: number;
 };
 
-/** Reading radio amateurs' FT8 and WSPR, one band after another or one alone; who was heard goes on the visit's list
+/** Reading radio amateurs' FT8, FT4 and WSPR, one band after another or one alone; who was heard goes on the visit's list
  *  (inventory.visit.hams). */
 export type HamsSession = {
   radio: RadioId;
@@ -3649,7 +3649,7 @@ class Store {
 
   // ---------- radio amateurs ----------
 
-  /** A frequency of FT8 or WSPR to ask about (canDo, whyNot): the first one within reach. */
+  /** A frequency of FT8, FT4 or WSPR to ask about (canDo, whyNot): the first one within reach. */
   get hamsHz(): number {
     return HAMS_HZ.find((hz) => this.canDo("hams", hz)) ?? HAMS_HZ[0];
   }
@@ -3660,7 +3660,7 @@ class Store {
     return id ? hamsStops(this.snap.radios[id]).sort((a, b) => a - b) : [];
   }
 
-  /** Reads FT8 and WSPR on `only` this stop of a radio's (hamsStops), or on all in turn; the sweep pauses meanwhile. */
+  /** Reads FT8, FT4 and WSPR on `only` this stop of a radio's (hamsStops), or on all in turn; the sweep pauses meanwhile. */
   listenHams(only: number | null = null) {
     const cur = this.snap.hams;
     const id = this.takeRadio("hams", only ?? this.hamsHz, cur?.radio);

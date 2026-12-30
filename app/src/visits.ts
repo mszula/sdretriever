@@ -38,7 +38,7 @@ export type Visit = {
   navtex?: NavtexMessage[];
   /** Radioteletype read while it was listened to, the latest first. */
   teletype?: TeletypeText[];
-  /** Radio amateurs heard in FT8 and WSPR, the latest first. */
+  /** Radio amateurs heard in FT8, FT4 and WSPR, the latest first. */
   hams?: HamStation[];
   /** Pictures sent as sound (SSTV), the latest first. */
   sstv?: SstvPicture[];
