@@ -11,6 +11,7 @@ import { COFFEE, REPO } from "../project.ts";
 import { href, linkTo } from "../router.ts";
 import { Footer, Languages, Out, Radios, Recognises, Support } from "./About.tsx";
 import { CHIN, EAR, HEAD, Logo, Mark, MUZZLE, NOSE } from "./Mark.tsx";
+import { NoUsb } from "./NoUsb.tsx";
 import { Sign, Stick } from "./Pictures.tsx";
 import { PortaPackLine } from "./PortaPack.tsx";
 
@@ -123,7 +124,7 @@ function Hero({ arrived, ...ways }: Ways & { arrived: boolean }) {
             <PortaPackLine state={portapack} onSwitch={() => onSwitch?.()} onConnect={() => onConnect?.()} />
           </p>
         )}
-        {!usb && back !== "app" && <p className="small">{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>}
+        {!usb && back !== "app" && <NoUsb />}
       </div>
       <div className="air-band" aria-hidden="true">
         <canvas className="air-peaks" />

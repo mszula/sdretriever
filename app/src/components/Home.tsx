@@ -35,6 +35,7 @@ import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
 import { JournalLine } from "./Journal.tsx";
+import { NoUsb } from "./NoUsb.tsx";
 import { openCard } from "./parts.tsx";
 import { Signature } from "./Signature.tsx";
 import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
@@ -81,6 +82,7 @@ export function Home({ entries }: { entries: Entry[] }) {
   });
   // the sentence for them names the RTL-SDR and its minute-long sweep: another radio needs another sentence
   const onlySticks = radios.every((r) => r.kind === "rtlsdr");
+  const noUsb = !snap.usbSupported && !snap.playback && !radios.length;
 
   return (
     <>
@@ -88,19 +90,22 @@ export function Home({ entries }: { entries: Entry[] }) {
         title={snap.playback?.name ?? tr("Around you")}
         sub={
           <>
-            <p>
-              {real.length
-                ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
-                : snap.scanning
-                  ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
-                  : snap.playback
-                    ? tr("Play the recording and the signals in it show up here.")
-                  : !radios.length
-                    ? tr("Connect a HackRF or an RTL-SDR to start.")
-                  : onlySticks
-                    ? tr("The radio is ready. RTL-SDR retunes step by step, so a sweep of its whole range takes over a minute. Then it recognises the signals it found, one by one.")
-                    : tr("The radio is ready. It sweeps the band for about half a minute, then recognises the signals it found, one by one.")}
-            </p>
+            {(!noUsb || real.length > 0) && (
+              <p>
+                {real.length
+                  ? trn(real.length, "{n} signal, {known} recognised", "{n} signals, {known} recognised", { known })
+                  : snap.scanning
+                    ? tr("First look at the band: the signals show up after the first sweep, then each is recognised in turn.")
+                    : snap.playback
+                      ? tr("Play the recording and the signals in it show up here.")
+                    : !radios.length
+                      ? tr("Connect a HackRF or an RTL-SDR to start.")
+                    : onlySticks
+                      ? tr("The radio is ready. RTL-SDR retunes step by step, so a sweep of its whole range takes over a minute. Then it recognises the signals it found, one by one.")
+                      : tr("The radio is ready. It sweeps the band for about half a minute, then recognises the signals it found, one by one.")}
+              </p>
+            )}
+            {noUsb && <NoUsb />}
             {!snap.playback && <ThisVisit />}
           </>
         }
