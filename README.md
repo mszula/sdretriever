@@ -131,7 +131,7 @@ Keep in mind that exported files and recordings can show where they were made.
 |---|---|
 | `app/` | the web app: React, TypeScript, Vite, WebUSB drivers, workers |
 | `dsp/` | the signal processing and decoders in Rust, compiled to WASM and natively for tests |
-| `scripts/` | the script that makes the demo's DAB audio |
+| `scripts/` | the scripts that make the demo's DAB audio and television clips |
 | `docs/` | [decoders](docs/decoders.md), [concept](docs/concept.md), logo files |
 
 ## Hosting

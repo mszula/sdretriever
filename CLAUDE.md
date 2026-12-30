@@ -38,7 +38,7 @@ describes each decoder.
 - `app/tools/version.ts`: the version of a build, `0.1.<number of commits>`. The first two numbers are in
   `app/package.json`, and nothing else is raised by hand. CI publishes every push to `main` and tags it.
 - `app/src/updates.ts`: when a new version replaces the one a page runs. It waits until no tab has a radio.
-- `scripts/dab_demo_clip.py`: makes the demo's DAB audio with ffmpeg.
+- `scripts/dab_demo_clip.py` and `tv_demo_clip.py`: make the demo's DAB audio and television clips with ffmpeg.
 
 Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433/` (`npm run rtl433`).
 
@@ -63,7 +63,7 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 
 ## Rules
 
-- Never run `cargo fmt` in `dsp/`. The crate is formatted by hand (about 120 characters a line).
+- `dsp/` is formatted by hand (about 120 characters a line). `dsp/rustfmt.toml` turns `cargo fmt` off, so leave it there.
 - Code, comments, docs and commits are in English. Text for the interface goes through `tr`, `trn` or `msg` and needs a
   translation in every language of `app/src/locales/`. `i18n.test.ts` checks that none is missing or left over.
 - Identify a signal by its features and by a decoder that confirmed it. Frequency may only rule out what exists

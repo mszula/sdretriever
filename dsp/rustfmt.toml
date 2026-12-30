@@ -1,0 +1,2 @@
+# The crate is formatted by hand (CONTRIBUTING.md, "Code"), so cargo fmt and editors that format on save leave it alone.
+disable_all_formatting = true

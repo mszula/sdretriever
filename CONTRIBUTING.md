@@ -48,8 +48,8 @@ raise anything yourself.
 ## Code
 
 - Code, comments and commit messages are in English.
-- **Don't run `cargo fmt` in `dsp/`.** The crate is formatted by hand, with lines of up to about 120 characters. No
-  rustfmt setting reproduces it, so the formatter would rewrite every file. Follow the code around your change.
+- `dsp/` is formatted by hand, with lines of up to about 120 characters. No rustfmt setting reproduces it, so
+  `dsp/rustfmt.toml` turns the formatter off. Follow the code around your change.
 - A comment says why something is done, or where a constant comes from. A decoder names its specification at the top.
 
 ### Text in the interface

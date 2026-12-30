@@ -14,7 +14,8 @@ so.
 
 ## Versions
 
-There are no releases yet. Fixes go to `main`.
+Every push to `main` is a version of its own, and <https://sdretriever.dx9.eu> serves the latest one. Only that one gets
+fixes. The number is at the bottom of every page.
 
 Problems in the packages we use belong to their projects:
 [rtl_433](https://github.com/merbanan/rtl_433/issues), [webrtlsdr](https://github.com/jtarrio/webrtlsdr/issues). Tell

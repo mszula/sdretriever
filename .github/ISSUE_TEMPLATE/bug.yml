@@ -19,7 +19,9 @@ body:
       label: Radio
       options:
         - Demo, no radio
+        - A recording opened in the app
         - HackRF One
+        - HackRF Pro
         - RTL-SDR
         - Airspy R2 or Mini
         - Airspy HF+

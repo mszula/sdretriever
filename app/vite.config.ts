@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+import { crateLicences } from "./tools/crate-licences.ts";
 import { staticLanding } from "./tools/static-landing.ts";
 import { appVersion } from "./tools/version.ts";
 
@@ -41,7 +42,8 @@ const dumps: Plugin = {
 };
 
 // The licences go out with the app as one text file, linked from the settings: ours, the third-party notices with the
-// licences they refer to, the font's, and the packages of the main bundle, which Vite writes there first (build.license)
+// licences they refer to, the font's, the Rust crates of the DSP module, and the packages of the main bundle, which Vite
+// writes there first (build.license)
 const LICENCES = "licences.txt";
 const licences: Plugin = {
   name: "sdretriever-licences",
@@ -49,13 +51,15 @@ const licences: Plugin = {
   writeBundle({ dir }) {
     const root = resolve(__dirname, "..");
     const out = join(dir!, LICENCES);
+    const read = (file: string) => readFileSync(file, "utf8");
     const parts = [
-      ...["THIRD-PARTY-NOTICES.md", "LICENSE", ...readdirSync(join(root, "LICENSES")).map((f) => `LICENSES/${f}`)].map((f) => [f, join(root, f)]),
-      ["Radio Canada, the typeface", resolve(__dirname, "node_modules/@fontsource-variable/radio-canada/LICENSE")],
-      ["Packages", out],
+      ...["THIRD-PARTY-NOTICES.md", "LICENSE", ...readdirSync(join(root, "LICENSES")).map((f) => `LICENSES/${f}`)].map((f) => [f, read(join(root, f))]),
+      ["Radio Canada, the typeface", read(resolve(__dirname, "node_modules/@fontsource-variable/radio-canada/LICENSE"))],
+      ["Rust crates", crateLicences()],
+      ["Packages", read(out)],
     ];
     const line = "=".repeat(80);
-    writeFileSync(out, parts.map(([name, file]) => `${line}\n${name}\n${line}\n\n${readFileSync(file, "utf8").trim()}\n`).join("\n\n"));
+    writeFileSync(out, parts.map(([name, text]) => `${line}\n${name}\n${line}\n\n${text.trim()}\n`).join("\n\n"));
   },
 };
 

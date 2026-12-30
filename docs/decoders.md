@@ -9,7 +9,7 @@ comment at the top of each file in `dsp/examples/` lists the arguments.
 
 ```bash
 cd dsp
-cargo test --release
+cargo test --profile ci --lib
 cargo run --release --example identify -- FILE.cs8 2280000 98000000 98250000 200000
 ```
 
