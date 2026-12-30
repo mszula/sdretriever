@@ -207,6 +207,13 @@ licence is in `LICENSES/`. The Rust crates are pinned in `dsp/Cargo.lock`, and e
 The map background comes from [OpenStreetMap](https://www.openstreetmap.org/copyright), (c) OpenStreetMap
 contributors, under the ODbL. It is loaded while the app runs and is not stored here.
 
+### Galileo's codes
+
+`dsp/src/galileo_e1.bin` holds the E1-B and E1-C primary codes of the European GNSS (Galileo) Open Service, from annex C
+of its [Signal-In-Space Interface Control Document](https://www.gsc-europa.eu/electronic-library/programme-reference-documents),
+issue 2.3, (c) European Union 2026. They are used under the authorisation in its annex H. The European Union has not
+approved or endorsed this project.
+
 ## Protocols
 
 The decoders are implementations of their own, written from the public specifications. These projects showed how the
@@ -220,6 +227,7 @@ protocols work in practice, and constants, bit orders and code tables were check
 - LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)
 - VDL2 and ACARS: [dumpvdl2](https://github.com/szpajder/dumpvdl2) and [libacars](https://github.com/szpajder/libacars)
 - APRS: [Dire Wolf](https://github.com/wb2osz/direwolf)
+- BeiDou, QZSS and SBAS: [PocketSDR](https://github.com/tomojitakasu/PocketSDR) and [GNSS-SDR](https://github.com/gnss-sdr/gnss-sdr)
 - RS41: [rs1729's decoders](https://github.com/rs1729/RS)
 
 The names of radios, services and networks belong to their owners. This project is not affiliated with any of them.

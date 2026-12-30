@@ -178,7 +178,7 @@ pub fn confirm_gnss(c: &mut Classification, band: crate::gnss::Band, sky: &crate
     c.confidence = 0.99;
     // what the features saw is the noise over the satellites
     c.evidence.clear();
-    let prns = sky.satellites.iter().map(|s| s.prn.to_string()).collect::<Vec<_>>().join(", ");
+    let prns = sky.satellites.iter().map(|s| format!("{}{}", s.system.letter(), s.prn)).collect::<Vec<_>>().join(", ");
     c.evidence.push(ev_d("gnss_satellites", sky.satellites.len() as f32, prns));
 }
 

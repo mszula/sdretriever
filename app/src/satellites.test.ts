@@ -31,6 +31,7 @@ test("satellites are called by their system and number", () => {
   assert.equal(name("sbas", 123), "EGNOS 123");
   assert.equal(name("sbas", 128), "SBAS 128");
   assert.equal(name("beidou", 21), "BeiDou 21");
+  assert.equal(name("galileo", 5), "Galileo 5");
   assert.equal(name("glonass", -4), "Channel −4");
 });
 
@@ -41,5 +42,5 @@ test("the captures of one look add up, and the next look starts over", () => {
   assert.deepEqual(b.satellites.map((s) => s.prn), [1, -4]);
   const c = mergeGnss(b, { satellites: [sat(2, 40)] }, 303_000);
   assert.deepEqual(c.satellites.map((s) => s.prn), [2]);
-  assert.deepEqual(c.seen, [-4, 1, 2]);
+  assert.deepEqual(c.seen, ["R-4", "R1", "R2"]);
 });

@@ -632,7 +632,7 @@ Wi-Fi NAN or Bluetooth long range.
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
-| Navigation satellites: GPS, QZSS and SBAS on 1575.42 MHz, BeiDou on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
+| Navigation satellites: GPS, Galileo, BeiDou, QZSS and SBAS on 1575.42 MHz, BeiDou also on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
 
@@ -749,30 +749,49 @@ the phone called, which is only counted, and the header the position of the beam
 is and is not shown. Both have been checked on synthetic signals only, with noise, a frequency offset and clock
 drift: no recording here has either.
 
-GPS satellites send on 1575.42 MHz about 20 dB under the noise, so the sweep never sees them. A radio whose scan covers
-L1 looks there every five minutes: 60 ms at its narrow rate, tuned half a megahertz off L1 where the rate allows, so
-that HackRF's DC stays out of the code. `gnss.rs` brings the capture to 2.048 MS/s and looks for each satellite's
-C/A code (a Gold code of 1023 chips repeating every millisecond, one per satellite, IS-GPS-200) at every code phase
-and in 100 Hz steps over ±13 kHz: the satellite's Doppler and the radio's clock off by up to 5 ppm. One FFT of five
-milliseconds sums them coherently (every fifth bin is the sum of the five), and eight such sums add up in power, the
-code phase moved between them as the Doppler moves the code. A satellite counts when its peak stands five times over
-the mean of the rest, and its C/N0 comes from the peak over the floor, less the code's own sidelobes. A strong
-satellite leaks into other codes about 24 dB down at whole kilohertz from it, so a detection 17 dB or more under
-another and a whole number of kHz from it is left out. On synthetic satellites with noise, a 4 ppm offset and data
-bits the C/N0 comes within about a dB, and a satellite is found five times out of six from 32 dB-Hz; noise alone finds
-none. What comes out is the satellites and how well each is heard: the code phases and the Doppler would give the
-listener's position over a longer look, and that is not worked out. An active antenna needs the radio's antenna power.
+Navigation satellites send on 1575.42 MHz about 20 dB under the noise, so the sweep never sees them. A radio whose scan
+covers L1 looks there every five minutes: 60 ms at its narrow rate, tuned half a megahertz off L1 where the rate allows,
+so that HackRF's DC stays out of the codes. `gnss.rs` keeps 2 MHz around L1 and looks for each satellite's own code at
+every code phase and carrier offset. Three systems share the frequency:
 
-Once GPS is heard, the other systems are looked for too. Japan's QZSS and the geostationary satellites that carry
+- GPS, L1 C/A (IS-GPS-200): a Gold code of 1023 chips, a millisecond. Offsets go over ±13 kHz in 100 Hz steps: the
+  satellite's Doppler, and the radio's clock off by up to 5 ppm. One FFT of five milliseconds sums them coherently
+  (every fifth bin is the sum of the five), and eight such sums add up in power.
+- Galileo, E1 (OS SIS ICD 2.3): two codes of 4092 chips, 4 ms, one with the data and one a pilot. They follow no formula,
+  so `galileo_e1.bin` holds them.
+- BeiDou, B1C (BDS-SIS-ICD-B1C-1.0): the pilot's code of 10230 chips, 10 ms, cut from a Weil code. Only the satellites of
+  the third generation send it, numbers 19 to 46.
+
+GPS goes first. Its satellites leave the radio's clock only a few kHz to be off by, which saves the longer codes of the
+other two half the offsets; with not one GPS satellite heard, the others are not looked for. A look then takes some
+seconds of the analysis worker, and one of GPS alone about a second.
+
+Galileo's and BeiDou's codes ride on a square wave (BOC(1,1)), which puts their power in two lobes beside the carrier and
+narrows the correlation peak to a third of a chip. The first look takes each lobe as a signal of its own, with a peak a
+chip wide, and adds the two in amplitude. It goes over all offsets with a part of the capture, and only an eighth of them
+get the rest. The best are weighed again over stretches that start with the code, so that no data bit turns it over
+inside. A satellite counts when its peak stands far enough over the mean of all phases (six times for GPS), and its C/N0
+comes from the peak over the floor, less the code's own sidelobes and with what the 2 MHz cut off put back. A strong GPS
+satellite leaks into other codes about 24 dB down at whole kilohertz from it, so a detection 17 dB or more under another
+and a whole number of kHz from it is left out.
+
+On synthetic satellites with noise, a 4 ppm offset and data bits the C/N0 comes within about a dB. GPS is found nine
+times out of ten from 33 dB-Hz, Galileo from 38 and BeiDou from 37; in 150 captures of noise nothing passed for a
+satellite more than once. No recording here has any of the three. What comes out is the satellites and how well each is
+heard: the code phases and the Doppler would give the listener's position over a longer look, and that is not worked
+out. An active antenna needs the radio's antenna power.
+
+Once GPS is heard, their relatives are looked for too. Japan's QZSS and the geostationary satellites that carry
 corrections (SBAS: EGNOS, WAAS and others) are on L1 with codes of the same family, made by a lag of G2 instead of two
-taps; the GPS satellites found narrow down the radio's clock, so the search for them is shorter. SBAS sends 500 symbols a
-second, and BeiDou's B1I (1561.098 MHz, 2046 chips, of which the middle 2 MHz are used) turns its sign by a second code
-every millisecond, so five milliseconds would cancel out: for both, forty single ones add up in power, and a peak counts
-from 2.25 times the mean, which finds a satellite from about 34 dB-Hz. GLONASS gives every satellite the same 511 chips
-and a channel of its own, 562.5 kHz apart: a radio that captures wide takes all fourteen at once, a stick three at a
-time. A satellite is known by its channel there; its number would need two seconds of data. The tables of codes come from
-the interface specifications by way of PocketSDR; the tests check that they are Gold codes and that the lags give GPS's
-own codes. Galileo is missing: its codes are not generated but published as tables. Synthetic signals only, up to now.
+taps; the GPS satellites found narrow down the radio's clock, so the search for them is shorter. SBAS sends 500 symbols
+a second, and BeiDou's B1I (1561.098 MHz, 2046 chips, of which the middle 2 MHz are used) turns its sign by a second
+code every millisecond, so five milliseconds would cancel out: for both, forty single ones add up in power, and a peak
+counts from 2.4 times the mean, which finds SBAS nine times out of ten from 34 dB-Hz and BeiDou from 36. Over single
+milliseconds a strong GPS satellite leaks into SBAS's codes at any offset, so whatever is 17 dB under another there is
+left out. GLONASS gives every satellite the same 511 chips and a channel of its own, 562.5 kHz apart: a radio that
+captures wide takes all fourteen at once, a stick three at a time. A satellite is known by its channel there; its number
+would need two seconds of data. The tables of codes come from the interface specifications by way of PocketSDR; the
+tests check that they are Gold codes and that the lags give GPS's own codes. Synthetic signals only, up to now.
 
 A GNSS jammer sweeps a carrier over the satellites' band many thousand times a second, a sawtooth: tens of MHz in a
 few microseconds, then back. `chirp.rs` follows the carrier's frequency from one sample to the next where it stands

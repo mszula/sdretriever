@@ -37,7 +37,7 @@ import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
-import { gnssName, lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
+import { gnssName, gnssSystems, lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
 import { causeText, messagesText, placedStations, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
@@ -233,7 +233,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
         <MeteorBlock freq={freq} emitterId={emitter?.id} heard={identity?.meteor} saved={identity?.lrpt} canFollow={canMeteor} />
       )}
       {(identity?.orbcomm || identity?.iridium) && <SatelliteBlock orbcomm={identity.orbcomm} iridium={identity.iridium} />}
-      {identity?.gnss && <GnssBlock name={classLabel(identity, null)} gnss={identity.gnss} />}
+      {identity?.gnss && <GnssBlock gnss={identity.gnss} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
         <IsmBlock home={home} sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
@@ -781,9 +781,9 @@ function SatelliteBlock({ orbcomm, iridium }: { orbcomm?: OrbcommHeard; iridium?
   );
 }
 
-function GnssBlock({ name, gnss }: { name: string; gnss: GnssHeard }) {
+function GnssBlock({ gnss }: { gnss: GnssHeard }) {
   return (
-    <Reads title={name}>
+    <Reads title={gnssSystems(gnss.satellites)}>
       <Facts rows={[...gnss.satellites.map((s): [string, string] => [gnssName(s), `${num(s.cn0_db)} dB-Hz`]), [tr("Last heard"), clock(gnss.at)]]} />
       <p className="t-small muted">{tr("Navigation satellites, heard under the noise. SDRetriever does not work out where you are.")}</p>
     </Reads>

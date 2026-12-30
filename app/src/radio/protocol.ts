@@ -1497,10 +1497,12 @@ export type IridiumSatellite = { id: number; beams: number[]; altitude_km: numbe
 /** dsp/src/iridium.rs: Report. Iridium's ring alerts; the pages are only counted. */
 export type IridiumReport = { bursts: number; frames: number; pages: number; satellites: IridiumSatellite[]; seconds: number };
 
-/** dsp/src/gnss.rs: Satellite. `system`: results from before there was more than GPS lack it; `prn`: the number of its
- *  code, for GLONASS its channel (−7 to 6); `cn0_db`: how well it is heard, dB-Hz; `offset_hz`: its carrier from its
+export type GnssSystem = "gps" | "galileo" | "beidou" | "glonass" | "qzss" | "sbas";
+
+/** dsp/src/gnss.rs: Satellite. `system`: results from before there was more than GPS lack it; `prn`: its number in the
+ *  system, for GLONASS its channel (−7 to 6); `cn0_db`: how well it is heard, dB-Hz; `offset_hz`: its carrier from its
  *  nominal place as the radio sees it (the satellite's Doppler and the radio's clock error). */
-export type GnssSatellite = { system?: "gps" | "sbas" | "qzss" | "beidou" | "glonass"; prn: number; cn0_db: number; offset_hz: number };
+export type GnssSatellite = { system?: GnssSystem; prn: number; cn0_db: number; offset_hz: number };
 
 /** dsp/src/gnss.rs: Sky. Navigation satellites of one band found by their codes, strongest first; never a position. */
 export type GnssSky = { satellites: GnssSatellite[] };

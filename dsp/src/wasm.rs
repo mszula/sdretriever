@@ -2708,11 +2708,16 @@ pub fn synth_mpt1327(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8
 /// radio's clock 1.2 ppm fast.
 #[wasm_bindgen]
 pub fn synth_gnss(band: &str, fs: f64, offset_hz: f64, seconds: f64, t: f64, seed: u32) -> Vec<u8> {
-    use crate::gnss::{Band, System};
-    const L1: [(i16, f64, f64); 9] =
-        [(2, 46.0, 0.0), (5, 41.0, 1.1), (12, 44.0, 2.3), (13, 37.0, 3.0), (15, 33.0, 4.2), (18, 39.0, 5.1), (25, 43.0, 0.6), (29, 35.0, 2.8), (123, 40.0, 0.4)];
-    const B1I: [(i16, f64, f64); 6] = [(6, 38.0, 0.9), (21, 45.0, 2.0), (26, 42.0, 3.7), (29, 39.0, 5.5), (35, 44.0, 1.6), (44, 37.0, 4.4)];
-    const G1: [(i16, f64, f64); 6] = [(-4, 44.0, 0.2), (-3, 38.0, 1.9), (1, 46.0, 3.3), (2, 41.0, 4.8), (5, 39.0, 5.9), (6, 43.0, 2.6)];
+    use crate::gnss::{Band, OnAir, System::*};
+    const L1: [(crate::gnss::System, i16, f64, f64); 14] = [
+        (Gps, 2, 46.0, 0.0), (Gps, 5, 41.0, 1.1), (Gps, 12, 44.0, 2.3), (Gps, 13, 37.0, 3.0), (Gps, 15, 33.0, 4.2), (Gps, 18, 39.0, 5.1), (Gps, 25, 43.0, 0.6),
+        (Gps, 29, 35.0, 2.8), (Galileo, 7, 45.0, 0.4), (Galileo, 19, 41.0, 2.0), (Galileo, 30, 38.0, 3.6), (Beidou, 23, 44.0, 1.6), (Beidou, 37, 40.0, 4.7),
+        (Sbas, 123, 40.0, 0.4),
+    ];
+    const B1I: [(crate::gnss::System, i16, f64, f64); 6] =
+        [(Beidou, 6, 38.0, 0.9), (Beidou, 21, 45.0, 2.0), (Beidou, 23, 42.0, 1.6), (Beidou, 29, 39.0, 5.5), (Beidou, 37, 44.0, 4.7), (Beidou, 44, 37.0, 4.4)];
+    const G1: [(crate::gnss::System, i16, f64, f64); 6] =
+        [(Glonass, -4, 44.0, 0.2), (Glonass, -3, 38.0, 1.9), (Glonass, 1, 46.0, 3.3), (Glonass, 2, 41.0, 4.8), (Glonass, 5, 39.0, 5.9), (Glonass, 6, 43.0, 2.6)];
     let Some(band) = Band::ALL.into_iter().find(|b| b.class() == band) else { return Vec::new() };
     let sky = match band {
         Band::L1 => &L1[..],
@@ -2720,26 +2725,18 @@ pub fn synth_gnss(band: &str, fs: f64, offset_hz: f64, seconds: f64, t: f64, see
         Band::G1 => &G1,
     };
     let clock = 1.2e-6 * band.hz();
-    let on_air: Vec<crate::gnss::OnAir> = sky
+    let on_air: Vec<OnAir> = sky
         .iter()
-        .map(|&(prn, cn0_db, phase)| {
-            let system = match band {
-                Band::L1 if prn >= 120 => System::Sbas,
-                Band::L1 => System::Gps,
-                Band::B1I => System::Beidou,
-                Band::G1 => System::Glonass,
-            };
-            let motion = if system == System::Sbas { 60.0 } else { 3_500.0 };
-            crate::gnss::OnAir {
-                system,
-                prn,
-                cn0_db: cn0_db + 3.0 * (t / 240.0 + phase).sin(),
-                offset_hz: clock + motion * (t / 900.0 + phase).sin(),
-                phase: 50.0 + 47.0 * prn.unsigned_abs() as f64 % 400.0,
-            }
+        .map(|&(system, prn, cn0_db, phase)| OnAir {
+            system,
+            prn,
+            cn0_db: cn0_db + 3.0 * (t / 240.0 + phase).sin(),
+            // a geostationary one only sways
+            offset_hz: clock + if system == Sbas { 60.0 } else { 3_500.0 } * (t / 900.0 + phase).sin(),
+            phase: 50.0 + 47.0 * prn.unsigned_abs() as f64 % 400.0,
         })
         .collect();
-    let x = crate::gnss::synth(&on_air, fs, offset_hz, seconds, seed as u64);
+    let x = crate::gnss::synth(band, &on_air, fs, offset_hz, seconds, seed as u64);
     to_cs8(&x.iter().map(|v| v * 0.12).collect::<Vec<_>>())
 }
 

@@ -1,5 +1,5 @@
-//! Navigation satellites in a cs8 recording that covers one of their bands (they lie under the noise): GPS, QZSS and SBAS
-//! on 1575.42 MHz, BeiDou on 1561.098, GLONASS on 1598–1605.4:
+//! Navigation satellites in a cs8 recording that covers one of their bands (they lie under the noise): GPS, Galileo,
+//! BeiDou, QZSS and SBAS on 1575.42 MHz, BeiDou also on 1561.098, GLONASS on 1598–1605.4:
 //!   cargo run --release --example gnss -- capture.cs8 FC_MHz FS
 //! or a synthetic stretch of the demo's sky, of the band named by gps, beidou or glonass:
 //!   cargo run --release --example gnss -- --synth out.cs8 FC_MHz FS BAND
@@ -24,7 +24,7 @@ fn main() {
         looked = true;
         println!("{:.3} MHz: {} satellites", band.hz() / 1e6, sky.satellites.len());
         for s in &sky.satellites {
-            println!("  {:?} {:3}: {:.1} dB-Hz, carrier {:+.0} Hz", s.system, s.prn, s.cn0_db, s.offset_hz);
+            println!("  {}{:<3} {:.1} dB-Hz, carrier {:+.0} Hz", s.system.letter(), s.prn, s.cn0_db, s.offset_hz);
         }
     }
     if !looked {

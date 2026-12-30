@@ -1,7 +1,7 @@
 // Satellites (dsp/src/meteor.rs, orbcomm.rs, iridium.rs, gnss.rs): a pass lasts a few minutes, and what each capture
 // read adds to what earlier ones did.
 import { tr } from "./i18n.ts";
-import type { GnssSatellite, GnssSky, IridiumReport, IridiumSatellite, MeteorReport, OrbcommReport } from "./radio/protocol.ts";
+import type { GnssSatellite, GnssSky, GnssSystem, IridiumReport, IridiumSatellite, MeteorReport, OrbcommReport } from "./radio/protocol.ts";
 
 export type MeteorHeard = MeteorReport & { at: number };
 /** Where the weather satellites send their pictures, the world over. */
@@ -36,24 +36,30 @@ export function gnssCaptures(band: GnssBand, rate: number, wide: boolean): { cen
 /** Whose corrections a geostationary satellite sends, by its number, where that is known. */
 const SBAS: Record<number, string> = { 121: "EGNOS", 123: "EGNOS", 136: "EGNOS", 131: "WAAS", 133: "WAAS", 135: "WAAS" };
 
+/** Navigation satellites of a band: those of the latest look, strongest first, and every one found here ("G12"; a number
+ *  alone, from before the other systems, is GPS's). */
+export type GnssHeard = { satellites: GnssSatellite[]; seen: (string | number)[]; at: number };
+
+const GNSS_SYSTEMS: [GnssSystem, name: string, letter: string][] = [
+  ["gps", "GPS", "G"],
+  ["galileo", "Galileo", "E"],
+  ["beidou", "BeiDou", "C"],
+  ["glonass", "GLONASS", "R"],
+  ["qzss", "QZSS", "J"],
+  ["sbas", "SBAS", "S"],
+];
+const systemOf = (s: GnssSatellite) => GNSS_SYSTEMS.find(([id]) => id === (s.system ?? "gps"))!;
+const gnssId = (s: GnssSatellite) => systemOf(s)[2] + s.prn;
+
 /** "GPS 12", "EGNOS 123", "Channel −4". */
 export function gnssName(s: GnssSatellite): string {
-  switch (s.system) {
-    case "sbas":
-      return `${SBAS[s.prn] ?? "SBAS"} ${s.prn}`;
-    case "qzss":
-      return `QZSS ${s.prn}`;
-    case "beidou":
-      return `BeiDou ${s.prn}`;
-    case "glonass":
-      return tr("Channel {n}", { n: s.prn < 0 ? `−${-s.prn}` : s.prn });
-    default:
-      return `GPS ${s.prn}`;
-  }
+  if (s.system === "glonass") return tr("Channel {n}", { n: s.prn < 0 ? `−${-s.prn}` : s.prn });
+  return `${(s.system === "sbas" && SBAS[s.prn]) || systemOf(s)[1]} ${s.prn}`;
 }
 
-/** Navigation satellites of a band: those of the latest look, strongest first, and every one found here (`prn`). */
-export type GnssHeard = { satellites: GnssSatellite[]; seen: number[]; at: number };
+/** "GPS, Galileo": the systems of these satellites. */
+export const gnssSystems = (satellites: GnssSatellite[]) =>
+  GNSS_SYSTEMS.filter(([id]) => satellites.some((s) => systemOf(s)[0] === id)).map(([, name]) => name).join(", ") || "GPS";
 
 const union = <T extends number>(a: T[] = [], b: T[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
 
@@ -81,6 +87,11 @@ const ONE_LOOK_MS = 30_000;
 /** The sky changes over minutes: the latest look's satellites replace the ones before, and join those found here. A look
  *  may take several captures, each with other satellites. */
 export function mergeGnss(old: GnssHeard | undefined, r: GnssSky, now: number): GnssHeard {
-  const before = old && now - old.at < ONE_LOOK_MS ? old.satellites.filter((o) => !r.satellites.some((s) => s.prn === o.prn)) : [];
-  return { satellites: [...before, ...r.satellites].sort((a, b) => b.cn0_db - a.cn0_db), seen: union(old?.seen, r.satellites.map((s) => s.prn)), at: now };
+  const before = old && now - old.at < ONE_LOOK_MS ? old.satellites.filter((o) => !r.satellites.some((s) => gnssId(s) === gnssId(o))) : [];
+  const seen = [...(old?.seen ?? []).map((s) => (typeof s === "number" ? `G${s}` : s)), ...r.satellites.map(gnssId)];
+  return {
+    satellites: [...before, ...r.satellites].sort((a, b) => b.cn0_db - a.cn0_db),
+    seen: [...new Set(seen)].sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
+    at: now,
+  };
 }

@@ -165,8 +165,8 @@ const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
 /** Navigation satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers one of their
- *  bands (GNSS_BANDS) looks there now and then and finds them by their codes (dsp/src/gnss.rs). 60 ms hold the 45 ms it
- *  sums. Often enough to keep them listed (HOLD_MS): the sweep never does. The others are looked for once GPS was heard
+ *  bands (GNSS_BANDS) looks there now and then and finds them by their codes (dsp/src/gnss.rs). 60 ms hold the 55 ms it
+ *  needs. Often enough to keep them listed (HOLD_MS): the sweep never does. The others are looked for once GPS was heard
  *  this lately: an antenna that does not hear it hears none. */
 const GNSS = { seconds: 0.06, everyMs: 5 * 60_000, afterGpsMs: 20 * 60_000 };
 /** A target captured lately is not picked again this soon: its result may still be on the way, or may not have

@@ -45,7 +45,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 58;
+export const RECOGNITION_VERSION = 59;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };

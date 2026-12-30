@@ -24,6 +24,7 @@ import { knownEntries, shownFreq, type Entry } from "../signals.ts";
 import { sondeName } from "../sonde.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { recent } from "../aircraft.ts";
+import { gnssSystems } from "../satellites.ts";
 import { modesHeard } from "../voice.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
@@ -448,7 +449,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.dme)) one(e, dmeName(e.identity!.dme!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.radar)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm || x.identity?.iridium || x.identity?.gnss)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.orbcomm || x.identity?.iridium || x.identity?.gnss)) one(e, e.identity!.gnss ? gnssSystems(e.identity!.gnss.satellites) : classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {
         headline: sky.length + uatSky.length ? trn(sky.length + uatSky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),
