@@ -43,6 +43,7 @@ import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
 import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
+import { mergeHd } from "./hdradio.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
@@ -810,6 +811,8 @@ class Store {
   /** Analyses come back and are being written down. */
   private applying = 0;
   private nextJobId = 1;
+  /** How far HD Radio had been read when the station listened to was last updated. */
+  private hdBlocks = 0;
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
   /** Radios about to begin a round, once what they found is on record. */
   private beginning = new Set<RadioId>();
@@ -1969,10 +1972,12 @@ class Store {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
         this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb, open: m.open } });
-        if (m.station && l.emitterId !== undefined) {
-          const e = this.inventory.emitters.get(l.emitterId);
-          if (e) void this.inventory.update({ ...e, rds: m.station });
-        }
+        const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
+        if (!e) break;
+        // the decoder has something new every two seconds, the messages come more often
+        const hd = m.hd && m.hd.blocks !== this.hdBlocks && e.identity ? mergeHd(e.identity.hd, m.hd, Date.now()) : null;
+        if (m.hd) this.hdBlocks = m.hd.blocks;
+        if (m.station || hd) void this.inventory.update({ ...e, ...(m.station && { rds: m.station }), ...(hd && { identity: { ...e.identity!, hd } }) });
         break;
       }
     }
@@ -2560,6 +2565,7 @@ class Store {
           packet: r.packet,
           drm: r.drm,
           cdr: r.cdr,
+          hd: r.hd,
           video: r.video,
           dvbt: r.dvbt,
           isdbt: r.isdbt,

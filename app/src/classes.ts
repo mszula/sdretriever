@@ -100,6 +100,7 @@ const CLASS_LABELS: Record<string, string> = {
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
   get drm() { return tr("Digital DRM radio"); },
   get cdr() { return tr("Digital CDR radio"); },
+  hd_radio: "HD Radio",
   get analog_tv() { return tr("Analogue TV"); },
   get fm_video() { return tr("Analogue video (FM)"); },
   get dab() { return tr("DAB+ multiplex"); },
@@ -290,6 +291,8 @@ export function evidenceText(e: Evidence): string | null {
       return [trn(e.value, "{n} frame header", "{n} frame headers"), e.detail].filter(Boolean).join(", ");
     case "cdr_subframes":
       return tr("{ok} of {total} subframes error-free", { ok: num(e.value), total: e.detail ?? "" });
+    case "hd_blocks":
+      return trn(e.value, "{n} block of station information error-free", "{n} blocks of station information error-free");
     case "atsc_pilot_db":
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_l1":
@@ -546,10 +549,10 @@ const ptyRds = () => [
   tr("religion"), tr("phone-in"), tr("travel"), tr("leisure"), "jazz", "country", tr("national music"), "oldies",
   "folk", tr("documentary"), tr("alarm test"), tr("alarm"),
 ];
-const ptyRbds = () => [
+const ptyRbds = (): (string | null)[] => [
   tr("none"), tr("news"), tr("information"), tr("sport"), "talk", "rock", "classic rock", "adult hits", "soft rock",
   "top 40", "country", "oldies", "soft", "nostalgia", "jazz", tr("classical"), "R&B", "soft R&B", tr("foreign language"),
-  tr("religious music"), tr("religious talk"), tr("personality"), "public", "college", "—", "—", "—", "—", "—",
+  tr("religious music"), tr("religious talk"), tr("personality"), "public", "college", tr("talk in Spanish"), tr("music in Spanish"), "hip-hop", null, null,
   tr("weather"), tr("alarm test"), tr("alarm"),
 ];
 

@@ -258,7 +258,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
         // VHF, is not read)
         "drm" => &[(0.148, 26.2)],
-        "cdr" => &[(87.0, 108.5)],
+        "cdr" | "hd_radio" => &[(87.0, 108.5)],
         "am_broadcast" => &[(0.148, 26.2)],
         // analogue TV from band I to the top of UHF, and amateur TV in AM on 23 cm
         "analog_tv" => &[(41.0, 960.0), (1240.0, 1300.0)],
@@ -315,7 +315,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "sarsat", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "sarsat", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -487,6 +487,15 @@ pub fn confirm_cdr(c: &mut Classification, r: &crate::cdr::Report) {
     c.family = "broadcast";
     c.confidence = 0.99;
     c.evidence.push(ev_d("cdr_subframes", r.subframes as f32, r.subframes_total.to_string()));
+}
+
+/// One of HD Radio's sidebands, found apart from the FM station between them: its station information passed the CRC.
+pub fn confirm_hd_radio(c: &mut Classification, r: &crate::hdradio::Station) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_") && e.key != "modulation");
+    c.class = "hd_radio";
+    c.family = "broadcast";
+    c.confidence = 0.99;
+    c.evidence.push(ev("hd_blocks", r.blocks as f32));
 }
 
 /// Packet radio at 9600 bit/s: AX.25 frames, descrambled, whose FCS held.

@@ -176,8 +176,8 @@ export type FromRadio =
   /** The same of a sound that the browser decodes (MPEG audio, AAC): frames end to end, `meta` two numbers a frame
    *  (length, presentation time in µs or NaN). */
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
-  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
-  | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
+  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM). */
+  | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
   | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }
@@ -1365,6 +1365,33 @@ export type CdrReport = {
   seconds: number;
 };
 
+/** dsp/src/hdradio.rs: Program, one of an HD Radio station's. */
+export type HdProgram = {
+  /** From 1. */
+  number: number;
+  /** The programme type, numbered as in North America's RDS. */
+  kind: number | null;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+};
+
+/** dsp/src/hdradio.rs: Station, the digital sidebands of an FM station. */
+export type HdStation = {
+  mode: number;
+  name: string | null;
+  slogan: string | null;
+  message: string | null;
+  /** An emergency alert, while the station sends it. */
+  alert: string | null;
+  programs: HdProgram[];
+  /** Blocks whose station information passed its checksum. */
+  blocks: number;
+  mer_db: number;
+  /** Against the centre the station was looked for at. */
+  freq_offset_hz: number;
+};
+
 /** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70. */
 export type DscCall = {
   at_s: number;
@@ -1594,6 +1621,7 @@ export type Identified = {
   packet: PacketReport | null;
   drm: DrmReport | null;
   cdr: CdrReport | null;
+  hd: HdStation | null;
   video: VideoReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;

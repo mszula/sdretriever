@@ -423,6 +423,38 @@ fn beside_fm(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths:
     }
 }
 
+/// Looks for HD Radio in the sidebands of the FM stations among `out`, and between what may be two of its sidebands that
+/// the sweep found on their own: their middles are 164 kHz from the station.
+fn hd_radio(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64], out: &mut [Identified]) {
+    const SIDE_HZ: f64 = 164e3;
+    let mut finder = None;
+    let mut found: Vec<(f64, Option<crate::hdradio::Station>)> = Vec::new();
+    let mut look = |hz: f64| -> Option<crate::hdradio::Station> {
+        if let Some((_, r)) = found.iter().find(|(at, _)| (hz - at).abs() < 50e3) {
+            return r.clone();
+        }
+        let finder = finder.get_or_insert_with(|| crate::hdradio::Finder::new(iq, fs));
+        let r = finder.as_ref().and_then(|f| f.report(iq, hz - center_hz));
+        found.push((hz, r.clone()));
+        r
+    };
+    for (o, off) in out.iter_mut().zip(offsets).filter(|(o, _)| o.classification.class.starts_with("fm_broadcast")) {
+        o.hd = look(o.channel_hz.or(o.freq_hz).unwrap_or(center_hz + off));
+    }
+    for ((o, off), w) in out.iter_mut().zip(offsets).zip(widths) {
+        let at = center_hz + off;
+        if !unproven(o.classification.class) || o.channel_hz.is_some() || *w > 500e3 || !(87e6..108.5e6).contains(&at) {
+            continue;
+        }
+        let places = [-SIDE_HZ, SIDE_HZ, 0.0].map(|d| ((at + d) / 100e3).round() * 100e3);
+        if let Some((hz, r)) = places.into_iter().find_map(|hz| Some((hz, look(hz)?))) {
+            let mut c = o.classification.clone();
+            classify::confirm_hd_radio(&mut c, &r);
+            *o = Identified { freq_hz: Some(hz), channel_hz: Some(hz), hd: Some(r), ..Identified::new(std::mem::take(&mut o.key), o.features.clone(), c) };
+        }
+    }
+}
+
 /// A name that no code or checksum bears out: from the features, or from the rhythm of speech.
 fn unproven(class: &str) -> bool {
     classify::by_features(class) || class.starts_with("ofdm") || matches!(class, "carrier" | "am" | "fm_wide" | "am_voice" | "am_broadcast" | "fm_voice")
@@ -504,6 +536,8 @@ struct Identified {
     drm: Option<crate::drm::Report>,
     /// CDR, China's digital radio: beside this FM station, or the signal this target is a part of.
     cdr: Option<crate::cdr::Report>,
+    /// HD Radio in the sidebands of this FM station, or the station that this target is a sideband of.
+    hd: Option<crate::hdradio::Station>,
     /// Analogue video, AM or FM: its lines, colour and sound. The picture is `PictureListener`'s.
     video: Option<crate::video::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
@@ -572,6 +606,7 @@ impl Identified {
             packet: None,
             drm: None,
             cdr: None,
+            hd: None,
             video: None,
             freq_hz: None,
             channel_hz: None,
@@ -1323,7 +1358,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -1336,6 +1371,7 @@ impl Identifier {
             }
         }
         beside_fm(&iq, fs, center_hz, offsets, widths, &mut out);
+        hd_radio(&iq, fs, center_hz, offsets, widths, &mut out);
         // A camera's FM takes a dozen megahertz and has no edges, and its spectrum moves with the picture: a sweep makes
         // narrow pieces of it, and none is wide enough for its lines to show. So about the strongest piece that nobody
         // has named, all there is is looked at at once
@@ -2696,6 +2732,46 @@ impl RdsDecoder {
     }
 }
 
+/// HD Radio beside an FM station that is listened to, in its own worker too: the station's names, and what its
+/// programmes play.
+#[wasm_bindgen]
+pub struct HdRadioListener {
+    inner: crate::hdradio::Listener,
+}
+
+#[wasm_bindgen]
+impl HdRadioListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::hdradio::Listener::new(fs, offset_hz) }
+    }
+
+    /// Whether a stream at `fs` holds the whole of a station `offset_hz` from its middle.
+    pub fn fits(fs: f64, offset_hz: f64) -> bool {
+        crate::hdradio::fits(fs, offset_hz)
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    /// Null until a block of the station's information has passed its checksum.
+    pub fn station(&self) -> Result<JsValue, JsValue> {
+        self.inner.station().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's HD Radio, added onto a cs8 buffer that holds the FM station `offset_hz` from its middle.
+#[wasm_bindgen]
+pub fn add_hd_radio(cs8: &mut [u8], fs: f64, offset_hz: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::hdradio::synth::add_demo(&mut x, fs, offset_hz);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
 /// APRS on 144.800 MHz: IQ around the channel (`offset_hz` from the tuned frequency) in; stations and the recent
 /// packets out.
 #[wasm_bindgen]
@@ -3903,6 +3979,27 @@ mod demo_tests {
         let x: Vec<Complex32> = alone.iter().map(|v| v * 0.1).collect();
         let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &[at + 40e3 - centre], &[210e3], vec!["a".into()]);
         assert_eq!(is(&out[0]), ("cdr", Some(at), true), "{:?}", out[0].classification);
+    }
+
+    /// HD Radio in the sidebands of an FM station: the station keeps its name, a sideband that the sweep found on its own
+    /// is HD Radio, and the station next to it has none.
+    #[test]
+    fn hd_radio_is_read_beside_its_fm_station() {
+        let (fs, centre, at) = (2.28e6, 98.4e6, 98.7e6);
+        let mut cs8 = synth_fm(fs, 1.2, &[at - centre, -500e3], &[1, 2], 3);
+        add_hd_radio(&mut cs8, fs, at - centre);
+        let offsets = [at - centre, at + 164e3 - centre, at - 170e3 - centre, -500e3, -320e3];
+        let widths = [180e3, 70e3, 60e3, 180e3, 60e3];
+        let out = Identifier::new().identified(&cs8, fs, centre, &offsets, &widths, (0..5).map(|i| i.to_string()).collect());
+        let is = |o: &Identified| (o.classification.class, o.channel_hz, o.hd.as_ref().and_then(|h| h.name.clone()));
+        let name = Some("POP-FM".to_string());
+        assert_eq!(is(&out[0]), ("fm_broadcast", Some(at), name.clone()));
+        assert!(out[0].rds.is_some());
+        for o in &out[1..3] {
+            assert_eq!(is(o), ("hd_radio", Some(at), name.clone()), "{:?}", o.classification);
+        }
+        assert_eq!(is(&out[3]), ("fm_broadcast", Some(centre - 500e3), None));
+        assert_ne!(out[4].classification.class, "hd_radio");
     }
 
     /// Analogue TV in a UHF channel's capture names every piece of the channel; an FPV camera on 5.8 GHz in a wide

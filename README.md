@@ -78,7 +78,7 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) | station names, what is playing, live audio (not DRM's or CDR's), the pictures of DAB stations, the date and time that set radio-controlled clocks |
+| Radio | FM with RDS, HD Radio, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) | station names, what is playing, live audio (not HD Radio's, DRM's or CDR's), the pictures of DAB stations, the date and time that set radio-controlled clocks |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, switching channels across multiplexes (DVB-T on a HackRF or an RTL-SDR, the others on a HackRF); analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and GSM's messages to everybody |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |

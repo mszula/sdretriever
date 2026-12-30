@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { dmeName } from "../analogue.ts";
 import { cdrStations, cdrTitle } from "../cdr.ts";
+import { hdStations } from "../hdradio.ts";
 import { drmName } from "../drm.ts";
 import { isBtc } from "../btc.ts";
 import { nrBand } from "../carriers.ts";
@@ -360,7 +361,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
   switch (id) {
     case "radio": {
       for (const e of entries.filter((x) => x.identity?.class.startsWith("fm_broadcast")).sort(byStrength))
-        one(e, e.emitter?.label || e.rds?.ps.trim() || freqText(shownFreq(e)), freqText(shownFreq(e)));
+        one(e, e.emitter?.label || e.rds?.ps.trim() || e.identity!.hd?.name || freqText(shownFreq(e)), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dab)) {
         const n = e.identity!.dab!.services.filter((s) => s.label).length;
         one(e, e.identity!.dab!.ensemble ?? tr("DAB ensemble"), n ? trn(n, "{n} station", "{n} stations") : "DAB+");
@@ -368,6 +369,8 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.drm)) one(e, e.emitter?.label || drmName(e.identity!.drm!) || freqText(shownFreq(e)), "DRM");
       // often the same signal as an FM station above, so a key of its own
       for (const e of cdrStations(entries)) items.push({ key: `cdr${e.key}`, label: cdrTitle(e) ?? freqText(shownFreq(e)), sub: "CDR", entry: e });
+      // the sidebands of an FM station that was not found itself
+      for (const e of hdStations(entries).filter((x) => x.identity!.class === "hd_radio")) one(e, e.emitter?.label || e.identity!.hd!.name || freqText(shownFreq(e)), "HD Radio");
       for (const e of entries.filter((x) => x.identity?.class === "am_broadcast").sort(byStrength)) one(e, e.emitter?.label || freqText(shownFreq(e)), "AM");
       for (const id of new Set(beside.timecode)) items.push({ key: `t${id}`, label: id, sub: tr("time signal") });
       return { headline: trn(items.length, "{n} station", "{n} stations"), items };

@@ -10,6 +10,7 @@ import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr.ts";
+import { hdPrograms, hdStations } from "../hdradio.ts";
 import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
@@ -161,14 +162,23 @@ function RadioSummary({ entries, selected }: Props) {
   const am = entries.filter((e) => e.identity?.class === "am_broadcast").sort(byFreq);
   const drm = entries.filter((e) => e.identity?.drm).sort(byFreq);
   const cdr = cdrStations(entries).sort(byFreq);
-  const none = !fm.length && !dab.length && !am.length && !drm.length && !cdr.length;
+  const hd = hdStations(entries).sort(byFreq);
+  const none = !fm.length && !dab.length && !am.length && !drm.length && !cdr.length && !hd.length;
   return (
     <>
       {none && <Nothing idle={tr("FM and DAB+ stations show up here. Start the scan.")} busy={tr("No station yet. Checking signals one by one.")} />}
       {fm.length > 0 && (
         <Part title={tr("FM stations")} note={trn(fm.length, "{n} station", "{n} stations")}>
           <CannotPlay entries={fm} />
-          <Rows selected={selected} items={fm.map((e) => ({ ...channel(e, "wfm", e.emitter?.label || e.rds?.ps.trim() || tr("Unnamed station")), sub: e.rds?.rt }))} />
+          <Rows selected={selected} items={fm.map((e) => ({ ...channel(e, "wfm", e.emitter?.label || e.rds?.ps.trim() || e.identity!.hd?.name || tr("Unnamed station")), sub: e.rds?.rt }))} />
+        </Part>
+      )}
+      {hd.length > 0 && (
+        <Part title="HD Radio" note={trn(hd.length, "{n} station", "{n} stations")}>
+          <Rows
+            selected={selected}
+            items={hd.map((e) => ({ ...rowOf(e), name: e.emitter?.label || e.identity!.hd!.name || freqText(shownFreq(e)), sub: hdPrograms(e.identity!.hd!) || undefined }))}
+          />
         </Part>
       )}
       {dab.map((e) => (

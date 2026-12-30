@@ -101,167 +101,227 @@
 12789.733 send {"type":"listen","freqHz":100300000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
 12789.983 usb: 48 commands, 3 reads, 09093964a5
 12902.632 rds.worker starts
-12902.632 rds.worker type=start rate=228000
+12902.632 rds.worker type=start rate=228000 iq=…
 12902.632 post type=listening freqHz=100300000
 12902.632 usb: 2 commands, 4 reads, a1c4190994
 12931.876 rds.worker type=mpx samples=[Float32Array 26216]
+12931.876 rds.worker type=iq cs8=[Uint8Array 131072]
 12931.876 post type=listenRds station=null powerDb=-14.10 open=true
 12931.876 usb: 0 commands, 1 reads, d3713c7e82
 12960.620 post type=live start=443 values=[Float32Array 296]
 12960.620 rds.worker type=mpx samples=[Float32Array 26216]
+12960.620 rds.worker type=iq cs8=[Uint8Array 131072]
 12960.620 usb: 0 commands, 1 reads, d3713c7e82
 12989.363 rds.worker type=mpx samples=[Float32Array 26212]
+12989.363 rds.worker type=iq cs8=[Uint8Array 131072]
 12989.363 usb: 0 commands, 1 reads, d3713c7e82
 13018.107 rds.worker type=mpx samples=[Float32Array 26216]
+13018.107 rds.worker type=iq cs8=[Uint8Array 131072]
 13018.107 post type=audio samples=[Float32Array 20972] rate=45600
 13018.107 usb: 0 commands, 1 reads, d3713c7e82
 13046.851 rds.worker type=mpx samples=[Float32Array 26212]
+13046.851 rds.worker type=iq cs8=[Uint8Array 131072]
 13046.851 usb: 0 commands, 1 reads, d3713c7e82
 13075.595 rds.worker type=mpx samples=[Float32Array 26216]
+13075.595 rds.worker type=iq cs8=[Uint8Array 131072]
 13075.595 usb: 0 commands, 1 reads, d3713c7e82
 13104.339 rds.worker type=mpx samples=[Float32Array 26216]
+13104.339 rds.worker type=iq cs8=[Uint8Array 131072]
 13104.339 usb: 0 commands, 1 reads, d3713c7e82
 13133.083 rds.worker type=mpx samples=[Float32Array 26212]
+13133.083 rds.worker type=iq cs8=[Uint8Array 131072]
 13133.083 post type=audio samples=[Float32Array 20972] rate=45600
 13133.083 usb: 0 commands, 1 reads, d3713c7e82
 13161.827 rds.worker type=mpx samples=[Float32Array 26216]
+13161.827 rds.worker type=iq cs8=[Uint8Array 131072]
 13161.827 usb: 0 commands, 1 reads, d3713c7e82
 13190.570 rds.worker type=mpx samples=[Float32Array 26212]
+13190.570 rds.worker type=iq cs8=[Uint8Array 131072]
 13190.570 post type=listenRds station=null powerDb=-14.09 open=true
 13190.570 usb: 0 commands, 1 reads, d3713c7e82
 13219.314 post type=live start=443 values=[Float32Array 296]
 13219.314 rds.worker type=mpx samples=[Float32Array 26216]
+13219.314 rds.worker type=iq cs8=[Uint8Array 131072]
 13219.314 usb: 0 commands, 1 reads, d3713c7e82
 13248.058 rds.worker type=mpx samples=[Float32Array 26216]
+13248.058 rds.worker type=iq cs8=[Uint8Array 131072]
 13248.058 post type=audio samples=[Float32Array 20972] rate=45600
 13248.058 usb: 0 commands, 1 reads, d3713c7e82
 13276.802 rds.worker type=mpx samples=[Float32Array 26212]
+13276.802 rds.worker type=iq cs8=[Uint8Array 131072]
 13276.802 usb: 0 commands, 1 reads, d3713c7e82
 13305.546 rds.worker type=mpx samples=[Float32Array 26216]
+13305.546 rds.worker type=iq cs8=[Uint8Array 131072]
 13305.546 usb: 0 commands, 1 reads, d3713c7e82
 13334.290 rds.worker type=mpx samples=[Float32Array 26212]
+13334.290 rds.worker type=iq cs8=[Uint8Array 131072]
 13334.290 usb: 0 commands, 1 reads, d3713c7e82
 13363.034 rds.worker type=mpx samples=[Float32Array 26216]
+13363.034 rds.worker type=iq cs8=[Uint8Array 131072]
 13363.034 post type=audio samples=[Float32Array 20972] rate=45600
 13363.034 usb: 0 commands, 1 reads, d3713c7e82
 13391.777 rds.worker type=mpx samples=[Float32Array 26216]
+13391.777 rds.worker type=iq cs8=[Uint8Array 131072]
 13391.777 usb: 0 commands, 1 reads, d3713c7e82
 13420.521 rds.worker type=mpx samples=[Float32Array 26212]
+13420.521 rds.worker type=iq cs8=[Uint8Array 131072]
 13420.521 usb: 0 commands, 1 reads, d3713c7e82
 13449.265 rds.worker type=mpx samples=[Float32Array 26216]
+13449.265 rds.worker type=iq cs8=[Uint8Array 131072]
 13449.265 post type=listenRds station=null powerDb=-14.09 open=true
 13449.265 usb: 0 commands, 1 reads, d3713c7e82
 13478.009 post type=live start=443 values=[Float32Array 296]
 13478.009 rds.worker type=mpx samples=[Float32Array 26212]
+13478.009 rds.worker type=iq cs8=[Uint8Array 131072]
 13478.009 post type=audio samples=[Float32Array 20972] rate=45600
 13478.009 usb: 0 commands, 1 reads, d3713c7e82
 13506.753 rds.worker type=mpx samples=[Float32Array 26216]
+13506.753 rds.worker type=iq cs8=[Uint8Array 131072]
 13506.753 usb: 0 commands, 1 reads, d3713c7e82
 13535.497 rds.worker type=mpx samples=[Float32Array 26216]
+13535.497 rds.worker type=iq cs8=[Uint8Array 131072]
 13535.497 usb: 0 commands, 1 reads, d3713c7e82
 13564.241 rds.worker type=mpx samples=[Float32Array 26212]
+13564.241 rds.worker type=iq cs8=[Uint8Array 131072]
 13564.241 usb: 0 commands, 1 reads, d3713c7e82
 13592.984 rds.worker type=mpx samples=[Float32Array 26216]
+13592.984 rds.worker type=iq cs8=[Uint8Array 131072]
 13592.984 post type=audio samples=[Float32Array 20972] rate=45600
 13592.984 usb: 0 commands, 1 reads, d3713c7e82
 13621.728 rds.worker type=mpx samples=[Float32Array 26212]
+13621.728 rds.worker type=iq cs8=[Uint8Array 131072]
 13621.728 usb: 0 commands, 1 reads, d3713c7e82
 13650.472 rds.worker type=mpx samples=[Float32Array 26216]
+13650.472 rds.worker type=iq cs8=[Uint8Array 131072]
 13650.472 usb: 0 commands, 1 reads, d3713c7e82
 13679.216 rds.worker type=mpx samples=[Float32Array 26216]
+13679.216 rds.worker type=iq cs8=[Uint8Array 131072]
 13679.216 usb: 0 commands, 1 reads, d3713c7e82
 13689.733 send {"type":"listen","freqHz":100500000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
 13689.733 post type=audio samples=[Float32Array 15728] rate=45600
 13689.733 rds.worker type=stop
-13689.733 rds.worker type=start rate=228000
+13689.733 rds.worker type=start rate=228000 iq=…
 13689.733 post type=listening freqHz=100500000
 13707.960 rds.worker type=mpx samples=[Float32Array 26216]
+13707.960 rds.worker type=iq cs8=[Uint8Array 131072]
 13707.960 post type=listenRds station=null powerDb=-14.09 open=true
 13707.960 usb: 0 commands, 1 reads, d3713c7e82
 13736.704 post type=live start=443 values=[Float32Array 296]
 13736.704 rds.worker type=mpx samples=[Float32Array 26216]
+13736.704 rds.worker type=iq cs8=[Uint8Array 131072]
 13736.704 usb: 0 commands, 1 reads, d3713c7e82
 13765.448 rds.worker type=mpx samples=[Float32Array 26212]
+13765.448 rds.worker type=iq cs8=[Uint8Array 131072]
 13765.448 usb: 0 commands, 1 reads, d3713c7e82
 13794.191 rds.worker type=mpx samples=[Float32Array 26216]
+13794.191 rds.worker type=iq cs8=[Uint8Array 131072]
 13794.191 post type=audio samples=[Float32Array 20972] rate=45600
 13794.191 usb: 0 commands, 1 reads, d3713c7e82
 13822.935 rds.worker type=mpx samples=[Float32Array 26212]
+13822.935 rds.worker type=iq cs8=[Uint8Array 131072]
 13822.935 usb: 0 commands, 1 reads, d3713c7e82
 13851.679 rds.worker type=mpx samples=[Float32Array 26216]
+13851.679 rds.worker type=iq cs8=[Uint8Array 131072]
 13851.679 usb: 0 commands, 1 reads, d3713c7e82
 13880.423 rds.worker type=mpx samples=[Float32Array 26216]
+13880.423 rds.worker type=iq cs8=[Uint8Array 131072]
 13880.423 usb: 0 commands, 1 reads, d3713c7e82
 13909.167 rds.worker type=mpx samples=[Float32Array 26212]
+13909.167 rds.worker type=iq cs8=[Uint8Array 131072]
 13909.167 post type=audio samples=[Float32Array 20972] rate=45600
 13909.167 usb: 0 commands, 1 reads, d3713c7e82
 13937.911 rds.worker type=mpx samples=[Float32Array 26216]
+13937.911 rds.worker type=iq cs8=[Uint8Array 131072]
 13937.911 usb: 0 commands, 1 reads, d3713c7e82
 13966.655 rds.worker type=mpx samples=[Float32Array 26212]
+13966.655 rds.worker type=iq cs8=[Uint8Array 131072]
 13966.655 post type=listenRds station=null powerDb=-14.08 open=true
 13966.655 usb: 0 commands, 1 reads, d3713c7e82
 13995.398 post type=live start=443 values=[Float32Array 296]
 13995.398 rds.worker type=mpx samples=[Float32Array 26216]
+13995.398 rds.worker type=iq cs8=[Uint8Array 131072]
 13995.398 usb: 0 commands, 1 reads, d3713c7e82
 14024.142 rds.worker type=mpx samples=[Float32Array 26216]
+14024.142 rds.worker type=iq cs8=[Uint8Array 131072]
 14024.142 post type=audio samples=[Float32Array 20972] rate=45600
 14024.142 usb: 0 commands, 1 reads, d3713c7e82
 14052.886 rds.worker type=mpx samples=[Float32Array 26212]
+14052.886 rds.worker type=iq cs8=[Uint8Array 131072]
 14052.886 usb: 0 commands, 1 reads, d3713c7e82
 14081.630 rds.worker type=mpx samples=[Float32Array 26216]
+14081.630 rds.worker type=iq cs8=[Uint8Array 131072]
 14081.630 usb: 0 commands, 1 reads, d3713c7e82
 14089.733 send {"type":"listen","freqHz":105900000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
 14196.605 rds.worker type=stop
 14196.605 usb: 25 commands, 1 reads, 72186d7c32
-14242.940 rds.worker type=start rate=228000
+14242.940 rds.worker type=start rate=228000 iq=…
 14242.940 post type=listening freqHz=105900000
 14242.940 usb: 2 commands, 4 reads, a1c4190994
 14272.184 post type=live start=667 values=[Float32Array 296]
 14272.184 rds.worker type=mpx samples=[Float32Array 26216]
+14272.184 rds.worker type=iq cs8=[Uint8Array 131072]
 14272.184 post type=listenRds station=null powerDb=-21.66 open=true
 14272.184 usb: 0 commands, 1 reads, d3713c7e82
 14300.927 rds.worker type=mpx samples=[Float32Array 26216]
+14300.927 rds.worker type=iq cs8=[Uint8Array 131072]
 14300.927 usb: 0 commands, 1 reads, d3713c7e82
 14329.671 rds.worker type=mpx samples=[Float32Array 26212]
+14329.671 rds.worker type=iq cs8=[Uint8Array 131072]
 14329.671 usb: 0 commands, 1 reads, d3713c7e82
 14358.415 rds.worker type=mpx samples=[Float32Array 26216]
+14358.415 rds.worker type=iq cs8=[Uint8Array 131072]
 14358.415 post type=audio samples=[Float32Array 20972] rate=45600
 14358.415 usb: 0 commands, 1 reads, d3713c7e82
 14387.159 rds.worker type=mpx samples=[Float32Array 26212]
+14387.159 rds.worker type=iq cs8=[Uint8Array 131072]
 14387.159 usb: 0 commands, 1 reads, d3713c7e82
 14415.903 rds.worker type=mpx samples=[Float32Array 26216]
+14415.903 rds.worker type=iq cs8=[Uint8Array 131072]
 14415.903 usb: 0 commands, 1 reads, d3713c7e82
 14444.647 rds.worker type=mpx samples=[Float32Array 26216]
+14444.647 rds.worker type=iq cs8=[Uint8Array 131072]
 14444.647 usb: 0 commands, 1 reads, d3713c7e82
 14473.391 rds.worker type=mpx samples=[Float32Array 26212]
+14473.391 rds.worker type=iq cs8=[Uint8Array 131072]
 14473.391 post type=audio samples=[Float32Array 20972] rate=45600
 14473.391 usb: 0 commands, 1 reads, d3713c7e82
 14502.134 rds.worker type=mpx samples=[Float32Array 26216]
+14502.134 rds.worker type=iq cs8=[Uint8Array 131072]
 14502.134 usb: 0 commands, 1 reads, d3713c7e82
 14530.878 post type=live start=667 values=[Float32Array 296]
 14530.878 rds.worker type=mpx samples=[Float32Array 26212]
+14530.878 rds.worker type=iq cs8=[Uint8Array 131072]
 14530.878 post type=listenRds station=null powerDb=-21.62 open=true
 14530.878 usb: 0 commands, 1 reads, d3713c7e82
 14559.622 rds.worker type=mpx samples=[Float32Array 26216]
+14559.622 rds.worker type=iq cs8=[Uint8Array 131072]
 14559.622 usb: 0 commands, 1 reads, d3713c7e82
 14588.366 rds.worker type=mpx samples=[Float32Array 26216]
+14588.366 rds.worker type=iq cs8=[Uint8Array 131072]
 14588.366 post type=audio samples=[Float32Array 20972] rate=45600
 14588.366 usb: 0 commands, 1 reads, d3713c7e82
 14617.110 rds.worker type=mpx samples=[Float32Array 26212]
+14617.110 rds.worker type=iq cs8=[Uint8Array 131072]
 14617.110 usb: 0 commands, 1 reads, d3713c7e82
 14645.854 rds.worker type=mpx samples=[Float32Array 26216]
+14645.854 rds.worker type=iq cs8=[Uint8Array 131072]
 14645.854 usb: 0 commands, 1 reads, d3713c7e82
 14674.598 rds.worker type=mpx samples=[Float32Array 26212]
+14674.598 rds.worker type=iq cs8=[Uint8Array 131072]
 14674.598 usb: 0 commands, 1 reads, d3713c7e82
 14703.341 rds.worker type=mpx samples=[Float32Array 26216]
+14703.341 rds.worker type=iq cs8=[Uint8Array 131072]
 14703.341 post type=audio samples=[Float32Array 20972] rate=45600
 14703.341 usb: 0 commands, 1 reads, d3713c7e82
 14732.085 rds.worker type=mpx samples=[Float32Array 26216]
+14732.085 rds.worker type=iq cs8=[Uint8Array 131072]
 14732.085 usb: 0 commands, 1 reads, d3713c7e82
 14760.829 rds.worker type=mpx samples=[Float32Array 26212]
+14760.829 rds.worker type=iq cs8=[Uint8Array 131072]
 14760.829 usb: 0 commands, 1 reads, d3713c7e82
 14789.573 post type=live start=667 values=[Float32Array 296]
 14789.573 rds.worker type=mpx samples=[Float32Array 26216]
+14789.573 rds.worker type=iq cs8=[Uint8Array 131072]
 14789.573 post type=listenRds station=null powerDb=-21.61 open=true
 14789.573 usb: 0 commands, 1 reads, d3713c7e82
 14789.733 send {"type":"listen","freqHz":145500000,"settings":{"mode":"nfm","bandwidthHz":12500,"squelch":"auto","squelchDb":-60},"deemphasisUs":50}
@@ -590,65 +650,88 @@
 == listening that fails for good
 63889.934 send {"type":"listen","freqHz":100300000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
 63889.934 usb: 32 commands, 1 reads, c7875c8571
-63938.018 rds.worker type=start rate=228000
+63938.018 rds.worker type=start rate=228000 iq=…
 63938.018 post type=listening freqHz=100300000
 63938.018 usb: 2 commands, 4 reads, a1c4190994
 63967.262 post type=live start=443 values=[Float32Array 296]
 63967.262 rds.worker type=mpx samples=[Float32Array 26216]
+63967.262 rds.worker type=iq cs8=[Uint8Array 131072]
 63967.262 post type=listenRds station=null powerDb=-14.09 open=true
 63967.262 usb: 0 commands, 1 reads, d3713c7e82
 63996.006 rds.worker type=mpx samples=[Float32Array 26216]
+63996.006 rds.worker type=iq cs8=[Uint8Array 131072]
 63996.006 usb: 0 commands, 1 reads, d3713c7e82
 64024.750 rds.worker type=mpx samples=[Float32Array 26212]
+64024.750 rds.worker type=iq cs8=[Uint8Array 131072]
 64024.750 usb: 0 commands, 1 reads, d3713c7e82
 64053.494 rds.worker type=mpx samples=[Float32Array 26216]
+64053.494 rds.worker type=iq cs8=[Uint8Array 131072]
 64053.494 post type=audio samples=[Float32Array 20972] rate=45600
 64053.494 usb: 0 commands, 1 reads, d3713c7e82
 64082.237 rds.worker type=mpx samples=[Float32Array 26212]
+64082.237 rds.worker type=iq cs8=[Uint8Array 131072]
 64082.237 usb: 0 commands, 1 reads, d3713c7e82
 64110.981 rds.worker type=mpx samples=[Float32Array 26216]
+64110.981 rds.worker type=iq cs8=[Uint8Array 131072]
 64110.981 usb: 0 commands, 1 reads, d3713c7e82
 64139.725 rds.worker type=mpx samples=[Float32Array 26216]
+64139.725 rds.worker type=iq cs8=[Uint8Array 131072]
 64139.725 usb: 0 commands, 1 reads, d3713c7e82
 64168.469 rds.worker type=mpx samples=[Float32Array 26212]
+64168.469 rds.worker type=iq cs8=[Uint8Array 131072]
 64168.469 post type=audio samples=[Float32Array 20972] rate=45600
 64168.469 usb: 0 commands, 1 reads, d3713c7e82
 64197.213 rds.worker type=mpx samples=[Float32Array 26216]
+64197.213 rds.worker type=iq cs8=[Uint8Array 131072]
 64197.213 usb: 0 commands, 1 reads, d3713c7e82
 64225.957 post type=live start=443 values=[Float32Array 296]
 64225.957 rds.worker type=mpx samples=[Float32Array 26212]
+64225.957 rds.worker type=iq cs8=[Uint8Array 131072]
 64225.957 post type=listenRds station=null powerDb=-14.08 open=true
 64225.957 usb: 0 commands, 1 reads, d3713c7e82
 64254.701 rds.worker type=mpx samples=[Float32Array 26216]
+64254.701 rds.worker type=iq cs8=[Uint8Array 131072]
 64254.701 usb: 0 commands, 1 reads, d3713c7e82
 64283.444 rds.worker type=mpx samples=[Float32Array 26216]
+64283.444 rds.worker type=iq cs8=[Uint8Array 131072]
 64283.444 post type=audio samples=[Float32Array 20972] rate=45600
 64283.444 usb: 0 commands, 1 reads, d3713c7e82
 64312.188 rds.worker type=mpx samples=[Float32Array 26212]
+64312.188 rds.worker type=iq cs8=[Uint8Array 131072]
 64312.188 usb: 0 commands, 1 reads, d3713c7e82
 64340.932 rds.worker type=mpx samples=[Float32Array 26216]
+64340.932 rds.worker type=iq cs8=[Uint8Array 131072]
 64340.932 usb: 0 commands, 1 reads, d3713c7e82
 64369.676 rds.worker type=mpx samples=[Float32Array 26212]
+64369.676 rds.worker type=iq cs8=[Uint8Array 131072]
 64369.676 usb: 0 commands, 1 reads, d3713c7e82
 64398.420 rds.worker type=mpx samples=[Float32Array 26216]
+64398.420 rds.worker type=iq cs8=[Uint8Array 131072]
 64398.420 post type=audio samples=[Float32Array 20972] rate=45600
 64398.420 usb: 0 commands, 1 reads, d3713c7e82
 64427.164 rds.worker type=mpx samples=[Float32Array 26216]
+64427.164 rds.worker type=iq cs8=[Uint8Array 131072]
 64427.164 usb: 0 commands, 1 reads, d3713c7e82
 64455.908 rds.worker type=mpx samples=[Float32Array 26212]
+64455.908 rds.worker type=iq cs8=[Uint8Array 131072]
 64455.908 usb: 0 commands, 1 reads, d3713c7e82
 64484.651 post type=live start=443 values=[Float32Array 296]
 64484.651 rds.worker type=mpx samples=[Float32Array 26216]
+64484.651 rds.worker type=iq cs8=[Uint8Array 131072]
 64484.651 post type=listenRds station=null powerDb=-14.09 open=true
 64484.651 usb: 0 commands, 1 reads, d3713c7e82
 64513.395 rds.worker type=mpx samples=[Float32Array 26212]
+64513.395 rds.worker type=iq cs8=[Uint8Array 131072]
 64513.395 post type=audio samples=[Float32Array 20972] rate=45600
 64513.395 usb: 0 commands, 1 reads, d3713c7e82
 64542.139 rds.worker type=mpx samples=[Float32Array 26216]
+64542.139 rds.worker type=iq cs8=[Uint8Array 131072]
 64542.139 usb: 0 commands, 1 reads, d3713c7e82
 64570.883 rds.worker type=mpx samples=[Float32Array 26216]
+64570.883 rds.worker type=iq cs8=[Uint8Array 131072]
 64570.883 usb: 0 commands, 1 reads, d3713c7e82
 64599.627 rds.worker type=mpx samples=[Float32Array 26212]
+64599.627 rds.worker type=iq cs8=[Uint8Array 131072]
 64599.627 usb: 0 commands, 1 reads, d3713c7e82
 64600.027 rds.worker type=stop
 64600.027 usb: 216 commands, 1 reads, 7980634c0b
@@ -703,36 +786,47 @@
 == a stop in the middle of listening, a decoder and the sweep
 207776.427 send {"type":"listen","freqHz":100300000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
 207776.677 usb: 38 commands, 2 reads, d58a027c82
-207846.741 rds.worker type=start rate=228000
+207846.741 rds.worker type=start rate=228000 iq=…
 207846.741 post type=listening freqHz=100300000
 207846.741 usb: 2 commands, 4 reads, a1c4190994
 207875.985 post type=live start=443 values=[Float32Array 296]
 207875.985 rds.worker type=mpx samples=[Float32Array 26216]
+207875.985 rds.worker type=iq cs8=[Uint8Array 131072]
 207875.985 post type=listenRds station=null powerDb=-14.08 open=true
 207875.985 usb: 0 commands, 1 reads, d3713c7e82
 207904.729 rds.worker type=mpx samples=[Float32Array 26216]
+207904.729 rds.worker type=iq cs8=[Uint8Array 131072]
 207904.729 usb: 0 commands, 1 reads, d3713c7e82
 207933.473 rds.worker type=mpx samples=[Float32Array 26212]
+207933.473 rds.worker type=iq cs8=[Uint8Array 131072]
 207933.473 usb: 0 commands, 1 reads, d3713c7e82
 207962.216 rds.worker type=mpx samples=[Float32Array 26216]
+207962.216 rds.worker type=iq cs8=[Uint8Array 131072]
 207962.216 post type=audio samples=[Float32Array 20972] rate=45600
 207962.216 usb: 0 commands, 1 reads, d3713c7e82
 207990.960 rds.worker type=mpx samples=[Float32Array 26212]
+207990.960 rds.worker type=iq cs8=[Uint8Array 131072]
 207990.960 usb: 0 commands, 1 reads, d3713c7e82
 208019.704 rds.worker type=mpx samples=[Float32Array 26216]
+208019.704 rds.worker type=iq cs8=[Uint8Array 131072]
 208019.704 usb: 0 commands, 1 reads, d3713c7e82
 208048.448 rds.worker type=mpx samples=[Float32Array 26216]
+208048.448 rds.worker type=iq cs8=[Uint8Array 131072]
 208048.448 usb: 0 commands, 1 reads, d3713c7e82
 208077.192 rds.worker type=mpx samples=[Float32Array 26212]
+208077.192 rds.worker type=iq cs8=[Uint8Array 131072]
 208077.192 post type=audio samples=[Float32Array 20972] rate=45600
 208077.192 usb: 0 commands, 1 reads, d3713c7e82
 208105.936 rds.worker type=mpx samples=[Float32Array 26216]
+208105.936 rds.worker type=iq cs8=[Uint8Array 131072]
 208105.936 usb: 0 commands, 1 reads, d3713c7e82
 208134.680 post type=live start=443 values=[Float32Array 296]
 208134.680 rds.worker type=mpx samples=[Float32Array 26212]
+208134.680 rds.worker type=iq cs8=[Uint8Array 131072]
 208134.680 post type=listenRds station=null powerDb=-14.08 open=true
 208134.680 usb: 0 commands, 1 reads, d3713c7e82
 208163.424 rds.worker type=mpx samples=[Float32Array 26216]
+208163.424 rds.worker type=iq cs8=[Uint8Array 131072]
 208163.424 usb: 0 commands, 1 reads, d3713c7e82
 208176.427 send {"type":"stop"}
 208176.427 post type=stopped
@@ -944,136 +1038,188 @@
 236421.674 post type=captureFailed id=90 message=nothing received yet
 236421.674 send {"type":"listen","freqHz":98300000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
 236421.924 usb: 44 commands, 3 reads, 1abd95b9da
-236533.573 rds.worker type=start rate=228000
+236533.573 rds.worker type=start rate=228000 iq=…
 236533.573 post type=listening freqHz=98300000
 236533.573 usb: 2 commands, 4 reads, a1c4190994
 236562.816 post type=live start=363 values=[Float32Array 296]
 236562.816 rds.worker type=mpx samples=[Float32Array 26216]
+236562.816 rds.worker type=iq cs8=[Uint8Array 131072]
 236562.816 post type=listenRds station=null powerDb=-20.85 open=true
 236562.816 usb: 0 commands, 1 reads, d3713c7e82
 236591.560 rds.worker type=mpx samples=[Float32Array 26216]
+236591.560 rds.worker type=iq cs8=[Uint8Array 131072]
 236591.560 usb: 0 commands, 1 reads, d3713c7e82
 236620.304 rds.worker type=mpx samples=[Float32Array 26212]
+236620.304 rds.worker type=iq cs8=[Uint8Array 131072]
 236620.304 usb: 0 commands, 1 reads, d3713c7e82
 236649.048 rds.worker type=mpx samples=[Float32Array 26216]
+236649.048 rds.worker type=iq cs8=[Uint8Array 131072]
 236649.048 post type=audio samples=[Float32Array 20972] rate=45600
 236649.048 usb: 0 commands, 1 reads, d3713c7e82
 236677.792 rds.worker type=mpx samples=[Float32Array 26212]
+236677.792 rds.worker type=iq cs8=[Uint8Array 131072]
 236677.792 usb: 0 commands, 1 reads, d3713c7e82
 236706.536 rds.worker type=mpx samples=[Float32Array 26216]
+236706.536 rds.worker type=iq cs8=[Uint8Array 131072]
 236706.536 usb: 0 commands, 1 reads, d3713c7e82
 236735.280 rds.worker type=mpx samples=[Float32Array 26216]
+236735.280 rds.worker type=iq cs8=[Uint8Array 131072]
 236735.280 usb: 0 commands, 1 reads, d3713c7e82
 236764.023 rds.worker type=mpx samples=[Float32Array 26212]
+236764.023 rds.worker type=iq cs8=[Uint8Array 131072]
 236764.023 post type=audio samples=[Float32Array 20972] rate=45600
 236764.023 usb: 0 commands, 1 reads, d3713c7e82
 236792.767 rds.worker type=mpx samples=[Float32Array 26216]
+236792.767 rds.worker type=iq cs8=[Uint8Array 131072]
 236792.767 usb: 0 commands, 1 reads, d3713c7e82
 236821.511 post type=live start=363 values=[Float32Array 296]
 236821.511 rds.worker type=mpx samples=[Float32Array 26212]
+236821.511 rds.worker type=iq cs8=[Uint8Array 131072]
 236821.511 post type=listenRds station=null powerDb=-20.83 open=true
 236821.511 usb: 0 commands, 1 reads, d3713c7e82
 236850.255 rds.worker type=mpx samples=[Float32Array 26216]
+236850.255 rds.worker type=iq cs8=[Uint8Array 131072]
 236850.255 usb: 0 commands, 1 reads, d3713c7e82
 236878.999 rds.worker type=mpx samples=[Float32Array 26216]
+236878.999 rds.worker type=iq cs8=[Uint8Array 131072]
 236878.999 post type=audio samples=[Float32Array 20972] rate=45600
 236878.999 usb: 0 commands, 1 reads, d3713c7e82
 236907.743 rds.worker type=mpx samples=[Float32Array 26212]
+236907.743 rds.worker type=iq cs8=[Uint8Array 131072]
 236907.743 usb: 0 commands, 1 reads, d3713c7e82
 236936.487 rds.worker type=mpx samples=[Float32Array 26216]
+236936.487 rds.worker type=iq cs8=[Uint8Array 131072]
 236936.487 usb: 0 commands, 1 reads, d3713c7e82
 236965.230 rds.worker type=mpx samples=[Float32Array 26212]
+236965.230 rds.worker type=iq cs8=[Uint8Array 131072]
 236965.230 usb: 0 commands, 1 reads, d3713c7e82
 236993.974 rds.worker type=mpx samples=[Float32Array 26216]
+236993.974 rds.worker type=iq cs8=[Uint8Array 131072]
 236993.974 post type=audio samples=[Float32Array 20972] rate=45600
 236993.974 usb: 0 commands, 1 reads, d3713c7e82
 237022.718 rds.worker type=mpx samples=[Float32Array 26216]
+237022.718 rds.worker type=iq cs8=[Uint8Array 131072]
 237022.718 usb: 0 commands, 1 reads, d3713c7e82
 237051.462 rds.worker type=mpx samples=[Float32Array 26212]
+237051.462 rds.worker type=iq cs8=[Uint8Array 131072]
 237051.462 usb: 0 commands, 1 reads, d3713c7e82
 237080.206 post type=live start=363 values=[Float32Array 296]
 237080.206 rds.worker type=mpx samples=[Float32Array 26216]
+237080.206 rds.worker type=iq cs8=[Uint8Array 131072]
 237080.206 post type=listenRds station=null powerDb=-20.83 open=true
 237080.206 usb: 0 commands, 1 reads, d3713c7e82
 237108.950 rds.worker type=mpx samples=[Float32Array 26212]
+237108.950 rds.worker type=iq cs8=[Uint8Array 131072]
 237108.950 post type=audio samples=[Float32Array 20972] rate=45600
 237108.950 usb: 0 commands, 1 reads, d3713c7e82
 237137.694 rds.worker type=mpx samples=[Float32Array 26216]
+237137.694 rds.worker type=iq cs8=[Uint8Array 131072]
 237137.694 usb: 0 commands, 1 reads, d3713c7e82
 237166.437 rds.worker type=mpx samples=[Float32Array 26216]
+237166.437 rds.worker type=iq cs8=[Uint8Array 131072]
 237166.437 usb: 0 commands, 1 reads, d3713c7e82
 237195.181 rds.worker type=mpx samples=[Float32Array 26212]
+237195.181 rds.worker type=iq cs8=[Uint8Array 131072]
 237195.181 usb: 0 commands, 1 reads, d3713c7e82
 237223.925 rds.worker type=mpx samples=[Float32Array 26216]
+237223.925 rds.worker type=iq cs8=[Uint8Array 131072]
 237223.925 post type=audio samples=[Float32Array 20972] rate=45600
 237223.925 usb: 0 commands, 1 reads, d3713c7e82
 237252.669 rds.worker type=mpx samples=[Float32Array 26212]
+237252.669 rds.worker type=iq cs8=[Uint8Array 131072]
 237252.669 usb: 0 commands, 1 reads, d3713c7e82
 237281.413 rds.worker type=mpx samples=[Float32Array 26216]
+237281.413 rds.worker type=iq cs8=[Uint8Array 131072]
 237281.413 usb: 0 commands, 1 reads, d3713c7e82
 237310.157 rds.worker type=mpx samples=[Float32Array 26216]
+237310.157 rds.worker type=iq cs8=[Uint8Array 131072]
 237310.157 usb: 0 commands, 1 reads, d3713c7e82
 237338.901 post type=live start=363 values=[Float32Array 296]
 237338.901 rds.worker type=mpx samples=[Float32Array 26212]
+237338.901 rds.worker type=iq cs8=[Uint8Array 131072]
 237338.901 post type=audio samples=[Float32Array 20972] rate=45600
 237338.901 post type=listenRds station=null powerDb=-20.83 open=true
 237338.901 usb: 0 commands, 1 reads, d3713c7e82
 237367.644 rds.worker type=mpx samples=[Float32Array 26216]
+237367.644 rds.worker type=iq cs8=[Uint8Array 131072]
 237367.644 usb: 0 commands, 1 reads, d3713c7e82
 237396.388 rds.worker type=mpx samples=[Float32Array 26212]
+237396.388 rds.worker type=iq cs8=[Uint8Array 131072]
 237396.388 usb: 0 commands, 1 reads, d3713c7e82
 237425.132 rds.worker type=mpx samples=[Float32Array 26216]
+237425.132 rds.worker type=iq cs8=[Uint8Array 131072]
 237425.132 usb: 0 commands, 1 reads, d3713c7e82
 237453.876 rds.worker type=mpx samples=[Float32Array 26216]
+237453.876 rds.worker type=iq cs8=[Uint8Array 131072]
 237453.876 post type=audio samples=[Float32Array 20972] rate=45600
 237453.876 usb: 0 commands, 1 reads, d3713c7e82
 237482.620 rds.worker type=mpx samples=[Float32Array 26212]
+237482.620 rds.worker type=iq cs8=[Uint8Array 131072]
 237482.620 usb: 0 commands, 1 reads, d3713c7e82
 237511.364 rds.worker type=mpx samples=[Float32Array 26216]
+237511.364 rds.worker type=iq cs8=[Uint8Array 131072]
 237511.364 usb: 0 commands, 1 reads, d3713c7e82
 237540.108 rds.worker type=mpx samples=[Float32Array 26212]
+237540.108 rds.worker type=iq cs8=[Uint8Array 131072]
 237540.108 usb: 0 commands, 1 reads, d3713c7e82
 237568.851 rds.worker type=mpx samples=[Float32Array 26216]
+237568.851 rds.worker type=iq cs8=[Uint8Array 131072]
 237568.851 post type=audio samples=[Float32Array 20968] rate=45600
 237568.851 usb: 0 commands, 1 reads, d3713c7e82
 237597.595 post type=live start=363 values=[Float32Array 296]
 237597.595 rds.worker type=mpx samples=[Float32Array 26216]
+237597.595 rds.worker type=iq cs8=[Uint8Array 131072]
 237597.595 post type=listenRds station=null powerDb=-20.83 open=true
 237597.595 usb: 0 commands, 1 reads, d3713c7e82
 237626.339 rds.worker type=mpx samples=[Float32Array 26212]
+237626.339 rds.worker type=iq cs8=[Uint8Array 131072]
 237626.339 usb: 0 commands, 1 reads, d3713c7e82
 237655.083 rds.worker type=mpx samples=[Float32Array 26216]
+237655.083 rds.worker type=iq cs8=[Uint8Array 131072]
 237655.083 usb: 0 commands, 1 reads, d3713c7e82
 237683.827 rds.worker type=mpx samples=[Float32Array 26212]
+237683.827 rds.worker type=iq cs8=[Uint8Array 131072]
 237683.827 post type=audio samples=[Float32Array 20972] rate=45600
 237683.827 usb: 0 commands, 1 reads, d3713c7e82
 237712.571 rds.worker type=mpx samples=[Float32Array 26216]
+237712.571 rds.worker type=iq cs8=[Uint8Array 131072]
 237712.571 usb: 0 commands, 1 reads, d3713c7e82
 237741.315 rds.worker type=mpx samples=[Float32Array 26216]
+237741.315 rds.worker type=iq cs8=[Uint8Array 131072]
 237741.315 usb: 0 commands, 1 reads, d3713c7e82
 237770.058 rds.worker type=mpx samples=[Float32Array 26212]
+237770.058 rds.worker type=iq cs8=[Uint8Array 131072]
 237770.058 usb: 0 commands, 1 reads, d3713c7e82
 237798.802 rds.worker type=mpx samples=[Float32Array 26216]
+237798.802 rds.worker type=iq cs8=[Uint8Array 131072]
 237798.802 post type=audio samples=[Float32Array 20972] rate=45600
 237798.802 usb: 0 commands, 1 reads, d3713c7e82
 237827.546 rds.worker type=mpx samples=[Float32Array 26212]
+237827.546 rds.worker type=iq cs8=[Uint8Array 131072]
 237827.546 usb: 0 commands, 1 reads, d3713c7e82
 237856.290 post type=live start=363 values=[Float32Array 296]
 237856.290 rds.worker type=mpx samples=[Float32Array 26216]
+237856.290 rds.worker type=iq cs8=[Uint8Array 131072]
 237856.290 post type=listenRds station=null powerDb=-20.83 open=true
 237856.290 usb: 0 commands, 1 reads, d3713c7e82
 237885.034 rds.worker type=mpx samples=[Float32Array 26216]
+237885.034 rds.worker type=iq cs8=[Uint8Array 131072]
 237885.034 usb: 0 commands, 1 reads, d3713c7e82
 237913.778 rds.worker type=mpx samples=[Float32Array 26212]
+237913.778 rds.worker type=iq cs8=[Uint8Array 131072]
 237913.778 post type=audio samples=[Float32Array 20972] rate=45600
 237913.778 usb: 0 commands, 1 reads, d3713c7e82
 237942.522 rds.worker type=mpx samples=[Float32Array 26216]
+237942.522 rds.worker type=iq cs8=[Uint8Array 131072]
 237942.522 usb: 0 commands, 1 reads, d3713c7e82
 237971.266 rds.worker type=mpx samples=[Float32Array 26212]
+237971.266 rds.worker type=iq cs8=[Uint8Array 131072]
 237971.266 usb: 0 commands, 1 reads, d3713c7e82
 238000.009 rds.worker type=mpx samples=[Float32Array 26216]
+238000.009 rds.worker type=iq cs8=[Uint8Array 131072]
 238000.009 usb: 0 commands, 1 reads, d3713c7e82
 238028.753 rds.worker type=mpx samples=[Float32Array 26216]
+238028.753 rds.worker type=iq cs8=[Uint8Array 131072]
 238028.753 post type=audio samples=[Float32Array 20972] rate=45600
 238028.753 usb: 0 commands, 1 reads, d3713c7e82
 238033.573 send {"type":"keepLast","id":91,"bytes":1000000}

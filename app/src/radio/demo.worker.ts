@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_sarsat, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_sarsat, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
@@ -280,6 +280,8 @@ let listenTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Broadcast FM stations of the scene (the only ones the demo can synthesise as IQ). */
 const fmStations = () => SCENE.map((e, i) => ({ e, i })).filter(({ e }) => e.widthKhz === 180);
+/** The one called POP FM (synth_fm names them by their numbers) sends HD Radio too. */
+const hasHd = ({ i }: { i: number }) => i === 1;
 
 /** Where the demo's aircraft fly when the browser gives no position: Warsaw. */
 /** The demo gate remote (fixed-code OOK, pressed every 9 s): rtl_433 has no decoder for it, its analyser describes it. */
@@ -592,6 +594,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     Uint32Array.from(inBand, ({ i }) => i),
     id,
   );
+  for (const { e } of inBand.filter(hasHd)) add_hd_radio(cs8, fs, e.mhz * 1e6 - centerHz);
   captured(id, cs8, fs, centerHz, 20);
 }
 
@@ -704,6 +707,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
     settings.mode === "wfm"
       ? synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7)
       : synth_am(fs, 300e3, 9, 7);
+  if (settings.mode === "wfm" && hasHd(nearest)) add_hd_radio(buf, fs, 300e3);
   const c = new ListenChain(fs, freqHz - 300e3, freqHz, settings, deemphasisUs, rds, post);
   chain = c;
   const chunk = 262_144;

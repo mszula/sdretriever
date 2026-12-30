@@ -10,6 +10,7 @@ import { eotFacts, pagerFacts, pagerName } from "./paging.ts";
 import { station } from "./dsc.ts";
 import { cdrName, programmeName } from "./cdr.ts";
 import { drmName, serviceName } from "./drm.ts";
+import { hdPrograms } from "./hdradio.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
@@ -45,6 +46,7 @@ export function flagName(e: Entry): string | null {
   if (!i || e.family === "unknown" || e.family === "carrier") return null;
   const ps = e.rds?.ps.trim();
   if (ps) return ps;
+  if (i.hd?.name) return i.hd.name;
   if (i.dab?.ensemble) return i.dab.ensemble;
   if (e.family === "tv") return tvName(e);
   if (i.lte) {
@@ -74,6 +76,7 @@ export function flagName(e: Entry): string | null {
   if (i.eot?.units.length === 1) return tr("End of train {unit}", { unit: i.eot.units[0].unit });
   if (i.drm) return drmName(i.drm) ?? "DRM";
   if (i.class === "cdr") return (i.cdr && cdrName(i.cdr)) ?? "CDR";
+  if (i.class === "hd_radio") return "HD Radio";
   if (i.class === "fm_video") return tr("Analogue video");
   if (i.class === "btc") return "Bluetooth";
   if (i.ism?.devices.length) {
@@ -90,7 +93,7 @@ export function flagName(e: Entry): string | null {
 /** The full name of an entry, or null when nobody recognised or named it. The dial's name where it says as much. */
 export function entryName(e: Entry): string | null {
   const i = e.identity;
-  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
+  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
   return i ? classLabel(i, e.rds) : null;
 }
 
@@ -145,6 +148,7 @@ function readings(e: Entry): string {
   // the first label is the name already
   if (i.drm) return ["DRM", ...i.drm.services.map(serviceName).filter((n) => n !== drmName(i.drm!))].join(", ");
   if (i.class === "cdr" && i.cdr) return ["CDR", ...i.cdr.programmes.map(programmeName)].join(", ");
+  if (i.hd) return ["HD Radio", hdPrograms(i.hd)].filter(Boolean).join(", ");
   if (i.meteor) return trn(i.meteor.apids.length, "{n} instrument channel", "{n} instrument channels");
   if (i.orbcomm) return trn(i.orbcomm.satellites.length, "satellite {list}", "satellites {list}", { list: i.orbcomm.satellites.join(", ") });
   if (i.iridium?.satellites.length) return trn(i.iridium.satellites.length, "satellite {list}", "satellites {list}", { list: i.iridium.satellites.map((s) => s.id).join(", ") });

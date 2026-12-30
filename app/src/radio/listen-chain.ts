@@ -1,7 +1,7 @@
 // The listening chain shared by the radio workers: IQ in, audio and the channel's level out. Wide FM goes
-// through the broadcast demodulator (stereo pilot, de-emphasis, RDS in its own worker); everything else through
+// through the broadcast demodulator (stereo pilot, de-emphasis, RDS and HD Radio in their own worker); everything else through
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
-import { FmListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { FmListener, HdRadioListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { RdsClient } from "./rds-client.ts";
 import type { FromRadio, ListenSettings } from "./protocol.ts";
 
@@ -13,6 +13,8 @@ export class ListenChain {
   private pending: Float32Array[] = [];
   private pendingLen = 0;
   private lastStatus = 0;
+  /** The stream holds the station's HD Radio sidebands, if it has any. */
+  private hd = false;
   private readonly fs: number;
   readonly centerHz: number;
   private readonly deemphasisUs: number;
@@ -51,9 +53,11 @@ export class ListenChain {
     const s = this.settings;
     if (s.mode === "wfm") {
       const l = new FmListener(this.fs, off, this.deemphasisUs);
-      this.rds().start(l.mpx_rate());
+      this.hd = HdRadioListener.fits(this.fs, off);
+      this.rds().start(l.mpx_rate(), this.hd ? { fs: this.fs, offsetHz: off } : null);
       return l;
     }
+    this.hd = false;
     return new NarrowListener(this.fs, off, s.mode, s.bandwidthHz, s.squelch, s.squelchDb);
   }
 
@@ -80,6 +84,7 @@ export class ListenChain {
     const l = this.l;
     const a = l.push(cs8);
     if (l instanceof FmListener) this.rds().push(l.take_mpx());
+    if (this.hd) this.rds().pushIq(cs8);
     this.pending.push(a);
     this.pendingLen += a.length;
     if (this.pendingLen >= l.audio_rate() * CHUNK_S) this.flush();
@@ -90,6 +95,7 @@ export class ListenChain {
       this.post({
         type: "listenRds",
         station: fm ? this.rds().station : null,
+        ...(fm && this.rds().hd && { hd: this.rds().hd! }),
         powerDb: l.power_db(),
         open: fm || l.is_open(),
       });
