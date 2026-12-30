@@ -1,5 +1,5 @@
 //! A narrow stream out of a wide one, at a rate that suits a decoder exactly, and kept for as long as the decoder needs to
-//! go back. For FT8 and WSPR, which listen to a whole transmission before they read it, and take out what they have read.
+//! go back. For FT8, JS8 and WSPR, which listen to a whole transmission before they read it, and take out what they have read.
 
 use rustfft::num_complex::{Complex32, Complex64};
 
@@ -18,6 +18,43 @@ pub struct Narrow {
     pub stream: Vec<Complex32>,
     /// Samples dropped from its front.
     pub gone: u64,
+}
+
+/// What several narrow streams have in common: a part of a wide one that has them all, so that only one has to go through
+/// every sample. It keeps the time of the wide one.
+pub struct Part {
+    pub fs: f64,
+    pub center_hz: f64,
+    /// None where the stream isn't much wider than the part.
+    narrowing: Option<(Mixer, ComplexDecimator)>,
+    /// The first of the filter's samples are from before the beginning.
+    skip: usize,
+}
+
+impl Part {
+    /// From `lo_hz` to `hi_hz` of a stream of `fs` around `center_hz`.
+    pub fn new(fs: f64, center_hz: f64, (lo_hz, hi_hz): (f64, f64)) -> Self {
+        // what is folded onto the part comes from far enough for a short filter
+        let a = (fs / (4.0 * (hi_hz - lo_hz)).max(48e3)).floor() as usize;
+        if a < 2 {
+            return Self { fs, center_hz, narrowing: None, skip: 0 };
+        }
+        let (fs1, middle) = (fs / a as f64, (lo_hz + hi_hz) / 2.0);
+        let taps = lowpass(8 * a + 1, 0.5 * fs1, fs);
+        Self { fs: fs1, center_hz: middle, narrowing: Some((Mixer::new(middle - center_hz, fs), ComplexDecimator::new(taps, a))), skip: 4 }
+    }
+
+    pub fn push<'a>(&mut self, iq: &'a [Complex32]) -> std::borrow::Cow<'a, [Complex32]> {
+        let Some((mixer, first)) = &mut self.narrowing else { return iq.into() };
+        let mut x = iq.to_vec();
+        mixer.process(&mut x);
+        let mut out = Vec::new();
+        first.process(&x, &mut out);
+        let early = self.skip.min(out.len());
+        self.skip -= early;
+        out.drain(..early);
+        out.into()
+    }
 }
 
 impl Narrow {
@@ -109,4 +146,23 @@ fn average(x: &[Complex64], n: usize) -> Vec<Complex64> {
             (sums[b] - sums[a]) / (b - a) as f64
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_keeps_time_and_frequency() {
+        let fs = 2.28e6;
+        let mut p = Part::new(fs, 14.2e6, (14.07e6, 14.1e6));
+        // a tone that begins after 0.1 s
+        let x: Vec<Complex32> = (0..456_000).map(|i| if i < 228_000 { Complex32::default() } else { Complex32::from_polar(1.0, (std::f64::consts::TAU * (-119e3 * i as f64 / fs).fract()) as f32) }).collect();
+        let out: Vec<Complex32> = x.chunks(10_007).flat_map(|c| p.push(c).into_owned()).collect();
+        assert!(p.fs < 150e3 && (out.len() as f64 / p.fs - 0.2).abs() < 1e-4);
+        let start = out.iter().position(|v| v.norm() > 0.5).unwrap();
+        assert!((start as f64 / p.fs - 0.1).abs() < 1.0 / p.fs, "{start}");
+        let turn = (out[start + 100] * out[start + 99].conj()).arg() as f64 / std::f64::consts::TAU * p.fs;
+        assert!((p.center_hz + turn - 14.081e6).abs() < 20.0 && (out[start + 100].norm() - 1.0).abs() < 0.02, "{turn}");
+    }
 }

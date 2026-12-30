@@ -28,6 +28,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | SafetyNET over Inmarsat-C on 1537.1, 1537.7 and 1541.45 MHz: what satellites broadcast to ships on the open sea | `inmarsat.rs` | `inmarsat -- FILE.cs8 1541.3 2e6` |
 | Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
 | Radio amateurs' FT8 and FT4, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
+| Radio amateurs' JS8, 1.8-144 MHz: call signs, locators, how well stations hear each other, what they say to everybody | `js8.rs` with `ft8.rs`, `ft8_fec.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | SSTV, pictures sent as sound in single sideband and FM, the space station's among them: 26 modes | `sstv.rs` | `sstv -- FILE.cs8 145.7 2e6` writes the pictures; add MHz for another FM channel |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
@@ -288,7 +289,17 @@ is read every time at -20 dB, in three of four cases at -21 dB and in one of fiv
 in four of five cases at -31 dB. FT4 is read every time at -15 dB and in two of three cases at -17 dB. Ten minutes of
 noise gave no false FT8 or FT4, and eight hours no false WSPR.
 
-A call sign too long for the message is sent as a hash, and the app shows it once it has heard the whole one. The country
+JS8 is a chat with the signal of FT8 and the code that FT8 had at first, at four speeds: a message takes as many
+transmissions of 4 to 25 s as it needs. Stations send heartbeats by themselves and answer each other's with how well they
+heard them, so one says a lot about who hears whom. The decoder reads heartbeats, calls to everybody, commands with their
+numbers and text by letters, and puts a message together by its frequency and time. Text can also come as the numbers of
+words in a dictionary of 262,144, which the app doesn't have (6 MB): such a part is only marked with "…". What is said to
+one station is only mentioned, and so are messages left with a station for somebody; text to everybody or to a group is
+written down. The generator of the code follows from its checks and is the one that FT8 had then. On synthetic signals all
+are read at -19 dB and three in four at -21 dB; at the slow speed at -23 and -24 dB, at the fast one at -18 and -19 dB, at
+the turbo one at -15 and -16 dB. Eighty minutes of noise gave nothing false. No real one was heard yet.
+
+A call sign too long for the message of FT8 is sent as a hash, and the app shows it once it has heard the whole one. The country
 comes from the ITU's series (`callsigns.ts`), so it says who gave the call sign, and nothing for a station at sea. The
 place is the middle of a locator's square, about 100 km wide. The monitor goes from band to band, 20 m first, and stays
 on each for one whole transmission of WSPR, two minutes by the computer's clock, or stays on the band that was chosen. A

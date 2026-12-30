@@ -406,7 +406,7 @@ test("radio amateurs in a narrow recording", { skip }, async () => {
   assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz);
   host.send({ type: "hams", freqHz });
   const { summary } = await host.post("hams", 60_000, (m) => new Set(m.summary.stations.map((s) => s.mode)).size > 1);
-  assert.ok(summary.stations.every((s) => s.dial_hz === (s.mode === "ft4" ? 14_080e3 : 14_074e3)), JSON.stringify(summary));
+  assert.ok(summary.stations.every((s) => s.dial_hz === { ft8: 14_074e3, ft4: 14_080e3, js8: 14_078e3, wspr: 0 }[s.mode]), JSON.stringify(summary));
 });
 
 test("once its clock is known, its frequencies are on the true scale", { skip }, async () => {

@@ -332,10 +332,10 @@ export const decoders: Dict = {
   "{n} of 60 s": "{n} di 60 s",
   "waiting for a minute to begin": "attende l’inizio di un minuto",
 
-  // Radio amateurs in FT8, FT4 and WSPR
-  "Radio amateurs (FT8, FT4, WSPR)": "Radioamatori (FT8, FT4, WSPR)",
+  // Radio amateurs in FT8, FT4, JS8 and WSPR
+  "Radio amateurs (FT8, FT4, JS8, WSPR)": "Radioamatori (FT8, FT4, JS8, WSPR)",
   "Call signs, places and short messages that radio amateurs send across continents, read out of the noise.": "Nominativi, luoghi e brevi messaggi che i radioamatori inviano da un continente all’altro, letti nel rumore.",
-  "Monitor FT8, FT4 and WSPR": "Ascolta FT8, FT4 e WSPR",
+  "Monitor FT8, FT4, JS8 and WSPR": "Ascolta FT8, FT4, JS8 e WSPR",
   "reading radio amateurs on {band}": "legge i radioamatori su {band}",
   "Listening on {band}.": "In ascolto su {band}.",
   "Listening on {band}: {stations}, {countries}.": "In ascolto su {band}: {stations}, {countries}.",

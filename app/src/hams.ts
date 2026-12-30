@@ -1,16 +1,17 @@
-// Radio amateurs heard in a visit in FT8, FT4 and WSPR (dsp/src/hams.rs). Only from the monitor: a transmission lasts for
+// Radio amateurs heard in a visit in FT8, FT4, JS8 and WSPR (dsp/src/hams.rs). Only from the monitor: a transmission lasts for
 // 13 s, 5 s or two minutes, longer than the captures of recognition.
 import { num } from "./i18n.ts";
 import type { HamsSummary } from "./radio/protocol.ts";
 import { nearest, reaches, type Range } from "./radio/spec.ts";
 
-/** Where they meet on each band, FT8, FT4 and WSPR (the dials in ft8.rs and wspr.rs), by its wavelength in metres. */
+/** Where they meet on each band, FT8, FT4, JS8 and WSPR (the dials in ft8.rs, js8.rs and wspr.rs), by its wavelength in
+ *  metres. */
 const BANDS: [metres: number, ...dials: number[]][] = [
-  [2190, 136e3], [630, 474.2e3], [160, 1836.6e3, 1840e3], [80, 3568.6e3, 3573e3, 3575e3], [60, 5357e3],
-  [40, 7038.6e3, 7047.5e3, 7074e3], [30, 10_136e3, 10_138.7e3, 10_140e3], [20, 14_074e3, 14_080e3, 14_095.6e3],
-  [17, 18_100e3, 18_104e3, 18_104.6e3], [15, 21_074e3, 21_094.6e3, 21_140e3], [12, 24_915e3, 24_919e3, 24_924.6e3],
-  [10, 28_074e3, 28_124.6e3, 28_180e3], [6, 50.293e6, 50.313e6, 50.318e6, 50.323e6], [4, 70.091e6, 70.154e6],
-  [2, 144.17e6, 144.174e6, 144.489e6], [0.7, 432.174e6, 432.3e6], [0.23, 1296.174e6, 1296.5e6],
+  [2190, 136e3], [630, 474.2e3], [160, 1836.6e3, 1840e3, 1842e3], [80, 3568.6e3, 3573e3, 3575e3, 3578e3], [60, 5357e3],
+  [40, 7038.6e3, 7047.5e3, 7074e3, 7078e3], [30, 10_130e3, 10_136e3, 10_138.7e3, 10_140e3], [20, 14_074e3, 14_078e3, 14_080e3, 14_095.6e3],
+  [17, 18_100e3, 18_104e3, 18_104.6e3], [15, 21_074e3, 21_078e3, 21_094.6e3, 21_140e3], [12, 24_915e3, 24_919e3, 24_922e3, 24_924.6e3],
+  [10, 28_074e3, 28_078e3, 28_124.6e3, 28_180e3], [6, 50.293e6, 50.313e6, 50.318e6, 50.323e6], [4, 70.091e6, 70.154e6],
+  [2, 144.17e6, 144.174e6, 144.178e6, 144.489e6], [0.7, 432.174e6, 432.3e6], [0.23, 1296.174e6, 1296.5e6],
 ];
 
 /** The frequencies to ask a radio about, the busiest band's first. */
@@ -62,7 +63,7 @@ export function hadItsTurn(startedAt: number, now: number): boolean {
 /** Times in ms since the epoch. */
 export type HamStation = {
   call: string;
-  mode: "ft8" | "ft4" | "wspr";
+  mode: "ft8" | "ft4" | "js8" | "wspr";
   /** Where it was heard last. */
   hz: number;
   /** Against the noise in 2500 Hz, as amateurs give it. */
@@ -71,7 +72,7 @@ export type HamStation = {
   locator: string | null;
   /** dBm. */
   power: number | null;
-  /** The last message in FT8 or FT4. */
+  /** The last message in FT8, FT4 or JS8. */
   text: string | null;
   first: number;
   last: number;

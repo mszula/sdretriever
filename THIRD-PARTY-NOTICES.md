@@ -261,6 +261,8 @@ and where no specification is public, or it leaves a question open, they come fr
 - APRS: [Dire Wolf](https://github.com/wb2osz/direwolf)
 - FT8, FT4 and WSPR: [WSJT-X](https://github.com/WSJTX/wsjtx), GPL-3.0. The table of frequencies and the definition of
   WSPR come from it. Also [mfsk-core](https://docs.rs/mfsk-core) for FT4
+- JS8: [JS8Call](https://github.com/js8call/js8call) by Jordan Sherer, KN4CRD, GPL-3.0-or-later. The checks of its code,
+  the layout of its messages and the table of frequencies come from it.
 - BeiDou, QZSS and SBAS: [PocketSDR](https://github.com/tomojitakasu/PocketSDR) and
   [GNSS-SDR](https://github.com/gnss-sdr/gnss-sdr)
 - Iridium: [gr-iridium](https://github.com/muccc/gr-iridium) and

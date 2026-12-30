@@ -4000,7 +4000,7 @@ impl FaxTransmitter {
     }
 }
 
-/// Radio amateurs in FT8 and WSPR, on every channel of either that a stream holds.
+/// Radio amateurs in FT8, FT4, JS8 and WSPR, on every channel of each that a stream holds.
 #[wasm_bindgen]
 pub struct HamsListener {
     inner: crate::hams::Listener,

@@ -31,6 +31,8 @@ pub struct Message {
     pub report: Option<i32>,
     /// A call to everybody.
     pub cq: bool,
+    /// Only in JS8.
+    pub part: Option<crate::js8::Part>,
 }
 
 /// The call signs heard lately, the last at the end.

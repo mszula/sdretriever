@@ -8,6 +8,10 @@ pub fn has(r: &Row, bit: usize) -> bool {
     r[bit / 64] >> (bit % 64) & 1 == 1
 }
 
+pub fn set(r: &mut Row, bit: usize) {
+    r[bit / 64] |= 1 << (bit % 64);
+}
+
 pub fn flip(a: &mut Row, b: &Row) {
     a.iter_mut().zip(b).for_each(|(a, b)| *a ^= b);
 }

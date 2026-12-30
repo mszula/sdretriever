@@ -44,7 +44,7 @@ export type Visit = {
   safetynet?: SafetyMessage[];
   /** Radioteletype and Morse read while it was listened to, the latest first. */
   teletype?: TeletypeText[];
-  /** Radio amateurs heard in FT8, FT4 and WSPR, the latest first. */
+  /** Radio amateurs heard in FT8, FT4, JS8 and WSPR, the latest first. */
   hams?: HamStation[];
   /** Pictures sent as sound (SSTV), the latest first. */
   sstv?: SstvPicture[];

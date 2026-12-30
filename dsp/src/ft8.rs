@@ -12,16 +12,18 @@
 //! from one symbol alone and from two and three together, as their phases go on; and the code. What was read is made again
 //! and subtracted, and then what it covered is looked for.
 //!
+//! JS8 is the same with another code and other messages, and at four speeds (`js8.rs`).
+//!
 //! The programs of amateurs go by the clock, as everybody starts at a quarter of a minute. Here a start is looked for at any
 //! time, so neither the computer's clock nor a recording's has to be right.
 
 use std::f64::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustfft::num_complex::{Complex32, Complex64};
 use rustfft::{Fft, FftPlanner};
 
-use crate::ft8_fec::{self as fec, MESSAGE, WORD};
+use crate::ft8_fec::{self as fec, Code, MESSAGE, WORD};
 use crate::ft8_message::{self as message, Calls, Message};
 use crate::narrow::Narrow;
 
@@ -31,36 +33,39 @@ pub struct Mode {
     /// Where they meet: the frequency a radio for one sideband is set to, and the signals are up to 3 kHz above it. Most
     /// of them are in the table of WSJT-X.
     pub dials_hz: &'static [f64],
-    tones: usize,
-    tone_hz: f64,
-    symbol_s: f64,
-    symbols: usize,
+    pub(crate) tones: usize,
+    pub(crate) tone_hz: f64,
+    pub(crate) symbol_s: f64,
+    pub(crate) symbols: usize,
     /// The Costas arrays, and the symbols they begin with.
-    arrays: &'static [(usize, &'static [u8])],
+    pub(crate) arrays: &'static [(usize, &'static [u8])],
     /// Where the symbols are that carry the message, so many at each place.
-    blocks: &'static [usize],
+    pub(crate) blocks: &'static [usize],
     /// Bits a symbol, and the tone of each.
-    bits: usize,
-    gray: &'static [u8],
+    pub(crate) bits: usize,
+    pub(crate) gray: &'static [u8],
     /// The Gaussian that the frequency follows, in how many times narrower than a symbol it is.
-    bt: f64,
+    pub(crate) bt: f64,
     /// How long the strength goes up and down at the ends, in symbols.
-    ramp: f64,
+    pub(crate) ramp: f64,
     /// So many symbols together say how sure a bit is.
-    together: [usize; 3],
+    pub(crate) together: [usize; 3],
+    /// The code of its words, and what a message says.
+    pub(crate) code: &'static LazyLock<Code>,
+    pub(crate) read: fn(&[u8], &mut Calls) -> Option<Message>,
     /// What the message is mixed with, so that a call to everybody isn't a row of zeros.
-    mixed: Option<&'static [u8; MESSAGE]>,
+    pub(crate) mixed: Option<&'static [u8; MESSAGE]>,
     /// The rate its stream has at least, a whole number of samples a symbol.
-    rate: usize,
+    pub(crate) rate: usize,
     /// How long a piece is that is looked through at a time, with all of the signals that begin in it.
-    piece_s: f64,
+    pub(crate) piece_s: f64,
     /// Transmissions begin so often.
-    slot_s: f64,
+    pub(crate) slot_s: f64,
     /// Of the symbols of the arrays, so many have to be the strongest.
-    arrays_heard: usize,
+    pub(crate) arrays_heard: usize,
     /// A word found by trying the nearest ones has to have this much of the power on its tones: a real one at the limit of
     /// what can be read has 0.34 in FT8 and 0.5 in FT4, one made of noise up to 0.45 in FT4.
-    least: f32,
+    pub(crate) least: f32,
 }
 
 pub static FT8: Mode = Mode {
@@ -80,6 +85,8 @@ pub static FT8: Mode = Mode {
     bt: 2.0,
     ramp: 0.125,
     together: [1, 2, 3],
+    code: &fec::FT8,
+    read: read_ft8,
     mixed: None,
     rate: 6400,
     piece_s: 25.6,
@@ -102,6 +109,8 @@ pub static FT4: Mode = Mode {
     bt: 1.0,
     ramp: 1.0,
     together: [1, 2, 4],
+    code: &fec::FT8,
+    read: read_ft8,
     mixed: Some(&[
         0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1,
         0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1,
@@ -112,6 +121,10 @@ pub static FT4: Mode = Mode {
     arrays_heard: 8,
     least: 0.47,
 };
+
+fn read_ft8(bits: &[u8], calls: &mut Calls) -> Option<Message> {
+    message::read(bits.try_into().ok()?, calls)
+}
 
 /// The symbols of the message in one block.
 const BLOCK: usize = 29;
@@ -135,8 +148,7 @@ const PASSES: usize = 3;
 pub struct Decode {
     /// When it began, seconds of the stream.
     pub at_s: f64,
-    /// "ft8" or "ft4".
-    pub mode: &'static str,
+    pub mode: &'static Mode,
     pub dial_hz: f64,
     /// Its lowest tone above the dial, as programs show it.
     pub audio_hz: f64,
@@ -418,21 +430,22 @@ impl Channel {
         }
         let sure = mode.together.map(|n| bits(mode, &heard, n));
         // how much of all there is, is on the tones of a word
-        let share = |bits: &[u8; MESSAGE]| {
+        let share = |bits: &[u8]| {
             let (on, all) = heard.iter().zip(symbols(mode, bits)).fold((0.0, 0.0), |(on, all), (s, t)| (on + s[t as usize].norm_sqr(), all + s.iter().map(|v| v.norm_sqr()).sum::<f32>()));
             on / all
         };
-        let near = || sure.iter().find_map(|s| fec::decode_hard(s, NEAR)).filter(|bits| share(bits) > mode.least);
-        let bits = sure.iter().find_map(fec::decode).or_else(near)?;
+        let near = || sure.iter().find_map(|s| mode.code.decode_hard(s, NEAR)).filter(|bits| share(bits) > mode.least);
+        let bits = sure.iter().find_map(|s| mode.code.decode(s)).or_else(near)?;
         let tones = symbols(mode, &bits);
         let start = at as f64 * per as f64;
         // over half a second
         self.narrow.subtract(job.from as f64 + start, &wave(mode, &tones, middle + off, self.rate as f64), self.rate / 4);
-        if job.seen.iter().any(|s| s[..] == bits[..]) {
+        if job.seen.contains(&bits) {
             return None;
         }
-        job.seen.push(bits.to_vec());
-        let message = message::read(&mixed(mode, &bits), calls)?;
+        let message = (mode.read)(&mixed(mode, &bits), calls);
+        job.seen.push(bits);
+        let message = message?;
         let hz = middle + off;
         // its power, and that of the noise in one hertz
         let power = heard.iter().zip(&tones).map(|(s, &t)| s[t as usize].norm_sqr()).sum::<f32>() / mode.symbols as f32 / (OWN_SYMBOL * OWN_SYMBOL) as f32;
@@ -443,7 +456,7 @@ impl Channel {
         let since = self.slot.map_or(0.0, |s| (at_s - s + mode.slot_s / 2.0).rem_euclid(mode.slot_s) - mode.slot_s / 2.0);
         // most start together; one whose clock is wrong moves it a little
         self.slot = Some(self.slot.map_or(at_s, |s| s + since.clamp(-0.1, 0.1)).rem_euclid(mode.slot_s));
-        Some(Decode { at_s, mode: mode.name, dial_hz: self.dial_hz, audio_hz: hz + MIDDLE_HZ, db, message })
+        Some(Decode { at_s, mode, dial_hz: self.dial_hz, audio_hz: hz + MIDDLE_HZ, db, message })
     }
 }
 
@@ -487,18 +500,18 @@ fn bits(mode: &Mode, heard: &[Heard], n: usize) -> [f32; WORD] {
 }
 
 /// The message as it is mixed for sending, and back.
-fn mixed(mode: &Mode, message: &[u8; MESSAGE]) -> [u8; MESSAGE] {
-    mode.mixed.map_or(*message, |m| std::array::from_fn(|i| message[i] ^ m[i]))
+fn mixed(mode: &Mode, message: &[u8]) -> Vec<u8> {
+    message.iter().enumerate().map(|(i, b)| b ^ mode.mixed.map_or(0, |m| m[i])).collect()
 }
 
 /// The symbols of a message.
-pub fn tones(mode: &Mode, message: &[u8; MESSAGE]) -> Vec<u8> {
+pub fn tones(mode: &Mode, message: &[u8]) -> Vec<u8> {
     symbols(mode, &mixed(mode, message))
 }
 
 /// The symbols of a message that is mixed already.
-fn symbols(mode: &Mode, message: &[u8; MESSAGE]) -> Vec<u8> {
-    let word = fec::encode(message);
+fn symbols(mode: &Mode, message: &[u8]) -> Vec<u8> {
+    let word = mode.code.encode(message);
     let mut t = vec![0; mode.symbols];
     for (a, array) in mode.arrays {
         t[*a..a + array.len()].copy_from_slice(array);
@@ -541,7 +554,7 @@ pub fn wave(mode: &Mode, tones: &[u8], hz: f64, rate: f64) -> Vec<Complex32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     struct Noise(u32);
@@ -557,8 +570,8 @@ mod tests {
         }
     }
 
-    const FS: f64 = 48_000.0;
-    const CENTER: f64 = 14.085e6;
+    pub const FS: f64 = 48_000.0;
+    pub const CENTER: f64 = 14.085e6;
 
     fn dial(mode: &Mode) -> f64 {
         *mode.dials_hz.iter().find(|d| (14e6..15e6).contains(*d)).unwrap()
@@ -566,10 +579,16 @@ mod tests {
 
     /// Signals in noise of 1 in 2500 Hz: text, start, audio frequency, dB.
     fn air(mode: &Mode, seconds: f64, signals: &[(&str, f64, f64, f64)], seed: u32) -> Vec<Complex32> {
+        let signals: Vec<_> = signals.iter().map(|&(text, at, hz, db)| (message::write(text).unwrap().to_vec(), at, hz, db)).collect();
+        air_of(mode, seconds, &signals, seed)
+    }
+
+    /// The same with the bits of messages.
+    pub fn air_of(mode: &Mode, seconds: f64, signals: &[(Vec<u8>, f64, f64, f64)], seed: u32) -> Vec<Complex32> {
         let mut r = Noise(seed);
         let mut x: Vec<Complex32> = (0..(seconds * FS) as usize).map(|_| r.sample((FS / 2500.0).sqrt())).collect();
-        for &(text, at, hz, db) in signals {
-            let w = wave(mode, &tones(mode, &message::write(text).unwrap()), dial(mode) + hz - CENTER, FS);
+        for (bits, at, hz, db) in signals {
+            let w = wave(mode, &tones(mode, bits), dial(mode) + hz - CENTER, FS);
             let a = 10f64.powf(db / 20.0) as f32;
             let turn = Complex32::from_polar(a, (r.next() * TAU) as f32);
             w.iter().enumerate().for_each(|(k, w)| if let Some(x) = x.get_mut((at * FS) as usize + k) { *x += w * turn });
@@ -577,14 +596,14 @@ mod tests {
         x
     }
 
-    fn hear(mode: &'static Mode, x: &[Complex32]) -> Vec<Decode> {
+    pub fn hear(mode: &'static Mode, x: &[Complex32]) -> Vec<Decode> {
         let (mut c, mut calls, mut out) = (Channel::new(mode, FS, CENTER, dial(mode)), Calls::default(), Vec::new());
         x.chunks(12_000).for_each(|p| c.push(p, usize::MAX, &mut calls, &mut out));
         c.finish(&mut calls, &mut out);
         out
     }
 
-    fn texts(d: &[Decode]) -> Vec<&str> {
+    pub fn texts(d: &[Decode]) -> Vec<&str> {
         d.iter().map(|d| d.message.text.as_str()).collect()
     }
 

@@ -71,6 +71,7 @@ pub mod ism;
 pub mod homing;
 pub mod iridium;
 pub mod isdbt;
+pub mod js8;
 pub mod ldpc;
 pub mod lte;
 pub mod lte_cell;

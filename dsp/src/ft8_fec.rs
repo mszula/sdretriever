@@ -2,16 +2,43 @@
 //! Franke, Somerville and Taylor, "The FT4 and FT8 Communication Protocols" (QEX, July 2020) and the generator matrix
 //! that goes with it. The sparse checks a decoder needs are the 83 lightest words of its dual code: they were found from
 //! the generator, and that each bit comes in exactly three of them says that the generator is copied right.
+//!
+//! JS8 has words as long and another code (`js8.rs`), so what differs is in a description.
+
+use std::sync::LazyLock;
 
 use crate::osd::{self, Row};
 
 pub const MESSAGE: usize = 77;
 /// The message with its CRC.
-pub const INFO: usize = 91;
+const INFO: usize = 91;
 pub const WORD: usize = 174;
 const CHECKS: usize = WORD - INFO;
-/// No bit there: a check has six or seven.
-const N: u8 = 255;
+/// No bit there: a check has five to seven.
+pub const N: u8 = 255;
+
+/// Bits of a word that add up to zero.
+pub type Sum = [u8; 7];
+
+pub struct Code {
+    /// So many bits of a message, then its CRC, together from `at` on in a word; the others are parity bits.
+    message: usize,
+    at: usize,
+    sums: &'static [Sum],
+    crc: fn(&[u8]) -> u16,
+    /// The word of each bit of the message and its CRC alone.
+    rows: Vec<Row>,
+}
+
+pub static FT8: LazyLock<Code> = LazyLock::new(|| {
+    let row = |k: usize| {
+        let mut r = Row::default();
+        osd::set(&mut r, k);
+        GENERATOR.iter().enumerate().filter(|(_, g)| *g >> (91 - k) & 1 == 1).for_each(|(p, _)| osd::set(&mut r, INFO + p));
+        r
+    };
+    Code { message: MESSAGE, at: 0, sums: &SUMS, crc, rows: (0..INFO).map(row).collect() }
+});
 
 /// Which bits of the message and its CRC each parity bit adds up, the first bit the highest of 92, the last of them empty.
 const GENERATOR: [u128; CHECKS] = [
@@ -38,8 +65,7 @@ const GENERATOR: [u128; CHECKS] = [
     0x7bb38b2f0186d46643ae962, 0x2644ebadeb44b9467d1f42c, 0x608cc857594bfbb55d69600,
 ];
 
-/// Bits of a word that add up to zero.
-const SUMS: [[u8; 7]; CHECKS] = [
+const SUMS: [Sum; CHECKS] = [
     [0, 3, 51, 56, 85, 135, 151], [0, 25, 44, 79, 127, 146, N], [0, 32, 71, 105, 106, 156, N],
     [1, 26, 40, 60, 61, 114, 132], [1, 47, 73, 112, 127, 159, N], [1, 53, 85, 100, 134, 163, N],
     [2, 12, 47, 77, 94, 122, N], [2, 23, 29, 71, 103, 138, N], [2, 43, 79, 123, 126, 168, N],
@@ -83,78 +109,102 @@ fn crc(message: &[u8]) -> u16 {
     })
 }
 
-/// The whole word of a message.
-pub fn encode(message: &[u8]) -> [u8; WORD] {
-    let mut w = [0; WORD];
-    w[..MESSAGE].copy_from_slice(&message[..MESSAGE]);
-    let c = crc(message);
-    (0..14).for_each(|k| w[MESSAGE + k] = (c >> (13 - k)) as u8 & 1);
-    let info = w[..INFO].iter().enumerate().fold(0u128, |a, (k, &b)| a | (b as u128) << (91 - k));
-    for (p, g) in w[INFO..].iter_mut().zip(GENERATOR) {
-        *p = ((g & info).count_ones() & 1) as u8;
+impl Code {
+    /// A code whose parity bits come first, from its checks alone.
+    pub fn parity_first(message: usize, sums: &'static [Sum], crc: fn(&[u8]) -> u16) -> Self {
+        let mut checks: Vec<Row> = sums
+            .iter()
+            .map(|s| {
+                let mut r = Row::default();
+                s.iter().filter(|&&k| k != N).for_each(|&k| osd::set(&mut r, k as usize));
+                r
+            })
+            .collect();
+        // each check with one parity bit of its own
+        for p in 0..checks.len() {
+            let own = (p..checks.len()).find(|&i| osd::has(&checks[i], p)).expect("the parity bits follow from the others");
+            checks.swap(p, own);
+            let row = checks[p];
+            checks.iter_mut().enumerate().filter(|(i, r)| *i != p && osd::has(r, p)).for_each(|(_, r)| osd::flip(r, &row));
+        }
+        let row = |k: usize| {
+            let mut r = Row::default();
+            osd::set(&mut r, k);
+            checks.iter().enumerate().filter(|(_, c)| osd::has(c, k)).for_each(|(p, _)| osd::set(&mut r, p));
+            r
+        };
+        Self { message, at: sums.len(), sums, crc, rows: (sums.len()..WORD).map(row).collect() }
     }
-    w
-}
 
-/// A message whose CRC holds. One of zeros alone holds, too, and is nobody's.
-fn checked(word: &[u8; WORD]) -> Option<[u8; MESSAGE]> {
-    let m: [u8; MESSAGE] = word[..MESSAGE].try_into().unwrap();
-    let c = word[MESSAGE..INFO].iter().fold(0u16, |a, &b| a << 1 | b as u16);
-    (c == crc(&m) && m.iter().any(|&b| b == 1)).then_some(m)
-}
-
-/// `soft` is how sure each bit is, a natural logarithm of odds, positive for 0. By belief propagation.
-pub fn decode(soft: &[f32; WORD]) -> Option<[u8; MESSAGE]> {
-    /// More doesn't help: what isn't there by then goes round in circles.
-    const ROUNDS: usize = 30;
-    let mut to_check = [[0f32; 7]; CHECKS];
-    for (row, s) in to_check.iter_mut().zip(&SUMS) {
-        (0..7).filter(|&j| s[j] != N).for_each(|j| row[j] = soft[s[j] as usize]);
+    fn info(&self) -> usize {
+        self.rows.len()
     }
-    let mut best = CHECKS;
-    let mut stuck = 0;
-    for _ in 0..ROUNDS {
-        // what the other bits of a check say about each
-        let mut sum = *soft;
-        let mut said = [[0f32; 7]; CHECKS];
-        for ((said, row), s) in said.iter_mut().zip(&to_check).zip(&SUMS) {
-            let n = if s[6] == N { 6 } else { 7 };
-            let t: [f32; 7] = std::array::from_fn(|j| if j < n { (row[j] / 2.0).clamp(-9.0, 9.0).tanh() } else { 1.0 });
-            for j in 0..n {
-                let others: f32 = (0..n).filter(|&k| k != j).map(|k| t[k]).product();
-                said[j] = 2.0 * others.clamp(-0.999_999, 0.999_999).atanh();
-                sum[s[j] as usize] += said[j];
+
+    /// The whole word of a message.
+    pub fn encode(&self, message: &[u8]) -> [u8; WORD] {
+        let c = (self.crc)(&message[..self.message]);
+        let crc = (self.message..self.info()).map(|k| (c >> (self.info() - 1 - k)) as u8 & 1);
+        self.word(&message[..self.message].iter().copied().chain(crc).collect::<Vec<_>>())
+    }
+
+    /// The word of a message that has its CRC.
+    pub fn word(&self, info: &[u8]) -> [u8; WORD] {
+        let mut w = Row::default();
+        self.rows.iter().zip(info).filter(|&(_, &b)| b == 1).for_each(|(r, _)| osd::flip(&mut w, r));
+        std::array::from_fn(|k| osd::has(&w, k) as u8)
+    }
+
+    /// A message whose CRC holds. One of zeros alone holds, too, and is nobody's.
+    fn checked(&self, word: &[u8; WORD]) -> Option<Vec<u8>> {
+        let (m, c) = word[self.at..][..self.info()].split_at(self.message);
+        let c = c.iter().fold(0u16, |a, &b| a << 1 | b as u16);
+        (c == (self.crc)(m) && m.contains(&1)).then(|| m.to_vec())
+    }
+
+    /// `soft` is how sure each bit is, a natural logarithm of odds, positive for 0. By belief propagation.
+    pub fn decode(&self, soft: &[f32; WORD]) -> Option<Vec<u8>> {
+        /// More doesn't help: what isn't there by then goes round in circles.
+        const ROUNDS: usize = 30;
+        let n = |s: &Sum| s.iter().take_while(|&&k| k != N).count();
+        let mut to_check: Vec<[f32; 7]> = self.sums.iter().map(|s| std::array::from_fn(|j| if s[j] == N { 0.0 } else { soft[s[j] as usize] })).collect();
+        let mut said = vec![[0f32; 7]; self.sums.len()];
+        let mut best = self.sums.len();
+        let mut stuck = 0;
+        for _ in 0..ROUNDS {
+            // what the other bits of a check say about each
+            let mut sum = *soft;
+            for ((said, row), s) in said.iter_mut().zip(&to_check).zip(self.sums) {
+                let n = n(s);
+                let t: [f32; 7] = std::array::from_fn(|j| if j < n { (row[j] / 2.0).clamp(-9.0, 9.0).tanh() } else { 1.0 });
+                for j in 0..n {
+                    let others: f32 = (0..n).filter(|&k| k != j).map(|k| t[k]).product();
+                    said[j] = 2.0 * others.clamp(-0.999_999, 0.999_999).atanh();
+                    sum[s[j] as usize] += said[j];
+                }
+            }
+            let word: [u8; WORD] = std::array::from_fn(|k| (sum[k] < 0.0) as u8);
+            let wrong = self.sums.iter().filter(|s| s[..n(s)].iter().fold(0, |a, &k| a ^ word[k as usize]) == 1).count();
+            if wrong == 0 {
+                return self.checked(&word);
+            }
+            stuck = if wrong < best { 0 } else { stuck + 1 };
+            best = best.min(wrong);
+            if stuck > 5 && best > 15 {
+                return None;
+            }
+            for ((row, said), s) in to_check.iter_mut().zip(&said).zip(self.sums) {
+                (0..n(s)).for_each(|j| row[j] = sum[s[j] as usize] - said[j]);
             }
         }
-        let word: [u8; WORD] = std::array::from_fn(|k| (sum[k] < 0.0) as u8);
-        let wrong = SUMS.iter().filter(|s| s.iter().filter(|&&k| k != N).fold(0, |a, &k| a ^ word[k as usize]) == 1).count();
-        if wrong == 0 {
-            return checked(&word);
-        }
-        stuck = if wrong < best { 0 } else { stuck + 1 };
-        best = best.min(wrong);
-        if stuck > 5 && best > 15 {
-            return None;
-        }
-        for ((row, said), s) in to_check.iter_mut().zip(&said).zip(&SUMS) {
-            (0..7).filter(|&j| s[j] != N).for_each(|j| row[j] = sum[s[j] as usize] - said[j]);
-        }
+        None
     }
-    None
-}
 
-/// The word nearest to what was heard, for those that the other way doesn't find. There is one near anything, so it has to be
-/// `near` enough as well.
-pub fn decode_hard(soft: &[f32; WORD], near: f32) -> Option<[u8; MESSAGE]> {
-    let row = |k: usize| {
-        let mut r = Row::default();
-        let mut set = |bit: usize| r[bit / 64] |= 1 << (bit % 64);
-        set(k);
-        GENERATOR.iter().enumerate().filter(|(_, g)| *g >> (91 - k) & 1 == 1).for_each(|(p, _)| set(INFO + p));
-        r
-    };
-    let (word, _) = osd::nearest(soft, (0..INFO).map(row).collect(), 2, near)?;
-    checked(&std::array::from_fn(|k| osd::has(&word, k) as u8))
+    /// The word nearest to what was heard, for those that the other way doesn't find. There is one near anything, so it has
+    /// to be `near` enough as well.
+    pub fn decode_hard(&self, soft: &[f32; WORD], near: f32) -> Option<Vec<u8>> {
+        let (word, _) = osd::nearest(soft, self.rows.clone(), 2, near)?;
+        self.checked(&std::array::from_fn(|k| osd::has(&word, k) as u8))
+    }
 }
 
 #[cfg(test)]
@@ -185,7 +235,7 @@ mod tests {
     #[test]
     fn the_checks_are_those_of_the_generator() {
         for seed in 0..50 {
-            let w = encode(&message(seed));
+            let w = FT8.encode(&message(seed));
             assert!(SUMS.iter().all(|s| s.iter().filter(|&&k| k != N).fold(0, |a, &k| a ^ w[k as usize]) == 0));
         }
         let mut times = [0; WORD];
@@ -199,12 +249,12 @@ mod tests {
         let (mut plain, mut hard) = (0, 0);
         for seed in 0..60 {
             let m = message(seed);
-            let soft = over_noise(&encode(&m), 0.78, &mut r);
-            plain += (decode(&soft) == Some(m)) as u32;
-            hard += (decode_hard(&soft, 0.2) == Some(m)) as u32;
+            let soft = over_noise(&FT8.encode(&m), 0.78, &mut r);
+            plain += (FT8.decode(&soft).as_deref() == Some(&m[..])) as u32;
+            hard += (FT8.decode_hard(&soft, 0.2).as_deref() == Some(&m[..])) as u32;
             // near a codeword nothing else is found, and with noise a little stronger never something wrong
-            let worse = over_noise(&encode(&m), 0.95, &mut r);
-            assert!([decode(&worse), decode_hard(&worse, 0.2)].iter().all(|d| d.is_none_or(|d| d == m)), "{seed}");
+            let worse = over_noise(&FT8.encode(&m), 0.95, &mut r);
+            assert!([FT8.decode(&worse), FT8.decode_hard(&worse, 0.2)].into_iter().all(|d| d.is_none_or(|d| d == m)), "{seed}");
         }
         println!("{plain} and {hard} of 60");
         assert!(plain > 40 && hard > 40);
@@ -213,10 +263,10 @@ mod tests {
     #[test]
     fn a_wrong_bit_breaks_the_crc() {
         let m = message(3);
-        let mut w = encode(&m);
-        assert_eq!(checked(&w), Some(m));
+        let mut w = FT8.encode(&m);
+        assert_eq!(FT8.checked(&w), Some(m.to_vec()));
         w[40] ^= 1;
-        assert_eq!(checked(&w), None);
-        assert_eq!(checked(&[0; WORD]), None);
+        assert_eq!(FT8.checked(&w), None);
+        assert_eq!(FT8.checked(&[0; WORD]), None);
     }
 }

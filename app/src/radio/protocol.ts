@@ -96,7 +96,7 @@ export type ToRadio =
   /** Pause the sweep and receive weather charts on every channel of theirs in the stream around `freqHz` (faxStops). */
   | { type: "fax"; freqHz: number }
   | { type: "stopFax" }
-  /** Pause the sweep and read radio amateurs' FT8, FT4 and WSPR, whatever of them is in the stream around `freqHz`
+  /** Pause the sweep and read radio amateurs' FT8, FT4, JS8 and WSPR, whatever of them is in the stream around `freqHz`
    *  (hamsStops). */
   | { type: "hams"; freqHz: number }
   | { type: "stopHams" }
@@ -231,7 +231,7 @@ export type FromRadio =
    *  each once more when it is over. */
   | { type: "fax"; freqHz: number; summary: FaxSummary; images: FaxImage[]; seconds: number }
   | { type: "hamsListening"; freqHz: number | null }
-  /** Once a second while reading FT8, FT4 and WSPR around `freqHz`. */
+  /** Once a second while reading FT8, FT4, JS8 and WSPR around `freqHz`. */
   | { type: "hams"; freqHz: number; summary: HamsSummary; seconds: number }
   | { type: "sstvListening"; freqHz: number | null }
   /** Once a second while receiving SSTV around `freqHz`; `drawn`: the pictures that have grown, every few seconds. */
@@ -1865,10 +1865,10 @@ export type FaxSummary = {
 export type FaxImage = { id: number; width: number; height: number; grey: Uint8Array<ArrayBuffer> };
 
 /** dsp/src/hams.rs: Summary. Who was heard on this stream, the last at the end: `dial_hz` where their mode is on the band,
- *  `db` against the noise in 2500 Hz, `text` the last message in FT8 or FT4, `power_dbm` what WSPR says of the transmitter;
+ *  `db` against the noise in 2500 Hz, `text` the last message in FT8, FT4 or JS8, `power_dbm` what WSPR says of the transmitter;
  *  `read` counts the transmissions. */
 export type HamsSummary = {
-  stations: { call: string; mode: "ft8" | "ft4" | "wspr"; dial_hz: number; db: number; locator: string | null; power_dbm: number | null; text: string | null; count: number; first_s: number; last_s: number }[];
+  stations: { call: string; mode: "ft8" | "ft4" | "js8" | "wspr"; dial_hz: number; db: number; locator: string | null; power_dbm: number | null; text: string | null; count: number; first_s: number; last_s: number }[];
   read: number;
 };
 

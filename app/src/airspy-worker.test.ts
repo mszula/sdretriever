@@ -104,7 +104,7 @@ const SIGNALS = {
   timecode: () => on.fake.aired(187.75e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
   // 490 and 518 kHz
   navtex: () => on.fake.aired(504e3, 96_000, on.dsp.synth_navtex(96_000, 0, 12), 0.1),
-  // FT8, FT4 and WSPR on 20 m, from a full quarter of an hour on
+  // FT8, FT4, JS8 and WSPR on 20 m, from a full quarter of an hour on
   hams: () => on.fake.aired(14.085e6, 48_000, on.dsp.synth_hams(48_000, 0, 15), 0.1),
   // twelve seconds from the beginning of a picture on 145.8 MHz
   sstv() {
@@ -667,13 +667,13 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     await unplug();
   });
 
-  test(`${name}: radio amateurs in FT8 and FT4`, { skip }, async () => {
+  test(`${name}: radio amateurs in FT8, FT4 and JS8`, { skip }, async () => {
     const { radio, opened } = await open();
     const [freqHz] = hamsStops(opened);
     radio.onAir = [SIGNALS.hams()];
     host.send({ type: "hams", freqHz });
-    const { summary } = await host.post("hams", 40_000, (m) => ["ft8", "ft4"].every((mode) => m.summary.stations.some((s) => s.mode === mode)));
-    assert.ok(summary.stations.every((s) => s.dial_hz === (s.mode === "ft4" ? 14_080e3 : 14_074e3) && s.text?.includes(s.call)), JSON.stringify(summary));
+    const { summary } = await host.post("hams", 40_000, (m) => ["ft8", "ft4", "js8"].every((mode) => m.summary.stations.some((s) => s.mode === mode)));
+    assert.ok(summary.stations.every((s) => s.dial_hz === { ft8: 14_074e3, ft4: 14_080e3, js8: 14_078e3, wspr: 0 }[s.mode] && s.text?.includes(s.call)), JSON.stringify(summary));
     host.send({ type: "stopHams" });
     await unplug();
   });
