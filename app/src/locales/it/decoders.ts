@@ -639,7 +639,7 @@ export const decoders: Dict = {
   "{n} reply": { one: "{n} risposta", other: "{n} risposte" },
   "Ship calls (DSC)": "Chiamate di navi (DSC)",
   "Distress beacon (406 MHz)": "Radioboa di soccorso (406 MHz)",
-  "Homing signal of a distress beacon": "Segnale di localizzazione di una radioboa di soccorso",
+  "Distress beacon (homing)": "Radioboa di soccorso (localizzazione)",
   "tone sliding from {from} to {to} Hz, {rate} times a second": "tono che scivola da {from} a {to} Hz, {rate} volte al secondo",
   "Distress beacons": "Radioboe di soccorso",
   "The satellites of COSPAS-SARSAT listen for these and tell the rescuers.": "I satelliti di COSPAS-SARSAT le ascoltano e avvisano i soccorritori.",

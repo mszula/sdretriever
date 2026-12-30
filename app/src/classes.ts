@@ -93,7 +93,7 @@ const CLASS_LABELS: Record<string, string> = {
   get dsc() { return tr("Ship calls (DSC)"); },
   get mpt1327() { return tr("Trunked radio network (MPT 1327)"); },
   get sarsat() { return tr("Distress beacon (406 MHz)"); },
-  get homing() { return tr("Homing signal of a distress beacon"); },
+  get homing() { return tr("Distress beacon (homing)"); },
   get packet() { return tr("Packet radio (9600 bit/s)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",

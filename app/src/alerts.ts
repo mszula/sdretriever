@@ -35,7 +35,7 @@ export function alertsIn(r: Partial<Pick<Identified, "sarsat" | "homing" | "chan
   const warnings = cellMessages(mergePages(undefined, r.broadcasts, now)).filter((m) => m.kind === "alert");
   const all: Alert[] = [
     ...beacons.map((b): Alert => ({ kind: "distress", key: `sarsat ${beaconName(b)} ${b.country}`, title: tr("Call for help"), text: [beaconName(b), ...beaconFacts(b)].join(", ") })),
-    ...(r.homing?.distress ? [{ kind: "distress" as const, key: "homing", title: tr("Call for help"), text: `${tr("Homing signal of a distress beacon")}, ${formatFreq(r.channel_hz ?? 121.5e6, 1)}` }] : []),
+    ...(r.homing?.distress ? [{ kind: "distress" as const, key: "homing", title: tr("Call for help"), text: `${tr("Distress beacon (homing)")}, ${formatFreq(r.channel_hz ?? 121.5e6, 1)}` }] : []),
     ...calls.map((c): Alert => ({ kind: "distress", key: `dsc ${c.distress_of ?? c.from}`, title: tr("Call for help"), text: [c.from, ...dscFacts(c)].join(", ") })),
     ...warnings.map((m): Alert => ({ kind: "warning", key: `cell ${m.key}`, title: tr("Public warning"), text: m.text })),
     ...(r.wifi?.networks ?? []).flatMap((n) => drone(n.drone, n.bssid)),
