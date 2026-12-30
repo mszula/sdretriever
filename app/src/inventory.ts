@@ -40,6 +40,7 @@ import type { HamStation } from "./hams.ts";
 import { KEEP_PICTURES, pictureKey, type HeardPicture } from "./pictures.ts";
 import type { SstvPicture } from "./sstv.ts";
 import type { BeaconSaved } from "./sarsat.ts";
+import type { TrailsHeard } from "./trails.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -449,7 +450,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.sarsat || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.sarsat || !!v?.trails?.latest.length || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -982,6 +983,12 @@ export class Inventory {
   /** Distress beacons heard in the visit, as they stand. */
   async saveSarsat(sarsat: BeaconSaved[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), sarsat });
+  }
+
+  /** Meteors counted in a visit, as they stand. */
+  async saveTrails(id: number, trails: TrailsHeard) {
+    const v = this.visits.get(id);
+    if (v) await this.updateVisit(v, { last: Date.now(), trails });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */

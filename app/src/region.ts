@@ -43,6 +43,10 @@ export type Region = {
    *  default, 920.8 MHz at 500 kHz in the Americas and Oceania, 923.2 MHz at 125 kHz in East Asia, 866.2 MHz in India.
    *  Israel's 918.5 MHz is left out of Europe's. */
   fanet: number[];
+  /** A strong steady carrier that is on around the clock and out of the ground wave's reach for most: meteors give its
+   *  echoes. In Europe the French space surveillance radar GRAVES, near Dijon. The television carriers that served for
+   *  this elsewhere are off the air. */
+  echoes?: { hz: number; from: string };
   plan: PlanId;
 };
 
@@ -52,7 +56,7 @@ const VDL2_NORTH_AMERICA = [136.65e6, 136.7e6, 136.8e6, 136.975e6];
 const VDL2_ANY = [...new Set([...VDL2_NORTH_AMERICA, ...VDL2_EUROPE])].sort((a, b) => a - b);
 
 export const REGIONS: Region[] = [
-  { id: "europe", label: msg("Europe, Africa, Middle East"), aprsHz: 144.8e6, vdl2: VDL2_EUROPE, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6], lora: 868.3e6, fanet: [868.2e6], plan: "cept" },
+  { id: "europe", label: msg("Europe, Africa, Middle East"), aprsHz: 144.8e6, vdl2: VDL2_EUROPE, tv: "cept", tvTopHz: 694e6, ism: [433.92e6, 868.3e6], lora: 868.3e6, fanet: [868.2e6], echoes: { hz: 143.05e6, from: "GRAVES" }, plan: "cept" },
   { id: "north_america", label: msg("USA, Canada, Mexico"), aprsHz: 144.39e6, vdl2: VDL2_NORTH_AMERICA, tv: "atsc", tvTopHz: 608e6, ism: [315e6, 915e6, 433.92e6], lora: 905.5e6, fanet: [920.8e6], plan: "fcc" },
   { id: "latin_america", label: msg("Latin America"), aprsHz: 144.39e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6, 315e6], lora: 905.5e6, fanet: [920.8e6], plan: "world" },
   { id: "brazil", label: msg("Brazil"), aprsHz: 145.57e6, vdl2: VDL2_ANY, tv: "atsc", tvTopHz: 698e6, ism: [433.92e6, 915e6], lora: 917.5e6, fanet: [920.8e6], plan: "world" },

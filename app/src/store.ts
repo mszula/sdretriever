@@ -45,6 +45,7 @@ import { GNSS_BANDS, gnssCaptures, type GnssBand } from "./satellites.ts";
 import { readSignature, signedName } from "./atis.ts";
 import { BESIDE_HZ, joinSstv, MIN_ROWS, received, SSTV_HZ, SSTV_QUIET_S, sstvStops, type SstvPicture } from "./sstv.ts";
 import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
+import { addTrails, longer, type TrailsHeard } from "./trails.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -210,6 +211,7 @@ function alive(m: FromRadio): boolean {
     case "hams":
     case "sstv":
     case "sarsat":
+    case "trails":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -235,6 +237,7 @@ function alive(m: FromRadio): boolean {
     case "hamsListening":
     case "sstvListening":
     case "sarsatListening":
+    case "trailsListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -586,6 +589,24 @@ export type SarsatSession = {
   startedAt: number;
 };
 
+/** Counting meteors; they go to the visit (inventory.visit.trails) every minute and with every echo. */
+export type TrailsSession = {
+  radio: RadioId;
+  freqHz: number;
+  seconds: number;
+  live: boolean;
+  /** An echo is on the air. */
+  hearing: boolean;
+  /** The last minute of the spectrum, a column after another (trails.ts). */
+  strip: Uint8Array;
+  /** The visit they belong to, its meteors with this session's, and the seconds of listening they were last saved with. */
+  visit: number;
+  heard: TrailsHeard | undefined;
+  savedS: number;
+  /** When the echoes of the stream were, by its seconds: samples may get lost on the way. */
+  times: Map<number, number>;
+};
+
 /** Decoding AIS; the ships go on the visit's list (inventory.visit.ais). */
 export type AisSession = {
   radio: RadioId;
@@ -758,6 +779,7 @@ export type Snapshot = {
   hams: HamsSession | null;
   sstv: SstvSession | null;
   sarsat: SarsatSession | null;
+  trails: TrailsSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
@@ -911,6 +933,7 @@ class Store {
     hams: null,
     sstv: null,
     sarsat: null,
+    trails: null,
     ais: null,
     meteor: null,
     skyHeard: null,
@@ -1215,6 +1238,10 @@ class Store {
       void this.keepSarsat(s.sarsat);
       this.set({ sarsat: null });
     }
+    if (s.trails?.radio === id) {
+      void this.keepTrails(s.trails);
+      this.set({ trails: null });
+    }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1369,6 +1396,7 @@ class Store {
     if (s.hams?.radio === id) return "hams";
     if (s.sstv?.radio === id) return "sstv";
     if (s.sarsat?.radio === id) return "sarsat";
+    if (s.trails?.radio === id) return "trails";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1435,6 +1463,7 @@ class Store {
     if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
     if (this.snap.sstv?.radio === id && f !== "sstv") this.endSstv();
     if (this.snap.sarsat?.radio === id && f !== "sarsat") this.endSarsat();
+    if (this.snap.trails?.radio === id && f !== "trails") this.endTrails();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1844,6 +1873,32 @@ class Store {
         this.set({ sarsat: next });
         // one is too rare to lose
         if (m.summary.bursts > b.summary.bursts) void this.keepSarsat(next);
+        break;
+      }
+      case "trailsListening":
+        if (this.snap.trails?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepTrails(this.snap.trails);
+          this.set({ trails: null });
+          this.freed(id);
+        } else {
+          // the stream begins, or begins anew
+          this.set({ trails: { ...this.snap.trails, live: true, seconds: 0, savedS: 0, times: new Map() } });
+        }
+        break;
+      case "trails": {
+        const t = this.snap.trails;
+        const visit = this.inventory.visit;
+        if (t?.radio !== id || !visit) break;
+        const now = Date.now();
+        for (const e of m.news.echoes) t.times.set(e.at_s, Math.round(now - (m.seconds - e.at_s) * 1000));
+        // another session of the user's may have been opened meanwhile
+        const heard = addTrails(t.visit === visit.id ? t.heard : visit.trails, t.freqHz, m.news, Math.max(0, m.seconds - t.seconds), now, (s) => t.times.get(s) ?? NaN);
+        const next = { ...t, visit: visit.id, heard, seconds: m.seconds, hearing: m.hearing, strip: longer(t.strip, m.strip) };
+        const save = m.news.echoes.length + m.news.gone.length > 0 || m.seconds - t.savedS >= 60;
+        if (save) next.savedS = m.seconds;
+        this.set({ trails: next });
+        if (save) void this.keepTrails(next);
         break;
       }
       case "aisListening":
@@ -3007,7 +3062,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.sarsat, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -3829,6 +3884,46 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- meteors ----------
+
+  /** Counts meteors by the echoes of the region's carrier; the sweep pauses meanwhile. */
+  countMeteors() {
+    const to = region().echoes;
+    const cur = this.snap.trails;
+    if (!to) return;
+    const id = this.takeRadio("trails", to.hz, cur?.radio);
+    const visit = this.inventory.visit;
+    if (!id || !visit) return;
+    if (cur) {
+      void this.keepTrails(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopTrails" });
+    }
+    const heard = cur?.visit === visit.id ? cur.heard : visit.trails;
+    this.set({ trails: { radio: id, freqHz: to.hz, seconds: 0, live: false, hearing: false, strip: new Uint8Array(0), visit: visit.id, heard, savedS: 0, times: new Map() } });
+    this.toRadio(id, { type: "trails", freqHz: to.hz });
+  }
+
+  endTrails() {
+    const t = this.snap.trails;
+    if (!t) return;
+    this.toRadio(t.radio, { type: "stopTrails" });
+    void this.keepTrails(t);
+    this.set({ trails: null });
+    this.freed(t.radio);
+  }
+
+  /** The meteors of the visit, this session's among them. */
+  meteorsHeard(): TrailsHeard | undefined {
+    const [t, visit] = [this.snap.trails, this.inventory.visit];
+    return t && t.visit === visit?.id ? t.heard : visit?.trails;
+  }
+
+  private async keepTrails(t: TrailsSession) {
+    if (!t.heard) return;
+    await this.inventory.saveTrails(t.visit, t.heard);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -4122,7 +4217,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.sarsat || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -4432,6 +4527,7 @@ class Store {
     if (this.snap.hams) this.endHams();
     if (this.snap.sstv) this.endSstv();
     if (this.snap.sarsat) this.endSarsat();
+    if (this.snap.trails) this.endTrails();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

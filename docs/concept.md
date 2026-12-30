@@ -229,6 +229,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |
+| Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | our own (`trails.rs`) | R H, Airspy HF+ | exists, checked on synthetic signals only |
 | NOAA APT | 137 | nothing: the last one, NOAA-15, was switched off on 19.08.2025 | - | - | - |
 | ISS, cubesats | 145.8, 435-438 | SSTV, APRS, telemetry | SatNOGS DB | R H | medium |
 | Iridium | 1616-1626.5 | ring alerts: satellite, beams, height; pages counted (no phone identities or beam positions) | our own (`iridium.rs`), modelled on gr-iridium and iridium-toolkit | H R | exists, checked on synthetic signals; patch antenna |

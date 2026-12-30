@@ -1,8 +1,8 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
 // devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, weather
-// charts, distress beacons, radio amateurs and their pictures. A radio runs one at a time (radio-worker.ts), and a new one ends
+// charts, distress beacons, meteors, radio amateurs and their pictures. A radio runs one at a time (radio-worker.ts), and a new one ends
 // the one before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
@@ -34,6 +34,7 @@ import type {
   SarsatSummary,
   Sonde,
   TimecodeSummary,
+  TrailsNews,
   ToRadio,
   TvSystem,
   Vdl2Summary,
@@ -60,6 +61,7 @@ export const STATE = {
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
   sstv: (freqHz: number | null): FromRadio => ({ type: "sstvListening", freqHz }),
   sarsat: (freqHz: number | null): FromRadio => ({ type: "sarsatListening", freqHz }),
+  trails: (freqHz: number | null): FromRadio => ({ type: "trailsListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
   picture: (freqHz: number | null): FromRadio => ({ type: "picturing", freqHz }),
@@ -86,6 +88,7 @@ export const STOPS = {
   stopHams: "hams",
   stopSstv: "sstv",
   stopSarsat: "sarsat",
+  stopTrails: "trails",
   stopAis: "ais",
   stopMeteor: "meteor",
   stopPicture: "picture",
@@ -456,6 +459,12 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         tuning: () => faint(place(m.freqHz, rates.decoder)),
         make: ({ fs, centerHz }) => new SarsatListener(fs, centerHz),
         heard: (b) => ({ type: "sarsat", summary: b.summary() as SarsatSummary, seconds: b.seconds() }),
+      });
+    case "trails":
+      return decoding(kit, "trails", m.freqHz, {
+        tuning: () => faint(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new TrailsListener(fs, centerHz, m.freqHz),
+        heard: (t) => ({ type: "trails", news: t.news() as TrailsNews, strip: t.strip(), hearing: t.hearing(), seconds: t.seconds() }),
       });
     // both channels, the frequency halfway between them
     case "ais":

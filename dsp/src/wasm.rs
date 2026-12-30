@@ -3953,6 +3953,56 @@ pub fn synth_sarsat(fs: f64, center_hz: f64, start_s: f64, seconds: f64, lat: f6
     to_cs8(&x)
 }
 
+/// Meteors by the echoes of a carrier at `hz`, from a stream tuned to `center_hz`.
+#[wasm_bindgen]
+pub struct TrailsListener {
+    inner: crate::trails::Listener,
+}
+
+#[wasm_bindgen]
+impl TrailsListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64, hz: f64) -> Self {
+        Self { inner: crate::trails::Listener::new(fs, center_hz, hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    /// An echo is on the air right now.
+    pub fn hearing(&self) -> bool {
+        self.inner.hearing()
+    }
+
+    /// Echoes since the last time, and those given before that turned out to be none.
+    pub fn news(&mut self) -> Result<JsValue, JsValue> {
+        self.inner.take().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// Columns of the spectrum since the last time, from the lowest frequency up (trails.rs: ROWS, COLUMN_S).
+    pub fn strip(&mut self) -> Vec<u8> {
+        self.inner.strip()
+    }
+}
+
+/// The demo's meteor shower from `start_s`, as cs8 at `fs` around `center_hz`: echoes of a carrier at `hz`.
+#[wasm_bindgen]
+pub fn synth_trails(fs: f64, center_hz: f64, hz: f64, start_s: f64, seconds: f64) -> Vec<u8> {
+    let mut g = crate::voice::Lcg(start_s as u64 + 1);
+    let mut x: Vec<Complex32> = (0..(seconds * fs) as usize).map(|_| Complex32::new(0.05 * g.next(), 0.05 * g.next())).collect();
+    // what began in the ten seconds before may still last
+    let tens = (start_s / 10.0) as u64;
+    for m in (tens.saturating_sub(1)..=((start_s + seconds) / 10.0) as u64).flat_map(crate::trails::demo) {
+        crate::trails::add(&mut x, fs, hz - center_hz, start_s, &m);
+    }
+    to_cs8(&x)
+}
+
 /// AIS on both its channels, from a stream tuned to `center_hz`: ships, shore stations and buoys.
 #[wasm_bindgen]
 pub struct AisListener {

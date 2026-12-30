@@ -115,6 +115,7 @@ pub mod sweep;
 pub mod tetra;
 pub mod timecode;
 pub mod tmc;
+pub mod trails;
 pub mod turbo;
 pub mod tv;
 pub mod tv_live;

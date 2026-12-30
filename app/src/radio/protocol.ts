@@ -104,6 +104,9 @@ export type ToRadio =
   /** Pause the sweep and read distress beacons in their band, `freqHz` its middle. */
   | { type: "sarsat"; freqHz: number }
   | { type: "stopSarsat" }
+  /** Pause the sweep and count meteors, by the echoes of a carrier on `freqHz` that is too far away to be heard itself. */
+  | { type: "trails"; freqHz: number }
+  | { type: "stopTrails" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -227,6 +230,10 @@ export type FromRadio =
   | { type: "sarsatListening"; freqHz: number | null }
   /** Once a second while reading distress beacons. */
   | { type: "sarsat"; summary: SarsatSummary; seconds: number }
+  | { type: "trailsListening"; freqHz: number | null }
+  /** Once a second while counting meteors: what is new since the last one. `strip`: columns of the spectrum, a byte for
+   *  each of TRAILS_ROWS frequencies (trails.ts). */
+  | { type: "trails"; news: TrailsNews; strip: Uint8Array; hearing: boolean; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -1840,6 +1847,10 @@ export type SarsatBeacon = {
 
 /** dsp/src/sarsat.rs: Summary. Beacons, the latest at the end; times in seconds of the stream. */
 export type SarsatSummary = { beacons: (SarsatBeacon & { hz: number; db: number; bursts: number; first_s: number; last_s: number })[]; bursts: number };
+
+/** dsp/src/trails.rs: News. Echoes of meteors, times in seconds of the stream; `gone`: when those began that turned out to
+ *  come by the clock, which meteors don't. */
+export type TrailsNews = { echoes: { at_s: number; for_s: number; hz: number; db: number }[]; gone: number[] };
 
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
  *  "base" a shore station, "aton" a buoy or a lighthouse, "sar" a rescue aircraft. */

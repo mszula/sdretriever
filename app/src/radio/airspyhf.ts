@@ -15,7 +15,7 @@ export const AIRSPYHF: RadioSpec = {
   usb: AIRSPYHF_USB_FILTERS,
   // Narrow signals up to 260 MHz, in at most 912 kS/s. Not the decoders above that, and not ACARS: its channels lie
   // further apart than the band is wide, so some would be missing.
-  features: new Set(["listen", "capture", "record", "aprs", "dmr", "vdl2", "hfdl", "navtex", "fax", "hams", "ais", "meteor", "sstv", "timecode"]),
+  features: new Set(["listen", "capture", "record", "aprs", "dmr", "vdl2", "hfdl", "navtex", "fax", "hams", "ais", "trails", "meteor", "sstv", "timecode"]),
   sweep: SOFTWARE_SWEEP,
   capture: {
     // 912 kS/s is 2 × 456 kHz, so FM decimates evenly; ±345 kHz of it is good even where the firmware has only 768 kS/s

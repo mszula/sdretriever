@@ -652,6 +652,7 @@ Wi-Fi NAN or Bluetooth long range.
 | Navigation satellites: GPS, Galileo, BeiDou, QZSS and SBAS on 1575.42 MHz, BeiDou also on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
+| Meteors, by the echoes of the radar GRAVES on 143.050 MHz (Europe): when, how long, how strong | `trails.rs` | `trails -- FILE.cs8 143 240e3 143.05` |
 
 The whole airband goes through one transform of 16384 bins, from which each open channel is cut out, so ten of them cost
 hardly more than one. A channel opens on its carrier: a line that holds most of the power around it, which VDL2 has not.
@@ -834,6 +835,22 @@ band. On 1030 MHz the interrogations of secondary radar have their own pattern, 
 for mode C, a long one for mode S. A radar whose features fit none of these is a pulse radar and no more. It has been
 checked on synthetic radars only, with noise, a frequency offset, clock drift and sidelobes: no recording here has a
 real one.
+
+A meteor leaves a trail of ionised air some 100 km up, and for a moment, or for some seconds, VHF comes back from it. In
+Europe the French space surveillance radar GRAVES sends a steady carrier on 143.050 MHz around the clock, so far from most
+listeners that they hear it only that way. `trails.rs` counts those echoes. It isn't a decoder: nothing in an echo says
+that it is one, so the monitor on the Aviation page has to be started, and recognition never names a signal by it. The
+frequency depends on where the listener is, so it stands in `region.ts`; outside of Europe there is none.
+
+It looks at spectra of 64 ms, four times as often, 3.5 kHz to either side for the sake of the radio's clock. An echo begins
+with a line 13 dB over the noise and ends when nothing is left near it for a second. The meteor itself comes first,
+shifted by kilohertz, and goes to the trail it leaves. What doesn't count: lines that were there from the beginning, lines
+that last over 30 s or come back to where such a one was (aeroplanes, the radio's own), lines that drift (satellites),
+clicks, speech and data, and what comes at even times. Of a transmission so weak that the noise covers all but its carrier
+it makes an echo. On synthetic echoes that die away in 80 ms, 49 of 50 were found at 28 dBHz and
+all at 30; of those that take 30 ms, 25 at 30 dBHz and 47 at 33. Twenty minutes of noise gave none. Nobody has tried it on
+the air yet. The app counts how long it listened in each hour, so the chart shows echoes an hour also for hours that were
+only partly listened to.
 
 ## Voice networks and amateur radio
 

@@ -27,6 +27,7 @@ import { skyOf, store, useStore } from "../store.ts";
 import { recent } from "../aircraft.ts";
 import { gnssSystems } from "../satellites.ts";
 import { modesHeard } from "../voice.ts";
+import { echoesIn } from "../trails.ts";
 import { visitName, type Visit } from "../visits.ts";
 import { ssidLabel } from "../wifi.ts";
 import { label as aircraftLabel } from "./AircraftMap.tsx";
@@ -38,7 +39,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; teletype: number; charts: number; hams: number; sstv: number; sarsat: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; teletype: number; charts: number; hams: number; sstv: number; sarsat: number; meteors: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -68,6 +69,7 @@ export function Home({ entries }: { entries: Entry[] }) {
     hams: store.hamsHeard().length,
     sstv: store.sstvHeard().length,
     sarsat: store.beaconsHeard().length,
+    meteors: echoesIn(store.meteorsHeard()),
     ships: store.shipsHeard()?.ships.length ?? 0,
     monitored: store.devicesBeside(),
   });
@@ -251,7 +253,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: shelf.pictures.size, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: shelf.pictures.size, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, meteors: echoesIn(visit.trails), ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -446,6 +448,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const { entry, d } of beside.gliders) items.push({ key: `g${d.key}`, label: String(d.message.name ?? d.message.id ?? gliderFacts(d.message)[0]), sub: ismModel(d.message), entry });
       for (const d of beside.drones) items.push({ key: `d${d.key}`, label: droneName(d.drone), sub: "Remote ID", entry: d.entry });
       if (beside.acars) items.push({ key: "acars", label: "ACARS", sub: trn(beside.acars, "{n} aircraft", "{n} aircraft") });
+      if (beside.meteors) items.push({ key: "meteors", label: tr("Meteors"), sub: trn(beside.meteors, "{n} echo", "{n} echoes") });
       if (beside.hfdl) items.push({ key: "hfdl", label: "HFDL", sub: trn(beside.hfdl, "{n} aircraft", "{n} aircraft") });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;

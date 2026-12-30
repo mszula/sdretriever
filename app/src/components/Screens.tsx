@@ -54,6 +54,7 @@ import { FaxSection } from "./Fax.tsx";
 import { NavtexSection } from "./Navtex.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
+import { MeteorsSection } from "./Trails.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
 import { AisSection } from "./Ais.tsx";
@@ -844,6 +845,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      <MeteorsSection />
     </>
   );
 }

@@ -11,6 +11,7 @@ import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import type { SstvPicture } from "./sstv.ts";
 import type { BeaconSaved } from "./sarsat.ts";
+import type { TrailsHeard } from "./trails.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -44,6 +45,8 @@ export type Visit = {
   sstv?: SstvPicture[];
   /** Distress beacons on 406 MHz, the latest first. */
   sarsat?: BeaconSaved[];
+  /** Meteors counted in it. */
+  trails?: TrailsHeard;
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */
