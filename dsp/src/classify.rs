@@ -277,6 +277,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // VHF channel 70
         "dsc" => &[(156.5, 156.55)],
         "sarsat" => &[(405.9, 406.2)],
+        "argos" => &[(401.5, 401.8)],
         // 121.5 and 243 MHz, and the channels near them for training
         "homing" => &[(117.9, 137.1), (225.0, 260.0)],
         // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
@@ -344,7 +345,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -651,6 +652,15 @@ pub fn confirm_sarsat(c: &mut Classification, r: &crate::sarsat::Report) {
     c.confidence = 0.99;
     let bursts: u32 = r.beacons.iter().map(|b| b.bursts).sum();
     c.evidence.push(ev_d("sarsat_bursts", bursts as f32, r.beacons.last().map_or(String::new(), |b| b.beacon.id.clone())));
+}
+
+/// Platforms of Argos: bursts of the right shape, and whose the last was.
+pub fn confirm_argos(c: &mut Classification, r: &crate::argos::Report) {
+    c.class = "argos";
+    c.family = "voice";
+    c.confidence = 0.97;
+    let bursts: u32 = r.platforms.iter().map(|p| p.bursts).sum();
+    c.evidence.push(ev_d("argos_bursts", bursts as f32, r.platforms.last().map_or(String::new(), |p| p.id.clone())));
 }
 
 /// UAT: aircraft frames and ground uplinks whose Reed–Solomon code held.

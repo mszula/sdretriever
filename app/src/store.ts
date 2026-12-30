@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import { ALERT_KINDS, aircraftAlerts, alertsIn, beaconAlert, dabAlerts, dscAlerts, inJournal, isAlertKind, shipAlerts, stationAlerts, type Alert, type AlertKind } from "./alerts.ts";
 import { lastingEmergencies, recent, type AdsbHeard } from "./aircraft.ts";
+import { ARGOS, isArgos } from "./argos.ts";
 import { AudioPlayer } from "./audio.ts";
 import { mergeRds, stationName } from "./bulletins.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
@@ -2562,7 +2563,9 @@ class Store {
     const v2x = candidates.filter((c) => !isRadar(c.s, c.e) && isV2x(c.s)).map((c) => targetOf(c.s, c.e));
     // a flash where only distress beacons are: their whole band, for as long as one takes to come round again
     const sarsat = candidates.filter((c) => !c.probe && isSarsat(c.s)).map((c) => targetOf(c.s, c.e));
-    candidates = candidates.filter((c) => c.probe || !isSarsat(c.s));
+    // and one in the band of Argos
+    const argos = candidates.filter((c) => !c.probe && isArgos(c.s)).map((c) => targetOf(c.s, c.e));
+    candidates = candidates.filter((c) => c.probe || !(isSarsat(c.s) || isArgos(c.s)));
     candidates = candidates.filter((c) => !isRadar(c.s, c.e) && !isV2x(c.s));
     // Mode S on 1090 MHz is wider than a narrow capture's targets, but 80 ms of a wide capture hold a few frames and
     // no code of the replies to modes A and C three times: a narrow capture of its own, centred on the channel
@@ -2628,7 +2631,7 @@ class Store {
       ...cluster(narrow, p.narrow.span).map((ts) => this.job(id, ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
       ...vor.map((t) => this.vorJob(t)),
-      ...(sarsat.length ? [{ centerHz: SARSAT.hz, sampleRate: SARSAT.sampleRate, seconds: SARSAT.seconds, targets: sarsat, narrow: true }] : []),
+      ...([[SARSAT, sarsat], [ARGOS, argos]] as const).filter(([, ts]) => ts.length).map(([{ hz, sampleRate, seconds }, targets]) => ({ centerHz: hz, sampleRate, seconds, targets, narrow: true })),
       ...cluster(gsm, p.gsmSpan).map((ts) => this.job(id, ts, GSM.sampleRate, GSM.seconds, true)),
       ...lte.values(),
       ...nr.values(),
@@ -2892,6 +2895,7 @@ class Store {
           umts: at.umts,
           pager: r.pager,
           eot: r.eot,
+          argos: r.argos,
           uat: r.uat,
           meteor: r.meteor,
           orbcomm: r.orbcomm,

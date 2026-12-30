@@ -2,23 +2,20 @@
 //! ELTs, people's PLBs and ships' silent alarms. They call satellites, which pass the message on to rescuers: whose the
 //! beacon is, and where it is when it knows. A beacon sends for half a second every 50 s, a self-test only once.
 //!
-//! A burst is 160 ms of bare carrier, then 400 bit/s in two phases, 1.1 rad to either side of the carrier, each bit there
-//! and back (biphase-L). The message is 112 or 144 bits: 15 ones, a frame sync that is another one in a self-test, 61 bits
-//! of data with a BCH code that mends three errors, and in the long one 26 more with a code that mends two.
+//! beacon.rs finds a burst and cuts it into bits. The message is 112 or 144 of them: 15 ones, a frame sync that is another
+//! one in a self-test, 61 bits of data with a BCH code that mends three errors, and in the long one 26 more with a code
+//! that mends two.
 //!
 //! Beacons of the second generation (C/S T.018, spread spectrum) are not read. Checked on synthetic bursts, and on the
 //! example that the specification gives, only.
 
-use std::collections::{HashMap, VecDeque};
-use std::f64::consts::TAU;
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
-use rustfft::num_complex::{Complex32, Complex64};
-use rustfft::{Fft, FftPlanner};
+use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
-use crate::filter::{ComplexDecimator, lowpass};
-use crate::fm::Mixer;
+use crate::beacon::{Burst, Cut, Finder, HEAD, Kind, SYNC, band, modulate};
 use crate::narrow::Narrow;
 
 /// The band of the beacons, and its middle.
@@ -63,11 +60,8 @@ pub struct Beacon {
     pub homing: bool,
 }
 
-const SYNC_ONES: usize = 15;
-const FRAME: [u8; 9] = [0, 0, 0, 1, 0, 1, 1, 1, 1];
-/// The frame sync of a self-test, which satellites ignore.
-const FRAME_TEST: [u8; 9] = [0, 1, 1, 0, 1, 0, 0, 0, 0];
-const HEAD: usize = SYNC_ONES + FRAME.len();
+/// What a self-test begins with, which satellites ignore.
+const SYNC_TEST: [u8; HEAD] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0];
 const SHORT: usize = 112;
 const LONG: usize = 144;
 
@@ -394,203 +388,28 @@ fn nature(code: u32, maritime: bool) -> Vec<&'static str> {
 
 // ---------- the burst ----------
 
-/// The rate of the whole band.
-const RATE: usize = 120_000;
-/// The spectra that carriers are looked for in: 10 ms each, twice as often.
-const WINDOW: usize = RATE / 100;
-const HOP: usize = WINDOW / 2;
-/// A carrier has to last for so many of them, of the 31 that fit in 160 ms.
-const LASTS: usize = 22;
-/// How many times stronger than the noise it has to be on average.
-const STANDS: f32 = 4.0;
-
-/// The rate of one beacon, twelve samples a bit, and what is left of the band around it.
-const FINE: f64 = 4800.0;
-const BY: usize = RATE / FINE as usize;
-const HALF_HZ: f64 = 1300.0;
-const BIT_S: f64 = 1.0 / 400.0;
-const CARRIER_S: f64 = 0.16;
-/// The longest burst, and what is around it in the piece that is read.
-const PIECE_S: f64 = 0.62;
-/// How far off a beacon's clock may be, and more.
-const CLOCK: f64 = 0.012;
 /// So many bits of the sync and the first code may be wrong together: more, and noise would pass for a message once in
 /// some thousand tries.
 const WRONG: usize = 3;
 
-/// One burst read.
-struct Burst {
-    beacon: Beacon,
-    hz: f64,
-    /// The strength against the noise in the same 100 Hz, dB.
-    db: f32,
-    /// When it began, in samples of the band.
-    at: u64,
-}
+struct Distress;
 
-/// Reads the burst whose carrier is near `hz` (off the middle) in a piece of the band.
-fn burst(x: &[Complex32], hz: f64) -> Option<(Beacon, f64, f64)> {
-    let mut x = x.to_vec();
-    Mixer::new(hz, RATE as f64).process(&mut x);
-    let taps = lowpass(8 * BY, HALF_HZ, RATE as f64);
-    let late = (taps.len() - 1) as f64 / 2.0 / BY as f64;
-    let mut y = Vec::new();
-    ComplexDecimator::new(taps, BY).process(&x, &mut y);
-    // the carrier's phase from the mean of eight bits around: what the data adds to it cancels out within a bit
-    let sum: Vec<Complex64> = std::iter::once(Complex64::default()).chain(y.iter().scan(Complex64::default(), |s, v| { *s += Complex64::new(v.re as f64, v.im as f64); Some(*s) })).collect();
-    let n = y.len();
-    let half = (4.0 * BIT_S * FINE) as usize;
-    let side: Vec<f64> = (0..n)
-        .map(|i| {
-            let mean = sum[(i + half).min(n)] - sum[i.saturating_sub(half)];
-            (Complex64::new(y[i].re as f64, y[i].im as f64) * mean.conj()).im / (mean.norm() + 1e-12)
-        })
-        .collect();
-    let level: Vec<f64> = std::iter::once(0.0).chain(side.iter().scan(0.0, |s, v| { *s += v; Some(*s) })).collect();
-    let upto = |t: f64| {
-        let t = t.clamp(0.0, n as f64 - 1e-6);
-        level[t as usize] + (level[(t as usize + 1).min(n)] - level[t as usize]) * t.fract()
-    };
-    // a one goes ahead of the carrier first, then behind it
-    let bit = |start: f64, long: f64, k: usize| {
-        let a = start + k as f64 * long;
-        2.0 * upto(a + long / 2.0) - upto(a) - upto(a + long)
-    };
-    let sync = |test: bool| std::iter::repeat_n(1u8, SYNC_ONES).chain(if test { FRAME_TEST } else { FRAME }).map(|b| if b == 1 { 1.0 } else { -1.0 }).collect::<Vec<f64>>();
-    let nominal = BIT_S * FINE;
-    let last = n as f64 - SHORT as f64 * nominal * (1.0 - CLOCK);
-    // the best place for either sync, and for either the wrong way round (a radio may have the band mirrored). Data may
-    // look like the one that wasn't sent, so the code decides between them
-    let mut places: Vec<(f64, f64, f64, bool)> = Vec::new();
-    for test in [false, true] {
-        let signs = sync(test);
-        let mut best = [(0.0f64, 0.0, nominal, test); 2];
-        for clock in [-0.008, 0.0, 0.008] {
-            let long = nominal * (1.0 + clock);
-            for k in 0..(last.max(0.0) as usize) {
-                let fit: f64 = signs.iter().enumerate().map(|(i, s)| s * bit(k as f64, long, i)).sum();
-                let b = &mut best[(fit < 0.0) as usize];
-                if fit.abs() > b.0.abs() {
-                    *b = (fit, k as f64, long, test);
-                }
-            }
-        }
-        places.extend(best);
-    }
-    places.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
-    places.into_iter().find_map(|(fit, near, near_long, test)| {
-        // the clock and the beginning by all the bits of a short message
-        let (mut start, mut long, mut most) = (near, near_long, 0.0);
-        for c in -12..=12 {
-            let l = nominal * (1.0 + c as f64 / 12.0 * CLOCK);
-            for k in -8..=8 {
-                let s = near + k as f64 * 0.5;
-                let all: f64 = (0..SHORT).map(|i| bit(s, l, i).abs()).sum();
-                if all > most {
-                    (start, long, most) = (s, l, all);
-                }
-            }
-        }
-        let way = fit.signum();
-        let room = ((n as f64 - start) / long + 0.2) as usize;
-        let mut bits: Vec<u8> = (0..LONG.min(room)).map(|i| (bit(start, long, i) * way > 0.0) as u8).collect();
-        if bits.len() < SHORT {
-            return None;
-        }
-        let off = sync(test).iter().zip(&bits).filter(|(s, b)| (**s > 0.0) != (**b == 1)).count();
+impl Kind for Distress {
+    type Message = Beacon;
+    const MIDDLE_HZ: f64 = MIDDLE_HZ;
+    const SYNCS: &'static [[u8; HEAD]] = &[SYNC, SYNC_TEST];
+    const SHORT: usize = SHORT;
+    const LONG: usize = LONG;
+    const PIECE_S: f64 = 0.62;
+
+    fn read(mut cut: Cut) -> Option<Beacon> {
         let [first, second] = codes();
-        let mended = first.mend(&mut bits[HEAD..106])?;
-        if off + mended > WRONG {
+        let mended = first.mend(&mut cut.bits[HEAD..106])?;
+        if cut.off + mended > WRONG {
             return None;
         }
-        let held = bits.len() == LONG && bits[HEAD] == 1 && second.mend(&mut bits[106..LONG]).is_some();
-        let beacon = read(&bits, test, held)?;
-        // the carrier's own frequency, by how the phase of the mean turns through the burst
-        let at = |i: usize| sum[(i + half).min(n)] - sum[i.saturating_sub(half)];
-        let (from, to) = ((start as usize + half).min(n - 1), ((start + 104.0 * long) as usize).min(n - 1));
-        let turned: Complex64 = (from..to).step_by(half).map(|i| at(i + half) * at(i).conj()).sum();
-        let hz = hz + turned.arg() / TAU * FINE / half as f64;
-        Some((beacon, hz, (start - late) / FINE - CARRIER_S))
-    })
-}
-
-/// Looks for carriers that appear, and reads what follows them.
-struct Finder {
-    fft: Arc<dyn Fft<f32>>,
-    window: Vec<f32>,
-    /// The power of each frequency in the last spectra, and its sum.
-    rows: VecDeque<Vec<f32>>,
-    sums: Vec<f32>,
-    /// The next spectrum's first sample.
-    at: u64,
-    /// The sample until which something is on each frequency.
-    held: Vec<u64>,
-    /// What to read, once all of it is there: the first sample, the frequency and the strength.
-    due: Vec<(u64, f64, f32)>,
-}
-
-impl Finder {
-    fn new() -> Self {
-        let window = (0..WINDOW).map(|i| (0.5 - 0.5 * (TAU * (i as f64 + 0.5) / WINDOW as f64).cos()) as f32).collect();
-        Self { fft: FftPlanner::new().plan_fft_forward(WINDOW), window, rows: VecDeque::new(), sums: vec![0.0; WINDOW], at: 0, held: vec![0; WINDOW], due: Vec::new() }
-    }
-
-    fn push(&mut self, narrow: &mut Narrow) -> Vec<Burst> {
-        while self.at + WINDOW as u64 <= narrow.all() {
-            let mut x = narrow.piece(self.at, WINDOW);
-            x.iter_mut().zip(&self.window).for_each(|(v, w)| *v *= w);
-            self.fft.process(&mut x);
-            let row: Vec<f32> = x.iter().map(|v| v.norm_sqr()).collect();
-            self.sums.iter_mut().zip(&row).for_each(|(s, v)| *s += v);
-            self.rows.push_back(row);
-            if self.rows.len() > LASTS {
-                let old = self.rows.pop_front().unwrap();
-                self.sums.iter_mut().zip(&old).for_each(|(s, v)| *s -= v);
-            }
-            self.at += HOP as u64;
-            if self.rows.len() == LASTS {
-                self.look();
-            }
-        }
-        let all = narrow.all();
-        let long = (PIECE_S * RATE as f64) as usize;
-        let ready: Vec<_> = self.due.extract_if(.., |d| d.0 + long as u64 <= all).collect();
-        let out = ready.into_iter().filter_map(|(from, hz, db)| burst(&narrow.piece(from, long), hz).map(|(beacon, off, at_s)| Burst { beacon, hz: MIDDLE_HZ + off, db, at: (from as f64 + at_s * RATE as f64).max(0.0) as u64 })).collect();
-        let keep = self.due.iter().map(|d| d.0).min().unwrap_or(self.at).min(self.at.saturating_sub(((LASTS + 12) * HOP) as u64));
-        narrow.drop_before(keep);
-        out
-    }
-
-    /// Carriers that weren't there before.
-    fn look(&mut self) {
-        // within the band and a little more, by the frequencies' order from the lowest
-        let reach = (56e3 / (RATE as f64 / WINDOW as f64)) as i64;
-        let bin = |k: i64| k.rem_euclid(WINDOW as i64) as usize;
-        let mut sorted: Vec<f32> = (-reach..=reach).map(|k| self.sums[bin(k)]).collect();
-        let half = sorted.len() / 2;
-        let floor = *sorted.select_nth_unstable_by(half, f32::total_cmp).1 + 1e-20;
-        for k in -reach..=reach {
-            let v = self.sums[bin(k)] / floor;
-            if self.held[bin(k)] > self.at {
-                if v > STANDS / 2.0 {
-                    self.held[bin(k)] = self.held[bin(k)].max(self.at + HOP as u64 + 1);
-                }
-                continue;
-            }
-            // the highest around, and in each spectrum of the time, not a crackle in some of them
-            let top = || (1..=8).all(|d| self.sums[bin(k)] >= self.sums[bin(k - d)] && self.sums[bin(k)] > self.sums[bin(k + d)]);
-            let steady = || self.rows.iter().filter(|r| r[bin(k)] * LASTS as f32 > 0.25 * self.sums[bin(k)]).count() >= LASTS - 3;
-            if v < STANDS || !top() || !steady() {
-                continue;
-            }
-            // its data will be on the frequencies beside it
-            (k - 8..=k + 8).for_each(|d| self.held[bin(d)] = self.at + (PIECE_S * RATE as f64) as u64);
-            let (a, b, c) = (self.sums[bin(k - 1)].ln(), self.sums[bin(k)].ln(), self.sums[bin(k + 1)].ln());
-            let finer = (0.5 * (a - c) / (a - 2.0 * b + c)).clamp(-0.5, 0.5);
-            let hz = (k as f64 + finer as f64) * RATE as f64 / WINDOW as f64;
-            let from = self.at.saturating_sub(((LASTS + 10) * HOP) as u64);
-            self.due.push((from, hz, 10.0 * (v - 1.0).max(0.1).log10()));
-        }
+        let held = cut.bits.len() == LONG && cut.bits[HEAD] == 1 && second.mend(&mut cut.bits[106..LONG]).is_some();
+        read(&cut.bits, cut.sync == 1, held)
     }
 }
 
@@ -621,13 +440,13 @@ pub struct Listener {
     fs: f64,
     samples: u64,
     narrow: Narrow,
-    finder: Finder,
+    finder: Finder<Distress>,
     pub summary: Summary,
 }
 
 impl Listener {
     pub fn new(fs: f64, center_hz: f64) -> Self {
-        Self { fs, samples: 0, narrow: Narrow::new(fs, MIDDLE_HZ - center_hz, RATE, 0.0), finder: Finder::new(), summary: Summary::default() }
+        Self { fs, samples: 0, narrow: band::<Distress>(fs, center_hz), finder: Finder::new(), summary: Summary::default() }
     }
 
     pub fn seconds(&self) -> f64 {
@@ -645,11 +464,11 @@ impl Listener {
 }
 
 impl Summary {
-    fn add(&mut self, b: Burst, at_s: f64) {
+    fn add(&mut self, b: Burst<Beacon>, at_s: f64) {
         self.bursts += 1;
         // a self-test and an alert of the same beacon are two things
-        let old = self.beacons.iter().position(|h| h.beacon.id == b.beacon.id && h.beacon.test == b.beacon.test).map(|i| self.beacons.remove(i));
-        let mut now = Heard { beacon: b.beacon, hz: b.hz, db: b.db, bursts: 1, first_s: at_s, last_s: at_s };
+        let old = self.beacons.iter().position(|h| h.beacon.id == b.message.id && h.beacon.test == b.message.test).map(|i| self.beacons.remove(i));
+        let mut now = Heard { beacon: b.message, hz: b.hz, db: b.db, bursts: 1, first_s: at_s, last_s: at_s };
         if let Some(old) = old {
             (now.bursts, now.first_s) = (old.bursts + 1, old.first_s);
             // a burst whose second field was lost has the place in its first field alone, and one of some has no place
@@ -709,7 +528,7 @@ impl Fields {
     pub fn message(self, after: Fields, test: bool) -> Vec<u8> {
         let [first, second] = codes();
         assert_eq!(self.0.len(), 61);
-        let mut out: Vec<u8> = std::iter::repeat_n(1, SYNC_ONES).chain(if test { FRAME_TEST } else { FRAME }).collect();
+        let mut out = if test { SYNC_TEST } else { SYNC }.to_vec();
         out.extend(&self.0);
         out.extend(first.encode(&self.0));
         out.extend(&after.0);
@@ -731,30 +550,6 @@ pub fn standard_place(lat: f64, lon: f64) -> (Fields, Fields) {
     let mut second = Fields::default().put(0b110111, 6);
     second.0.extend(finer(lat).0.into_iter().chain(finer(lon).0));
     (Fields::default().put((lat < 0.0) as u32, 1).put(rough(lat), 9).put((lon < 0.0) as u32, 1).put(rough(lon), 10), second)
-}
-
-/// A beacon's burst at `offset_hz` of a stream of `fs`: the carrier, then the bits. `clock`: how many times faster they
-/// come than they should.
-pub fn modulate(bits: &[u8], fs: f64, offset_hz: f64, clock: f64, amp: f32) -> Vec<Complex32> {
-    const SWING: f64 = 1.1;
-    const RISE_S: f64 = 150e-6;
-    let n = ((CARRIER_S + bits.len() as f64 * BIT_S / clock) * fs) as usize;
-    let half = BIT_S / 2.0 / clock;
-    // the phase during each half of a bit, none before the first and after the last
-    let phase = |k: i64| match usize::try_from(k).ok().and_then(|k| bits.get(k / 2).map(|b| (*b == 1) == (k % 2 == 0))) {
-        Some(ahead) => if ahead { SWING } else { -SWING },
-        None => 0.0,
-    };
-    (0..n)
-        .map(|i| {
-            let t = i as f64 / fs;
-            let x = (t - CARRIER_S) / half;
-            let k = x.floor();
-            let into = ((x - k) * half / RISE_S).min(1.0);
-            let p = phase(k as i64 - 1) + (phase(k as i64) - phase(k as i64 - 1)) * into;
-            Complex32::from_polar(amp, ((TAU * (offset_hz * t).fract()) + p) as f32)
-        })
-        .collect()
 }
 
 /// The demo sends a burst so often, seconds, the first after a while.
@@ -788,6 +583,8 @@ pub fn add_demo(x: &mut [Complex32], fs: f64, center_hz: f64, from: u64, at: (f6
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
     use crate::voice::Lcg;
 
@@ -829,7 +626,7 @@ mod tests {
     #[test]
     fn the_specifications_examples() {
         let sent = bits_of("56E680400220200965525 0".replace(' ', "").as_str());
-        let mut bits: Vec<u8> = std::iter::repeat_n(1, SYNC_ONES).chain(FRAME).collect();
+        let mut bits = SYNC.to_vec();
         bits.extend(&sent);
         assert_eq!(codes()[0].encode(&sent[..61]), sent[61..82]);
         let b = one(bits);

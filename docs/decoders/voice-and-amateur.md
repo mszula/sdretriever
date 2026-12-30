@@ -17,6 +17,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz) and on medium and short waves from 2177 kHz to 26.1 MHz: who calls whom, how urgent, where to talk, where a ship in distress is and what happened | `dsc.rs`, `dsc_live.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
+| Transmitters that report to the satellites of Argos on 401.65 MHz (buoys, weather stations, tagged animals): the platform's number, how much it sends and how often, not what it measured | `argos.rs` | `argos -- FILE.cs8 401.65 125e3` |
 | The signal of distress beacons that rescuers home in on, 121.5 and 243 MHz: that there is one | `homing.rs` | |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
 | Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
@@ -146,7 +147,18 @@ for recognition seldom falls on a burst, but nothing else is on 406.0-406.1 MHz 
 records the whole band for 54 s, at 125 kS/s. The monitor listens for longer. Beacons of the second generation (C/S T.018,
 spread spectrum) are not read.
 
-The same beacons have a second transmitter for rescuers who are near: on 121.5 MHz, some on 243 MHz, a carrier in AM with
+Argos collects what buoys, weather stations and animals with a transmitter on their back measure. Its first generation of
+transmitters (PTT-A2) sends the same kind of burst as a distress beacon on 401.61-401.69 MHz: 160 ms of bare carrier, then
+400 bit/s in phase, 0.36 to 0.92 s in all, every 40 to 220 s. `beacon.rs` finds the bursts of both. `argos.rs` reads the
+sync, the length (one to eight blocks of 32 bits) and the platform's number. No code protects a message, so it has to begin
+with a bare carrier, have at most one wrong bit in its sync, a length whose parity is right, a number with no doubtful bit,
+and end where its length says. The number is the first 20 bits: newer platforms have 28, but nothing in a message says so,
+and the last eight then stand in its first block. What the blocks mean only the owner knows, so the app says how many bytes
+came and how often. As with distress beacons, after a flash in the band the app records it whole, for 62 s. On synthetic
+bursts all of 40 were read at 38 dBHz, 37 at 36 and 28 at 34, none with a wrong number. Nobody has tried it on a
+transmitter from the air yet, and the later generations (Argos-3 at 4800 bit/s, Argos-4, Kinéis) are not read.
+
+Distress beacons have a second transmitter for rescuers who are near: on 121.5 MHz, some on 243 MHz, a carrier in AM with
 a tone that slides one way by 700 Hz or more between 300 and 1600 Hz, two to four times a second (Rec. ITU-R M.690-3).
 `homing.rs` looks for it wherever recognition looks for AM voice in the airbands: the tone has to come back to the same
 pitch after one slide, and to go one way all along it, so a voice, music, two tones or a siren that goes up and down don't

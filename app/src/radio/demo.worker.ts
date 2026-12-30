@@ -1,11 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_sarsat, synth_trails, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
+import { ARGOS } from "../argos.ts";
 import { SARSAT_HZ } from "../sarsat.ts";
 import { ALE_DIAL_HZ, BEACONS_HZ, PSK_DIAL_HZ, TELETYPE_DIAL_HZ, TELETYPE_HZ } from "../teletype.ts";
 import { WWV_HZ } from "../timecode.ts";
@@ -64,6 +65,7 @@ const SCENE: Emitter[] = [
   { mhz: 433.775, widthKhz: 125, db: 20, duty: 0.05 }, // a radio amateur's weather station, LoRa APRS
   { mhz: 430.5, widthKhz: 20, db: 20, duty: 0.15 }, // a telemetry beacon, packet at 9600 bit/s
   { mhz: 406.037, widthKhz: 3, db: 20, duty: 0.1 }, // the beacon of a ship in distress
+  { mhz: 401.65, widthKhz: 8, db: 21, duty: 0.08 }, // a buoy and a stork that report to the satellites of Argos
   { mhz: 446.09375, widthKhz: 12, db: 30, duty: 0.25 }, // PMR446 handhelds, analogue FM with DCS 023
   { mhz: 145.225, widthKhz: 12, db: 24, duty: 0.3 }, // a radio amateurs' FM repeater, CTCSS 88.5 Hz
   { mhz: 145.8, widthKhz: 12, db: 22, duty: 0.7 }, // the space station, sending pictures
@@ -381,6 +383,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // a distress beacon's burst, 0.3 s after the capture starts, or several in the minute that the app takes of their band
   if (Math.abs(SARSAT_HZ - centerHz) < Math.min(Math.max(fs / 2 - 100e3, 1e3), Math.abs(DFM_HZ - centerHz))) {
     captured(id, synth_sarsat(fs, centerHz, 3.3, seconds, DISTRESS_AT.lat, DISTRESS_AT.lon), fs, centerHz, 20);
+    return;
+  }
+  // the platforms of Argos, in the minute that the app takes of their band or in what is tuned nearer to them than to 403 MHz
+  if (Math.abs(ARGOS.hz - centerHz) < Math.min(Math.max(fs / 2 - 100e3, 1e3), Math.abs(403e6 - centerHz))) {
+    captured(id, synth_argos(fs, centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
   // a radiosonde on 403.0 MHz, ten minutes into its flight

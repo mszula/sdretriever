@@ -520,6 +520,8 @@ struct Identified {
     eot: Option<crate::eot::Report>,
     /// Distress beacons nearer to this target than to any other in the capture.
     sarsat: Option<crate::sarsat::Report>,
+    /// Platforms of Argos, the same way.
+    argos: Option<crate::argos::Report>,
     uat: Option<crate::uat::Report>,
     meteor: Option<crate::meteor::Report>,
     orbcomm: Option<crate::orbcomm::Report>,
@@ -609,6 +611,7 @@ impl Identified {
             pager: None,
             eot: None,
             sarsat: None,
+            argos: None,
             uat: None,
             meteor: None,
             orbcomm: None,
@@ -1065,17 +1068,22 @@ impl Identifier {
             if let Some(r) = &eot {
                 classify::confirm_eot(&mut classification, r);
             }
-            // distress beacons, in the band that is theirs all over the world
-            let (lo, hi) = crate::sarsat::BAND_HZ;
-            let sarsat = (long && hz + w / 2.0 > lo && hz - w / 2.0 < hi && (lo - center_hz).min(center_hz - hi) > -fs / 2.0)
-                .then(|| crate::sarsat::report(&iq, fs, center_hz))
-                .flatten()
-                .and_then(|mut r| {
-                    r.beacons.retain(|b| offsets.iter().all(|o| (b.hz - hz).abs() <= (b.hz - center_hz - o).abs()));
-                    (!r.beacons.is_empty()).then_some(r)
-                });
+            // distress beacons and Argos, in the bands that are theirs all over the world
+            let covers = |(lo, hi): (f64, f64)| long && hz + w / 2.0 > lo && hz - w / 2.0 < hi && (lo - center_hz).min(center_hz - hi) > -fs / 2.0;
+            let nearest = |at: f64| offsets.iter().all(|o| (at - hz).abs() <= (at - center_hz - o).abs());
+            let sarsat = covers(crate::sarsat::BAND_HZ).then(|| crate::sarsat::report(&iq, fs, center_hz)).flatten().and_then(|mut r| {
+                r.beacons.retain(|b| nearest(b.hz));
+                (!r.beacons.is_empty()).then_some(r)
+            });
             if let Some(r) = &sarsat {
                 classify::confirm_sarsat(&mut classification, r);
+            }
+            let argos = covers(crate::argos::BAND_HZ).then(|| crate::argos::report(&iq, fs, center_hz)).flatten().and_then(|mut r| {
+                r.platforms.retain(|p| nearest(p.hz));
+                (!r.platforms.is_empty()).then_some(r)
+            });
+            if let Some(r) = &argos {
+                classify::confirm_argos(&mut classification, r);
             }
             // utility meters on their channels, wherever the target covers them: 868.95 MHz (modes T and C) and the
             // 169.4 MHz band (mode N), where land mobile radio works elsewhere. A capture there holds the pagers and
@@ -1105,7 +1113,7 @@ impl Identifier {
             }
             // the control channel of an analogue trunked network, where land mobile radio works
             let trunked = [(66e6, 88e6), (136e6, 225e6), (300e6, 512e6), (806e6, 960e6)];
-            let unread = sarsat.is_none() && dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
+            let unread = sarsat.is_none() && argos.is_none() && dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
             let mpt_at = (unread && f.width_hz < 40e3 && long && trunked.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))).then(|| eot_at.unwrap_or_else(narrow_centre));
             // or of a digital one, TETRAPOL's
             let tetrapol = mpt_at.and_then(|at| crate::tetrapol::report(&iq, fs, at));
@@ -1139,7 +1147,7 @@ impl Identifier {
                 classify::confirm_meters(&mut classification, r);
             }
             // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
-            let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) && sarsat.is_none() {
+            let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) && sarsat.is_none() && argos.is_none() {
                 let l = crate::sonde::heard(&iq, fs, crate::am::carrier_offset(&iq, fs, *off));
                 let kind = l.unnamed();
                 (l.sondes.into_iter().next(), kind)
@@ -1271,7 +1279,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
             let elrs = elrses[i].take().filter(|_| !claimed);
             if let Some(r) = &elrs {
                 classify::confirm_elrs(&mut classification, r);
@@ -1441,6 +1449,7 @@ impl Identifier {
                     (f0, f0.and_then(|v| snap(v, crate::eot::CHANNEL_HZ, 1e9, 5e3)))
                 }
                 "sarsat" => (sarsat.as_ref().and_then(|r| r.beacons.last()).map(|b| b.hz), None),
+                "argos" => (argos.as_ref().and_then(|r| r.platforms.last()).map(|p| p.hz), None),
                 "uat" => (Some(crate::uat::CHANNEL_HZ), Some(crate::uat::CHANNEL_HZ)),
                 // the Doppler shift moves them by kHz during a pass: their channels only
                 "meteor_lrpt" => (None, [137.1e6, 137.9e6].into_iter().find(|c| (hz - c).abs() < 40e3)),
@@ -1490,7 +1499,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, argos, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -4194,6 +4203,14 @@ pub fn synth_sarsat(fs: f64, center_hz: f64, start_s: f64, seconds: f64, lat: f6
     to_cs8(&x)
 }
 
+/// The demo's platforms of Argos, as cs8 at `fs` around `center_hz`.
+#[wasm_bindgen]
+pub fn synth_argos(fs: f64, center_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((seconds * fs) as usize, 0.03, seed);
+    crate::argos::add_demo(&mut x, fs, center_hz);
+    to_cs8(&x)
+}
+
 /// Meteors by the echoes of a carrier at `hz`, from a stream tuned to `center_hz`.
 #[wasm_bindgen]
 pub struct TrailsListener {
@@ -4577,6 +4594,21 @@ mod demo_tests {
         assert_eq!((ship.beacon.mmsi.as_deref(), ship.beacon.test, person.beacon.test, person.beacon.mid), (Some("261123456"), false, true, 261));
         assert!((ship.hz - 406.0372e6).abs() < 5.0 && (person.hz - 406.031e6).abs() < 5.0);
         assert_eq!((person.beacon.serial, person.beacon.lat), (Some(20_261), None));
+    }
+
+    /// The demo's platforms of Argos in the minute that the app takes of their band, and one of them in a short capture.
+    #[test]
+    fn the_demo_platforms_are_read() {
+        let fs = 125e3;
+        let of = |cs8: &[u8], fs: f64, centre: f64, at: f64| Identifier::new().identified(cs8, fs, centre, &[at], &[100e3], vec!["e1".into()]).remove(0);
+        let o = of(&synth_argos(fs, 401.65e6, 62.0, 3), fs, 401.65e6, 40e3);
+        assert_eq!((o.classification.class, o.nfm.is_none()), ("argos", true), "{:?}", o.classification);
+        let mut heard: Vec<_> = o.argos.unwrap().platforms.into_iter().map(|p| (p.id, p.bytes, p.bursts)).collect();
+        heard.sort();
+        assert_eq!(heard, [("3C0D7".into(), 16, 3), ("5A1E0".into(), 32, 4)]);
+        let o = of(&synth_argos(2.28e6, 401.3e6, 1.5, 3), 2.28e6, 401.3e6, 350e3);
+        assert_eq!((o.classification.class, o.argos.unwrap().platforms.len()), ("argos", 1));
+        assert!((o.freq_hz.unwrap() - 401.6482e6).abs() < 5.0);
     }
 
     #[test]

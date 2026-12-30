@@ -32,6 +32,7 @@ import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from ".
 import { shownFreq, type Entry } from "../signals.ts";
 import { DAB_WIDTH_HZ, listenerAt, skyOf, store, useStore, type Picturing, type Watching } from "../store.ts";
 import { trunkFacts } from "../mpt1327.ts";
+import { argosFacts } from "../argos.ts";
 import { tetrapolFacts } from "../tetrapol.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
@@ -873,12 +874,13 @@ function VoiceSummary({ entries, selected }: Props) {
   const digital = entries.filter((e) => e.identity?.voice && !dmrLast(e.identity.dmr, e.identity.voice));
   const pagers = entries.filter((e) => e.identity?.pager);
   const trains = entries.filter((e) => e.identity?.eot);
+  const argos = entries.filter((e) => e.identity?.argos);
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   // what the monitors below heard is something, too
   const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.safetynetHeard().length > 0 || !!store.inventory.visit?.teletype || store.charts().saved.length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.dscHeard().length > 0 || store.beaconsHeard().length > 0;
   const other = entries.filter(
-    (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.tetrapol && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
+    (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.tetrapol && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.argos && !e.identity.fmVoice && !e.identity.v2x,
   );
   const channel = useChannelRow();
   const items: Row[] = [
@@ -920,6 +922,7 @@ function VoiceSummary({ entries, selected }: Props) {
     ...trains.flatMap((e) =>
       e.identity!.eot!.units.map((u) => ({ ...rowOf(e), key: `${rowOf(e).key}-${u.unit}`, name: tr("End of train {unit}", { unit: u.unit }), sub: [...eotFacts(u), when(u.seen)].join(", ") })),
     ),
+    ...argos.flatMap((e) => e.identity!.argos!.platforms.map((p) => ({ ...rowOf(e), key: `${rowOf(e).key}-${p.id}`, name: `Argos ${p.id}`, sub: [...argosFacts(p), when(p.seen)].join(", ") }))),
     ...other.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds), sub: ["sstv", "sarsat"].includes(e.identity!.class) ? entryFacts(e) : undefined })),
   ];
   return (

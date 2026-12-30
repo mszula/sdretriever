@@ -99,6 +99,7 @@ const CLASS_LABELS: Record<string, string> = {
   get tetrapol() { return tr("TETRAPOL network"); },
   get sarsat() { return tr("Distress beacon (406 MHz)"); },
   get homing() { return tr("Distress beacon (homing)"); },
+  get argos() { return tr("Argos transmitter"); },
   get packet() { return tr("Packet radio (9600 bit/s)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
@@ -450,6 +451,8 @@ export function evidenceText(e: Evidence): string | null {
       return `${trn(e.value, "{n} end-of-train packet", "{n} end-of-train packets")}, ${trn(Number(e.detail), "{n} device", "{n} devices")}`;
     case "sarsat_bursts":
       return trn(e.value, "{n} message of a distress beacon", "{n} messages of distress beacons");
+    case "argos_bursts":
+      return trn(e.value, "{n} message of an Argos transmitter", "{n} messages of Argos transmitters");
     case "uat_frames": {
       const frames = trn(e.value, "{n} UAT frame", "{n} UAT frames");
       const planes = Number(e.detail);

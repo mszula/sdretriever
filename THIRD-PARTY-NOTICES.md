@@ -249,6 +249,9 @@ and where no specification is public, or it leaves a question open, they come fr
   the checks and the layout of the fields were learnt from it. None of its code is used.
 - FLEX: [multimon-ng](https://github.com/EliasOenal/multimon-ng), `demod_flex.c`, GPL-3.0-or-later, (c) 2015 Craig
   Shelley, (c) 2024 Jason Lingohr. The modes, the sync, the fields and the interleaving come from it.
+- Argos: Telonics' [manual of the ST-13](https://s.campbellsci.com/documents/us/manuals/st13.pdf) transmitter and a
+  [thesis of the University of Porto](https://repositorio-aberto.up.pt/bitstream/10216/59266/1/000146273.pdf) on
+  receiving it. The layout of a message comes from them.
 - End-of-train devices: [PyEOT](https://github.com/ereuter/PyEOT) by Eric Reuter, GPL-3.0. The layout of the packets
   and their code come from it.
 - LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)

@@ -12,6 +12,7 @@ import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard, type DscSaved } from "./dsc.ts";
+import { mergeArgos, type ArgosHeard } from "./argos.ts";
 import { mergeTrunk, type TrunkHeard } from "./mpt1327.ts";
 import { mergeTetrapol, type TetrapolHeard } from "./tetrapol.ts";
 import { mergeCdr, type CdrHeard } from "./cdr.ts";
@@ -111,6 +112,8 @@ export type Identity = Classification & {
   pager?: PagerHeard;
   /** End-of-train devices heard on this channel. */
   eot?: EotHeard;
+  /** Platforms of Argos heard here. */
+  argos?: ArgosHeard;
   /** Aircraft on 978 MHz over all captures, and the ground stations' uplinks of the latest that heard any. */
   uat?: AdsbHeard & { uplinks: number; stations: number; weather?: HeardBulletin[] };
   meteor?: MeteorHeard;
@@ -151,7 +154,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -789,6 +792,7 @@ export class Inventory {
     if (wifi?.networks.length) e.identity.wifi = { networks: mergeNetworks(e.identity.wifi?.networks ?? [], wifi.networks, now), at: now };
     if (more.pager) e.identity.pager = mergePager(old?.pager, more.pager, now);
     if (more.eot?.units.length) e.identity.eot = mergeEot(old?.eot, more.eot, now);
+    if (more.argos?.platforms.length) e.identity.argos = mergeArgos(old?.argos, more.argos, now);
     if (more.uat) {
       const o = old?.uat;
       const air = more.uat.aircraft.length || !o ? mergeAircraft(o, more.uat, now) : o;

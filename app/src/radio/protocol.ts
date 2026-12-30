@@ -1456,6 +1456,12 @@ export type EotUnit = {
 
 export type EotReport = { units: EotUnit[]; packets: number; seconds: number };
 
+/** dsp/src/argos.rs: Platform, a transmitter that reports to the satellites of Argos. `bytes`: how much its last message
+ *  carried. */
+export type ArgosPlatform = { id: string; bytes: number; hz: number; db: number; bursts: number; first_s: number; last_s: number };
+
+export type ArgosReport = { platforms: ArgosPlatform[]; seconds: number };
+
 /** dsp/src/drm.rs: Service, one of the (up to four) services of a DRM multiplex. */
 export type DrmService = {
   /** The service identifier, 24 bits. */
@@ -1821,6 +1827,7 @@ export type Identified = {
   pager: PagerSummary | null;
   eot: EotReport | null;
   sarsat: Pick<SarsatSummary, "beacons"> | null;
+  argos: ArgosReport | null;
   uat: UatReport | null;
   meteor: MeteorReport | null;
   orbcomm: OrbcommReport | null;
