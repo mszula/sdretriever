@@ -3,11 +3,11 @@
 //! one channel after another until it answers, and now and then says its own address, so that the others know where it is
 //! heard. Coast guards, armies, aid organisations and radio amateurs use it.
 //!
-//! Eight tones 250 Hz apart from 750 Hz up, 125 a second, each for three bits. A word has a kind and three characters, 24
-//! bits, that a Golay code makes 48; with one more bit it is sent three times, which takes 49 tones. That code alone finds
-//! something in every third word of noise, so a word counts when most of the tones that it would be sent with are there, and
-//! a transmission when it has two of them in step. Who calls whom is written down. A message is written down only when it
-//! goes to everybody.
+//! Eight tones 250 Hz apart from 750 Hz up, 125 a second, each for three bits. A word has a kind and three
+//! characters, 24 bits, that a Golay code makes 48; with one more bit it is sent three times, which takes 49 tones.
+//! That code alone finds something in every third word of noise, so a word counts when most of the tones that it
+//! would be sent with are there, and a transmission when it has two of them in step that belong to addresses. Who
+//! calls whom is written down. A message is written down only when it goes to everybody.
 
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
@@ -385,6 +385,8 @@ fn said(words: &[Option<Word>]) -> Option<String> {
     let (mut all, mut message) = (Vec::<Address>::new(), None::<String>);
     // what the next words go on with, and the kind of the latest one
     let (mut goes, mut before) = (Goes::Nowhere, DATA);
+    // words of addresses: a tone that stands still beside others makes words too, of signs that no address has
+    let mut of_addresses = 0;
     for word in words {
         let word = word.filter(|w| match w.kind {
             CMD => true,
@@ -401,6 +403,7 @@ fn said(words: &[Option<Word>]) -> Option<String> {
             before = DATA;
             continue;
         };
+        of_addresses += usize::from(w.kind != CMD && !matches!((w.kind, &goes), (DATA | REP, Goes::Message)));
         let text: String = w.text.iter().map(|&c| if (0x20..0x60).contains(&c) { c as char } else { '*' }).collect();
         // right after one that is called there is another one
         let another = w.kind == REP && before == TO;
@@ -437,7 +440,7 @@ fn said(words: &[Option<Word>]) -> Option<String> {
     all.iter_mut().for_each(|a| a.ended |= a.text.ends_with('@'));
     let to = addresses(all.iter().filter(|a| a.kind == TO));
     let by = addresses(all.iter().filter(|a| [TIS, TWAS].contains(&a.kind))).pop().or_else(|| addresses(all.iter().filter(|a| a.kind == FROM)).pop());
-    if words.iter().flatten().count() < 2 || to.is_empty() && by.is_none() {
+    if of_addresses < 2 || to.is_empty() && by.is_none() {
         return None;
     }
     let mut parts = Vec::new();
@@ -649,6 +652,18 @@ mod tests {
             let got = lines(&sound(&sent, 8, Sender::new(&sent, 8, 1.3, FS).seconds(), off, 6.0, 4.0, 5));
             assert_eq!(got, ["TO Q1TEST, THIS IS Q0TEST", "TO Q0TEST, THIS IS Q1TEST"], "{off} Hz");
         }
+    }
+
+    #[test]
+    fn one_word_is_no_transmission() {
+        let word = |kind, text: &[u8; 3]| Some(Word { kind, text: *text });
+        let nonsense = [word(DATA, b"\0\x10\x08"), word(CMD, b"\0\x04\x04"), None, word(DATA, b"\0\x02H")];
+        for first in [word(TWAS, b"0H@"), word(FROM, b"1SD"), word(TO, b"Q0T")] {
+            let mut words = vec![first];
+            words.extend(nonsense);
+            assert_eq!(said(&words), None);
+        }
+        assert_eq!(said(&[word(TWAS, b"Q0A"), None, word(TWAS, b"Q0A")]).as_deref(), Some("THIS WAS Q0A"));
     }
 
     #[test]
