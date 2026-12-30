@@ -13,10 +13,10 @@ const call = (c: Partial<DscCall>): DscCall => ({
 });
 const page = (p: Partial<BroadcastPage>): BroadcastPage => ({ id: 4370, serial: 1, kind: "alert", language: null, page: 1, of: 1, text: "Storm", ...p });
 
-test("a beacon that calls for help says whose it is, a person's only that it is one", () => {
+test("a beacon that calls for help says whose it is, a ship's or a person's", () => {
   const ship = beaconAlert(beacon({ nature: ["sinking"] }));
   assert.deepEqual([ship.kind, ship.title, ship.text, inJournal(ship)], ["distress", "Call for help", "MMSI 261123456, ship's beacon (EPIRB), Poland, sinking", true]);
-  assert.equal(beaconAlert(beacon({ id: "PLB 261 406028", kind: "plb", mmsi: null, withheld: true })).text, "PLB, personal beacon (PLB), Poland, sends its position");
+  assert.equal(beaconAlert(beacon({ id: "A0AF413C9400331", kind: "plb", mmsi: null })).text, "A0AF413C9400331, personal beacon (PLB), Poland");
 });
 
 test("a ship's distress call and the coast station that passes it on are one alert", () => {

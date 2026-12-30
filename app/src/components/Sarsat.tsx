@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 import { formatFreq } from "../bands.ts";
 import { ago, clock, getLang, tr, trn } from "../i18n.ts";
-import { beaconFacts, beaconName, beaconPlace, beaconState, isAlert, isPersonal, SARSAT_HZ, type BeaconSaved } from "../sarsat.ts";
+import { beaconFacts, beaconName, beaconPlace, beaconState, isAlert, SARSAT_HZ, type BeaconSaved } from "../sarsat.ts";
 import { listenerAt, store, useStore } from "../store.ts";
 import { escape, homeMark, named, paint, shape, useMap, type Point } from "./map.ts";
 import { Reads, Tool } from "./parts.tsx";
@@ -69,7 +69,7 @@ function Beacons({ beacons, home }: { beacons: BeaconSaved[]; home: Point | null
               </div>
               <p>{beaconFacts(b).join(", ")}</p>
               {place && <p>{place}</p>}
-              <p className="t-small muted">{[!isPersonal(b) && beaconName(b) !== b.id && `ID ${b.id}`, formatFreq(b.hz, 3), b.last - b.first > 30_000 && tr("since {time}", { time: clock(b.first) }), ago(b.last)].filter(Boolean).join(", ")}</p>
+              <p className="t-small muted">{[beaconName(b) !== b.id && `ID ${b.id}`, formatFreq(b.hz, 3), b.last - b.first > 30_000 && tr("since {time}", { time: clock(b.first) }), ago(b.last)].filter(Boolean).join(", ")}</p>
             </div>
           </li>
         );

@@ -693,7 +693,6 @@ export const decoders: Dict = {
   "Distress beacon (406 MHz)": "Baliza de emergência (406 MHz)",
   "Distress beacon (homing)": "Baliza de emergência (localização)",
   "tone sliding from {from} to {to} Hz, {rate} times a second": "tom que desliza de {from} a {to} Hz, {rate} vezes por segundo",
-  "sends its position": "envia sua posição",
   "Packet radio (9600 bit/s)": "Rádio por pacotes (9600 bit/s)",
   "Trunked radio network (MPT 1327)": "Rede de rádio troncalizada (MPT 1327)",
   "{n} MPT 1327 slot, system {system}": { one: "{n} intervalo MPT 1327, sistema {system}", other: "{n} intervalos MPT 1327, sistema {system}" },

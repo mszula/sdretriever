@@ -58,11 +58,8 @@ export function addSarsat(old: BeaconSaved[] | undefined, now: Pick<SarsatSummar
 /** Somebody asks for help with it, as far as the message says. */
 export const isAlert = (b: SarsatBeacon) => !b.test && !b.cancelled && b.kind !== "reference";
 
-/** A person's, or one that doesn't say what it is on: they come without a number and a position. */
-export const isPersonal = (b: SarsatBeacon) => b.kind === null || b.kind === "plb";
-
 /** Who it belongs to, or else its number. */
-export const beaconName = (b: SarsatBeacon): string => (isPersonal(b) ? (b.kind ? "PLB" : "406 MHz") : b.call ?? b.registration ?? (b.mmsi && `MMSI ${b.mmsi}`) ?? (b.icao && `ICAO ${b.icao}`) ?? b.id);
+export const beaconName = (b: SarsatBeacon): string => b.call ?? b.registration ?? (b.mmsi && `MMSI ${b.mmsi}`) ?? (b.icao && `ICAO ${b.icao}`) ?? b.id;
 
 const KINDS: Record<string, () => string> = {
   epirb: () => tr("ship's beacon (EPIRB)"),
@@ -105,7 +102,6 @@ export function beaconFacts(b: SarsatBeacon): string[] {
     ...b.nature.map((n) => NATURES[n]?.()),
     b.operator && tr("operator {name}", { name: b.operator }),
     b.altitude_m && altitude(b.altitude_m),
-    b.withheld && tr("sends its position"),
     b.automatic === true && tr("switched on by itself"),
     b.automatic === false && tr("switched on by hand"),
   ].filter((v): v is string => !!v);

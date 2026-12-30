@@ -10,7 +10,7 @@ import type { Visit } from "./visits.ts";
 
 const said = (b: Partial<SarsatBeacon> = {}): SarsatBeacon => ({
   id: "20A4E2403FDFF7F", kind: "epirb", mid: 261, test: false, cancelled: false, mmsi: "261123456", call: null, registration: null, icao: null, operator: null,
-  serial: null, approval: null, lat: null, lon: null, within_m: null, withheld: false, altitude_m: null, nature: [], automatic: null, homing: true, ...b,
+  serial: null, approval: null, lat: null, lon: null, within_m: null, altitude_m: null, nature: [], automatic: null, homing: true, ...b,
 });
 const heard = (at: number, b: Partial<SarsatBeacon> = {}) => ({ ...said(b), hz: 406.0372e6, db: 20, bursts: 1, first_s: at, last_s: at });
 const T = 1_796_212_800_000;
@@ -35,10 +35,10 @@ test("who, what and where", () => {
   assert.equal(beaconPlace({ ...ship, within_m: 20_000 }), "48°30′ N, 30°15′ W ±20 km");
   const aircraft = said({ kind: "elt", mmsi: null, icao: "48ABCD", operator: "ABC", altitude_m: [4000, 4800], automatic: true, cancelled: true });
   assert.deepEqual([beaconName(aircraft), beaconState(aircraft), ...beaconFacts(aircraft)], ["ICAO 48ABCD", "called off", "aircraft's beacon (ELT)", "Poland", "operator ABC", "altitude 4000–4800 m", "switched on by itself"]);
-  const person = said({ id: "PLB 261 406028", kind: "plb", mmsi: null, test: true, withheld: true });
-  assert.deepEqual([beaconName(person), beaconState(person), ...beaconFacts(person), beaconPlace(person)], ["PLB", "self-test", "personal beacon (PLB)", "Poland", "sends its position", null]);
-  const unknown = said({ id: "beacon 261 406028", kind: null, mmsi: null });
-  assert.deepEqual([beaconName(unknown), beaconState(unknown), ...beaconFacts(unknown)], ["406 MHz", "alert", "distress beacon", "Poland"]);
+  const person = said({ id: "A0AF413C9400331", kind: "plb", mmsi: null, serial: 20_261, test: true, lat: 48.5, lon: -30.25, within_m: 90 });
+  assert.deepEqual([beaconName(person), beaconState(person), ...beaconFacts(person), beaconPlace(person)], ["A0AF413C9400331", "self-test", "personal beacon (PLB)", "Poland", "at 48.5000, -30.2500"]);
+  const unknown = said({ id: "A0A800000004321", kind: null, mmsi: null });
+  assert.deepEqual([beaconName(unknown), beaconState(unknown), ...beaconFacts(unknown), beaconPlace(unknown)], ["A0A800000004321", "alert", "distress beacon", "Poland", null]);
   assert.equal(beaconState(said({ kind: "reference" })), null);
 });
 

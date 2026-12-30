@@ -938,8 +938,8 @@ as well. `sarsat.rs` reads the first generation, after the specification C/S T.0
 PLBs and ships' silent alarms, by every protocol in it. A message says whose the beacon is, in which country it is
 registered, sometimes what happened, and where it is, to 100 m when its second half came through. BCH codes mend up to
 three wrong bits in the first half and two in the second, and what they can't mend is dropped. A self-test has a frame sync
-of its own, and the app never calls it an alert. A person's beacon, or one that doesn't say what it is on, is shown with its
-country and with whether it sends a position, but neither the position nor its number.
+of its own, and the app never calls it an alert. A person's beacon is shown like a ship's, with its number
+and its position.
 
 A burst begins with 160 ms of bare carrier, so any number of beacons in the band are followed at once, each at its own
 frequency. On synthetic bursts all of 40 were read at 33 dBHz (a burst 10 dB above the noise in 200 Hz), 34 at 32 dBHz and 5

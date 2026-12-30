@@ -3940,7 +3940,7 @@ impl SarsatListener {
     }
 
     pub fn summary(&self) -> Result<JsValue, JsValue> {
-        self.inner.summary.shown().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 }
 
@@ -4257,8 +4257,7 @@ mod demo_tests {
         }
     }
 
-    /// The demo's beacons in the long narrow capture that the app makes of their band, whatever the sweep's bin said. A
-    /// person's has no number.
+    /// The demo's beacons in the long narrow capture that the app makes of their band, whatever the sweep's bin said.
     #[test]
     fn the_demo_beacons_are_read_in_a_minute_of_their_band() {
         let fs = 125e3;
@@ -4269,7 +4268,7 @@ mod demo_tests {
         let (ship, person) = (of("epirb"), of("plb"));
         assert_eq!((ship.beacon.mmsi.as_deref(), ship.beacon.test, person.beacon.test, person.beacon.mid), (Some("261123456"), false, true, 261));
         assert!((ship.hz - 406.0372e6).abs() < 5.0 && (person.hz - 406.031e6).abs() < 5.0);
-        assert_eq!((person.beacon.serial, person.beacon.lat), (None, None));
+        assert_eq!((person.beacon.serial, person.beacon.lat), (Some(20_261), None));
     }
 
     #[test]

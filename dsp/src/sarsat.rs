@@ -6,10 +6,6 @@
 //! and back (biphase-L). The message is 112 or 144 bits: 15 ones, a frame sync that is another one in a self-test, 61 bits
 //! of data with a BCH code that mends three errors, and in the long one 26 more with a code that mends two.
 //!
-//! A personal beacon is somebody in distress, so it leaves here without its number and its position, only with whether it
-//! sends one (`Heard::shown`), and so does one that doesn't say what it is on. A ship and an aircraft are named the way
-//! they are in AIS and ADS-B.
-//!
 //! Beacons of the second generation (C/S T.018, spread spectrum) are not read. Checked on synthetic bursts, and on the
 //! example that the specification gives, only.
 
@@ -55,8 +51,6 @@ pub struct Beacon {
     pub approval: Option<u16>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
-    /// It sent a position, which is left out.
-    pub withheld: bool,
     /// How far off the position may be by its resolution, metres.
     pub within_m: Option<u32>,
     /// From, to, metres above the sea; the second is None above 10 km.
@@ -67,14 +61,6 @@ pub struct Beacon {
     pub automatic: Option<bool>,
     /// It sends on 121.5 MHz as well, for finding it from near.
     pub homing: bool,
-}
-
-impl Beacon {
-    /// Somebody's own, as far as the message lets one know: a country's own protocol, those for tests and two kinds of
-    /// serial number don't say what carries the beacon.
-    pub fn personal(&self) -> bool {
-        !matches!(self.kind, Some("epirb" | "elt" | "ssas" | "reference"))
-    }
 }
 
 const SYNC_ONES: usize = 15;
@@ -623,20 +609,6 @@ pub struct Heard {
     pub last_s: f64,
 }
 
-impl Heard {
-    /// What the app gets: a person's beacon without its number and its position. Two of them are told apart by where in
-    /// the band they are, as each keeps to its own frequency within some hertz.
-    fn shown(&self) -> Heard {
-        let b = &self.beacon;
-        if !b.personal() {
-            return self.clone();
-        }
-        let id = format!("{} {} {:.0}", if b.kind.is_some() { "PLB" } else { "beacon" }, b.mid, self.hz / 1e3);
-        let beacon = Beacon { id, kind: b.kind, mid: b.mid, test: b.test, cancelled: b.cancelled, withheld: b.lat.is_some(), nature: b.nature.clone(), automatic: b.automatic, homing: b.homing, ..Beacon::default() };
-        Heard { beacon, ..self.clone() }
-    }
-}
-
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Summary {
     /// The latest at the end.
@@ -673,10 +645,6 @@ impl Listener {
 }
 
 impl Summary {
-    pub fn shown(&self) -> Summary {
-        Summary { beacons: self.beacons.iter().map(Heard::shown).collect(), bursts: self.bursts }
-    }
-
     fn add(&mut self, b: Burst, at_s: f64) {
         self.bursts += 1;
         // a self-test and an alert of the same beacon are two things
@@ -711,7 +679,7 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Report> {
     l.push(iq);
     // the end of a burst that ends with the capture
     l.push(&vec![Complex32::default(); (0.3 * fs) as usize]);
-    (!l.summary.beacons.is_empty()).then(|| Report { beacons: l.summary.shown().beacons })
+    (!l.summary.beacons.is_empty()).then_some(Report { beacons: l.summary.beacons })
 }
 
 // ---------- made-up beacons ----------
@@ -931,42 +899,33 @@ mod tests {
         assert!(read(&head(0, 0, 261).put(0, 49).message(last(), false), false, false).is_none());
     }
 
-    /// Whose a personal beacon is and where it is stay out of what the app gets, in each protocol that has them.
+    /// A person's beacon, and one that doesn't say what it is on, come with their number and their place, as a ship's does.
     #[test]
-    fn a_person_stays_unnamed() {
-        let (rough, finer) = standard_place(10.1234, 20.4321);
+    fn whose_and_where_in_every_protocol() {
         let with = |mut head: Fields, place: Fields| {
             head.0.extend(place.0);
             head
         };
-        let own = with(Fields::default().put(0b10, 2).put(261, 10).put(0b0111, 4).put(77, 10).put(4321, 14), rough);
-        let l = hear(&[(own.message(finer, false), 406.0281e6)], 1.0, 50.0);
-        let (full, shown) = (&l.summary.beacons[0].beacon, &l.summary.shown().beacons[0]);
-        assert_eq!((full.kind, full.serial, full.lat.is_some()), (Some("plb"), Some(4321), true));
-        let b = &shown.beacon;
-        assert_eq!((b.kind, b.mid, b.test, b.withheld, b.id.as_str()), (Some("plb"), 261, false, true, "PLB 261 406028"));
-        assert_eq!((b.serial, b.approval, b.lat, b.lon, b.within_m), (None, None, None, None, None));
-        assert!(!serde_json::to_string(shown).unwrap().contains(&full.id));
-        // nor does the app get them of a beacon that doesn't say what it is on: a country's own protocol, two kinds of
-        // serial number, and the protocols for tests
         let user = |long: u32, protocol: u32| Fields::default().put(long, 1).put(1, 1).put(261, 10).put(protocol, 3);
-        let last = || Fields::default().put(0, 6);
+        let numbered = |kind: u32| user(1, 0b011).put(kind, 3).put(1, 1).put(4321, 20).put(0, 10).put(77, 10).put(1, 2);
         let place = || Fields::default().put(1, 1).put(0, 1).put(10, 7).put(8, 4).put(0, 1).put(20, 8).put(7, 4);
         let (rough, finer) = standard_place(10.1234, 20.4321);
-        for (what, bits, placed) in [
-            ("national", user(0, 0b100).put(4321, 46).message(last(), false), false),
-            ("serial 101", user(1, 0b011).put(0b101, 3).put(1, 1).put(4321, 20).put(0, 10).put(77, 10).put(1, 2).message(place(), false), true),
-            ("serial 111", user(1, 0b011).put(0b111, 3).put(1, 1).put(4321, 20).put(0, 10).put(77, 10).put(1, 2).message(place(), false), true),
-            ("test", user(1, 0b111).put(4321, 46).message(place(), false), true),
-            ("standard test", with(Fields::default().put(0b10, 2).put(261, 10).put(0b1110, 4).put(4321, 24), rough).message(finer, false), true),
+        let standard = |protocol: u32| Fields::default().put(0b10, 2).put(261, 10).put(protocol, 4);
+        let (near, fine) = (Some((10.533, 20.467)), Some((10.1234, 20.4321)));
+        let mut ids = std::collections::HashSet::new();
+        for (what, bits, kind, serial, at) in [
+            ("a person's", with(standard(0b0111).put(77, 10).put(4321, 14), rough.clone()).message(finer.clone(), false), Some("plb"), Some(4321), fine),
+            ("a person's by a user protocol", numbered(0b110).message(place(), false), Some("plb"), Some(4321), near),
+            ("a country's own", user(0, 0b100).put(4321, 46).message(Fields::default().put(0, 6), false), None, None, None),
+            ("serial number 101", numbered(0b101).message(place(), false), None, Some(4321), near),
+            ("serial number 111", numbered(0b111).message(place(), false), None, Some(4321), near),
+            ("for tests", user(1, 0b111).put(4321, 46).message(place(), false), None, None, near),
+            ("for tests, with the standard place", with(standard(0b1110).put(4321, 24), rough.clone()).message(finer.clone(), false), None, None, fine),
         ] {
-            let l = hear(&[(bits, 406.0281e6)], 1.0, 50.0);
-            let (full, shown) = (&l.summary.beacons[0].beacon, &l.summary.shown().beacons[0]);
-            assert_eq!((full.kind, full.lat.is_some()), (None, placed), "{what}");
-            let b = &shown.beacon;
-            assert_eq!((b.id.as_str(), b.kind, b.mid, b.test, b.withheld), ("beacon 261 406028", None, 261, full.test, placed), "{what}");
-            assert_eq!((b.serial, b.approval, b.lat, b.lon, b.within_m), (None, None, None, None, None), "{what}");
-            assert!(!serde_json::to_string(shown).unwrap().contains(&full.id), "{what}");
+            let b = one(bits);
+            assert_eq!((b.kind, b.serial, b.mid), (kind, serial, 261), "{what}");
+            assert_eq!(b.lat.zip(b.lon).map(|p| at.is_some_and(|a: (f64, f64)| (p.0 - a.0).abs() < 0.001 && (p.1 - a.1).abs() < 0.001)), at.map(|_| true), "{what}: {b:?}");
+            assert!(b.id.len() == 15 && ids.insert(b.id.clone()), "{what}: {}", b.id);
         }
     }
 
