@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
+import { ALERT_KINDS, type AlertKind } from "../alerts.ts";
 import { formatFreq, planLabel } from "../bands.ts";
 import { clockPpm } from "../clock.ts";
 import { NotACopy } from "../copy.ts";
@@ -50,6 +51,7 @@ export function SettingsPanel() {
         </Switch>
         {snap.skipKnown && <SkippedBands />}
       </Part>
+      {typeof Notification !== "undefined" && <Notifications tellMe={snap.tellMe} />}
       <Fingerprints radios={radios} scanning={snap.scanning} />
       <Clocks radios={radios} />
       <LocationSettings />
@@ -78,6 +80,20 @@ function Appearance() {
           ]}
         />
       </div>
+    </Part>
+  );
+}
+
+/** What the system notifies of as soon as a scan comes across it. */
+function Notifications({ tellMe }: { tellMe: AlertKind[] }) {
+  return (
+    <Part title={tr("Notifications")}>
+      {ALERT_KINDS.map(({ kind, label, hint }) => (
+        <Switch key={kind} checked={tellMe.includes(kind)} onChange={(e) => void store.setTellMe(kind, e.target.checked)} hint={hint?.()}>
+          {label()}
+        </Switch>
+      ))}
+      {tellMe.length > 0 && Notification.permission === "denied" && <p className="muted">{tr("The browser blocks them. Allow notifications for this page in the address bar.")}</p>}
     </Part>
   );
 }

@@ -188,7 +188,7 @@ export type JournalEvent = {
   /** The visit it happened in (Visit.id). */
   visit?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship" | "alert";
   emitterId?: number;
   freq?: number;
   name?: string;

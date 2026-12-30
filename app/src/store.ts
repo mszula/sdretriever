@@ -4,6 +4,7 @@
 // `version` changes.
 import { useSyncExternalStore } from "react";
 
+import { ALERT_KINDS, alertsIn, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
 import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
 import { keepFirst, kindsIn } from "./firsts.ts";
@@ -676,6 +677,8 @@ export type Snapshot = {
   journalVersion: number;
   /** Leave the bands of known steady transmitters out of the sweep. */
   skipKnown: boolean;
+  /** What the system notifies of, besides the signals watched one by one. */
+  tellMe: AlertKind[];
   /** The screen whose bands alone are swept (null: the settings' whole range). */
   focus: ScreenId | null;
 };
@@ -684,6 +687,7 @@ const BAND_PLAN_KEY = "sdretriever.bandPlan";
 const REGION_KEY = "sdretriever.region";
 const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
+const TELL_ME_KEY = "sdretriever.tellMe";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
 /** Set once a radio has been used here: it may open again by itself, so index.html waits before it shows the landing page. */
@@ -696,6 +700,8 @@ class Store {
   readonly portapack = new PortaPack((s) => this.set({ portapack: s }));
   readonly audio = new AudioPlayer();
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When each alert was last heard, by its key. */
+  private told = new Map<string, number>();
   /** Dev only: the last few captures, for dumpCaptures(). */
   private dumps: { name: string; cs8: ArrayBuffer; id: number; centerHz: number; fs: number }[] = [];
   /** Each radio's workers. Recognition (`identifier`) has one of its own, from the first capture on: it can take
@@ -802,6 +808,7 @@ class Store {
     skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
+    tellMe: typeof localStorage === "undefined" ? [] : (localStorage.getItem(TELL_ME_KEY) ?? "").split(",").filter(isAlertKind),
     focus: null,
   };
   /** The settings to go back to when a screen's focus ends. */
@@ -2428,6 +2435,7 @@ class Store {
           this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
         }
         // one line per transmitter, not per piece of a merged target
+        if (key === r.key.split("+")[0]) this.tell(alertsIn(r, Date.now()), this.inventory.emitters.get(id));
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
           // "Identified: Unrecognised transmitter" says nothing: a transmitter no decoder knows is a new device
@@ -3486,6 +3494,31 @@ class Store {
     }
   }
 
+  /** Tells what came up, once for as long as it keeps coming. */
+  private tell(alerts: Alert[], e: Emitter | undefined) {
+    const now = Date.now();
+    for (const a of alerts) {
+      const heard = this.told.get(a.key);
+      this.told.set(a.key, now);
+      if (heard !== undefined && now - heard < TOLD_FOR_MS) continue;
+      if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: e?.freq, name: [a.title, a.text].join(": "), family: e?.identity?.family });
+      // a recording says what was, not what is
+      if (this.snap.tellMe.includes(a.kind) && !this.snap.playback) notify(a.title, a.text || (e ? freqText(e.freq) : ""), `sdretriever-${a.key}`);
+    }
+  }
+
+  /** Whether the system notifies of a kind; the first one chosen asks for the permission. */
+  async setTellMe(kind: AlertKind, on: boolean) {
+    const tellMe = ALERT_KINDS.map((a) => a.kind).filter((k) => (k === kind ? on : this.snap.tellMe.includes(k)));
+    localStorage.setItem(TELL_ME_KEY, tellMe.join(","));
+    this.set({ tellMe });
+    if (on && typeof Notification !== "undefined" && Notification.permission === "default") {
+      await Notification.requestPermission();
+      // the settings say it when the answer was no
+      this.set({ tellMe: [...tellMe] });
+    }
+  }
+
   /** Sets one of the user's flags on a signal; asking to watch one also asks for notifications. */
   async setFlag(id: number, flag: Flag, on: boolean) {
     if (flag === "watch" && on && typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -3826,6 +3859,8 @@ function mergeWide(cands: { s: DetectedSignal; e?: Emitter }[], all: DetectedSig
 }
 
 const JOURNAL_KEEP = 500;
+/** An alert not heard for this long is news when it comes again. */
+const TOLD_FOR_MS = 6 * 3_600_000;
 
 /** What to call a signal in the journal: the user's name, what it was recognised as, or the band-plan hint. */
 export function nameOf(e: Emitter): string {
