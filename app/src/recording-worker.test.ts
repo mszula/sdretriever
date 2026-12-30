@@ -7,6 +7,7 @@ import { afterEach, before, test } from "node:test";
 import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/protocol.ts";
 import type { Recording } from "./recordings.ts";
 import { hamsStops } from "./hams.ts";
+import { faxStops } from "./fax.ts";
 import { navtexStops } from "./navtex.ts";
 import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
@@ -254,6 +255,22 @@ test("NAVTEX in a narrow recording", { skip }, async () => {
   const { summary } = await host.post("navtex", 30_000, (m) => m.summary.messages.some((x) => x.whole));
   const [m] = summary.messages.filter((x) => x.whole);
   assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
+});
+
+test("a weather chart in a narrow recording", { skip }, async () => {
+  const station = new dsp.FaxTransmitter(48_000);
+  const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });
+  station.free();
+  const [freqHz] = faxStops(opened);
+  assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz);
+  host.send({ type: "fax", freqHz });
+  const { summary, images } = await host.post("fax", 60_000, (m) => m.images.some((i) => i.height > 40));
+  assert.deepEqual(summary.on_air, [7.88e6]);
+  const [p] = summary.pictures;
+  assert.deepEqual([p.hz, p.width, p.lines_a_minute, images.at(-1)!.width], [7.88e6, 1810, 120, 1810]);
+  // paper and ink
+  const { grey } = images.at(-1)!;
+  assert.ok(grey.some((v) => v < 40) && grey.filter((v) => v > 200).length > 0.7 * grey.length);
 });
 
 test("radio amateurs in a narrow recording", { skip }, async () => {

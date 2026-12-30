@@ -128,7 +128,7 @@ export const decoders: Dict = {
     other: "{n} linii w {seconds} s. Skan wstrzymany.",
   },
   "Picture from a weather satellite": "Zdjęcie z satelity meteorologicznego",
-  "Save picture": "Zapisz zdjęcie",
+  "Save picture": "Zapisz obraz",
 
   // components/Vdl2.tsx
   "onboard systems message": "wiadomość systemów pokładowych",
@@ -298,6 +298,18 @@ export const decoders: Dict = {
   "Map of radio amateurs": "Mapa krótkofalowców",
   "{n} country": { one: "{n} kraj", few: "{n} kraje", many: "{n} krajów", other: "{n} kraju" },
   "{n} more station": { one: "{n} stacja więcej", few: "{n} stacje więcej", many: "{n} stacji więcej", other: "{n} stacji więcej" },
+
+  // components/Fax.tsx
+  "Weather charts (radiofax)": "Mapy pogody (faks radiowy)",
+  "Weather charts that coast stations send to ships on short waves, line by line.": "Mapy pogody, które stacje brzegowe wysyłają statkom na falach krótkich, linia po linii.",
+  "Receive charts": "Odbieraj mapy",
+  "receiving weather charts around {freq}": "odbiera mapy pogody w okolicy {freq}",
+  "{n} chart, received {ago}.": { one: "{n} mapa, odebrana {ago}.", few: "{n} mapy, ostatnia odebrana {ago}.", many: "{n} map, ostatnia odebrana {ago}.", other: "{n} mapy, ostatnia odebrana {ago}." },
+  "{n} earlier chart": { one: "{n} wcześniejsza mapa", few: "{n} wcześniejsze mapy", many: "{n} wcześniejszych map", other: "{n} wcześniejszej mapy" },
+  "{n} chart": { one: "{n} mapa", few: "{n} mapy", many: "{n} map", other: "{n} mapy" },
+  "Weather chart on {freq}": "Mapa pogody na {freq}",
+  "part of a chart": "fragment mapy",
+  "Weather charts": "Mapy pogody",
 
   // NAVTEX
   "Broadcasts to ships (NAVTEX)": "Komunikaty dla statków (NAVTEX)",

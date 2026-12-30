@@ -88,6 +88,9 @@ export type ToRadio =
   /** Pause the sweep and read NAVTEX on every channel of it in the stream around `freqHz` (navtexStops). */
   | { type: "navtex"; freqHz: number }
   | { type: "stopNavtex" }
+  /** Pause the sweep and receive weather charts on every channel of theirs in the stream around `freqHz` (faxStops). */
+  | { type: "fax"; freqHz: number }
+  | { type: "stopFax" }
   /** Pause the sweep and read radio amateurs' FT8 and WSPR, whatever of them is in the stream around `freqHz`
    *  (hamsStops). */
   | { type: "hams"; freqHz: number }
@@ -189,6 +192,10 @@ export type FromRadio =
   | { type: "navtexListening"; freqHz: number | null }
   /** Once a second while reading NAVTEX around `freqHz`. */
   | { type: "navtex"; freqHz: number; summary: NavtexSummary; seconds: number }
+  | { type: "faxListening"; freqHz: number | null }
+  /** Once a second while receiving weather charts around `freqHz`; `images`: those that have grown, every few seconds, and
+   *  each once more when it is over. */
+  | { type: "fax"; freqHz: number; summary: FaxSummary; images: FaxImage[]; seconds: number }
   | { type: "hamsListening"; freqHz: number | null }
   /** Once a second while reading FT8 and WSPR around `freqHz`. */
   | { type: "hams"; freqHz: number; summary: HamsSummary; seconds: number }
@@ -1692,6 +1699,16 @@ export type NavtexSummary = {
   on_air: { hz: number; off_hz: number; phasing: boolean }[];
   messages: { hz: number; id: string | null; text: string; at_s: number; last_s: number; chars: number; lost: number; open: boolean; whole: boolean }[];
 };
+
+/** dsp/src/fax.rs: Summary. The channels with a station on, and the charts, the latest at the end: `width` in points, `open`
+ *  while one is coming, `whole` from its first line to its last. */
+export type FaxSummary = {
+  on_air: number[];
+  pictures: { id: number; hz: number; at_s: number; last_s: number; width: number; lines: number; lines_a_minute: number; open: boolean; whole: boolean }[];
+};
+
+/** A chart as it stands, by its id in the summary, in shades of grey. */
+export type FaxImage = { id: number; width: number; height: number; grey: Uint8Array<ArrayBuffer> };
 
 /** dsp/src/hams.rs: Summary. Who was heard on this stream, the last at the end: `dial_hz` where their mode is on the band,
  *  `db` against the noise in 2500 Hz, `text` the last message in FT8, `power_dbm` what WSPR says of the transmitter;

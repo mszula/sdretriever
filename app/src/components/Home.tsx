@@ -36,7 +36,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; hams: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; charts: number; hams: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -61,6 +61,7 @@ export function Home({ entries }: { entries: Entry[] }) {
     hfdl: store.inventory.visit?.hfdl?.aircraft.length ?? 0,
     timecode: (store.inventory.visit?.timecode ?? []).map((s) => s.id),
     navtex: store.navtexHeard().length,
+    charts: store.inventory.pictures.length,
     hams: store.hamsHeard().length,
     ships: store.shipsHeard()?.ships.length ?? 0,
     monitored: store.devicesBeside(),
@@ -245,7 +246,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, hams: visit.hams?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, charts: shelf.pictures.size, hams: visit.hams?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -456,10 +457,11 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dmr || x.identity?.voice)) one(e, modesHeard(e.identity!.dmr, e.identity!.voice).join(", "), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), freqText(shownFreq(e)));
-      const { aprs, ships, navtex, hams } = beside;
+      const { aprs, ships, navtex, charts, hams } = beside;
       if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });
       if (ships) items.push({ key: "ais", label: "AIS", sub: trn(ships, "{n} station", "{n} stations") });
       if (navtex) items.push({ key: "navtex", label: "NAVTEX", sub: trn(navtex, "{n} message", "{n} messages") });
+      if (charts) items.push({ key: "charts", label: tr("Weather charts"), sub: trn(charts, "{n} chart", "{n} charts") });
       if (hams) items.push({ key: "hams", label: "FT8, WSPR", sub: trn(hams, "{n} station", "{n} stations") });
       for (const e of entries.filter((x) => x.identity && !x.identity.tetra && !x.identity.dmr && !x.identity.voice && !x.identity.dect && x.identity.class !== "ais").sort(byStrength))
         one(e, e.emitter?.label || classLabel(e.identity!, e.rds), freqText(shownFreq(e)));

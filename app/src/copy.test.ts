@@ -45,6 +45,7 @@ test("a copy is read as it was written", () => {
     events: [{ id: 1, visit: T, at: T, kind: "new", emitterId: 1, freq: 98.3e6 }],
     aprs: [{ visit: T, call: "N0CALL", first: T, last: T }],
     devices: [{ visit: T, key: "a|1|", model: "a", count: 2, first: T, last: T, freqHz: 433.92e6, message: { model: "a" } }],
+    pictures: [{ visit: T, kind: "fax", hz: 7880e3, at: T, last: T + MIN, width: 1810, height: 900, whole: true, image: "data:image/webp;base64,UklGRg==" }],
   };
   assert.deepEqual(readCopy(file(rows)), { rows, unread: 0 });
 });
@@ -56,10 +57,11 @@ test("rows that would break the app are left out and counted, and the rest is re
       emitters: [good, null, { ...good, freq: "98.3" }, { ...good, radios: undefined }, { ...good, label: {} }, { ...good, lastSeen: 1e300 }, { ...good, identity: { class: "fm_broadcast" } }, { ...good, visit: 5 }, { ...good, id: undefined }],
       events: [{ at: 1e300, kind: "new" }],
       devices: [{ visit: T, key: "a", model: "a", count: 1, first: T, last: T, freqHz: 433.92e6 }],
+      pictures: [{ visit: T, kind: "fax", hz: 7880e3, at: T, last: T, width: 1810, height: 900, whole: true, image: "https://example.com/seen.png" }],
     }),
   );
   assert.deepEqual(rows.emitters, [good]);
-  assert.deepEqual([rows.events, rows.devices, unread], [[], [], 10]);
+  assert.deepEqual([rows.events, rows.devices, rows.pictures, unread], [[], [], [], 11]);
 });
 
 test("a picture that is no picture of the app's is left out", () => {

@@ -45,6 +45,7 @@ pub mod eac3;
 pub mod efr;
 pub mod eot;
 pub mod detector;
+pub mod fax;
 pub mod features;
 pub mod flex;
 pub mod filter;

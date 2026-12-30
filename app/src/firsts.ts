@@ -33,6 +33,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return some(m.summary.messages > 0, "ais");
     case "aprs":
       return some(m.packets > 0, "aprs");
+    case "fax":
+      return some(m.summary.pictures.some((p) => p.lines > 100), "fax");
     case "hams":
       return [...new Set(m.summary.stations.map((s) => s.mode))];
     case "hfdl":
@@ -53,7 +55,7 @@ export function kindsHeard(m: FromRadio): string[] {
 }
 
 /** How long a monitor's transmissions last, s: so much of the stream is kept to go back to. */
-const LASTS: Partial<Record<Kind, number>> = { hams: 122, navtex: 122, timecode: 122, hfdl: 12, meteor: 12 };
+const LASTS: Partial<Record<Kind, number>> = { fax: 122, hams: 122, navtex: 122, timecode: 122, hfdl: 12, meteor: 12 };
 export const lasts = (kind: Kind): number => LASTS[kind] ?? 5;
 
 /** The end of a stream: at least the last `bytes` of it, if so much came. */

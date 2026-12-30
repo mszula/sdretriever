@@ -1,7 +1,9 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one
-// before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, weather
+// charts and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder
+// is added here, for all radios.
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { DabChain } from "./dab-chain.ts";
@@ -17,6 +19,8 @@ import type {
   AprsStation,
   DmrBurst,
   DmrSummary,
+  FaxImage,
+  FaxSummary,
   FromRadio,
   HamsSummary,
   HfdlSummary,
@@ -48,6 +52,7 @@ export const STATE = {
   hfdl: (freqHz: number | null): FromRadio => ({ type: "hfdlListening", freqHz }),
   timecode: (freqHz: number | null): FromRadio => ({ type: "timecodeListening", freqHz }),
   navtex: (freqHz: number | null): FromRadio => ({ type: "navtexListening", freqHz }),
+  fax: (freqHz: number | null): FromRadio => ({ type: "faxListening", freqHz }),
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
@@ -71,6 +76,7 @@ export const STOPS = {
   stopHfdl: "hfdl",
   stopTimecode: "timecode",
   stopNavtex: "navtex",
+  stopFax: "fax",
   stopHams: "hams",
   stopAis: "ais",
   stopMeteor: "meteor",
@@ -413,6 +419,15 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         heard: (n) => ({ type: "navtex", freqHz: m.freqHz, summary: n.summary() as NavtexSummary, seconds: n.seconds() }),
       });
     // every channel in the stream
+    case "fax": {
+      const charts = faxCharts(m.freqHz);
+      return decoding(kit, "fax", m.freqHz, {
+        tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new FaxListener(fs, centerHz, Float64Array.from(FAX_HZ)),
+        heard: (f) => charts(f),
+      });
+    }
+    // every channel in the stream
     case "hams":
       return decoding(kit, "hams", m.freqHz, {
         tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
@@ -456,6 +471,23 @@ export function meteorPass(): (l: Pick<MeteorListener, "summary" | "picture">) =
       sentAt = performance.now();
     }
     return { type: "meteorPass", summary, picture };
+  };
+}
+
+/** What a session of weather charts says each second: the summary, and the charts that have grown since they were sent. */
+export function faxCharts(freqHz: number): (f: Pick<FaxListener, "summary" | "picture" | "seconds">) => FromRadio {
+  const sent = new Map<number, { lines: number; open: boolean; at: number }>();
+  return (f) => {
+    const summary = f.summary() as FaxSummary;
+    const images: FaxImage[] = [];
+    for (const { id, lines, open, width } of summary.pictures) {
+      const old = sent.get(id);
+      if (old && (open ? lines === old.lines || performance.now() - old.at < PICTURE_EVERY_S * 1000 : !old.open)) continue;
+      const grey = f.picture(id) as Uint8Array<ArrayBuffer>;
+      images.push({ id, width, height: grey.length / width, grey });
+      sent.set(id, { lines, open, at: performance.now() });
+    }
+    return { type: "fax", freqHz, summary, images, seconds: f.seconds() };
   };
 }
 

@@ -31,6 +31,8 @@ import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHear
 import { ACARS_HZ } from "./acars.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
+import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
+import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
@@ -68,6 +70,8 @@ import type {
   AcarsMessage,
   HfdlSummary,
   TimecodeSummary,
+  FaxImage,
+  FaxSummary,
   NavtexSummary,
   HamsSummary,
   CaptureTarget,
@@ -174,20 +178,6 @@ const CONNECT_TIMEOUT_MS = 30_000;
 /** How long one asked to close may take: a transfer under way comes to its end first. */
 const CLOSE_TIMEOUT_MS = 2_500;
 
-/** A pass's picture as a JPEG data URL, a tenth of a PNG of its noise; null where there is no canvas (the tests). */
-async function jpegOf(p: MeteorPicture): Promise<string | null> {
-  if (typeof OffscreenCanvas === "undefined" || typeof FileReader === "undefined") return null;
-  const canvas = new OffscreenCanvas(p.width, p.height);
-  canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(p.rgba), p.width, p.height), 0, 0);
-  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 });
-  return new Promise((done) => {
-    const r = new FileReader();
-    r.onload = () => done(typeof r.result === "string" ? r.result : null);
-    r.onerror = () => done(null);
-    r.readAsDataURL(blob);
-  });
-}
-
 /** A message that shows a radio in error works again: it plays, decodes or captured something. */
 function alive(m: FromRadio): boolean {
   switch (m.type) {
@@ -204,6 +194,7 @@ function alive(m: FromRadio): boolean {
     case "hfdl":
     case "timecode":
     case "navtex":
+    case "fax":
     case "hams":
     case "ais":
     case "tvStatus":
@@ -226,6 +217,7 @@ function alive(m: FromRadio): boolean {
     case "hfdlListening":
     case "timecodeListening":
     case "navtexListening":
+    case "faxListening":
     case "hamsListening":
     case "aisListening":
       return m.freqHz !== null;
@@ -485,6 +477,24 @@ export type NavtexSession = {
   startedAt: number;
 };
 
+/** Receiving weather charts, one stop after another; those that are over are the visit's (inventory.pictures). */
+export type FaxSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  summary: FaxSummary;
+  /** Charts not saved yet, by their id in the summary. */
+  images: ReadonlyMap<number, FaxImage>;
+  /** Seconds at this stop, when a station was last on the air there, and the seconds at the stops before it. */
+  seconds: number;
+  heardS: number;
+  before: number;
+  live: boolean;
+  /** When the stream of this stop started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Reading radio amateurs' FT8 and WSPR, one band after another or one alone; who was heard goes on the visit's list
  *  (inventory.visit.hams). */
 export type HamsSession = {
@@ -671,6 +681,7 @@ export type Snapshot = {
   hfdl: HfdlSession | null;
   timecode: TimecodeSession | null;
   navtex: NavtexSession | null;
+  fax: FaxSession | null;
   hams: HamsSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
@@ -806,6 +817,7 @@ class Store {
     hfdl: null,
     timecode: null,
     navtex: null,
+    fax: null,
     hams: null,
     ais: null,
     meteor: null,
@@ -1091,6 +1103,10 @@ class Store {
       void this.keepNavtex(s.navtex);
       this.set({ navtex: null });
     }
+    if (s.fax?.radio === id) {
+      this.keepFax(s.fax);
+      this.set({ fax: null });
+    }
     if (s.hams?.radio === id) {
       void this.keepHams(s.hams);
       this.set({ hams: null });
@@ -1244,6 +1260,7 @@ class Store {
     if (s.hfdl?.radio === id) return "hfdl";
     if (s.timecode?.radio === id) return "timecode";
     if (s.navtex?.radio === id) return "navtex";
+    if (s.fax?.radio === id) return "fax";
     if (s.hams?.radio === id) return "hams";
     if (s.ais?.radio === id) return "ais";
     return null;
@@ -1307,6 +1324,7 @@ class Store {
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
     if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
     if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
+    if (this.snap.fax?.radio === id && f !== "fax") this.endFax();
     if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
@@ -1616,6 +1634,31 @@ class Store {
         // each message as it ends, and one that is still coming now and then
         if (ended(m.summary) !== ended(n.summary) || Date.now() - this.navtexSavedAt > 15_000) void this.keepNavtex(next);
         if (n.stops.length > 1 && next.seconds - next.heardS > NAVTEX_QUIET_S) this.nextNavtexStop(next);
+        break;
+      }
+      case "faxListening":
+        if (this.snap.fax?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.keepFax(this.snap.fax);
+          this.set({ fax: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.fax.freqHz) {
+          this.set({ fax: { ...this.snap.fax, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "fax": {
+        const f = this.snap.fax;
+        // a last word from the stop before may still come
+        if (f?.radio !== id || !f.live || m.freqHz !== f.freqHz) break;
+        const images = new Map(f.images);
+        for (const i of m.images) images.set(i.id, i);
+        const next = { ...f, summary: m.summary, images, seconds: m.seconds, heardS: m.summary.on_air.length ? m.seconds : f.heardS };
+        this.set({ fax: next });
+        const over = m.images.filter((i) => !m.summary.pictures.find((p) => p.id === i.id)?.open).map((i) => i.id);
+        // each chart as it ends, and one that is still coming now and then
+        if (over.length) this.keepFax(next, over);
+        else if (Date.now() - this.faxSavedAt > 60_000) this.keepFax(next);
+        if (f.stops.length > 1 && next.seconds - next.heardS > faxQuietS(m.summary)) this.nextFaxStop(next);
         break;
       }
       case "hamsListening":
@@ -3172,6 +3215,85 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- weather charts ----------
+
+  /** A frequency of weather charts to ask about (canDo, whyNot): the first one within reach. */
+  get faxHz(): number {
+    return FAX_HZ.find((hz) => this.canDo("fax", hz)) ?? FAX_HZ[0];
+  }
+
+  private faxSavedAt = 0;
+  /** Charts are saved one after another: the last state of one has to be the last one written. */
+  private faxSaves: Promise<void> = Promise.resolve();
+
+  /** Receives weather charts, one part of the short waves after another; the sweep pauses meanwhile. */
+  listenFax() {
+    const cur = this.snap.fax;
+    const id = this.takeRadio("fax", this.faxHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      this.keepFax(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopFax" });
+    }
+    const r = this.snap.radios[id];
+    const stops = faxStops(r, RADIOS[r.kind].maxWidthHz);
+    this.tuneFax({ radio: id, stops, freqHz: stops[0], before: 0 });
+  }
+
+  private tuneFax(at: Pick<FaxSession, "radio" | "stops" | "freqHz" | "before">) {
+    this.faxSavedAt = Date.now();
+    this.set({ fax: { ...at, summary: { on_air: [], pictures: [] }, images: new Map(), seconds: 0, heardS: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "fax", freqHz: at.freqHz });
+  }
+
+  /** Nobody sends here: on to the next part. */
+  private nextFaxStop(f: FaxSession) {
+    this.keepFax(f);
+    this.tuneFax({ radio: f.radio, stops: f.stops, freqHz: f.stops[(f.stops.indexOf(f.freqHz) + 1) % f.stops.length], before: f.before + f.seconds });
+  }
+
+  endFax() {
+    const f = this.snap.fax;
+    if (!f) return;
+    this.toRadio(f.radio, { type: "stopFax" });
+    this.keepFax(f);
+    this.set({ fax: null });
+    this.freed(f.radio);
+  }
+
+  /** Saves charts of a session, all of them unless told which; the session forgets those that are over. */
+  private keepFax(f: FaxSession, ids: number[] = [...f.images.keys()]) {
+    this.faxSavedAt = Date.now();
+    this.faxSaves = this.faxSaves
+      .then(async () => {
+        for (const id of ids) {
+          const about = f.summary.pictures.find((p) => p.id === id);
+          const chart = f.images.get(id);
+          const image = about && chart && (await encoded(rgbaOf(chart), "image/webp", 0.6));
+          if (!image) continue;
+          await this.inventory.savePicture({ ...chartOf(about, f.startedAt), height: chart.height, image });
+          const now = this.snap.fax;
+          if (about.open || now?.startedAt !== f.startedAt) continue;
+          const images = new Map(now.images);
+          images.delete(id);
+          this.set({ fax: { ...now, images } });
+        }
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+      })
+      .catch((e) => console.error("a chart was not saved", e));
+  }
+
+  /** The charts of the visit: `coming`, those of this session that aren't saved for good yet, the latest first. */
+  charts(): { coming: { about: ReturnType<typeof chartOf>; open: boolean; image: FaxImage }[]; saved: HeardPicture[] } {
+    const f = this.snap.fax;
+    const coming = (f?.summary.pictures ?? []).flatMap((p) => {
+      const image = f!.images.get(p.id);
+      return image ? [{ about: chartOf(p, f!.startedAt), open: p.open, image }] : [];
+    });
+    const here = new Set(coming.map((c) => pictureKey(c.about)));
+    return { coming: coming.reverse(), saved: this.inventory.pictures.filter((p) => p.kind === "fax" && !here.has(pictureKey(p))) };
+  }
+
   // ---------- radio amateurs ----------
 
   /** A frequency of FT8 or WSPR to ask about (canDo, whyNot): the first one within reach. */
@@ -3321,7 +3443,8 @@ class Store {
   private async keepMeteor(s: MeteorSession) {
     const card = this.cardFor(s.emitterId, s.freqHz);
     if (card === undefined || !s.picture || !s.summary) return;
-    const image = await jpegOf(s.picture);
+    // a tenth of a PNG of its noise
+    const image = await encoded(s.picture, "image/jpeg", 0.9);
     if (!image) return;
     const { width, height } = s.picture;
     const { lines, drawn, spacecraft, frames } = s.summary;
@@ -3519,7 +3642,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.hams || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3799,6 +3922,7 @@ class Store {
     if (this.snap.hfdl) this.endHfdl();
     if (this.snap.timecode) this.endTimecode();
     if (this.snap.navtex) this.endNavtex();
+    if (this.snap.fax) this.endFax();
     if (this.snap.hams) this.endHams();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();

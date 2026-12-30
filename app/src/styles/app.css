@@ -146,6 +146,14 @@
 .lrpt { max-height: 26rem; margin: 10px 0 4px; overflow-y: auto; background: var(--chassis); border-radius: var(--radius-key); }
 .lrpt canvas, .lrpt img { display: block; width: 100%; height: auto; }
 .lrpt-saved { margin: 0; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: 12px 16px; align-items: start; }
+.charts .chart:has([aria-expanded="true"]) { grid-column: 1 / -1; }
+.chart { margin: 10px 0 0; min-width: 0; }
+.chart button { display: block; width: 100%; max-height: 80vh; padding: 0; border: 0; overflow: auto; background: var(--chassis); border-radius: var(--radius-key); cursor: zoom-in; line-height: 0; }
+.chart button[aria-expanded="true"] { cursor: zoom-out; }
+.chart img, .chart canvas { display: block; width: 100%; height: auto; }
+.chart button[aria-expanded="true"] :is(img, canvas) { width: auto; max-width: none; }
+.chart figcaption { margin-top: 4px; }
 .constellation.eye polyline { fill: none; stroke: currentColor; stroke-opacity: 0.35; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .reach .axis { fill: none; }
 .reach .north { stroke: var(--line-strong); stroke-width: 2px; }

@@ -35,6 +35,7 @@ import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStatio
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { HamStation } from "./hams.ts";
+import { KEEP_PICTURES, pictureKey, type HeardPicture } from "./pictures.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -241,6 +242,7 @@ type Schema = {
   events: { key: number; value: JournalEvent; indexes: { at: number } };
   aprs: { key: [number, string]; value: AprsSaved & { visit: number } };
   devices: { key: [number, string]; value: SavedDevice & { visit: number } };
+  pictures: { key: [number, string, number, number]; value: HeardPicture & { visit: number } };
   visits: { key: number; value: Visit };
 };
 
@@ -252,9 +254,11 @@ export type Shelf = {
   aprs: Map<string, AprsSaved>;
   /** Devices heard while monitoring, by IsmDevice.key. */
   devices: Map<string, SavedDevice>;
+  /** Weather charts, by pictureKey. */
+  pictures: Map<string, HeardPicture>;
 };
 
-const newShelf = (): Shelf => ({ emitters: new Map(), aprs: new Map(), devices: new Map() });
+const newShelf = (): Shelf => ({ emitters: new Map(), aprs: new Map(), devices: new Map(), pictures: new Map() });
 
 /** The visit the app was in when it closed. */
 const VISIT_KEY = "sdretriever.visit";
@@ -317,7 +321,7 @@ export type AprsSaved = Omit<AprsStation, "first_s" | "last_s"> & { first: numbe
  *  apart from the signals' cards: a monitor started from the Devices page has no signal to put it on. */
 export type SavedDevice = IsmDevice & { freqHz: number };
 
-const VERSION = 6;
+const VERSION = 7;
 
 async function upgrade(
   db: IDBPDatabase<Schema>,
@@ -334,6 +338,7 @@ async function upgrade(
   if (from < 3) db.createObjectStore("events", { keyPath: "id", autoIncrement: true }).createIndex("at", "at");
   if (from < 4) db.createObjectStore("aprs", { keyPath: "call" });
   if (from < 5) db.createObjectStore("devices", { keyPath: "key" });
+  if (from < 7) db.createObjectStore("pictures", { keyPath: ["visit", "kind", "hz", "at"] });
   if (from < 6) {
     db.createObjectStore("visits", { keyPath: "id" });
     const emitters = await tx.objectStore("emitters").getAll();
@@ -390,6 +395,11 @@ export class Inventory {
     return this.shelf.devices;
   }
 
+  /** Pictures that came over the air in this visit, the latest first. */
+  get pictures(): HeardPicture[] {
+    return [...this.shelf.pictures.values()].sort((a, b) => b.last - a.last);
+  }
+
   /** Signals saved over all visits. */
   get total(): number {
     let n = 0;
@@ -410,6 +420,7 @@ export class Inventory {
     for (const e of await this.db.getAll("emitters")) this.shelfOf(e.visit).emitters.set(e.id!, e);
     for (const a of await this.db.getAll("aprs")) this.shelfOf(a.visit).aprs.set(a.call, a);
     for (const d of await this.db.getAll("devices")) this.shelfOf(d.visit).devices.set(d.key, d);
+    for (const { visit, ...p } of await this.db.getAll("pictures")) this.shelfOf(visit).pictures.set(pictureKey(p), p);
     const kept = this.visits.get(Number(localStorage.getItem(VISIT_KEY)));
     const last = kept ?? [...this.visits.values()].sort((a, b) => b.last - a.last)[0];
     // ones begun and left with nothing heard
@@ -433,7 +444,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.ais;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.ais;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -477,11 +488,12 @@ export class Inventory {
     const s = this.shelfOf(id);
     this.shelves.delete(id);
     this.visits.delete(id);
-    const tx = this.db.transaction(["visits", "emitters", "aprs", "devices"], "readwrite");
+    const tx = this.db.transaction(["visits", "emitters", "aprs", "devices", "pictures"], "readwrite");
     void tx.objectStore("visits").delete(id);
     for (const e of s.emitters.keys()) void tx.objectStore("emitters").delete(e);
     for (const call of s.aprs.keys()) void tx.objectStore("aprs").delete([id, call]);
     for (const key of s.devices.keys()) void tx.objectStore("devices").delete([id, key]);
+    for (const p of s.pictures.values()) void tx.objectStore("pictures").delete([id, p.kind, p.hz, p.at]);
     await tx.done;
   }
 
@@ -870,6 +882,7 @@ export class Inventory {
     await this.db.clear("events");
     await this.db.clear("aprs");
     await this.db.clear("devices");
+    await this.db.clear("pictures");
   }
 
   async saveAprs(stations: AprsSaved[]) {
@@ -891,6 +904,22 @@ export class Inventory {
     for (const d of devices) {
       this.devices.set(d.key, d);
       void tx.store.put({ ...d, visit });
+    }
+    await tx.done;
+  }
+
+  /** A picture as it stands; the oldest of the visit gives way when there are too many. */
+  async savePicture(p: HeardPicture) {
+    const visit = this.visit!.id;
+    const { pictures } = this.shelf;
+    this.touch();
+    pictures.set(pictureKey(p), p);
+    const extra = [...pictures.values()].sort((a, b) => b.last - a.last).slice(KEEP_PICTURES);
+    const tx = this.db.transaction("pictures", "readwrite");
+    void tx.store.put({ ...p, visit });
+    for (const old of extra) {
+      pictures.delete(pictureKey(old));
+      void tx.store.delete([visit, old.kind, old.hz, old.at]);
     }
     await tx.done;
   }
@@ -934,15 +963,16 @@ export class Inventory {
   }
 
   async exportJson(): Promise<string> {
-    const [visits, emitters, sessions, events, aprs, devices] = await Promise.all([
+    const [visits, emitters, sessions, events, aprs, devices, pictures] = await Promise.all([
       this.db.getAll("visits"),
       this.db.getAll("emitters"),
       this.db.getAll("sessions"),
       this.db.getAll("events"),
       this.db.getAll("aprs"),
       this.db.getAll("devices"),
+      this.db.getAll("pictures"),
     ]);
-    return JSON.stringify({ format: `sdretriever-inventory/${COPY_VERSION}`, exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices });
+    return JSON.stringify({ format: `sdretriever-inventory/${COPY_VERSION}`, exported: new Date().toISOString(), visits, emitters, sessions, events, aprs, devices, pictures });
   }
 
   /** Adds what a copy holds to what is here, all of it or, on an error, nothing; returns how many signals are new. */
@@ -960,8 +990,9 @@ export class Inventory {
     const emitter = (e: Emitter) => joinEmitters(known.get(e)!, e, RECOGNITION_VERSION);
     const station = (a: Rows["aprs"][number]) => ({ ...joined(this.shelfOf(a.visit).aprs.get(a.call), a), visit: a.visit });
     const device = (d: Rows["devices"][number]) => ({ ...joined(this.shelfOf(d.visit).devices.get(d.key), d), visit: d.visit });
+    const picture = (p: Rows["pictures"][number]) => ({ ...joined(this.shelfOf(p.visit).pictures.get(pictureKey(p)), p), visit: p.visit });
 
-    const tx = this.db.transaction(["visits", "emitters", "sessions", "events", "aprs", "devices"], "readwrite");
+    const tx = this.db.transaction(["visits", "emitters", "sessions", "events", "aprs", "devices", "pictures"], "readwrite");
     // the copy's ids are those of the browser it was made in
     const ids = new Map([...known].map(([e, here]) => [e.id, here.id!]));
     const write = async () => {
@@ -970,6 +1001,7 @@ export class Inventory {
         ...[...known.keys()].map((e) => tx.objectStore("emitters").put(emitter(e))),
         ...copy.aprs.map((a) => tx.objectStore("aprs").put(station(a))),
         ...copy.devices.map((d) => tx.objectStore("devices").put(device(d))),
+        ...copy.pictures.map((p) => tx.objectStore("pictures").put(picture(p))),
         ...copy.sessions.filter((s) => !begun.has(s.start)).map(({ id: _, ...s }) => tx.objectStore("sessions").put(s)),
         ...fresh.map(async (e) => {
           const { id, ...row } = e;
@@ -1001,6 +1033,7 @@ export class Inventory {
     }
     for (const a of copy.aprs) this.shelfOf(a.visit).aprs.set(a.call, station(a));
     for (const d of copy.devices) this.shelfOf(d.visit).devices.set(d.key, device(d));
+    for (const p of copy.pictures) this.shelfOf(p.visit).pictures.set(pictureKey(p), picture(p));
     return fresh.length;
   }
 }

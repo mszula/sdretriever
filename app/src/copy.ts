@@ -11,6 +11,7 @@ import type { AprsSaved, Emitter, Identity, JournalEvent, SavedDevice, Session, 
 import { COPY_FORMAT } from "./old-name.ts";
 import { joinHams } from "./hams.ts";
 import { joinNavtex } from "./navtex.ts";
+import { isPictureUrl, type HeardPicture } from "./pictures.ts";
 import { stationKey } from "./timecode.ts";
 import type { Visit } from "./visits.ts";
 
@@ -22,6 +23,7 @@ export type Rows = {
   events: JournalEvent[];
   aprs: (AprsSaved & { visit: number })[];
   devices: (SavedDevice & { visit: number })[];
+  pictures: (HeardPicture & { visit: number })[];
 };
 
 /** The version exportJson writes. Version 5 brought visits. */
@@ -67,6 +69,8 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   events: (r) => isTime(r.at) && isText(r.kind) && maybe(r.name, isText) && maybe(r.detail, isText) && maybe(r.freq, isNumber),
   aprs: (r) => isText(r.call) && isTime(r.first) && isTime(r.last),
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
+  // the picture goes on the page as an address: nothing but what the app draws itself
+  pictures: (r) => r.kind === "fax" && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
 const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last))(x.aircraft) && listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isHfdl = (x: unknown) =>
@@ -99,7 +103,7 @@ export function readCopy(json: string): { rows: Rows; unread: number } {
     unread += all.length - good.length;
     return good as Rows[K];
   };
-  const rows: Rows = { visits: read("visits"), emitters: read("emitters"), sessions: read("sessions"), events: read("events"), aprs: read("aprs"), devices: read("devices") };
+  const rows: Rows = { visits: read("visits"), emitters: read("emitters"), sessions: read("sessions"), events: read("events"), aprs: read("aprs"), devices: read("devices"), pictures: read("pictures") };
   if (version < 5) asOneVisit(rows);
   // the picture goes on the page as an address: nothing but what the app draws itself (jpegOf)
   for (const e of rows.emitters) if (e.identity?.lrpt && !String(e.identity.lrpt.image).startsWith("data:image/jpeg;base64,")) delete e.identity.lrpt;
@@ -113,11 +117,12 @@ export function readCopy(json: string): { rows: Rows; unread: number } {
   rows.emitters = placed(rows.emitters);
   rows.aprs = placed(rows.aprs);
   rows.devices = placed(rows.devices);
+  rows.pictures = placed(rows.pictures);
   return { rows, unread };
 }
 
 /** What was heard before visits were told apart makes one. */
-export function asOneVisit(rows: Omit<Rows, "sessions">) {
+export function asOneVisit(rows: Omit<Rows, "sessions" | "pictures">) {
   const times = [...rows.emitters.flatMap((e) => [e.firstSeen, e.lastSeen]), ...[...rows.aprs, ...rows.devices].flatMap((x) => [x.first, x.last])];
   if (!times.length) return;
   const id = times.reduce((a, b) => Math.min(a, b));

@@ -810,6 +810,7 @@ real one.
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
+| Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
@@ -906,6 +907,18 @@ of a message is there from 10 dB in the 100 Hz of a bit, 1 % of the characters a
 first letter of a message's name is its station, and says when it sends again: on medium waves they take turns of ten
 minutes, every four hours. It has been checked on synthetic signals only, with noise, crackles, fading and a radio that is
 off, and on the recordings of short and long waves here for false finds: none of them has a NAVTEX station in it.
+
+They also draw: weather charts for ships come as pictures on short waves, a line at a time, ten minutes each (WMO-No.
+386). The frequency is the shade, 400 Hz up from the middle of the channel for white and 400 Hz down for black, mostly
+two lines a second. A tone of 300 Hz and half a minute of black lines with a white pulse come before a chart, and a tone
+of 450 Hz after it. `fax.rs` finds where lines begin by the pulse. A chart whose beginning was missed is known by its
+lines, each like the one before it, and is cut where the picture is calmest from top to bottom, which is its margin.
+Black and white are measured, so a radio a few hundred hertz off doesn't matter, and the slant that two clocks leave is
+taken out. On synthetic signals, a chart is clean with the carrier 14 dB over the noise in 3 kHz, has grain at 8 dB, may
+miss its end at 5 dB, and isn't found at 2 dB. The recordings of short waves here have no chart in them and gave none.
+On long waves, a station that sends data was once taken for one, but none of the channels is there. The list
+of channels in `fax.ts` is NOAA's, and a chart comes a few times a day at set hours, so the monitor goes round them. It
+has not been tried on the air.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

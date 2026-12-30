@@ -1,7 +1,8 @@
 // HFDL heard in a visit: aircraft over oceans and poles, and the ground stations they talk to on short waves
 // (dsp/src/hfdl.rs). Mostly from the monitor: a burst is longer than the captures of recognition.
 import type { HfdlSummary, AcarsMessage } from "./radio/protocol.ts";
-import { reaches, type Range } from "./radio/spec.ts";
+import type { Range } from "./radio/spec.ts";
+import { stopsOver } from "./radio/stops.ts";
 
 /** Around here the waves carry far by day and by night. */
 export const HFDL_HZ = 8.9e6;
@@ -12,43 +13,12 @@ const BANDS: [lo: number, hi: number][] = [
   [10.005e6, 10.1e6], [11.175e6, 11.4e6], [13.2e6, 13.36e6], [15.01e6, 15.1e6], [17.9e6, 18.03e6], [21.924e6, 22e6],
 ];
 
-/** What the decoder takes of a stream of 2 MS/s. */
-const TAKES_HZ = 1.8e6;
-/** This far from a channel the radio's DC spike is out of its way. */
-const CLEAR_HZ = 300e3;
-
 /** A monitor goes on to the next stop after this long without a word: every station repeats itself every 32 s on each of
  *  its frequencies. */
 export const HFDL_QUIET_S = 40;
 
-/** Where a monitor tunes in turn, for a radio that takes in `widthHz`: as many bands at a stop as fit, the stop most
- *  likely to have something first. */
-export function hfdlStops(r: Range, widthHz = Number.POSITIVE_INFINITY): number[] {
-  const width = Math.min(TAKES_HZ, widthHz);
-  const stops: [number, number][][] = [];
-  for (const [lo, hi] of BANDS) {
-    const b: [number, number] = [Math.max(lo, r.minHz), Math.min(hi, r.maxHz)];
-    if (b[1] <= b[0] || !reaches(r, b[0])) continue;
-    const last = stops.at(-1);
-    if (last && b[1] - last[0][0] <= width) last.push(b);
-    else stops.push([b]);
-  }
-  const far = (hz: number) => Math.abs(Math.log(hz / HFDL_HZ));
-  return stops.map((s) => centre(s, r, width)).sort((a, b) => far(a) - far(b));
-}
-
-/** Where to tune to take in all of `bands`, away from them if it can be. */
-function centre(bands: [number, number][], r: Range, width: number): number {
-  const [lo, hi] = [bands[0][0], bands.at(-1)![1]];
-  const middle = (lo + hi) / 2;
-  const clear = (hz: number) => Math.min(CLEAR_HZ, ...bands.map(([a, b]) => Math.max(a - hz, hz - b, 0)));
-  let best = middle;
-  for (let hz = Math.ceil(Math.max(hi - width / 2, r.minHz) / 10e3) * 10e3; hz <= Math.min(lo + width / 2, r.maxHz); hz += 10e3) {
-    const more = clear(hz) - clear(best);
-    if (more > 0 || (more === 0 && Math.abs(hz - middle) < Math.abs(best - middle))) best = hz;
-  }
-  return best;
-}
+/** Where a monitor tunes in turn, for a radio that takes in `widthHz`, the stop most likely to have something first. */
+export const hfdlStops = (r: Range, widthHz = Number.POSITIVE_INFINITY): number[] => stopsOver(BANDS, r, widthHz, HFDL_HZ);
 
 /** Times in ms since the epoch. */
 export type HfdlPlane = {

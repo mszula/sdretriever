@@ -3406,6 +3406,58 @@ pub fn synth_navtex(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
     to_cs8(&crate::navtex::demo(start_s, seconds, fs))
 }
 
+/// Weather charts that stations on short waves send (radiofax), on those of `channels_hz` that are in a stream.
+#[wasm_bindgen]
+pub struct FaxListener {
+    inner: crate::fax::Listener,
+}
+
+#[wasm_bindgen]
+impl FaxListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64, channels_hz: &[f64]) -> Self {
+        Self { inner: crate::fax::Listener::new(fs, center_hz, channels_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The chart with this id in shades of grey, as wide as its summary says; empty for one that is there no more.
+    pub fn picture(&mut self, id: u32) -> Vec<u8> {
+        self.inner.image(id).unwrap_or_default()
+    }
+}
+
+/// The demo's station on 7880 kHz, as cs8 at `fs` around it: a chart, and the same again after a pause.
+#[wasm_bindgen]
+pub struct FaxTransmitter {
+    inner: crate::fax::Transmitter,
+    noise: crate::voice::Lcg,
+}
+
+#[wasm_bindgen]
+impl FaxTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64) -> Self {
+        Self { inner: crate::fax::Transmitter::new(crate::fax::DEMO, fs, 60.0, 0.0), noise: crate::voice::Lcg(5) }
+    }
+
+    pub fn next(&mut self, seconds: f64) -> Vec<u8> {
+        let mut x = self.inner.next(seconds);
+        x.iter_mut().for_each(|v| *v = *v * 0.5 + Complex32::new(0.12 * self.noise.next(), 0.12 * self.noise.next()));
+        to_cs8(&x)
+    }
+}
+
 /// Radio amateurs in FT8 and WSPR, on every channel of either that a stream holds.
 #[wasm_bindgen]
 pub struct HamsListener {

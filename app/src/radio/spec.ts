@@ -44,7 +44,7 @@ export class CannotSweep extends Error {}
  *  radio itself. "meteor": follow a Meteor-M pass for its pictures.
  *  "picture": show an analogue TV channel, in black and white where the stream is narrower than the channel. "camera":
  *  show the video that drones and wireless cameras send in FM, which takes a stream as wide as all of it. */
-export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "hfdl" | "ais" | "tv" | "dvbt" | "meteor" | "timecode" | "navtex" | "hams" | "picture" | "camera";
+export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "hfdl" | "ais" | "tv" | "dvbt" | "meteor" | "timecode" | "navtex" | "fax" | "hams" | "picture" | "camera";
 
 export type RadioSpec = {
   /** What it is called until it opens and says which model it is. */

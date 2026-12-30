@@ -272,6 +272,18 @@ export const decoders: Dict = {
   "{n} country": { one: "{n} país", other: "{n} países" },
   "{n} more station": { one: "mais {n} estação", other: "mais {n} estações" },
 
+  // components/Fax.tsx
+  "Weather charts (radiofax)": "Cartas do tempo (radiofax)",
+  "Weather charts that coast stations send to ships on short waves, line by line.": "Cartas do tempo que as estações costeiras enviam aos navios em ondas curtas, linha por linha.",
+  "Receive charts": "Receber cartas",
+  "receiving weather charts around {freq}": "recebe cartas do tempo perto de {freq}",
+  "{n} chart, received {ago}.": { one: "{n} carta, recebida {ago}.", other: "{n} cartas, a última recebida {ago}." },
+  "{n} earlier chart": { one: "{n} carta anterior", other: "{n} cartas anteriores" },
+  "{n} chart": { one: "{n} carta", other: "{n} cartas" },
+  "Weather chart on {freq}": "Carta do tempo em {freq}",
+  "part of a chart": "parte de uma carta",
+  "Weather charts": "Cartas do tempo",
+
   // NAVTEX
   "Broadcasts to ships (NAVTEX)": "Avisos aos navios (NAVTEX)",
   "Warnings, weather forecasts and rescue calls that coast stations send to ships as text.": "Avisos, previsões do tempo e chamados de resgate que as estações costeiras enviam aos navios como texto.",
