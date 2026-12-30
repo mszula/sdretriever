@@ -33,6 +33,7 @@ import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
+import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
 import { isSarsat, SARSAT } from "./sarsat.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
@@ -341,6 +342,8 @@ export type Listening = {
   dabError?: string | null;
   /** DAB: the last picture that a station sent, and which one. */
   slide?: { sid: string | null; image: Blob };
+  /** The last warning whose data came with the sound, and until when it holds (ms). */
+  warning?: { text: string; until: number };
 };
 
 /** A finished recording of what the receiver played, to download. */
@@ -1813,6 +1816,18 @@ class Store {
         if (l?.radio === id && l.settings.mode === "dab") this.set({ listening: { ...l, slide: { sid: m.sid, image: m.image } } });
         break;
       }
+      case "same": {
+        const l = this.snap.listening;
+        if (l?.radio !== id) break;
+        const now = Date.now();
+        const e = l.emitterId === undefined ? undefined : this.inventory.emitters.get(l.emitterId);
+        for (const a of m.alerts) {
+          const text = sameText(a, now);
+          this.set({ listening: { ...this.snap.listening!, warning: { text, until: endsAt(a, now) } } });
+          if (!isDrill(a)) this.tell([{ kind: "warning", key: sameKey(a), title: tr("Public warning"), text }], e);
+        }
+        break;
+      }
       case "listenRds": {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
@@ -2601,7 +2616,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);

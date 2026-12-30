@@ -13,7 +13,7 @@ export type AlertKind = "distress" | "warning" | "sonde" | "drone";
 
 export const ALERT_KINDS: { kind: AlertKind; label: () => string; hint?: () => string }[] = [
   { kind: "distress", label: () => tr("Calls for help"), hint: () => tr("Distress beacons and ships' distress calls, without tests.") },
-  { kind: "warning", label: () => tr("Public warnings"), hint: () => tr("What mobile networks send to every phone, without tests.") },
+  { kind: "warning", label: () => tr("Public warnings"), hint: () => tr("From mobile networks, and from North American radio while you listen to it. Without tests.") },
   { kind: "sonde", label: () => tr("Radiosondes") },
   { kind: "drone", label: () => tr("Drones") },
 ];

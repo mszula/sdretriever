@@ -1414,6 +1414,7 @@ pub struct FmListener {
     mpx: Vec<f32>,
     keep: usize,
     disc: Vec<f32>,
+    same: SameEar,
 }
 
 #[wasm_bindgen]
@@ -1424,7 +1425,8 @@ impl FmListener {
         let demod = fm::FmDemod::new(fs, offset_hz);
         let audio = fm::MonoAudio::new(demod.fs1, deemphasis_us);
         let keep = (demod.fs_mpx * 4.0) as usize;
-        Self { demod, audio, mpx: Vec::new(), keep, disc: Vec::new() }
+        let same = SameEar::new(audio.fs);
+        Self { demod, audio, mpx: Vec::new(), keep, disc: Vec::new(), same }
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1442,7 +1444,13 @@ impl FmListener {
         }
         let mut out = Vec::with_capacity(self.disc.len() / 8);
         self.audio.process(&self.disc, &mut out);
+        self.same.hear(&out);
         out
+    }
+
+    /// The headers of warnings heard since the last call (`same::Alert`), undefined for none.
+    pub fn take_alerts(&mut self) -> Result<JsValue, JsValue> {
+        self.same.take()
     }
 
     /// The MPX demodulated since the last call, for RDS decoding elsewhere: decoding a few seconds takes long
@@ -1566,6 +1574,31 @@ pub fn synth_dect(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
 #[wasm_bindgen]
 pub struct NarrowListener {
     rx: crate::receiver::Receiver,
+    same: SameEar,
+}
+
+/// Listens for the data before a warning (SAME) in what is being listened to.
+struct SameEar {
+    decoder: crate::same::Decoder,
+    alerts: Vec<crate::same::Alert>,
+}
+
+impl SameEar {
+    fn new(fs: f64) -> Self {
+        Self { decoder: crate::same::Decoder::new(fs), alerts: Vec::new() }
+    }
+
+    fn hear(&mut self, sound: &[f32]) {
+        self.alerts.extend(self.decoder.push(sound));
+    }
+
+    fn take(&mut self) -> Result<JsValue, JsValue> {
+        if self.alerts.is_empty() {
+            return Ok(JsValue::UNDEFINED);
+        }
+        let all = std::mem::take(&mut self.alerts);
+        all.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
 }
 
 fn squelch_of(kind: &str, level_db: f32) -> crate::receiver::Squelch {
@@ -1582,7 +1615,9 @@ impl NarrowListener {
     #[wasm_bindgen(constructor)]
     pub fn new(fs: f64, offset_hz: f64, mode: &str, bandwidth_hz: f64, squelch: &str, level_db: f32) -> Result<NarrowListener, JsError> {
         let m = crate::receiver::Mode::parse(mode).ok_or_else(|| JsError::new("unknown mode"))?;
-        Ok(Self { rx: crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db)) })
+        let rx = crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db));
+        let same = SameEar::new(rx.audio_rate);
+        Ok(Self { rx, same })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1590,7 +1625,14 @@ impl NarrowListener {
     }
 
     pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
-        self.rx.process(&cs8_to_complex(cs8))
+        let sound = self.rx.process(&cs8_to_complex(cs8));
+        self.same.hear(&sound);
+        sound
+    }
+
+    /// The headers of warnings heard since the last call (`same::Alert`), undefined for none.
+    pub fn take_alerts(&mut self) -> Result<JsValue, JsValue> {
+        self.same.take()
     }
 
     pub fn set_squelch(&mut self, squelch: &str, level_db: f32) {

@@ -162,6 +162,8 @@ export type FromRadio =
    *  (length, presentation time in µs or NaN). */
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
+  /** The data before a warning, in the sound of what is being listened to. */
+  | { type: "same"; alerts: SameAlert[] }
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
@@ -1879,6 +1881,22 @@ export type GsmReport = {
   broadcasts?: BroadcastPage[];
   snr_db: number;
   seconds: number;
+};
+
+/** dsp/src/same.rs: Alert. The header of a warning on North America's weather radio or a broadcast station. */
+export type SameAlert = {
+  /** "WXR", "CIV", "EAS" or "PEP". */
+  originator: string;
+  /** "TOR", "RWT". */
+  event: string;
+  /** The part of a county, the state, the county: "PSSCCC". */
+  places: string[];
+  minutes: number;
+  /** When it was sent, UTC: the day of the year from 1. */
+  day: number;
+  hour: number;
+  minute: number;
+  station: string;
 };
 
 /** dsp/src/cbs.rs: Page. A message (or a page of one) to everybody in a cell. Without a text the identifier says it all. */

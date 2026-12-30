@@ -273,7 +273,6 @@ export const core: Dict = {
   "Distress beacons and ships' distress calls, without tests.": "Notfunkbaken und Notrufe von Schiffen, ohne Tests.",
   "Public warnings": "Warnungen an die Bevölkerung",
   "Public warning": "Warnung an die Bevölkerung",
-  "What mobile networks send to every phone, without tests.": "Was Mobilfunknetze an alle Telefone senden, ohne Tests.",
   "Drones": "Drohnen",
   "The browser blocks them. Allow notifications for this page in the address bar.": "Der Browser blockiert sie. Erlaube Benachrichtigungen für diese Seite in der Adressleiste.",
   "Skipping {bands} MHz.": "Übersprungen: {bands} MHz.",

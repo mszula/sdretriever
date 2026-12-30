@@ -150,6 +150,7 @@ function Tuner({ l }: { l: Listening }) {
         <b>{state}</b>
         {wide && l.station?.rt && <span>{l.station.rt.trim()}</span>}
         {!wide && <span>{modeInfo(s.mode).label}</span>}
+        {l.warning && l.warning.until > Date.now() && <span className="warning">{l.warning.text}</span>}
       </div>
       <StopKey />
       <div className="panel">
