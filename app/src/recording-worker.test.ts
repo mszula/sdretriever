@@ -257,6 +257,24 @@ test("NAVTEX in a narrow recording", { skip }, async () => {
   assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
 });
 
+test("a picture that somebody sends as sound", { skip }, async () => {
+  const fs = 240_000;
+  const sender = new dsp.SstvTransmitter("Robot 36", true, fs, 50e3);
+  await play({ centerHz: 145.75e6, sampleRate: fs, format: "ci8", samples: sender.next(20 * fs) });
+  sender.free();
+  host.send({ type: "listen", freqHz: 145.8e6, settings: { mode: "nfm", bandwidthHz: 12_500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  const coming = await host.post("sstv", 60_000, (m) => m.picture.height > 60);
+  assert.deepEqual([coming.freqHz, coming.picture.mode, coming.picture.width, coming.picture.open], [145.8e6, "Robot 36", 320, true]);
+  assert.equal(coming.rgba.length, 4 * 320 * coming.picture.height);
+  // the sky of the demo's sunset is dark blue
+  const [r, g, b] = coming.rgba.subarray(4 * (320 * 4 + 100));
+  assert.ok(b > r + 20 && b > g + 20, `${r} ${g} ${b}`);
+  // what came of it until the listening ended is a picture too
+  host.send({ type: "stopListen" });
+  const last = await host.post("sstv", 10_000, (m) => !m.picture.open);
+  assert.deepEqual([last.at, last.picture.whole, last.picture.height >= coming.picture.height], [coming.at, false, true]);
+});
+
 test("a weather chart in a narrow recording", { skip }, async () => {
   const station = new dsp.FaxTransmitter(48_000);
   const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });

@@ -70,7 +70,7 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   aprs: (r) => isText(r.call) && isTime(r.first) && isTime(r.last),
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
   // the picture goes on the page as an address: nothing but what the app draws itself
-  pictures: (r) => r.kind === "fax" && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
+  pictures: (r) => (r.kind === "fax" || r.kind === "sstv") && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
 const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last))(x.aircraft) && listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isHfdl = (x: unknown) =>

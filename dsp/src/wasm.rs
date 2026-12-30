@@ -1591,6 +1591,9 @@ pub fn synth_dect(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
 pub struct NarrowListener {
     rx: crate::receiver::Receiver,
     same: SameEar,
+    sstv: crate::sstv::Decoder,
+    /// The picture that was asked about last (take_picture).
+    picture: Vec<u8>,
 }
 
 /// Listens for the data before a warning (SAME) in what is being listened to.
@@ -1633,7 +1636,8 @@ impl NarrowListener {
         let m = crate::receiver::Mode::parse(mode).ok_or_else(|| JsError::new("unknown mode"))?;
         let rx = crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db));
         let same = SameEar::new(rx.audio_rate);
-        Ok(Self { rx, same })
+        let sstv = crate::sstv::Decoder::new(rx.audio_rate);
+        Ok(Self { rx, same, sstv, picture: Vec::new() })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1643,12 +1647,38 @@ impl NarrowListener {
     pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
         let sound = self.rx.process(&cs8_to_complex(cs8));
         self.same.hear(&sound);
+        self.sstv.push(&sound);
         sound
     }
 
     /// The headers of warnings heard since the last call (`same::Alert`), undefined for none.
     pub fn take_alerts(&mut self) -> Result<JsValue, JsValue> {
         self.same.take()
+    }
+
+    /// The next picture that somebody sent as sound (`sstv::Picture`), or with `coming` the one that is coming in;
+    /// undefined for none. `picture` has it.
+    pub fn take_picture(&mut self, coming: bool) -> Result<JsValue, JsValue> {
+        let about = if let Some((p, image)) = self.sstv.take_one() {
+            self.picture = image;
+            p
+        } else if let Some(p) = self.sstv.picture().filter(|_| coming) {
+            self.picture = self.sstv.image();
+            p
+        } else {
+            return Ok(JsValue::UNDEFINED);
+        };
+        about.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The picture that take_picture told of, as RGBA.
+    pub fn picture(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.picture)
+    }
+
+    /// The listening is over: a picture that is coming in ends here.
+    pub fn end_picture(&mut self) {
+        self.sstv.end();
     }
 
     pub fn set_squelch(&mut self, squelch: &str, level_db: f32) {
@@ -1662,6 +1692,24 @@ impl NarrowListener {
 
     pub fn is_open(&self) -> bool {
         self.rx.is_open()
+    }
+}
+
+/// The demo's radio amateurs that send pictures: one after another in `mode` ("Robot 36"), in FM or USB, as cs8.
+#[wasm_bindgen]
+pub struct SstvTransmitter {
+    inner: crate::sstv::Transmitter,
+}
+
+#[wasm_bindgen]
+impl SstvTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(mode: &str, fm: bool, fs: f64, offset_hz: f64) -> SstvTransmitter {
+        SstvTransmitter { inner: crate::sstv::Transmitter::new(mode, fm, fs, offset_hz, 6.0) }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        to_cs8(&self.inner.next(samples))
     }
 }
 

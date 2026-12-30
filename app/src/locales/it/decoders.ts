@@ -284,6 +284,16 @@ export const decoders: Dict = {
   "part of a chart": "parte di una carta",
   "Weather charts": "Carte meteo",
 
+  // components/HeardPictures.tsx, Receiver.tsx
+  "a picture is coming in ({mode})": "sta arrivando un’immagine ({mode})",
+  "Picture sent as sound": "Immagine inviata come suono",
+  "Pictures sent as sound (SSTV)": "Immagini inviate come suono (SSTV)",
+  "Radio amateurs send them, and now and then the space station. While you listen to one, it is drawn line by line.": "Le inviano i radioamatori e, ogni tanto, la stazione spaziale. Mentre ne ascolti una, si disegna riga per riga.",
+  "Space station, {freq}": "Stazione spaziale, {freq}",
+  "Picture on {freq}": "Immagine su {freq}",
+  "part of a picture": "parte di un’immagine",
+  "{n} earlier picture": { one: "{n} immagine precedente", many: "{n} immagini precedenti", other: "{n} immagini precedenti" },
+
   // NAVTEX
   "Broadcasts to ships (NAVTEX)": "Avvisi alle navi (NAVTEX)",
   "Warnings, weather forecasts and rescue calls that coast stations send to ships as text.": "Avvisi, previsioni del tempo e chiamate di soccorso che le stazioni costiere inviano alle navi come testo.",

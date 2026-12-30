@@ -32,7 +32,7 @@ import { ACARS_HZ } from "./acars.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
-import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
+import { chartOf, encoded, pictureKey, rgbaOf, sentAsSound, type HeardPicture, type Rgba } from "./pictures.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
@@ -335,6 +335,8 @@ export type Listening = {
   dabError?: string | null;
   /** DAB: the last picture that a station sent, and which one. */
   slide?: { sid: string | null; image: Blob };
+  /** The last picture sent as sound (SSTV), `open` while it is coming in. */
+  picture?: Rgba & { mode: string; open: boolean };
   /** The last warning whose data came with the sound, and until when it holds (ms). */
   warning?: { text: string; until: number };
 };
@@ -1872,6 +1874,14 @@ class Store {
         }
         break;
       }
+      case "sstv": {
+        const image = { width: m.picture.width, height: m.picture.height, rgba: m.rgba };
+        const l = this.snap.listening;
+        if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, picture: { ...image, mode: m.picture.mode, open: m.picture.open } } });
+        // one that ends comes also after the listening; one that is coming is saved now and then
+        if (!m.picture.open || Date.now() - this.pictureSavedAt > 30_000) this.keepPicture(sentAsSound(m.picture, m.freqHz, m.at), image);
+        break;
+      }
       case "listenRds": {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
@@ -2679,7 +2689,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
@@ -3224,7 +3234,8 @@ class Store {
 
   private faxSavedAt = 0;
   /** Charts are saved one after another: the last state of one has to be the last one written. */
-  private faxSaves: Promise<void> = Promise.resolve();
+  private pictureSaves: Promise<void> = Promise.resolve();
+  private pictureSavedAt = 0;
 
   /** Receives weather charts, one part of the short waves after another; the sweep pauses meanwhile. */
   listenFax() {
@@ -3264,7 +3275,7 @@ class Store {
   /** Saves charts of a session, all of them unless told which; the session forgets those that are over. */
   private keepFax(f: FaxSession, ids: number[] = [...f.images.keys()]) {
     this.faxSavedAt = Date.now();
-    this.faxSaves = this.faxSaves
+    this.pictureSaves = this.pictureSaves
       .then(async () => {
         for (const id of ids) {
           const about = f.summary.pictures.find((p) => p.id === id);
@@ -3281,6 +3292,19 @@ class Store {
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
       })
       .catch((e) => console.error("a chart was not saved", e));
+  }
+
+  /** A picture sent as sound (SSTV) goes to the visit's. */
+  private keepPicture(about: Omit<HeardPicture, "image">, p: Rgba) {
+    this.pictureSavedAt = Date.now();
+    this.pictureSaves = this.pictureSaves
+      .then(async () => {
+        const image = await encoded(p, "image/webp", 0.85);
+        if (!image) return;
+        await this.inventory.savePicture({ ...about, image });
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+      })
+      .catch((e) => console.error("a picture was not saved", e));
   }
 
   /** The charts of the visit: `coming`, those of this session that aren't saved for good yet, the latest first. */

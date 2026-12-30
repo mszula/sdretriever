@@ -1,10 +1,11 @@
 // Pictures that came over the air, kept apart from the visit they belong to: they are big, and a visit is saved again
 // whenever something is heard in it.
-import type { FaxImage, FaxSummary } from "./radio/protocol.ts";
+import type { FaxImage, FaxSummary, SstvPicture } from "./radio/protocol.ts";
 
 /** Times in ms since the epoch. */
 export type HeardPicture = {
-  kind: "fax";
+  /** A weather chart, or a radio amateur's (SSTV). */
+  kind: "fax" | "sstv";
   hz: number;
   /** When it began, and when the last of it came. */
   at: number;
@@ -13,6 +14,8 @@ export type HeardPicture = {
   height: number;
   /** From its first line to its last. */
   whole: boolean;
+  /** How it was sent: "Martin 1". */
+  mode?: string;
   /** A data URL that the app made (encoded). */
   image: string;
 };
@@ -35,6 +38,26 @@ export const chartOf = (p: FaxSummary["pictures"][number], startedAt: number): O
   width: p.width,
   whole: p.whole,
 });
+
+/** One in what was being listened to, that began `at`, all but its image. */
+export const sentAsSound = (p: SstvPicture, hz: number, at: number): Omit<HeardPicture, "image"> => ({
+  kind: "sstv",
+  hz,
+  at,
+  last: Date.now(),
+  width: p.width,
+  height: p.height,
+  whole: p.whole,
+  mode: p.mode,
+});
+
+/** Where radio amateurs send pictures all over the world, and the space station now and then. */
+export const SSTV_CHANNELS: { hz: number; mode: "usb" | "nfm"; space?: true }[] = [
+  { hz: 14.23e6, mode: "usb" },
+  { hz: 21.34e6, mode: "usb" },
+  { hz: 28.68e6, mode: "usb" },
+  { hz: 145.8e6, mode: "nfm", space: true },
+];
 
 /** Something to put on a canvas. */
 export type Rgba = { width: number; height: number; rgba: Uint8ClampedArray };

@@ -45,7 +45,7 @@ test("a copy is read as it was written", () => {
     events: [{ id: 1, visit: T, at: T, kind: "new", emitterId: 1, freq: 98.3e6 }],
     aprs: [{ visit: T, call: "N0CALL", first: T, last: T }],
     devices: [{ visit: T, key: "a|1|", model: "a", count: 2, first: T, last: T, freqHz: 433.92e6, message: { model: "a" } }],
-    pictures: [{ visit: T, kind: "fax", hz: 7880e3, at: T, last: T + MIN, width: 1810, height: 900, whole: true, image: "data:image/webp;base64,UklGRg==" }],
+    pictures: [{ visit: T, kind: "fax", hz: 7880e3, at: T, last: T + MIN, width: 1810, height: 900, whole: true, image: "data:image/webp;base64,UklGRg==" }, { visit: T, kind: "sstv", hz: 145.8e6, at: T, last: T + MIN, width: 320, height: 240, whole: true, mode: "Robot 36", image: "data:image/webp;base64,UklGRg==" }],
   };
   assert.deepEqual(readCopy(file(rows)), { rows, unread: 0 });
 });

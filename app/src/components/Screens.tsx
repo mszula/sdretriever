@@ -47,6 +47,7 @@ import { HamsSection } from "./Hams.tsx";
 import { HfdlSection } from "./Hfdl.tsx";
 import { FaxSection } from "./Fax.tsx";
 import { NavtexSection } from "./Navtex.tsx";
+import { SstvSection } from "./HeardPictures.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
@@ -925,6 +926,7 @@ function VoiceSummary({ entries, selected }: Props) {
       <AisSection />
       <NavtexSection />
       <FaxSection />
+      <SstvSection />
       {items.length === 0 && analogue.length === 0 && vehicles.length === 0 && !monitored && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );

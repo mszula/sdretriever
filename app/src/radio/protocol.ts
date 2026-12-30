@@ -167,6 +167,8 @@ export type FromRadio =
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
+  /** A picture in what is being listened to, as it stands: it began `at` (ms since the epoch). */
+  | { type: "sstv"; freqHz: number; at: number; picture: SstvPicture; rgba: Uint8ClampedArray<ArrayBuffer> }
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
@@ -1910,6 +1912,10 @@ export type GsmReport = {
   snr_db: number;
   seconds: number;
 };
+
+/** dsp/src/sstv.rs: Picture. One that somebody sends as sound: `mode` "Martin 1", `height` the rows so far, `open` while it
+ *  is coming, `whole` from its first line to its last. */
+export type SstvPicture = { id: number; mode: string; width: number; height: number; age_s: number; open: boolean; whole: boolean };
 
 /** dsp/src/same.rs: Alert. The header of a warning on North America's weather radio or a broadcast station. */
 export type SameAlert = {

@@ -103,6 +103,7 @@ pub mod rtl_sweep;
 pub mod same;
 pub mod sarsat;
 pub mod sonde;
+pub mod sstv;
 pub mod sweep;
 pub mod tetra;
 pub mod timecode;

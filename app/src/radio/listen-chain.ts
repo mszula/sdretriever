@@ -3,16 +3,21 @@
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
 import { FmListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { RdsClient } from "./rds-client.ts";
-import type { FromRadio, ListenSettings, SameAlert } from "./protocol.ts";
+import type { FromRadio, ListenSettings, SameAlert, SstvPicture } from "./protocol.ts";
 
 const CHUNK_S = 0.1;
 const STATUS_MS = 250;
+/** How often a picture that is coming in is drawn. */
+const PICTURE_MS = 2000;
 
 export class ListenChain {
   private l: FmListener | NarrowListener;
   private pending: Float32Array[] = [];
   private pendingLen = 0;
   private lastStatus = 0;
+  private lastPicture = 0;
+  /** When a picture of the decoder's began, by its id. */
+  private began = { id: 0, at: 0 };
   private readonly fs: number;
   readonly centerHz: number;
   private readonly deemphasisUs: number;
@@ -64,15 +69,18 @@ export class ListenChain {
     if (!ListenChain.fits(this.fs, this.centerHz, freqHz, bw)) return false;
     const old = this.settings;
     const same = freqHz === this.freqHz && settings.mode === old.mode && settings.bandwidthHz === old.bandwidthHz;
+    if (!same) {
+      this.flush();
+      this.free();
+    }
     this.freqHz = freqHz;
     this.settings = settings;
     if (same) {
       if (this.l instanceof NarrowListener) this.l.set_squelch(settings.squelch, settings.squelchDb);
       return true;
     }
-    this.flush();
-    this.free();
     this.l = this.make();
+    this.began.id = 0;
     return true;
   }
 
@@ -82,6 +90,7 @@ export class ListenChain {
     if (l instanceof FmListener) this.rds().push(l.take_mpx());
     const alerts = l.take_alerts() as SameAlert[] | undefined;
     if (alerts) this.post({ type: "same", alerts });
+    if (l instanceof NarrowListener) this.pictures(l);
     this.pending.push(a);
     this.pendingLen += a.length;
     if (this.pendingLen >= l.audio_rate() * CHUNK_S) this.flush();
@@ -95,6 +104,21 @@ export class ListenChain {
         powerDb: l.power_db(),
         open: fm || l.is_open(),
       });
+    }
+  }
+
+  /** Passes on the pictures that have ended, and now and then the one that is coming in. */
+  private pictures(l: NarrowListener) {
+    const now = performance.now();
+    const due = now - this.lastPicture > PICTURE_MS;
+    if (due) this.lastPicture = now;
+    for (;;) {
+      const picture = l.take_picture(due) as SstvPicture | undefined;
+      if (!picture) return;
+      if (picture.id !== this.began.id) this.began = { id: picture.id, at: Math.round(Date.now() - picture.age_s * 1000) };
+      const rgba = new Uint8ClampedArray(l.picture());
+      this.post({ type: "sstv", freqHz: this.freqHz, at: this.began.at, picture, rgba }, [rgba.buffer]);
+      if (picture.open) return;
     }
   }
 
@@ -113,6 +137,10 @@ export class ListenChain {
 
   free() {
     if (this.l instanceof FmListener) this.rds().stop();
+    else {
+      this.l.end_picture();
+      this.pictures(this.l);
+    }
     this.l.free();
   }
 }

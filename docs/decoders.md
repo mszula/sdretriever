@@ -811,6 +811,7 @@ real one.
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
+| Pictures that radio amateurs send as sound (SSTV), in whatever is listened to in FM, SSB or AM: Martin, Scottie, Robot and PD modes | `sstv.rs` | `sstv -- FILE.cs8 2 50e3 nfm` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
@@ -919,6 +920,17 @@ miss its end at 5 dB, and isn't found at 2 dB. The recordings of short waves her
 On long waves, a station that sends data was once taken for one, but none of the channels is there. The list
 of channels in `fax.ts` is NOAA's, and a chart comes a few times a day at set hours, so the monitor goes round them. It
 has not been tried on the air.
+
+Radio amateurs send still pictures too, as sound (SSTV): the pitch is the shade, 1500 Hz for black and 2300 Hz for white,
+and every line has a pulse of 1200 Hz. `sstv.rs` listens to the sound of whatever is played in narrow FM, SSB or AM, like
+`same.rs`, so there is nothing to start: a picture begins with a header that says its mode, and one whose header was
+missed is known by how far apart its pulses are. The pulses also take out the slant between two clocks. Pictures of 14
+modes are read: Martin 1 and 2, Scottie 1, 2 and DX, Robot 36 and 72, and PD 50 to 290. The times of Martin, Scottie and
+Robot are those of an open source decoder (colaclanth/sstv). Those of PD add up to the lengths that Wikipedia gives, but
+the order of its colours, the pitch that tells Robot 36's two colour differences apart, and the header's codes of PD 50 and
+290 were written from memory. On synthetic signals a picture is whole from 8 dB over the noise in 3 kHz, with grain that
+grows below 15 dB, and at 2 dB one can still tell what is on it. Fifty seconds of voices in FM and of an amateur band in
+SSB gave no false picture. No real picture has been received yet.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

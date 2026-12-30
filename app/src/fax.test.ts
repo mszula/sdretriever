@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
-import { chartOf, isPictureUrl, pictureKey, rgbaOf } from "./pictures.ts";
+import { chartOf, isPictureUrl, pictureKey, rgbaOf, sentAsSound } from "./pictures.ts";
 import type { FaxSummary } from "./radio/protocol.ts";
 import { faxCharts } from "./radio/sessions.ts";
 
@@ -52,6 +52,15 @@ test("a chart is sent when it has grown, and once more when it is over", () => {
   assert.equal(sent()?.length, 1);
   assert.deepEqual(sent(), []);
   assert.deepEqual(drawn, [1, 1]);
+});
+
+test("a picture sent as sound keeps its name too, and is no chart", () => {
+  const p = { id: 1, mode: "Martin 1", width: 320, height: 90, age_s: 40, open: true, whole: false };
+  const T = 1_796_212_800_000;
+  const now = sentAsSound(p, 14.23e6, T);
+  assert.deepEqual([now.at, now.mode, now.height, now.whole], [T, "Martin 1", 90, false]);
+  assert.equal(pictureKey(sentAsSound({ ...p, height: 256, open: false, whole: true }, 14.23e6, T)), pictureKey(now));
+  assert.notEqual(pictureKey({ ...now, kind: "fax" }), pictureKey(now));
 });
 
 test("shades of grey, and what may go on the page", () => {
