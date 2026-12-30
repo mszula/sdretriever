@@ -109,6 +109,15 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   return { phase: "sweep", text: tr("sweeping, a sweep every {s} s", { s: num(r.sweepMs / 1000, 1) }) };
 }
 
+/** The part of docs/setup.md that helps when the system doesn't let the browser have a radio: on Linux a udev rule may be
+ *  missing or a kernel driver may hold the radio, on Windows it may have another driver than WinUSB. macOS needs neither.
+ *  Null when the error is about something else. */
+export function setupPart(e: string | undefined, agent = navigator.userAgent): "linux" | "windows" | null {
+  if (!e || !/claimInterface|Unable to claim|Could not connect to the RTL-SDR|Access denied|SecurityError/i.test(e)) return null;
+  if (/Windows/.test(agent)) return "windows";
+  return /Linux/.test(agent) && !/Android/.test(agent) ? "linux" : null;
+}
+
 /** Chrome's USB errors, and the radio workers' own, in words that say what to do. */
 export function radioError(e: string | undefined): string {
   if (!e) return tr("error");

@@ -5,7 +5,9 @@ Thanks for wanting to help. Useful things, from small to large:
 - a bug report, with the radio and browser you used
 - a signal that SDRetriever names wrongly or cannot name
 - a translation of the interface
-- testing on hardware nobody has tried yet (HackRF Pro, Airspy, HydraSDR, Windows, Linux)
+- testing on hardware nobody has tried yet (HackRF Pro, Airspy, HydraSDR), and on Windows and Linux, with the steps in
+  [docs/setup.md](docs/setup.md)
+- word of a signal that a decoder has [only seen from the tests](docs/decoders.md#what-it-reads) and you receive
 - a new decoder
 
 For anything bigger than a fix, open an issue first, so that we agree on the approach before you put the hours in.
@@ -25,6 +27,9 @@ the sweep, the detector, recognition and the decoders are the real ones. "Open a
 
 After a change in `dsp/`, run `npm run dsp` to rebuild the WASM module. `npm run serve` starts Vite alone, without
 rebuilding anything.
+
+[docs/architecture.md](docs/architecture.md) shows where things are and how a signal gets from the radio to the screen.
+[docs/concept.md](docs/concept.md) has the decisions behind it.
 
 ## Checks
 
@@ -74,7 +79,8 @@ units differ. What depends on the region goes to `app/src/region.ts`, and everyt
 2. Test it on a synthetic signal: a modulator in the same file, with noise, a carrier offset and a drifting clock.
    This is how the other decoders are tested.
 3. Add `dsp/examples/<name>.rs`, which runs it on a `.cs8` recording, and describe it in
-   [docs/decoders.md](docs/decoders.md).
+   the file of its group in [docs/decoders/](docs/decoders/). Its row in the table of
+   [docs/decoders.md](docs/decoders.md) says what it was checked on.
 4. Try it on real recordings, also of other signals. It should stay silent on those. If you have a folder of them,
    `cargo run --release --example recordings` shows what your change did to all of them at once
    ([docs/decoders.md](docs/decoders.md#all-recordings-at-once)).

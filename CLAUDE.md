@@ -6,41 +6,14 @@ driven over WebUSB. There is no server.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for people, and they apply here too.
 [docs/concept.md](docs/concept.md) explains why things are the way they are, and [docs/decoders.md](docs/decoders.md)
-describes each decoder.
+lists the decoders and what each was checked on, with a file for each group in `docs/decoders/`.
 
 ## Layout
 
-- `dsp/src/`: the Rust crate. `sweep.rs` and `rtl_sweep.rs` build the spectrum, `detector.rs` finds signals,
-  `features.rs` measures them, `classify.rs` names them, and there is one file per decoder. `wasm.rs` is the only file
-  the app sees.
-- `dsp/examples/`: each decoder as a command that reads a `.cs8` recording.
-- `app/src/radio/`: the USB drivers and the workers that run them, `demo.worker.ts` (a synthetic HackRF) and
-  `protocol.ts` (the messages between workers and the store). Each driver module declares what the app needs to know
-  about its radio (`RadioSpec` in `spec.ts`), and `radios.ts` registers it with its worker. A new radio is added there.
-- `app/src/radio/radio-worker.ts`: what the worker of any radio does with the messages, and the captures.
-  `sessions.ts` has listening and the decoders that follow a stream, `reception.ts` the rates and levels. A new message
-  or decoder goes there, for all radios. Two workers build on it and decide when the radio does what:
-  - `software-radio.ts` for radios that sweep by retuning (RTL-SDR, Airspy, HydraSDR, Airspy HF+): a loop with one
-    piece of work a round. What differs between them is a tuner (`tuner.ts`, `*-tuner.ts`).
-  - `hardware-radio.ts` for radios that sweep on their own (HackRF): a queue of messages, and a watch over the stream.
-    HackRF's own part is `hackrf-radio.ts` (gain, rates) and `hackrf-sweep.ts`.
-  A third one, `recording-radio.ts`, plays a file (`app/src/recordings.ts` reads it) as if it were a radio, the kind
-  `recording` with `file: true` in its spec. While it is open there are no other radios (`snap.playback`), and its
-  results belong to a visit with `recording` set.
-- `app/src/testing/`: made-up radios at the level of USB, and a clock, to run those workers in Node.
-- `app/src/store.ts`: the state of the app, the pool of radios and who does what.
-- `app/src/inventory.ts`: the signals found and their identities, kept in IndexedDB. `recognition.ts` decides what to
-  check next, `visits.ts` splits results into sessions, `region.ts` holds what depends on the country.
-- `app/src/components/`: the interface. `app/src/locales/`: translations.
-- `app/src/router.ts`: the addresses. The landing page (`components/Landing.tsx`) is at `/` and in one language at `/de/`,
-  `/pl/`…, the app at `/app`. `app/tools/static-landing.ts` draws the landing page to HTML at build time, so what it
-  renders may not import the store or touch the browser outside an effect.
-- `app/tools/version.ts`: the version of a build, `0.1.<number of commits>`. The first two numbers are in
-  `app/package.json`, and nothing else is raised by hand. CI publishes every push to `main` and tags it.
-- `app/src/updates.ts`: when a new version replaces the one a page runs. It waits until no tab has a radio.
-- `scripts/dab_demo_clip.py` and `tv_demo_clip.py`: make the demo's DAB audio and television clips with ffmpeg.
+[docs/architecture.md](docs/architecture.md) says where things are, for people and for Claude. Keep it up to date when you
+move or add a module.
 
-Generated and not versioned: `app/src/dsp/pkg/` (`npm run dsp`), `app/src/rtl433/` (`npm run rtl433`).
+@docs/architecture.md
 
 ## Commands
 
@@ -94,7 +67,7 @@ captures to `skany/dumps/`, so that you can run them through `dsp/examples/`.
 - Still out: breaking encryption or using a key nobody published, voice calls, messages addressed to a person or a
   closed group (pagers, SMS, the short data of radio networks, direct messages), and following a person around.
 - Never work out or show where the listener is (a GNSS fix, the position of an Iridium beam).
-- Many decoders are older than this rule and still leave data out. Their comments, `docs/decoders.md`, the README and the
+- Many decoders are older than this rule and still leave data out. Their comments, `docs/decoders/`, the README and the
   texts in the interface say what a decoder does today, so change them together with the decoder.
 - The published site counts visits with Umami (`visits` in `vite.config.ts`): the page, never its query, and no events.
   Nothing about what was received may go there, not even a frequency or a page title with a name in it.

@@ -2,13 +2,14 @@
 // starts the scan and the dial; and the keys of the pages, which hang from it.
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
-import { activityOf } from "../activity.ts";
+import { activityOf, setupPart } from "../activity.ts";
 import { bandAt, bands as planBands } from "../bands.ts";
 import { withOutliers, type Segment } from "../dial.ts";
 import type { GeoState } from "../geo.ts";
 import { num, tr } from "../i18n.ts";
 import { inkOfScreen } from "../inks.ts";
 import { entryName, freqText } from "../names.ts";
+import { REPO } from "../project.ts";
 import { sweepsFrom } from "../radio/radios.ts";
 import { CannotOpen, RECORDING_FILES } from "../recordings.ts";
 import { href, isDemo, linkTo, select, type Page } from "../router.ts";
@@ -17,6 +18,7 @@ import { kindShort, shownFreq, type Entry } from "../signals.ts";
 import { liveBands, PRESETS, store, useStore, type RadioState, type Snapshot } from "../store.ts";
 import { useTheme } from "../theme.ts";
 import { DEFAULT_VIEW, Dial, fullView, resetView, zoomed, type Hover, type View } from "./Dial.tsx";
+import { Out } from "./About.tsx";
 import { Logo } from "./Mark.tsx";
 import { PortaPackLine } from "./PortaPack.tsx";
 import { IconButton, Key, LinkButton, SplitKey, Tag } from "./ui.tsx";
@@ -141,6 +143,7 @@ function RadioStatus() {
         {radios.map((r) => {
           const a = activityOf(snap, r);
           const end = endOf(snap, r.id);
+          const setup = r.status === "error" && setupPart(r.error);
           // a sweep changes its words many times a minute: a screen reader hears about the rest
           const live = a.phase === "sweep" || a.phase === "recognize" ? "off" : "polite";
           return (
@@ -150,6 +153,7 @@ function RadioStatus() {
               <span className="txt" aria-live={live}>
                 {a.text}
               </span>
+              {setup && <Out to={`${REPO}/blob/main/docs/setup.md#${setup}`}>{tr("What to do")}</Out>}
               {end && <LinkButton onClick={end}>{tr("End")}</LinkButton>}
               {end && store.hasLast(r.id) && <LinkButton onClick={() => store.keepLast(r.id)}>{tr("Keep the last seconds")}</LinkButton>}
             </li>
