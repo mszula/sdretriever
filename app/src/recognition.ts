@@ -75,6 +75,7 @@ export function waitsForMore(e: Emitter): boolean {
   if (id.nr && !id.nr.sib1 && nrNames(id.nr)) return true;
   if (id.class === "nbiot" && id.nbiot?.cell_id === null) return true;
   if (id.class === "umts" && id.umts?.cell_id === null) return true;
+  if (id.tetrapol && !id.tetrapol.system && !id.tetrapol.speech) return true;
   if (id.class === "wifi_beacons" && e.freq >= 2400e6 && e.freq <= 2500e6) return true;
   if (unnamed(id)) return true;
   return id.class === "ofdm_dab" || id.class === "ofdm_dvbt";
@@ -125,6 +126,8 @@ export function needsCapture(e: Emitter | undefined, now: number, version: numbe
   if (id.class === "nbiot" && id.nbiot?.cell_id === null) return age > wait(600_000);
   // a 3G one says who it is over about a second
   if (id.class === "umts" && id.umts?.cell_id === null) return age > wait(600_000);
+  // a TETRAPOL one only every two seconds, longer than a capture
+  if (id.tetrapol && !id.tetrapol.system && !id.tetrapol.speech) return age > wait(120_000);
   // what is around changes (phones, watches): their channels are worth a look now and then
   if (id.class === "ble" || id.class === "btc") return age > 900_000;
   if (id.class === "wifi" || id.class === "wifi_dsss") return age > 1_800_000;

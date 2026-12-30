@@ -121,6 +121,7 @@ pub mod sonde;
 pub mod sstv;
 pub mod sweep;
 pub mod tetra;
+pub mod tetrapol;
 pub mod timecode;
 mod tones;
 pub mod tmc;

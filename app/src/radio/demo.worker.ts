@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_sarsat, synth_trails, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327 } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_sarsat, synth_trails, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -69,6 +69,7 @@ const SCENE: Emitter[] = [
   { mhz: 145.8, widthKhz: 12, db: 22, duty: 0.7 }, // the space station, sending pictures
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
   { mhz: 164.2, widthKhz: 10, db: 23, duty: 1 }, // the control channel of a bus company's trunked network
+  { mhz: 442.6, widthKhz: 10, db: 24, duty: 1 }, // the control channel of a TETRAPOL cell
   { mhz: 458.1, widthKhz: 8, db: 23, duty: 0.4 }, // a company's NXDN repeater
   { mhz: 466.2, widthKhz: 6, db: 21, duty: 0.4 }, // dPMR handhelds
   { mhz: 438.55, widthKhz: 8, db: 22, duty: 0.4 }, // a radio amateurs' D-STAR repeater
@@ -319,6 +320,8 @@ const METER_N_T0 = 5.8;
 const DSC_T0 = 4.9;
 /** Just before the telemetry beacon (every 10 s, from the second second on). */
 const PACKET_T0 = 1.9;
+/** Just before the TETRAPOL cell says who it is (every 2 s). */
+const TETRAPOL_T0 = 1.7;
 /** Just before a frame of the demo's Z-Wave network (every 5 s, from the second second on). */
 const ZWAVE_T0 = 1.8;
 const DEMO_SKY = { lat: 52.23, lon: 21.01 };
@@ -403,17 +406,19 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // pagers in Europe's old paging band, and a gas meter in mode N beside them
   const pagers = ([[169.8e6, "POCSAG"], [153.35e6, "FLEX"]] as const).filter(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
   const gasMeter = Math.abs(169.43125e6 - centerHz) < fs / 2 - 20e3;
-  // ships' calls on channel 70, a trunked network's control channel and the packets of a telemetry beacon
+  // ships' calls on channel 70, the control channels of two trunked networks and the packets of a telemetry beacon
   const dsc = Math.abs(156.525e6 - centerHz) < fs / 2 - 20e3;
   const trunk = Math.abs(164.2e6 - centerHz) < fs / 2 - 20e3;
+  const tetrapol = Math.abs(442.6e6 - centerHz) < fs / 2 - 20e3;
   const packet = Math.abs(430.5e6 - centerHz) < fs / 2 - 20e3;
-  if (sats.length || pagers.length || gasMeter || dsc || trunk || packet) {
+  if (sats.length || pagers.length || gasMeter || dsc || trunk || tetrapol || packet) {
     const t = performance.now() / 1000;
     const parts = [
       ...sats.map(([hz, which], i) => synth_satellite(which, fs, hz - centerHz, 3000 * Math.sin(t / 200 + i), seconds, id + i)),
       ...pagers.map(([hz, protocol], i) => synth_pager(protocol, fs, hz - centerHz, seconds, id + 10 + i)),
       ...(dsc ? [synth_dsc(fs, 156.525e6 - centerHz, DSC_T0, seconds, id + 20)] : []),
       ...(trunk ? [synth_mpt1327(fs, 164.2e6 - centerHz, seconds, id + 22)] : []),
+      ...(tetrapol ? [synth_tetrapol(fs, 442.6e6 - centerHz, TETRAPOL_T0, seconds, id + 23)] : []),
       ...(packet ? [synth_packet(fs, 430.5e6 - centerHz, PACKET_T0, seconds, id + 21)] : []),
     ];
     const cs8 = together(parts.length ? parts : [synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id)]);

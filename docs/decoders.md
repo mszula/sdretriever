@@ -109,6 +109,7 @@ How each works: [decoders/voice-and-amateur.md](decoders/voice-and-amateur.md).
 | Signal | MHz | What it gives | Code | Radio | Checked on |
 |---|---|---|---|---|---|
 | TETRA | 380-395, 410-430 | network, colour, LA | `tetra.rs` | H R | air |
+| TETRAPOL | 66-88, 136-225, 300-512, 806-960 | country code, network, area, cell (no radio numbers, no audio) | `tetrapol.rs`, the coding after tetrapol-kit | R H | synthetic |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | `dmr.rs`, modelled on dsd and MMDVM | H | recording |
 | P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | `p25.rs` | R H | synthetic |
 | dPMR, NXDN | 146-174, 410-470 | colour code or RAN, groups, radio IDs, encryption for NXDN (no audio) | `dpmr.rs`, `nxdn.rs`, after ETSI's and the NXDN Forum's specifications | R H | synthetic |

@@ -1538,6 +1538,31 @@ export type MptReport = {
   seconds: number;
 };
 
+/** dsp/src/tetrapol.rs: System, what a cell says of itself to every radio. */
+export type TetrapolSystem = {
+  /** Its connection to the network is down, and then it names no network. */
+  cut_off: boolean;
+  country: number | null;
+  network: number | null;
+  area: number | null;
+  base_network: number;
+  switch: number;
+  station: number;
+};
+
+/** dsp/src/tetrapol.rs: Report, a channel of a TETRAPOL network. */
+export type TetrapolReport = {
+  /** Coded as in UHF rather than VHF. */
+  uhf: boolean;
+  /** Frames whose check held, of data and of speech, and all of them. */
+  data: number;
+  speech: number;
+  frames: number;
+  system: TetrapolSystem | null;
+  freq_offset_hz: number;
+  seconds: number;
+};
+
 /** dsp/src/hdradio.rs: Program, one of an HD Radio station's. */
 export type HdProgram = {
   /** From 1. */
@@ -1809,6 +1834,7 @@ export type Identified = {
   v2x: V2xReport | null;
   dsc: DscReport | null;
   mpt1327: MptReport | null;
+  tetrapol: TetrapolReport | null;
   homing: HomingBeacon | null;
   packet: PacketReport | null;
   drm: DrmReport | null;

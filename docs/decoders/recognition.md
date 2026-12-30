@@ -111,7 +111,8 @@ GMSK and GFSK have no such picture: their Gaussian filter spreads each symbol in
 distance to the nearest level would call a clean signal poor. For them `constellation::eye` takes the frequency over
 packets whose check held, decides their symbols again, and fits the course those symbols give (Gaussian pulses of the
 standard's BT) to the frequency, block by block of 200 symbols, for the deviation and what is left of a tuning error.
-Both are averaged over half a symbol first. The card draws the eye, the frequency a symbol either side of each
+Both are averaged over half a symbol first. With a low BT the symbols that alternate stay close to the middle, so the
+decisions start from two guesses of where it is and are corrected by what the fit says. The card draws the eye, the frequency a symbol either side of each
 decision laid over the others, and gives the FSK error: the RMS distance from that course over every sample, as a share
 of the deviation, as instruments give it. The moment of the decisions is the one where the course fits best: the
 widest opening of the eye moves with the noise. White noise of σ in each part adds √2·σ / (w·d) to the error, w the
@@ -123,6 +124,7 @@ samples of half a symbol and d the deviation in radians a sample, and the tests 
 | DECT | sync and A-field of the bursts whose R-CRC held |
 | Bluetooth LE | advertising packets whose CRC held, at 4 MS/s |
 | AIS | the messages whose CRC held, from the discriminator at its 9600 bit/s channel |
+| TETRAPOL | runs of frames whose CRC held |
 | RS41 | the first 800 bits of frames that parsed, from the NFM audio at 24 kHz, whose scale the receiver knows |
 | Z-Wave | frames at 100 kbit/s (BT 0.6) whose CRC held, from the discriminator at about 400 kHz |
 

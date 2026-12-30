@@ -31,7 +31,7 @@ const LABELS: Record<string, string> = {
 export const kindLabel = (kind: string): string => LABELS[kind] ?? classLabel({ class: kind, confidence: 1, family: "unknown", evidence: [] });
 
 /** What carries words to one person, or talk that others are not part of. Whoever wants the samples of these records them. */
-const PERSONAL = new Set(["pocsag", "flex", "fm_voice", "dmr", "tetra", "p25", "nxdn", "dpmr", "mpt1327", "dect"]);
+const PERSONAL = new Set(["pocsag", "flex", "fm_voice", "dmr", "tetra", "p25", "nxdn", "dpmr", "mpt1327", "tetrapol", "dect"]);
 
 export const personal = (kind: string): boolean => PERSONAL.has(kind);
 

@@ -272,6 +272,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "ais" => &[(161.9, 162.1)],
         // analogue trunked networks: VHF with Band III, UHF, 800/900 MHz
         "mpt1327" => &[(66.0, 88.0), (136.0, 225.0), (300.0, 512.0), (806.0, 960.0)],
+        // the networks of police, rescue services and utilities, wherever land mobile radio works
+        "tetrapol" => &[(66.0, 88.0), (136.0, 225.0), (300.0, 512.0), (806.0, 960.0)],
         // VHF channel 70
         "dsc" => &[(156.5, 156.55)],
         "sarsat" => &[(405.9, 406.2)],
@@ -342,7 +344,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -494,6 +496,14 @@ pub fn confirm_mpt1327(c: &mut Classification, r: &crate::mpt1327::Report) {
     c.family = "voice";
     c.confidence = 0.99;
     c.evidence.push(ev_d("mpt1327_slots", r.slots as f32, r.system.to_string()));
+}
+
+/// TETRAPOL: frames whose code and check held, and the network where the cell named it.
+pub fn confirm_tetrapol(c: &mut Classification, r: &crate::tetrapol::Report) {
+    c.class = "tetrapol";
+    c.family = "voice";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("tetrapol_frames", (r.data + r.speech) as f32, r.frames.to_string()));
 }
 
 /// Digital selective calling: calls whose ten-bit characters, both copies and the closing check character agree.

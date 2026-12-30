@@ -5,6 +5,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Signal | Source | Example |
 |---|---|---|
 | TETRA base stations: network, colour code, location area, carrier | `tetra.rs` | `tetra` |
+| TETRAPOL channels: the network's country code and number, area, cell, and whether the cell has lost its network | `tetrapol.rs` | `tetrapol -- FILE.cs8 442 2.28e6 442.6` |
 | DECT base stations: RFPI and manufacturer | `dect.rs` | `dect` |
 | DMR signalling: colour code, talkgroups, radio IDs, no audio | `dmr.rs` | `dmr -- --scan FILE.cs8 435 10e6` searches every busy channel |
 | D-STAR, System Fusion (YSF), M17, P25 Phase 1, NXDN and dPMR: who talks to whom, radio amateurs' texts and positions, no audio | `voice.rs` with `dstar.rs`, `ysf.rs`, `m17.rs`, `p25.rs`, `nxdn.rs`, `dpmr.rs` | `voice -- --scan FILE.cs8 435 10e6` searches every busy channel |
@@ -86,6 +87,17 @@ the system's number and the channels that calls went to, and drops the numbers o
 to whom in a closed group. Ofcom's page with the specification could not be read, so the frame comes from
 [sdrtrunk](https://github.com/DSheirer/sdrtrunk). France's networks use other synchronisation words and are not found.
 It has been checked on synthetic signals only: from about 5 dB over the noise in the channel most slots hold.
+
+TETRAPOL carries the calls of police, rescue services and utilities in France, Spain, Switzerland, Czechia and other
+countries: 8000 bit/s of GMSK (BT 0.25) in channels of 10 or 12.5 kHz, a frame every 20 ms. `tetrapol.rs` reads the bits coherently. The
+square of a GMSK signal has two lines, whose mean is the carrier and whose phases give the clock. It finds the 8 bits
+that begin each frame, tries the 127 shifts of the scrambling and the two ways of spreading the bits (one for VHF, one
+for UHF) until the convolutional code agrees with itself, and counts the frames whose CRC holds, of data and of speech.
+A signal is TETRAPOL when at least eight frames and three in ten hold. Every two seconds the control channel says which
+country, network, area and cell it is, in a message with a CRC of its own to all radios, and only that message is read.
+A capture of 1.5 s misses it about three times in ten, so the app looks again. The country codes are shown as numbers,
+because no list of them was found. The coding comes from [tetrapol-kit](https://github.com/jswo/tetrapol-kit). It has
+been checked on synthetic signals only: from about 2 dB over the noise in the channel nearly every frame holds.
 
 Ships and coast stations call each other on VHF channel 70 before they talk on another channel, with digital selective
 calling (ITU-R M.493): FSK at 1200 bit/s, 2100 and 1300 Hz, over FM. Each character is a 7-bit symbol with a 3-bit

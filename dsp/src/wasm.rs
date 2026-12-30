@@ -540,6 +540,7 @@ struct Identified {
     /// Digital selective calling on VHF channel 70: ships' and coast stations' calls, never a distress position.
     dsc: Option<crate::dsc::Report>,
     mpt1327: Option<crate::mpt1327::Report>,
+    tetrapol: Option<crate::tetrapol::Report>,
     /// The tone that rescuers home in on, on 121.5 and 243 MHz.
     homing: Option<crate::homing::Beacon>,
     /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
@@ -620,6 +621,7 @@ impl Identified {
             v2x: None,
             dsc: None,
             mpt1327: None,
+            tetrapol: None,
             homing: None,
             packet: None,
             drm: None,
@@ -689,6 +691,7 @@ impl Identified {
             .or_else(|| own(self.ais.as_ref().and_then(|r| r.eye.as_ref())))
             .or_else(|| own(self.sonde.as_ref().and_then(|r| r.eye.as_ref())))
             .or_else(|| own(self.zwave.as_ref().and_then(|r| r.eye.as_ref())))
+            .or_else(|| own(self.tetrapol.as_ref().and_then(|r| r.eye.as_ref())))
     }
 
     /// LTE, 5G and 3G read every carrier in the capture, so each constellation goes with its carrier's frequency: the
@@ -1104,11 +1107,16 @@ impl Identifier {
             let trunked = [(66e6, 88e6), (136e6, 225e6), (300e6, 512e6), (806e6, 960e6)];
             let unread = sarsat.is_none() && dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
             let mpt_at = (unread && f.width_hz < 40e3 && long && trunked.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))).then(|| eot_at.unwrap_or_else(narrow_centre));
-            let mpt1327 = mpt_at.and_then(|at| crate::mpt1327::report(&iq, fs, at));
+            // or of a digital one, TETRAPOL's
+            let tetrapol = mpt_at.and_then(|at| crate::tetrapol::report(&iq, fs, at));
+            if let Some(r) = &tetrapol {
+                classify::confirm_tetrapol(&mut classification, r);
+            }
+            let mpt1327 = mpt_at.filter(|_| tetrapol.is_none()).and_then(|at| crate::mpt1327::report(&iq, fs, at));
             if let Some(r) = &mpt1327 {
                 classify::confirm_mpt1327(&mut classification, r);
             }
-            let quiet = unread && mpt1327.is_none();
+            let quiet = unread && mpt1327.is_none() && tetrapol.is_none();
             // pagers where they work: POCSAG's and FLEX's words pass a BCH code
             let paging = [(25e6, 54e6), (66e6, 88e6), (136e6, 175e6), (400e6, 512e6), (901e6, 902e6), (929e6, 932e6), (940e6, 941e6)];
             let pager_at = (quiet && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
@@ -1263,7 +1271,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || homing.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
             let elrs = elrses[i].take().filter(|_| !claimed);
             if let Some(r) = &elrs {
                 classify::confirm_elrs(&mut classification, r);
@@ -1394,6 +1402,11 @@ impl Identifier {
                     let f0 = mpt_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0)))
                 }
+                // channels of 10 or of 12.5 kHz
+                "tetrapol" => {
+                    let f0 = tetrapol.as_ref().map(|r| center_hz + r.freq_offset_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 5e3, 600.0).or_else(|| snap(v, 0.0, 6250.0, 600.0))))
+                }
                 // the vision carrier, or the middle of an FM signal
                 "analog_tv" | "fm_video" => (video.as_ref().map(|v| center_hz + v.carrier_offset_hz), None),
                 "zwave" => {
@@ -1477,7 +1490,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2924,6 +2937,17 @@ pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f
 pub fn synth_mpt1327(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let mut x = noise((seconds * fs) as usize, 0.03, seed);
     for (v, s) in x.iter_mut().zip(crate::mpt1327::synth(4321, fs, offset_hz, seconds, 0.35)) {
+        *v += s;
+    }
+    to_cs8(&x)
+}
+
+/// The demo's TETRAPOL cell: its control channel as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into the two
+/// in which the cell introduces itself once.
+#[wasm_bindgen]
+pub fn synth_tetrapol(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((seconds * fs) as usize, 0.03, seed);
+    for (v, s) in x.iter_mut().zip(crate::tetrapol::DEMO.on_air(false, t0, seconds, fs, offset_hz, 0.0, 0.35, seed as u64)) {
         *v += s;
     }
     to_cs8(&x)
@@ -4493,6 +4517,12 @@ mod demo_tests {
             let r = crate::mpt1327::report(&iq, fs, 250e3).expect("a trunked network");
             assert_eq!((r.system, r.channels), (4321, vec![112, 118, 121]));
 
+            let cs8 = synth_tetrapol(fs, 250e3, 1.7, 1.5, 7);
+            let out = Identifier::new().identified(&cs8, fs, 442.35e6, &[250e3], &[12e3], vec!["cell".into()]);
+            let (i, r) = (&out[0], out[0].tetrapol.as_ref().expect("a TETRAPOL cell"));
+            assert_eq!((i.classification.class, i.channel_hz), ("tetrapol", Some(442.6e6)), "{:?}", i.classification);
+            assert_eq!(r.system.as_ref().and_then(|s| s.network), Some(crate::tetrapol::DEMO.network), "{r:?}");
+
             let mut cs8 = to_cs8(&noise((fs * 1.5) as usize, 0.03, 5));
             add_meter_n(&mut cs8, fs, 169.5e6, 5.8);
             let r = crate::wmbus::report(&cs8_to_complex(&cs8), fs, 169.5e6).expect("meter");
@@ -4873,11 +4903,12 @@ mod eye_tests {
     /// The demo's GSM cell, DECT base and radiosonde: each decoder hands over the eye of what it read.
     #[test]
     fn the_demo_gmsk_and_gfsk_show_their_eye() {
-        let cases: [(&str, f64, Vec<u8>, f64, f64, f64, f64); 3] = [
+        let cases: [(&str, f64, Vec<u8>, f64, f64, f64, f64); 4] = [
             // GSM channels lie on a 200 kHz grid; DECT needs a capture of 3 MS/s or more
             ("gsm", 2.28e6, synth_gsm(2.28e6, 400e3, 1.2, false, 5), 935.0e6, 400e3, 200e3, 67_708.0),
             ("dect", 4.56e6, synth_dect(4.56e6, -400e3, 0.2, 6), 1_899.8e6, -400e3, 1.2e6, 288e3),
             ("sonde", 2.28e6, synth_rs41(2.28e6, 250e3, 600.0, 1.5, 50.1, 18.5, 7), 403.0e6, 250e3, 10e3, 2400.0),
+            ("tetrapol", 2.28e6, synth_tetrapol(2.28e6, -300e3, 1.7, 1.5, 8), 442.9e6, -300e3, 10e3, 2000.0),
         ];
         for (name, fs, cs8, centre, off, width, deviation) in cases {
             let out = Identifier::new().identified(&cs8, fs, centre, &[off], &[width], vec![name.into()]);

@@ -2903,6 +2903,7 @@ class Store {
           v2x: r.v2x,
           dsc: r.dsc,
           mpt1327: r.mpt1327,
+          tetrapol: r.tetrapol,
           packet: r.packet,
           drm: r.drm,
           cdr: r.cdr,

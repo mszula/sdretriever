@@ -426,8 +426,29 @@ fn eye_block(v: &[f32], sps: f64, bt: f64, wide: usize, narrow: usize) -> Option
     let open = |t0: f64| (0..count(t0)).map(|k| (between(&d, t0 + k as f64 * sps) as f64 - mid).abs()).sum::<f64>() / count(t0) as f64;
     let t0 = (0..16).map(|i| i as f64 * sps / 16.0).max_by(|a, b| open(*a).total_cmp(&open(*b)))?;
     let m = count(t0);
-    let sym: Vec<f64> = (0..m).map(|k| if between(&d, t0 + k as f64 * sps) as f64 > mid { 1.0 } else { -1.0 }).collect();
+    let decide = |t0: f64, mid: f64| -> Vec<f64> { (0..m).map(|k| if between(&d, t0 + k as f64 * sps) as f64 > mid { 1.0 } else { -1.0 }).collect() };
     let f = smooth(v, narrow);
+    // With a low `bt` symbols that alternate stay close to the middle, and a few of them may have fallen on the wrong
+    // side of it. The fit knows it better than the means do, and so do the longest runs, halfway between which it lies
+    let mut runs = d.clone();
+    runs.sort_unstable_by(f32::total_cmp);
+    let halfway = (runs[runs.len() / 50] + runs[runs.len() - 1 - runs.len() / 50]) as f64 / 2.0;
+    let settle = |mid: f64| {
+        let mut sym = decide(t0, mid);
+        let mut error = f64::INFINITY;
+        for _ in 0..4 {
+            let Some((e, _, off, _)) = fit_course(&f, &sym, t0, sps, bt, narrow) else { break };
+            error = e;
+            let again = decide(t0, off);
+            if again == sym || fit_course(&f, &again, t0, sps, bt, narrow).is_none_or(|b| b.0 >= e) {
+                break;
+            }
+            sym = again;
+        }
+        (error, sym)
+    };
+    let (by_means, by_runs) = (settle(mid), settle(halfway));
+    let sym = if by_runs.0 < by_means.0 { by_runs.1 } else { by_means.1 };
     // the moment of the decisions to a fraction of a sample: where the course fits best. The eye is open widest over
     // a broad stretch, so the noise moves that estimate by more than the course would bear.
     let fit = |t: f64| fit_course(&f, &sym, t, sps, bt, narrow);

@@ -245,6 +245,8 @@ and where no specification is public, or it leaves a question open, they come fr
 - dPMR: [dsd-fme](https://github.com/lwvmobile/dsd-fme) and [dsdcc](https://github.com/f4exb/dsdcc)
 - M17: [libm17](https://github.com/M17-Project/libm17) and [dsd-fme](https://github.com/lwvmobile/dsd-fme)
 - MPT 1327: [sdrtrunk](https://github.com/DSheirer/sdrtrunk)
+- TETRAPOL: [tetrapol-kit](https://github.com/jswo/tetrapol-kit), GPL-2.0. The scrambling, the tables that spread the bits,
+  the checks and the layout of the fields were learnt from it. None of its code is used.
 - FLEX: [multimon-ng](https://github.com/EliasOenal/multimon-ng), `demod_flex.c`, GPL-3.0-or-later, (c) 2015 Craig
   Shelley, (c) 2024 Jason Lingohr. The modes, the sync, the fields and the interleaving come from it.
 - End-of-train devices: [PyEOT](https://github.com/ereuter/PyEOT) by Eric Reuter, GPL-3.0. The layout of the packets

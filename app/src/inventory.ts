@@ -13,6 +13,7 @@ import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard, type DscSaved } from "./dsc.ts";
 import { mergeTrunk, type TrunkHeard } from "./mpt1327.ts";
+import { mergeTetrapol, type TetrapolHeard } from "./tetrapol.ts";
 import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergeHd, type HdHeard } from "./hdradio.ts";
@@ -131,6 +132,8 @@ export type Identity = Classification & {
   /** Ships' and coast stations' digital selective calls on channel 70, as captures heard them. */
   dsc?: DscHeard;
   mpt1327?: TrunkHeard;
+  /** A channel of a TETRAPOL network: which one, and the cell. */
+  tetrapol?: TetrapolHeard;
   /** Packet radio at 9600 bit/s: stations and whom they sent to. */
   packet?: PacketHeard;
   /** A DRM multiplex: its services, their labels and how their audio is coded. */
@@ -148,7 +151,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -801,6 +804,7 @@ export class Inventory {
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
     if (more.mpt1327) e.identity.mpt1327 = mergeTrunk(old?.mpt1327, more.mpt1327, now);
+    if (more.tetrapol) e.identity.tetrapol = mergeTetrapol(old?.tetrapol, more.tetrapol, now);
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.drm) e.identity.drm = mergeDrm(old?.drm, more.drm, now);
