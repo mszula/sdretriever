@@ -187,6 +187,10 @@ Larsson and contributors, and compiles it to WebAssembly without changes to its 
 repository, but it is a part of the built app. Whoever publishes the app has to offer the source of rtl_433 too: the
 release is at <https://github.com/merbanan/rtl_433/tree/25.12> and the script holds the exact build steps.
 
+The compiler, [Emscripten](https://emscripten.org), adds its runtime and the C library
+[musl](https://musl.libc.org) to the module, both under the MIT licence:
+[LICENSES/Emscripten.txt](LICENSES/Emscripten.txt) and [LICENSES/musl.txt](LICENSES/musl.txt).
+
 ### Packages
 
 | Package | Licence |
@@ -196,11 +200,13 @@ release is at <https://github.com/merbanan/rtl_433/tree/25.12> and the script ho
 | [Leaflet](https://leafletjs.com) | BSD-2-Clause |
 | [idb](https://github.com/jakearchibald/idb) | ISC |
 | [Radio Canada](https://github.com/cbcrc/radiocanadafonts), the typeface, (c) 2017 The Radio-Canada Project Authors, through Fontsource | OFL-1.1 |
-| [RustFFT](https://github.com/ejmahler/RustFFT), [Serde](https://serde.rs), [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) and their dependencies | MIT or Apache-2.0 |
+| [RustFFT](https://github.com/ejmahler/RustFFT), [Serde](https://serde.rs), [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) and their dependencies | MIT or Apache-2.0, some only MIT |
+| [Rust](https://www.rust-lang.org)'s standard library, (c) The Rust Project contributors | MIT or [Apache-2.0](LICENSES/Apache-2.0.txt) |
 
-`npm run build` puts this file, the licences and the licence texts of the packages in the main bundle together in
-`app/dist/licences.txt`. Vite doesn't collect webrtlsdr's, because it runs in a worker with a bundle of its own, so its
-licence is in `LICENSES/`. The Rust crates are pinned in `dsp/Cargo.lock`, and each carries its licence in its source.
+`npm run build` puts this file, the licences, and the licence texts of the Rust crates and of the packages in the main
+bundle together in `app/dist/licences.txt`. Vite doesn't collect webrtlsdr's, because it runs in a worker with a bundle of
+its own, so its licence is in `LICENSES/`. The crates are pinned in `dsp/Cargo.lock`, and `app/tools/crate-licences.ts`
+takes their licences from their sources.
 
 ### Maps
 
@@ -216,23 +222,59 @@ approved or endorsed this project.
 
 ## Protocols
 
-The decoders are implementations of their own, written from the public specifications. These projects showed how the
-protocols work in practice, and constants, bit orders and code tables were checked against them:
+The decoders are implementations of their own, written from the public specifications where there are any. These
+projects showed how the protocols work in practice. Constants, bit orders and code tables were checked against them,
+and where no specification is public, or it leaves a question open, they come from there:
 
 - HackRF's USB protocol: [libhackrf](https://github.com/greatscottgadgets/hackrf)
 - LTE: [srsRAN](https://github.com/srsran/srsRAN_4G)
 - TETRA: [osmo-tetra](https://gitea.osmocom.org/tetra/osmo-tetra)
 - GSM: [gr-gsm](https://github.com/ptrkrysik/gr-gsm) and libosmocore
 - DECT: [gr-dect2](https://github.com/pavelyazev/gr-dect2)
+- P25, NXDN, D-STAR and System Fusion: [MMDVM](https://github.com/g4klx/MMDVM),
+  [MMDVMHost](https://github.com/g4klx/MMDVM-Host), [ircDDBGateway](https://github.com/g4klx/ircDDBGateway) and
+  [YSFClients](https://github.com/g4klx/YSFClients) by Jonathan Naylor (G4KLX), GPL-2.0-or-later. The codes and the
+  layout of P25, and the constants and the order of the fields of D-STAR, come from them. Also
+  [op25](https://github.com/boatbod/op25) and [dsd-fme](https://github.com/lwvmobile/dsd-fme)
+- dPMR: [dsd-fme](https://github.com/lwvmobile/dsd-fme) and [dsdcc](https://github.com/f4exb/dsdcc)
+- M17: [libm17](https://github.com/M17-Project/libm17) and [dsd-fme](https://github.com/lwvmobile/dsd-fme)
+- MPT 1327: [sdrtrunk](https://github.com/DSheirer/sdrtrunk)
+- FLEX: [multimon-ng](https://github.com/EliasOenal/multimon-ng), `demod_flex.c`, GPL-3.0-or-later, (c) 2015 Craig
+  Shelley, (c) 2024 Jason Lingohr. The modes, the sync, the fields and the interleaving come from it.
+- End-of-train devices: [PyEOT](https://github.com/ereuter/PyEOT) by Eric Reuter, GPL-3.0. The layout of the packets
+  and their code come from it.
 - LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)
-- VDL2 and ACARS: [dumpvdl2](https://github.com/szpajder/dumpvdl2) and [libacars](https://github.com/szpajder/libacars)
+- Meshtastic and MeshCore: the projects' own [firmware](https://github.com/meshtastic/firmware) and
+  [documentation](https://github.com/meshcore-dev/MeshCore/tree/main/docs)
+- FANET: the description of the protocol in [fanet-stm32](https://github.com/3s1d/fanet-stm32)
+- ADS-L: [ogn-tracker](https://github.com/pjalocha/ogn-tracker), where the specification contradicts itself
+- VDL2 and ACARS: [dumpvdl2](https://github.com/szpajder/dumpvdl2) and
+  [libacars](https://github.com/szpajder/libacars)
+- UAT: [dump978](https://github.com/mutability/dump978) by Oliver Jowett
+- Drones' Remote ID: [opendroneid-core-c](https://github.com/opendroneid/opendroneid-core-c)
 - APRS: [Dire Wolf](https://github.com/wb2osz/direwolf)
-- BeiDou, QZSS and SBAS: [PocketSDR](https://github.com/tomojitakasu/PocketSDR) and [GNSS-SDR](https://github.com/gnss-sdr/gnss-sdr)
+- FT8 and WSPR: [WSJT-X](https://github.com/WSJTX/wsjtx), GPL-3.0. The table of frequencies and the definition of WSPR
+  come from it.
+- BeiDou, QZSS and SBAS: [PocketSDR](https://github.com/tomojitakasu/PocketSDR) and
+  [GNSS-SDR](https://github.com/gnss-sdr/gnss-sdr)
+- Iridium: [gr-iridium](https://github.com/muccc/gr-iridium) and
+  [iridium-toolkit](https://github.com/muccc/iridium-toolkit). The layout of the frames comes from them.
+- Orbcomm: [ORBCOMM-receiver](https://github.com/fbieberly/ORBCOMM-receiver) by Frank Bieberly, MIT. The layout of the
+  packets comes from it.
+- Meteor-M: [SatDump](https://github.com/SatDump/SatDump)
 - HD Radio: [nrsc5](https://github.com/theori-io/nrsc5) and [gr-nrsc5](https://github.com/argilo/gr-nrsc5), both
   GPL-3.0-or-later. The interleavers, the polynomials and the layout of the messages come from them.
+- Bluetooth Classic: [libbtbb](https://github.com/greatscottgadgets/libbtbb)
+- Wireless M-Bus: [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters), GPL-3.0-or-later. The published keys of
+  Diehl's and IZAR's meters, the list of makers and the telegrams in the tests come from it.
+- Z-Wave: [rtl-zwave](https://github.com/andersesbensen/rtl-zwave), [waving-z](https://github.com/baol/waving-z) and
+  [zwave-js](https://github.com/zwave-js/zwave-js)
 - Sigfox: [renard](https://github.com/Jeija/renard-spec), a specification from reverse engineering
 - ExpressLRS: [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS), GPL-3.0. The packets, the rates and the channels
   come from its source.
-- RS41: [rs1729's decoders](https://github.com/rs1729/RS)
+- Radiosondes: [rs1729's decoders](https://github.com/rs1729/RS), also in
+  [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), GPL-3.0. The constants of the RS41, the
+  DFM, the M10 and the M20 come from them. Also [rdz_ttgo_sonde](https://github.com/dl9rdz/rdz_ttgo_sonde) and
+  [sondedump](https://github.com/dbdexter-dev/sondedump)
 
 The names of radios, services and networks belong to their owners. This project is not affiliated with any of them.
