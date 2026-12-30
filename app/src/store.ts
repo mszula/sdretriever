@@ -2906,7 +2906,8 @@ class Store {
           this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
         }
         // one line per transmitter, not per piece of a merged target
-        if (key === r.key.split("+")[0]) this.tell(alertsIn(r, Date.now(), listenerAt(this.snap)), this.inventory.emitters.get(id));
+        const known = this.inventory.emitters.get(id);
+        if (key === r.key.split("+")[0]) this.tell(alertsIn({ ...r, rds: r.rds && mergeRds(known?.rds, r.rds) }, Date.now(), listenerAt(this.snap)), known);
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
           // "Identified: Unrecognised transmitter" says nothing: a transmitter no decoder knows is a new device

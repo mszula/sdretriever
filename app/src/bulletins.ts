@@ -58,13 +58,18 @@ export function mergeWeather(old: HeardBulletin[] | undefined, fresh: Bulletin[]
 /** A station's name once it came whole. It is sent in four parts, and until each was heard `ps` has gaps: "RADI  1". */
 export const stationName = (rds: RdsStation | null | undefined): string => (rds?.ps_complete ? rds.ps.trim() : "");
 
-/** The latest reading of a station, with what an earlier one heard when this one was too short for it: the whole name,
- *  the traffic. */
+/** A station's RadioText once it came whole. It is sent in up to 16 parts over ten seconds or so, more than a capture
+ *  lasts. Of a text stored before the decoder told, only one with a part missing goes. */
+export const radioText = (rds: RdsStation | null | undefined): string => (rds?.rt && (rds.rt_complete ?? !/^ | {4}/.test(rds.rt)) ? rds.rt.trim() : "");
+
+/** The latest reading of a station, with what an earlier one heard when this one was too short for it: the whole name and
+ *  text, the traffic. A text from before a warning says nothing about it, nor does the warning's once it is over. */
 export function mergeRds(old: RdsStation | null | undefined, fresh: RdsStation): RdsStation {
   if (old?.pi !== fresh.pi) return fresh;
   return {
     ...fresh,
     ...(old.ps_complete && !fresh.ps_complete && { ps: old.ps, ps_complete: true }),
+    ...(radioText(old) && !fresh.rt_complete && !old.alarm === !fresh.alarm && { rt: old.rt, rt_complete: true }),
     ...(old.traffic?.length && !fresh.traffic?.length && { tmc: true, traffic: old.traffic }),
   };
 }

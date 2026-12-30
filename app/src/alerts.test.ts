@@ -50,11 +50,14 @@ test("an aircraft in an emergency says which", () => {
 });
 
 test("an FM station warns while its programme type is the alarm", () => {
-  const station = { pi: 0x3a01, ps: "DEMO    ", ps_complete: true, rt: "Stay at home", pty: 10 } as RdsStation;
+  const station = { pi: 0x3a01, ps: "DEMO    ", ps_complete: true, rt: "Stay at home", rt_complete: true, pty: 10 } as RdsStation;
   assert.deepEqual([stationAlerts(station), stationAlerts(null)], [[], []]);
   assert.deepEqual(stationAlerts({ ...station, alarm: true }).map((a) => [a.kind, a.text]), [["warning", "DEMO: Stay at home"]]);
-  // it does not wait for the name
+  // it does not wait for the name, nor for the text, which is told when it comes
   assert.deepEqual(stationAlerts({ ...station, alarm: true, ps: "DE      ", ps_complete: false }).map((a) => a.text), ["Stay at home"]);
+  const early = stationAlerts({ ...station, alarm: true, rt: "Stay", rt_complete: false });
+  assert.deepEqual(early.map((a) => a.text), ["DEMO"]);
+  assert.notEqual(early[0].key, stationAlerts({ ...station, alarm: true })[0].key);
 });
 
 test("a warning on DAB says who reads it and for where, and one for another place stays in the journal", () => {

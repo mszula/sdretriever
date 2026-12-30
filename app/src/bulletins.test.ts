@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cellMessageKind, cellMessages, keepRds, mergePages, mergeRds, mergeWeather, stationName, trafficText } from "./bulletins.ts";
+import { cellMessageKind, cellMessages, keepRds, mergePages, mergeRds, mergeWeather, radioText, stationName, trafficText } from "./bulletins.ts";
 import { classLabel } from "./classes.ts";
 import type { BroadcastPage, RdsStation } from "./radio/protocol.ts";
 
@@ -45,7 +45,7 @@ test("traffic is told by kind", () => {
 });
 
 test("a capture too short to hear traffic keeps what an earlier one heard, for the same station only", () => {
-  const station = (pi: number, traffic: RdsStation["traffic"], rt: string) => ({ pi, rt, tmc: !!traffic?.length, traffic }) as RdsStation;
+  const station = (pi: number, traffic: RdsStation["traffic"], rt: string) => ({ pi, rt, rt_complete: true, tmc: !!traffic?.length, traffic }) as RdsStation;
   const jam = [{ kind: "jam", count: 1 }];
   const kept = mergeRds(station(1, jam, "old"), station(1, [], "new"));
   assert.deepEqual([kept.rt, kept.tmc, kept.traffic], ["new", true, jam]);
@@ -63,14 +63,30 @@ test("a station has no name until all of it came", () => {
 });
 
 test("a reading that starts over keeps the whole name of the same station until it has one again", () => {
-  const station = (pi: number, ps: string, ps_complete: boolean, rt = "") => ({ pi, ps, ps_complete, rt }) as RdsStation;
-  const whole = station(1, "RADIO 1 ", true, "old");
-  const kept = mergeRds(whole, station(1, "RADI    ", false, "new"));
-  assert.deepEqual([stationName(kept), kept.rt], ["RADIO 1", "new"]);
+  const station = (pi: number, ps: string, ps_complete: boolean) => ({ pi, ps, ps_complete, rt: "" }) as RdsStation;
+  const whole = station(1, "RADIO 1 ", true);
+  const kept = mergeRds(whole, station(1, "RADI    ", false));
+  assert.equal(stationName(kept), "RADIO 1");
   assert.equal(stationName(mergeRds(whole, station(1, "NEWS    ", true))), "NEWS");
   assert.equal(stationName(mergeRds(whole, station(2, "POP     ", false))), "");
   assert.equal(stationName(mergeRds(station(1, "RADI    ", false), station(1, "  O 1 ", false))), "");
   assert.equal(stationName(mergeRds(undefined, whole)), "RADIO 1");
+});
+
+test("a station's text is shown once it came whole, and stays until the next one has", () => {
+  const station = (rt: string, rt_complete?: boolean, alarm = false) => ({ pi: 1, ps: "", ps_complete: false, rt, rt_complete, alarm }) as RdsStation;
+  const [part, whole] = [station("Now:     song", false), station("Now: a song ", true)];
+  assert.deepEqual([part, whole, null, undefined, {} as RdsStation].map(radioText), ["", "Now: a song", "", "", ""]);
+  // stored before the decoder told: the gaps do
+  assert.deepEqual([station("Now: a song"), station("    a song"), station("Now:     song")].map(radioText), ["Now: a song", "", ""]);
+  assert.equal(radioText(mergeRds(whole, part)), "Now: a song");
+  assert.equal(radioText(mergeRds(whole, station("News", true))), "News");
+  assert.equal(radioText(mergeRds(whole, { ...part, pi: 2 })), "");
+  // a song's title is no text of a warning
+  const warning = station("Stay at home", true, true);
+  assert.equal(radioText(mergeRds(whole, station("Stay", false, true))), "");
+  assert.equal(radioText(mergeRds(warning, station("Stay", false, true))), "Stay at home");
+  assert.equal(radioText(mergeRds(warning, station("Now:", false))), "");
 });
 
 test("a programme code that chance bits gave goes, a station that was read stays", () => {

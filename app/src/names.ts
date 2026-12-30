@@ -1,7 +1,7 @@
 // What to call a signal: a word or two for the flags on the dial, and a line of facts for the lists.
 import { formatFreq, formatWidth } from "./bands.ts";
 import { categoryLabel } from "./ble.ts";
-import { stationName } from "./bulletins.ts";
+import { radioText, stationName } from "./bulletins.ts";
 import { classLabel } from "./classes.ts";
 import { ago, tr, trn } from "./i18n.ts";
 import { inkOf, signatureOf, type Ink, type SignatureKind } from "./inks.ts";
@@ -126,7 +126,8 @@ export function entryFacts(e: Entry): string {
 
 function readings(e: Entry): string {
   const i = e.identity;
-  if (e.rds?.rt) return e.rds.rt;
+  const text = radioText(e.rds);
+  if (text) return text;
   if (!i) return "";
   if (i.ism?.devices.length) {
     const ds = i.ism.devices;

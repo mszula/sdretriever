@@ -28,6 +28,11 @@ first groups come at a pilot of 16 dB, and with the strongest RDS allowed at abo
 A station sends its name in four parts, two letters in each. The app shows and stores the name only once all four came,
 and a later reading that starts over keeps the whole name until it has one again.
 
+It is the same with RadioText, of up to 64 characters in 16 parts. A capture is mostly too short for all of them, so the
+text usually comes while the station is listened to. It is whole when every part up to the mark of its end came. Some
+stations don't mark the end of a short text, and theirs counts as whole after about three rounds. A text that changes
+without the flag meant for that starts over too. A warning on FM is told at once, and again when its text is whole.
+
 RadioText+ tags parts of the RadioText, such as the artist and the title, in a group that a 3A group announces.
 The card shows them while the station says an item is running, and only once every tagged character has come. EON
 (14A) sends the names of the broadcaster's other programmes, and the card lists those whose whole name has come. Both
