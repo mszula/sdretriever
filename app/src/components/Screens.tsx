@@ -38,6 +38,7 @@ import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz, videoFacts } from "../analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
 import { recent } from "../aircraft.ts";
+import { gnssSystems } from "../satellites.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
@@ -785,7 +786,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
             selected={selected}
             items={satellites.map((e) => {
               const { meteor, orbcomm, iridium, gnss } = e.identity!;
-              if (gnss) return { ...rowOf(e), name: "GPS", sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
+              if (gnss) return { ...rowOf(e), name: gnssSystems(gnss.satellites), sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
               if (iridium) {
                 const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
                 return {

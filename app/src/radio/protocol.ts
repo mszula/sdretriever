@@ -1439,11 +1439,13 @@ export type IridiumSatellite = { id: number; beams: number[]; altitude_km: numbe
 /** dsp/src/iridium.rs: Report. Iridium's ring alerts; the pages are only counted. */
 export type IridiumReport = { bursts: number; frames: number; pages: number; satellites: IridiumSatellite[]; seconds: number };
 
-/** dsp/src/gnss.rs: Satellite. `cn0_db`: how well it is heard, dB-Hz; `offset_hz`: its carrier from L1 as the radio
- *  sees it (the satellite's Doppler and the radio's clock error). */
-export type GnssSatellite = { prn: number; cn0_db: number; offset_hz: number };
+export type GnssSystem = "gps" | "galileo" | "beidou";
 
-/** dsp/src/gnss.rs: Sky. GPS satellites found on L1 by their codes, strongest first; never a position. */
+/** dsp/src/gnss.rs: Satellite. `system`: none in results older than the other systems, which are GPS's; `cn0_db`: how well it is heard, dB-Hz; `offset_hz`: its carrier from L1 as the radio
+ *  sees it (the satellite's Doppler and the radio's clock error). */
+export type GnssSatellite = { system?: GnssSystem; prn: number; cn0_db: number; offset_hz: number };
+
+/** dsp/src/gnss.rs: Sky. GPS, Galileo and BeiDou satellites found on L1 by their codes, strongest first; never a position. */
 export type GnssSky = { satellites: GnssSatellite[] };
 
 /** dsp/src/radar.rs: Report. A pulse radar, by its pulses: what kind is a judgement by these features. */

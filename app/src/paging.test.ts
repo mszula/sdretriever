@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { mergeEot, mergePager, pagerName } from "./paging.ts";
-import { mergeMeteor, mergeOrbcomm } from "./satellites.ts";
+import { gnssName, gnssSystems, mergeGnss, mergeMeteor, mergeOrbcomm } from "./satellites.ts";
 import type { EotUnit, PagerSummary } from "./radio/protocol.ts";
 
 const summary = (o: Partial<PagerSummary>): PagerSummary => ({
@@ -34,4 +34,13 @@ test("a satellite's channels and numbers add up over a pass", () => {
   assert.deepEqual([m.spacecraft, m.apids, m.frames], [57, [64, 65, 66], 2]);
   const o = mergeOrbcomm(mergeOrbcomm(undefined, { satellites: [41], packets: 40, messages: 12, ephemerides: 4, seconds: 1.5 }, 1), { satellites: [31], packets: 20, messages: 6, ephemerides: 2, seconds: 1.5 }, 2);
   assert.deepEqual(o.satellites, [31, 41]);
+});
+
+test("navigation satellites keep their systems apart, and results from before the others count as GPS's", () => {
+  const old = { satellites: [{ prn: 12, cn0_db: 40, offset_hz: 0 }], seen: [12, 3], at: 1 };
+  const g = mergeGnss(old, { satellites: [{ system: "galileo", prn: 12, cn0_db: 44, offset_hz: 9 }, { system: "beidou", prn: 23, cn0_db: 41, offset_hz: 9 }, { system: "gps", prn: 12, cn0_db: 39, offset_hz: 9 }] }, 2);
+  assert.deepEqual(g.seen, ["C23", "E12", "G3", "G12"]);
+  assert.deepEqual(g.satellites.map(gnssName), ["Galileo 12", "BeiDou 23", "GPS 12"]);
+  assert.equal(gnssSystems(g.satellites), "GPS, Galileo, BeiDou");
+  assert.equal(gnssSystems(old.satellites), "GPS");
 });

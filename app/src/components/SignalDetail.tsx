@@ -36,7 +36,7 @@ import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
-import { lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
+import { gnssName, gnssSystems, lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
 import { causeText, messagesText, placedStations, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
 import { radioError } from "../activity.ts";
@@ -750,8 +750,8 @@ function SatelliteBlock({ orbcomm, iridium }: { orbcomm?: OrbcommHeard; iridium?
 
 function GnssBlock({ gnss }: { gnss: GnssHeard }) {
   return (
-    <Reads title="GPS">
-      <Facts rows={[...gnss.satellites.map((s): [string, string] => [`PRN ${s.prn}`, `${num(s.cn0_db)} dB-Hz`]), [tr("Last heard"), clock(gnss.at)]]} />
+    <Reads title={gnssSystems(gnss.satellites)}>
+      <Facts rows={[...gnss.satellites.map((s): [string, string] => [gnssName(s), `${num(s.cn0_db)} dB-Hz`]), [tr("Last heard"), clock(gnss.at)]]} />
       <p className="t-small muted">{tr("Navigation satellites, heard under the noise. SDRetriever does not work out where you are.")}</p>
     </Reads>
   );

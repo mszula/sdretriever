@@ -152,8 +152,8 @@ const LTE = { sampleRate: 20_000_000, seconds: 0.08 };
 const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
-/** GPS on L1: its satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers L1 looks
- *  there now and then and finds them by their codes (dsp/src/gnss.rs). 60 ms hold the 45 ms it sums; the 2 MHz signal
+/** GPS, Galileo and BeiDou on L1: their satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers L1 looks
+ *  there now and then and finds them by their codes (dsp/src/gnss.rs). 60 ms hold the 55 ms it needs; the 2 MHz signal
  *  fits any radio's narrow rate, off HackRF's DC where the rate allows. Often enough to keep them listed (HOLD_MS):
  *  the sweep never does. */
 const GNSS = { hz: 1575.42e6, widthHz: 2.046e6, seconds: 0.06, offDc: 0.5e6, everyMs: 5 * 60_000 };
@@ -2055,7 +2055,7 @@ class Store {
         if (!had || s.peak_db > had.s.peak_db) found.set(key, { s, e });
       }
     }
-    // GPS, under the noise: a look at L1 now and then, if the scan covers it
+    // navigation satellites, under the noise: a look at L1 now and then, if the scan covers it
     const st = this.snap.settings;
     if (this.snap.playback || (GNSS.hz >= st.loMhz * 1e6 && GNSS.hz <= st.hiMhz * 1e6)) {
       const gps: Candidate = { s: gnssSignal(), e: [...this.inventory.emitters.values()].find((e) => e.identity?.class === "gps"), probe: "gnss" };

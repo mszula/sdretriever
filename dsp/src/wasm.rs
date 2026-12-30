@@ -1070,7 +1070,7 @@ impl Identifier {
             // GPS under the noise, wherever the target covers L1 and the capture holds its 2 MHz; not beside a jammer
             let l1_at = crate::gnss::L1_HZ - center_hz;
             let near_l1 = (hz - crate::gnss::L1_HZ).abs() < w / 2.0 + 1.1e6 && l1_at.abs() < fs / 2.0 - 1.05e6;
-            let gnss = if near_l1 && classification.class != "gnss_jammer" { crate::gnss::gps(&iq, fs, l1_at).filter(|s| !s.satellites.is_empty()) } else { None };
+            let gnss = if near_l1 && classification.class != "gnss_jammer" { crate::gnss::sky(&iq, fs, l1_at).filter(|s| !s.satellites.is_empty()) } else { None };
             if let Some(s) = &gnss {
                 classify::confirm_gps(&mut classification, s);
             }
@@ -2471,15 +2471,20 @@ pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f
     to_cs8(&crate::dme::synth(fs, offset_hz, seconds, spacing_us, 3.5, rate, tacan, 0.03, 0.0, seed as u64))
 }
 
-/// The demo's GPS satellites as cs8 at `fs`, L1 `offset_hz` from the centre, `t` seconds into the demo: eight of
-/// them, each fading in and out over minutes and moving by its Doppler, the demo radio's clock 1.2 ppm fast.
+/// The demo's navigation satellites as cs8 at `fs`, L1 `offset_hz` from the centre, `t` seconds into the demo: each
+/// fading in and out over minutes and moving by its Doppler, the demo radio's clock 1.2 ppm fast.
 #[wasm_bindgen]
-pub fn synth_gps(fs: f64, offset_hz: f64, seconds: f64, t: f64, seed: u32) -> Vec<u8> {
-    const SKY: [(usize, f64, f64); 8] = [(2, 46.0, 0.0), (5, 41.0, 1.1), (12, 44.0, 2.3), (13, 37.0, 3.0), (15, 33.0, 4.2), (18, 39.0, 5.1), (25, 43.0, 0.6), (29, 35.0, 2.8)];
+pub fn synth_gnss(fs: f64, offset_hz: f64, seconds: f64, t: f64, seed: u32) -> Vec<u8> {
+    use crate::gnss::System::{Beidou, Galileo, Gps};
+    const SKY: [(crate::gnss::System, usize, f64, f64); 13] = [
+        (Gps, 2, 46.0, 0.0), (Gps, 5, 41.0, 1.1), (Gps, 12, 44.0, 2.3), (Gps, 13, 37.0, 3.0), (Gps, 15, 33.0, 4.2), (Gps, 18, 39.0, 5.1), (Gps, 25, 43.0, 0.6),
+        (Gps, 29, 35.0, 2.8), (Galileo, 7, 45.0, 0.4), (Galileo, 19, 41.0, 2.0), (Galileo, 30, 38.0, 3.6), (Beidou, 23, 44.0, 1.6), (Beidou, 37, 40.0, 4.7),
+    ];
     let clock = 1.2e-6 * crate::gnss::L1_HZ;
     let on_air: Vec<crate::gnss::OnAir> = SKY
         .iter()
-        .map(|&(prn, cn0_db, phase)| crate::gnss::OnAir {
+        .map(|&(system, prn, cn0_db, phase)| crate::gnss::OnAir {
+            system,
             prn,
             cn0_db: cn0_db + 3.0 * (t / 240.0 + phase).sin(),
             offset_hz: clock + 3_500.0 * (t / 900.0 + phase).sin(),
@@ -3898,7 +3903,7 @@ mod demo_tests {
     #[test]
     fn a_look_at_l1_finds_the_satellites() {
         let (fs, centre) = (4.56e6, crate::gnss::L1_HZ + 1e6);
-        let cs8 = synth_gps(fs, crate::gnss::L1_HZ - centre, 0.06, 0.0, 3);
+        let cs8 = synth_gnss(fs, crate::gnss::L1_HZ - centre, 0.06, 0.0, 3);
         let out = Identifier::new().identified(&cs8, fs, centre, &[crate::gnss::L1_HZ - centre], &[2.046e6], vec!["gnss".into()]);
         let sky = out[0].gnss.as_ref().expect("satellites");
         assert_eq!(out[0].classification.class, "gps");

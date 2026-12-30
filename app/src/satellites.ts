@@ -1,6 +1,6 @@
 // Satellites (dsp/src/meteor.rs, orbcomm.rs, iridium.rs, gnss.rs): a pass lasts a few minutes, and what each capture
 // read adds to what earlier ones did.
-import type { GnssSatellite, GnssSky, IridiumReport, IridiumSatellite, MeteorReport, OrbcommReport } from "./radio/protocol.ts";
+import type { GnssSatellite, GnssSky, GnssSystem, IridiumReport, IridiumSatellite, MeteorReport, OrbcommReport } from "./radio/protocol.ts";
 
 export type MeteorHeard = MeteorReport & { at: number };
 /** Where the weather satellites send their pictures, the world over. */
@@ -12,8 +12,19 @@ export type OrbcommHeard = OrbcommReport & { at: number };
 /** Every Iridium satellite heard here, with when it was last; the counts are the latest capture's. */
 export type IridiumHeard = Omit<IridiumReport, "satellites"> & { satellites: (IridiumSatellite & { at: number })[]; at: number };
 
-/** GPS: the satellites of the latest look, strongest first, and every one found here (PRNs). */
-export type GnssHeard = { satellites: GnssSatellite[]; seen: number[]; at: number };
+/** Navigation satellites: those of the latest look, strongest first, and every one found here ("G12"; a number alone, from
+ *  before the other systems, is GPS's). */
+export type GnssHeard = { satellites: GnssSatellite[]; seen: (string | number)[]; at: number };
+
+const GNSS_SYSTEMS: [GnssSystem, name: string, letter: string][] = [["gps", "GPS", "G"], ["galileo", "Galileo", "E"], ["beidou", "BeiDou", "C"]];
+const systemOf = (s: GnssSatellite) => GNSS_SYSTEMS.find(([id]) => id === (s.system ?? "gps"))!;
+
+/** "GPS 12", "Galileo 5". */
+export const gnssName = (s: GnssSatellite) => `${systemOf(s)[1]} ${s.prn}`;
+
+/** "GPS, Galileo": the systems of these satellites. */
+export const gnssSystems = (satellites: GnssSatellite[]) =>
+  GNSS_SYSTEMS.filter(([id]) => satellites.some((s) => systemOf(s)[0] === id)).map(([, name]) => name).join(", ") || "GPS";
 
 const union = <T extends number>(a: T[] = [], b: T[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
 
@@ -37,5 +48,6 @@ export function mergeIridium(old: IridiumHeard | undefined, r: IridiumReport, no
 
 /** The sky changes over minutes: the latest look's satellites replace the ones before, and join those found here. */
 export function mergeGnss(old: GnssHeard | undefined, r: GnssSky, now: number): GnssHeard {
-  return { satellites: r.satellites, seen: union(old?.seen, r.satellites.map((s) => s.prn)), at: now };
+  const seen = [...(old?.seen ?? []).map((s) => (typeof s === "number" ? `G${s}` : s)), ...r.satellites.map((s) => systemOf(s)[2] + s.prn)];
+  return { satellites: r.satellites, seen: [...new Set(seen)].sort((a, b) => a.localeCompare(b, "en", { numeric: true })), at: now };
 }
