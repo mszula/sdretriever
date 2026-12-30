@@ -2,6 +2,7 @@
 // whether anything is happening. Shown under every radio in the menu and on the first page.
 import { formatFreq } from "./bands.ts";
 import { dabStation } from "./dab.ts";
+import { dscBand } from "./dsc.ts";
 import { bandName } from "./hams.ts";
 import { num, tr } from "./i18n.ts";
 import { RADIOS } from "./radio/radios.ts";
@@ -47,6 +48,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (snap.fax?.radio === r.id) return { phase: "decode", text: tr("receiving weather charts around {freq}", { freq: f(snap.fax.freqHz) }) };
   if (snap.hams?.radio === r.id) return { phase: "decode", text: tr("reading radio amateurs on {band}", { band: bandName(snap.hams.freqHz) }) };
   if (snap.sstv?.radio === r.id) return { phase: "decode", text: tr("receiving SSTV pictures on {band}", { band: bandName(snap.sstv.freqHz) }) };
+  if (snap.dsc?.radio === r.id) return { phase: "decode", text: tr("reading the calls of ships on {band}", { band: dscBand(snap.dsc.freqHz) }) };
   if (snap.sarsat?.radio === r.id) return { phase: "decode", text: tr("listening for distress beacons") };
   if (snap.ais?.radio === r.id) return { phase: "decode", text: tr("decoding AIS messages from ships") };
   if (r.recording) {

@@ -9,10 +9,11 @@ import { clockReading } from "./clock.ts";
 import { hamsStops } from "./hams.ts";
 import { sstvStops } from "./sstv.ts";
 import { hfdlStops } from "./hfdl.ts";
+import { DSC_HZ } from "./dsc.ts";
 import { navtexStops } from "./navtex.ts";
 import { timecodeTuning } from "./timecode.ts";
 import type { FromIsm, ToIsm } from "./radio/ism.worker.ts";
-import type { FromRadio, Identified, ListenSettings, NavtexSummary, ScanSettings, ToRadio } from "./radio/protocol.ts";
+import type { FromRadio, Identified, ListenSettings, NavtexSummary, ScanSettings, SstvSummary, ToRadio } from "./radio/protocol.ts";
 import { AIRSPYHF } from "./radio/airspyhf.ts";
 import { kindOf } from "./radio/radios.ts";
 import type { FakeAirspy, FakeAirspyHf } from "./testing/fake-airspy.ts";
@@ -86,6 +87,7 @@ const SIGNALS = {
   vor: (hz: number) => on.fake.aired(hz + 60, 125_000, on.dsp.synth_vor(125_000, 0, 20, 57, 0, "TST", 3), 0.2),
   aprs: (hz: number) => on.fake.aired(hz, 250_000, on.dsp.synth_aprs(250_000, 0, 0, 3, 10, 20, 3), 0.1),
   ais: (hz: number) => on.fake.aired(hz, 500_000, on.dsp.synth_ais(500_000, hz, 0, 3, 10, 20, 6), 0.1),
+  dsc: (hz: number) => on.fake.aired(hz, 240_000, on.dsp.synth_dsc_calls(240_000, hz, 4, 3), 0.1),
   sarsat: (hz: number) => on.fake.aired(hz, 240_000, on.dsp.synth_sarsat(240_000, hz, 3, 2, 10, 20), 0.1),
   adsb: (hz: number, fs: number) => on.fake.aired(hz, fs, on.dsp.synth_adsb(fs, 0, 0, 1, 10, 20, 5), 0.3),
   vdl2: (hz: number) => on.fake.aired(hz, 250_000, on.dsp.synth_vdl2(250_000, 0, 0, 4, 7), 0.1),
@@ -100,7 +102,7 @@ const SIGNALS = {
   timecode: () => on.fake.aired(187.75e3, 432_000, on.dsp.synth_timecode(432_000, 1_796_252_400, 6), 0.1),
   // 490 and 518 kHz
   navtex: () => on.fake.aired(504e3, 96_000, on.dsp.synth_navtex(96_000, 0, 12), 0.1),
-  // FT8 and WSPR on 20 m, from a full quarter of an hour on
+  // FT8, FT4 and WSPR on 20 m, from a full quarter of an hour on
   hams: () => on.fake.aired(14.085e6, 48_000, on.dsp.synth_hams(48_000, 0, 15), 0.1),
   // twelve seconds from the beginning of a picture on 145.8 MHz
   sstv() {
@@ -216,9 +218,11 @@ function tone(cs8: ArrayBuffer, f: number, parts = 1) {
 async function receivesPicture(radio: { onAir: unknown[] }, stops: number[]) {
   radio.onAir = [SIGNALS.sstv()];
   host.send({ type: "sstv", freqHz: stops.find((hz) => Math.abs(hz - 145.8e6) < 0.7e6)! });
-    const { summary, drawn } = await host.post("sstv", 20_000, (m) => m.drawn.some((d) => d.picture.height > 16));
-    const [p] = summary.pictures;
-    assert.deepEqual([p.hz, p.mode, p.over, drawn[0].picture.width, drawn[0].picture.rgba.length], [145.8e6, "Martin M2", false, 320, 320 * 4 * p.rows]);
+    // the signal goes round, so the first one may be the end of a picture
+    const coming = (m: { summary: SstvSummary }) => m.summary.pictures.find((p) => !p.over);
+    const m = await host.post("sstv", 20_000, (m) => m.drawn.some((d) => d.id === coming(m)?.id && d.picture.height > 16));
+    const [p, { picture }] = [coming(m)!, m.drawn.find((d) => d.id === coming(m)!.id)!];
+    assert.deepEqual([p.hz, p.mode, picture.width, picture.rgba.length], [145.8e6, "Martin M2", 320, 320 * 4 * p.rows]);
     host.send({ type: "stopSstv" });
 }
 
@@ -309,7 +313,7 @@ for (const [name, model, sweepFs, native] of [
 
   test(`${name}: decoders follow a stream`, { skip }, async () => {
     const { radio } = await open();
-    radio.onAir = [SIGNALS.aprs(144.8e6), SIGNALS.ais(162.0e6), SIGNALS.sarsat(406.05e6), SIGNALS.adsb(1090e6, 2 * native)];
+    radio.onAir = [SIGNALS.aprs(144.8e6), SIGNALS.ais(162.0e6), SIGNALS.dsc(156.5e6), SIGNALS.sarsat(406.05e6), SIGNALS.adsb(1090e6, 2 * native)];
     host.send({ type: "aprs", freqHz: 144.8e6, around: null });
     assert.equal((await host.post("aprsListening")).freqHz, 144.8e6);
     const aprs = await host.post("aprs", 10_000, (m) => m.packets > 0);
@@ -324,6 +328,9 @@ for (const [name, model, sweepFs, native] of [
     host.send({ type: "track", freqHz: 1090e6, around: null });
     const adsb = await host.post("aircraft", 10_000, (m) => m.aircraft.length > 0);
     assert.ok(adsb.frames > 0);
+    host.send({ type: "dsc", freqHz: DSC_HZ[0] });
+    const dsc = await host.post("dsc", 10_000, (m) => m.summary.calls.length > 0);
+    assert.deepEqual([dsc.summary.calls[0].from, dsc.summary.calls[0].channel, dsc.summary.channels], ["261999901", 72, [156.525e6]]);
     host.send({ type: "sarsat", freqHz: 406.05e6 });
     const { summary } = await host.post("sarsat", 10_000, (m) => m.summary.bursts > 0);
     assert.equal(summary.beacons[0].mmsi, "261123456");
@@ -655,13 +662,13 @@ for (const [name, rates] of [["Airspy HF+", FS_HF], ["Airspy HF+ with 768 kS/s a
     await unplug();
   });
 
-  test(`${name}: radio amateurs in FT8`, { skip }, async () => {
+  test(`${name}: radio amateurs in FT8 and FT4`, { skip }, async () => {
     const { radio, opened } = await open();
     const [freqHz] = hamsStops(opened);
     radio.onAir = [SIGNALS.hams()];
     host.send({ type: "hams", freqHz });
-    const { summary } = await host.post("hams", 40_000, (m) => m.summary.read >= 3);
-    assert.ok(summary.stations.every((s) => s.mode === "ft8" && s.dial_hz === 14_074e3 && s.text?.includes(s.call)), JSON.stringify(summary));
+    const { summary } = await host.post("hams", 40_000, (m) => ["ft8", "ft4"].every((mode) => m.summary.stations.some((s) => s.mode === mode)));
+    assert.ok(summary.stations.every((s) => s.dial_hz === (s.mode === "ft4" ? 14_080e3 : 14_074e3) && s.text?.includes(s.call)), JSON.stringify(summary));
     host.send({ type: "stopHams" });
     await unplug();
   });

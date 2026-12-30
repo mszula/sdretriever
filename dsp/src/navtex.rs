@@ -15,37 +15,15 @@
 //! and is not looked for, nor is anything outside the channels of safety information.
 
 use std::collections::VecDeque;
-use std::f64::consts::TAU;
 
-use rustfft::num_complex::{Complex32, Complex64};
+use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
-use crate::filter::{ComplexDecimator, lowpass};
-use crate::fm::Mixer;
-
-const BAUD: f64 = 100.0;
-/// From the middle to either tone.
-const SHIFT_HZ: f64 = 85.0;
-/// Between the tones that are measured: a tenth of the way from Y to B.
-const STEP_HZ: f64 = 2.0 * SHIFT_HZ / STEPS as f64;
-const STEPS: usize = 10;
+use crate::tones::{BAUD, Path, Station, Tones, synth};
 
 /// NAVTEX, and the channels of maritime safety information on short waves (Radio Regulations, Appendix 15).
 pub const CHANNELS_HZ: [f64; 11] =
     [490e3, 518e3, 4209.5e3, 4210e3, 6314e3, 8416.5e3, 12_579e3, 16_806.5e3, 19_680.5e3, 22_376e3, 26_100.5e3];
-
-/// How far off a channel a station is looked for: a station keeps to 10 Hz, a radio's clock to 30 millionths. No further
-/// than halfway to the next channel.
-fn reach_hz(hz: f64) -> f64 {
-    (20.0 + 30e-6 * hz).min(240.0)
-}
-
-/// What a channel is brought down to, about, Hz.
-const RATE: f64 = 1600.0;
-const MIDDLE_RATE: f64 = 32_000.0;
-
-/// This many times the usual power is a crackle.
-const CRACKLE: f32 = 12.0;
 
 /// Bits in a pair of characters, one DX and one RX.
 const PAIR: usize = 14;
@@ -203,35 +181,6 @@ impl Listener {
     }
 }
 
-/// The strength of a tone over the last bit, sample by sample.
-struct Tone {
-    turn: Complex64,
-    at: Complex64,
-    /// The bit's samples, turned.
-    bit: VecDeque<Complex64>,
-    sum: Complex64,
-    strength: Vec<f32>,
-}
-
-impl Tone {
-    fn new(hz: f64, rate: f64, len: usize) -> Self {
-        let bit = VecDeque::from(vec![Complex64::default(); len]);
-        Self { turn: Complex64::from_polar(1.0, -TAU * hz / rate), at: Complex64::new(1.0, 0.0), bit, sum: Complex64::default(), strength: Vec::new() }
-    }
-
-    fn push(&mut self, z: &[Complex32]) {
-        for v in z {
-            let x = Complex64::new(v.re as f64, v.im as f64) * self.at;
-            self.at *= self.turn;
-            self.sum += x - self.bit.pop_front().unwrap_or_default();
-            self.bit.push_back(x);
-            self.strength.push(self.sum.norm() as f32);
-        }
-        self.at /= self.at.norm();
-        self.sum = self.bit.iter().sum();
-    }
-}
-
 /// Where a station is: its lower tone, and the sample at which the first bit of a DX character ends.
 #[derive(Clone, Copy, Debug)]
 struct Place {
@@ -258,22 +207,7 @@ struct Lock {
 
 struct Channel {
     hz: f64,
-    /// Samples taken at a time.
-    piece: usize,
-    mixer: Mixer,
-    first: ComplexDecimator,
-    second: ComplexDecimator,
-    middle: Vec<Complex32>,
-    /// The usual power there, and how fast it is learnt.
-    usual: f32,
-    learns: f32,
-    rate: f64,
-    /// Samples in a bit.
-    bit: f64,
-    late_s: f64,
-    tones: Vec<Tone>,
-    /// Samples dropped from the front of the tones' strength.
-    gone: u64,
+    air: Tones,
     looked: u64,
     lock: Option<Lock>,
     reader: Reader,
@@ -281,129 +215,48 @@ struct Channel {
 
 impl Channel {
     fn new(fs: f64, center_hz: f64, hz: f64) -> Self {
-        let a = ((fs / MIDDLE_RATE).round() as usize).max(1);
-        let fs1 = fs / a as f64;
-        let b = ((fs1 / RATE).round() as usize).max(1);
-        let rate = fs1 / b as f64;
-        // broadcasters of medium waves are next door: nothing of them may fold into the channel
-        let first = lowpass(8 * a, 0.5 * fs1, fs);
-        let reach = reach_hz(hz);
-        let second = lowpass((3.3 * fs1 / 150.0) as usize, reach + SHIFT_HZ + 120.0, fs1);
-        let late_s = (first.len() - 1) as f64 / 2.0 / fs + (second.len() - 1) as f64 / 2.0 / fs1;
-        let bit = rate / BAUD;
-        let side = (reach / STEP_HZ).ceil() as i32;
-        let half = STEPS as i32 / 2;
-        let tones = (-side - half..=side + half).map(|k| Tone::new(k as f64 * STEP_HZ, rate, bit.round() as usize)).collect();
-        Self {
-            hz,
-            piece: (fs / 4.0) as usize,
-            mixer: Mixer::new(hz - center_hz, fs),
-            first: ComplexDecimator::new(first, a),
-            second: ComplexDecimator::new(second, b),
-            middle: Vec::new(),
-            usual: 0.0,
-            learns: (1.0 / (0.05 * fs1)) as f32,
-            rate,
-            bit,
-            late_s,
-            tones,
-            gone: 0,
-            looked: 0,
-            lock: None,
-            reader: Reader { hz, ..Reader::default() },
-        }
+        Self { hz, air: Tones::new(fs, center_hz, hz), looked: 0, lock: None, reader: Reader { hz, ..Reader::default() } }
     }
 
     fn sender(&self) -> Option<Sender> {
         let l = self.lock.as_ref()?;
-        let middle = (self.tones.len() - 1) as f64 / 2.0;
         // a station that has just gone quiet isn't on the air, though its place is kept
-        (l.unclear < 0.6).then(|| Sender { hz: self.hz, off_hz: ((l.tone + STEPS / 2) as f64 - middle) * STEP_HZ, phasing: l.phasing > 1 })
+        (l.unclear < 0.6).then(|| Sender { hz: self.hz, off_hz: self.air.off_hz(l.tone), phasing: l.phasing > 1 })
     }
 
     fn push(&mut self, iq: &[Complex32], out: &mut Vec<Message>) -> usize {
         let mut read = 0;
-        for part in iq.chunks(self.piece.max(1)) {
-            let mut x = part.to_vec();
-            self.mixer.process(&mut x);
-            self.middle.clear();
-            self.first.process(&x, &mut self.middle);
-            self.soften();
-            let mut z = Vec::new();
-            self.second.process(&self.middle, &mut z);
-            for t in &mut self.tones {
-                t.push(&z);
-            }
+        for part in iq.chunks(self.air.piece) {
+            self.air.push(part);
             read += self.follow(out);
-            let now = self.now();
+            let now = self.air.now();
             let doubt = self.lock.as_ref().is_none_or(|l| l.unclear > 0.35);
-            if doubt && (now - self.looked) as f64 >= LOOK_S * self.rate {
+            if doubt && (now - self.looked) as f64 >= LOOK_S * self.air.rate {
                 self.looked = now;
                 if let Some(p) = self.find() {
                     self.take(p, out);
                     read += self.follow(out);
                 }
             }
-            let extra = self.tones[0].strength.len().saturating_sub((KEPT_S * self.rate) as usize);
-            for t in &mut self.tones {
-                t.strength.drain(..extra);
-            }
-            self.gone += extra as u64;
+            self.air.keep(KEPT_S);
         }
         read
     }
 
-    /// Crackles are short here and strong. Past the next filter they would be as long as bits, so they are taken down to
-    /// the usual power before it.
-    fn soften(&mut self) {
-        for v in &mut self.middle {
-            let p = v.norm_sqr();
-            if self.usual == 0.0 {
-                self.usual = p;
-            }
-            if p > CRACKLE * self.usual {
-                *v *= (self.usual / p).sqrt();
-            }
-            self.usual += self.learns * (p.min(CRACKLE * self.usual) - self.usual);
-        }
-    }
-
-    /// Samples so far.
-    fn now(&self) -> u64 {
-        self.gone + self.tones[0].strength.len() as u64
-    }
-
-    /// The strength of tone `k` over the bit that ends at sample `at` of all.
-    fn strength(&self, k: usize, at: f64) -> f32 {
-        let i = at - self.gone as f64;
-        let s = &self.tones[k].strength;
-        if i < 0.0 || i as usize + 1 >= s.len() {
-            return 0.0;
-        }
-        let f = i.fract() as f32;
-        s[i as usize] * (1.0 - f) + s[i as usize + 1] * f
-    }
-
-    /// How much more of B than of Y there is in a bit, and how much of both.
-    fn bit(&self, tone: usize, at: f64) -> (f32, f32) {
-        let (y, b) = (self.strength(tone, at), self.strength(tone + STEPS, at));
-        (b - y, b + y)
-    }
-
     /// Looks for a station in the last seconds.
     fn find(&self) -> Option<Place> {
-        let s = &self.tones[0].strength;
-        let span = LOOKED_AT as f64 * self.bit;
-        if (s.len() as f64) < span + self.bit + 2.0 {
+        let bit = self.air.bit;
+        let span = LOOKED_AT as f64 * bit;
+        if (self.air.kept() as f64) < span + bit + 2.0 {
             return None;
         }
         const PHASES: usize = 8;
-        let end = self.now() as f64 - 2.0;
+        let end = self.air.now() as f64 - 2.0;
         let mut best: Option<Place> = None;
-        for tone in 0..self.tones.len() - STEPS {
+        for tone in 0..self.air.places() {
             for phase in 0..PHASES {
-                let from = end - span - phase as f64 * self.bit / PHASES as f64;
-                let raw: Vec<(f32, f32)> = (0..LOOKED_AT).map(|n| self.bit(tone, from + n as f64 * self.bit)).collect();
+                let from = end - span - phase as f64 * self.air.bit / PHASES as f64;
+                let raw: Vec<(f32, f32)> = (0..LOOKED_AT).map(|n| self.air.pair(tone, from + n as f64 * self.air.bit)).collect();
                 let n = LOOKED_AT as f32;
                 let level = raw.iter().map(|v| v.1).sum::<f32>() / n;
                 let eye = raw.iter().map(|v| v.0.abs()).sum::<f32>() / n;
@@ -418,7 +271,7 @@ impl Channel {
                     let fits = if fits > PHASING_FITS { fits } else { copies_fit(&bits, o) };
                     let score = fits * eye;
                     if fits > COPIES_FIT && best.is_none_or(|b| score > b.score) {
-                        best = Some(Place { tone, at: from + o as f64 * self.bit, score });
+                        best = Some(Place { tone, at: from + o as f64 * self.air.bit, score });
                     }
                 }
             }
@@ -428,17 +281,17 @@ impl Channel {
 
     /// Follows the station at `p`, unless it is the one followed already.
     fn take(&mut self, p: Place, out: &mut Vec<Message>) {
-        let pair = PAIR as f64 * self.bit;
+        let pair = PAIR as f64 * self.air.bit;
         if let Some(l) = &self.lock {
             let apart = (p.at - l.at).rem_euclid(pair);
-            if apart.min(pair - apart) < 0.4 * self.bit && l.tone.abs_diff(p.tone) < 3 {
+            if apart.min(pair - apart) < 0.4 * self.air.bit && l.tone.abs_diff(p.tone) < 3 {
                 return;
             }
             // another station's, or this one in another place: what it was sending is over
             self.reader.end(out);
         }
         let n = LOOKED_AT;
-        let level = (0..n).map(|k| self.bit(p.tone, p.at + k as f64 * self.bit).1).sum::<f32>() / n as f32;
+        let level = (0..n).map(|k| self.air.pair(p.tone, p.at + k as f64 * self.air.bit).1).sum::<f32>() / n as f32;
         // half in doubt until its characters are read: noise is found out by those that are kept already
         self.lock = Some(Lock { tone: p.tone, at: p.at, level, unclear: 0.5, well_at: p.at, eyes: [0.0; 3], phasing: 0 });
     }
@@ -447,33 +300,33 @@ impl Channel {
     fn follow(&mut self, out: &mut Vec<Message>) -> usize {
         let Some(mut l) = self.lock.take() else { return 0 };
         let mut read = 0;
-        while l.at + ((LATER + 7) as f64 + 0.5) * self.bit < self.now() as f64 {
-            let at = |k: usize| l.at + k as f64 * self.bit;
+        while l.at + ((LATER + 7) as f64 + 0.5) * self.air.bit < self.air.now() as f64 {
+            let at = |k: usize| l.at + k as f64 * self.air.bit;
             let (mut dx, mut rx) = ([0f32; 7], [0f32; 7]);
             let (mut early, mut late, mut level) = (0f32, 0f32, 0f32);
             let mut eyes = [0f32; 3];
             for j in 0..7 {
                 for (copy, t) in [(&mut dx, at(j)), (&mut rx, at(LATER + j))] {
-                    let (more, both) = self.bit(l.tone, t);
+                    let (more, both) = self.air.pair(l.tone, t);
                     copy[j] = more / both.max(l.level).max(1e-12);
                     level += both.min(3.0 * l.level) / 14.0;
-                    early += self.bit(l.tone, t - self.bit / 4.0).0.abs();
-                    late += self.bit(l.tone, t + self.bit / 4.0).0.abs();
+                    early += self.air.pair(l.tone, t - self.air.bit / 4.0).0.abs();
+                    late += self.air.pair(l.tone, t + self.air.bit / 4.0).0.abs();
                     eyes[1] += more.abs();
                     if l.tone > 0 {
-                        eyes[0] += self.bit(l.tone - 1, t).0.abs();
+                        eyes[0] += self.air.pair(l.tone - 1, t).0.abs();
                     }
-                    if l.tone + STEPS + 1 < self.tones.len() {
-                        eyes[2] += self.bit(l.tone + 1, t).0.abs();
+                    if l.tone + 1 < self.air.places() {
+                        eyes[2] += self.air.pair(l.tone + 1, t).0.abs();
                     }
                 }
             }
             let (sent, clear) = character(&dx, &rx);
             let silent = matches!(sent, Sent::Char(CR | LF | LETTERS | FIGURES));
-            let ends_s = (at(LATER + 6) - 1.0) / self.rate - self.late_s;
+            let ends_s = (at(LATER + 6) - 1.0) / self.air.rate - self.air.late_s;
             if clear > CLEAR {
                 // the clock and the frequency go by characters that are clear
-                l.at += (0.05 * (late - early) / (late + early).max(1e-12)) as f64 * self.bit;
+                l.at += (0.05 * (late - early) / (late + early).max(1e-12)) as f64 * self.air.bit;
                 l.level += 0.05 * (level - l.level);
                 for (e, v) in l.eyes.iter_mut().zip(eyes) {
                     *e += 0.04 * (v - *e);
@@ -495,8 +348,8 @@ impl Channel {
             // noise has a clear character now and then
             let enough = if silent { GUESS } else { READ };
             self.reader.take((clear > enough && l.unclear < NOISE).then_some(sent), ends_s, out);
-            l.at += PAIR as f64 * self.bit;
-            if l.at - l.well_at > GONE_S * self.rate || (l.unclear > NOISE && self.reader.idle()) {
+            l.at += PAIR as f64 * self.air.bit;
+            if l.at - l.well_at > GONE_S * self.air.rate || (l.unclear > NOISE && self.reader.idle()) {
                 self.reader.end(out);
                 return read;
             }
@@ -849,30 +702,6 @@ fn bits_of(dx: &[u8]) -> Vec<u8> {
     bits
 }
 
-/// A station on the air.
-pub struct Station {
-    pub hz: f64,
-    /// When it begins, s.
-    pub at_s: f64,
-    pub bits: Vec<u8>,
-    pub power: f32,
-}
-
-/// What is between the stations and the samples.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Path {
-    /// As `voice::Air::noise`.
-    pub noise: f32,
-    /// How far off the receiver is tuned.
-    pub off_hz: f64,
-    /// How much faster than the receiver's the stations' clocks are.
-    pub drift_ppm: f64,
-    /// Seconds from one fade to nothing to the next, 0 for none.
-    pub fades_s: f64,
-    /// Crackles a second, each a few milliseconds of noise a hundred times as strong.
-    pub crackles: f64,
-}
-
 /// Where the demo's receiver is tuned.
 pub const DEMO_HZ: f64 = 504e3;
 
@@ -893,41 +722,10 @@ pub fn demo(start_s: f64, seconds: f64, fs: f64) -> Vec<Complex32> {
     synth(&stations, start_s, seconds, fs, DEMO_HZ, Path { noise: 0.1, off_hz: 6.0, ..Path::default() }, start_s as u64)
 }
 
-/// The stations as a receiver at `fs` hears them around `center_hz`, for `seconds` from `start_s` on.
-pub fn synth(stations: &[Station], start_s: f64, seconds: f64, fs: f64, center_hz: f64, path: Path, seed: u64) -> Vec<Complex32> {
-    let mut g = crate::voice::Lcg(seed);
-    let n = (seconds * fs) as usize;
-    let crackle = (0.004 * fs) as usize;
-    let mut loud = 0usize;
-    let mut out: Vec<Complex32> = (0..n)
-        .map(|_| {
-            if path.crackles > 0.0 && ((g.next() + 0.5) as f64) < path.crackles / fs {
-                loud = crackle;
-            }
-            loud = loud.saturating_sub(1);
-            let a = if loud > 0 { 100.0 * path.noise } else { path.noise };
-            Complex32::new(a * g.next(), a * g.next())
-        })
-        .collect();
-    for s in stations {
-        let mut phase = 0f64;
-        for (i, o) in out.iter_mut().enumerate() {
-            let t = start_s + i as f64 / fs;
-            let bit = (t - s.at_s) * BAUD * (1.0 + path.drift_ppm * 1e-6);
-            if bit < 0.0 || bit as usize >= s.bits.len() {
-                continue;
-            }
-            let tone = if s.bits[bit as usize] == 1 { SHIFT_HZ } else { -SHIFT_HZ };
-            phase = (phase + TAU * (s.hz - center_hz + path.off_hz + tone) / fs) % TAU;
-            let fade = if path.fades_s > 0.0 { (TAU / 2.0 * t / path.fades_s).sin().abs() as f32 } else { 1.0 };
-            *o += Complex32::from_polar(s.power * fade, phase as f32);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
 
     const FS: f64 = 48e3;

@@ -4,7 +4,7 @@
 // `version` changes.
 import { useSyncExternalStore } from "react";
 
-import { ALERT_KINDS, alertsIn, beaconAlert, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
+import { ALERT_KINDS, alertsIn, beaconAlert, dscAlerts, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
 import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
@@ -38,6 +38,7 @@ import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./t
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
+import { addDsc, DSC_HZ, type DscSaved } from "./dsc.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
@@ -85,6 +86,7 @@ import type {
   NavtexSummary,
   HamsSummary,
   SstvSummary,
+  DscSummary,
   SarsatSummary,
   CaptureTarget,
   DetectedSignal,
@@ -209,6 +211,7 @@ function alive(m: FromRadio): boolean {
     case "fax":
     case "hams":
     case "sstv":
+    case "dsc":
     case "sarsat":
     case "ais":
     case "tvStatus":
@@ -234,6 +237,7 @@ function alive(m: FromRadio): boolean {
     case "faxListening":
     case "hamsListening":
     case "sstvListening":
+    case "dscListening":
     case "sarsatListening":
     case "aisListening":
       return m.freqHz !== null;
@@ -575,6 +579,17 @@ export type MeteorSession = {
   startedAt: number;
 };
 
+/** Reading the calls of ships in one band; they go on the visit's list (inventory.visit.dsc). */
+export type DscSession = {
+  radio: RadioId;
+  freqHz: number;
+  summary: DscSummary;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Reading distress beacons; they go on the visit's list (inventory.visit.sarsat). */
 export type SarsatSession = {
   radio: RadioId;
@@ -757,6 +772,7 @@ export type Snapshot = {
   fax: FaxSession | null;
   hams: HamsSession | null;
   sstv: SstvSession | null;
+  dsc: DscSession | null;
   sarsat: SarsatSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
@@ -777,6 +793,7 @@ const BAND_PLAN_KEY = "sdretriever.bandPlan";
 const REGION_KEY = "sdretriever.region";
 const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
+const DSC_KEY = "sdretriever.dscHz";
 const TELL_ME_KEY = "sdretriever.tellMe";
 const KEEP_FIRST_KEY = "sdretriever.keepFirst";
 const ANNOUNCED_KEY = "sdretriever.announced";
@@ -910,6 +927,7 @@ class Store {
     fax: null,
     hams: null,
     sstv: null,
+    dsc: null,
     sarsat: null,
     ais: null,
     meteor: null,
@@ -1211,6 +1229,10 @@ class Store {
       void this.keepSstv(s.sstv);
       this.set({ sstv: null });
     }
+    if (s.dsc?.radio === id) {
+      void this.keepDsc(s.dsc);
+      this.set({ dsc: null });
+    }
     if (s.sarsat?.radio === id) {
       void this.keepSarsat(s.sarsat);
       this.set({ sarsat: null });
@@ -1368,6 +1390,7 @@ class Store {
     if (s.fax?.radio === id) return "fax";
     if (s.hams?.radio === id) return "hams";
     if (s.sstv?.radio === id) return "sstv";
+    if (s.dsc?.radio === id) return "dsc";
     if (s.sarsat?.radio === id) return "sarsat";
     if (s.ais?.radio === id) return "ais";
     return null;
@@ -1434,6 +1457,7 @@ class Store {
     if (this.snap.fax?.radio === id && f !== "fax") this.endFax();
     if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
     if (this.snap.sstv?.radio === id && f !== "sstv") this.endSstv();
+    if (this.snap.dsc?.radio === id && f !== "dsc") this.endDsc();
     if (this.snap.sarsat?.radio === id && f !== "sarsat") this.endSarsat();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
@@ -1825,6 +1849,27 @@ class Store {
         if (ended.length) void this.keepSstv(next, ended);
         if (Date.now() - this.sstvSavedAt > 20_000) void this.keepSstv(next);
         if (v.stops.length > 1 && next.seconds - next.heardS > SSTV_QUIET_S) this.nextSstvStop(next);
+        break;
+      }
+      case "dscListening":
+        if (this.snap.dsc?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepDsc(this.snap.dsc);
+          this.set({ dsc: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.dsc.freqHz) {
+          this.set({ dsc: { ...this.snap.dsc, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "dsc": {
+        const d = this.snap.dsc;
+        // the last word of the band before may still be on its way
+        if (d?.radio !== id || d.freqHz !== m.freqHz) break;
+        const next = { ...d, summary: m.summary, seconds: m.seconds };
+        this.set({ dsc: next });
+        const fresh = m.summary.calls.filter((c) => !d.summary.calls.some((o) => o.at_s === c.at_s && o.hz === c.hz));
+        for (const c of fresh) this.tell(dscAlerts([c]), undefined, c.hz);
+        if (fresh.length) void this.keepDsc(next);
         break;
       }
       case "sarsatListening":
@@ -3012,7 +3057,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.sarsat, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.dsc, s.sarsat, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -3789,6 +3834,62 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- calls of ships (DSC) ----------
+
+  private dscChosen = Number(localStorage.getItem(DSC_KEY)) || null;
+
+  /** The bands with calls of ships that some radio receives. */
+  dscBands(): number[] {
+    return DSC_HZ.filter((hz) => this.canDo("dsc", hz));
+  }
+
+  /** The band to listen to: the chosen one, or the first within reach. */
+  get dscHz(): number {
+    const can = this.dscBands();
+    return can.find((hz) => hz === this.dscChosen) ?? can[0] ?? DSC_HZ[0];
+  }
+
+  setDscBand(hz: number) {
+    localStorage.setItem(DSC_KEY, String(hz));
+    this.dscChosen = hz;
+    this.bump();
+  }
+
+  /** Reads the calls of ships in the band of `dscHz`; the sweep pauses meanwhile. */
+  listenDsc() {
+    const cur = this.snap.dsc;
+    const freqHz = this.dscHz;
+    const id = this.takeRadio("dsc", freqHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepDsc(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopDsc" });
+    }
+    this.set({ dsc: { radio: id, freqHz, summary: { calls: [], channels: [] }, seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "dsc", freqHz });
+  }
+
+  endDsc() {
+    const d = this.snap.dsc;
+    if (!d) return;
+    this.toRadio(d.radio, { type: "stopDsc" });
+    void this.keepDsc(d);
+    this.set({ dsc: null });
+    this.freed(d.radio);
+  }
+
+  /** The calls of the visit, this session's among them. */
+  dscHeard(d = this.snap.dsc): DscSaved[] {
+    const kept = this.inventory.visit?.dsc;
+    return d?.summary.calls.length ? addDsc(kept, d.summary, d.startedAt) : (kept ?? []);
+  }
+
+  private async keepDsc(d: DscSession) {
+    if (!d.summary.calls.length) return;
+    await this.inventory.saveDsc(this.dscHeard(d));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- distress beacons ----------
 
   /** Reads distress beacons on 406 MHz; the sweep pauses meanwhile. */
@@ -4127,7 +4228,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.sarsat || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -4436,6 +4537,7 @@ class Store {
     if (this.snap.fax) this.endFax();
     if (this.snap.hams) this.endHams();
     if (this.snap.sstv) this.endSstv();
+    if (this.snap.dsc) this.endDsc();
     if (this.snap.sarsat) this.endSarsat();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();

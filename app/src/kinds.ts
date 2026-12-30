@@ -87,6 +87,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.pictures.some((p) => p.lines > 100), "fax");
     case "hams":
       return [...new Set(m.summary.stations.map((s) => s.mode))];
+    case "dsc":
+      return one(m.summary.calls.length > 0, "dsc");
     case "sarsat":
       return one(m.summary.bursts > 0, "sarsat");
     case "sstv":

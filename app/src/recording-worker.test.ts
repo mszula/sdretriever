@@ -8,6 +8,7 @@ import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/proto
 import type { Recording } from "./recordings.ts";
 import { hamsStops } from "./hams.ts";
 import { faxStops } from "./fax.ts";
+import { DSC_HZ } from "./dsc.ts";
 import { navtexStops } from "./navtex.ts";
 import { SARSAT_HZ } from "./sarsat.ts";
 import { timecodeTuning } from "./timecode.ts";
@@ -256,6 +257,21 @@ test("NAVTEX in a narrow recording", { skip }, async () => {
   const { summary } = await host.post("navtex", 30_000, (m) => m.summary.messages.some((x) => x.whole));
   const [m] = summary.messages.filter((x) => x.whole);
   assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
+});
+
+test("ships calling each other on short waves", { skip }, async () => {
+  const [, , , , hz] = DSC_HZ;
+  const opened = await play({ centerHz: hz, sampleRate: 48_000, format: "ci8", samples: dsp.synth_dsc_calls(48_000, hz, 0, 58) });
+  assert.ok(hz >= opened.minHz && hz <= opened.maxHz);
+  host.send({ type: "dsc", freqHz: hz });
+  const { summary } = await host.post("dsc", 70_000, (m) => m.summary.calls.length > 4);
+  assert.deepEqual(summary.calls.map((c) => [c.from, c.format, c.hz]), [
+    ["002619999", 116, 8414.5e3],
+    ["538999904", 120, 8414.5e3],
+    ["002619999", 120, 8414.5e3],
+    ["538999903", 112, 8414.5e3],
+    ["002119999", 120, 8436.5e3],
+  ]);
 });
 
 test("who spoke on an inland waterway, by the signature after it", { skip }, async () => {

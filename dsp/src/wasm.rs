@@ -3861,6 +3861,38 @@ pub fn synth_navtex(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
     to_cs8(&crate::navtex::demo(start_s, seconds, fs))
 }
 
+/// The calls of ships (DSC) on every channel for them in a stream: medium and short waves, and VHF channel 70.
+#[wasm_bindgen]
+pub struct DscListener {
+    inner: crate::dsc_live::Listener,
+}
+
+#[wasm_bindgen]
+impl DscListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { inner: crate::dsc_live::Listener::new(fs, center_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's calls of ships around `center_hz` from `start_s`, a whole second, as cs8 at `fs`.
+#[wasm_bindgen]
+pub fn synth_dsc_calls(fs: f64, center_hz: f64, start_s: f64, seconds: f64) -> Vec<u8> {
+    to_cs8(&crate::dsc_live::demo(start_s, seconds, fs, center_hz))
+}
+
 /// Weather charts that stations on short waves send (radiofax), on those of `channels_hz` that are in a stream.
 #[wasm_bindgen]
 pub struct FaxListener {

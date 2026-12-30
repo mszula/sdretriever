@@ -11,7 +11,7 @@ import { addHfdl } from "./hfdl.ts";
 import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
-import { mergeDsc, type DscHeard } from "./dsc.ts";
+import { mergeDsc, type DscHeard, type DscSaved } from "./dsc.ts";
 import { mergeTrunk, type TrunkHeard } from "./mpt1327.ts";
 import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
@@ -123,7 +123,7 @@ export type Identity = Classification & {
   radar?: RadarHeard;
   /** Vehicles and roadside units on an ITS channel: kinds and messages, never where they are or who. */
   v2x?: V2xHeard;
-  /** Ships' and coast stations' digital selective calls on channel 70, never a distress position. */
+  /** Ships' and coast stations' digital selective calls on channel 70, as captures heard them. */
   dsc?: DscHeard;
   mpt1327?: TrunkHeard;
   /** Packet radio at 9600 bit/s: stations and whom they sent to. */
@@ -449,7 +449,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.sarsat || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -977,6 +977,11 @@ export class Inventory {
   /** The SSTV pictures of a visit: they take a moment to pack, and another one may have begun meanwhile. */
   async saveSstv(v: Visit, sstv: SstvPicture[]) {
     await this.updateVisit(v, { last: Math.max(v.last, sstv[0].last), sstv });
+  }
+
+  /** The calls of ships of the visit, as they stand. */
+  async saveDsc(dsc: DscSaved[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), dsc });
   }
 
   /** Distress beacons heard in the visit, as they stand. */

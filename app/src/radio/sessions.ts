@@ -1,8 +1,8 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, weather
-// charts, distress beacons, radio amateurs and their pictures. A radio runs one at a time (radio-worker.ts), and a new one ends
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, the
+// calls of ships, weather charts, distress beacons, radio amateurs and their pictures. A radio runs one at a time (radio-worker.ts), and a new one ends
 // the one before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, DscListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
@@ -31,6 +31,7 @@ import type {
   Drawn,
   MeteorSummary,
   NavtexSummary,
+  DscSummary,
   SarsatSummary,
   Sonde,
   TimecodeSummary,
@@ -59,6 +60,7 @@ export const STATE = {
   fax: (freqHz: number | null): FromRadio => ({ type: "faxListening", freqHz }),
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
   sstv: (freqHz: number | null): FromRadio => ({ type: "sstvListening", freqHz }),
+  dsc: (freqHz: number | null): FromRadio => ({ type: "dscListening", freqHz }),
   sarsat: (freqHz: number | null): FromRadio => ({ type: "sarsatListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
@@ -85,6 +87,7 @@ export const STOPS = {
   stopFax: "fax",
   stopHams: "hams",
   stopSstv: "sstv",
+  stopDsc: "dsc",
   stopSarsat: "sarsat",
   stopAis: "ais",
   stopMeteor: "meteor",
@@ -450,6 +453,13 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         heard: (l) => heard(l),
       });
     }
+    // below 30 MHz the middle of a band has no channel, and nothing but the radio's own spike
+    case "dsc":
+      return decoding(kit, "dsc", m.freqHz, {
+        tuning: () => faint(m.freqHz < 30e6 ? { fs: rates.decoder.fs, centerHz: m.freqHz } : place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new DscListener(fs, centerHz),
+        heard: (d) => ({ type: "dsc", freqHz: m.freqHz, summary: d.summary() as DscSummary, seconds: d.seconds() }),
+      });
     // the whole of their band
     case "sarsat":
       return decoding(kit, "sarsat", m.freqHz, {

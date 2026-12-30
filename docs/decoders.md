@@ -849,7 +849,7 @@ real one.
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
-| Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
+| Digital selective calling on VHF channel 70 (156.525 MHz) and on medium and short waves from 2177 kHz to 26.1 MHz: who calls whom, how urgent, where to talk, where a ship in distress is and what happened | `dsc.rs`, `dsc_live.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
 | The signal of distress beacons that rescuers home in on, 121.5 and 243 MHz: that there is one | `homing.rs` | |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
@@ -926,6 +926,19 @@ keeps a call only when its format agrees in two copies and the check character h
 distress), what is proposed and the working channel. A distress alert, and the relays and acknowledgements that follow
 it, also say where the ship is, to a minute of arc, and when it was there. It has been checked on synthetic calls
 only, and on the recordings here for false finds.
+
+Far from the coast the same calls go over medium and short waves, on six frequencies for distress and safety (2187.5,
+4207.5, 6312, 8414.5, 12577 and 16804.5 kHz) and beside them for everything else (ITU-R M.541). They are slower there:
+100 bit/s and 170 Hz between the tones, as in NAVTEX, so a call takes 6 to 8 s. A ship may propose frequencies instead of
+a channel, ask another one where it is, or test its radio with a coast station, which answers. A capture is too short for
+that, so there is a monitor: `dsc_live.rs` listens to all the channels of a band at once, or to channel 70. It finds the
+twelve known characters of a beginning, up to 240 Hz off, adds both copies of a character up and takes the nearest of the
+128 symbols. Up to two characters may be unclear when the check agrees and nothing else that would agree with it is near.
+The check could also give back a character that was lost, but of the calls mended like that some came out wrong, and a
+wrong call for help is worse than none. On synthetic calls 95 % are read at 7 dB in the 100 Hz of a bit, 68 % at 6 dB and
+32 % at 5 dB. A signal that fades to nothing every 5 s needs more: 82 % at 20 dB, 25 % at 15 dB. None of the 1080 calls
+sent in that trial came out wrong. Crackles cost about half a decibel. Two minutes each of noise, a carrier, NAVTEX,
+dots and random bits gave no call. No ship has been heard on the air with it yet.
 
 On Europe's inland waterways a ship's radio signs whatever is said on it, on any VHF channel, when the button is let go:
 ATIS (EN 300 698-1, annexes B and C), 0.3 s built like a digital selective call with 121 for its kind. Ten digits stand

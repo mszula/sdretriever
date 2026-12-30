@@ -12,6 +12,7 @@ import type { AprsSaved, Emitter, Identity, JournalEvent, SavedDevice, Session, 
 import { COPY_FORMAT } from "./old-name.ts";
 import { joinHams } from "./hams.ts";
 import { joinSstv } from "./sstv.ts";
+import { joinDsc } from "./dsc.ts";
 import { joinSarsat } from "./sarsat.ts";
 import { joinNavtex } from "./navtex.ts";
 import { joinTeletype } from "./teletype.ts";
@@ -58,7 +59,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -90,6 +91,10 @@ const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));
 const isSstv = (x: unknown) => isRow(x) && [x.mode, x.image].every(isText) && [x.hz, x.width, x.rows].every(isNumber) && [x.at, x.last].every(isTime);
+const isDsc = (x: unknown) =>
+  isRow(x) && isText(x.from) && [x.hz, x.format, x.eos].every(isNumber) && [x.first, x.last].every(isTime) && maybe(x.working_hz, listOf(isNumber)) &&
+  [x.to, x.distress_of].every((v) => v === null || isText(v)) && maybe(x.utc, (v) => v === null || isText(v)) &&
+  [x.category, x.nature, x.telecommand, x.telecommand2, x.channel].every((v) => v === null || isNumber(v)) && [x.lat, x.lon].every((v) => v === undefined || v === null || isNumber(v));
 const isBeacon = (x: unknown) =>
   isRow(x) && isText(x.id) && [x.hz, x.mid].every(isNumber) && [x.first, x.last].every(isTime) && listOf(isText)(x.nature) &&
   [x.lat, x.lon, x.within_m].every((v) => v === null || isNumber(v)) && [x.kind, x.mmsi, x.call, x.registration, x.icao, x.operator].every((v) => v === null || isText(v)) &&
@@ -194,6 +199,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const teletype = here.teletype && copy.teletype ? joinTeletype(here.teletype, copy.teletype) : (here.teletype ?? copy.teletype);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
   const sstv = here.sstv && copy.sstv ? joinSstv(here.sstv, copy.sstv) : (here.sstv ?? copy.sstv);
+  const dsc = here.dsc && copy.dsc ? joinDsc(here.dsc, copy.dsc) : (here.dsc ?? copy.dsc);
   const sarsat = here.sarsat && copy.sarsat ? joinSarsat(here.sarsat, copy.sarsat) : (here.sarsat ?? copy.sarsat);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
@@ -209,6 +215,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(teletype && { teletype }),
     ...(hams && { hams }),
     ...(sstv && { sstv }),
+    ...(dsc && { dsc }),
     ...(sarsat && { sarsat }),
     ...(ais && { ais }),
     ...(air && { air }),

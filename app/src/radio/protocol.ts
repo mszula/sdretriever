@@ -101,6 +101,9 @@ export type ToRadio =
    *  `moreHz` in FM. */
   | { type: "sstv"; freqHz: number; moreHz?: number }
   | { type: "stopSstv" }
+  /** Pause the sweep and read the calls of ships (DSC) on every channel for them in the stream around `freqHz` (DSC_HZ in dsc.ts). */
+  | { type: "dsc"; freqHz: number }
+  | { type: "stopDsc" }
   /** Pause the sweep and read distress beacons in their band, `freqHz` its middle. */
   | { type: "sarsat"; freqHz: number }
   | { type: "stopSarsat" }
@@ -224,6 +227,9 @@ export type FromRadio =
   | { type: "sstvListening"; freqHz: number | null }
   /** Once a second while receiving SSTV around `freqHz`; `drawn`: the pictures that have grown, every few seconds. */
   | { type: "sstv"; freqHz: number; summary: SstvSummary; drawn: { id: number; picture: Drawn }[]; seconds: number }
+  | { type: "dscListening"; freqHz: number | null }
+  /** Once a second while reading the calls of ships around `freqHz`. */
+  | { type: "dsc"; freqHz: number; summary: DscSummary; seconds: number }
   | { type: "sarsatListening"; freqHz: number | null }
   /** Once a second while reading distress beacons. */
   | { type: "sarsat"; summary: SarsatSummary; seconds: number }
@@ -1461,9 +1467,11 @@ export type HdStation = {
   freq_offset_hz: number;
 };
 
-/** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70. */
+/** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70, or on medium and short waves. */
 export type DscCall = {
   at_s: number;
+  /** Where it was heard; absent from results saved before other waves than channel 70 were read. */
+  hz?: number;
   /** 112 distress alert, 116 all ships, 114 a group, 120 one station, 123 one station (automatic), 102 an area. */
   format: number;
   /** 100 routine, 108 safety, 110 urgency, 112 distress. */
@@ -1472,17 +1480,23 @@ export type DscCall = {
   to: string | null;
   distress_of: string | null;
   nature: number | null;
-  /** Where and when ("14:05" UTC) the ship in distress was; absent from results saved before it was read. */
+  /** Where and when ("14:05" UTC) the ship in distress was, or one that was asked; absent from results saved before it was read. */
   lat?: number | null;
   lon?: number | null;
   utc?: string | null;
   telecommand: number | null;
   telecommand2: number | null;
   channel: number | null;
+  /** The frequencies proposed below 30 MHz: where the station that is called receives, then where it sends if elsewhere. */
+  working_hz?: number[];
+  /** 117: asks for an answer, 122: is one, 127: neither. */
   eos: number;
 };
 
 export type DscReport = { calls: DscCall[]; seconds: number };
+
+/** dsp/src/dsc_live.rs: Summary. The last calls, the latest at the end, and the channels in the stream. */
+export type DscSummary = { calls: DscCall[]; channels: number[] };
 
 /** dsp/src/homing.rs: Beacon. The tone that rescuers home in on; `distress`: on 121.5 or 243 MHz, not for training. */
 export type HomingBeacon = { rate: number; from_hz: number; to_hz: number; distress: boolean };

@@ -1,12 +1,13 @@
-//! Digital selective calling on VHF channel 70 (ITU-R M.493): ships and coast stations call one station, a group,
-//! the ships of an area or all ships, and send distress alerts, on 156.525 MHz everywhere. 1200 bit/s, the audio
-//! switching between 2100 Hz (B, 0) and 1300 Hz (Y, 1) over FM. Read here: the kind of call, its category, who calls
-//! (an MMSI, as public as in AIS), whom, the nature of a distress, where the ship in distress was and when, the
-//! telecommands and the working channel proposed.
+//! Digital selective calling (ITU-R M.493): ships and coast stations call one station, a group, the ships of an area or
+//! all ships, and send distress alerts, on VHF channel 70, 156.525 MHz, everywhere, and on medium and short waves
+//! (`dsc_live.rs`). Read here: the kind of call, its category, who calls (an MMSI, as public as in AIS), whom, the nature
+//! of a distress, where the ship was and when, the telecommands and the working channel or frequency proposed. A
+//! telephone number that a ship asks a coast station to connect it to is left out.
 //!
-//! The way in: the channel's discriminator, each tone's strength over a bit, every bit phase tried, the phasing
-//! sequence found by its characters, each character from its first (DX) or second (RX) copy, whichever the ten-bit
-//! code finds whole, and the error-check character over the call.
+//! On channel 70 it is 1200 bit/s, the audio switching between 2100 Hz (B, 0) and 1300 Hz (Y, 1) over FM. The way in: the
+//! channel's discriminator, each tone's strength over a bit, every bit phase tried, the phasing sequence found by its
+//! characters, each character from its first (DX) or second (RX) copy, whichever the ten-bit code finds whole, and the
+//! error-check character over the call.
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
@@ -17,20 +18,24 @@ pub(crate) const BAUD: f64 = 1200.0;
 /// The higher tone is B (0), the lower Y (1).
 const B_HZ: f64 = 2100.0;
 const Y_HZ: f64 = 1300.0;
-const DX_PHASING: u8 = 125;
+pub(crate) const DX_PHASING: u8 = 125;
 /// Acknowledgement asked for, acknowledgement, anything else.
-const EOS: [u8; 3] = [117, 122, 127];
-const FORMATS: [u8; 6] = [102, 112, 114, 116, 120, 123];
+pub(crate) const EOS: [u8; 3] = [117, 122, 127];
+pub(crate) const FORMATS: [u8; 6] = [102, 112, 114, 116, 120, 123];
 /// No information, in a field that has none.
 const NONE: u8 = 126;
+/// The telecommand that asks where a ship is.
+const POSITION: u8 = 121;
 /// More characters than any call has.
-const MAX_CHARS: usize = 40;
+pub(crate) const MAX_CHARS: usize = 40;
 
 /// One call: what kind, from whom, to whom.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Call {
     /// Its phasing, seconds from the start of the capture.
     pub at_s: f64,
+    /// Where it was heard.
+    pub hz: f64,
     /// 112 distress alert, 116 all ships, 114 a group, 120 one station, 123 one station through the automatic
     /// service, 102 the ships of an area.
     pub format: u8,
@@ -44,7 +49,7 @@ pub struct Call {
     pub distress_of: Option<String>,
     /// 100 fire or explosion … 110 man overboard, 111 EPIRB.
     pub nature: Option<u8>,
-    /// Where the ship in distress is, to a minute of arc, when its radio knows.
+    /// Where the ship in distress is, to a minute of arc, when its radio knows; or one that was asked where it is.
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     /// When it was there, "14:05" UTC.
@@ -56,6 +61,9 @@ pub struct Call {
     pub telecommand2: Option<u8>,
     /// The VHF working channel proposed.
     pub channel: Option<u16>,
+    /// The working frequency proposed below 30 MHz: where the station that is called receives, or the one that answers,
+    /// and where it sends if that is another one.
+    pub working_hz: Vec<f64>,
     /// 117 asks for an acknowledgement, 122 is one, 127 neither.
     pub eos: u8,
 }
@@ -68,14 +76,13 @@ pub struct Report {
 
 /// A character's ten bits as sent: the symbol's seven bits from the lowest, then how many of them are B (0), from
 /// the highest bit of that count.
-fn bits_of(symbol: u8) -> [u8; 10] {
+pub(crate) const fn bits_of(symbol: u8) -> [u8; 10] {
     let mut b = [0u8; 10];
-    for (k, v) in b.iter_mut().take(7).enumerate() {
-        *v = symbol >> k & 1;
-    }
     let zeros = 7 - (symbol & 0x7F).count_ones() as u8;
-    for k in 0..3 {
-        b[7 + k] = zeros >> (2 - k) & 1;
+    let mut k = 0;
+    while k < 10 {
+        b[k] = if k < 7 { symbol >> k & 1 } else { zeros >> (9 - k) & 1 };
+        k += 1;
     }
     b
 }
@@ -107,6 +114,29 @@ fn channel(c: &[u8]) -> Option<u16> {
     (ch > 0).then_some(ch)
 }
 
+/// Frequencies in multiples of 100 Hz (three characters), or of 10 Hz after a 4 (four). Nothing else begins like them.
+fn frequencies(c: &[u8]) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut c = c;
+    for _ in 0..2 {
+        let (size, unit) = match c.first() {
+            Some(0..=29) => (3, 100.0),
+            Some(40..=42) => (4, 10.0),
+            _ => break,
+        };
+        let Some(digits) = c.get(..size).filter(|d| d.iter().all(|&v| v <= 99)) else { break };
+        let hz = digits.iter().fold(0, |n, &v| n * 100 + v as u32) as f64 * unit - if size == 4 { 400e6 } else { 0.0 };
+        if !(1.6e6..30e6).contains(&hz) {
+            break;
+        }
+        if !out.contains(&hz) {
+            out.push(hz);
+        }
+        c = &c[size..];
+    }
+    out
+}
+
 /// A place in five characters: the quadrant (0 NE, 1 NW, 2 SE, 3 SW), then degrees and minutes of latitude and of
 /// longitude. Ten nines when the ship does not know.
 fn place(c: &[u8]) -> Option<(f64, f64)> {
@@ -123,7 +153,11 @@ fn place(c: &[u8]) -> Option<(f64, f64)> {
 fn distress_facts(call: &mut Call, c: &[u8]) {
     call.nature = c.first().copied().filter(|n| (100..=111).contains(n));
     (call.lat, call.lon) = c.get(1..).and_then(place).unzip();
-    call.utc = c.get(6..8).filter(|t| t[0] < 24 && t[1] < 60).map(|t| format!("{:02}:{:02}", t[0], t[1]));
+    call.utc = c.get(6..8).and_then(time);
+}
+
+fn time(c: &[u8]) -> Option<String> {
+    (c[0] < 24 && c[1] < 60).then(|| format!("{:02}:{:02}", c[0], c[1]))
 }
 
 fn told(v: Option<&u8>) -> Option<u8> {
@@ -131,9 +165,10 @@ fn told(v: Option<&u8>) -> Option<u8> {
 }
 
 /// The call from its format specifier and the characters between it and the end of sequence.
-fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
+pub(crate) fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
     let mut call = Call {
         at_s: 0.0,
+        hz: CHANNEL_HZ,
         format,
         category: None,
         from: String::new(),
@@ -146,6 +181,7 @@ fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
         telecommand: None,
         telecommand2: None,
         channel: None,
+        working_hz: Vec::new(),
         eos,
     };
     // where the category, the caller and the first telecommand are
@@ -174,7 +210,18 @@ fn parse(format: u8, c: &[u8], eos: u8) -> Option<Call> {
         distress_facts(&mut call, rest.get(5..).unwrap_or(&[]));
     } else {
         call.telecommand2 = told(rest.first());
-        call.channel = rest.get(1..).and_then(channel);
+        let about = rest.get(1..).unwrap_or(&[]);
+        call.channel = channel(about);
+        // a place after 55, or without it and with its time in the answer to who asks for one
+        let asked = call.telecommand == Some(POSITION);
+        if about.first() == Some(&55) {
+            (call.lat, call.lon) = place(&about[1..]).unzip();
+        } else if asked && eos == 122 {
+            (call.lat, call.lon) = place(about).unzip();
+            call.utc = about.get(6..8).and_then(time);
+        } else if !asked {
+            call.working_hz = frequencies(about);
+        }
     }
     Some(call)
 }
@@ -327,6 +374,40 @@ pub fn all_ships(from: &str, category: u8, ch: u16) -> Vec<u8> {
     let mut c = vec![116, category];
     c.extend(mmsi_chars(from));
     c.extend([100, NONE, 90, (ch / 100) as u8, (ch % 100) as u8, 127]);
+    c
+}
+
+/// The same on medium and short waves, with the frequency to listen on.
+pub fn all_ships_hf(from: &str, category: u8, on: &[u8; 3]) -> Vec<u8> {
+    let mut c = vec![116, category];
+    c.extend(mmsi_chars(from));
+    c.extend([109, NONE]);
+    c.extend(on);
+    c.extend([NONE, NONE, NONE, 127]);
+    c
+}
+
+/// A call from one station to another on medium and short waves, with the frequencies proposed.
+pub fn proposed(from: &str, to: &str, category: u8, telecommand: u8, on: &[[u8; 3]; 2]) -> Vec<u8> {
+    let mut c = vec![120];
+    c.extend(mmsi_chars(to));
+    c.push(category);
+    c.extend(mmsi_chars(from));
+    c.extend([telecommand, NONE]);
+    c.extend(on.iter().flatten());
+    c.push(117);
+    c
+}
+
+/// A test of the equipment, or the answer to one (`eos` 122).
+pub fn test(from: &str, to: &str, eos: u8) -> Vec<u8> {
+    let mut c = vec![120];
+    c.extend(mmsi_chars(to));
+    c.push(108);
+    c.extend(mmsi_chars(from));
+    c.push(118);
+    c.extend([NONE; 7]);
+    c.push(eos);
     c
 }
 

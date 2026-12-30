@@ -66,7 +66,7 @@ The first run takes a few minutes, because it downloads rtl_433 and compiles it 
 | RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or digital TV decoding |
 | Airspy R2 and Mini | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
-| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, weather charts, FT8, FT4 and WSPR, SSTV, time signals; no DAB, ACARS, aircraft or radiosondes |
+| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, DSC, NAVTEX, weather charts, FT8, FT4 and WSPR, SSTV, time signals; no DAB, ACARS, aircraft or radiosondes |
 
 A HackRF with a PortaPack that shows its own menu (Mayhem) is no radio to the browser. If yours is missing from the list,
 close the list and the app offers to switch it to HackRF mode.

@@ -125,6 +125,7 @@ function endOf(snap: Snapshot, id: string): (() => void) | null {
   if (snap.fax?.radio === id) return () => store.endFax();
   if (snap.hams?.radio === id) return () => store.endHams();
   if (snap.sstv?.radio === id) return () => store.endSstv();
+  if (snap.dsc?.radio === id) return () => store.endDsc();
   if (snap.sarsat?.radio === id) return () => store.endSarsat();
   if (snap.ais?.radio === id) return () => store.endAis();
   return null;

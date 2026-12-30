@@ -10,6 +10,7 @@ import type { NavtexMessage } from "./navtex.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import type { SstvPicture } from "./sstv.ts";
+import type { DscSaved } from "./dsc.ts";
 import type { BeaconSaved } from "./sarsat.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
@@ -42,6 +43,8 @@ export type Visit = {
   hams?: HamStation[];
   /** Pictures sent as sound (SSTV), the latest first. */
   sstv?: SstvPicture[];
+  /** Ships and coast stations calling each other (DSC), from the monitor, the latest first. */
+  dsc?: DscSaved[];
   /** Distress beacons on 406 MHz, the latest first. */
   sarsat?: BeaconSaved[];
   /** Ships heard in it (AIS). */
