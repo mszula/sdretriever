@@ -15,7 +15,7 @@ import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { mergeMessage } from "./lora.ts";
 import { setOwnMeter } from "./meters.ts";
 import type { ZwaveNetwork } from "./radio/protocol.ts";
-import { saysThings, zwaveEvents } from "./zwave.ts";
+import { hoursVisible, saysThings, zwaveEvents } from "./zwave.ts";
 
 const net = (o: Partial<ZwaveNetwork> = {}): ZwaveNetwork => ({
   home: 0x0badc0de,
@@ -63,4 +63,12 @@ test("what devices say shows for the user's own network only, the latest of each
   // a capture that heard only headers keeps what was said before
   const [quiet] = zwaveEvents({ networks: [net()] });
   assert.ok(!saysThings(quiet) && saysThings(mergeMessage(m, quiet)));
+});
+
+test("when a home is busy shows for the user's own networks only", () => {
+  const [mine, other] = zwaveEvents({ networks: [net(), net({ home: 0xdecafbad })] });
+  assert.deepEqual([hoursVisible([mine]), hoursVisible([])], [false, false]);
+  setOwnMeter(String(mine.id), true);
+  assert.deepEqual([hoursVisible([mine]), hoursVisible([mine, other])], [true, false]);
+  setOwnMeter(String(mine.id), false);
 });

@@ -4,8 +4,10 @@ import type { FaxImage, FaxSummary } from "./radio/protocol.ts";
 
 /** Times in ms since the epoch. */
 export type HeardPicture = {
-  /** A weather chart. */
-  kind: "fax";
+  /** A weather chart, or a pass of a Meteor satellite. */
+  kind: "fax" | "lrpt";
+  /** Whose picture it is, where that is known. */
+  from?: string;
   hz: number;
   /** When it began, and when the last of it came. */
   at: number;
@@ -18,7 +20,7 @@ export type HeardPicture = {
   image: string;
 };
 
-/** As many are kept for a visit, the latest. */
+/** As many of a kind are kept for a visit, the latest. */
 export const KEEP_PICTURES = 30;
 
 /** Tells a picture from the others of its visit. */

@@ -960,6 +960,8 @@ pub struct Status {
     pub ensemble: Option<String>,
     pub ensemble_short: Option<String>,
     pub services: Vec<Service>,
+    pub ews: bool,
+    pub warnings: Vec<crate::dab_warnings::Warning>,
     /// The station asked for, and whether its sub-channel is found and being decoded.
     pub sid: Option<String>,
     pub decoding: bool,
@@ -1117,6 +1119,8 @@ impl Receiver {
             ensemble,
             ensemble_short,
             services: self.fic.service_list(),
+            ews: self.fic.warnings.ews,
+            warnings: self.fic.warnings.settled(),
             sid: self.want.map(|s| if s > 0xFFFF { format!("{s:08X}") } else { format!("{s:04X}") }),
             decoding: self.sub.is_some(),
             codec,
@@ -2066,6 +2070,7 @@ mod tests {
                 svc(0x3313, "MP2 UEP", 7, false, 128, Protection::Uep { index: 35 }),
             ],
             tii: Vec::new(),
+            more: Vec::new(),
         }
     }
 

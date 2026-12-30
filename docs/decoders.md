@@ -38,8 +38,8 @@ How each works: [decoders/broadcast.md](decoders/broadcast.md).
 
 | Signal | MHz | What it gives | Code | Radio | Checked on |
 |---|---|---|---|---|---|
-| FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, kinds of traffic messages (TMC), audio | `rds.rs`, `tmc.rs` | H R | air; RadioText+ and EON synthetic |
-| DAB+, DAB | 174-240 | ensemble, stations, what is playing, the pictures sent with it, sound, the transmitters heard | `dab.rs`, `dab_audio.rs`, `mot.rs`; the browser decodes the sound | H R | air, an ensemble's stations; sound, pictures and TII synthetic |
+| FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, kinds of traffic messages (TMC), a public alarm, audio | `rds.rs`, `tmc.rs` | H R | air; RadioText+, EON and the alarm synthetic |
+| DAB+, DAB | 174-240 | ensemble, stations, what is playing, the pictures sent with it, sound, the transmitters heard, warnings to the public (EWS) | `dab.rs`, `dab_audio.rs`, `dab_warnings.rs`, `mot.rs`; the browser decodes the sound | H R | air, an ensemble's stations; sound, pictures, TII and warnings synthetic |
 | DVB-T2 | 470-694 | channel and its parameters, each PLP's modulation, code rate and bit rate; the programmes, live | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, after EN 302 755; the PLPs following gr-dvbs2rx | H | air, watched live too; two antennas (MISO) synthetic |
 | DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS; the programmes, live | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, after EN 300 744; on an RTL-SDR the stick's demodulator (`rtl2832-dvbt.ts`) | H, R | synthetic, and a made-up stick |
 | ISDB-T | 174-216, 470-806 | layers (segments, modulation, code rate, interleaving), one-seg, emergency warning flag from the TMCC | `isdbt.rs`, `ofdm.rs`, after ARIB STD-B31 | H | synthetic |
@@ -91,8 +91,10 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | `vor.rs` | H | synthetic |
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | `dme.rs`, after ICAO Annex 10 | H R | synthetic |
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | `radar.rs` | H R (R to 1400) | synthetic |
+| Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | `trails.rs` | R H, Airspy HF+ | synthetic |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | `sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`, modelled on rs1729 | R H | synthetic |
-| Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth | `meteor.rs`, `psk.rs`, `rs.rs`, `msumr.rs` | R H | synthetic |
+| Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth; when the next pass comes | `meteor.rs`, `psk.rs`, `rs.rs`, `msumr.rs`; passes by `orbits.ts` from CelesTrak's elements | R H | synthetic |
+| Space station, SO-50, AO-91 | 145.825, 436.795, 145.96 | when they pass; the station's APRS, and what radio amateurs say through the other two, with the Doppler shift taken out | `passes.ts`, `aprs.rs` | R H | synthetic |
 | Orbcomm | 137.2-137.8 | satellite number, packets | `orbcomm.rs`, `psk.rs` | R H | synthetic |
 | Iridium | 1616-1626.5 | ring alerts: satellite, beams, height; pages counted (no phone identities or beam positions) | `iridium.rs`, modelled on gr-iridium and iridium-toolkit | H R | synthetic |
 | GPS, Galileo, BeiDou, GLONASS, QZSS, SBAS | 1575.42, 1561.098, 1598-1605.4 | the satellites in view and how well each is heard (never a position) | `gnss.rs`, after IS-GPS-200, Galileo's OS SIS ICD and the other systems' specifications | H R | synthetic |
@@ -114,13 +116,14 @@ How each works: [decoders/voice-and-amateur.md](decoders/voice-and-amateur.md).
 | Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | `nfm.rs` | R H | recording |
 | POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | `pocsag.rs`, `flex.rs`, `pager.rs` | R H | synthetic |
 | End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | `eot.rs` | R H | synthetic |
-| AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | `ais.rs` | R H | synthetic |
+| AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination; rescue beacons | `ais.rs` | R H | synthetic |
 | DSC | 156.525 (VHF channel 70); 2.18-16.9 for distress, to 26.1 for other calls | ships and coast stations: who calls whom, category, working channel or frequencies; place, time and kind of a distress | `dsc.rs`, `dsc_live.rs`, after ITU-R M.493 and M.541 | R H, Airspy HF+; short waves H and Airspy HF+ | synthetic |
 | ATIS on inland waterways | 156-162, on the channels where ships talk, Europe | which ship spoke: call sign, country, its name when AIS knows it, while listening | `atis.rs`, after EN 300 698-1 | R H | the standard's example |
 | Distress beacons | 406.0-406.1 | EPIRB, ELT and PLB of COSPAS-SARSAT: test or alarm, country, MMSI, call sign, registration or ICAO address, number, what happened, position | `sarsat.rs`, after C/S T.001 | R H | the specification's examples |
 | Homing signal of distress beacons | 121.5, 243 | that one is on the air | `homing.rs`, after ITU-R M.690-3 | R H | synthetic |
 | SAME (NOAA Weather Radio, Emergency Alert System) | 162.4-162.55 and broadcast stations, North America | what a warning is about, where and until when, while listening | `same.rs`, after 47 CFR 11.31 | R H | synthetic |
 | NAVTEX | 0.49, 0.518, 4.2095; safety information in the same form on 4.21-26.1 | what coast stations broadcast to all ships: navigational and weather warnings, forecasts, search and rescue, as text | `navtex.rs`, after ITU-R M.476 and M.540 | Airspy HF+; HackRF Pro; HackRF One only from 4.2 | synthetic |
+| SafetyNET over Inmarsat-C | 1537.1, 1537.7, 1541.45 | what satellites broadcast to ships on the open sea: navigational and weather warnings, forecasts, search and rescue, as text | `inmarsat.rs`, after the IMO's SafetyNET manual and open decoders | R H | recording; it takes an amplified antenna for 1.5 GHz |
 | Radiofax (weather charts) | 2-22.6, 68 channels around the world | the charts that coast stations send to ships, line by line, as pictures | `fax.rs`, after WMO-No. 386 and NOAA's list of schedules | H, Airspy HF+ | synthetic |
 | Radioteletype (RTTY) | 0.147, 4.6-14.5, amateur bands | the text, while listening in USB, LSB or CW | `rtty.rs`, after ITU-T S.1 | H from 1 MHz, Airspy HF+ | recording |
 | Morse | amateur bands, beacons on 14.1, 18.11, 21.15, 24.93 and 28.2 | the text of up to six stations at once, their speed, while listening in USB, LSB or CW | `morse.rs`, after ITU-R M.1677-1 | R from 24, H from 1 MHz, Airspy HF+ | recording |
@@ -151,7 +154,6 @@ How each works: [decoders/devices.md](decoders/devices.md).
 
 ### Not read
 
-- **Inmarsat's** messages to ships (EGC, 1525-1559 MHz), which need a patch antenna.
 - **NOAA APT** on 137 MHz: the last of those satellites, NOAA-15, was switched off on 19 August 2025.
 - **ATSC 3.0**, the sound of HD Radio, and the colour of SECAM.
 - Voice calls, encrypted data and messages to a person: [concept.md](concept.md#legal-scope) says why.

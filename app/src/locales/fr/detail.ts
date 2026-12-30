@@ -193,6 +193,8 @@ export const detail: Dict = {
   "Identify now": "Identifier maintenant",
   "Tuning…": "Réglage…",
   "Probably the radio's own interference, not a transmitter.": "Sans doute un parasite de la radio elle-même, pas un émetteur.",
+  "Not a transmitter. A power supply in the radio or near it makes this every {step}.": "Ce n'est pas un émetteur. Une alimentation dans la radio ou à côté produit cela tous les {step}.",
+  "Power supply interference": "Parasite d'une alimentation",
   "Checked {ago}.": "Vérifié {ago}.",
   "Recognition is turned off in Settings.": "La reconnaissance est désactivée dans les Réglages.",
   "Frequency": "Fréquence",

@@ -4,8 +4,8 @@
 // `version` changes.
 import { useSyncExternalStore } from "react";
 
-import { ALERT_KINDS, alertsIn, beaconAlert, dscAlerts, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
-import { recent, type AdsbHeard } from "./aircraft.ts";
+import { ALERT_KINDS, aircraftAlerts, alertsIn, beaconAlert, dabAlerts, dscAlerts, inJournal, isAlertKind, shipAlerts, stationAlerts, type Alert, type AlertKind } from "./alerts.ts";
+import { lastingEmergencies, recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
@@ -32,20 +32,25 @@ import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
 import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
-import { modeInfo } from "./listen.ts";
+import { modeInfo, settingsFor } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
+import { doppler } from "./orbits.ts";
+import { Awake } from "./awake.ts";
+import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
 import { addDsc, DSC_HZ, type DscSaved } from "./dsc.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
-import { GNSS_BANDS, gnssCaptures, type GnssBand } from "./satellites.ts";
+import { GNSS_BANDS, gnssCaptures, LRPT_WIDTH_HZ, type GnssBand } from "./satellites.ts";
 import { readSignature, signedName } from "./atis.ts";
 import { BESIDE_HZ, joinSstv, MIN_ROWS, received, SSTV_HZ, SSTV_QUIET_S, sstvStops, type SstvPicture } from "./sstv.ts";
+import { addSafetynet, SAFETYNET_HZ, SAFETYNET_QUIET_S, safetynetStops, type SafetyMessage } from "./safetynet.ts";
 import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
+import { addTrails, longer, type TrailsHeard } from "./trails.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -84,6 +89,7 @@ import type {
   FaxImage,
   FaxSummary,
   NavtexSummary,
+  SafetynetSummary,
   HamsSummary,
   SstvSummary,
   DscSummary,
@@ -208,11 +214,13 @@ function alive(m: FromRadio): boolean {
     case "hfdl":
     case "timecode":
     case "navtex":
+    case "safetynet":
     case "fax":
     case "hams":
     case "sstv":
     case "dsc":
     case "sarsat":
+    case "trails":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -234,11 +242,13 @@ function alive(m: FromRadio): boolean {
     case "hfdlListening":
     case "timecodeListening":
     case "navtexListening":
+    case "safetynetListening":
     case "faxListening":
     case "hamsListening":
     case "sstvListening":
     case "dscListening":
     case "sarsatListening":
+    case "trailsListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -500,6 +510,21 @@ export type TimecodeSession = {
   startedAt: number;
 };
 
+/** Reading SafetyNET, one stop after another; the messages go on the visit's list (inventory.visit.safetynet). */
+export type SafetynetSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  summary: SafetynetSummary;
+  /** Seconds at this stop, when a satellite was last heard there, and seconds since any was. */
+  seconds: number;
+  heardS: number;
+  totalS: number;
+  live: boolean;
+  startedAt: number;
+};
+
 /** Reading NAVTEX, one stop after another; the messages go on the visit's list (inventory.visit.navtex). */
 export type NavtexSession = {
   radio: RadioId;
@@ -577,6 +602,8 @@ export type MeteorSession = {
   picture: Drawn | null;
   live: boolean;
   startedAt: number;
+  /** Which satellite passes, where that is known. */
+  from?: string;
 };
 
 /** Reading the calls of ships in one band; they go on the visit's list (inventory.visit.dsc). */
@@ -590,6 +617,9 @@ export type DscSession = {
   startedAt: number;
 };
 
+/** A pass being received: the session it opened (meteor, aprs or listening) runs on `radio` at `hz` until `set`. */
+export type Passing = { id: number; radio: RadioId; hz: number; set: number; since: number };
+
 /** Reading distress beacons; they go on the visit's list (inventory.visit.sarsat). */
 export type SarsatSession = {
   radio: RadioId;
@@ -599,6 +629,24 @@ export type SarsatSession = {
   live: boolean;
   /** When the stream started, ms since the epoch. */
   startedAt: number;
+};
+
+/** Counting meteors; they go to the visit (inventory.visit.trails) every minute and with every echo. */
+export type TrailsSession = {
+  radio: RadioId;
+  freqHz: number;
+  seconds: number;
+  live: boolean;
+  /** An echo is on the air. */
+  hearing: boolean;
+  /** The last minute of the spectrum, a column after another (trails.ts). */
+  strip: Uint8Array;
+  /** The visit they belong to, its meteors with this session's, and the seconds of listening they were last saved with. */
+  visit: number;
+  heard: TrailsHeard | undefined;
+  savedS: number;
+  /** When the echoes of the stream were, by its seconds: samples may get lost on the way. */
+  times: Map<number, number>;
 };
 
 /** Decoding AIS; the ships go on the visit's list (inventory.visit.ais). */
@@ -752,6 +800,10 @@ export type Snapshot = {
   justKept: number[];
   /** Keep a recording of each kind of signal from when it is first read. `keptFull`: there is no more room for them. */
   keepFirst: boolean;
+  /** The computer is not to fall asleep while a radio works. */
+  awake: boolean;
+  /** The browser said no to that. */
+  awakeRefused: boolean;
   keptFull: boolean;
   /** The kinds of signals to notify the user of (announce.ts). */
   announced: string[];
@@ -769,13 +821,19 @@ export type Snapshot = {
   hfdl: HfdlSession | null;
   timecode: TimecodeSession | null;
   navtex: NavtexSession | null;
+  safetynet: SafetynetSession | null;
   fax: FaxSession | null;
   hams: HamsSession | null;
   sstv: SstvSession | null;
   dsc: DscSession | null;
   sarsat: SarsatSession | null;
+  trails: TrailsSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
+  /** The passes of satellites, once asked for (passes.ts), and how fetching their orbits goes. */
+  passes: PassPlan & { fetching: boolean; /** When it failed, and whether CelesTrak refused. */ failed: { at: number; refused: boolean } | null };
+  /** The satellite a radio follows while it passes. */
+  passing: Passing | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
    *  signal's card took it. */
   skyHeard: { aircraft: Aircraft[]; at: number } | null;
@@ -795,7 +853,9 @@ const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const DSC_KEY = "sdretriever.dscHz";
 const TELL_ME_KEY = "sdretriever.tellMe";
+const PASSES_KEY = "sdretriever.passes";
 const KEEP_FIRST_KEY = "sdretriever.keepFirst";
+const AWAKE_KEY = "sdretriever.awake";
 const ANNOUNCED_KEY = "sdretriever.announced";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
@@ -823,6 +883,7 @@ class Store {
   private closing = new Map<RadioId, () => void>();
   private leaving: Promise<void> | null = null;
   private listeners = new Set<() => void>();
+  private wake = new Awake((awakeRefused) => this.set({ awakeRefused }));
   private sessionId: number | null = null;
   private recordings: Partial<Record<RadioId, { sum: Float64Array; count: Uint16Array; done: number; target: number }>> = {};
   /** Recognition captures waiting, per radio. */
@@ -910,6 +971,8 @@ class Store {
     kept: [],
     justKept: [],
     keepFirst: typeof localStorage !== "undefined" && localStorage.getItem(KEEP_FIRST_KEY) === "on",
+    awake: typeof localStorage !== "undefined" && localStorage.getItem(AWAKE_KEY) === "on",
+    awakeRefused: false,
     keptFull: false,
     announced: [],
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
@@ -924,13 +987,17 @@ class Store {
     hfdl: null,
     timecode: null,
     navtex: null,
+    safetynet: null,
     fax: null,
     hams: null,
     sstv: null,
     dsc: null,
     sarsat: null,
+    trails: null,
     ais: null,
     meteor: null,
+    passes: { ...readPlan(typeof localStorage === "undefined" || isDemo() ? null : localStorage.getItem(PASSES_KEY)), fetching: false, failed: null },
+    passing: null,
     skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
@@ -956,6 +1023,7 @@ class Store {
       if (g.status === "ok" && !had) this.settleVisit();
     });
     this.geo.resume();
+    this.watchPasses();
     // a page left open overnight, or carried somewhere
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) this.settleVisit();
@@ -1001,6 +1069,8 @@ class Store {
 
   private set(patch: Partial<Snapshot>) {
     this.snap = { ...this.snap, ...patch, version: this.snap.version + 1 };
+    const { awake, scanning, passes, radios } = this.snap;
+    this.wake.want(awake && Object.values(radios).some((r) => scanning || passes.auto || this.busyWith(r.id) !== null));
     for (const l of this.listeners) l();
   }
 
@@ -1217,6 +1287,10 @@ class Store {
       void this.keepNavtex(s.navtex);
       this.set({ navtex: null });
     }
+    if (s.safetynet?.radio === id) {
+      void this.keepSafetynet(s.safetynet);
+      this.set({ safetynet: null });
+    }
     if (s.fax?.radio === id) {
       this.keepFax(s.fax);
       this.set({ fax: null });
@@ -1236,6 +1310,10 @@ class Store {
     if (s.sarsat?.radio === id) {
       void this.keepSarsat(s.sarsat);
       this.set({ sarsat: null });
+    }
+    if (s.trails?.radio === id) {
+      void this.keepTrails(s.trails);
+      this.set({ trails: null });
     }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
@@ -1387,11 +1465,13 @@ class Store {
     if (s.hfdl?.radio === id) return "hfdl";
     if (s.timecode?.radio === id) return "timecode";
     if (s.navtex?.radio === id) return "navtex";
+    if (s.safetynet?.radio === id) return "safetynet";
     if (s.fax?.radio === id) return "fax";
     if (s.hams?.radio === id) return "hams";
     if (s.sstv?.radio === id) return "sstv";
     if (s.dsc?.radio === id) return "dsc";
     if (s.sarsat?.radio === id) return "sarsat";
+    if (s.trails?.radio === id) return "trails";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1454,11 +1534,13 @@ class Store {
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
     if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
     if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
+    if (this.snap.safetynet?.radio === id && f !== "safetynet") this.endSafetynet();
     if (this.snap.fax?.radio === id && f !== "fax") this.endFax();
     if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
     if (this.snap.sstv?.radio === id && f !== "sstv") this.endSstv();
     if (this.snap.dsc?.radio === id && f !== "dsc") this.endDsc();
     if (this.snap.sarsat?.radio === id && f !== "sarsat") this.endSarsat();
+    if (this.snap.trails?.radio === id && f !== "trails") this.endTrails();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1775,6 +1857,29 @@ class Store {
         if (n.stops.length > 1 && next.seconds - next.heardS > NAVTEX_QUIET_S) this.nextNavtexStop(next);
         break;
       }
+      case "safetynetListening":
+        if (this.snap.safetynet?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepSafetynet(this.snap.safetynet);
+          this.set({ safetynet: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.safetynet.freqHz) {
+          this.set({ safetynet: { ...this.snap.safetynet, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "safetynet": {
+        const n = this.snap.safetynet;
+        // a last word from the stop before may still come
+        if (n?.radio !== id || !n.live || m.freqHz !== n.freqHz) break;
+        const on = m.summary.on_air.length > 0;
+        const next = { ...n, summary: m.summary, seconds: m.seconds, heardS: on ? m.seconds : n.heardS, totalS: on ? 0 : n.totalS + Math.max(0, m.seconds - n.seconds) };
+        this.set({ safetynet: next });
+        // each message as it is complete, and what is still coming now and then
+        const whole = (s: SafetynetSummary) => s.messages.filter((x) => x.whole).length;
+        if (whole(m.summary) !== whole(n.summary) || Date.now() - this.safetynetSavedAt > 15_000) void this.keepSafetynet(next);
+        if (n.stops.length > 1 && next.seconds - next.heardS > SAFETYNET_QUIET_S) this.nextSafetynetStop(next);
+        break;
+      }
       case "faxListening":
         if (this.snap.fax?.radio !== id) break;
         if (m.freqHz === null) {
@@ -1889,6 +1994,32 @@ class Store {
         this.set({ sarsat: next });
         // one is too rare to lose
         if (m.summary.bursts > b.summary.bursts) void this.keepSarsat(next);
+        break;
+      }
+      case "trailsListening":
+        if (this.snap.trails?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepTrails(this.snap.trails);
+          this.set({ trails: null });
+          this.freed(id);
+        } else {
+          // the stream begins, or begins anew
+          this.set({ trails: { ...this.snap.trails, live: true, seconds: 0, savedS: 0, times: new Map() } });
+        }
+        break;
+      case "trails": {
+        const t = this.snap.trails;
+        const visit = this.inventory.visit;
+        if (t?.radio !== id || !visit) break;
+        const now = Date.now();
+        for (const e of m.news.echoes) t.times.set(e.at_s, Math.round(now - (m.seconds - e.at_s) * 1000));
+        // another session of the user's may have been opened meanwhile
+        const heard = addTrails(t.visit === visit.id ? t.heard : visit.trails, t.freqHz, m.news, Math.max(0, m.seconds - t.seconds), now, (s) => t.times.get(s) ?? NaN);
+        const next = { ...t, visit: visit.id, heard, seconds: m.seconds, hearing: m.hearing, strip: longer(t.strip, m.strip) };
+        const save = m.news.echoes.length + m.news.gone.length > 0 || m.seconds - t.savedS >= 60;
+        if (save) next.savedS = m.seconds;
+        this.set({ trails: next });
+        if (save) void this.keepTrails(next);
         break;
       }
       case "aisListening":
@@ -2050,6 +2181,7 @@ class Store {
         if (t?.radio !== id) break;
         const next = { ...t, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds };
         this.set({ tracking: next });
+        this.tell(aircraftAlerts(lastingEmergencies(this.emergencies, m.aircraft), listenerAt(this.snap)), undefined, t.freqHz);
         if (Date.now() - this.skySavedAt > 15_000) {
           this.skySavedAt = Date.now();
           void this.keepSky(next, false);
@@ -2060,6 +2192,7 @@ class Store {
         const l = this.snap.listening;
         if (l?.radio !== id || l.settings.mode !== "dab") break;
         this.set({ listening: { ...l, dab: m.status, dabError: m.audioError } });
+        this.tell(dabAlerts(m.status, listenerAt(this.snap)), l.emitterId === undefined ? undefined : this.inventory.emitters.get(l.emitterId), l.freqHz);
         // started without a station (the ensemble's names were not read yet): the first with audio, once known
         const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
@@ -2133,6 +2266,7 @@ class Store {
         if (l?.radio !== id) break;
         this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb, open: m.open } });
         const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
+        this.tell(stationAlerts(m.station), e, l.freqHz);
         if (!e) break;
         // the decoder has something new every two seconds, the messages come more often
         const hd = m.hd && m.hd.blocks !== this.hdBlocks && e.identity ? mergeHd(e.identity.hd, m.hd, Date.now()) : null;
@@ -2177,7 +2311,7 @@ class Store {
     const round = !this.beginning.has(id) && this.due(id) !== null;
     if (round) this.beginning.add(id);
     void this.inventory
-      .record(id, signals, this.here, round)
+      .record(id, signals, this.here, round, r?.grid ? [r.grid.startHz, r.grid.startHz + r.grid.bins * r.grid.binHz] : undefined)
       .then((rec) => {
         if (rec.saved) {
           this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
@@ -2770,7 +2904,7 @@ class Store {
           this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
         }
         // one line per transmitter, not per piece of a merged target
-        if (key === r.key.split("+")[0]) this.tell(alertsIn(r, Date.now()), this.inventory.emitters.get(id));
+        if (key === r.key.split("+")[0]) this.tell(alertsIn(r, Date.now(), listenerAt(this.snap)), this.inventory.emitters.get(id));
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
           // "Identified: Unrecognised transmitter" says nothing: a transmitter no decoder knows is a new device
@@ -3057,7 +3191,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.dsc, s.sarsat, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -3161,6 +3295,11 @@ class Store {
   setKeepFirst(on: boolean) {
     localStorage.setItem(KEEP_FIRST_KEY, on ? "on" : "off");
     this.set({ keepFirst: on, keptFull: false });
+  }
+
+  setAwake(on: boolean) {
+    localStorage.setItem(AWAKE_KEY, on ? "on" : "off");
+    this.set({ awake: on });
   }
 
   setVolume(v: number) {
@@ -3325,6 +3464,7 @@ class Store {
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopTrack" });
     }
     this.skySavedAt = Date.now();
+    this.emergencies.clear();
     this.set({ tracking: { radio: id, freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
     const p = this.here;
     this.toRadio(id, { type: "track", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
@@ -3340,6 +3480,8 @@ class Store {
   }
 
   private skySavedAt = 0;
+  /** Since when each aircraft followed has been in an emergency. */
+  private readonly emergencies = new Map<string, number>();
 
   /** The last picture of the sky stays on the page and on the signal's card; `ended`: the session is over, worth a
    *  line in the journal (saved meanwhile too, which a reload would lose). */
@@ -3615,6 +3757,62 @@ class Store {
     if (!n.summary.messages.length) return;
     this.navtexSavedAt = Date.now();
     await this.inventory.saveNavtex(this.navtexHeard(n));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  // ---------- SafetyNET ----------
+
+  /** A frequency of SafetyNET to ask about (canDo, whyNot): the first one within reach. */
+  get safetynetHz(): number {
+    return SAFETYNET_HZ.find((hz) => this.canDo("safetynet", hz)) ?? SAFETYNET_HZ[0];
+  }
+
+  private safetynetSavedAt = 0;
+
+  /** Reads SafetyNET from the satellite in reach, looking at the channels in turn; the sweep pauses meanwhile. */
+  listenSafetynet() {
+    const cur = this.snap.safetynet;
+    const id = this.takeRadio("safetynet", this.safetynetHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepSafetynet(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSafetynet" });
+    }
+    const stops = safetynetStops(this.snap.radios[id]);
+    this.tuneSafetynet({ radio: id, stops, freqHz: stops[0], totalS: 0 });
+  }
+
+  private tuneSafetynet(at: Pick<SafetynetSession, "radio" | "stops" | "freqHz" | "totalS">) {
+    this.safetynetSavedAt = Date.now();
+    this.set({ safetynet: { ...at, summary: { on_air: [], messages: [] }, seconds: 0, heardS: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "safetynet", freqHz: at.freqHz });
+  }
+
+  /** No satellite here: on to the next channels. */
+  private nextSafetynetStop(n: SafetynetSession) {
+    void this.keepSafetynet(n);
+    this.tuneSafetynet({ radio: n.radio, stops: n.stops, freqHz: n.stops[(n.stops.indexOf(n.freqHz) + 1) % n.stops.length], totalS: n.totalS });
+  }
+
+  endSafetynet() {
+    const n = this.snap.safetynet;
+    if (!n) return;
+    this.toRadio(n.radio, { type: "stopSafetynet" });
+    void this.keepSafetynet(n);
+    this.set({ safetynet: null });
+    this.freed(n.radio);
+  }
+
+  /** The messages of the visit, with this session's among them. */
+  safetynetHeard(n = this.snap.safetynet): SafetyMessage[] {
+    const kept = this.inventory.visit?.safetynet;
+    return n?.summary.messages.length ? addSafetynet(kept, n.summary, n.startedAt) : (kept ?? []);
+  }
+
+  private async keepSafetynet(n: SafetynetSession) {
+    if (!n.summary.messages.length) return;
+    this.safetynetSavedAt = Date.now();
+    await this.inventory.saveSafetynet(this.safetynetHeard(n));
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
@@ -3935,6 +4133,46 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- meteors ----------
+
+  /** Counts meteors by the echoes of the region's carrier; the sweep pauses meanwhile. */
+  countMeteors() {
+    const to = region().echoes;
+    const cur = this.snap.trails;
+    if (!to) return;
+    const id = this.takeRadio("trails", to.hz, cur?.radio);
+    const visit = this.inventory.visit;
+    if (!id || !visit) return;
+    if (cur) {
+      void this.keepTrails(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopTrails" });
+    }
+    const heard = cur?.visit === visit.id ? cur.heard : visit.trails;
+    this.set({ trails: { radio: id, freqHz: to.hz, seconds: 0, live: false, hearing: false, strip: new Uint8Array(0), visit: visit.id, heard, savedS: 0, times: new Map() } });
+    this.toRadio(id, { type: "trails", freqHz: to.hz });
+  }
+
+  endTrails() {
+    const t = this.snap.trails;
+    if (!t) return;
+    this.toRadio(t.radio, { type: "stopTrails" });
+    void this.keepTrails(t);
+    this.set({ trails: null });
+    this.freed(t.radio);
+  }
+
+  /** The meteors of the visit, this session's among them. */
+  meteorsHeard(): TrailsHeard | undefined {
+    const [t, visit] = [this.snap.trails, this.inventory.visit];
+    return t && t.visit === visit?.id ? t.heard : visit?.trails;
+  }
+
+  private async keepTrails(t: TrailsSession) {
+    if (!t.heard) return;
+    await this.inventory.saveTrails(t.visit, t.heard);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -3990,8 +4228,9 @@ class Store {
     await this.inventory.saveAis(a ? this.shipsHeard(a)! : heard);
   }
 
-  /** A ship goes in the journal once, when it says its name. */
+  /** A ship goes in the journal once, when it says its name, and a rescue beacon when it is on. */
   private logShips(now: AisSummary, before: AisHeard | undefined) {
+    this.tell(shipAlerts(now, listenerAt(this.snap)), undefined, AIS_HZ);
     for (const { last: s } of now.ships) {
       if (!s.name || this.aisLogged.has(s.mmsi) || before?.ships.some((x) => x.mmsi === s.mmsi && x.name)) continue;
       this.aisLogged.add(s.mmsi);
@@ -4002,7 +4241,7 @@ class Store {
   // ---------- Meteor-M pictures ----------
 
   /** Follows a Meteor-M pass on `freqHz` for its pictures; the sweep pauses meanwhile. */
-  followMeteor(freqHz: number, emitterId?: number) {
+  followMeteor(freqHz: number, emitterId?: number, from?: string) {
     const cur = this.snap.meteor;
     const id = this.takeRadio("meteor", freqHz, cur?.radio);
     if (!id) return;
@@ -4011,7 +4250,7 @@ class Store {
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopMeteor" });
     }
     this.meteorSavedAt = Date.now();
-    this.set({ meteor: { radio: id, freqHz, emitterId, summary: null, picture: null, live: false, startedAt: Date.now() } });
+    this.set({ meteor: { radio: id, freqHz, emitterId, summary: null, picture: null, live: false, startedAt: Date.now(), from } });
     this.toRadio(id, { type: "meteor", freqHz });
   }
 
@@ -4026,16 +4265,185 @@ class Store {
 
   private meteorSavedAt = 0;
 
-  private async keepMeteor(s: MeteorSession) {
-    const card = this.cardFor(s.emitterId, s.freqHz);
-    if (card === undefined || !s.picture || !s.summary) return;
+  /** One at a time, or a pass without a card would get two. */
+  private keepMeteor(s: MeteorSession): Promise<void> {
+    return (this.pictureSaves = this.pictureSaves.then(() => this.saveMeteor(s)).catch((e) => console.error("the picture of a pass was not saved", e)));
+  }
+
+  private async saveMeteor(s: MeteorSession) {
+    if (!s.picture || !s.summary?.lines) return;
+    // a pass followed without a scan before: the satellite gets a card now
+    const card = this.cardFor(s.emitterId, s.freqHz) ?? (await this.inventory.found(s.radio, unseen(s.freqHz, LRPT_WIDTH_HZ), this.here)).id;
     // a tenth of a PNG of its noise
     const image = await encoded(s.picture, "image/jpeg", 0.9);
     if (!image) return;
     const { width, height } = s.picture;
     const { lines, drawn, spacecraft, frames } = s.summary;
-    await this.inventory.setLrpt(card, { image, width, height, lines, drawn, spacecraft, frames, startedAt: s.startedAt });
+    if (card !== undefined) await this.inventory.setLrpt(card, { image, width, height, lines, drawn, spacecraft, frames, startedAt: s.startedAt });
+    await this.inventory.savePicture({ kind: "lrpt", from: s.from, hz: s.freqHz, at: s.startedAt, last: Date.now(), width, height, whole: true, image });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** Pictures of the passes received in the visit, the latest first, without the one that is coming. */
+  meteorPictures(): HeardPicture[] {
+    return this.inventory.pictures.filter((p) => p.kind === "lrpt" && p.at !== this.snap.meteor?.startedAt);
+  }
+
+  // ---------- passes of satellites ----------
+
+  /** Where the listener is, for the passes: the browser's location, else what was typed. */
+  passPlace(): { lat: number; lon: number } | null {
+    return listenerAt(this.snap) ?? (this.snap.playback ? null : readPlace(this.snap.passes.place));
+  }
+
+  /** The passes of the next day, those that are on now among them. */
+  passesAhead(now = Date.now()): SatellitePass[] {
+    const { on, elements, at } = this.snap.passes;
+    const place = this.passPlace();
+    return on && place && now - at < STALE_MS ? nextPasses(elements, place, now) : [];
+  }
+
+  private planPasses(patch: Partial<Snapshot["passes"]>) {
+    const passes = { ...this.snap.passes, ...patch };
+    this.set({ passes });
+    const { on, auto, place, elements, at } = passes;
+    // the demo's orbits are made up
+    if (isDemo()) return;
+    localStorage.setItem(PASSES_KEY, JSON.stringify({ on, auto, place, elements, at } satisfies PassPlan));
+  }
+
+  /** The user wants to see the passes: from now on their orbits are fetched. */
+  showPasses() {
+    this.planPasses({ on: true });
+    void this.freshOrbits(true);
+  }
+
+  setPassPlace(place: string) {
+    this.planPasses({ place });
+  }
+
+  setPassAuto(auto: boolean) {
+    this.planPasses({ auto });
+    this.watchPasses();
+  }
+
+  /** Fetches the orbits when they are a day old. After a failure only when the user asks (`asked`), or a while later. */
+  async freshOrbits(asked = false) {
+    const { on, at, fetching, failed } = this.snap.passes;
+    const now = Date.now();
+    if (!on || fetching || now - at < FRESH_MS) return;
+    if (isDemo()) {
+      const place = this.passPlace() ?? { lat: 51.5, lon: 0 };
+      this.planPasses({ place: this.snap.passes.place || `${place.lat} ${place.lon}`, elements: madeUpSky(place, now), at: now });
+      return;
+    }
+    if (failed && now - failed.at < (asked ? (failed.refused ? REST_MS : 0) : FRESH_MS / 12)) return;
+    this.planPasses({ fetching: true });
+    let answered = false;
+    try {
+      const elements = await loadElements(async (url) => {
+        const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+        answered = true;
+        return r;
+      });
+      this.planPasses({ elements, at: Date.now(), fetching: false, failed: null });
+    } catch (e) {
+      console.warn("the orbits were not fetched", e);
+      this.planPasses({ fetching: false, failed: { at: Date.now(), refused: answered } });
+    }
+  }
+
+  private passTimer: ReturnType<typeof setInterval> | null = null;
+  /** Passes the user has ended: not begun again by themselves. */
+  private passesEnded: Pick<Passing, "id" | "set">[] = [];
+
+  /** Looks after the passes while one is received or may have to be. */
+  private watchPasses() {
+    const needed = this.snap.passing !== null || this.snap.passes.auto;
+    if (needed && this.passTimer === null) this.passTimer = setInterval(() => this.passTick(Date.now()), 5000);
+    else if (!needed && this.passTimer !== null) {
+      clearInterval(this.passTimer);
+      this.passTimer = null;
+    }
+  }
+
+  /** The satellite followed, if the session it opened is still on. */
+  passingNow(): Passing | null {
+    const { passing: p, meteor, aprs, listening } = this.snap;
+    const on = p && [meteor, aprs, listening].some((x) => x?.radio === p.radio && x.freqHz === p.hz);
+    return on ? p : null;
+  }
+
+  /** Receives the satellite of a pass until it sets; the sweep pauses meanwhile. */
+  followPass(pass: Pick<SatellitePass, "satellite" | "set">, hz = pass.satellite.hz) {
+    const s = pass.satellite;
+    if (s.use === "pictures") this.followMeteor(hz, undefined, s.name);
+    else if (s.use === "packets") this.listenAprs(hz);
+    else this.listen(this.shifted(s, Date.now()), { ...settingsFor("nfm"), squelch: "off" });
+    const { meteor, aprs, listening } = this.snap;
+    const session = s.use === "pictures" ? meteor : s.use === "packets" ? aprs : listening;
+    if (!session) return;
+    this.set({ passing: { id: s.id, radio: session.radio, hz: session.freqHz, set: pass.set, since: Date.now() } });
+    this.watchPasses();
+  }
+
+  /** Ends the reception of a pass. `byUser`: it isn't to begin again by itself. */
+  endPass(byUser = true) {
+    const p = this.passingNow();
+    this.set({ passing: null });
+    if (p) {
+      if (byUser) this.passesEnded.push({ id: p.id, set: p.set });
+      if (this.snap.meteor?.radio === p.radio) this.endMeteor();
+      else if (this.snap.aprs?.radio === p.radio) this.endAprs();
+      else void this.endListening();
+    }
+    this.watchPasses();
+  }
+
+  /** Where a satellite's voice channel is now, moved by its speed, in steps of half a kilohertz. */
+  private shifted(s: Satellite, now: number): number {
+    const place = this.passPlace();
+    const look = place && lookNow(this.snap.passes.elements, s.id, place, now);
+    return s.hz + (look ? Math.round(doppler(s.hz, look.away) / 500) * 500 : 0);
+  }
+
+  private passTick(now: number) {
+    const place = this.passPlace();
+    const p = this.passingNow();
+    const was = this.snap.passing;
+    if (!p && was) {
+      // the user has ended it elsewhere or put the radio to something else; or the radio is gone, and may come back
+      if (this.snap.radios[was.radio]) this.passesEnded.push({ id: was.id, set: was.set });
+      this.endPass();
+    }
+    if (p) {
+      const s = satellite(p.id)!;
+      if (now > p.set) this.endPass(false);
+      else if (s.use === "voice") {
+        const hz = this.shifted(s, now);
+        if (hz !== p.hz) {
+          this.tune({ freqHz: hz });
+          this.set({ passing: { ...p, hz } });
+        }
+      } else if (s.otherHz && place) {
+        // nothing at all from high in the sky: it may be on its other frequency
+        const me = this.snap.meteor;
+        const high = (lookNow(this.snap.passes.elements, s.id, place, now)?.el ?? 0) > 2 * HEARD_DEG;
+        if (me && high && !me.summary?.frames && now - Math.max(p.since, me.startedAt) > 60_000) this.followPass({ satellite: s, set: p.set }, me.freqHz === s.hz ? s.otherHz : s.hz);
+      }
+      return;
+    }
+    if (!this.snap.passes.auto || !place) return;
+    void this.freshOrbits();
+    if (this.snap.recording?.state === "recording" || this.snap.taping !== null) return;
+    this.passesEnded = this.passesEnded.filter((e) => e.set > now - 60_000);
+    // the times of a pass move by a little with newer orbits
+    const ended = (x: SatellitePass) => this.passesEnded.some((e) => e.id === x.satellite.id && Math.abs(e.set - x.set) < 600_000);
+    const due = this.passesAhead(now).filter((x) => x.satellite.use === "pictures" && x.rise < now && !ended(x) && (lookNow(this.snap.passes.elements, x.satellite.id, place, now)?.el ?? 0) > HEARD_DEG);
+    const best = due.sort((a, b) => b.el - a.el)[0];
+    // what the user has a radio do goes on: only a free one, or one that sweeps
+    const id = best && this.radiosFor("meteor", best.satellite.hz)[0];
+    if (id && this.busyWith(id) === null) this.followPass(best);
   }
 
   // ---------- radiosondes ----------
@@ -4228,7 +4636,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -4247,7 +4655,7 @@ class Store {
       if (heard !== undefined && now - heard < TOLD_FOR_MS) continue;
       if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: hz, name: [a.title, a.text].join(": "), family: e?.identity?.family });
       // a recording says what was, not what is
-      if (this.snap.tellMe.includes(a.kind) && !this.snap.playback) notify(a.title, a.text || (hz ? freqText(hz) : ""), `sdretriever-${a.key}`);
+      if (this.snap.tellMe.includes(a.kind) && !a.quiet && !this.snap.playback) notify(a.title, a.text || (hz ? freqText(hz) : ""), `sdretriever-${a.key}`);
     }
   }
 
@@ -4534,11 +4942,13 @@ class Store {
     if (this.snap.hfdl) this.endHfdl();
     if (this.snap.timecode) this.endTimecode();
     if (this.snap.navtex) this.endNavtex();
+    if (this.snap.safetynet) this.endSafetynet();
     if (this.snap.fax) this.endFax();
     if (this.snap.hams) this.endHams();
     if (this.snap.sstv) this.endSstv();
     if (this.snap.dsc) this.endDsc();
     if (this.snap.sarsat) this.endSarsat();
+    if (this.snap.trails) this.endTrails();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

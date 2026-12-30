@@ -5,13 +5,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
-import { audioServices, codecText } from "../dab.ts";
+import { audioServices, codecText, warningStation, warningText } from "../dab.ts";
 import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
 import { dabBlock } from "../screens.ts";
 import { lasting } from "../sound.ts";
-import { store, useStore, type KeptFile, type Listening } from "../store.ts";
+import { listenerAt, store, useStore, type KeptFile, type Listening } from "../store.ts";
 import { stationClock } from "../timecode.ts";
 import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
 
@@ -192,6 +192,7 @@ function Tuner({ l }: { l: Listening }) {
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
         {l.typed && <span aria-live="off">{l.typed}</span>}
         {l.signed && Date.now() - l.signed.at < SIGNED_FOR_MS && <span>{tr("Ship {name}", { name: [l.signed.ship, l.signed.country].filter(Boolean).join(", ") })}</span>}
+        {wide && l.station?.alarm && <span className="warning">{tr("Public warning")}</span>}
         {l.warning && l.warning.until > Date.now() && <span className="warning">{l.warning.text}</span>}
       </div>
       <StopKey />
@@ -343,6 +344,7 @@ function StationPicture({ file, station }: { file: Blob; station: string }) {
 /** A DAB ensemble: the station and what is on, the ensemble's other stations to switch to (no retuning), how the
  *  signal is doing. */
 function DabReceiver({ l }: { l: Listening }) {
+  const home = listenerAt(useStore());
   const st = l.dab ?? null;
   const stations = audioServices(st?.services ?? []);
   const sid = l.settings.dabSid ?? st?.sid ?? null;
@@ -371,6 +373,15 @@ function DabReceiver({ l }: { l: Listening }) {
         <div className="now" aria-live="polite">
           <b>{name}</b>
           <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
+          {st?.warnings.map((w) => {
+            const by = warningStation(w, stations);
+            return (
+              <span key={w.ensemble ?? w.subchannel} className="warning">
+                {[tr("Public warning"), warningText(w, stations, home)].join(": ")}
+                {by && by.sid !== sid && <> <LinkButton onClick={() => store.tune({ settings: { ...l.settings, dabSid: by.sid } })}>{tr("Listen to it")}</LinkButton></>}
+              </span>
+            );
+          })}
         </div>
       </div>
       <StopKey />

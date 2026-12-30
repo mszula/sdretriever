@@ -8,7 +8,7 @@ import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
 import { cellMessageKind, cellMessages, trafficText, type HeardPage } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
-import { audioServices, dabKind } from "../dab.ts";
+import { audioServices, dabKind, warningText } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
 import type { Segment } from "../dial.ts";
 import { droneFacts, droneName, dronesOf, type HeardDrone } from "../drones.ts";
@@ -64,6 +64,7 @@ import { fullView } from "./Dial.tsx";
 import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
 import { PlayKey, Reads, Rows } from "./parts.tsx";
+import { rhythmFor, SignalHours } from "./Hours.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
 import { AnaloguePlayer, usePicture } from "./AnaloguePlayer.tsx";
@@ -120,6 +121,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const canMeteor = store.canDo("meteor", freq) && (identity?.class === "meteor_lrpt" || (lrptRange(freq) && width > 60e3 && width < 250e3));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
   const named = !!(emitter?.label || emitter?.note);
+  const rhythm = emitter && rhythmFor(emitter);
   const drones = dronesOf([entry]);
   // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
@@ -189,7 +191,11 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {emitter?.watched && typeof Notification !== "undefined" && Notification.permission === "denied" && (
         <p className="muted">{tr("Notifications are blocked. The journal still logs it.")}</p>
       )}
-      {entry.spur && <p className="muted">{tr("Probably the radio's own interference, not a transmitter.")}</p>}
+      {entry.comb ? (
+        <p className="muted">{tr("Not a transmitter. A power supply in the radio or near it makes this every {step}.", { step: formatFreq(entry.comb.hz) })}</p>
+      ) : (
+        entry.spur && <p className="muted">{tr("Probably the radio's own interference, not a transmitter.")}</p>
+      )}
       {!identity && !snap.recognition.enabled && <p className="muted">{tr("Recognition is turned off in Settings.")}</p>}
 
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
@@ -249,6 +255,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.constellation && !(identity.eye && identity.eye.at > identity.constellation.at) && <ConstellationBlock c={identity.constellation} ink={entryInk(entry)} />}
       {identity?.eye && !(identity.constellation && identity.constellation.at >= identity.eye.at) && <EyeBlock e={identity.eye} ink={entryInk(entry)} />}
 
+      {rhythm && !rhythm.steady && (
+        <Reads title={tr("Hour by hour")}>
+          <div data-fam={entryInk(entry)}>
+            <SignalHours shares={rhythm.shares} />
+          </div>
+        </Reads>
+      )}
+
       <Reads title={tr("Details")}>
         <Facts
           rows={[
@@ -265,7 +279,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
                 <Meter db={s.peak_db} /> +{num(s.peak_db)} dB
               </span>,
             ],
-            [tr("Transmits"), kindText(s)],
+            [tr("Transmits"), rhythm?.steady ? joined(kindText(s), tr("every hour")) : kindText(s)],
             entry.hint && [
               tr("Band plan"),
               <span key="b" title={tr("The band plan is only a hint. Identification relies on the signal itself.")}>
@@ -449,6 +463,7 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   const pty = rds.pty ? ptyName(rds.pty, false) : null;
   return (
     <Reads title={(named && rds.ps.trim()) || "RDS"}>
+      {rds.alarm && <p className="big">{tr("Public warning")}</p>}
       {rds.rt && <p className="big">{rds.rt}</p>}
       <Facts
         rows={[
@@ -1080,12 +1095,17 @@ function DabBlock({ dab, freq, listening, whyNot, onListen }: DabProps) {
   const live = listening?.dab?.services.length ? listening.dab : null;
   const named = (live?.services ?? dab.services).filter((s) => s.label);
   const playing = listening ? (listening.settings.dabSid ?? listening.dab?.sid ?? null) : null;
+  const { warnings } = live ?? dab;
+  const home = listenerAt(useStore());
   return (
     <Reads title={dab.ensemble ?? tr("DAB multiplex")}>
       <p className="muted">
         {dab.ensemble_id ? tr("Block {block}, EId {eid}, at {time}.", { block, eid: dab.ensemble_id, time }) : tr("Block {block}, at {time}.", { block, time })}
         {named.length === 0 && ` ${tr("No station names yet.")}`}
       </p>
+      {(warnings?.length || dab.ews) && (
+        <Facts rows={[[tr("Public warnings"), warnings?.length ? warnings.map((w) => warningText(w, dab.services, home)).join("; ") : tr("none at the moment, this multiplex passes them on (EWS)")]]} />
+      )}
       {dab.tii && dab.tii.length > 0 && (
         <Facts rows={[[tr("Transmitters"), `TII ${dab.tii.map((t) => (Math.round(t.db) ? `${t.main}-${t.sub} (${num(t.db, 0)} dB)` : `${t.main}-${t.sub}`)).join(", ")}`]]} />
       )}

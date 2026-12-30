@@ -45,11 +45,13 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (snap.hfdl?.radio === r.id) return { phase: "decode", text: tr("decoding HFDL around {freq}", { freq: f(snap.hfdl.freqHz) }) };
   if (snap.timecode?.radio === r.id) return { phase: "decode", text: tr("listening to time signals") };
   if (snap.navtex?.radio === r.id) return { phase: "decode", text: tr("reading NAVTEX around {freq}", { freq: f(snap.navtex.freqHz) }) };
+  if (snap.safetynet?.radio === r.id) return { phase: "decode", text: tr("reading SafetyNET around {freq}", { freq: f(snap.safetynet.freqHz) }) };
   if (snap.fax?.radio === r.id) return { phase: "decode", text: tr("receiving weather charts around {freq}", { freq: f(snap.fax.freqHz) }) };
   if (snap.hams?.radio === r.id) return { phase: "decode", text: tr("reading radio amateurs on {band}", { band: bandName(snap.hams.freqHz) }) };
   if (snap.sstv?.radio === r.id) return { phase: "decode", text: tr("receiving SSTV pictures on {band}", { band: bandName(snap.sstv.freqHz) }) };
   if (snap.dsc?.radio === r.id) return { phase: "decode", text: tr("reading the calls of ships on {band}", { band: dscBand(snap.dsc.freqHz) }) };
   if (snap.sarsat?.radio === r.id) return { phase: "decode", text: tr("listening for distress beacons") };
+  if (snap.trails?.radio === r.id) return { phase: "decode", text: tr("counting meteors on {freq}", { freq: f(snap.trails.freqHz) }) };
   if (snap.ais?.radio === r.id) return { phase: "decode", text: tr("decoding AIS messages from ships") };
   if (r.recording) {
     return {

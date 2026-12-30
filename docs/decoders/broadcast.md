@@ -4,8 +4,8 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 
 | Signal | Source | Example |
 |---|---|---|
-| FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), and from the TMC traffic service what its messages tell of | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
-| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, what plays and the pictures sent with it (SlideShow), transmitters by their TII | `dab.rs`, `dab_audio.rs`, `mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
+| FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), from the TMC traffic service what its messages tell of, and whether the station warns the public right now (programme type 31) | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
+| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, what plays and the pictures sent with it (SlideShow), transmitters by their TII, warnings to the public: which station reads them, how urgent they are and for where | `dab.rs`, `dab_audio.rs`, `dab_warnings.rs`, `mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
@@ -41,6 +41,20 @@ one phase, so what is left is the channel, alike for all pairs of one transmitte
 across the band and over the frames, and noise does not. The card lists the transmitters heard, each against the
 strongest. FIG 0/22, where a network may say where its transmitters stand, is not read. TII has been checked on
 synthetic signals only, with three transmitters 6 dB apart, delays and noise.
+
+A DAB ensemble can warn the public in two ways, and `dab_warnings.rs` reads both from the FIC. The Emergency Warning
+System (ETSI TS 104 089, FIG 0/15) says which sub-channel or which other ensemble reads the warning, how urgent it is,
+and where it applies, as rectangles down to a few hundred metres. An ensemble that takes part says so all the time, also
+when it has nothing to warn of, and the card shows that. The older alarm announcement (FIG 0/19 and 0/26 of EN 300 401)
+says only who reads it, and counts only when the ensemble announces that it has alarms at all. What the warning is
+about comes as sound and in the station's text. The stage and the area are sent for the first seconds only, so for a
+warning that has begun before, the app says that it may be a test. A real test is shown and not notified of. When the
+app knows where you are and the warning is for another place, it goes to the journal without a notification.
+
+An FM station warns by changing its programme type to 31. The app looks at the last five groups, not at the type the
+station has most of the time. On DAB and FM alike a warning is noticed while you listen to the station. The scan notices
+one only when it happens to record that signal during the warning. Both have been checked on synthetic signals, and the
+areas on the examples in the standard.
 
 The app records a TV channel whole, at 8/7 of its width, and tries DVB-T2's P1 first. The channels are those of the
 region, except in a recording made at that rate, which holds one channel by itself and may come from anywhere. Without

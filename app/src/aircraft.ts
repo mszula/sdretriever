@@ -92,6 +92,24 @@ const EMERGENCY: Record<NonNullable<Aircraft["emergency"]>, () => string> = {
 /** The emergency an aircraft declares, or its code stands for. */
 export const aircraftAlarm = (a: Aircraft): string | null => (a.emergency ? EMERGENCY[a.emergency]() : ((a.squawk && SPECIAL[a.squawk]?.()) ?? null)) || null;
 
+/** Whether that is a call for help. Ambulance flights say "medical" on every flight. */
+export const inEmergency = (a: Aircraft): boolean => (!!a.squawk && a.squawk in SPECIAL) || (!!a.emergency && a.emergency !== "medical");
+
+/** How long an aircraft followed has to stay in an emergency: a pilot who dials a code passes through others. */
+const LASTS_S = 10;
+
+/** The aircraft in an emergency that lasts. `since`: when each began, in seconds of the session, kept between calls. */
+export function lastingEmergencies(since: Map<string, number>, aircraft: Aircraft[]): Aircraft[] {
+  return aircraft.filter((a) => {
+    if (!inEmergency(a)) {
+      since.delete(a.icao);
+      return false;
+    }
+    if (!since.has(a.icao)) since.set(a.icao, a.last_s);
+    return a.last_s - since.get(a.icao)! >= LASTS_S;
+  });
+}
+
 /** All its speeds in knots: "450 kt GS", "280 kt IAS", "Mach 0.78". */
 export function aircraftSpeeds(a: Aircraft): string[] {
   const kt = (v: number | null | undefined, kind: string) => v != null && `${num(v, 0, true)} kt ${kind}`.trim();

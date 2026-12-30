@@ -90,6 +90,9 @@ export type ToRadio =
   /** Pause the sweep and read NAVTEX on every channel of it in the stream around `freqHz` (navtexStops). */
   | { type: "navtex"; freqHz: number }
   | { type: "stopNavtex" }
+  /** Pause the sweep and read SafetyNET on every channel of it in the stream around `freqHz` (safetynetStops). */
+  | { type: "safetynet"; freqHz: number }
+  | { type: "stopSafetynet" }
   /** Pause the sweep and receive weather charts on every channel of theirs in the stream around `freqHz` (faxStops). */
   | { type: "fax"; freqHz: number }
   | { type: "stopFax" }
@@ -107,6 +110,9 @@ export type ToRadio =
   /** Pause the sweep and read distress beacons in their band, `freqHz` its middle. */
   | { type: "sarsat"; freqHz: number }
   | { type: "stopSarsat" }
+  /** Pause the sweep and count meteors, by the echoes of a carrier on `freqHz` that is too far away to be heard itself. */
+  | { type: "trails"; freqHz: number }
+  | { type: "stopTrails" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -217,6 +223,9 @@ export type FromRadio =
   | { type: "navtexListening"; freqHz: number | null }
   /** Once a second while reading NAVTEX around `freqHz`. */
   | { type: "navtex"; freqHz: number; summary: NavtexSummary; seconds: number }
+  | { type: "safetynetListening"; freqHz: number | null }
+  /** Once a second while reading SafetyNET around `freqHz`. */
+  | { type: "safetynet"; freqHz: number; summary: SafetynetSummary; seconds: number }
   | { type: "faxListening"; freqHz: number | null }
   /** Once a second while receiving weather charts around `freqHz`; `images`: those that have grown, every few seconds, and
    *  each once more when it is over. */
@@ -233,6 +242,10 @@ export type FromRadio =
   | { type: "sarsatListening"; freqHz: number | null }
   /** Once a second while reading distress beacons. */
   | { type: "sarsat"; summary: SarsatSummary; seconds: number }
+  | { type: "trailsListening"; freqHz: number | null }
+  /** Once a second while counting meteors: what is new since the last one. `strip`: columns of the spectrum, a byte for
+   *  each of TRAILS_ROWS frequencies (trails.ts). */
+  | { type: "trails"; news: TrailsNews; strip: Uint8Array; hearing: boolean; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -344,6 +357,8 @@ export type RdsStation = {
   ps: string;
   rt: string;
   pty: number | null;
+  /** The latest groups are those of an alarm: it warns the public right now. Absent in what older versions stored. */
+  alarm?: boolean;
   tp: boolean;
   ta: boolean;
   /** Extended country code (group 1A); with the PI it names the country. Absent in stations stored before it was read. */
@@ -708,6 +723,21 @@ export type DabService = {
 /** A transmitter of a DAB ensemble by its TII (`dab::Tii`): MainId, SubId, dB against the strongest one heard. */
 export type DabTii = { main: number; sub: number; db: number };
 
+/** A warning to the public that a DAB ensemble signals (`dab_warnings::Warning`). */
+export type DabWarning = {
+  /** The sub-channel it is read on; null when another ensemble (EId, hex) reads it. */
+  subchannel: number | null;
+  ensemble: string | null;
+  /** Null when nobody said: an alarm of the older kind, or one that had begun before. */
+  stage: "start" | "update" | "repeat" | "critical" | "test" | null;
+  level: number | null;
+  incident: number | null;
+  /** South, west, north and east, degrees. None: for everybody who hears the ensemble. */
+  areas: [number, number, number, number][];
+  /** Those are all of its areas. */
+  complete: boolean;
+};
+
 /** What one capture of a DAB ensemble showed (`dab::Report`). */
 export type DabReport = {
   frames: number;
@@ -722,6 +752,9 @@ export type DabReport = {
   seconds: number;
   /** Absent in what older versions stored. */
   tii?: DabTii[];
+  /** It takes part in the emergency warning system; what it warned of during the capture. */
+  ews?: boolean;
+  warnings?: DabWarning[];
 };
 
 /** The station's audio as the browser decodes it (`dab_audio::Codec`). */
@@ -755,6 +788,9 @@ export type DabStatus = {
   ensemble: string | null;
   ensemble_short: string | null;
   services: DabService[];
+  ews: boolean;
+  /** On the air right now. */
+  warnings: DabWarning[];
   /** The station asked for, and whether its sub-channel is being decoded. */
   sid: string | null;
   decoding: boolean;
@@ -1803,6 +1839,21 @@ export type NavtexSummary = {
   messages: { hz: number; id: string | null; text: string; at_s: number; last_s: number; chars: number; lost: number; open: boolean; whole: boolean }[];
 };
 
+/** dsp/src/inmarsat.rs: Area. Which ships a message is for: those in one of the 21 areas of the seas or on a stretch of
+ *  coast in it, `nm` nautical miles around a place, or from a south-west corner so many degrees north and east. */
+export type SafetyArea =
+  | { shape: "navarea"; number: number }
+  | { shape: "coast"; number: number; coast: string; subject: string }
+  | { shape: "circle"; lat: number; lon: number; nm: number }
+  | { shape: "rectangle"; lat: number; lon: number; north: number; east: number };
+
+/** dsp/src/inmarsat.rs: Summary. The satellites on the air, each with the frames read and lost and how strong the last one
+ *  was, and the last messages; `[…]` in the text for a piece missing, `whole` when none is. */
+export type SafetynetSummary = {
+  on_air: { hz: number; off_hz: number; region: number | null; frames: number; lost: number; db: number }[];
+  messages: { hz: number; region: number | null; id: number; kind: "warning" | "distress" | "rescue" | "general"; priority: number; area: SafetyArea | null; text: string; at_s: number; last_s: number; whole: boolean }[];
+};
+
 /** dsp/src/fax.rs: Summary. The channels with a station on, and the charts, the latest at the end: `width` in points, `open`
  *  while one is coming, `whole` from its first line to its last. */
 export type FaxSummary = {
@@ -1854,6 +1905,10 @@ export type SarsatBeacon = {
 
 /** dsp/src/sarsat.rs: Summary. Beacons, the latest at the end; times in seconds of the stream. */
 export type SarsatSummary = { beacons: (SarsatBeacon & { hz: number; db: number; bursts: number; first_s: number; last_s: number })[]; bursts: number };
+
+/** dsp/src/trails.rs: News. Echoes of meteors, times in seconds of the stream; `gone`: when those began that turned out to
+ *  come by the clock, which meteors don't. */
+export type TrailsNews = { echoes: { at_s: number; for_s: number; hz: number; db: number }[]; gone: number[] };
 
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
  *  "base" a shore station, "aton" a buoy or a lighthouse, "sar" a rescue aircraft. */

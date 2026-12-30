@@ -79,12 +79,12 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, HD Radio, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) and short ones (WWV, WWVH) | station names, what is playing, live audio (not HD Radio's, DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), the date and time that set radio-controlled clocks |
+| Radio | FM with RDS, HD Radio, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) and short ones (WWV, WWVH) | station names, what is playing, live audio (not HD Radio's, DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), which DAB or FM station warns the public right now, the date and time that set radio-controlled clocks |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, switching channels across multiplexes (DVB-T on a HackRF or an RTL-SDR, the others on a HackRF); analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and messages to everybody: public warnings on LTE and GSM, operators' notices on GSM |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
-| Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF, VDL2 and HFDL, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, navigation satellites (GPS, Galileo, GLONASS, BeiDou, QZSS, SBAS), pulse radars | aircraft, gliders and sondes on a map, drones, messages, weather reports for pilots, bearings, the VOR a DME belongs to, satellites passing over, how well each navigation satellite is heard (never where you are), what kind of radar turns nearby, live audio |
-| Radio comms | TETRA, MPT 1327, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, FT8, FT4 and WSPR, AIS, DSC, ATIS, NAVTEX, radiofax, SSTV, RTTY, Morse, PSK31, ALE, distress beacons (406, 121.5 and 243 MHz), POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts and positions, on short waves from other continents, the pictures they and the space station send, a radio's squelch tone or code, stations and ships on a map, warnings, forecasts and weather charts for ships, whose distress beacon calls and from where, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
+| Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF, VDL2 and HFDL, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, navigation satellites (GPS, Galileo, GLONASS, BeiDou, QZSS, SBAS), pulse radars, meteors by the echoes of the French radar GRAVES | aircraft, gliders and sondes on a map, drones, messages, weather reports for pilots, bearings, the VOR a DME belongs to, satellites passing over, how well each navigation satellite is heard (never where you are), what kind of radar turns nearby, how many meteors come each hour, live audio |
+| Radio comms | TETRA, MPT 1327, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, FT8, FT4 and WSPR, AIS, DSC, ATIS, NAVTEX, SafetyNET over Inmarsat-C, radiofax, SSTV, RTTY, Morse, PSK31, ALE, distress beacons (406, 121.5 and 243 MHz), POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts and positions, on short waves from other continents, the pictures they and the space station send, a radio's squelch tone or code, stations and ships on a map, warnings, forecasts and weather charts for ships, whose distress beacon calls and from where, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
 | Devices | over 200 protocols through rtl_433, wireless M-Bus (868 and 169 MHz), LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Sigfox, ExpressLRS below 1 GHz, Zigbee, Thread, Z-Wave, analogue video in FM | weather sensors, remotes, meters, mesh nodes, smart home networks, remote controls of drones, FPV drones and wireless cameras, with their picture live on a HackRF |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
@@ -95,8 +95,16 @@ and show the level large, with its peak, the last minute and a beep that rises w
 What has just been received, up to 20 seconds of it, can be kept as a recording too, and if you want, the app keeps one by
 itself of each kind of signal it reads for the first time, except pagers and private conversations.
 
+The Aviation page lists when the Meteor weather satellites, the space station and two of the radio amateurs' satellites
+pass over you in the next 24 hours. The app receives one while it passes, and if you want, it takes the pictures of every
+Meteor by itself, between its scans.
+
+A scan can go on for days. The Journal shows hour by hour when each signal was on the air, and an earlier session can be
+compared with the current one: what was there only then, and what only now. A switch in the settings keeps the computer
+awake while a radio works.
+
 The app can notify you when a kind of signal you picked, such as a weather balloon or a paraglider, comes on the air, and
-of calls for help, public warnings and drones, whichever signal they come from.
+of calls for help, aircraft in an emergency, public warnings and drones, whichever signal they come from.
 
 Recordings from SDRetriever or another program open in the app and are recognised, played and decoded like the air:
 SigMF, WAV with I and Q in its two channels, and raw samples (`.cs8`, `.cu8`, `.cs16`, `.cf32` and the like) named after
@@ -122,8 +130,10 @@ hides its address stays hidden.
 
 What you may receive, record and share depends on where you live, so check the rules in your country.
 
-Results, settings and recordings stay in your browser's storage. The app contacts one outside service: OpenStreetMap,
-for the background of the maps. <https://sdretriever.dx9.eu> also counts visits with [Umami](https://umami.is) on the
+Results, settings and recordings stay in your browser's storage. The app contacts two outside services: OpenStreetMap,
+for the background of the maps, and, once you ask when satellites pass over you, [CelesTrak](https://celestrak.org) for
+their orbits, about once a day. CelesTrak isn't told where you are: the passes are worked out in your browser.
+<https://sdretriever.dx9.eu> also counts visits with [Umami](https://umami.is) on the
 author's own server, without cookies. It learns which page was opened, from which site, the browser, language and screen
 size, and the rough location of the IP address, but nothing about signals. A copy you build yourself counts nothing.
 Keep in mind that exported files and recordings can show where they were made.

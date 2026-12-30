@@ -7,12 +7,15 @@ import type { AisHeard } from "./ais.ts";
 import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
 import type { NavtexMessage } from "./navtex.ts";
+import type { SafetyMessage } from "./safetynet.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import type { SstvPicture } from "./sstv.ts";
 import type { DscSaved } from "./dsc.ts";
 import type { BeaconSaved } from "./sarsat.ts";
+import type { TrailsHeard } from "./trails.ts";
 import { distanceM, type Position } from "./geo.ts";
+import type { Looks } from "./hours.ts";
 import { locale } from "./i18n.ts";
 
 export type Visit = {
@@ -37,6 +40,8 @@ export type Visit = {
   timecode?: TimecodeHeard[];
   /** What coast stations broadcast to ships (NAVTEX), the latest first. */
   navtex?: NavtexMessage[];
+  /** What satellites broadcast to ships (SafetyNET), the latest first. */
+  safetynet?: SafetyMessage[];
   /** Radioteletype and Morse read while it was listened to, the latest first. */
   teletype?: TeletypeText[];
   /** Radio amateurs heard in FT8, FT4 and WSPR, the latest first. */
@@ -47,10 +52,14 @@ export type Visit = {
   dsc?: DscSaved[];
   /** Distress beacons on 406 MHz, the latest first. */
   sarsat?: BeaconSaved[];
+  /** Meteors counted in it. */
+  trails?: TrailsHeard;
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */
   air?: AirChannel[];
+  /** How many times the sweep looked at the band, hour by hour (Emitter.hours: how many of them heard a signal). */
+  looks?: Looks[];
 };
 
 /** Without a location, silence this long means another visit. */

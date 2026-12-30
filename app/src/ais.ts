@@ -79,7 +79,10 @@ export const shipName = (s: AisMessage): string => s.name || mmsiText(s.mmsi);
 
 /** What it is, in words. */
 export function shipKind(s: AisMessage): string {
-  if (isBeacon(s)) return tr("distress beacon");
+  const beacon = isBeacon(s) && mmsiText(s.mmsi).slice(0, 3);
+  if (beacon === "970") return tr("rescue transponder (AIS-SART)");
+  if (beacon === "972") return tr("man overboard beacon (MOB)");
+  if (beacon === "974") return tr("ship's beacon (EPIRB)");
   if (s.kind === "base") return tr("shore station");
   if (s.kind === "aton") return tr("navigation mark");
   if (s.kind === "sar") return tr("rescue aircraft");
@@ -120,6 +123,11 @@ export function shipStatus(s: AisMessage): string | null {
       return tr("fishing");
     case 8:
       return tr("under sail");
+    // these two only the rescue beacons send
+    case 14:
+      return tr("alert");
+    case 15:
+      return isBeacon(s) ? tr("self-test") : null;
     default:
       return null;
   }

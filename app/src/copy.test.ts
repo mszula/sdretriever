@@ -45,7 +45,10 @@ test("a copy is read as it was written", () => {
     events: [{ id: 1, visit: T, at: T, kind: "new", emitterId: 1, freq: 98.3e6 }],
     aprs: [{ visit: T, call: "N0CALL", first: T, last: T }],
     devices: [{ visit: T, key: "a|1|", model: "a", count: 2, first: T, last: T, freqHz: 433.92e6, message: { model: "a" } }],
-    pictures: [{ visit: T, kind: "fax", hz: 7880e3, at: T, last: T + MIN, width: 1810, height: 900, whole: true, image: "data:image/webp;base64,UklGRg==" }],
+    pictures: [
+      { visit: T, kind: "fax", hz: 7880e3, at: T, last: T + MIN, width: 1810, height: 900, whole: true, image: "data:image/webp;base64,UklGRg==" },
+      { visit: T, kind: "lrpt", from: "Meteor-M N2-4", hz: 137.9e6, at: T, last: T + MIN, width: 392, height: 162, whole: true, image: "data:image/jpeg;base64,AAAA" },
+    ],
   };
   assert.deepEqual(readCopy(file(rows)), { rows, unread: 0 });
 });
@@ -162,6 +165,17 @@ test("NAVTEX in both: a message once, its better copy", () => {
   const copy = visit(m("FA12", "G*OD", T + MIN, 1), m("FE34", "ALSO", T + 2 * MIN, 0));
   assert.deepEqual(joinVisits(here, copy).navtex!.map((x) => [x.id, x.text, x.last]), [["FE34", "ALSO", T + 2 * MIN], ["FA12", "GOOD", T + MIN], [null, "END", T]]);
   const { rows, unread } = readCopy(file({ visits: [here, visit({ id: "FA12", last: T })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
+});
+
+test("SafetyNET in both: a message once, its whole copy", () => {
+  const m = (id: number, text: string, last: number, whole = true) => ({ hz: 1541.45e6, region: 1, id, kind: "warning", priority: 1, area: { shape: "circle", lat: 10, lon: -20, nm: 100 }, text, at: last - 1000, last, whole });
+  const visit = (...safetynet: object[]) => ({ id: T, start: T, last: T, safetynet }) as unknown as Visit;
+  const here = visit(m(7, "GALE", T));
+  const copy = visit(m(7, "GALE […]", T + MIN, false), m(8, "ALSO", T + 2 * MIN));
+  assert.deepEqual(joinVisits(here, copy).safetynet!.map((x) => [x.id, x.text, x.last]), [[8, "ALSO", T + 2 * MIN], [7, "GALE", T + MIN]]);
+  // an area that no page could draw
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ ...m(9, "BAD", T), area: { shape: "circle", lat: 10 } })] }));
   assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 

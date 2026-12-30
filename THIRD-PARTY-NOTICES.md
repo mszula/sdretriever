@@ -213,6 +213,12 @@ takes their licences from their sources.
 The map background comes from [OpenStreetMap](https://www.openstreetmap.org/copyright), (c) OpenStreetMap
 contributors, under the ODbL. It is loaded while the app runs and is not stored here.
 
+### Orbits
+
+The orbits of satellites come from [CelesTrak](https://celestrak.org), which takes them from the US Space Force's
+catalogue. They are fetched while the app runs, once the user asks for the passes, and are not stored here. The satellites'
+frequencies were checked in the [SatNOGS database](https://db.satnogs.org) of transmitters.
+
 ### Galileo's codes
 
 `dsp/src/galileo_e1.bin` holds the E1-B and E1-C primary codes of the European GNSS (Galileo) Open Service, from annex C
@@ -276,5 +282,7 @@ and where no specification is public, or it leaves a question open, they come fr
   [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), GPL-3.0. The constants of the RS41, the
   DFM, the M10 and the M20 come from them. Also [rdz_ttgo_sonde](https://github.com/dl9rdz/rdz_ttgo_sonde) and
   [sondedump](https://github.com/dbdexter-dev/sondedump)
+- The orbits of satellites: [python-sgp4](https://github.com/brandon-rhodes/python-sgp4) and
+  [Skyfield](https://github.com/skyfielders/python-skyfield). The app's results were compared with theirs.
 
 The names of radios, services and networks belong to their owners. This project is not affiliated with any of them.

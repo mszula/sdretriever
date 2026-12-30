@@ -1,4 +1,4 @@
-// Weather charts on the Radio comms screen: one as it comes in, and those received before.
+// Pictures received by radio: a weather chart as it comes in, and the charts and satellite pictures received before.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clock, num, tr } from "../i18n.ts";
 import { pictureKey, rgbaOf, type HeardPicture } from "../pictures.ts";
@@ -35,8 +35,8 @@ export function Picture({ label, foot, children }: { label: string; foot: ReactN
 }
 
 /** Those received before: `label` says what one is, `part` that it isn't whole, `earlier` how many more there are. */
-export function Gallery({ saved, label, part, file, earlier }: {
-  saved: HeardPicture[]; label: (p: HeardPicture) => string; part: string; file: string; earlier: (n: number) => string;
+export function Gallery({ saved, label, foot = (p) => khz(p.hz), part, file, earlier }: {
+  saved: HeardPicture[]; label: (p: HeardPicture) => string; /** What stands under one, before the time. */ foot?: (p: HeardPicture) => string; part?: string; file: string; earlier: (n: number) => string;
 }) {
   const more = saved.slice(LISTED);
   const grid = (all: HeardPicture[]) => (
@@ -47,8 +47,8 @@ export function Gallery({ saved, label, part, file, earlier }: {
           label={label(p)}
           foot={
             <>
-              {khz(p.hz)} · {[clock(p.at), !p.whole && part].filter(Boolean).join(", ")} ·{" "}
-              <a href={p.image} download={`${file}-${p.hz / 1e3}kHz-${new Date(p.at).toISOString().slice(0, 16).replace(":", "")}.webp`}>
+              {foot(p)} · {[clock(p.at), !p.whole && part].filter(Boolean).join(", ")} ·{" "}
+              <a href={p.image} download={`${file}-${p.hz / 1e3}kHz-${new Date(p.at).toISOString().slice(0, 16).replace(":", "")}.${/^data:image\/(\w+)/.exec(p.image)![1]}`}>
                 {tr("Save picture")}
               </a>
             </>

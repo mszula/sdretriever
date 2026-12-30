@@ -10,7 +10,10 @@ import { hamsStops } from "./hams.ts";
 import { faxStops } from "./fax.ts";
 import { DSC_HZ } from "./dsc.ts";
 import { navtexStops } from "./navtex.ts";
+import { regionById } from "./region.ts";
+import { safetynetStops } from "./safetynet.ts";
 import { SARSAT_HZ } from "./sarsat.ts";
+import { TRAILS_ROWS } from "./trails.ts";
 import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
 
@@ -274,6 +277,19 @@ test("ships calling each other on short waves", { skip }, async () => {
   ]);
 });
 
+test("SafetyNET in a recording of the satellite's channel", { skip }, async () => {
+  const opened = await play({ centerHz: 1541.45e6, sampleRate: 96_000, format: "ci8", samples: dsp.synth_safetynet(96_000, 0, 60) });
+  const [freqHz, ...more] = safetynetStops(opened);
+  assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz && !more.length, String(freqHz));
+  host.send({ type: "safetynet", freqHz });
+  const { summary } = await host.post("safetynet", 60_000, (m) => m.summary.messages.some((x) => x.whole));
+  const [m] = summary.messages.filter((x) => x.whole);
+  assert.deepEqual([m.region, m.id, m.kind, m.priority, m.area], [1, 2102, "warning", 2, { shape: "circle", lat: 48, lon: -20, nm: 300 }]);
+  assert.match(m.text, /^GALE WARNING\n/);
+  const [on] = summary.on_air;
+  assert.ok(on.hz === 1541.45e6 && Math.abs(on.off_hz - 1150) < 10 && on.db > 10, JSON.stringify(on));
+});
+
 test("who spoke on an inland waterway, by the signature after it", { skip }, async () => {
   await play({ centerHz: 156.45e6, sampleRate: 240_000, format: "ci8", samples: dsp.synth_signed(240_000, 50e3, "9244038075") });
   host.send({ type: "listen", freqHz: 156.5e6, settings: { mode: "nfm", bandwidthHz: 12_500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
@@ -372,6 +388,16 @@ test("distress beacons in a recording that holds their band", { skip }, async ()
   const { summary } = await host.post("sarsat", 15_000, (m) => m.summary.bursts > 0);
   const [b] = summary.beacons;
   assert.deepEqual([b.kind, b.mmsi, b.test, b.lat!.toFixed(3), b.lon!.toFixed(3), Math.round(b.hz / 100)], ["epirb", "261123456", false, "48.500", "-30.250", 4_060_372]);
+});
+
+test("meteors in a recording that holds the radar's frequency", { skip }, async () => {
+  const GRAVES_HZ = regionById("europe").echoes!.hz;
+  await play({ centerHz: GRAVES_HZ + 40e3, sampleRate: 240_000, format: "ci8", samples: dsp.synth_trails(240_000, GRAVES_HZ + 40e3, GRAVES_HZ, 0, 30) });
+  host.send({ type: "trails", freqHz: GRAVES_HZ });
+  const { news, strip } = await host.post("trails", 60_000, (m) => m.news.echoes.length > 0);
+  const [e] = news.echoes;
+  assert.ok(Math.abs(e.hz - GRAVES_HZ) < 50 && e.db > 13 && e.for_s < 10, JSON.stringify(e));
+  assert.equal(strip.length % TRAILS_ROWS, 0);
 });
 
 test("radio amateurs in a narrow recording", { skip }, async () => {

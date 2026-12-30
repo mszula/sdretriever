@@ -31,15 +31,18 @@ import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
+import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
+import type { SafetyMessage } from "./safetynet.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import { KEEP_PICTURES, pictureKey, type HeardPicture } from "./pictures.ts";
 import type { SstvPicture } from "./sstv.ts";
 import type { BeaconSaved } from "./sarsat.ts";
+import type { TrailsHeard } from "./trails.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -47,7 +50,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 64;
+export const RECOGNITION_VERSION = 66;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -169,6 +172,8 @@ export type Emitter = {
   lastSeen: number;
   /** How many analyses saw it. */
   seen: number;
+  /** The same by the hour, out of the visit's `looks`. */
+  hours?: HeardHours;
   radios: RadioId[];
   places: Sighting[];
   label?: string;
@@ -259,7 +264,7 @@ export type Shelf = {
   aprs: Map<string, AprsSaved>;
   /** Devices heard while monitoring, by IsmDevice.key. */
   devices: Map<string, SavedDevice>;
-  /** Weather charts, by pictureKey. */
+  /** Weather charts and pictures from satellites, by pictureKey. */
   pictures: Map<string, HeardPicture>;
 };
 
@@ -449,7 +454,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.safetynet || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.trails?.latest.length || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -585,12 +590,15 @@ export class Inventory {
     return i;
   }
 
-  /** Records an analysis. Writes to the database at most every 10 s per radio, unless `always`. */
-  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null, always = false): Promise<Recorded> {
+  /** Records an analysis of the band from `lo` to `hi`. Writes to the database at most every 10 s per radio, unless
+   *  `always`. */
+  async record(radio: RadioId, signals: DetectedSignal[], where: Position | null, always = false, [lo, hi]: [number, number] = [0, 0]): Promise<Recorded> {
     const now = Date.now();
     const last = this.lastSave.get(radio);
     if (!always && now - (last ?? 0) < SAVE_EVERY_MS) return { saved: false, confirmed: [], reappeared: [] };
     this.lastSave.set(radio, now);
+    // the hours of a recording are those of playing it
+    if (hi && this.visit?.recording === undefined) this.visit!.looks = addLook(this.visit!.looks, now, lo, hi);
     return (await this.keep(radio, signals, where, now, last)).out;
   }
 
@@ -649,6 +657,8 @@ export class Inventory {
       }
       e.lastSeen = now;
       e.seen += 1;
+      // two peaks of one signal are one look
+      if (!apart && !heard.has(e) && this.visit?.recording === undefined) e.hours = addHeard(e.hours, now);
       if (e.seen === CONFIRM_SEEN && !e.clockSpur) out.confirmed.push(e);
       if (!e.radios.includes(radio)) e.radios.push(radio);
       if (where) addPlace(e, where, s.peak_db);
@@ -920,13 +930,13 @@ export class Inventory {
     await tx.done;
   }
 
-  /** A picture as it stands; the oldest of the visit gives way when there are too many. */
+  /** A picture as it stands; the oldest of its kind in the visit gives way when there are too many. */
   async savePicture(p: HeardPicture) {
     const visit = this.visit!.id;
     const { pictures } = this.shelf;
     this.touch();
     pictures.set(pictureKey(p), p);
-    const extra = [...pictures.values()].sort((a, b) => b.last - a.last).slice(KEEP_PICTURES);
+    const extra = [...pictures.values()].filter((x) => x.kind === p.kind).sort((a, b) => b.last - a.last).slice(KEEP_PICTURES);
     const tx = this.db.transaction("pictures", "readwrite");
     void tx.store.put({ ...p, visit });
     for (const old of extra) {
@@ -964,6 +974,11 @@ export class Inventory {
     await this.updateVisit(this.visit!, { last: Date.now(), navtex });
   }
 
+  /** SafetyNET messages of the visit, as they stand. */
+  async saveSafetynet(safetynet: SafetyMessage[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), safetynet });
+  }
+
   /** Texts of the visit that were read while listening, as they stand. */
   async saveTeletype(teletype: TeletypeText[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), teletype });
@@ -987,6 +1002,12 @@ export class Inventory {
   /** Distress beacons heard in the visit, as they stand. */
   async saveSarsat(sarsat: BeaconSaved[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), sarsat });
+  }
+
+  /** Meteors counted in a visit, as they stand. */
+  async saveTrails(id: number, trails: TrailsHeard) {
+    const v = this.visits.get(id);
+    if (v) await this.updateVisit(v, { last: Date.now(), trails });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */
@@ -1095,6 +1116,8 @@ function mergeDab(old: DabReport | undefined, now: DabReport): DabReport {
     ensemble_id: now.ensemble_id ?? old.ensemble_id,
     services,
     tii: [...tii.values()].sort((a, b) => b.db - a.db),
+    // a capture too weak to read says nothing about it
+    ews: now.ews || old.ews,
   };
 }
 

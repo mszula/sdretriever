@@ -7,7 +7,7 @@
 //! This works at any MPX sample rate (filters scale with it) and does not name PTY codes:
 //! RDS (Europe) and RBDS (North America) use different tables, so naming belongs to the UI and its region.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
@@ -20,6 +20,8 @@ const REF_FS: f64 = 228e3; // tap counts below are for 228 kHz and scaled from t
 pub const RTPLUS_AID: u16 = 0x4BD7;
 /// The AID a station puts in a 3A group to say its 8A groups carry the TMC traffic service (Alert-C).
 pub const TMC_AID: u16 = 0xCD46;
+/// The programme type of an alarm, in RDS and in North America's RBDS alike.
+const ALARM: u8 = 31;
 const TITLE: u8 = 1;
 const ARTIST: u8 = 4;
 const BAND: u8 = 9;
@@ -253,6 +255,8 @@ pub struct Station {
     pub ps: String,
     pub rt: String,
     pub pty: Option<u8>,
+    /// The programme type of its latest groups is the alarm: it warns the public right now.
+    pub alarm: bool,
     pub tp: bool,
     pub ta: bool,
     /// Extended country code (RDS, group 1A), with the PI's country nibble it names the country; None when not sent.
@@ -296,6 +300,8 @@ pub struct Accumulator {
     rt_ab: Option<bool>,
     rt_end: Option<usize>,
     pty: HashMap<u8, u32>,
+    /// Of the latest groups.
+    ptys: VecDeque<u8>,
     tp: (u32, u32),
     ta: (u32, u32),
     ecc: HashMap<u8, u32>,
@@ -333,7 +339,12 @@ impl Accumulator {
             self.groups += 1;
             let (t, ver) = (g.b >> 12 & 0xF, g.b >> 11 & 1);
             *self.types.entry(format!("{t}{}", if ver == 0 { 'A' } else { 'B' })).or_default() += 1;
-            *self.pty.entry((g.b >> 5 & 0x1F) as u8).or_default() += 1;
+            let pty = (g.b >> 5 & 0x1F) as u8;
+            *self.pty.entry(pty).or_default() += 1;
+            self.ptys.push_back(pty);
+            if self.ptys.len() > 5 {
+                self.ptys.pop_front();
+            }
             if g.b >> 10 & 1 == 1 {
                 self.tp.0 += 1
             } else {
@@ -488,6 +499,7 @@ impl Accumulator {
             ps,
             rt: rt.trim_end().to_string(),
             pty: self.pty.iter().max_by_key(|(_, n)| **n).map(|(p, _)| *p),
+            alarm: self.ptys.iter().filter(|p| **p == ALARM).count() >= 4,
             tp: self.tp.0 > self.tp.1,
             ta: self.ta.0 > self.ta.1,
             ecc: self.ecc.iter().max_by_key(|(_, n)| **n).map(|(e, _)| *e),
@@ -682,6 +694,26 @@ mod tests {
         bare.add(&[g(0, 0, 0)]);
         let s = bare.station().expect("RDS");
         assert_eq!((s.ecc, s.pty_name, s.tmc), (None, None, false));
+    }
+
+    #[test]
+    fn an_alarm_is_what_the_latest_groups_say() {
+        let of = |pty: u16, n: usize| vec![Group { a: 0x3A01, b: 2 << 12 | pty << 5, c: None, d: None }; n];
+        let mut acc = Accumulator::new();
+        acc.add(&of(10, 500));
+        assert!(!acc.station().unwrap().alarm);
+        // one group misread
+        acc.add(&of(31, 1));
+        acc.add(&of(10, 1));
+        assert!(!acc.station().unwrap().alarm);
+        acc.add(&of(31, 6));
+        let s = acc.station().unwrap();
+        assert_eq!((s.alarm, s.pty), (true, Some(10)));
+        acc.add(&of(10, 3));
+        assert!(!acc.station().unwrap().alarm);
+        // a test of it has a type of its own
+        acc.add(&of(30, 9));
+        assert!(!acc.station().unwrap().alarm);
     }
 
     #[test]

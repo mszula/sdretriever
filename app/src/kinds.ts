@@ -18,6 +18,7 @@ import { isZwave } from "./zwave.ts";
 const LABELS: Record<string, string> = {
   aprs: "APRS",
   navtex: "NAVTEX",
+  safetynet: "SafetyNET",
   get fax() { return tr("Weather charts"); },
   ft8: "FT8",
   ft4: "FT4",
@@ -83,6 +84,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.stations.length > 0, "timecode");
     case "navtex":
       return one(m.summary.messages.some((x) => x.whole), "navtex");
+    case "safetynet":
+      return one(m.summary.messages.some((x) => x.whole), "safetynet");
     case "fax":
       return one(m.summary.pictures.some((p) => p.lines > 100), "fax");
     case "hams":

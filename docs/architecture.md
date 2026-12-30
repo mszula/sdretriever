@@ -80,6 +80,13 @@ is counted twice.
 - `recognition.ts` decides what to check next. `confirmed.ts` lets what a decoder read outweigh later guesses from
   looks.
 - `visits.ts` splits results into sessions, because another place has other stations on the same frequencies.
+- `hours.ts` counts how often each signal was heard, hour by hour. Every ten seconds the sweep's result is one look, so
+  silence is told from an hour in which nobody listened. `compare.ts` sets an earlier visit against this one, only where
+  both looked for at least a minute. A Z-Wave network's hours tell whether somebody is at home, so they are shown as its
+  devices' readings are: in the local build, or to the owner.
+- `passes.ts`: satellites worth waiting for and when they pass (`orbits.ts` is the mathematics). Their orbits come from
+  CelesTrak, one of the two outside services the app asks for anything; the other has the tiles of the maps. Never tell
+  them where the listener is.
 - `region.ts` holds what depends on the country, `bands.ts` the band plans, which give hints and never a name.
 - `copy.ts` reads the JSON export back. It only adds, and doesn't trust the file, which may be somebody else's.
 - `kept.ts` keeps recordings of IQ, in a database of their own, and `kinds.ts` one of each kind of signal if the user

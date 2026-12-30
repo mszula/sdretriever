@@ -22,6 +22,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Navigation satellites: GPS, Galileo, BeiDou, QZSS and SBAS on 1575.42 MHz, BeiDou also on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
+| Meteors, by the echoes of the radar GRAVES on 143.050 MHz (Europe): when, how long, how strong | `trails.rs` | `trails -- FILE.cs8 143 240e3 143.05` |
 
 The whole airband goes through one transform of 16384 bins, from which each open channel is cut out, so ten of them cost
 hardly more than one. A channel opens on its carrier: a line that holds most of the power around it, which VDL2 has not.
@@ -66,8 +67,11 @@ callsign (2,0), what the autopilot is set to (4,0), track, bank and speeds (5,0)
 number (6,0). Two things in an answer have to be guessed. The address is mixed with the checksum, so only aircraft
 that were heard with a good checksum before count. And nothing says which register came, so a register counts only
 when exactly one layout fits, its values are possible for an aircraft and they agree with the altitude and speed known
-already. A squawk has to come twice. The layouts were checked on published sample frames and on synthetic
-signals. The two recordings of 1090 MHz here have no aircraft close enough, and give no false one.
+already. A squawk has to come twice. An aircraft in an emergency (squawk 7500, 7600 or 7700, or one declared by ADS-B)
+goes to the journal and can raise a notification; while the app follows aircraft, only after ten seconds, because a
+pilot dialling a code passes through others. "Medical" alone raises none, as ambulance flights always send it. The
+layouts were checked on published sample frames and on synthetic signals. The two recordings of 1090 MHz here have no
+aircraft close enough, and give no false one.
 
 Transponders without Mode S still answer secondary radar in modes A and C: two framing pulses 20.3 µs apart and up
 to twelve code pulses between them, a squawk set by the pilot or, in reply to mode C, the altitude in Gillham's Gray
@@ -114,7 +118,24 @@ packet counter is a strip in every channel sent and a telemetry packet (14 × 3 
 strip, and a strip that did not come stays black. `msumr.rs` decodes the blocks as libjpeg decodes the same scan, to a
 level, which a test checks against libjpeg's own output. The card shows channels 2, 2 and 1 as red, green and blue
 (land green, sea dark, clouds white), or one channel in grey, at a quarter of its size; the latest pass's picture stays
-on the signal's card as a JPEG. Checked on synthetic passes only, like the rest of `meteor.rs`.
+on the signal's card as a JPEG, and those of all passes are on the Aviation page. Checked on synthetic passes only, like
+the rest of `meteor.rs`.
+
+When the passes come is worked out in the app, not in Rust. `orbits.ts` is SGP4 for orbits shorter than 225 minutes,
+from Spacetrack Report No. 3 with the later corrections, and finds when a satellite rises and sets over a place. Against
+python-sgp4 it stayed within a millimetre on 162 satellites, and against Skyfield within 0.4 s and 0.005° on 207
+risings, tops and settings. `passes.ts` holds the satellites worth waiting for: Meteor-M N2-3 and N2-4 with their
+pictures, the space station's APRS on 145.825 MHz, and SO-50 and AO-91, through which radio amateurs talk in FM. Their
+elements come from CelesTrak after the user has asked for the passes, five small files, and again when they are a day
+old. After an answer that is no file it asks nothing more for a quarter of an hour, as CelesTrak wants. The request
+names the satellites, and the listener's place (the browser's location, or coordinates or a locator typed in) stays in
+the browser.
+
+A satellite chosen from the list is received until it sets. FM voice is retuned for the Doppler shift in steps of 500 Hz
+(up to 10 kHz at 437 MHz); LRPT and APRS find their own carrier. A Meteor from which no frame has come in a minute while
+it is over 10° high is looked for on its other channel. With "Receive Meteor's pictures by itself" on, the app does this
+at every pass that gets 15° high, on a radio that is free or only scans, as long as the page is open. The passes and the
+reception have been tried on the demo only.
 
 Orbcomm sends SDPSK at 4800 symbols/s. `orbcomm.rs` finds its
 synchronisation packet, with the satellite's number, and counts the packets behind it whose Fletcher check holds. Both
@@ -204,3 +225,19 @@ band. On 1030 MHz the interrogations of secondary radar have their own pattern, 
 for mode C, a long one for mode S. A radar whose features fit none of these is a pulse radar and no more. It has been
 checked on synthetic radars only, with noise, a frequency offset, clock drift and sidelobes: no recording here has a
 real one.
+
+A meteor leaves a trail of ionised air some 100 km up, and for a moment, or for some seconds, VHF comes back from it. In
+Europe the French space surveillance radar GRAVES sends a steady carrier on 143.050 MHz around the clock, so far from most
+listeners that they hear it only that way. `trails.rs` counts those echoes. It isn't a decoder: nothing in an echo says
+that it is one, so the monitor on the Aviation page has to be started, and recognition never names a signal by it. The
+frequency depends on where the listener is, so it stands in `region.ts`; outside of Europe there is none.
+
+It looks at spectra of 64 ms, four times as often, 3.5 kHz to either side for the sake of the radio's clock. An echo begins
+with a line 13 dB over the noise and ends when nothing is left near it for a second. The meteor itself comes first,
+shifted by kilohertz, and goes to the trail it leaves. What doesn't count: lines that were there from the beginning, lines
+that last over 30 s or come back to where such a one was (aeroplanes, the radio's own), lines that drift (satellites),
+clicks, speech and data, and what comes at even times. Of a transmission so weak that the noise covers all but its carrier
+it makes an echo. On synthetic echoes that die away in 80 ms, 49 of 50 were found at 28 dBHz and
+all at 30; of those that take 30 ms, 25 at 30 dBHz and 47 at 33. Twenty minutes of noise gave none. Nobody has tried it on
+the air yet. The app counts how long it listened in each hour, so the chart shows echoes an hour also for hours that were
+only partly listened to.

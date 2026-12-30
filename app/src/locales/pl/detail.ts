@@ -278,6 +278,8 @@ export const detail: Dict = {
   "Identify now": "Rozpoznaj teraz",
   "Tuning…": "Stroję…",
   "Probably the radio's own interference, not a transmitter.": "Pewnie własne zakłócenie radia, nie nadajnik.",
+  "Not a transmitter. A power supply in the radio or near it makes this every {step}.": "To nie nadajnik. Zasilacz w radiu albo obok niego wytwarza to co {step}.",
+  "Power supply interference": "Zakłócenie z zasilacza",
   "Checked {ago}.": "Sprawdzony {ago}.",
   "Recognition is turned off in Settings.": "Rozpoznawanie jest wyłączone w Ustawieniach.",
   "Frequency": "Częstotliwość",

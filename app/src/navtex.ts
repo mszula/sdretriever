@@ -87,7 +87,10 @@ const SUBJECTS: Record<string, string> = {
   Z: msg("no messages"),
 };
 
-export const navtexSubject = (id: string | null): string | null => (id && SUBJECTS[id[1]] ? tr(SUBJECTS[id[1]]) : null);
+/** What a subject's letter stands for. */
+export const subjectOf = (letter: string): string | null => (SUBJECTS[letter] ? tr(SUBJECTS[letter]) : null);
+
+export const navtexSubject = (id: string | null): string | null => (id ? subjectOf(id[1]) : null);
 
 /** Those that no ship may turn off, and that are about lives: search and rescue, piracy, tsunamis. */
 export const isRescue = (id: string | null): boolean => id?.[1] === "D";

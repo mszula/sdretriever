@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { aircraftAlarm, aircraftAttitude, aircraftSpeeds, codeFacts, mergeAircraft, recent } from "./aircraft.ts";
+import { aircraftAlarm, aircraftAttitude, aircraftSpeeds, codeFacts, lastingEmergencies, mergeAircraft, recent } from "./aircraft.ts";
 import type { Aircraft } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -57,4 +57,17 @@ test("what an aircraft answers to radars: its code, air speeds and heading", () 
   // one saved before any of this was read, and one that gave its airspeed only
   assert.deepEqual([aircraftSpeeds(plane("bbbbbb", 1)), aircraftAttitude(plane("bbbbbb", 1)), aircraftAlarm(plane("bbbbbb", 1))], [["420 kt GS"], [], null]);
   assert.deepEqual(aircraftSpeeds({ ...a, speed_kt: 281, speed_kind: "IAS", true_kt: null, mach: null }), ["281 kt IAS"]);
+});
+
+test("an emergency counts when it lasts, not when a code is dialled past one", () => {
+  const since = new Map<string, number>();
+  const at = (last_s: number, squawk: string | null, emergency: "general" | "medical" | null = null) => lastingEmergencies(since, [{ ...plane("aaaaaa", 1), last_s, squawk, emergency }]).length;
+  // from 7000 to 7612 by way of 7600
+  assert.deepEqual([at(10, "7000"), at(12, "7600"), at(14, "7612"), at(40, "7612")], [0, 0, 0, 0]);
+  assert.deepEqual([at(50, "7700"), at(55, "7700"), at(60, "7700"), at(70, "7000")], [0, 0, 1, 0]);
+  // an aircraft out of range says nothing more
+  assert.deepEqual([at(80, "7700"), at(82, "7700"), at(82, "7700")], [0, 0, 0]);
+  // what ambulance flights always say
+  assert.deepEqual([at(100, "1234", "medical"), at(130, "1234", "medical")], [0, 0]);
+  assert.deepEqual([at(140, null, "general"), at(150, null, "general")], [0, 1]);
 });

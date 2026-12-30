@@ -1,6 +1,7 @@
 // The Content-Security-Policy of the published app. Everything SDRetriever shows was received from the air, so if a name
 // ever got into the page as markup, the policy is what keeps it from running. It allows the app's own files, the one
-// script written into index.html (by its hash), the tiles of the maps, and Umami when the build counts visits.
+// script written into index.html (by its hash), the tiles of the maps, the orbits of satellites, and Umami when the build
+// counts visits.
 //
 // The build adds it to dist/_headers, which Cloudflare reads, and `npm run preview` sends the same. The dev server sends
 // none, because Vite puts scripts of its own into the page.
@@ -10,7 +11,7 @@ import { join, resolve } from "node:path";
 
 import type { Plugin } from "vite";
 
-import { TILES } from "../src/project.ts";
+import { ORBITS, TILES } from "../src/project.ts";
 
 const NAME = "Content-Security-Policy";
 
@@ -29,7 +30,7 @@ export function policy(html: string, counter?: string): string {
     // pictures and sounds the app received or recorded are kept as blobs and data addresses
     "img-src": ["'self'", "data:", "blob:", new URL(TILES).origin],
     "media-src": ["'self'", "blob:"],
-    "connect-src": ["'self'", ...visits],
+    "connect-src": ["'self'", new URL(ORBITS).origin, ...visits],
     "object-src": ["'none'"],
     "base-uri": ["'none'"],
     "form-action": ["'none'"],

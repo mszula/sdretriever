@@ -14,8 +14,11 @@ import { joinHams } from "./hams.ts";
 import { joinSstv } from "./sstv.ts";
 import { joinDsc } from "./dsc.ts";
 import { joinSarsat } from "./sarsat.ts";
+import { joinTrails } from "./trails.ts";
 import { joinNavtex } from "./navtex.ts";
+import { joinSafetynet } from "./safetynet.ts";
 import { joinTeletype } from "./teletype.ts";
+import { joinHours, joinLooks } from "./hours.ts";
 import { isPictureUrl, type HeardPicture } from "./pictures.ts";
 import { stationKey } from "./timecode.ts";
 import type { Visit } from "./visits.ts";
@@ -59,7 +62,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.looks, listOf(isLooks)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -69,14 +72,16 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
     maybe(r.label, isText) &&
     maybe(r.note, isText) &&
     maybe(r.rds, isRow) &&
+    maybe(r.hours, listOf((h) => Array.isArray(h) && isTime(h[0]) && isNumber(h[1]))) &&
     maybe(r.identity, isIdentity),
   sessions: (r) => isTime(r.start),
   events: (r) => isTime(r.at) && isText(r.kind) && maybe(r.name, isText) && maybe(r.detail, isText) && maybe(r.freq, isNumber),
   aprs: (r) => isText(r.call) && isTime(r.first) && isTime(r.last),
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
   // the picture goes on the page as an address: nothing but what the app draws itself
-  pictures: (r) => r.kind === "fax" && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
+  pictures: (r) => (r.kind === "fax" || r.kind === "lrpt") && maybe(r.from, isText) && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
+const isLooks = (x: unknown) => isRow(x) && isTime(x.at) && [x.lo, x.hi, x.n].every(isNumber);
 const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last))(x.aircraft) && listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isHfdl = (x: unknown) =>
   isRow(x) &&
@@ -86,6 +91,14 @@ const isHfdl = (x: unknown) =>
   listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isNavtex = (x: unknown) => isRow(x) && (x.id === null || isText(x.id)) && isText(x.text) && [x.hz, x.chars, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
+const isArea = (x: unknown) =>
+  isRow(x) &&
+  ((x.shape === "navarea" && isNumber(x.number)) ||
+    (x.shape === "coast" && isNumber(x.number) && isText(x.coast) && isText(x.subject)) ||
+    (x.shape === "circle" && [x.lat, x.lon, x.nm].every(isNumber)) ||
+    (x.shape === "rectangle" && [x.lat, x.lon, x.north, x.east].every(isNumber)));
+const isSafetynet = (x: unknown) =>
+  isRow(x) && [x.kind, x.text].every(isText) && [x.hz, x.id, x.priority].every(isNumber) && (x.region === null || isNumber(x.region)) && (x.area === null || isArea(x.area)) && [x.at, x.last].every(isTime);
 const isTeletype = (x: unknown) => isRow(x) && isText(x.text) && maybe(x.kind, isText) && [x.hz, x.baud, x.shift, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
 const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every(isNumber) && [x.first, x.last].every(isTime);
 const isHam = (x: unknown) =>
@@ -99,6 +112,9 @@ const isBeacon = (x: unknown) =>
   isRow(x) && isText(x.id) && [x.hz, x.mid].every(isNumber) && [x.first, x.last].every(isTime) && listOf(isText)(x.nature) &&
   [x.lat, x.lon, x.within_m].every((v) => v === null || isNumber(v)) && [x.kind, x.mmsi, x.call, x.registration, x.icao, x.operator].every((v) => v === null || isText(v)) &&
   (x.altitude_m === null || (Array.isArray(x.altitude_m) && isNumber(x.altitude_m[0]) && (x.altitude_m[1] === null || isNumber(x.altitude_m[1]))));
+const isTrails = (x: unknown) =>
+  isRow(x) && isNumber(x.hz) && listOf((h) => isRow(h) && isTime(h.at) && [h.heard_s, h.echoes, h.long].every(isNumber))(x.hours) &&
+  listOf((e) => isRow(e) && isTime(e.at) && [e.for_s, e.hz, e.db].every(isNumber))(x.latest);
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
 
 const isDrawing = (image: unknown) => isText(image) && image.startsWith("data:image/jpeg;base64,");
@@ -196,13 +212,16 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const hfdl = joinHfdl(here.hfdl, copy.hfdl);
   const timecode = here.timecode && copy.timecode ? both(here.timecode, copy.timecode, stationKey) : (here.timecode ?? copy.timecode);
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
+  const safetynet = here.safetynet && copy.safetynet ? joinSafetynet(here.safetynet, copy.safetynet) : (here.safetynet ?? copy.safetynet);
   const teletype = here.teletype && copy.teletype ? joinTeletype(here.teletype, copy.teletype) : (here.teletype ?? copy.teletype);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
   const sstv = here.sstv && copy.sstv ? joinSstv(here.sstv, copy.sstv) : (here.sstv ?? copy.sstv);
   const dsc = here.dsc && copy.dsc ? joinDsc(here.dsc, copy.dsc) : (here.dsc ?? copy.dsc);
   const sarsat = here.sarsat && copy.sarsat ? joinSarsat(here.sarsat, copy.sarsat) : (here.sarsat ?? copy.sarsat);
+  const trails = here.trails && copy.trails ? joinTrails(here.trails, copy.trails) : (here.trails ?? copy.trails);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
+  const looks = here.looks && copy.looks ? joinLooks(here.looks, copy.looks) : (here.looks ?? copy.looks);
   return {
     ...joined(here, copy),
     // the user's word was given here
@@ -212,13 +231,16 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(hfdl && { hfdl }),
     ...(timecode && { timecode }),
     ...(navtex && { navtex }),
+    ...(safetynet && { safetynet }),
     ...(teletype && { teletype }),
     ...(hams && { hams }),
     ...(sstv && { sstv }),
     ...(dsc && { dsc }),
     ...(sarsat && { sarsat }),
+    ...(trails && { trails }),
     ...(ais && { ais }),
     ...(air && { air }),
+    ...(looks && { looks }),
   };
 }
 
@@ -241,6 +263,7 @@ export function joinEmitters(here: Emitter, copy: Emitter, version: number): Emi
     peakDb: Math.max(here.peakDb, copy.peakDb),
     firstSeen: Math.min(here.firstSeen, copy.firstSeen),
     seen: Math.max(here.seen, copy.seen),
+    ...(here.hours && copy.hours && { hours: joinHours(here.hours, copy.hours) }),
     radios: [...new Set([...here.radios, ...copy.radios])],
     places: joinPlaces(here.places, copy.places),
     identity: joinIdentities(here.identity, copy.identity, version),

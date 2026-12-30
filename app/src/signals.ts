@@ -2,6 +2,7 @@
 // with the band plan of the chosen region. Recognised transmitters the latest analysis missed stay in (`heardAt`).
 import { bandAt, type Band } from "./bands.ts";
 import { FAMILIES, type Family } from "./classes.ts";
+import { combOf, toothOf, type Comb } from "./combs.ts";
 import { tr } from "./i18n.ts";
 import type { Emitter, Identity } from "./inventory.ts";
 import type { DetectedSignal, RadioId, RdsStation } from "./radio/protocol.ts";
@@ -23,9 +24,11 @@ export type Entry = {
   rds?: RdsStation;
   /** Not in the inventory before this scan session. */
   isNew: boolean;
-  /** Looks like the radio's own line (its clock's, or `ownLine`) and nothing recognised it as a transmitter: hidden by
-   *  default. */
+  /** Looks like the radio's own line (its clock's, or `ownLine`) or a power supply's harmonic (`comb`), and nothing
+   *  recognised it as a transmitter: hidden by default. */
   spur: boolean;
+  /** The comb this is a tooth of (combs.ts). */
+  comb?: Comb;
   /** Recognised, not in the latest analysis: when the radio last found it (ms since the epoch). */
   heardAt?: number;
 };
@@ -50,8 +53,9 @@ function near(a: DetectedSignal, b: DetectedSignal): boolean {
   return (a.freq >= b.freq_lo - tol && a.freq <= b.freq_hi + tol) || (b.freq >= a.freq_lo - tol && b.freq <= a.freq_hi + tol);
 }
 
-function entryOf(r: RadioState, s: DetectedSignal, emitter: Emitter | undefined, sessionStart: number, plan: BandPlan): Entry {
+function entryOf(r: RadioState, s: DetectedSignal, emitter: Emitter | undefined, sessionStart: number, plan: BandPlan, comb: Comb | null): Entry {
   const identity = emitter?.identity;
+  const tooth = toothOf(comb, emitter) !== null;
   const family: Family = identity ? (identity.family as Family) in FAMILIES ? (identity.family as Family) : "unknown" : "pending";
   const band = plan === "on" ? bandAt(s.freq) : null;
   return {
@@ -64,7 +68,8 @@ function entryOf(r: RadioState, s: DetectedSignal, emitter: Emitter | undefined,
     identity,
     rds: emitter?.rds,
     isNew: !emitter || emitter.firstSeen >= sessionStart,
-    spur: (s.clock_spur || ownLine(emitter)) && !(identity && identity.family !== "unknown" && identity.family !== "carrier"),
+    spur: tooth || ((s.clock_spur || ownLine(emitter)) && !(identity && identity.family !== "unknown" && identity.family !== "carrier")),
+    comb: tooth ? comb! : undefined,
   };
 }
 
@@ -72,6 +77,7 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
   const out: Entry[] = [];
   for (const r of Object.values(radios)) {
     const mine: Entry[] = [];
+    const comb = combOf(r.id, store.inventory.emitters.values());
     // a wide station split by the detector into a few pieces is still one transmitter: one row for it
     const byEmitter = new Map<number, DetectedSignal>();
     const lone: DetectedSignal[] = [];
@@ -84,15 +90,15 @@ export function currentEntries(radios: Record<RadioId, RadioState>, sessionStart
       const prev = byEmitter.get(id);
       byEmitter.set(id, prev ? joined(prev, s) : s);
     }
-    for (const s of [...byEmitter.values(), ...lone]) mine.push(entryOf(r, s, store.inventory.match(s), sessionStart, plan));
+    for (const s of [...byEmitter.values(), ...lone]) mine.push(entryOf(r, s, store.inventory.match(s), sessionStart, plan, comb));
     // recognised transmitters the latest analysis missed stay listed; one found now under another name (a piece the
     // detector cut differently this time, saved on its own before anything recognised it) is this transmitter
     for (const h of r.held) {
       const emitter = store.inventory.emitters.get(h.emitterId);
       if (!emitter?.identity) continue;
       const i = mine.findIndex((e) => near(e.s, h.s));
-      if (i < 0) mine.push({ ...entryOf(r, h.s, emitter, sessionStart, plan), heardAt: h.at });
-      else if (!mine[i].identity) mine[i] = entryOf(r, mine[i].s, emitter, sessionStart, plan);
+      if (i < 0) mine.push({ ...entryOf(r, h.s, emitter, sessionStart, plan, comb), heardAt: h.at });
+      else if (!mine[i].identity) mine[i] = entryOf(r, mine[i].s, emitter, sessionStart, plan, comb);
     }
     out.push(...mine);
   }
