@@ -6,6 +6,7 @@ pub mod adsb;
 pub mod adsl;
 pub mod airband;
 pub mod ais;
+pub mod ale;
 pub mod am;
 pub mod aprs;
 pub mod atis;

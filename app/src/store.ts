@@ -2103,7 +2103,7 @@ class Store {
         if (l?.radio === id && l.freqHz === m.freqHz) {
           // of several stations the one nearest to the dial
           const [nearest] = m.texts.filter((t) => t.text.open).sort((a, b) => Math.abs(a.stationHz - l.freqHz) - Math.abs(b.stationHz - l.freqHz));
-          this.set({ listening: { ...l, typed: nearest && lastWords(nearest.text.text) } });
+          this.set({ listening: { ...l, typed: nearest && lastWords(nearest.text) } });
         }
         // the last ones come after the listening
         const before = this.inventory.visit?.teletype;

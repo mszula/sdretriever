@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { WrittenText } from "./radio/protocol.ts";
-import { addTeletype, joinTeletype, lastWords, wordsAMinute } from "./teletype.ts";
+import { addTeletype, joinTeletype, kindOf, lastWords, wordsAMinute } from "./teletype.ts";
 
 const NOON = 1_796_212_800_000;
 const HZ = 4583e3;
@@ -29,7 +29,15 @@ test("a station in Morse drifts, and stays the same one", () => {
   assert.equal(wordsAMinute(16.7), 20);
 });
 
+test("stations that call each other by themselves are at the dial", () => {
+  const ale = (text: string) => sent(text, { kind: "ale", baud: 125, shift_hz: 250, middle_hz: 31.25 });
+  const one = addTeletype(undefined, ale("THIS IS Q0TEST"), 14_109_031, NOON, NOON + 5_000);
+  const two = addTeletype(one, ale("THIS IS Q0TEST\nTO Q0TEST, THIS IS Q1TEST"), 14_108_969, NOON, NOON + 9_000);
+  assert.deepEqual(two?.map((t) => [kindOf(t), t.hz, t.text.split("\n").length]), [["ALE", 14_109_000, 2]]);
+});
+
 test("the end of a text on one line", () => {
-  assert.equal(lastWords("WEST 5 TO 6,\nGUSTS 8"), "WEST 5 TO 6, GUSTS 8");
-  assert.equal(lastWords("WEST 5 TO 6,\nGUSTS 8", 7), "…GUSTS 8");
+  assert.equal(lastWords(sent("WEST 5 TO 6,\nGUSTS 8")), "WEST 5 TO 6, GUSTS 8");
+  assert.equal(lastWords(sent("WEST 5 TO 6,\nGUSTS 8"), 7), "…GUSTS 8");
+  assert.equal(lastWords(sent("THIS IS Q0TEST\nTO Q0TEST, THIS IS Q1TEST", { kind: "ale" })), "TO Q0TEST, THIS IS Q1TEST");
 });

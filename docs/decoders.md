@@ -856,6 +856,7 @@ real one.
 | Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | Morse: what radio amateurs, their beacons and other stations send with one tone, up to six at once | `morse.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | PSK31 and PSK63: what radio amateurs type to each other, up to eight at once | `psk31.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
+| ALE, second generation: which station calls which on short waves, who says that it is there, messages to everybody | `ale.rs` | `written -- FILE.cs8 2.4 300e3 usb` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
@@ -1066,6 +1067,25 @@ written as \*. On synthetic signals every letter of PSK31 is right with the stat
 hundred at 13 dB and 81 at 15 dB; PSK63 has every letter at 6 dB and 97 in a hundred at 10 dB. A station is read beside
 one 25 dB stronger and 80 Hz away, and while it drifts by two hertz in ten seconds or fades. No real station has been heard
 yet.
+
+ALE (automatic link establishment, MIL-STD-188-141, appendix A) is how stations of short waves find each other without an
+operator: one calls another by its address on one channel after another until it answers, and says its own address now and
+then, so that the others know where it is heard. Coast guards, armies, aid organisations and radio amateurs use it; the
+channels of the amateurs' HFN net are from hflink.com, whose list is of 2019. Eight tones 250 Hz apart from 750 Hz up,
+125 a second, carry three bits each. A word is a kind and three characters, a Golay code makes 48 bits of its 24, and with
+one more it is sent three times in a row, 0.392 s for all. Later generations of ALE aren't read.
+
+`ale.rs` listens to the same sound, up to 125 Hz off the dial. The Golay code alone finds something in every third word of
+noise, so a word has to be there in its tones: 29 of the 49 have to be exactly those that it would be sent with, where
+noise has 14 and never had more than 24, and a transmission needs two words in step. A steady tone looks the same three
+times over too, so what has one tone 33 times or more is no word. Each transmission is a line in the words of the standard:
+`TO Q1TEST, THIS IS Q0TEST`, and `THIS WAS` when the station wants no answer. A \* stands where a part is missing, also when
+the end of an address couldn't be read. When a fade takes that end away altogether nothing shows it, and the address is
+short. A message to one station or a group is only mentioned; one to everybody (`@?@`, `@@?`) is written down. On synthetic
+signals 99 transmissions in a hundred are right with the station 8 dB under the noise in 3 kHz and 60 at 9 dB; with fades of
+16 dB every three seconds it takes 3 to 6 dB above the noise. The example of the Golay code in the standard (figure A-8) has
+other check bits than the rows that it adds up; the matrix and the polynomial agree with each other, and the decoder keeps
+to them. No real station has been heard yet.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

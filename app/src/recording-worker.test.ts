@@ -318,6 +318,22 @@ test("Morse, while listening to it", { skip }, async () => {
   }
 });
 
+test("ALE, who calls whom", { skip }, async () => {
+  const stations = new dsp.AleTransmitter(["Q0TEST>Q1TEST", "Q1TEST>Q0TEST:SEE YOU ON 14 MHZ"], 2, 48_000, 11e3);
+  await play({ centerHz: 14.098e6, sampleRate: 48_000, format: "ci8", samples: stations.next(25 * 48_000) });
+  stations.free();
+  host.send({ type: "listen", freqHz: 14_109e3, settings: { mode: "usb", bandwidthHz: 2_700, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  for (;;) {
+    const { texts } = await host.post("written", 60_000);
+    // the listening begins somewhere in a call, and what is meant for one station stays between the two
+    const lines = texts[0].text.text.split("\n");
+    if (!lines.includes("TO Q1TEST, THIS IS Q0TEST") || !lines.includes("TO Q0TEST, MESSAGE, THIS IS Q1TEST")) continue;
+    assert.deepEqual([texts.length, texts[0].text.kind, Math.round(texts[0].stationHz / 100) * 100], [1, "ale", 14_109e3]);
+    assert.ok(!texts[0].text.text.includes("SEE YOU"));
+    break;
+  }
+});
+
 test("PSK31, everybody in the sideband at once", { skip }, async () => {
   const texts = ["CQ CQ CQ de Q0TEST Q0TEST pse k\r\n", "Hello Max, my name is Eva. Q1TEST k\r\n"];
   const stations = new dsp.PskTransmitter(texts, 31.25, 48_000, Float64Array.from([11_000, 11_900]));

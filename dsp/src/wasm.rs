@@ -1971,6 +1971,29 @@ impl PskTransmitter {
     }
 }
 
+/// Stations that call each other by themselves (ALE), each of `lines` a transmission (`crate::ale::Sender`), again and again,
+/// as cs8: the dial of the upper sideband is `offset_hz` from the centre.
+#[wasm_bindgen]
+pub struct AleTransmitter {
+    inner: crate::ale::Sender,
+    offset_hz: f64,
+}
+
+#[wasm_bindgen]
+impl AleTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(lines: Vec<String>, pause_s: f64, fs: f64, offset_hz: f64) -> AleTransmitter {
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        AleTransmitter { inner: crate::ale::Sender::new(&lines, 6, pause_s, fs), offset_hz }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        let tones = self.inner.next(samples, self.offset_hz);
+        let x: Vec<Complex32> = tones.iter().map(|p| p.map_or(Complex32::default(), |p| Complex32::from_polar(0.3, p as f32))).collect();
+        to_cs8(&x)
+    }
+}
+
 /// Listening to every channel of the airband at once (radio/air-chain.ts).
 #[wasm_bindgen]
 pub struct AirbandListener {

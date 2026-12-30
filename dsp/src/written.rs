@@ -1,20 +1,21 @@
-//! Text that is sent as sound, written down while it is listened to: radioteletype, Morse and PSK31, each by its own
-//! decoder, all of them at once.
+//! Text that is sent as sound, written down while it is listened to: radioteletype, Morse, PSK31 and the calls of stations
+//! that link themselves (ALE), each by its own decoder, all of them at once.
 
 use serde::Serialize;
 
-use crate::{morse, psk31, rtty};
+use crate::{ale, morse, psk31, rtty};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Text {
     pub id: u32,
-    /// "rtty", "morse" or "psk".
+    /// "rtty", "morse", "psk" or "ale".
     pub kind: &'static str,
     /// Symbols a second. In Morse a symbol is a dot, and 1.2 words a minute make one a second.
     pub baud: f64,
     /// How far apart the tones are, by the usual number; 0 when there is only one.
     pub shift_hz: f64,
-    /// Where it is in the sound: the tone, or the middle between two.
+    /// Where it is in the sound: the tone, or the middle between two. Stations of ALE are known by where the dial is, so
+    /// with them it is how far off that they are.
     pub middle_hz: f64,
     /// `*` for a letter that was not clear.
     pub text: String,
@@ -25,7 +26,7 @@ pub struct Text {
     pub open: bool,
 }
 
-/// After this long without a letter a text is over, and at this length another one begins.
+/// After this long without a letter a text is over unless its kind takes longer, and at this length another one begins.
 const OVER_S: f64 = 20.0;
 const LONGEST: usize = 6_000;
 
@@ -44,6 +45,7 @@ pub struct Pages {
     rate: f64,
     /// Two that are closer than this are one station.
     apart_hz: f64,
+    pub over_s: f64,
     open: Vec<Page>,
     done: Vec<Text>,
     next_id: u32,
@@ -51,7 +53,7 @@ pub struct Pages {
 
 impl Pages {
     pub fn new(kind: &'static str, rate: f64, apart_hz: f64) -> Pages {
-        Pages { kind, rate, apart_hz, open: Vec::new(), done: Vec::new(), next_id: 0 }
+        Pages { kind, rate, apart_hz, over_s: OVER_S, open: Vec::new(), done: Vec::new(), next_id: 0 }
     }
 
     pub fn knows(&self, hz: f64) -> bool {
@@ -74,7 +76,7 @@ impl Pages {
 
     /// Ends the texts that are long, and those that nothing is added to.
     pub fn tidy(&mut self, now: u64) {
-        let long = OVER_S * self.rate;
+        let long = self.over_s * self.rate;
         self.close(now, |p| p.text.text.len() > LONGEST || (now - p.last) as f64 > long);
     }
 
@@ -110,17 +112,19 @@ pub struct Writer {
     rtty: rtty::Decoder,
     morse: morse::Decoder,
     psk: psk31::Decoder,
+    ale: ale::Decoder,
 }
 
 impl Writer {
     pub fn new(fs: f64) -> Writer {
-        Writer { rtty: rtty::Decoder::new(fs), morse: morse::Decoder::new(fs), psk: psk31::Decoder::new(fs) }
+        Writer { rtty: rtty::Decoder::new(fs), morse: morse::Decoder::new(fs), psk: psk31::Decoder::new(fs), ale: ale::Decoder::new(fs) }
     }
 
     pub fn push(&mut self, sound: &[f32]) {
         self.rtty.push(sound);
         self.morse.push(sound);
         self.psk.push(sound);
+        self.ale.push(sound);
     }
 
     /// The texts that have ended since the last call, and with `coming` those that are coming in, as they stand.
@@ -128,14 +132,16 @@ impl Writer {
         let mut out: Vec<Text> = std::iter::from_fn(|| self.rtty.take()).collect();
         out.extend(self.morse.take());
         out.extend(self.psk.take());
+        out.extend(self.ale.take());
         if coming {
             out.extend(self.rtty.text());
             out.extend(self.morse.texts());
             out.extend(self.psk.texts());
+            out.extend(self.ale.texts());
         }
         // each decoder counts its own
         for t in &mut out {
-            t.id = 4 * t.id + ["rtty", "morse", "psk"].iter().position(|k| *k == t.kind).unwrap_or(3) as u32;
+            t.id = 4 * t.id + ["rtty", "morse", "psk", "ale"].iter().position(|k| *k == t.kind).unwrap_or(3) as u32;
         }
         out
     }
@@ -145,6 +151,7 @@ impl Writer {
         self.rtty.end();
         self.morse.end();
         self.psk.end();
+        self.ale.end();
     }
 }
 
@@ -213,14 +220,17 @@ mod tests {
         add(900.0, psk31::Sender::new("CQ CQ de Q2TEST Q2TEST pse k\r\n", 31.25, FS).next(n));
         add(1_300.0, psk31::Sender::new("CQ CQ de Q3TEST Q3TEST pse k\r\n", 62.5, FS).next(n));
         x.iter_mut().zip(teletype.next(n)).for_each(|(x, phase)| *x += 0.1 * phase.sin() as f32);
+        // stations that link themselves take the whole sideband, so they come after the others
+        let mut link = ale::Sender::new(&["Q4TEST>Q5TEST", "Q5TEST>Q4TEST"], 6, 1.5, FS);
+        x.extend(link.next(20 * FS as usize, 0.0).iter().map(|p| p.map_or(0.0, |p| 0.1 * p.sin() as f32) + 0.01 * g.gauss()));
         let mut writer = Writer::new(FS);
         x.chunks(4_800).for_each(|part| writer.push(part));
         writer.end();
         let mut got = writer.take(true);
         got.sort_by(|a, b| a.middle_hz.total_cmp(&b.middle_hz));
         let short: Vec<_> = got.iter().map(|t| (t.kind, t.middle_hz.round(), t.open)).collect();
-        assert_eq!(short, [("morse", 600.0, false), ("psk", 900.0, false), ("psk", 1_300.0, false), ("rtty", 2_125.0, false)], "{got:?}");
-        for (t, call) in got.iter().zip(["Q1TEST Q1TEST", "Q2TEST Q2TEST", "Q3TEST Q3TEST", "Q0TEST Q0TEST"]) {
+        assert_eq!(short, [("ale", 0.0, false), ("morse", 600.0, false), ("psk", 900.0, false), ("psk", 1_300.0, false), ("rtty", 2_125.0, false)], "{got:?}");
+        for (t, call) in got.iter().zip(["TO Q5TEST, THIS IS Q4TEST\nTO Q4TEST, THIS IS Q5TEST", "Q1TEST Q1TEST", "Q2TEST Q2TEST", "Q3TEST Q3TEST", "Q0TEST Q0TEST"]) {
             assert!(t.text.contains(call), "{t:?}");
         }
         assert!(got.iter().all(|t| got.iter().filter(|o| o.id == t.id).count() == 1));
