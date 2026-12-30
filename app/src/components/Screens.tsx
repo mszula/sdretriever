@@ -379,8 +379,9 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
  *  multiplex. One that can't be watched (scrambled) is listed without a key. */
 function Channels({ channels, watching }: { channels: Channel[]; watching: Watching | null }) {
   const live = channels.filter((c) => c.live);
-  // said once over the list, not at every key
-  const why = live.length && !watching ? store.whyNotWatch(live[0].hz, live[0].widthHz) : null;
+  const blocked = new Map(live.map((c) => [c.key, watching ? null : store.whyNotWatch(c.system, c.hz, c.widthHz)]));
+  // said once over the list when it holds for all of them, else at those it holds for
+  const why = live.length && live.every((c) => blocked.get(c.key)) ? blocked.get(live[0].key) : null;
   return (
     <Part title={tr("Channels")} note={trn(channels.length, "{n} channel", "{n} channels")}>
       {why && <p className="t-small muted">{why}</p>}
@@ -393,11 +394,11 @@ function Channels({ channels, watching }: { channels: Channel[]; watching: Watch
             kind: "tv",
             ink: "tv",
             name,
-            sub: [channelNumber(c.service), c.service.now, c.service.scrambled && tr("scrambled")].filter(Boolean).join(", ") || undefined,
+            sub: [channelNumber(c.service), c.service.now, c.service.scrambled && tr("scrambled"), !why && blocked.get(c.key)].filter(Boolean).join(", ") || undefined,
             side: tvName(c.entry),
             now: playing || undefined,
             dim: !c.live || undefined,
-            lead: c.live ? <PlayKey watch playing={playing} name={name} disabled={!!why} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,
+            lead: c.live ? <PlayKey watch playing={playing} name={name} disabled={!!blocked.get(c.key)} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,
           };
         })}
       />

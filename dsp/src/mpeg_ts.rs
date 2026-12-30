@@ -57,6 +57,52 @@ pub struct Service {
     pub scrambled: bool,
 }
 
+/// A transport stream cut anywhere, as a demodulator in the radio itself hands it on: finds the packets in it, and what
+/// they say.
+#[derive(Default)]
+pub struct Packets {
+    pub demux: Demux,
+    buf: Vec<u8>,
+    /// Packets begin at the front of `buf`.
+    found: bool,
+    pub good: u32,
+    /// Those the demodulator could not put right.
+    pub bad: u32,
+}
+
+/// Sync bytes a packet apart that tell where packets begin: by chance they would stand so once in 10^12 bytes.
+const IN_A_ROW: usize = 5;
+
+impl Packets {
+    pub fn push(&mut self, stream: &[u8]) {
+        self.buf.extend_from_slice(stream);
+        let mut at = 0;
+        loop {
+            if !self.found {
+                let last = self.buf.len().saturating_sub((IN_A_ROW - 1) * PACKET);
+                let start = (at..last).find(|&i| (0..IN_A_ROW).all(|k| self.buf[i + k * PACKET] == 0x47));
+                self.found = start.is_some();
+                at = start.unwrap_or(at.max(last));
+            }
+            let Some(p) = self.buf.get(at..at + PACKET).filter(|_| self.found) else { break };
+            if p[0] != 0x47 {
+                // some bytes were lost: from the next one on
+                self.found = false;
+                at += 1;
+                continue;
+            }
+            if p[1] & 0x80 == 0 {
+                self.good += 1;
+            } else {
+                self.bad += 1;
+            }
+            self.demux.push(p);
+            at += PACKET;
+        }
+        self.buf.drain(..at);
+    }
+}
+
 #[derive(Default)]
 struct Assembler {
     buf: Vec<u8>,

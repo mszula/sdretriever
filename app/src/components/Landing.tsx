@@ -6,11 +6,13 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { bareStick, playAir } from "../air.ts";
 import { heat } from "../heat.ts";
 import { getLang, tr, type Lang } from "../i18n.ts";
+import type { PortaPackState } from "../portapack.ts";
 import { COFFEE, REPO } from "../project.ts";
 import { href, linkTo } from "../router.ts";
 import { Footer, Languages, Out, Radios, Recognises, Support } from "./About.tsx";
 import { CHIN, EAR, HEAD, Logo, Mark, MUZZLE, NOSE } from "./Mark.tsx";
 import { Sign, Stick } from "./Pictures.tsx";
+import { PortaPackLine } from "./PortaPack.tsx";
 
 export type Ways = {
   /** Whether the browser can talk to a radio. */
@@ -18,6 +20,9 @@ export type Ways = {
   /** What is there to go back to: the app with a radio at work, or only what it heard before. */
   back: "app" | "results" | false;
   onConnect?: () => void;
+  /** A HackRF that shows its PortaPack's menu, and what switches it over. */
+  portapack?: PortaPackState;
+  onSwitch?: () => void;
   onDemo?: () => void;
 };
 
@@ -71,7 +76,7 @@ function DemoKey({ back, onDemo, className, text }: Ways & { className: string; 
 }
 
 function Hero({ arrived, ...ways }: Ways & { arrived: boolean }) {
-  const { usb, back, onConnect } = ways;
+  const { usb, back, onConnect, portapack, onSwitch } = ways;
   const ref = useRef<HTMLElement>(null);
   useEffect(() => playAir(ref.current!, heat(ref.current!), arrived), []);
   useEffect(() => {
@@ -113,6 +118,11 @@ function Hero({ arrived, ...ways }: Ways & { arrived: boolean }) {
             </a>
           )}
         </div>
+        {portapack && back !== "app" && (
+          <p className="small">
+            <PortaPackLine state={portapack} onSwitch={() => onSwitch?.()} onConnect={() => onConnect?.()} />
+          </p>
+        )}
         {!usb && back !== "app" && <p className="small">{tr("This browser can't talk to USB radios. Open SDRetriever in Chrome or Edge on a computer.")}</p>}
       </div>
       <div className="air-band" aria-hidden="true">

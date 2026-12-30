@@ -1,5 +1,6 @@
 // An RTL-SDR stick made up for tests, at the level of USB: it understands the registers that set the R820T's
-// frequency and gain and the RTL2832U's sample rate, and samples a made-up band at them.
+// frequency and gain and the RTL2832U's sample rate, and samples a made-up band at them. Taken out of its mode for
+// samples it demodulates DVB-T, if there is a multiplex where it is tuned and it is set up for its width.
 import { FakeUsb, noise } from "./fake-usb.ts";
 import type { VirtualTime } from "./virtual-time.ts";
 
@@ -17,10 +18,17 @@ const reversed = (b: number) => {
 /** A signal at a place in the band: int8 IQ, over and over, heard when the stick is tuned to `centerHz` at `fs`. */
 export type OnAir = { centerHz: number; fs: number; cs8: Uint8Array };
 
+/** A DVB-T multiplex: its channel, the TPS (as DvbtSignal has them), its transport stream over and over at `bytesPerMs`. */
+export type Multiplex = { centerHz: number; widthHz: number; tps: number[]; stream: Uint8Array; bytesPerMs: number };
+
 export class FakeRtlSdr extends FakeUsb {
   /** RMS of the samples (of 127.5) at a gain of 30 dB. */
   loudness: (hz: number) => number = () => 4;
   onAir: OnAir[] = [];
+  multiplex: Multiplex | null = null;
+  /** The demodulator's registers as last written, page << 8 | address. */
+  readonly demod = new Map<number, number>();
+  private streamed = 0;
   private readonly regs = new Uint8Array(32);
   private readonly system = new Map<number, number>();
   private pointer = 0;
@@ -58,6 +66,30 @@ export class FakeRtlSdr extends FakeUsb {
     return (2 * XTAL * n) / 2 ** ((this.regs[0x10] >> 5) + 1) - IF_HZ;
   }
 
+  /** Set up to demodulate, not to pass samples on. */
+  private get receiving(): boolean {
+    return this.demod.get(0x019) === 0x20;
+  }
+
+  /** It decodes the multiplex: tuned to it with the intermediate frequency of the width, sampling at the channel's rate. */
+  private get locked(): boolean {
+    const m = this.multiplex;
+    if (!m || !this.receiving) return false;
+    const field = (reg: number, n: number) => Array.from({ length: n }, (_, i) => this.demod.get(reg + i) ?? 0).reduce((v, b) => v * 256 + b, 0);
+    const ifHz = ((2 ** 22 - (field(0x119, 3) & 0x3fffff)) * XTAL) / 2 ** 22;
+    const rate = (XTAL * 7 * 2 ** 22) / ((field(0x19f, 4) >>> 2) & 0x3ffffff);
+    return Math.abs(this.frequency + IF_HZ - ifHz - m.centerHz) < 5e3 && Math.abs(rate / 8 - m.widthHz) < 1;
+  }
+
+  /** What the demodulator says of its state, over what was written. */
+  private status(reg: number): number | undefined {
+    const m = this.multiplex;
+    if (!m || !this.locked) return reg === 0x351 ? 2 << 3 : undefined;
+    const [constellation, hierarchy, hp, lp, guard, mode] = m.tps;
+    // the last two: noise 22.2 dB under a signal in 64-QAM
+    return { 0x351: (11 << 3) | (mode << 2) | guard, 0x33c: (hierarchy << 4) | (constellation << 2), 0x33d: (hp << 3) | lp, 0x40c: 0x03, 0x40d: 0xf2 }[reg];
+  }
+
   protected control(setup: USBControlTransferParameters, out: Uint8Array | null, length: number): Uint8Array {
     const { value, index } = setup;
     if (out) {
@@ -67,6 +99,7 @@ export class FakeRtlSdr extends FakeUsb {
       } else if (index === 0x11 && value >> 8 === 0x9f) this.ratio[0] = (out[0] << 8) | out[1];
       else if (index === 0x11 && value >> 8 === 0xa1) this.ratio[1] = (out[0] << 8) | out[1];
       else if (index === 0x210) this.system.set(value, out[0]);
+      if (index >> 4 === 1 && (value & 0xff) === 0x20) out.forEach((b, i) => this.demod.set(((index & 15) << 8) | ((value >> 8) + i), b));
       return out;
     }
     const b = new Uint8Array(length);
@@ -75,6 +108,11 @@ export class FakeRtlSdr extends FakeUsb {
       const status = [reversed(0x69), 0, 0x40, 0, 0x25];
       for (let i = 0; i < length; i++) b[i] = reversed(status[this.pointer + i] ?? this.regs[this.pointer + i] ?? 0);
     } else if (index === 0x200) b[0] = this.system.get(value) ?? 0;
+    else if (index < 5 && (value & 0xff) === 0x20)
+      for (let i = 0; i < length; i++) {
+        const reg = (index << 8) | ((value >> 8) + i);
+        b[i] = this.status(reg) ?? this.demod.get(reg) ?? 0;
+      }
     return b;
   }
 
@@ -88,11 +126,18 @@ export class FakeRtlSdr extends FakeUsb {
   }
 
   protected bytesPerMs(): number {
+    if (this.receiving) return this.locked ? this.multiplex!.bytesPerMs : 0;
     return (2 * this.sampleRate) / 1000;
   }
 
   protected samples(length: number): Uint8Array {
     const b = new Uint8Array(length);
+    if (this.receiving) {
+      // null: off the air since the transfer began
+      const stream = this.multiplex?.stream;
+      if (stream) for (let i = 0; i < length; i++) b[i] = stream[this.streamed++ % stream.length];
+      return b;
+    }
     const amp = 10 ** ((this.gain - 30) / 20);
     const { frequency, sampleRate } = this;
     const s = this.onAir.find((x) => Math.abs(x.centerHz - frequency) < 1000 && Math.abs(x.fs - sampleRate) < 100);

@@ -128,6 +128,17 @@ async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<I
       Float64Array.from(m.targets, (t) => t.widthHz),
       m.targets.map((t) => t.key),
     ) as Identified[];
+  // nor is a transport stream
+  if (m.dvbt?.tps)
+    return identifier.identify_packets(
+      cs8,
+      Uint8Array.from(m.dvbt.tps),
+      m.dvbt.seconds,
+      m.centerHz,
+      m.dvbt.widthHz,
+      Float64Array.from(m.targets, (t) => t.widthHz),
+      m.targets.map((t) => t.key),
+    ) as Identified[];
   const results = identifier.identify(
     cs8,
     m.sampleRate,

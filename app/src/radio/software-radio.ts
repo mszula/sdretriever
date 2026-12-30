@@ -9,10 +9,12 @@ import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, 
 import { filling, PULSE_RMS, settled, type Band, type OnData, type Tuning } from "./reception.ts";
 import { STATE, type Kind, type Session } from "./sessions.ts";
 import { aside, inGap, SOFTWARE_FROM_HZ, type Range } from "./spec.ts";
-import { deadline, level, STEP_TIMEOUT_MS, Stalled, type SoftwareRadio, type Tuner } from "./tuner.ts";
+import { deadline, level, STEP_TIMEOUT_MS, Stalled, type DvbtReceiver, type DvbtSignal, type SoftwareRadio, type Tuner } from "./tuner.ts";
 import { TunerGain } from "./tuner-gain.ts";
 
 const PREVIEW_MS = 500;
+/** How often the radio's own demodulator is asked how well it receives. */
+const SIGNAL_MS = 1000;
 const OPEN_TIMEOUT_MS = 6000; // init and tuner calibration, a few hundred transfers
 /** Bins of the grid that spectra land on before any sweep. */
 const LIVE_BIN_HZ = 25_000;
@@ -492,9 +494,73 @@ class SoftwareWorker extends RadioWorker<At> {
     return true;
   }
 
+  // ---------- DVB-T by the radio's own demodulator ----------
+
+  protected override async capture(c: Capture) {
+    if (c.dvbtHz === undefined) return super.capture(c);
+    const rx = (await this.device()).dvbt;
+    if (!rx) throw new Error(`${this.radio.label} has no DVB-T receiver`);
+    const parts: Uint8Array[] = [];
+    let tps: DvbtSignal["tps"] | null = null;
+    let seconds = 0;
+    await this.demodulating(async (t) => {
+      if (!(await rx.tune(radioHz(c.centerHz, this.clock), c.dvbtHz!))) return;
+      let from = 0;
+      await this.read(t, (b) => {
+        if (!this.usb) return false;
+        const now = performance.now();
+        from ||= now;
+        seconds = (now - from) / 1000;
+        parts.push(b);
+        return seconds < c.seconds;
+      });
+      // asked at the end: by now it has read them many times over
+      tps = (await rx.signal())?.tps ?? null;
+    });
+    const cs8 = joined(parts);
+    post({ type: "capture", id: c.id, cs8, sampleRate: 0, centerHz: c.centerHz, vga: 0, rms: 0, dvbt: { widthHz: c.dvbtHz, seconds, tps } }, [cs8]);
+  }
+
+  /** Watching: the transport stream to `s` until a stop or another session replaces it. */
+  private async receive(s: Session, { widthHz, begin, push }: NonNullable<Session["packets"]>, rx: DvbtReceiver) {
+    await this.demodulating(async (t) => {
+      const hz = s.tv!.freqHz;
+      if (!(await rx.tune(radioHz(hz, this.clock), widthHz))) throw new Error(`no DVB-T signal on ${hz / 1e6} MHz`);
+      if (this.session !== s) return;
+      begin();
+      let merDb: number | null = null;
+      let asked = 0;
+      await this.read(t, (b) => {
+        if (this.session !== s || !this.usb) return false;
+        const now = performance.now();
+        if (now - asked > SIGNAL_MS) {
+          asked = now;
+          // beside the stream: the next piece goes with what it says; if it fails, so does the stream
+          rx.signal().then((v) => (merDb = v?.cnrDb ?? null), () => {});
+        }
+        push(b, merDb);
+        return true;
+      });
+    });
+  }
+
+  /** `f` with the radio's own demodulator at work; the radio is opened again after it, as that is the only way back to
+   *  samples. */
+  private async demodulating(f: (t: Tuner) => Promise<void>) {
+    const t = await this.device();
+    this.sweepReady = false;
+    try {
+      await f(t);
+    } finally {
+      if (this.usb) await this.reopen();
+    }
+  }
+
   /** The radio tuned for `s`, its samples to the decoder until a stop or another session replaces it. */
   private async runSession(s: Session) {
     try {
+      const { dvbt } = await this.device();
+      if (s.packets && dvbt) return await this.receive(s, s.packets, dvbt);
       const at = await this.tune(s.tuning());
       if (this.session !== s) return;
       s.begin(at);
@@ -518,6 +584,16 @@ class SoftwareWorker extends RadioWorker<At> {
     s.free(replaced);
     if (!replaced && !s.stopped) post(STATE[s.kind](null));
   }
+}
+
+function joined(parts: Uint8Array[]): ArrayBuffer {
+  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  return all.buffer;
 }
 
 /** Step centres over lo..hi, leaving out steps that touch none of the focus bands or lie wholly in a skipped one, and

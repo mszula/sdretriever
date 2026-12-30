@@ -845,3 +845,90 @@
 217026.849 send {"type":"close"}
 217045.829 usb: 16 commands, 0 reads, 249bf19fdf
 217050.329 post type=closed
+== DVB-T by the stick's own demodulator: a channel, one with nothing on it, and the sweep again
+217050.329 send {"type":"open","vendorId":3034,"productId":10296,"serial":"fake","nth":0}
+217050.329 usb: 189 commands, 0 reads, c7ecc03444
+217103.079 post type=opened name=RTL-SDR detail=RTL2838UHIDIR minHz=24000000 maxHz=1766000000
+217103.079 send {"type":"scan","settings":{"loMhz":88,"hiMhz":112,"binHz":100000,"hackrf":{"lna":24,"vga":16,"amp":false,"auto":true},"rtlGain":null}}
+217103.079 usb: 10 commands, 0 reads, 9fffa64c7d
+217105.579 post type=grid grid=…
+217105.579 usb: 22 commands, 1 reads, 8523001728
+217131.559 post type=row row=[Float32Array 3840] partial=true progress=0.07143 atHz=88912000 sweep=0 sweepMs=25.98 mbps=0
+217131.559 usb: 168 commands, 13 reads, 12b014714f
+217439.799 post type=row row=[Float32Array 3840] partial=false sweep=1 sweepMs=334.2 mbps=2.745
+217439.799 usb: 1 commands, 0 reads, 7fe4581119
+217439.799 send {"type":"capture","id":15,"centerHz":666000000,"sampleRate":9142857.142857144,"seconds":1,"dvbtHz":8000000}
+217440.049 usb: 512 commands, 24 reads, 3fd0739fab
+218906.396 post type=capture id=15 cs8=[ArrayBuffer 2621440] sampleRate=0 centerHz=666000000 vga=0 rms=0 dvbt=…
+218906.396 usb: 1 commands, 0 reads, 5016f935d2
+218906.396 send {"type":"capture","id":16,"centerHz":674000000,"sampleRate":9142857.142857144,"seconds":1,"dvbtHz":8000000}
+218906.646 usb: 31 commands, 1 reads, acd6aa6238
+218934.876 post type=row row=[Float32Array 3840] partial=true progress=0.1429 atHz=90736000 sweep=1 sweepMs=49.46 mbps=0
+218934.876 usb: 510 commands, 0 reads, f3040b256f
+220568.626 post type=capture id=16 cs8=[ArrayBuffer 0] sampleRate=0 centerHz=674000000 vga=0 rms=0 dvbt=…
+220568.626 usb: 1 commands, 0 reads, 5016f935d2
+220568.626 send {"type":"capture","id":17,"centerHz":666000000,"sampleRate":8000000,"seconds":1,"dvbtHz":7000000}
+220568.876 usb: 31 commands, 1 reads, cabc0b149e
+220597.106 post type=row row=[Float32Array 3840] partial=true progress=0.2143 atHz=92560000 sweep=1 sweepMs=75.44 mbps=0
+220597.106 usb: 510 commands, 0 reads, 6965941396
+222230.856 post type=capture id=17 cs8=[ArrayBuffer 0] sampleRate=0 centerHz=666000000 vga=0 rms=0 dvbt=…
+222230.856 usb: 32 commands, 1 reads, 06cf9404b9
+222259.336 post type=row row=[Float32Array 3840] partial=true progress=0.2857 atHz=94384000 sweep=1 sweepMs=101.4 mbps=0
+222259.336 usb: 135 commands, 10 reads, cc0094ed30
+222497.886 post type=row row=[Float32Array 3840] partial=false sweep=2 sweepMs=340.0 mbps=2.699
+222497.886 usb: 1 commands, 0 reads, 7fe4581119
+== watching it, another programme, and the end
+222497.886 send {"type":"watch","system":"dvbt","freqHz":666000000,"widthHz":8000000,"service":null}
+222498.136 usb: 323 commands, 1 reads, 241a73af5e
+222699.366 post type=watching freqHz=666000000
+222699.366 usb: 3 commands, 4 reads, f5454a7c64
+222752.545 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+222752.545 usb: 0 commands, 1 reads, d3713c7e82
+222752.545 send {"type":"watch","system":"dvbt","freqHz":666000000,"widthHz":8000000,"service":769}
+222752.795 usb: 2 commands, 9 reads, 010154a153
+223279.336 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+223279.336 usb: 3 commands, 10 reads, fb7c3f6684
+223806.126 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+223806.126 usb: 0 commands, 9 reads, 40d2c325a7
+224252.545 send {"type":"stopWatch"}
+224438.274 usb: 216 commands, 1 reads, 13d5a82ec7
+224519.004 post type=row row=[Float32Array 3840] partial=true progress=0.1429 atHz=90736000 sweep=2 sweepMs=49.46 mbps=0
+224519.004 usb: 157 commands, 12 reads, 44590954a6
+224804.014 post type=row row=[Float32Array 3840] partial=false sweep=3 sweepMs=334.5 mbps=2.743
+224804.014 usb: 1 commands, 0 reads, 7fe4581119
+== watching where there is nothing, and what goes off the air
+224804.014 send {"type":"watch","system":"dvbt","freqHz":500000000,"widthHz":8000000,"service":null}
+224804.264 usb: 521 commands, 1 reads, 70a2681a36
+226461.244 post type=watching freqHz=null
+226461.244 post type=error message=RTL-SDR: no DVB-T signal on 500 MHz
+226461.244 usb: 32 commands, 1 reads, db31b56649
+226489.724 post type=row row=[Float32Array 3840] partial=true progress=0.1429 atHz=90736000 sweep=3 sweepMs=49.46 mbps=0
+226489.724 usb: 157 commands, 12 reads, 44590954a6
+226774.734 post type=row row=[Float32Array 3840] partial=false sweep=4 sweepMs=334.5 mbps=2.743
+226774.734 usb: 1 commands, 0 reads, 7fe4581119
+226774.734 send {"type":"watch","system":"dvbt","freqHz":666000000,"widthHz":8000000,"service":null}
+226774.984 usb: 323 commands, 1 reads, 241a73af5e
+226976.214 post type=watching freqHz=666000000
+226976.214 usb: 3 commands, 4 reads, f5454a7c64
+227029.393 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+227029.393 usb: 2 commands, 10 reads, 1d4dd6fc61
+227556.183 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+227556.183 usb: 3 commands, 10 reads, fb7c3f6684
+228082.974 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+228082.974 usb: 0 commands, 10 reads, 77bf9f406e
+228609.764 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+228609.764 usb: 3 commands, 10 reads, 8eabad4c54
+229136.554 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+229136.554 usb: 0 commands, 10 reads, 77bf9f406e
+229663.344 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
+229663.344 usb: 874 commands, 4 reads, b03a23da13
+235713.964 post type=watching freqHz=null
+235713.964 post type=error message=RTL-SDR: no DVB-T signal on 666 MHz
+235713.964 usb: 32 commands, 1 reads, db31b56649
+235742.444 post type=row row=[Float32Array 3840] partial=true progress=0.1429 atHz=90736000 sweep=4 sweepMs=49.46 mbps=0
+235742.444 usb: 157 commands, 12 reads, 44590954a6
+236027.454 post type=row row=[Float32Array 3840] partial=false sweep=5 sweepMs=334.5 mbps=2.743
+236027.454 usb: 1 commands, 0 reads, 7fe4581119
+236027.454 send {"type":"close"}
+236027.704 usb: 27 commands, 1 reads, a302cabeef
+236055.434 post type=closed

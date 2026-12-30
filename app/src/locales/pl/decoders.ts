@@ -627,6 +627,7 @@ export const decoders: Dict = {
   "{n} radar": { one: "{n} radar", few: "{n} radary", many: "{n} radarów", other: "{n} radaru" },
   "{n} TPS frame": { one: "{n} ramka TPS", few: "{n} ramki TPS", many: "{n} ramek TPS", other: "{n} ramki TPS" },
   "{n} TMCC frame": { one: "{n} ramka TMCC", few: "{n} ramki TMCC", many: "{n} ramek TMCC", other: "{n} ramki TMCC" },
+  "Received by the radio's own DVB-T demodulator, {detail}": "Odebrane przez własny demodulator DVB-T radia, {detail}",
   "{n} field sync, 24.2 ms apart": { one: "{n} synchronizacja pola, co 24,2 ms", few: "{n} synchronizacje pól, co 24,2 ms", many: "{n} synchronizacji pól, co 24,2 ms", other: "{n} synchronizacji pola, co 24,2 ms" },
   "{n} frame header": { one: "{n} nagłówek ramki", few: "{n} nagłówki ramek", many: "{n} nagłówków ramek", other: "{n} nagłówka ramki" },
   "pilot {db} dB above the signal": "pilot {db} dB nad sygnałem",

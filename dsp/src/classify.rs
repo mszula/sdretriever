@@ -829,7 +829,9 @@ pub fn confirm_dvbt(c: &mut Classification, r: &crate::dvbt::Report) {
     c.class = "dvbt";
     c.family = "tv";
     c.confidence = 0.99;
-    c.evidence.push(ev_d("dvbt_tps", r.frames as f32, format!("{}, {}, {}", r.mode, r.constellation, r.code_rate)));
+    // none counted: the radio's own demodulator read them
+    let key = if r.frames > 0 { "dvbt_tps" } else { "dvbt_demodulator" };
+    c.evidence.push(ev_d(key, r.frames as f32, format!("{}, {}, {}", r.mode, r.constellation, r.code_rate)));
     // transport stream packets whose RS check held: the data itself came through
     if let Some(d) = r.data.as_ref().filter(|d| d.packets > 0) {
         c.evidence.push(ev_d("dvbt_packets", d.packets as f32, (d.packets + d.bad_packets).to_string()));

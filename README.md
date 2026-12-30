@@ -68,6 +68,9 @@ The first run takes a few minutes, because it downloads rtl_433 and compiles it 
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, FT8 and WSPR, time signals; no DAB, ACARS, aircraft or radiosondes |
 
+A HackRF with a PortaPack that shows its own menu (Mayhem) is no radio to the browser. If yours is missing from the list,
+close the list and the app offers to switch it to HackRF mode.
+
 You can connect several radios at once. A task goes to whichever one is free and can do it, so an RTL-SDR can play a
 station while the HackRF keeps scanning.
 
@@ -76,7 +79,7 @@ station while the HackRF keeps scanning.
 | Group | Signals | What you see |
 |---|---|---|
 | Radio | FM with RDS, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) | station names, what is playing, live audio (not DRM's or CDR's), the date and time that set radio-controlled clocks |
-| TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, on a HackRF, switching channels across multiplexes; analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
+| TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, switching channels across multiplexes (DVB-T on a HackRF or an RTL-SDR, the others on a HackRF); analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and messages to everybody: public warnings on LTE and GSM, operators' notices on GSM |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
 | Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF, VDL2 and HFDL, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, pulse radars | aircraft, gliders and sondes on a map, drones, messages, weather reports for pilots, bearings, the VOR a DME belongs to, satellites passing over, what kind of radar turns nearby, live audio |

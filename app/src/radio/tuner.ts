@@ -77,12 +77,26 @@ export interface Tuner {
    *  loudest would be over full scale in 8 bits, dB. */
   clipped?(): number;
   overDb?(): number;
+  /** Its own receiver of DVB-T, on a radio with one (CaptureSpec.dvbt). */
+  readonly dvbt?: DvbtReceiver;
   /** DC on the antenna socket (RadioSpec.antennaPower), on a radio with a bias tee. May come while the radio works on
    *  something else: the tuner keeps it from crossing its own requests. */
   setAntennaPower?(on: boolean): Promise<void>;
 
   close(): Promise<void>;
 }
+
+/** A demodulator of DVB-T in the radio itself. Once it is tuned the radio streams the transport stream instead of
+ *  samples, and samples only after it is opened again. */
+export interface DvbtReceiver {
+  /** Tunes to the channel `widthHz` wide about `hz` and waits for a signal; false when there is none. */
+  tune(hz: number, widthHz: number): Promise<boolean>;
+  /** What it says of the signal; null while it has none. */
+  signal(): Promise<DvbtSignal | null>;
+}
+
+/** `tps`: the TPS by the numbers of the standard's tables, in the order of dvbt.rs `Tps`. */
+export type DvbtSignal = { tps: number[]; cnrDb: number | null };
 
 // A step (retune and a read) takes tens of milliseconds. WebUSB transfers have no timeout of their own, so a
 // radio that stops streaming (pulled out, or taken over by another program) would keep everything waiting forever.

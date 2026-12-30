@@ -4,6 +4,7 @@ import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
 import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
 
 import { WIDE_RATES, type Level } from "./reception.ts";
+import { Rtl2832Dvbt } from "./rtl2832-dvbt.ts";
 import type { Range } from "./spec.ts";
 import { deadline, level, type SoftwareRadio, type Step, type Tuner } from "./tuner.ts";
 
@@ -67,6 +68,7 @@ class RtlSdrTuner implements Tuner {
   readonly fft = FFT;
   /** Its samples are 8 bits as they come. */
   readonly scaledDb = 0;
+  readonly dvbt: Rtl2832Dvbt;
   private readonly dev: RtlDevice;
   private fs = SWEEP_FS;
   /** The bias tee and a Blog V4's upconverter (when tuning crosses 28.8 MHz) are bits of one GPIO register, each set by
@@ -75,6 +77,7 @@ class RtlSdrTuner implements Tuner {
 
   constructor(usb: USBDevice, dev: RtlDevice) {
     this.dev = dev;
+    this.dvbt = new Rtl2832Dvbt(dev, (f) => this.oneAtATime(f));
     // the Blog V4 has a built-in upconverter for HF; plain R820T/R828D sticks start around 24 MHz
     const v4 = usb.manufacturerName === "RTLSDRBlog" && usb.productName === "Blog V4";
     this.name = v4 ? "RTL-SDR Blog V4" : "RTL-SDR";

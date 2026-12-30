@@ -1368,6 +1368,24 @@ impl Identifier {
         pages.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// `seconds` of the transport stream that the radio's own DVB-T demodulator gave on the channel `width_hz` wide about
+    /// `center_hz`, and the TPS it read (`dvbt::Tps`): the multiplex, for each target on it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn identify_packets(&self, stream: &[u8], tps: &[u8], seconds: f64, center_hz: f64, width_hz: f64, widths: &[f64], keys: Vec<String>) -> Result<JsValue, JsValue> {
+        let tps = crate::dvbt::Tps::from_bytes(tps).ok_or_else(|| JsValue::from_str("not the TPS"))?;
+        let dvbt = crate::dvbt::demodulated(&tps, (width_hz / 1e6) as f32, stream, seconds as f32);
+        let mut out = Vec::new();
+        for (w, key) in widths.iter().zip(keys) {
+            let f = features::Features { width_hz: *w as f32, ..Default::default() };
+            let mut classification = classify::Classification { class: "unknown", family: "unknown", confidence: 0.2, evidence: Vec::new() };
+            if let Some(r) = &dvbt {
+                classify::confirm_dvbt(&mut classification, r);
+            }
+            out.push(Identified { channel_hz: dvbt.is_some().then_some(center_hz), dvbt: dvbt.clone(), ..Identified::new(key, f, classification) });
+        }
+        out.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     pub fn forget(&mut self, key: &str) {
         self.rds.remove(key);
         self.warnings.remove(key);
@@ -1914,6 +1932,15 @@ struct TvStatus {
 enum Joining {
     T2(crate::dvbt2_data::Streams),
     Stretches(crate::tv_live::Joined),
+    /// From the radio's own demodulator, in its order already.
+    Packets(crate::mpeg_ts::Packets),
+}
+
+/// `packets` of a made-up DVB-T multiplex's transport stream, for the tests of a radio that demodulates it itself.
+#[wasm_bindgen]
+pub fn synth_transport_stream(packets: usize) -> Vec<u8> {
+    let mut mux = crate::mpeg_ts::synth::Mux::example_dvbt();
+    (0..packets).flat_map(|_| mux.packet()).collect()
 }
 
 /// Joins the pieces from the workers in their order into the multiplex's streams, and takes the watched programme's
@@ -1942,6 +1969,7 @@ impl TvWatch {
         match &self.streams {
             Joining::T2(s) => s.streams_of(service),
             Joining::Stretches(j) => j.demux.streams_of(service),
+            Joining::Packets(p) => p.demux.streams_of(service),
         }
     }
 
@@ -1949,6 +1977,7 @@ impl TvWatch {
         match &mut self.streams {
             Joining::T2(s) => s.pass(pids),
             Joining::Stretches(j) => j.demux.pass(pids),
+            Joining::Packets(p) => p.demux.pass(pids),
         }
     }
 
@@ -1956,6 +1985,7 @@ impl TvWatch {
         match &mut self.streams {
             Joining::T2(s) => s.take_passed(),
             Joining::Stretches(j) => j.demux.take_passed(),
+            Joining::Packets(p) => p.demux.take_passed(),
         }
     }
 
@@ -1972,18 +2002,11 @@ impl TvWatch {
                 let _ = j.push(start as u64, &s);
                 Some(s.mer_db)
             }
+            Joining::Packets(_) => None,
         }
     }
-}
 
-#[wasm_bindgen]
-impl TvWatch {
-    #[wasm_bindgen(constructor)]
-    pub fn new(system: &str) -> Self {
-        let streams = match crate::tv_live::System::parse(system) {
-            Some(s) => Joining::Stretches(crate::tv_live::Joined::new(s)),
-            None => Joining::T2(Default::default()),
-        };
+    fn joining(streams: Joining) -> Self {
         Self {
             streams,
             service: None,
@@ -2002,14 +2025,8 @@ impl TvWatch {
         }
     }
 
-    /// The next piece from the workers, in order, and where it starts in the stream (samples); empty for one lost or not
-    /// decoded.
-    pub fn push(&mut self, piece: &[u8], start: f64) {
-        self.frames += 1;
-        match self.join(piece, start) {
-            Some(mer) => self.mer_db = Some(mer),
-            None => self.lost += 1,
-        }
+    /// Takes what came of the programme watched.
+    fn follow(&mut self) {
         if let Some(id) = self.service {
             // the PMT may change on the way, and so may the scrambling
             if let Some((list, scrambled)) = self.streams_of(id) {
@@ -2041,6 +2058,43 @@ impl TvWatch {
                 self.sounds.extend(a.push(&passed));
             }
         }
+    }
+}
+
+#[wasm_bindgen]
+impl TvWatch {
+    #[wasm_bindgen(constructor)]
+    pub fn new(system: &str) -> Self {
+        Self::joining(match crate::tv_live::System::parse(system) {
+            Some(s) => Joining::Stretches(crate::tv_live::Joined::new(s)),
+            None => Joining::T2(Default::default()),
+        })
+    }
+
+    /// For a radio whose own demodulator gives the transport stream, which goes to `push_packets`.
+    pub fn of_packets() -> Self {
+        Self::joining(Joining::Packets(Default::default()))
+    }
+
+    /// The next piece from the workers, in order, and where it starts in the stream (samples); empty for one lost or not
+    /// decoded.
+    pub fn push(&mut self, piece: &[u8], start: f64) {
+        self.frames += 1;
+        match self.join(piece, start) {
+            Some(mer) => self.mer_db = Some(mer),
+            None => self.lost += 1,
+        }
+        self.follow();
+    }
+
+    /// The next of the transport stream, cut anywhere, and how well it is received (dB; NaN for not known). Its packets
+    /// count as the pieces.
+    pub fn push_packets(&mut self, stream: &[u8], mer_db: f32) {
+        let Joining::Packets(p) = &mut self.streams else { return };
+        p.push(stream);
+        (self.frames, self.lost) = (p.good + p.bad, p.bad);
+        self.mer_db = Some(mer_db).filter(|v| !v.is_nan());
+        self.follow();
     }
 
     /// The programme to watch, by its service id; a negative one for none.
@@ -2120,6 +2174,7 @@ impl TvWatch {
                 (d.ts, d.plps.iter().map(|p| p.blocks).sum(), d.plps.iter().map(|p| p.good).sum())
             }
             Joining::Stretches(j) => (j.demux.summary(), j.good + j.bad, j.good),
+            Joining::Packets(p) => (p.demux.summary(), p.good + p.bad, p.good),
         };
         let s = TvStatus {
             services: ts.services,
@@ -3390,6 +3445,34 @@ mod tv_tests {
         let names: Vec<_> = d.ts.services.iter().filter_map(|s| s.name.as_deref()).collect();
         assert_eq!(names, ["Demo One", "Demo Kids", "Demo FM"], "{d:?}");
         assert!(m.classification.evidence.iter().any(|e| e.key == "dvbt_packets"), "{:?}", m.classification);
+    }
+
+    /// The same from a radio that gives the transport stream itself, in transfers that end anywhere.
+    #[test]
+    fn a_programme_out_of_a_transport_stream() {
+        let demo = |name: &str| std::fs::read(format!("{}/../app/public/demo/{name}", env!("CARGO_MANIFEST_DIR"))).expect("the demo's clips");
+        let mut air = TvDemo::new("dvbt", 666e6, 0, &demo("tv-dvbt-video.bin"), &demo("tv-dvbt-mp2.bin"), 3);
+        let mut whole = crate::tv_live::Slicer::new(crate::tv_live::System::Dvbt, 64e6 / 7.0);
+        let mut decoder = crate::tv_live::StretchDecoder::new(crate::tv_live::System::Dvbt, 64e6 / 7.0);
+        let mut joined = crate::tv_live::Joined::new(crate::tv_live::System::Dvbt);
+        let mut stream = Vec::new();
+        for _ in 0..260 {
+            whole.push(&air.next(65_536));
+            while let Some((cut, at)) = whole.take() {
+                let s = decoder.decode(&cut).expect("a stretch");
+                stream.extend(joined.push(at, &s).flatten().copied());
+            }
+        }
+        let mut watch = TvWatch::of_packets();
+        watch.select(0x0301);
+        let mut units = 0;
+        for (i, b) in stream.chunks(131_072).enumerate() {
+            watch.push_packets(b, if i == 0 { f32::NAN } else { 22.5 });
+            units += watch.take_units().len();
+        }
+        assert!(units > 10_000 && watch.codec().is_some_and(|c| c.starts_with("avc1.")), "{units} {:?}", watch.codec());
+        assert_eq!((watch.lost, watch.mer_db), (0, Some(22.5)));
+        assert!(watch.frames as usize >= stream.len() / 188 - 1);
     }
 
     /// The way from the air to the screen that the app's workers take together.
