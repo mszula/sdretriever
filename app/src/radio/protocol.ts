@@ -149,6 +149,8 @@ export type FromRadio =
   /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
    *  when the browser's decoder refused the stream. */
   | { type: "dabStatus"; status: DabStatus; audioError: string | null }
+  /** A picture that the station `sid` sent along with its sound, to be shown now: a JPEG or PNG file. */
+  | { type: "dabSlide"; sid: string; image: ArrayBuffer; mime: string }
   /** Four times a second while listening to the whole airband: the channel that plays (also for a moment after it fell
    *  silent), whether its carrier is there and how strong (dB full scale), and what ended since the last one. */
   | { type: "airStatus"; hz: number | null; open: boolean; powerDb: number | null; heard: AirHeard[] }

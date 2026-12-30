@@ -35,6 +35,7 @@ pub mod dtmb_data;
 pub mod dstar;
 pub mod dvbt;
 pub mod dvb_fec;
+pub mod mot;
 pub mod mpeg2;
 pub mod mpeg_ts;
 pub mod dvbt2;

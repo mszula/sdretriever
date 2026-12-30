@@ -9,6 +9,7 @@ export const misc: Dict = {
   "Keep the last seconds": "Conserva gli ultimi secondi",
   "Notifications": "Notifiche",
   "Notifications are blocked in the browser.": "Le notifiche sono bloccate nel browser.",
+  "Picture from {station}": "Immagine di {station}",
   "Recordings": "Registrazioni",
   "signal": "segnale",
   "Interesting: {name}": "Interessante: {name}",

@@ -62,6 +62,8 @@
 .receiver .now { display: grid; gap: 4px; min-width: 0; }
 .receiver .now b { font-size: 20px; line-height: 24px; }
 .receiver .now span { color: var(--on-chassis-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.receiver .now.pictured { display: flex; align-items: center; gap: 16px; }
+.receiver .slide img { display: block; width: auto; height: 96px; max-width: 128px; object-fit: contain; }
 .receiver .panel { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
 .receiver .panel label, .receiver .panel .sq { display: grid; gap: 2px; font-size: 13px; line-height: 16px; color: var(--on-chassis-2); width: 176px; }
 .receiver .slider { color: var(--on-chassis); }

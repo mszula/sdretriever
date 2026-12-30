@@ -318,6 +318,21 @@ function useBeep(on: boolean, level: { current: number | null }, volume: number)
   }, [on, level]);
 }
 
+/** The picture a station sends along: a cover, the presenter, the weather. In full in a tab of its own. */
+function StationPicture({ file, station }: { file: Blob; station: string }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return (
+    <a className="slide" href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt={tr("Picture from {station}", { station })} />
+    </a>
+  );
+}
+
 /** A DAB ensemble: the station and what is on, the ensemble's other stations to switch to (no retuning), how the
  *  signal is doing. */
 function DabReceiver({ l }: { l: Listening }) {
@@ -326,6 +341,8 @@ function DabReceiver({ l }: { l: Listening }) {
   const sid = l.settings.dabSid ?? st?.sid ?? null;
   const station = st?.services.find((x) => x.sid === sid) ?? null;
   const block = dabBlock(l.freqHz);
+  const name = station?.label ?? (sid ? `SId ${sid}` : tr("DAB radio"));
+  const slide = l.slide?.sid === sid ? l.slide?.file : undefined;
   const state = !l.live || !st ? tr("Tuning…") : !st.synced ? tr("Looking for the DAB signal…") : !st.decoding ? tr("Reading the station list…") : !st.codec ? tr("Waiting for the audio…") : null;
   const facts = [
     st?.ensemble ?? tr("DAB ensemble"),
@@ -342,9 +359,12 @@ function DabReceiver({ l }: { l: Listening }) {
           <span>{facts.filter(Boolean).join(", ")}</span>
         </div>
       </div>
-      <div className="now" aria-live="polite">
-        <b>{station?.label ?? (sid ? `SId ${sid}` : tr("DAB radio"))}</b>
-        <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
+      <div className="now pictured">
+        {slide && <StationPicture file={slide} station={name} />}
+        <div className="now" aria-live="polite">
+          <b>{name}</b>
+          <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
+        </div>
       </div>
       <StopKey />
       <div className="panel">

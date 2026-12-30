@@ -24,6 +24,8 @@ export class DabChain {
   private channels = 1;
   private lastStatus = 0;
   private error: string | null = null;
+  /** Pictures sent ahead of their time (`at`, ms since the epoch). */
+  private ahead: { at: number; image: ArrayBuffer; mime: string }[] = [];
   readonly centerHz: number;
   private readonly post: (m: FromRadio, t?: Transferable[]) => void;
   freqHz: number;
@@ -52,6 +54,7 @@ export class DabChain {
       this.closeDecoder();
       this.flush();
       this.codec = null;
+      this.ahead = [];
     }
     this.settings = settings;
     return true;
@@ -73,6 +76,22 @@ export class DabChain {
       }
     }
     if (lens.length && this.codec) this.decode(bytes, lens, this.codec);
+    this.pictures();
+  }
+
+  /** Sends on the station's pictures, each when the station wants it shown. */
+  private pictures() {
+    for (let s = this.l.take_slide(); s; s = this.l.take_slide()) {
+      this.ahead.push({ at: s.at() * 1000, image: s.image().buffer as ArrayBuffer, mime: s.mime() });
+      s.free();
+    }
+    const now = Date.now();
+    const due = this.ahead.filter((p) => p.at <= now);
+    if (!due.length) return;
+    this.ahead = this.ahead.filter((p) => p.at > now);
+    // of several at once the last counts
+    const { image, mime } = due[due.length - 1];
+    if (this.settings.dabSid) this.post({ type: "dabSlide", sid: this.settings.dabSid, image, mime }, [image]);
   }
 
   private decode(bytes: Uint8Array, lens: Uint32Array, c: DabCodec) {

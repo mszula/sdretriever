@@ -1,6 +1,7 @@
 //! One station of a DAB ensemble to a file: the AUs of a DAB+ station as LOAS (ffmpeg/ffplay play it), the
 //! frames of an MP2 station as .mp2. From a cs8 capture at 2.048 MS/s centred on the ensemble:
 //!   cargo run --release --example dab_listen -- capture.cs8 SID out
+//! with the pictures the station sent as out-1.jpg and so on,
 //! or from the demo ensemble playing the demo clips (seconds of it):
 //!   cargo run --release --example dab_listen -- --demo 10 3211 out
 use sdretriever_dsp::dab::{FS, demo_ensemble};
@@ -46,7 +47,7 @@ fn main() {
         let aac = std::fs::read("tests/data/dab-aac.bin").unwrap();
         let mp2 = std::fs::read("tests/data/dab-mp2.bin").unwrap();
         let t = std::time::Instant::now();
-        let mut d = DemoStream::new(&demo_ensemble(), 0.0, 2_700.0, &aac, &mp2, 1);
+        let mut d = DemoStream::new(&demo_ensemble(), 0.0, 2_700.0, &aac, &mp2, &[], 1);
         let x = d.next((secs * FS) as usize);
         println!("synthesised {secs} s in {} ms", t.elapsed().as_millis());
         (x, a[2].clone(), a[3].clone())
@@ -61,6 +62,11 @@ fn main() {
     for c in iq.chunks(262_144) {
         rx.push(c);
         frames.extend(rx.take_frames());
+    }
+    for (i, s) in rx.take_slides().iter().enumerate() {
+        let path = format!("{out}-{}.{}", i + 1, if s.mime == "image/png" { "png" } else { "jpg" });
+        println!("picture {:?}, {:?}, {} bytes to {path}", s.name, s.trigger, s.image.len());
+        std::fs::write(path, &s.image).unwrap();
     }
     let st = rx.status();
     println!("received {:.1} s in {} ms", iq.len() as f64 / FS, t.elapsed().as_millis());

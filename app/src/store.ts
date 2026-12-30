@@ -347,6 +347,8 @@ export type Listening = {
   live: boolean;
   /** DAB: the ensemble and what plays, from the radio twice a second. */
   dab?: DabStatus | null;
+  /** The latest picture the station `sid` sent with its sound. */
+  slide?: { sid: string; file: Blob };
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
   /** The whole airband: the channel that plays, Hz. */
@@ -1842,6 +1844,12 @@ class Store {
         // started without a station (the ensemble's names were not read yet): the first with audio, once known
         const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
+        break;
+      }
+      case "dabSlide": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.settings.dabSid !== m.sid) break;
+        this.set({ listening: { ...l, slide: { sid: m.sid, file: new Blob([m.image], { type: m.mime }) } } });
         break;
       }
       case "airStatus": {
