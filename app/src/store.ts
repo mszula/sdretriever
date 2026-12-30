@@ -4,8 +4,8 @@
 // `version` changes.
 import { useSyncExternalStore } from "react";
 
-import { ALERT_KINDS, alertsIn, beaconAlert, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
-import { recent, type AdsbHeard } from "./aircraft.ts";
+import { ALERT_KINDS, aircraftAlerts, alertsIn, beaconAlert, dabAlerts, inJournal, isAlertKind, shipAlerts, stationAlerts, type Alert, type AlertKind } from "./alerts.ts";
+import { lastingEmergencies, recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
@@ -2060,6 +2060,7 @@ class Store {
         if (t?.radio !== id) break;
         const next = { ...t, aircraft: m.aircraft, frames: m.frames, seconds: m.seconds };
         this.set({ tracking: next });
+        this.tell(aircraftAlerts(lastingEmergencies(this.emergencies, m.aircraft), listenerAt(this.snap)), undefined, t.freqHz);
         if (Date.now() - this.skySavedAt > 15_000) {
           this.skySavedAt = Date.now();
           void this.keepSky(next, false);
@@ -2070,6 +2071,7 @@ class Store {
         const l = this.snap.listening;
         if (l?.radio !== id || l.settings.mode !== "dab") break;
         this.set({ listening: { ...l, dab: m.status, dabError: m.audioError } });
+        this.tell(dabAlerts(m.status, listenerAt(this.snap)), l.emitterId === undefined ? undefined : this.inventory.emitters.get(l.emitterId), l.freqHz);
         // started without a station (the ensemble's names were not read yet): the first with audio, once known
         const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
@@ -2138,6 +2140,7 @@ class Store {
         if (l?.radio !== id) break;
         this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb, open: m.open } });
         const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
+        this.tell(stationAlerts(m.station), e, l.freqHz);
         if (!e) break;
         // the decoder has something new every two seconds, the messages come more often
         const hd = m.hd && m.hd.blocks !== this.hdBlocks && e.identity ? mergeHd(e.identity.hd, m.hd, Date.now()) : null;
@@ -2775,7 +2778,7 @@ class Store {
           this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
         }
         // one line per transmitter, not per piece of a merged target
-        if (key === r.key.split("+")[0]) this.tell(alertsIn(r, Date.now()), this.inventory.emitters.get(id));
+        if (key === r.key.split("+")[0]) this.tell(alertsIn(r, Date.now(), listenerAt(this.snap)), this.inventory.emitters.get(id));
         if (notable && key === r.key.split("+")[0]) {
           const e = this.inventory.emitters.get(id)!;
           // "Identified: Unrecognised transmitter" says nothing: a transmitter no decoder knows is a new device
@@ -3330,6 +3333,7 @@ class Store {
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopTrack" });
     }
     this.skySavedAt = Date.now();
+    this.emergencies.clear();
     this.set({ tracking: { radio: id, freqHz, emitterId, aircraft: [], frames: 0, seconds: 0, live: false } });
     const p = this.here;
     this.toRadio(id, { type: "track", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
@@ -3345,6 +3349,8 @@ class Store {
   }
 
   private skySavedAt = 0;
+  /** Since when each aircraft followed has been in an emergency. */
+  private readonly emergencies = new Map<string, number>();
 
   /** The last picture of the sky stays on the page and on the signal's card; `ended`: the session is over, worth a
    *  line in the journal (saved meanwhile too, which a reload would lose). */
@@ -3979,8 +3985,9 @@ class Store {
     await this.inventory.saveAis(a ? this.shipsHeard(a)! : heard);
   }
 
-  /** A ship goes in the journal once, when it says its name. */
+  /** A ship goes in the journal once, when it says its name, and a rescue beacon when it is on. */
   private logShips(now: AisSummary, before: AisHeard | undefined) {
+    this.tell(shipAlerts(now, listenerAt(this.snap)), undefined, AIS_HZ);
     for (const { last: s } of now.ships) {
       if (!s.name || this.aisLogged.has(s.mmsi) || before?.ships.some((x) => x.mmsi === s.mmsi && x.name)) continue;
       this.aisLogged.add(s.mmsi);
@@ -4236,7 +4243,7 @@ class Store {
       if (heard !== undefined && now - heard < TOLD_FOR_MS) continue;
       if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: hz, name: [a.title, a.text].join(": "), family: e?.identity?.family });
       // a recording says what was, not what is
-      if (this.snap.tellMe.includes(a.kind) && !this.snap.playback) notify(a.title, a.text || (hz ? freqText(hz) : ""), `sdretriever-${a.key}`);
+      if (this.snap.tellMe.includes(a.kind) && !a.quiet && !this.snap.playback) notify(a.title, a.text || (hz ? freqText(hz) : ""), `sdretriever-${a.key}`);
     }
   }
 

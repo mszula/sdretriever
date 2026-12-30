@@ -269,7 +269,7 @@ export const core: Dict = {
   "Skip known steady transmitters": "Pular transmissores fixos conhecidos",
   "Calls for help": "Pedidos de socorro",
   "Call for help": "Pedido de socorro",
-  "Distress beacons and ships' distress calls, without tests.": "Balizas de emergência e chamadas de socorro de navios, sem os testes.",
+  "Distress beacons, ships' distress calls and aircraft in an emergency, without tests.": "Balizas de emergência, chamadas de socorro de navios e aeronaves em emergência, sem os testes.",
   "Public warnings": "Alertas à população",
   "Public warning": "Alerta à população",
   "Drones": "Drones",

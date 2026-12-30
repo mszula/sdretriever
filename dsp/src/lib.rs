@@ -24,6 +24,7 @@ pub mod classify;
 pub mod constellation;
 pub mod dab;
 pub mod dab_audio;
+pub mod dab_warnings;
 pub mod dect;
 pub mod dfm;
 pub mod dme;

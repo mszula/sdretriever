@@ -194,8 +194,8 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 
 | Signal | Source | Example |
 |---|---|---|
-| FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), and from the TMC traffic service what its messages tell of | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
-| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, what plays and the pictures sent with it (SlideShow), transmitters by their TII | `dab.rs`, `dab_audio.rs`, `mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
+| FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), from the TMC traffic service what its messages tell of, and whether the station warns the public right now (programme type 31) | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
+| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, what plays and the pictures sent with it (SlideShow), transmitters by their TII, warnings to the public: which station reads them, how urgent they are and for where | `dab.rs`, `dab_audio.rs`, `dab_warnings.rs`, `mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
@@ -231,6 +231,20 @@ one phase, so what is left is the channel, alike for all pairs of one transmitte
 across the band and over the frames, and noise does not. The card lists the transmitters heard, each against the
 strongest. FIG 0/22, where a network may say where its transmitters stand, is not read. TII has been checked on
 synthetic signals only, with three transmitters 6 dB apart, delays and noise.
+
+A DAB ensemble can warn the public in two ways, and `dab_warnings.rs` reads both from the FIC. The Emergency Warning
+System (ETSI TS 104 089, FIG 0/15) says which sub-channel or which other ensemble reads the warning, how urgent it is,
+and where it applies, as rectangles down to a few hundred metres. An ensemble that takes part says so all the time, also
+when it has nothing to warn of, and the card shows that. The older alarm announcement (FIG 0/19 and 0/26 of EN 300 401)
+says only who reads it, and counts only when the ensemble announces that it has alarms at all. What the warning is
+about comes as sound and in the station's text. The stage and the area are sent for the first seconds only, so for a
+warning that has begun before, the app says that it may be a test. A real test is shown and not notified of. When the
+app knows where you are and the warning is for another place, it goes to the journal without a notification.
+
+An FM station warns by changing its programme type to 31. The app looks at the last five groups, not at the type the
+station has most of the time. On DAB and FM alike a warning is noticed while you listen to the station. The scan notices
+one only when it happens to record that signal during the warning. Both have been checked on synthetic signals, and the
+areas on the examples in the standard.
 
 The app records a TV channel whole, at 8/7 of its width, and tries DVB-T2's P1 first. The channels are those of the
 region, except in a recording made at that rate, which holds one channel by itself and may come from anywhere. Without
@@ -697,7 +711,9 @@ callsign (2,0), what the autopilot is set to (4,0), track, bank and speeds (5,0)
 number (6,0). Two things in an answer have to be guessed. The address is mixed with the checksum, so only aircraft
 that were heard with a good checksum before count. And nothing says which register came, so a register counts only
 when exactly one layout fits, its values are possible for an aircraft and they agree with the altitude and speed known
-already. A squawk has to come twice. The layouts were checked on published sample frames and on synthetic
+already. A squawk has to come twice. An aircraft in an emergency (squawk 7500, 7600 or 7700, or one declared by ADS-B)
+goes to the journal and can raise a notification; while the app follows aircraft, only after ten seconds, because a
+pilot dialling a code passes through others. "Medical" alone raises none, as ambulance flights always send it. The layouts were checked on published sample frames and on synthetic
 signals. The two recordings of 1090 MHz here have no aircraft close enough, and give no false one.
 
 Transponders without Mode S still answer secondary radar in modes A and C: two framing pulses 20.3 µs apart and up
@@ -896,7 +912,9 @@ AIS is GMSK at 9600 bit/s in packets of 27 ms. `ais.rs` finds the start of a pac
 the bits coherently, which takes about 2 dB less signal, and keeps only messages with a good CRC. The app listens to both
 channels at once and keeps a list of ships: name, kind, flag, size, destination, position, course and speed. The flag
 comes from the country digits of the MMSI. It has been checked on synthetic messages and on a published sentence, not on
-a real recording.
+a real recording. The numbers of rescue beacons begin with 970 (a life raft's AIS-SART), 972 (a person overboard) and
+974 (a ship's EPIRB). One that is on for real sends the navigational status 14, which the app treats as a call for help,
+and one being tested sends 15.
 
 Pagers still call hospital staff, firefighters and technicians. POCSAG sends batches of sixteen 32-bit words behind a
 sync word, FLEX frames of 1.875 s on a 4-minute cycle, and in both each word carries a BCH (31,21) code that corrects

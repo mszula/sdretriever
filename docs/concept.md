@@ -164,8 +164,8 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 
 | Signal | MHz | What can be extracted | Reference | Radio | Difficulty |
 |---|---|---|---|---|---|
-| FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, kinds of traffic messages (TMC), audio | our own (`rds.rs`, `tmc.rs`) | H R | exists |
-| DAB+ | 174-240 | ensemble, stations, what is playing (DLS), slides, audio | welle.io (C++ → WASM) or our own; HE-AAC through WebCodecs to be checked | H | medium |
+| FM + RDS | 87.5-108 | name, RadioText (what is playing), PI → transmitter, kinds of traffic messages (TMC), a public alarm, audio | our own (`rds.rs`, `tmc.rs`) | H R | exists |
+| DAB+ | 174-240 | ensemble, stations, what is playing (DLS), slides, audio, public warnings (EWS) | welle.io (C++ → WASM) or our own; HE-AAC through WebCodecs to be checked | H | medium |
 | DVB-T2 | 470-694 | channel, parameters (FFT, GI, pilots, IDs) and each PLP's modulation, code rate and bit rate from the L1 signalling; channel names only from decoding the PLPs | our own (`dvbt2.rs`, `dvb_fec.rs`), after EN 302 755; the PLPs following gr-dvbs2rx | H | L1 exists, checked on real multiplexes; PLPs hard |
 | DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS; the programmes, live | our own (`dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`), after EN 300 744; on an RTL-SDR the stick's demodulator (`rtl2832-dvbt.ts`) | H, R | exists, checked on synthetic signals and a made-up stick |
 | ISDB-T | 174-216, 470-806 | layers (segments, modulation, code rate, interleaving), one-seg, emergency warning flag from the TMCC | our own (`isdbt.rs`, `ofdm.rs`), after ARIB STD-B31 | H | exists, checked on synthetic signals |
@@ -184,7 +184,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | VDL2 | 136.725–136.975 | aircraft (ICAO, registration, flight), ground stations, ACARS messages | our own (`vdl2.rs`), modelled on dumpvdl2 and libacars | H | exists |
 | ACARS (VHF) | 131.45-131.85 | messages from aircraft: registration, flight, text | our own (`acars.rs`) | R H | exists, checked on synthetic signals |
 | HFDL | 2.85-22 | aircraft over oceans: position, flight, registration, ACARS messages; ground stations and their frequencies | our own (`hfdl.rs`), after ICAO Annex 10 | H, Airspy HF+ | exists, checked on recordings, not live |
-| AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
+| AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination; rescue beacons | our own (`ais.rs`) | R H | exists, checked on synthetic signals |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | our own (`sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`), modelled on rs1729 | R H | exists, checked on synthetic signals |
 | APRS | 144.800 | amateur radio stations, positions, weather | our own (`aprs.rs`), modelled on direwolf | H | exists |
 | Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code; audio by hand | our own (`nfm.rs`) | R H | exists, checked on synthetic signals and one real channel |

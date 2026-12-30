@@ -48,7 +48,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 64;
+export const RECOGNITION_VERSION = 66;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -1097,6 +1097,8 @@ function mergeDab(old: DabReport | undefined, now: DabReport): DabReport {
     ensemble_id: now.ensemble_id ?? old.ensemble_id,
     services,
     tii: [...tii.values()].sort((a, b) => b.db - a.db),
+    // a capture too weak to read says nothing about it
+    ews: now.ews || old.ews,
   };
 }
 

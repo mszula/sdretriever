@@ -78,7 +78,7 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, HD Radio, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) and short ones (WWV, WWVH) | station names, what is playing, live audio (not HD Radio's, DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), the date and time that set radio-controlled clocks |
+| Radio | FM with RDS, HD Radio, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) and short ones (WWV, WWVH) | station names, what is playing, live audio (not HD Radio's, DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), which DAB or FM station warns the public right now, the date and time that set radio-controlled clocks |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, switching channels across multiplexes (DVB-T on a HackRF or an RTL-SDR, the others on a HackRF); analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and messages to everybody: public warnings on LTE and GSM, operators' notices on GSM |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
@@ -95,7 +95,7 @@ What has just been received, up to 20 seconds of it, can be kept as a recording 
 itself of each kind of signal it reads for the first time, except pagers and private conversations.
 
 The app can notify you when a kind of signal you picked, such as a weather balloon or a paraglider, comes on the air, and
-of calls for help, public warnings and drones, whichever signal they come from.
+of calls for help, aircraft in an emergency, public warnings and drones, whichever signal they come from.
 
 Recordings from SDRetriever or another program open in the app and are recognised, played and decoded like the air:
 SigMF, WAV with I and Q in its two channels, and raw samples (`.cs8`, `.cu8`, `.cs16`, `.cf32` and the like) named after

@@ -8,7 +8,7 @@ import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
 import { cellMessageKind, cellMessages, trafficText, type HeardPage } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
-import { audioServices, dabKind } from "../dab.ts";
+import { audioServices, dabKind, warningText } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
 import type { Segment } from "../dial.ts";
 import { droneFacts, droneName, dronesOf, type HeardDrone } from "../drones.ts";
@@ -449,6 +449,7 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   const pty = rds.pty ? ptyName(rds.pty, false) : null;
   return (
     <Reads title={(named && rds.ps.trim()) || "RDS"}>
+      {rds.alarm && <p className="big">{tr("Public warning")}</p>}
       {rds.rt && <p className="big">{rds.rt}</p>}
       <Facts
         rows={[
@@ -1080,12 +1081,17 @@ function DabBlock({ dab, freq, listening, whyNot, onListen }: DabProps) {
   const live = listening?.dab?.services.length ? listening.dab : null;
   const named = (live?.services ?? dab.services).filter((s) => s.label);
   const playing = listening ? (listening.settings.dabSid ?? listening.dab?.sid ?? null) : null;
+  const { warnings } = live ?? dab;
+  const home = listenerAt(useStore());
   return (
     <Reads title={dab.ensemble ?? tr("DAB multiplex")}>
       <p className="muted">
         {dab.ensemble_id ? tr("Block {block}, EId {eid}, at {time}.", { block, eid: dab.ensemble_id, time }) : tr("Block {block}, at {time}.", { block, time })}
         {named.length === 0 && ` ${tr("No station names yet.")}`}
       </p>
+      {(warnings?.length || dab.ews) && (
+        <Facts rows={[[tr("Public warnings"), warnings?.length ? warnings.map((w) => warningText(w, dab.services, home)).join("; ") : tr("none at the moment, this multiplex passes them on (EWS)")]]} />
+      )}
       {dab.tii && dab.tii.length > 0 && (
         <Facts rows={[[tr("Transmitters"), `TII ${dab.tii.map((t) => (Math.round(t.db) ? `${t.main}-${t.sub} (${num(t.db, 0)} dB)` : `${t.main}-${t.sub}`)).join(", ")}`]]} />
       )}

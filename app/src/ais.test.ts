@@ -48,10 +48,11 @@ test("what a station is and does, in words", () => {
   assert.equal(shipKind(said(261_999_901, { ship_type: 71 })), "cargo ship");
   assert.equal(shipKind(said(261_999_901, { kind: "B" })), "small craft");
   assert.equal(shipKind(said(992_619_999, { kind: "aton", ship_type: 30 })), "navigation mark");
-  assert.equal(shipKind(said(970_999_999)), "distress beacon");
+  assert.deepEqual([970_999_999, 972_999_999, 974_999_999].map((m) => shipKind(said(m))), ["rescue transponder (AIS-SART)", "man overboard beacon (MOB)", "ship's beacon (EPIRB)"]);
   assert.equal(shipName(said(2_619_999)), "002619999");
   assert.equal(shipStatus(said(1, { status: 5 })), "moored");
   assert.equal(shipStatus(said(1, { status: 0 })), null);
+  assert.deepEqual([shipStatus(said(970_999_999, { status: 14 })), shipStatus(said(970_999_999, { status: 15 })), shipStatus(said(261_999_901, { status: 15 }))], ["alert", "self-test", null]);
   assert.equal(shipMoves(said(1, { speed_kn: 0.1, course: 10 })), false);
   assert.equal(shipMoves(said(1, { speed_kn: 9, course: 10 })), true);
 });

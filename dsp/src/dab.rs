@@ -14,6 +14,7 @@ use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
 use crate::dab_audio::{Protection, SubChannel};
+use crate::dab_warnings::fig15;
 use crate::fm::Mixer;
 
 pub const FS: f64 = 2_048_000.0;
@@ -237,6 +238,9 @@ pub struct Report {
     pub ensemble: Option<String>,
     pub ensemble_short: Option<String>,
     pub services: Vec<Service>,
+    /// The ensemble takes part in the emergency warning system, and warnings on the air right now.
+    pub ews: bool,
+    pub warnings: Vec<crate::dab_warnings::Warning>,
     pub seconds: f32,
     /// Transmitters named by their TII signal, strongest first.
     pub tii: Vec<Tii>,
@@ -265,6 +269,7 @@ pub(crate) struct Fic {
     bitrates: BTreeMap<u8, u32>,
     /// SubChId → where the sub-channel sits in the CIF and how it is protected (FIG 0/1).
     pub(crate) subchannels: BTreeMap<u8, SubChannel>,
+    pub(crate) warnings: crate::dab_warnings::Warnings,
 }
 
 impl Fic {
@@ -285,6 +290,7 @@ impl Fic {
         let bits = viterbi(&mother, 768);
         let bits: Vec<u8> = bits.iter().zip(scramble).map(|(a, b)| a ^ b).collect();
         let (mut n, mut ok) = (0, 0);
+        self.warnings.pass(3);
         for fib in bits.chunks_exact(256) {
             n += 1;
             let bytes: Vec<u8> = fib.chunks_exact(8).map(|c| c.iter().fold(0u8, |v, &b| v << 1 | b)).collect();
@@ -327,6 +333,7 @@ impl Fic {
     fn fig0(&mut self, d: &[u8]) {
         let (cn, pd, ext) = (d[0] >> 7 & 1, d[0] >> 5 & 1, d[0] & 0x1F);
         let b = &d[1..];
+        self.warnings.fig(d[0], b);
         match ext {
             0 if b.len() >= 2 => self.ensemble_id = Some(u16::from_be_bytes([b[0], b[1]])),
             // sub-channels: start address, size and protection; the short form (UEP) is an index into table 8
@@ -613,6 +620,8 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         ensemble,
         ensemble_short,
         services,
+        ews: fic.warnings.ews,
+        warnings: fic.warnings.list(),
         seconds: (iq.len() as f64 / fs) as f32,
         tii: tii(&x, &seen, fft.as_ref()),
         constellation: crate::constellation::measure_carriers("dqpsk", &points, 1537, 1000.0, &crate::constellation::phases(4, std::f32::consts::FRAC_PI_4)),
@@ -729,6 +738,8 @@ pub struct SynthEnsemble {
     pub services: Vec<SynthService>,
     /// Transmitters sending TII: MainId, SubId, amplitude against the main signal and delay in samples.
     pub tii: Vec<(u8, u8, f32, usize)>,
+    /// Other FIGs it sends, whole.
+    pub more: Vec<Vec<u8>>,
 }
 
 /// Text in EBU Latin, padded to 16 characters.
@@ -772,6 +783,7 @@ pub(crate) fn figs(e: &SynthEnsemble) -> Vec<Vec<u8>> {
     for s in &e.services {
         out.push(label(0x01, s.sid, s.label));
     }
+    out.extend(e.more.iter().cloned());
     // FIG lengths in headers: fix them from the content
     for f in &mut out {
         let len = (f.len() - 1) as u8;
@@ -840,6 +852,8 @@ pub fn demo_ensemble() -> SynthEnsemble {
             SynthService { sid: 0x3214, label: "Klasyka MP2", subchannel: 4, dab_plus: false, bitrate_kbps: 96, protection: EEP_3A },
         ],
         tii: vec![(12, 3, 1.0, 0), (12, 7, 0.6, 140)],
+        // it takes part in the EWS, and has nothing to warn of
+        more: vec![fig15(false, false, &[], &[])],
     }
 }
 
@@ -851,6 +865,8 @@ pub fn demo_second() -> SynthEnsemble {
         label: "Mux lokalny",
         services: vec![svc(0x3121, "Radio Gość", 1), svc(0x3122, "Ruch Drogowy", 2)],
         tii: vec![(40, 1, 1.0, 0)],
+        // a test on "Ruch Drogowy"
+        more: vec![fig15(true, false, &[0x40 | 2], &[0x80 | 0x70])],
     }
 }
 
@@ -953,6 +969,22 @@ mod tests {
         assert_eq!(EBU_LATIN[0xFC], 'ś');
         assert_eq!(EBU_LATIN[0xFF], 'ħ');
         assert_eq!(EBU_LATIN[0x41], 'A');
+    }
+
+    #[test]
+    fn finds_a_warning_and_that_there_is_none() {
+        let read = |e: &SynthEnsemble, seconds| report(&cs8_to_complex(&synth_capture(e, 0.0, 1_200.0, 0.05, seconds, 9)), FS, 0.0).expect("frames");
+        let calm = read(&demo_ensemble(), 1.0);
+        assert!(calm.ews && calm.warnings.is_empty(), "{:?}", calm.warnings);
+        let test = read(&demo_second(), 1.0);
+        assert_eq!((test.warnings.len(), test.warnings[0].stage, test.warnings[0].subchannel), (1, Some("test"), Some(2)));
+        // two parts of an area, one of them in 16ths
+        let area = [fig15(true, false, &[0x43], &[0x01, 0x40 | 0x0A, 0x0B]), fig15(false, false, &[0x43], &[0x81, 0x0A, 0x8A, 0x81, 0x01])];
+        let r = read(&SynthEnsemble { more: area.to_vec(), ..demo_ensemble() }, 1.0);
+        assert_eq!((r.warnings.len(), r.warnings[0].stage, r.warnings[0].areas.len(), r.warnings[0].complete), (1, Some("start"), 4, true));
+        // an ensemble from before
+        let none = read(&SynthEnsemble { more: Vec::new(), ..demo_ensemble() }, 0.5);
+        assert!(!none.ews && none.warnings.is_empty());
     }
 
     #[test]

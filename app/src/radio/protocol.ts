@@ -345,6 +345,8 @@ export type RdsStation = {
   ps: string;
   rt: string;
   pty: number | null;
+  /** The latest groups are those of an alarm: it warns the public right now. Absent in what older versions stored. */
+  alarm?: boolean;
   tp: boolean;
   ta: boolean;
   /** Extended country code (group 1A); with the PI it names the country. Absent in stations stored before it was read. */
@@ -709,6 +711,21 @@ export type DabService = {
 /** A transmitter of a DAB ensemble by its TII (`dab::Tii`): MainId, SubId, dB against the strongest one heard. */
 export type DabTii = { main: number; sub: number; db: number };
 
+/** A warning to the public that a DAB ensemble signals (`dab_warnings::Warning`). */
+export type DabWarning = {
+  /** The sub-channel it is read on; null when another ensemble (EId, hex) reads it. */
+  subchannel: number | null;
+  ensemble: string | null;
+  /** Null when nobody said: an alarm of the older kind, or one that had begun before. */
+  stage: "start" | "update" | "repeat" | "critical" | "test" | null;
+  level: number | null;
+  incident: number | null;
+  /** South, west, north and east, degrees. None: for everybody who hears the ensemble. */
+  areas: [number, number, number, number][];
+  /** Those are all of its areas. */
+  complete: boolean;
+};
+
 /** What one capture of a DAB ensemble showed (`dab::Report`). */
 export type DabReport = {
   frames: number;
@@ -723,6 +740,9 @@ export type DabReport = {
   seconds: number;
   /** Absent in what older versions stored. */
   tii?: DabTii[];
+  /** It takes part in the emergency warning system; what it warned of during the capture. */
+  ews?: boolean;
+  warnings?: DabWarning[];
 };
 
 /** The station's audio as the browser decodes it (`dab_audio::Codec`). */
@@ -756,6 +776,9 @@ export type DabStatus = {
   ensemble: string | null;
   ensemble_short: string | null;
   services: DabService[];
+  ews: boolean;
+  /** On the air right now. */
+  warnings: DabWarning[];
   /** The station asked for, and whether its sub-channel is being decoded. */
   sid: string | null;
   decoding: boolean;
