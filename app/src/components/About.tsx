@@ -8,7 +8,7 @@ import type { Ink } from "../inks.ts";
 import { AUTHOR, COFFEE, DISCORD, HOME, REPO } from "../project.ts";
 import { href, landingIn, linkTo, type Page } from "../router.ts";
 import { updates, useUpdates } from "../updates.ts";
-import { BUILD } from "../version.ts";
+import { BUILD, COUNTS_VISITS } from "../version.ts";
 import { Device, Flow, Mug, Picture, Sign, type DeviceName, type SignName } from "./Pictures.tsx";
 import { LinkButton, Why } from "./ui.tsx";
 
@@ -208,6 +208,7 @@ export function Support() {
         <p className="small">
           {tr("Built on")}: <Out to="https://github.com/merbanan/rtl_433">rtl_433</Out>, <Out to="https://github.com/jtarrio/webrtlsdr">webrtlsdr</Out>
         </p>
+        {COUNTS_VISITS && <p className="small">{tr("This site counts visits, without cookies and without anything your radio receives.")}</p>}
         <Sign name="github" className="back" />
       </section>
     </div>

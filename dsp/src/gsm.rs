@@ -904,7 +904,7 @@ pub struct SynthCell {
 }
 
 pub fn demo_cell() -> SynthCell {
-    let pages = vec![crate::cbs::synth(50, 0x0010, 0x0E, 0x11, "Strefa demo SDRetriever")];
+    let pages = vec![crate::cbs::synth(50, 0x0010, 0x01, 0x11, "SDRetriever demo area")];
     SynthCell {
         ncc: 2,
         bcc: 5,
@@ -1240,7 +1240,7 @@ mod tests {
             // eight multiframes and a half, from the end of one that a page starts after
             assert!(r.broadcast_channel && r.broadcast_blocks >= 7, "ppm {ppm}: {r:?}");
             let p = &r.broadcasts[0];
-            assert_eq!((r.broadcasts.len(), p.id, p.kind, p.language.as_deref(), p.text.as_str()), (1, 50, "info", Some("pl"), "Strefa demo SDRetriever"));
+            assert_eq!((r.broadcasts.len(), p.id, p.kind, p.language.as_deref(), p.text.as_str()), (1, 50, "info", Some("en"), "SDRetriever demo area"));
             assert!(r.system_info.iter().any(|s| s == "3") && r.system_info.iter().any(|s| s == "2"));
             assert!((r.freq_offset_hz - 250e3 - ppm * 950.0).abs() < 300.0, "{}", r.freq_offset_hz);
             // GMSK turns a quarter a symbol: a deviation of a quarter of the symbol rate

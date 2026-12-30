@@ -1062,19 +1062,19 @@ pub fn demo_frames(lat: f64, lon: f64, t: f64) -> Vec<Frame> {
     // the car drives east at ~50 km/h
     let car = (lat - 0.025, lon - 0.06 + (t % 600.0) * 0.000_19);
     let (dest, mut info) = mic_e_encode(car.0, car.1, 27, 90, (b'/', b'>'));
-    info.extend_from_slice(b"]Mobil demo=");
+    info.extend_from_slice(b"]Mobile demo=");
     vec![
         frame("DEMODG-10", "APDW16", &[("WIDE2-1", false)], format!("!{}PHG5130 Digi demo", fmt(lat + 0.081, lon + 0.052, 'S', '#'))),
-        frame("DEMO-1", "APRS", &[("DEMODG-10", true), ("WIDE2", false)], format!("={}Stacja domowa demo", fmt(lat + 0.012, lon - 0.025, '/', '-'))),
+        frame("DEMO-1", "APRS", &[("DEMODG-10", true), ("WIDE2", false)], format!("={}Home station demo", fmt(lat + 0.012, lon - 0.025, '/', '-'))),
         frame(
             "DEMOWX",
             "APRS",
             &[("WIDE1-1", false)],
-            format!("@031200z{}090/005g012t041r000p000P000h85b10132 Pogoda demo", fmt(lat - 0.035, lon + 0.04, '/', '_')),
+            format!("@031200z{}090/005g012t041r000p000P000h85b10132 Weather demo", fmt(lat - 0.035, lon + 0.04, '/', '_')),
         ),
         Frame { dest, source: "DEMO-9".into(), path: vec![("DEMODG-10".into(), true), ("WIDE2-1".into(), false)], info },
-        frame("DEMO-1", "APRS", &[], format!(";DEMOMEET *031200z{}Spotkanie demo, sobota 10:00", fmt(lat + 0.03, lon + 0.035, '/', 'E'))),
-        frame("DEMO-1", "APRS", &[], ">Nasłuch 144,800 MHz".into()),
+        frame("DEMO-1", "APRS", &[], format!(";DEMOMEET *031200z{}Demo meeting, Saturday 10:00", fmt(lat + 0.03, lon + 0.035, '/', 'E'))),
+        frame("DEMO-1", "APRS", &[], ">Listening on 144.800 MHz".into()),
     ]
 }
 
@@ -1241,10 +1241,10 @@ mod tests {
         let car = st.list.iter().find(|s| s.call == "DEMO-9").unwrap();
         assert!((car.lat.unwrap() - (50.1 - 0.025)).abs() < 1e-3 && (car.lon.unwrap() - (18.5 - 0.06)).abs() < 1e-3);
         assert_eq!(car.symbol_label, Some("car"));
-        assert_eq!((car.comment.as_str(), car.device), ("Mobil demo", Some("Kenwood TM-D710")));
+        assert_eq!((car.comment.as_str(), car.device), ("Mobile demo", Some("Kenwood TM-D710")));
         assert!(!car.direct);
         let home = st.list.iter().find(|s| s.call == "DEMO-1").unwrap();
-        assert_eq!(home.status.as_deref(), Some("Nasłuch 144,800 MHz"));
+        assert_eq!(home.status.as_deref(), Some("Listening on 144.800 MHz"));
         assert!(home.direct, "the status came straight");
         let wx = st.list.iter().find(|s| s.call == "DEMOWX").unwrap();
         assert_eq!(wx.weather.as_ref().unwrap().temp_c, Some(5.0));

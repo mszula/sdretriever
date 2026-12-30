@@ -9,7 +9,8 @@
 
 <p align="center">
   <a href="https://sdretriever.dx9.eu"><b>sdretriever.dx9.eu</b></a> ·
-  <a href="https://sdretriever.dx9.eu/app?demo">Demo, no radio needed</a>
+  <a href="https://sdretriever.dx9.eu/app?demo">Demo, no radio needed</a> ·
+  <a href="https://discord.dx9.eu/">Discord</a>
 </p>
 
 <p align="center">
@@ -33,9 +34,9 @@ Open <https://sdretriever.dx9.eu>, plug in a radio and press Scan. There is noth
 You can look around without a radio. [The demo](https://sdretriever.dx9.eu/app?demo) runs the whole app on a synthetic
 HackRF, in any modern browser, and "Open a recording" plays a file in place of a radio.
 
-A real radio needs Chrome, Edge or another Chromium browser, as Firefox and Safari have no WebUSB. The app has been
-tested on macOS. On Linux you need udev rules that give you access to the device, and on Windows an RTL-SDR needs the
-WinUSB driver (Zadig installs it).
+A real radio needs Chrome, Edge or another Chromium browser, as Firefox and Safari have no WebUSB. On macOS, where the
+app has been tested, a radio works as soon as you plug it in. Linux needs a udev rule, and Windows a driver for an
+RTL-SDR: [docs/setup.md](docs/setup.md) has the steps.
 
 ## Run it yourself
 
@@ -102,7 +103,9 @@ SigMF, WAV with I and Q in its two channels, and raw samples (`.cs8`, `.cu8`, `.
 their frequency and sample rate, such as `433.92MHz_2.4MSps.cs8`. Each one keeps its results in a session of its own.
 The file is not uploaded anywhere.
 
-[docs/decoders.md](docs/decoders.md) describes each decoder, with a command to run it on a recording.
+[docs/decoders.md](docs/decoders.md) describes each decoder, with a command to run it on a recording, and says what it
+was checked on. More than half have only seen signals made by the tests, so if you receive one of those, please
+[say how it went](https://github.com/mszula/sdretriever/issues).
 
 ## Receive only
 
@@ -132,7 +135,7 @@ Keep in mind that exported files and recordings can show where they were made.
 | `app/` | the web app: React, TypeScript, Vite, WebUSB drivers, workers |
 | `dsp/` | the signal processing and decoders in Rust, compiled to WASM and natively for tests |
 | `scripts/` | the scripts that make the demo's DAB audio and television clips |
-| `docs/` | [decoders](docs/decoders.md), [concept](docs/concept.md), logo files |
+| `docs/` | [setting up a radio](docs/setup.md), [decoders](docs/decoders.md), [architecture](docs/architecture.md), [concept](docs/concept.md), logo files |
 
 ## Hosting
 
@@ -141,6 +144,8 @@ Keep in mind that exported files and recordings can show where they were made.
 - serve it over HTTPS, which WebUSB requires outside localhost
 - answer unknown paths with `index.html`, because pages have their own addresses
 - send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`
+- send the `Content-Security-Policy` that the build writes at the end of `app/dist/_headers`. The app works without it,
+  but with it a name received from the air can't run as a script, whatever bug lets it into the page
 
 The app takes the root of its domain, not a folder. Results and permissions for radios belong to the address, so moving
 the app to another domain leaves them behind.

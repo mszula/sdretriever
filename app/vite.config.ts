@@ -7,6 +7,7 @@ import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 import { crateLicences } from "./tools/crate-licences.ts";
+import { csp } from "./tools/csp.ts";
 import { staticLanding } from "./tools/static-landing.ts";
 import { appVersion } from "./tools/version.ts";
 
@@ -73,6 +74,8 @@ function visits(site?: string): Plugin {
   return {
     name: "sdretriever-visits",
     apply: "build",
+    // the page says that it counts (components/About.tsx)
+    config: () => ({ define: { __COUNTS_VISITS__: JSON.stringify(!!src) } }),
     transformIndexHtml() {
       if (!src || !id || !site) return;
       const attrs = {
@@ -107,6 +110,7 @@ export default defineConfig({
     licences,
     visits(site),
     staticLanding(site),
+    csp(process.env.UMAMI_SCRIPT),
     outDir,
     VitePWA({
       // a new version waits for the right moment, and src/updates.ts registers the service worker

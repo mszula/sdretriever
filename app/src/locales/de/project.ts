@@ -29,6 +29,7 @@ export const project: Dict = {
   "Report a bug": "Fehler melden",
   "Add your language": "Deine Sprache hinzufügen",
   "Built on": "Baut auf",
+  "This site counts visits, without cookies and without anything your radio receives.": "Diese Website zählt Besuche, ohne Cookies und ohne irgendetwas, das dein Radio empfängt.",
   "You don't need to know the frequencies": "Du musst keine Frequenzen kennen",
   "SDRetriever goes through the whole band by itself and recognises the signals one by one. You get a list of what's on the air.": "SDRetriever geht selbst durch das ganze Band und erkennt die Signale eins nach dem anderen. Du bekommst eine Liste dessen, was sendet.",
   "SDRetriever at work: the dial with the names of stations, and the list of recognised signals": "SDRetriever bei der Arbeit: die Skala mit den Namen der Sender und die Liste der erkannten Signale",

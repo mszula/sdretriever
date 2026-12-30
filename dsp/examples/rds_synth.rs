@@ -12,12 +12,12 @@ fn main() {
     let mut b = SynthStation::example(300e3);
     b.pi = 0x3402;
     b.ps = "DRUGA FM".into();
-    b.rt = "Gra: zespol testowy - piosenka o eterze".into();
+    b.rt = "Now playing: The Test Signals - On the air".into();
     b.level = 0.25;
     let mut c = SynthStation::example(700e3);
     c.pi = 0x3C03;
     c.ps = "TRZECIA ".into();
-    c.rt = "Slabsza stacja".into();
+    c.rt = "A weaker station".into();
     c.level = 0.08;
     let stations = [SynthStation::example(-600e3), b, c];
     std::fs::write(&out, synth_cs8(fs, secs, &stations, noise, 11)).unwrap();

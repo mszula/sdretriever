@@ -832,12 +832,12 @@ pub fn demo_ensemble() -> SynthEnsemble {
     let svc = |sid, label, subchannel, bitrate_kbps| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps, protection: EEP_3A };
     SynthEnsemble {
         eid: 0x3201,
-        label: "Mux Próba demo",
+        label: "Demo Multiplex",
         services: vec![
-            svc(0x3211, "Radio Łąka", 1, 64),
-            svc(0x3212, "Jazz Żółw", 2, 48),
-            svc(0x3213, "Wiadomości 24", 3, 72),
-            SynthService { sid: 0x3214, label: "Klasyka MP2", subchannel: 4, dab_plus: false, bitrate_kbps: 96, protection: EEP_3A },
+            svc(0x3211, "Café Radio", 1, 64),
+            svc(0x3212, "Jazz Noël", 2, 48),
+            svc(0x3213, "News 24", 3, 72),
+            SynthService { sid: 0x3214, label: "Classics MP2", subchannel: 4, dab_plus: false, bitrate_kbps: 96, protection: EEP_3A },
         ],
         tii: vec![(12, 3, 1.0, 0), (12, 7, 0.6, 140)],
     }
@@ -848,8 +848,8 @@ pub fn demo_second() -> SynthEnsemble {
     let svc = |sid, label, subchannel| SynthService { sid, label, subchannel, dab_plus: true, bitrate_kbps: 56, protection: EEP_3A };
     SynthEnsemble {
         eid: 0x3102,
-        label: "Mux lokalny",
-        services: vec![svc(0x3121, "Radio Gość", 1), svc(0x3122, "Ruch Drogowy", 2)],
+        label: "Local Multiplex",
+        services: vec![svc(0x3121, "Señal Radio", 1), svc(0x3122, "Traffic", 2)],
         tii: vec![(40, 1, 1.0, 0)],
     }
 }
@@ -963,13 +963,13 @@ mod tests {
         assert!(r.frames >= 9, "{r:?}");
         assert!(r.fibs_ok * 10 >= r.fibs * 9, "{r:?}");
         assert!((r.freq_offset_hz - 3_300.0).abs() < 50.0, "{}", r.freq_offset_hz);
-        assert_eq!(r.ensemble.as_deref(), Some("Mux Próba demo"));
+        assert_eq!(r.ensemble.as_deref(), Some("Demo Multiplex"));
         assert_eq!(r.ensemble_id.as_deref(), Some("3201"));
-        let lapka = r.services.iter().find(|s| s.sid == "3211").unwrap();
-        assert_eq!(lapka.label.as_deref(), Some("Radio Łąka"));
-        assert_eq!(lapka.short.as_deref(), Some("Radio Łą"));
-        assert_eq!(lapka.kind.as_deref(), Some("dab+"));
-        assert_eq!(lapka.bitrate_kbps, Some(64));
+        let cafe = r.services.iter().find(|s| s.sid == "3211").unwrap();
+        assert_eq!(cafe.label.as_deref(), Some("Café Radio"));
+        assert_eq!(cafe.short.as_deref(), Some("Café Rad"));
+        assert_eq!(cafe.kind.as_deref(), Some("dab+"));
+        assert_eq!(cafe.bitrate_kbps, Some(64));
         let mp2 = r.services.iter().find(|s| s.sid == "3214").unwrap();
         assert_eq!(mp2.kind.as_deref(), Some("dab"));
         assert_eq!(r.services.len(), 4);

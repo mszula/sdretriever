@@ -5,6 +5,7 @@
 set -euo pipefail
 
 TAG=25.12
+COMMIT=ea7d504877df751a202432d47dbb0c425ab0a93c # what the tag was when we took it, because a tag can be moved
 app=$(cd "$(dirname "$0")/.." && pwd)
 src="$app/.rtl_433"
 out="$app/src/rtl433"
@@ -18,6 +19,10 @@ fi
 
 if [ ! -d "$src" ]; then
   git clone --depth 1 --branch "$TAG" https://github.com/merbanan/rtl_433.git "$src"
+fi
+if [ "$(git -C "$src" rev-parse HEAD)" != "$COMMIT" ]; then
+  echo "$src is not rtl_433 $TAG ($COMMIT). Delete it to get it again; if it comes back different, the tag was moved." >&2
+  exit 1
 fi
 
 mkdir -p "$src/build-wasm" "$out"
