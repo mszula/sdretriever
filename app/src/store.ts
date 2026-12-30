@@ -384,6 +384,8 @@ export type Listening = {
   warning?: { text: string; until: number };
   /** The ship that spoke last, by the signature after its words, and when (ms). */
   signed?: { ship: string; country: string | null; at: number };
+  /** By which system the last selective call was made, and when (ms). */
+  called?: { system: string; at: number };
   /** The clock of WWV or WWVH, as it was read last. */
   clock?: TimecodeHeard;
   /** The end of the text that is coming in. */
@@ -2236,6 +2238,14 @@ class Store {
         }
         break;
       }
+      case "called": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.freqHz !== m.freqHz) break;
+        this.set({ listening: { ...l, called: { system: m.call.system, at: Date.now() } } });
+        const e = l.emitterId === undefined ? undefined : this.inventory.emitters.get(l.emitterId);
+        if (e?.identity?.fmVoice) void this.inventory.update({ ...e, identity: { ...e.identity, fmVoice: { ...e.identity.fmVoice, selcall: m.call } } });
+        break;
+      }
       case "written": {
         const l = this.snap.listening;
         if (l?.radio === id && l.freqHz === m.freqHz) {
@@ -3130,7 +3140,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);

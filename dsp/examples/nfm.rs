@@ -14,8 +14,9 @@ fn line(r: &Report) -> String {
         (_, Some(d)) => format!("DCS {:03}{}", d.code, if d.inverted { " inverted" } else { "" }),
         _ => "no squelch code".into(),
     };
+    let call = r.selcall.as_ref().map_or(String::new(), |c| format!(", selective call {} ({:.0} ms a tone)", c.system, c.tone_ms));
     format!(
-        "{squelch}, speech {} (rhythm {:.2}), deviation {:.1} kHz, carrier up {:.0}% of {:.1} s",
+        "{squelch}{call}, speech {} (rhythm {:.2}), deviation {:.1} kHz, carrier up {:.0}% of {:.1} s",
         r.speech,
         r.rhythm,
         r.deviation_khz,

@@ -118,6 +118,7 @@ pub mod rtl_sweep;
 pub mod rtty;
 pub mod same;
 pub mod sarsat;
+pub mod selcall;
 pub mod sigfox;
 pub mod sonde;
 pub mod sstv;

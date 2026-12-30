@@ -19,6 +19,7 @@ import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx"
 const MIN_HZ = 1e6;
 /** How long the ship that spoke last is shown. */
 const SIGNED_FOR_MS = 60_000;
+const CALLED_FOR_MS = 15_000;
 const MAX_HZ = 6e9;
 /** The range of the level scale, dB full scale. */
 const LEVEL_LO = -110;
@@ -193,6 +194,7 @@ function Tuner({ l }: { l: Listening }) {
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
         {l.typed && <span aria-live="off">{l.typed}</span>}
         {l.signed && Date.now() - l.signed.at < SIGNED_FOR_MS && <span>{tr("Ship {name}", { name: [l.signed.ship, l.signed.country].filter(Boolean).join(", ") })}</span>}
+        {l.called && Date.now() - l.called.at < CALLED_FOR_MS && <span>{tr("selective call ({system})", { system: l.called.system })}</span>}
         {wide && l.station?.alarm && <span className="warning">{tr("Public warning")}</span>}
         {l.warning && l.warning.until > Date.now() && <span className="warning">{l.warning.text}</span>}
       </div>

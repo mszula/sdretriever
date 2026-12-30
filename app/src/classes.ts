@@ -474,6 +474,8 @@ export function evidenceText(e: Evidence): string | null {
     }
     case "sstv_pulses":
       return tr("a picture in {mode}", { mode: e.detail ?? "" });
+    case "selcall":
+      return tr("selective call ({system})", { system: e.detail ?? "" });
     case "fm_speech":
       return tr("speech");
     case "deviation_khz":

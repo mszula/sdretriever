@@ -691,17 +691,21 @@ pub fn confirm_orbcomm(c: &mut Classification, r: &crate::orbcomm::Report) {
     c.evidence.push(ev_d("orbcomm_packets", r.packets as f32, sats));
 }
 
-/// Analogue FM voice: a CTCSS tone or a DCS code under the audio (a radio's own squelch, so certain), or speech.
+/// Analogue FM voice: a CTCSS tone or a DCS code under the audio (a radio's own squelch, so certain), a selective call, or
+/// speech.
 pub fn confirm_fm_voice(c: &mut Classification, r: &crate::nfm::Report) {
     c.class = "fm_voice";
     c.family = "voice";
     // a DCS word holds its Golay code, a CTCSS tone sits within a fraction of a hertz of a standard one
-    c.confidence = if r.dcs.is_some() { 0.98 } else if r.ctcss_hz.is_some() { 0.96 } else { 0.8 };
+    c.confidence = if r.dcs.is_some() { 0.98 } else if r.ctcss_hz.is_some() || r.selcall.is_some() { 0.96 } else { 0.8 };
     if let Some(t) = r.ctcss_hz {
         c.evidence.push(ev("ctcss_hz", t));
     }
     if let Some(d) = r.dcs {
         c.evidence.push(ev_d("dcs_code", d.code as f32, format!("{:03}{}", d.code, if d.inverted { "I" } else { "" })));
+    }
+    if let Some(s) = &r.selcall {
+        c.evidence.push(ev_d("selcall", s.tone_ms, s.system.into()));
     }
     if r.speech {
         c.evidence.push(ev("fm_speech", r.rhythm));

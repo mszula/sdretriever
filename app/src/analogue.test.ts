@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { dmeName, mergeFmVoice, pairedMhz, squelchText } from "./analogue.ts";
+import { dmeName, fmVoiceFacts, mergeFmVoice, pairedMhz, squelchText } from "./analogue.ts";
 import type { DmeReport, FmVoiceReport, IridiumReport } from "./radio/protocol.ts";
 import { mergeIridium } from "./satellites.ts";
 
-const fm = (over: Partial<FmVoiceReport>): FmVoiceReport => ({ carrier_share: 0.6, deviation_khz: 2.4, speech: false, rhythm: 0.2, ctcss_hz: null, dcs: null, carrier_hz: 1e3, seconds: 1.5, ...over });
+const fm = (over: Partial<FmVoiceReport>): FmVoiceReport => ({ carrier_share: 0.6, deviation_khz: 2.4, speech: false, rhythm: 0.2, ctcss_hz: null, dcs: null, selcall: null, carrier_hz: 1e3, seconds: 1.5, ...over });
 
 test("a channel keeps the tone an earlier capture read, and that speech was heard", () => {
   const a = mergeFmVoice(undefined, fm({ ctcss_hz: 88.5, speech: true }), 1);
@@ -15,6 +15,12 @@ test("a channel keeps the tone an earlier capture read, and that speech was hear
   const c = mergeFmVoice(b, fm({ dcs: { code: 23, inverted: true } }), 3);
   assert.deepEqual([c.ctcss_hz, squelchText(c)], [null, "DCS 023 inverted"]);
   assert.equal(squelchText(fm({ ctcss_hz: 67 })), "CTCSS 67.0 Hz");
+});
+
+test("a channel keeps the system of a selective call that an earlier capture heard", () => {
+  const a = mergeFmVoice(undefined, fm({ selcall: { system: "ZVEI", tone_ms: 70 } }), 1);
+  const b = mergeFmVoice(a, fm({ speech: true }), 2);
+  assert.deepEqual(fmVoiceFacts(b), ["selective calls (ZVEI)", "speech"]);
 });
 
 test("a DME is named by its channel and the frequency it is paired with", () => {

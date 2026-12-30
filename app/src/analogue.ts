@@ -1,16 +1,16 @@
 // Analogue FM voice (dsp/src/nfm.rs), DME or TACAN beacons (dsp/src/dme.rs) and analogue video (dsp/src/video.rs), as
 // the cards and lists show them.
 import { num, tr, trn } from "./i18n.ts";
-import type { DmeReport, FmVoiceReport, VideoReport } from "./radio/protocol.ts";
+import type { DmeReport, FmVoiceReport, Selcall, VideoReport } from "./radio/protocol.ts";
 
-/** What was heard on an analogue channel: the squelch tone or code the latest capture that had one read, and whether
- *  speech was ever heard. */
-export type FmVoiceHeard = FmVoiceReport & { at: number };
+/** What was heard on an analogue channel: the squelch tone or code and the selective call of the latest capture that had
+ *  one, and whether speech was ever heard. */
+export type FmVoiceHeard = Omit<FmVoiceReport, "selcall"> & { selcall?: Selcall | null; at: number };
 export type DmeHeard = DmeReport & { at: number };
 
 export function mergeFmVoice(old: FmVoiceHeard | undefined, r: FmVoiceReport, now: number): FmVoiceHeard {
   const squelch = r.ctcss_hz !== null || r.dcs !== null ? { ctcss_hz: r.ctcss_hz, dcs: r.dcs } : { ctcss_hz: old?.ctcss_hz ?? null, dcs: old?.dcs ?? null };
-  return { ...r, ...squelch, speech: r.speech || !!old?.speech, at: now };
+  return { ...r, ...squelch, selcall: r.selcall ?? old?.selcall ?? null, speech: r.speech || !!old?.speech, at: now };
 }
 
 /** "CTCSS 88.5 Hz", "DCS 023", "DCS 023 inverted", or null with neither. */
@@ -24,7 +24,7 @@ export function squelchText(r: Pick<FmVoiceReport, "ctcss_hz" | "dcs">): string 
 }
 
 export function fmVoiceFacts(r: FmVoiceHeard): string[] {
-  return [squelchText(r), r.speech ? tr("speech") : null].filter((x): x is string => x !== null);
+  return [squelchText(r), r.selcall ? tr("selective calls ({system})", { system: r.selcall.system }) : null, r.speech ? tr("speech") : null].filter((x): x is string => x !== null);
 }
 
 /** "DME 84Y", "TACAN 41X". */

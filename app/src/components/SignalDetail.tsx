@@ -762,6 +762,7 @@ function FmVoiceBlock({ heard }: { heard: FmVoiceHeard }) {
       <Facts
         rows={[
           [tr("Tone or code"), squelchText(heard) ?? tr("none")],
+          heard.selcall && [tr("Selective calls"), tr("{system}, {ms} ms a tone", { system: heard.selcall.system, ms: num(Math.round(heard.selcall.tone_ms)) })],
           [tr("Deviation"), `${num(heard.deviation_khz, 1)} kHz`],
           heard.speech && [tr("Speech"), tr("heard")],
           [tr("Last heard"), clock(heard.at)],

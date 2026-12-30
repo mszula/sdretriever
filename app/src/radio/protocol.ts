@@ -197,6 +197,8 @@ export type FromRadio =
   | { type: "timeHeard"; freqHz: number; time: WwvTime }
   /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
   | { type: "signed"; ids: string[] }
+  /** A selective call on the channel listened to. */
+  | { type: "called"; freqHz: number; call: Selcall }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM). */
   | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
@@ -1657,6 +1659,10 @@ export type MeteorReport = { frames: number; corrected: number; spacecraft: numb
 /** dsp/src/orbcomm.rs: Report. */
 export type OrbcommReport = { satellites: number[]; packets: number; messages: number; ephemerides: number; seconds: number };
 
+/** dsp/src/selcall.rs: Call. A row of tones that called a radio or a group; whom, isn't told. `system`: "CCIR",
+ *  "CCIR/EEA" (the same tones, not as long as CCIR's), "ZVEI" or "EIA". */
+export type Selcall = { system: string; tone_ms: number };
+
 /** dsp/src/nfm.rs: Report. Analogue FM voice: whether it was speech, and the squelch tone or code under it. */
 export type FmVoiceReport = {
   carrier_share: number;
@@ -1666,6 +1672,7 @@ export type FmVoiceReport = {
   ctcss_hz: number | null;
   /** `code`: the three octal digits as radios write them, read as a decimal number (23 is "023"). */
   dcs: { code: number; inverted: boolean } | null;
+  selcall: Selcall | null;
   /** From the capture's centre, Hz. */
   carrier_hz: number;
   seconds: number;

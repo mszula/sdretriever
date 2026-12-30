@@ -13,7 +13,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | AIS: ships, shore stations and buoys on 161.975 and 162.025 MHz | `ais.rs` | `ais -- FILE.cs8 161.7 2e6` |
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
-| Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
+| Analogue FM voice: speech, the CTCSS tone or DCS code under it, and whether somebody was called by a row of tones (CCIR, EEA, ZVEI, EIA), not whom | `nfm.rs`, `selcall.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz) and on medium and short waves from 2177 kHz to 26.1 MHz: who calls whom, how urgent, where to talk, where a ship in distress is and what happened | `dsc.rs`, `dsc_live.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
@@ -77,6 +77,16 @@ envelope, which once passed for AM speech, so `am.rs` now also needs more than h
 line, as AM always has and FM with speech or a tone has not. When a noise goes on behind the voice, the pauses are not
 quiet but only much quieter than the speech, and that counts too. Analogue FM has been checked on synthetic signals, and
 on a recording of one real channel, where 6 of the 16 looks at it, 1.5 s each, had enough speech in them to tell.
+
+Some of these radios call each other by a row of tones before the voice: five or more, one after another without a pause,
+each for a digit. `selcall.rs` looks for them in 16 ms spectra of the sound, in captures and in what is listened to in narrow
+FM. A row counts when each tone is within 1.1 % of the table of one system and all of them are off by as much, within 0.5 %,
+when they last equally long (the first may be longer), when there are three different ones or more, and when no other note
+comes before or after them, as in a melody. It says that somebody was called and by which system, and drops the digits:
+that is whom. The five variants of ZVEI share their tones, so they are one name here. CCIR and EEA share theirs too; tones
+of 100 ms are CCIR's, and for other lengths it says "CCIR/EEA". The tables are those of
+[Wikipedia](https://en.wikipedia.org/wiki/Selcall), and no second source for them could be read. Checked on synthetic
+calls: speech, scales, sirens, DTMF and noise gave none. No call from the air has been heard yet.
 
 In an analogue trunked network (MPT 1327) radios wait on a control channel, and the network sends each call to a free
 one, where people talk in FM. The control channel never stops: 1200 bit/s, one cycle of 1200 Hz for a 1 and one and a

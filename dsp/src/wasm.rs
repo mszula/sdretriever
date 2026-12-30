@@ -1772,6 +1772,9 @@ pub struct NarrowListener {
     /// In FM: who spoke, on Europe's inland waterways.
     atis: Option<crate::atis::Decoder>,
     signed: Vec<String>,
+    /// In FM: selective calls, the last one.
+    selcall: Option<crate::selcall::Listener>,
+    called: Option<crate::selcall::Call>,
     /// In AM: the time code of WWV and WWVH.
     wwv: Option<crate::wwv::Decoder>,
     time: Option<crate::wwv::Reading>,
@@ -1820,10 +1823,11 @@ impl NarrowListener {
         let rx = crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db));
         let same = SameEar::new(rx.audio_rate);
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
+        let selcall = (m == crate::receiver::Mode::Nfm).then(|| crate::selcall::Listener::new(rx.audio_rate));
         let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
         let sideband = matches!(m, crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw);
         let writer = sideband.then(|| crate::written::Writer::new(rx.audio_rate));
-        Ok(Self { rx, same, atis, signed: Vec::new(), wwv, time: None, writer })
+        Ok(Self { rx, same, atis, signed: Vec::new(), selcall, called: None, wwv, time: None, writer })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1835,6 +1839,9 @@ impl NarrowListener {
         self.same.hear(&sound);
         if let Some(d) = &mut self.atis {
             self.signed.extend(d.push(&sound).into_iter().map(|s| s.id));
+        }
+        if let Some(d) = &mut self.selcall {
+            self.called = d.push(&sound).pop().or(self.called.take());
         }
         if let Some(d) = &mut self.wwv {
             self.time = d.push(&sound).or(self.time.take());
@@ -1864,6 +1871,12 @@ impl NarrowListener {
     /// The signatures of ships (`atis::Signature`) heard since the last call.
     pub fn take_signed(&mut self) -> Vec<String> {
         std::mem::take(&mut self.signed)
+    }
+
+    /// The last selective call since the last call of this (`selcall::Call`), undefined for none.
+    pub fn take_called(&mut self) -> Result<JsValue, JsValue> {
+        let Some(c) = self.called.take() else { return Ok(JsValue::UNDEFINED) };
+        c.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// The headers of warnings heard since the last call (`same::Alert`), undefined for none.
@@ -2917,6 +2930,12 @@ pub fn synth_pager(protocol: &str, fs: f64, offset_hz: f64, seconds: f64, seed: 
 pub fn synth_satellite(which: &str, fs: f64, offset_hz: f64, doppler_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let pass = crate::psk::Pass { seconds, fs, offset_hz: offset_hz + doppler_hz, doppler_hz_s: -20.0, drift_ppm: 0.0, noise: 0.03, start_s: 0.0 };
     to_cs8(&if which == "meteor" { crate::meteor::synth(&pass, seed as u64) } else { crate::orbcomm::synth(31, &pass, seed as u64) })
+}
+
+/// A radio that calls another by tones (ZVEI) and speaks, as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_called(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    to_cs8(&crate::nfm::synth_called(fs, offset_hz, seconds, 0.1, seconds - 0.05, ("ZVEI", "31415", 70.0), 0.03, seed as u64))
 }
 
 /// The demo's analogue radio as cs8 at `fs`, `offset_hz` from the centre: speech keyed from `on_s` to `off_s`, over
@@ -4533,6 +4552,10 @@ mod demo_tests {
             let iq = cs8_to_complex(&synth_mpt1327(fs, 250e3, 1.5, 6));
             let r = crate::mpt1327::report(&iq, fs, 250e3).expect("a trunked network");
             assert_eq!((r.system, r.channels), (4321, vec![112, 118, 121]));
+
+            let cs8 = synth_called(fs, 250e3, 1.5, 8);
+            let o = Identifier::new().identified(&cs8, fs, 159.1e6, &[250e3], &[12e3], vec!["taxi".into()]).remove(0);
+            assert_eq!((o.classification.class, o.nfm.and_then(|r| r.selcall).map(|c| c.system)), ("fm_voice", Some("ZVEI")), "{:?}", o.classification);
 
             let cs8 = synth_tetrapol(fs, 250e3, 1.7, 1.5, 7);
             let out = Identifier::new().identified(&cs8, fs, 442.35e6, &[250e3], &[12e3], vec!["cell".into()]);

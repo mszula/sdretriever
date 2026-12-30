@@ -296,6 +296,13 @@ test("who spoke on an inland waterway, by the signature after it", { skip }, asy
   assert.deepEqual((await host.post("signed", 20_000)).ids, ["9244038075"]);
 });
 
+test("a selective call on the channel listened to: that there was one, not for whom", { skip }, async () => {
+  await play({ centerHz: 159.3e6, sampleRate: 240_000, format: "ci8", samples: dsp.synth_called(240_000, 50e3, 3, 1) });
+  host.send({ type: "listen", freqHz: 159.35e6, settings: { mode: "nfm", bandwidthHz: 12_500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  const { call } = await host.post("called", 20_000);
+  assert.deepEqual([Object.keys(call).sort(), call.system, Math.round(call.tone_ms / 5) * 5], [["system", "tone_ms"], "ZVEI", 70]);
+});
+
 test("the clock of WWV, while listening to it", { skip }, async () => {
   const station = new dsp.WwvTransmitter("WWV", 48_000, 14.5e3, 1_796_212_770);
   await play({ centerHz: 10e6 - 14.5e3, sampleRate: 48_000, format: "ci8", samples: station.next(95 * 48_000) });

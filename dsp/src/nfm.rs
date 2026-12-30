@@ -1,6 +1,7 @@
 //! Analogue narrowband FM: two-way radio, PMR and FRS, amateur repeaters, marine VHF. The discriminator's audio tells
 //! speech by its rhythm (as am.rs does with the envelope), and below the voice band a squelch code says the radio is an
-//! analogue one: a CTCSS tone of the standard set, or a DCS word that passes its Golay code, over and over.
+//! analogue one: a CTCSS tone of the standard set, or a DCS word that passes its Golay code, over and over. A row of tones
+//! before the voice is a selective call (selcall.rs).
 //!
 //! DCS: 134.4 bit/s NRZ under the voice, a 23-bit word repeated without a gap. The word is the nine bits of the code's
 //! three octal digits, then 0, 0, 1, then eleven parity bits that make it a word of the cyclic Golay (23,12) code; bit
@@ -55,6 +56,8 @@ pub struct Report {
     pub rhythm: f32,
     pub ctcss_hz: Option<f32>,
     pub dcs: Option<Dcs>,
+    /// The last selective call, without whom it was for.
+    pub selcall: Option<crate::selcall::Call>,
     /// The carrier, from the discriminator's mean while it was up, Hz from the capture's centre.
     pub carrier_hz: f64,
     pub seconds: f32,
@@ -239,7 +242,7 @@ fn spread(x: &[f32]) -> f32 {
     var.sqrt() / mean.max(1e-12)
 }
 
-/// Looks at the FM channel at `offset_hz`. Some only for analogue FM: a squelch tone or code, or speech.
+/// Looks at the FM channel at `offset_hz`. Some only for analogue FM: a squelch tone or code, a selective call, or speech.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let d = demodulate(iq, fs, offset_hz);
     let rate = d.rate;
@@ -313,10 +316,12 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     x.iter_mut().for_each(|v| *v -= m);
     let dcs = dcs(&x);
     let ctcss_hz = if dcs.is_none() { ctcss(&x) } else { None };
-    if ctcss_hz.is_none() && dcs.is_none() && !speech {
+    // a tone's deviation is over 300 Hz
+    let selcall = crate::selcall::Finder::new(rate8).calls(&voice, 300.0).pop();
+    if ctcss_hz.is_none() && dcs.is_none() && selcall.is_none() && !speech {
         return None;
     }
-    Some(Report { carrier_share, deviation_khz, speech, rhythm, ctcss_hz, dcs, carrier_hz: offset_hz + mean_hz, seconds })
+    Some(Report { carrier_share, deviation_khz, speech, rhythm, ctcss_hz, dcs, selcall, carrier_hz: offset_hz + mean_hz, seconds })
 }
 
 // ---------------------------------------------------------------- synthesis (tests and the demo)
@@ -334,9 +339,31 @@ pub enum Squelch {
 /// transmitter whose clocks run `drift_ppm` fast; noise of `noise` on each part.
 #[allow(clippy::too_many_arguments)]
 pub fn synth(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f64, speech: bool, squelch: Squelch, noise: f32, drift_ppm: f64, seed: u64) -> Vec<Complex32> {
-    let rate = 24_000.0;
+    let voice = if speech { crate::am::synth_voice(SOUND, seconds + 0.1, seed) } else { vec![0.0; ((seconds + 0.1) * SOUND) as usize] };
+    keyed(voice, fs, offset_hz, seconds, on_s, off_s, squelch, noise, drift_ppm, seed)
+}
+
+/// The same with a selective call before the speech: `digits` in the tones of `system`, `tone_ms` each.
+#[allow(clippy::too_many_arguments)]
+pub fn synth_called(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f64, call: (&str, &str, f64), noise: f32, seed: u64) -> Vec<Complex32> {
+    let (system, digits, tone_ms) = call;
+    let mut voice = crate::am::synth_voice(SOUND, seconds + 0.1, seed);
+    let peak = voice.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let tones = crate::selcall::sound(system, digits, tone_ms, tone_ms, SOUND);
+    let from = ((on_s + 0.15) * SOUND) as usize;
+    let end = (from + tones.len() + (0.2 * SOUND) as usize).min(voice.len());
+    voice[..end].fill(0.0);
+    voice.iter_mut().skip(from).zip(&tones).for_each(|(v, t)| *v = 0.8 * peak * t);
+    keyed(voice, fs, offset_hz, seconds, on_s, off_s, Squelch::None, noise, 0.0, seed)
+}
+
+/// The rate of the sound before it goes on the air.
+const SOUND: f64 = 24_000.0;
+
+#[allow(clippy::too_many_arguments)]
+fn keyed(mut voice: Vec<f32>, fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f64, squelch: Squelch, noise: f32, drift_ppm: f64, seed: u64) -> Vec<Complex32> {
+    let rate = SOUND;
     let clock = 1.0 + drift_ppm * 1e-6;
-    let mut voice = if speech { crate::am::synth_voice(rate, seconds + 0.1, seed) } else { vec![0.0; ((seconds + 0.1) * rate) as usize] };
     let low = convolve_same_real(&voice, &lowpass(511, 300.0, rate));
     voice.iter_mut().zip(&low).for_each(|(v, l)| *v -= l);
     let peak = voice.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-9);
@@ -474,6 +501,22 @@ mod tests {
         };
         assert!(heard(3000.0, 120.0) >= 4, "{} of 6", heard(3000.0, 120.0));
         assert_eq!(heard(0.0, 800.0), 0, "the engine alone");
+    }
+
+    #[test]
+    fn a_selective_call_before_the_voice() {
+        for (i, (system, told, tone_ms)) in [("ZVEI", "ZVEI", 70.0), ("CCIR", "CCIR", 100.0), ("CCIR", "CCIR/EEA", 40.0)].into_iter().enumerate() {
+            for snr in [12.0, 20.0] {
+                let iq = synth_called(FS, 1_700.0, 1.5, 0.1, 1.45, (system, "31415", tone_ms), noisy(snr), 20 + i as u64);
+                let c = report(&iq, FS, 0.0).and_then(|r| r.selcall).unwrap_or_else(|| panic!("{system} at {snr} dB"));
+                assert_eq!((c.system, (c.tone_ms / 5.0).round() * 5.0), (told, tone_ms as f32));
+            }
+        }
+        // the voice alone calls nobody
+        for seed in 0..12 {
+            let iq = synth(FS, 0.0, 1.5, 0.0, 9.0, true, Squelch::None, noisy(20.0), 0.0, seed);
+            assert!(report(&iq, FS, 0.0).is_none_or(|r| r.selcall.is_none()), "{seed}");
+        }
     }
 
     #[test]
