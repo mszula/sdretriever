@@ -7,7 +7,8 @@
 //! of data with a BCH code that mends three errors, and in the long one 26 more with a code that mends two.
 //!
 //! A personal beacon is somebody in distress, so it leaves here without its number and its position, only with whether it
-//! sends one (`Heard::shown`). A ship and an aircraft are named the way they are in AIS and ADS-B.
+//! sends one (`Heard::shown`), and so does one that doesn't say what it is on. A ship and an aircraft are named the way
+//! they are in AIS and ADS-B.
 //!
 //! Beacons of the second generation (C/S T.018, spread spectrum) are not read. Checked on synthetic bursts, and on the
 //! example that the specification gives, only.
@@ -66,6 +67,14 @@ pub struct Beacon {
     pub automatic: Option<bool>,
     /// It sends on 121.5 MHz as well, for finding it from near.
     pub homing: bool,
+}
+
+impl Beacon {
+    /// Somebody's own, as far as the message lets one know: a country's own protocol, those for tests and two kinds of
+    /// serial number don't say what carries the beacon.
+    pub fn personal(&self) -> bool {
+        !matches!(self.kind, Some("epirb" | "elt" | "ssas" | "reference"))
+    }
 }
 
 const SYNC_ONES: usize = 15;
@@ -618,11 +627,11 @@ impl Heard {
     /// What the app gets: a person's beacon without its number and its position. Two of them are told apart by where in
     /// the band they are, as each keeps to its own frequency within some hertz.
     fn shown(&self) -> Heard {
-        if self.beacon.kind != Some("plb") {
+        let b = &self.beacon;
+        if !b.personal() {
             return self.clone();
         }
-        let b = &self.beacon;
-        let id = format!("PLB {} {:.0}", b.mid, self.hz / 1e3);
+        let id = format!("{} {} {:.0}", if b.kind.is_some() { "PLB" } else { "beacon" }, b.mid, self.hz / 1e3);
         let beacon = Beacon { id, kind: b.kind, mid: b.mid, test: b.test, cancelled: b.cancelled, withheld: b.lat.is_some(), nature: b.nature.clone(), automatic: b.automatic, homing: b.homing, ..Beacon::default() };
         Heard { beacon, ..self.clone() }
     }
@@ -938,6 +947,27 @@ mod tests {
         assert_eq!((b.kind, b.mid, b.test, b.withheld, b.id.as_str()), (Some("plb"), 261, false, true, "PLB 261 406028"));
         assert_eq!((b.serial, b.approval, b.lat, b.lon, b.within_m), (None, None, None, None, None));
         assert!(!serde_json::to_string(shown).unwrap().contains(&full.id));
+        // nor does the app get them of a beacon that doesn't say what it is on: a country's own protocol, two kinds of
+        // serial number, and the protocols for tests
+        let user = |long: u32, protocol: u32| Fields::default().put(long, 1).put(1, 1).put(261, 10).put(protocol, 3);
+        let last = || Fields::default().put(0, 6);
+        let place = || Fields::default().put(1, 1).put(0, 1).put(10, 7).put(8, 4).put(0, 1).put(20, 8).put(7, 4);
+        let (rough, finer) = standard_place(10.1234, 20.4321);
+        for (what, bits, placed) in [
+            ("national", user(0, 0b100).put(4321, 46).message(last(), false), false),
+            ("serial 101", user(1, 0b011).put(0b101, 3).put(1, 1).put(4321, 20).put(0, 10).put(77, 10).put(1, 2).message(place(), false), true),
+            ("serial 111", user(1, 0b011).put(0b111, 3).put(1, 1).put(4321, 20).put(0, 10).put(77, 10).put(1, 2).message(place(), false), true),
+            ("test", user(1, 0b111).put(4321, 46).message(place(), false), true),
+            ("standard test", with(Fields::default().put(0b10, 2).put(261, 10).put(0b1110, 4).put(4321, 24), rough).message(finer, false), true),
+        ] {
+            let l = hear(&[(bits, 406.0281e6)], 1.0, 50.0);
+            let (full, shown) = (&l.summary.beacons[0].beacon, &l.summary.shown().beacons[0]);
+            assert_eq!((full.kind, full.lat.is_some()), (None, placed), "{what}");
+            let b = &shown.beacon;
+            assert_eq!((b.id.as_str(), b.kind, b.mid, b.test, b.withheld), ("beacon 261 406028", None, 261, full.test, placed), "{what}");
+            assert_eq!((b.serial, b.approval, b.lat, b.lon, b.within_m), (None, None, None, None, None), "{what}");
+            assert!(!serde_json::to_string(shown).unwrap().contains(&full.id), "{what}");
+        }
     }
 
     /// Several at once, near each other and off in clock, and the same one again.

@@ -1815,8 +1815,8 @@ export type SstvSummary = { pictures: SstvShown[] };
 
 /** dsp/src/sarsat.rs: Beacon. What a distress beacon's message says. `id`: the 15 hexadecimal digits it is registered under,
  *  without its position; `kind`: "epirb", "elt", "plb", "ssas" or "reference"; `mid`: the country, as a ship's number begins;
- *  `within_m`: how far off the position may be by its resolution; `withheld`: a person's beacon, which comes without its
- *  number and its position, sent one; `altitude_m`: from, to. */
+ *  `within_m`: how far off the position may be by its resolution; `withheld`: a beacon that comes without its number
+ *  and its position, a person's or of no kind, sent one; `altitude_m`: from, to. */
 export type SarsatBeacon = {
   id: string;
   kind: string | null;

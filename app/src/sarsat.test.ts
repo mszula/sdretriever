@@ -37,6 +37,8 @@ test("who, what and where", () => {
   assert.deepEqual([beaconName(aircraft), beaconState(aircraft), ...beaconFacts(aircraft)], ["ICAO 48ABCD", "called off", "aircraft's beacon (ELT)", "Poland", "operator ABC", "altitude 4000–4800 m", "switched on by itself"]);
   const person = said({ id: "PLB 261 406028", kind: "plb", mmsi: null, test: true, withheld: true });
   assert.deepEqual([beaconName(person), beaconState(person), ...beaconFacts(person), beaconPlace(person)], ["PLB", "self-test", "personal beacon (PLB)", "Poland", "sends its position", null]);
+  const unknown = said({ id: "beacon 261 406028", kind: null, mmsi: null });
+  assert.deepEqual([beaconName(unknown), beaconState(unknown), ...beaconFacts(unknown)], ["406 MHz", "alert", "distress beacon", "Poland"]);
   assert.equal(beaconState(said({ kind: "reference" })), null);
 });
 

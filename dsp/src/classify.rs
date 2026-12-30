@@ -621,7 +621,11 @@ pub fn confirm_sarsat(c: &mut Classification, r: &crate::sarsat::Report) {
     c.family = "voice";
     c.confidence = 0.99;
     let bursts: u32 = r.beacons.iter().map(|b| b.bursts).sum();
-    c.evidence.push(ev_d("sarsat_bursts", bursts as f32, r.beacons.last().map_or(String::new(), |b| if b.beacon.kind == Some("plb") { "PLB".into() } else { b.beacon.id.clone() })));
+    c.evidence.push(ev_d("sarsat_bursts", bursts as f32, r.beacons.last().map_or(String::new(), |b| match b.beacon.kind {
+        Some("plb") => "PLB".into(),
+        _ if b.beacon.personal() => String::new(),
+        _ => b.beacon.id.clone(),
+    })));
 }
 
 /// UAT: aircraft frames and ground uplinks whose Reed–Solomon code held.
