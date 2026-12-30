@@ -35,6 +35,7 @@ import { goneAfter, waitsForMore } from "./recognition.ts";
 import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
+import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import { KEEP_PICTURES, pictureKey, type HeardPicture } from "./pictures.ts";
 import type { Visit } from "./visits.ts";
@@ -445,7 +446,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -951,6 +952,11 @@ export class Inventory {
   /** NAVTEX messages of the visit, as they stand. */
   async saveNavtex(navtex: NavtexMessage[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), navtex });
+  }
+
+  /** Texts of radioteletype of the visit, as they stand. */
+  async saveTeletype(teletype: TeletypeText[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), teletype });
   }
 
   /** Radio amateurs heard in the visit, as they stand. */

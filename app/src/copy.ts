@@ -12,6 +12,7 @@ import type { AprsSaved, Emitter, Identity, JournalEvent, SavedDevice, Session, 
 import { COPY_FORMAT } from "./old-name.ts";
 import { joinHams } from "./hams.ts";
 import { joinNavtex } from "./navtex.ts";
+import { joinTeletype } from "./teletype.ts";
 import { isPictureUrl, type HeardPicture } from "./pictures.ts";
 import { stationKey } from "./timecode.ts";
 import type { Visit } from "./visits.ts";
@@ -55,7 +56,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.hams, listOf(isHam)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -82,6 +83,7 @@ const isHfdl = (x: unknown) =>
   listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isNavtex = (x: unknown) => isRow(x) && (x.id === null || isText(x.id)) && isText(x.text) && [x.hz, x.chars, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
+const isTeletype = (x: unknown) => isRow(x) && isText(x.text) && [x.hz, x.baud, x.shift, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
 const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every(isNumber) && [x.first, x.last].every(isTime);
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));
@@ -179,6 +181,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const hfdl = joinHfdl(here.hfdl, copy.hfdl);
   const timecode = here.timecode && copy.timecode ? both(here.timecode, copy.timecode, stationKey) : (here.timecode ?? copy.timecode);
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
+  const teletype = here.teletype && copy.teletype ? joinTeletype(here.teletype, copy.teletype) : (here.teletype ?? copy.teletype);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
@@ -191,6 +194,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(hfdl && { hfdl }),
     ...(timecode && { timecode }),
     ...(navtex && { navtex }),
+    ...(teletype && { teletype }),
     ...(hams && { hams }),
     ...(ais && { ais }),
     ...(air && { air }),

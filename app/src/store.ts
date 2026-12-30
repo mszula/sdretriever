@@ -37,6 +37,7 @@ import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, sentAsSound, type HeardPicture, type Rgba } from "./pictures.ts";
+import { addTeletype, lastWords } from "./teletype.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
@@ -358,6 +359,8 @@ export type Listening = {
   signed?: { ship: string; country: string | null; at: number };
   /** The clock of WWV or WWVH, as it was read last. */
   clock?: TimecodeHeard;
+  /** The end of the teletype that is coming in. */
+  typed?: string;
   /** The whole airband: the channel that plays, Hz. */
   air?: number | null;
 };
@@ -1950,8 +1953,18 @@ class Store {
         if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, picture: { ...image, mode: m.picture.mode, open: m.picture.open } } });
         // one that ends comes also after the listening; one that is coming is saved now and then
         if (!m.picture.open || Date.now() - this.pictureSavedAt > 30_000) this.keepPicture(sentAsSound(m.picture, m.freqHz, m.at), image);
-          break;
-        }
+        break;
+      }
+      case "teletype": {
+        const l = this.snap.listening;
+        if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, typed: m.text.open ? lastWords(m.text.text) : undefined } });
+        // the last one comes after the listening
+        const teletype = addTeletype(this.inventory.visit?.teletype, m.text, m.stationHz, m.at, Date.now());
+        if (!teletype) break;
+        void this.inventory.saveTeletype(teletype);
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+        break;
+      }
       case "dabSlide": {
         const l = this.snap.listening;
         if (l?.radio !== id || l.settings.dabSid !== m.sid) break;
@@ -2801,7 +2814,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);

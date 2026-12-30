@@ -816,6 +816,7 @@ real one.
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
+| Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `rtty -- FILE.cs8 2.4 298.5e3 usb` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
@@ -959,6 +960,18 @@ the start of a minute says which of the two it is. On synthetic signals every mi
 the noise in 3 kHz, three in five at 4 dB, and none was wrong. How deep the tone goes between its pulses isn't in that
 document and is taken as a sixth. Canada's CHU is left out: Wikipedia says it closed in June 2026. No real station has
 been heard yet.
+
+Radioteletype sends letters of five bits (ITA2, ITU-T S.1) as two tones, one letter after another with a start and a stop
+between them. The German weather service sends reports and forecasts for ships this way on 147.3 kHz and on short waves
+(the frequencies are from Wikipedia, the service's own pages give them only in PDFs), and radio amateurs talk. `rtty.rs`
+listens to the sound of whatever is played in USB, LSB or CW. It takes nothing for granted: it looks for two tones 85,
+170, 425, 450 or 850 Hz apart, reads them at 45.45, 50 and 75 Bd and either way round, and believes in a station once the
+last letters have their stops, bits of about the same strength and at least six different letters among them. The last
+rule came from pictures (SSTV): a line of Robot 36 lasts exactly as long as a letter at 50 Bd. The last eight seconds are
+kept, so the text begins before the station was recognised. On synthetic signals every letter is right with the station
+2 dB under the noise in 3 kHz, and 4 dB under it none is read. In a public recording of long waves the service's 147.3 kHz
+gave a minute and a half of weather reports without a letter lost, and three other places of it and eight of a recording
+of short waves gave nothing. Codes that correct errors (SITOR, except for NAVTEX) and faster ones aren't read.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

@@ -49,6 +49,7 @@ import { HfdlSection } from "./Hfdl.tsx";
 import { FaxSection } from "./Fax.tsx";
 import { NavtexSection } from "./Navtex.tsx";
 import { SstvSection } from "./HeardPictures.tsx";
+import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
@@ -847,7 +848,7 @@ function VoiceSummary({ entries, selected }: Props) {
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   // what the monitors below heard is something, too
-  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.inventory.pictures.length > 0 || store.hamsHeard().length > 0;
+  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || !!store.inventory.visit?.teletype || store.inventory.pictures.length > 0 || store.hamsHeard().length > 0;
   const other = entries.filter(
     (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
   );
@@ -923,6 +924,7 @@ function VoiceSummary({ entries, selected }: Props) {
       <NavtexSection />
       <FaxSection />
       <SstvSection />
+      <TeletypeSection />
       {items.length === 0 && analogue.length === 0 && vehicles.length === 0 && !monitored && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );

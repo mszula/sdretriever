@@ -176,6 +176,9 @@ export type FromRadio =
   | { type: "same"; alerts: SameAlert[] }
   /** A picture in what is being listened to, as it stands: it began `at` (ms since the epoch). */
   | { type: "sstv"; freqHz: number; at: number; picture: SstvPicture; rgba: Uint8ClampedArray<ArrayBuffer> }
+  /** Radioteletype on the channel listened to, as it stands: the text began `at` (ms since the epoch), and the middle
+   *  between its tones is at `stationHz`. */
+  | { type: "teletype"; freqHz: number; stationHz: number; at: number; text: RttyText }
   /** The time that WWV or WWVH gave on the channel listened to, `age_s` ago; `id` null when its beep was not clear. */
   | { type: "timeHeard"; freqHz: number; time: WwvTime }
   /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
@@ -1935,6 +1938,9 @@ export type GsmReport = {
 /** dsp/src/sstv.rs: Picture. One that somebody sends as sound: `mode` "Martin 1", `height` the rows so far, `open` while it
  *  is coming, `whole` from its first line to its last. */
 export type SstvPicture = { id: number; mode: string; width: number; height: number; age_s: number; open: boolean; whole: boolean };
+
+/** dsp/src/rtty.rs: Text. `middle_hz` is in the sound; `text` has `*` for each of the `lost` letters, `open` while more may come. */
+export type RttyText = { id: number; baud: number; shift_hz: number; middle_hz: number; text: string; lost: number; age_s: number; open: boolean };
 
 /** dsp/src/same.rs: Alert. The header of a warning on North America's weather radio or a broadcast station. */
 export type SameAlert = {

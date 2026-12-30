@@ -102,6 +102,7 @@ pub mod wifi_ofdm;
 pub mod rs;
 pub mod rs41;
 pub mod rtl_sweep;
+pub mod rtty;
 pub mod same;
 pub mod sarsat;
 pub mod sonde;

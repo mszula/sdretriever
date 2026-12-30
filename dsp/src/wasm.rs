@@ -1598,6 +1598,8 @@ pub struct NarrowListener {
     /// In AM: the time code of WWV and WWVH.
     wwv: Option<crate::wwv::Decoder>,
     time: Option<crate::wwv::Reading>,
+    /// In SSB and CW: radioteletype.
+    rtty: Option<crate::rtty::Decoder>,
     /// The picture that was asked about last (take_picture).
     picture: Vec<u8>,
 }
@@ -1645,7 +1647,9 @@ impl NarrowListener {
         let sstv = crate::sstv::Decoder::new(rx.audio_rate);
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
         let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
-        Ok(Self { rx, same, sstv, atis, signed: Vec::new(), wwv, time: None, picture: Vec::new() })
+        let sideband = matches!(m, crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw);
+        let rtty = sideband.then(|| crate::rtty::Decoder::new(rx.audio_rate));
+        Ok(Self { rx, same, sstv, atis, signed: Vec::new(), wwv, time: None, rtty, picture: Vec::new() })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1662,7 +1666,18 @@ impl NarrowListener {
         if let Some(d) = &mut self.wwv {
             self.time = d.push(&sound).or(self.time.take());
         }
+        if let Some(d) = &mut self.rtty {
+            d.push(&sound);
+        }
         sound
+    }
+
+    /// The next text of radioteletype that has ended (`rtty::Text`), or with `coming` the one that is coming in; undefined
+    /// for none.
+    pub fn take_text(&mut self, coming: bool) -> Result<JsValue, JsValue> {
+        let Some(d) = &mut self.rtty else { return Ok(JsValue::UNDEFINED) };
+        let Some(t) = d.take().or_else(|| d.text().filter(|_| coming)) else { return Ok(JsValue::UNDEFINED) };
+        t.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// The time that a station gave since the last call (`wwv::Reading`), undefined for none.
@@ -1701,9 +1716,12 @@ impl NarrowListener {
         std::mem::take(&mut self.picture)
     }
 
-    /// The listening is over: a picture that is coming in ends here.
-    pub fn end_picture(&mut self) {
+    /// The listening is over: a picture or a text that is coming in ends here.
+    pub fn end(&mut self) {
         self.sstv.end();
+        if let Some(d) = &mut self.rtty {
+            d.end();
+        }
     }
 
     pub fn set_squelch(&mut self, squelch: &str, level_db: f32) {
@@ -1759,6 +1777,25 @@ impl WwvTransmitter {
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
         to_cs8(&self.inner.next(samples))
+    }
+}
+
+/// A station that sends `text` as radioteletype again and again, as cs8: its two tones around `offset_hz`.
+#[wasm_bindgen]
+pub struct RttyTransmitter {
+    inner: crate::rtty::Sender,
+}
+
+#[wasm_bindgen]
+impl RttyTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(text: &str, baud: f64, shift_hz: f64, fs: f64, offset_hz: f64) -> RttyTransmitter {
+        RttyTransmitter { inner: crate::rtty::Sender::new(text, baud, offset_hz + shift_hz / 2.0, offset_hz - shift_hz / 2.0, fs) }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        let x: Vec<Complex32> = self.inner.next(samples).iter().map(|&p| Complex32::from_polar(0.3, p as f32)).collect();
+        to_cs8(&x)
     }
 }
 

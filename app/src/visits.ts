@@ -7,6 +7,7 @@ import type { AisHeard } from "./ais.ts";
 import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
 import type { NavtexMessage } from "./navtex.ts";
+import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
@@ -33,6 +34,8 @@ export type Visit = {
   timecode?: TimecodeHeard[];
   /** What coast stations broadcast to ships (NAVTEX), the latest first. */
   navtex?: NavtexMessage[];
+  /** Radioteletype read while it was listened to, the latest first. */
+  teletype?: TeletypeText[];
   /** Radio amateurs heard in FT8 and WSPR, the latest first. */
   hams?: HamStation[];
   /** Ships heard in it (AIS). */

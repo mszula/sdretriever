@@ -290,6 +290,20 @@ test("the clock of WWV, while listening to it", { skip }, async () => {
   assert.deepEqual([freqHz, time.id, time.unix_s, time.summer, time.dut1_ms], [10e6, "WWV", 1_796_212_860, false, 300]);
 });
 
+test("teletype, while listening to it", { skip }, async () => {
+  const station = new dsp.RttyTransmitter("SAMPLE FORECAST: WEST 5 TO 6\nNNNN\n", 50, 450, 48_000, 11e3);
+  await play({ centerHz: 7.635e6, sampleRate: 48_000, format: "ci8", samples: station.next(14 * 48_000) });
+  station.free();
+  host.send({ type: "listen", freqHz: 7644.5e3, settings: { mode: "usb", bandwidthHz: 2_700, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  for (;;) {
+    const { freqHz, stationHz, text } = await host.post("teletype", 60_000);
+    if (text.open) continue;
+    assert.deepEqual([freqHz, Math.round(stationHz / 100) * 100, text.shift_hz, text.baud], [7644.5e3, 7646e3, 450, 50]);
+    assert.match(text.text, /FORECAST: WEST 5 TO 6\nNNNN$/);
+    break;
+  }
+});
+
 test("a weather chart in a narrow recording", { skip }, async () => {
   const station = new dsp.FaxTransmitter(48_000);
   const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });

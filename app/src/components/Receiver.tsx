@@ -192,6 +192,7 @@ function Tuner({ l }: { l: Listening }) {
         {wide && l.station?.rt && <span>{l.station.rt.trim()}</span>}
         {!wide && <span>{l.picture?.open ? tr("a picture is coming in ({mode})", { mode: l.picture.mode }) : modeInfo(s.mode).label}</span>}
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
+        {l.typed && <span aria-live="off">{l.typed}</span>}
         {l.signed && Date.now() - l.signed.at < SIGNED_FOR_MS && <span>{tr("Ship {name}", { name: [l.signed.ship, l.signed.country].filter(Boolean).join(", ") })}</span>}
         {l.warning && l.warning.until > Date.now() && <span className="warning">{l.warning.text}</span>}
       </div>

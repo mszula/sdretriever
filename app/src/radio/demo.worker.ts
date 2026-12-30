@@ -1,12 +1,13 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AprsListener, DabDemo, DmrListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, SstvTransmitter, WwvTransmitter, TimecodeListener, TvDemo, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_sarsat, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_signed, synth_mpt1327, synth_packet, synth_drm, synth_am_station, synth_fm_video } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AprsListener, DabDemo, DmrListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, RttyTransmitter, SondeListener, SstvTransmitter, WwvTransmitter, TimecodeListener, TvDemo, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_sarsat, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_signed, synth_mpt1327, synth_packet, synth_drm, synth_am_station, synth_fm_video } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
 import { SSTV_CHANNELS } from "../pictures.ts";
+import { TELETYPE_DIAL_HZ, TELETYPE_HZ } from "../teletype.ts";
 import { WWV_HZ } from "../timecode.ts";
 import { SWEEP } from "./hackrf.ts";
 import { AIRBAND, AIRBAND_STREAM } from "../airband.ts";
@@ -659,6 +660,9 @@ let airTx: AirbandDemo | null = null;
 let dabTx: DabDemo | null = null;
 let dabToken = 0;
 
+/** What the demo's weather service sends as teletype. */
+const FORECAST =
+  "ZCZC 042\nSAMPLE WEATHER SERVICE\nSEA AREA FORECAST TIL TOMORROW 18 UTC:\nCENTRAL BALTIC: WEST 5 TO 6, SHIFTING NORTHWEST, GUSTS 8, SEA 2.5 METRES.\nSOUTHERN BALTIC: WEST 4 TO 5, SHOWERS, SEA 1.5 METRES.\nNNNN\n\n";
 /** VHF channel 10, where a barge talks and signs what it says (ATIS). */
 const INLAND_HZ = 156.5e6;
 
@@ -700,12 +704,15 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   const nearest = fmStations().sort((a, b) => Math.abs(a.e.mhz * 1e6 - freqHz) - Math.abs(b.e.mhz * 1e6 - freqHz))[0];
   // a few seconds at +300 kHz, played in a loop at real-time pace: the nearest FM station for wide FM, keyed AM
   // voice for the rest (the demo has nothing else to synthesise)
-  // radio amateurs that send pictures where they do, and WWV
+  // radio amateurs that send pictures where they do, WWV, and a weather service's teletype
   const sstv = SSTV_CHANNELS.find((s) => s.mode === settings.mode && Math.abs(s.hz - freqHz) < 5e3);
   const wwv = settings.mode === "am" ? WWV_HZ.find((hz) => Math.abs(hz - freqHz) < 5e3) : undefined;
+  const teletype = settings.mode === "usb" ? TELETYPE_HZ.find((hz) => Math.abs(hz + TELETYPE_DIAL_HZ - freqHz) < 1e3) : undefined;
   const tx = sstv
     ? new SstvTransmitter(sstv.space ? "Robot 36" : "Martin 1", sstv.mode === "nfm", fs, 300e3 + sstv.hz - freqHz)
-    : wwv && new WwvTransmitter("WWV", fs, 300e3 + wwv - freqHz, Date.now() / 1000);
+    : wwv
+      ? new WwvTransmitter("WWV", fs, 300e3 + wwv - freqHz, Date.now() / 1000)
+      : teletype && new RttyTransmitter(FORECAST, 50, 450, fs, 300e3 + teletype - freqHz);
   const buf =
     settings.mode === "wfm"
       ? synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7)
