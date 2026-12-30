@@ -3,6 +3,9 @@
 SDRetriever runs entirely in the browser and has no server. The risks are therefore about data coming from outside: a
 crafted radio signal that makes the app run code, read other data or show a forged result as confirmed.
 
+The published site sends a Content-Security-Policy (`app/tools/csp.ts`): only the app's own files run, and the page can
+talk only to its own address, the map's tiles and the counter of visits. A way around it is worth a report by itself.
+
 ## Reporting
 
 Please don't open a public issue. Use
