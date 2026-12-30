@@ -73,6 +73,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   adsb: "adsb",
   adsl: "adsb",
   tetra: "tetra",
+  mpt1327: "tetra",
   dect: "dect",
   ism_device: "sensor",
   fsk_packets: "sensor",

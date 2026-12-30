@@ -494,6 +494,7 @@ struct Identified {
     v2x: Option<crate::v2x::Report>,
     /// Digital selective calling on VHF channel 70: ships' and coast stations' calls, never a distress position.
     dsc: Option<crate::dsc::Report>,
+    mpt1327: Option<crate::mpt1327::Report>,
     sarsat: Option<crate::sarsat::Report>,
     /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
     packet: Option<crate::g3ruh::Report>,
@@ -564,6 +565,7 @@ impl Identified {
             radar: None,
             v2x: None,
             dsc: None,
+            mpt1327: None,
             sarsat: None,
             packet: None,
             drm: None,
@@ -977,11 +979,19 @@ impl Identifier {
             if let Some(r) = &sarsat {
                 classify::confirm_sarsat(&mut classification, r);
             }
-            let quiet = sarsat.is_none() && dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
+            // the control channel of an analogue trunked network, where land mobile radio works
+            let trunked = [(66e6, 88e6), (136e6, 225e6), (300e6, 512e6), (806e6, 960e6)];
+            let unread = sarsat.is_none() && dmr.is_none() && voice.is_none() && eot.is_none() && near_meters.is_none() && dsc.is_none();
+            let mpt_at = (unread && f.width_hz < 40e3 && long && trunked.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))).then(|| eot_at.unwrap_or_else(narrow_centre));
+            let mpt1327 = mpt_at.and_then(|at| crate::mpt1327::report(&iq, fs, at));
+            if let Some(r) = &mpt1327 {
+                classify::confirm_mpt1327(&mut classification, r);
+            }
+            let quiet = unread && mpt1327.is_none();
             // pagers where they work: POCSAG's and FLEX's words pass a BCH code
             let paging = [(25e6, 54e6), (66e6, 88e6), (136e6, 175e6), (400e6, 512e6), (901e6, 902e6), (929e6, 932e6), (940e6, 941e6)];
             let pager_at = (quiet && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
-                .then(|| eot_at.unwrap_or_else(narrow_centre));
+                .then(|| eot_at.or(mpt_at).unwrap_or_else(narrow_centre));
             let pager = pager_at.and_then(|at| crate::pager::report(&iq, fs, at));
             if let Some(s) = &pager {
                 classify::confirm_pager(&mut classification, s);
@@ -1126,7 +1136,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || sarsat.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || sarsat.is_some() || packet.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -1248,6 +1258,10 @@ impl Identifier {
                     (f0, f0.and_then(|v| snap(v, 0.0, 1e3, 300.0)))
                 }
                 "packet" => (packet_at.map(|a| center_hz + a), None),
+                "mpt1327" => {
+                    let f0 = mpt_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0)))
+                }
                 // the vision carrier, or the middle of an FM signal
                 "analog_tv" | "fm_video" => (video.as_ref().map(|v| center_hz + v.carrier_offset_hz), None),
                 "zwave" => {
@@ -1308,7 +1322,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, sarsat, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, sarsat, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2449,6 +2463,16 @@ pub fn synth_fm_voice(fs: f64, offset_hz: f64, seconds: f64, on_s: f64, off_s: f
 #[wasm_bindgen]
 pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f64, tacan: bool, seed: u32) -> Vec<u8> {
     to_cs8(&crate::dme::synth(fs, offset_hz, seconds, spacing_us, 3.5, rate, tacan, 0.03, 0.0, seed as u64))
+}
+
+/// The demo's trunked network: its control channel as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_mpt1327(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((seconds * fs) as usize, 0.03, seed);
+    for (v, s) in x.iter_mut().zip(crate::mpt1327::synth(4321, fs, offset_hz, seconds, 0.35)) {
+        *v += s;
+    }
+    to_cs8(&x)
 }
 
 /// The demo's navigation satellites as cs8 at `fs`, those of one band (`gnss::Band::class`), its frequency `offset_hz`
@@ -3674,6 +3698,10 @@ mod demo_tests {
             let iq = cs8_to_complex(&synth_packet(fs, 250e3, 1.9, 1.5, 4));
             let r = crate::g3ruh::report(&iq, fs, 250e3).expect("packet");
             assert_eq!((r.packets.len(), r.packets[0].source.as_str()), (1, "DEMSAT"), "{r:?}");
+
+            let iq = cs8_to_complex(&synth_mpt1327(fs, 250e3, 1.5, 6));
+            let r = crate::mpt1327::report(&iq, fs, 250e3).expect("a trunked network");
+            assert_eq!((r.system, r.channels), (4321, vec![112, 118, 121]));
 
             let mut cs8 = to_cs8(&noise((fs * 1.5) as usize, 0.03, 5));
             add_meter_n(&mut cs8, fs, 169.5e6, 5.8);

@@ -2446,6 +2446,7 @@ class Store {
           radar: r.radar,
           v2x: r.v2x,
           dsc: r.dsc,
+          mpt1327: r.mpt1327,
           sarsat: r.sarsat,
           packet: r.packet,
           drm: r.drm,

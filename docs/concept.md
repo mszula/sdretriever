@@ -208,6 +208,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | NB-IoT | 460-2690, beside or inside LTE carriers | PCI, place of the carrier; from SIB1 the operator, TAC, eNodeB and sector | our own (`nbiot.rs`) | R H | exists |
 | GSM, GSM-R | 900 (railways 918-925), 1800 | operator, LAC, CI, BSIC, neighbour channels, Cell Broadcast messages | our own (`gsm.rs`, `cbs.rs`), modelled on gr-gsm and osmocom | H | exists |
 | TETRA | 380-395, 410-430 | network, colour, LA | our own (`tetra.rs`) | H R | exists |
+| MPT 1327 | 66-88, 136-225, 300-512, 806-960 | the system's number, the channels it sends calls to (no radio numbers, no audio) | our own (`mpt1327.rs`), the coding after sdrtrunk | R H | exists, checked on synthetic signals |
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | our own (`dmr.rs`), modelled on dsd and MMDVM | H | exists |
 | D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom, texts and positions (no audio) | our own (`dstar.rs`, `ysf.rs`, `m17.rs`) | R H | exists, checked on synthetic signals |
 | P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | our own (`p25.rs`) | R H | exists, checked on synthetic signals |

@@ -12,6 +12,7 @@ import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
+import { mergeTrunk, type TrunkHeard } from "./mpt1327.ts";
 import { mergeSarsat, type SarsatHeard } from "./sarsat.ts";
 import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
@@ -119,6 +120,7 @@ export type Identity = Classification & {
   v2x?: V2xHeard;
   /** Ships' and coast stations' digital selective calls on channel 70, never a distress position. */
   dsc?: DscHeard;
+  mpt1327?: TrunkHeard;
   sarsat?: SarsatHeard;
   /** Packet radio at 9600 bit/s: stations and whom they sent to. */
   packet?: PacketHeard;
@@ -135,7 +137,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "sarsat" | "packet" | "drm" | "cdr" | "video" | "broadcasts">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "sarsat" | "packet" | "drm" | "cdr" | "video" | "broadcasts">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -761,6 +763,7 @@ export class Inventory {
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
     if (more.sarsat) e.identity.sarsat = mergeSarsat(old?.sarsat, more.sarsat, now);
+    if (more.mpt1327) e.identity.mpt1327 = mergeTrunk(old?.mpt1327, more.mpt1327, now);
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.drm) e.identity.drm = mergeDrm(old?.drm, more.drm, now);

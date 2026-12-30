@@ -37,6 +37,7 @@ pub mod dvbt;
 pub mod dvb_fec;
 pub mod mpeg2;
 pub mod mpeg_ts;
+pub mod mpt1327;
 pub mod dvbt2;
 pub mod dvbt2_data;
 pub mod dvbt_data;

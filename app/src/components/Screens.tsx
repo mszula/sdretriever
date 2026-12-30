@@ -31,6 +31,7 @@ import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
 import { DAB_WIDTH_HZ, listenerAt, skyOf, store, useStore, type Picturing, type Watching } from "../store.ts";
+import { trunkFacts } from "../mpt1327.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName } from "../sonde.ts";
@@ -838,6 +839,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
 
 function VoiceSummary({ entries, selected }: Props) {
   const tetra = entries.filter((e) => e.identity?.tetra);
+  const trunked = entries.filter((e) => e.identity?.mpt1327);
   const dect = entries.filter((e) => e.identity?.dect);
   // a channel goes under the mode heard there last, with the others after it
   const dmr = entries.filter((e) => dmrLast(e.identity?.dmr, e.identity?.voice));
@@ -849,7 +851,7 @@ function VoiceSummary({ entries, selected }: Props) {
   // what the monitors below heard is something, too
   const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.hamsHeard().length > 0;
   const other = entries.filter(
-    (e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
+    (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
   );
   const channel = useChannelRow();
   const items: Row[] = [
@@ -857,6 +859,7 @@ function VoiceSummary({ entries, selected }: Props) {
       const t = e.identity!.tetra!;
       return { ...rowOf(e), name: `TETRA ${t.mcc}/${t.mnc}`, sub: `${country(t.mcc)}, ${tr("colour code {cc}", { cc: t.colour })}` };
     }),
+    ...trunked.map((e) => ({ ...rowOf(e), name: e.emitter?.label || `MPT 1327, ${tr("system {n}", { n: e.identity!.mpt1327!.system })}`, sub: trunkFacts(e.identity!.mpt1327!) })),
     ...dmr.map((e) => {
       const d = e.identity!.dmr!;
       const last = d.calls.at(-1);

@@ -805,6 +805,7 @@ real one.
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, and the CTCSS tone or DCS code under it | `nfm.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
+| Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
@@ -853,6 +854,17 @@ envelope, which once passed for AM speech, so `am.rs` now also needs more than h
 line, as AM always has and FM with speech or a tone has not. When a noise goes on behind the voice, the pauses are not
 quiet but only much quieter than the speech, and that counts too. Analogue FM has been checked on synthetic signals, and
 on a recording of one real channel, where 6 of the 16 looks at it, 1.5 s each, had enough speech in them to tell.
+
+In an analogue trunked network (MPT 1327) radios wait on a control channel, and the network sends each call to a free
+one, where people talk in FM. The control channel never stops: 1200 bit/s, one cycle of 1200 Hz for a 1 and one and a
+half of 1800 Hz for a 0, over FM, in slots of 128 bits. Each slot has two codewords of 48 bits with a cyclic code of 15
+bits and a parity bit. The first one names the system and ends in the synchronisation word, the second one speaks to
+radios. `mpt1327.rs` judges each bit with its neighbours, because the tones run on in one phase, wants the reversals,
+the synchronisation and the code to hold without a single wrong bit, and wants the same system in two slots. It keeps
+the system's number and the channels that calls went to, and drops the numbers of the radios called: that is who talks
+to whom in a closed group. Ofcom's page with the specification could not be read, so the frame comes from
+[sdrtrunk](https://github.com/DSheirer/sdrtrunk). France's networks use other synchronisation words and are not found.
+It has been checked on synthetic signals only: from about 5 dB over the noise in the channel most slots hold.
 
 Ships and coast stations call each other on VHF channel 70 before they talk on another channel, with digital selective
 calling (ITU-R M.493): FSK at 1200 bit/s, 2100 and 1300 Hz, over FM. Each character is a 7-bit symbol with a 3-bit

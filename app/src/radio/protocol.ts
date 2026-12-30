@@ -1344,6 +1344,15 @@ export type CdrReport = {
   seconds: number;
 };
 
+/** dsp/src/mpt1327.rs: Report, the control channel of an analogue trunked network. */
+export type MptReport = {
+  system: number;
+  slots: number;
+  /** The channels calls were sent to, by the network's own numbers. */
+  channels: number[];
+  seconds: number;
+};
+
 /** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70. */
 export type DscCall = {
   at_s: number;
@@ -1592,6 +1601,7 @@ export type Identified = {
   radar: RadarReport | null;
   v2x: V2xReport | null;
   dsc: DscReport | null;
+  mpt1327: MptReport | null;
   sarsat: SarsatReport | null;
   packet: PacketReport | null;
   drm: DrmReport | null;
