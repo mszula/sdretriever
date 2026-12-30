@@ -631,7 +631,7 @@ Wi-Fi NAN or Bluetooth long range.
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
-| GPS on 1575.42 MHz: the satellites in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
+| Navigation satellites: GPS, QZSS and SBAS on 1575.42 MHz, BeiDou on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
 
@@ -743,7 +743,7 @@ is and is not shown. Both have been checked on synthetic signals only, with nois
 drift: no recording here has either.
 
 GPS satellites send on 1575.42 MHz about 20 dB under the noise, so the sweep never sees them. A radio whose scan covers
-L1 looks there every ten minutes: 60 ms at its narrow rate, tuned half a megahertz off L1 where the rate allows, so
+L1 looks there every five minutes: 60 ms at its narrow rate, tuned half a megahertz off L1 where the rate allows, so
 that HackRF's DC stays out of the code. `gnss.rs` brings the capture to 2.048 MS/s and looks for each satellite's
 C/A code (a Gold code of 1023 chips repeating every millisecond, one per satellite, IS-GPS-200) at every code phase
 and in 100 Hz steps over ±13 kHz: the satellite's Doppler and the radio's clock off by up to 5 ppm. One FFT of five
@@ -755,6 +755,17 @@ another and a whole number of kHz from it is left out. On synthetic satellites w
 bits the C/N0 comes within about a dB, and a satellite is found five times out of six from 32 dB-Hz; noise alone finds
 none. What comes out is the satellites and how well each is heard: the code phases and the Doppler would give the
 listener's position over a longer look, and that is not worked out. An active antenna needs the radio's antenna power.
+
+Once GPS is heard, the other systems are looked for too. Japan's QZSS and the geostationary satellites that carry
+corrections (SBAS: EGNOS, WAAS and others) are on L1 with codes of the same family, made by a lag of G2 instead of two
+taps; the GPS satellites found narrow down the radio's clock, so the search for them is shorter. SBAS sends 500 symbols a
+second, and BeiDou's B1I (1561.098 MHz, 2046 chips, of which the middle 2 MHz are used) turns its sign by a second code
+every millisecond, so five milliseconds would cancel out: for both, forty single ones add up in power, and a peak counts
+from 2.25 times the mean, which finds a satellite from about 34 dB-Hz. GLONASS gives every satellite the same 511 chips
+and a channel of its own, 562.5 kHz apart: a radio that captures wide takes all fourteen at once, a stick three at a
+time. A satellite is known by its channel there; its number would need two seconds of data. The tables of codes come from
+the interface specifications by way of PocketSDR; the tests check that they are Gold codes and that the lags give GPS's
+own codes. Galileo is missing: its codes are not generated but published as tables. Synthetic signals only, up to now.
 
 A GNSS jammer sweeps a carrier over the satellites' band many thousand times a second, a sawtooth: tens of MHz in a
 few microseconds, then back. `chirp.rs` follows the carrier's frequency from one sample to the next where it stands

@@ -73,6 +73,8 @@ const CLASS_LABELS: Record<string, string> = {
   get orbcomm() { return tr("Orbcomm satellite"); },
   get iridium() { return tr("Iridium satellite"); },
   gps: "GPS",
+  beidou: "BeiDou",
+  glonass: "GLONASS",
   get gnss_jammer() { return tr("GNSS jammer"); },
   get chirp() { return tr("Frequency sweep"); },
   get radar_surveillance() { return tr("Surveillance radar"); },

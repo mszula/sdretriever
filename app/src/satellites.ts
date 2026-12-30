@@ -1,5 +1,6 @@
 // Satellites (dsp/src/meteor.rs, orbcomm.rs, iridium.rs, gnss.rs): a pass lasts a few minutes, and what each capture
 // read adds to what earlier ones did.
+import { tr } from "./i18n.ts";
 import type { GnssSatellite, GnssSky, IridiumReport, IridiumSatellite, MeteorReport, OrbcommReport } from "./radio/protocol.ts";
 
 export type MeteorHeard = MeteorReport & { at: number };
@@ -12,7 +13,46 @@ export type OrbcommHeard = OrbcommReport & { at: number };
 /** Every Iridium satellite heard here, with when it was last; the counts are the latest capture's. */
 export type IridiumHeard = Omit<IridiumReport, "satellites"> & { satellites: (IridiumSatellite & { at: number })[]; at: number };
 
-/** GPS: the satellites of the latest look, strongest first, and every one found here (PRNs). */
+/** Where navigation satellites send (dsp/src/gnss.rs `Band`), all of them under the noise: `hz` and `widthHz`, what the list
+ *  shows; `middleHz` and `wholeHz`, all that a look has to cover. */
+export const GNSS_BANDS = [
+  { class: "gps", hz: 1575.42e6, widthHz: 2.046e6, middleHz: 1575.42e6, wholeHz: 2.046e6 },
+  { class: "beidou", hz: 1561.098e6, widthHz: 2.046e6, middleHz: 1561.098e6, wholeHz: 2.046e6 },
+  { class: "glonass", hz: 1602e6, widthHz: 1.022e6, middleHz: 1601.71875e6, wholeHz: 8.4e6 },
+] as const;
+export type GnssBand = (typeof GNSS_BANDS)[number];
+
+/** Captures that hold a whole band, for a radio whose rate for narrow signals is `rate` and that can (`wide`) capture
+ *  more: GPS and BeiDou in one, a little off its centre; GLONASS's fourteen channels in one or three at a time. */
+export function gnssCaptures(band: GnssBand, rate: number, wide: boolean): { centerHz: number; sampleRate: number; freqHz: number; widthHz: number }[] {
+  if (band.class !== "glonass") return [{ centerHz: band.hz + Math.max(0, Math.min(0.5e6, rate / 2 - 1.1e6)), sampleRate: rate, freqHz: band.hz, widthHz: band.wholeHz }];
+  if (wide) return [{ centerHz: band.middleHz, sampleRate: 12e6, freqHz: band.middleHz, widthHz: band.wholeHz }];
+  return [-6, -3, 0, 3, 6].map((k) => {
+    const hz = band.hz + k * 562_500;
+    return { centerHz: hz + 25e3, sampleRate: rate, freqHz: hz, widthHz: band.wholeHz / 4 };
+  });
+}
+
+/** Whose corrections a geostationary satellite sends, by its number, where that is known. */
+const SBAS: Record<number, string> = { 121: "EGNOS", 123: "EGNOS", 136: "EGNOS", 131: "WAAS", 133: "WAAS", 135: "WAAS" };
+
+/** "GPS 12", "EGNOS 123", "Channel −4". */
+export function gnssName(s: GnssSatellite): string {
+  switch (s.system) {
+    case "sbas":
+      return `${SBAS[s.prn] ?? "SBAS"} ${s.prn}`;
+    case "qzss":
+      return `QZSS ${s.prn}`;
+    case "beidou":
+      return `BeiDou ${s.prn}`;
+    case "glonass":
+      return tr("Channel {n}", { n: s.prn < 0 ? `−${-s.prn}` : s.prn });
+    default:
+      return `GPS ${s.prn}`;
+  }
+}
+
+/** Navigation satellites of a band: those of the latest look, strongest first, and every one found here (`prn`). */
 export type GnssHeard = { satellites: GnssSatellite[]; seen: number[]; at: number };
 
 const union = <T extends number>(a: T[] = [], b: T[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
@@ -35,7 +75,12 @@ export function mergeIridium(old: IridiumHeard | undefined, r: IridiumReport, no
   return { ...r, satellites: [...byId.values()].sort((a, b) => a.id - b.id), at: now };
 }
 
-/** The sky changes over minutes: the latest look's satellites replace the ones before, and join those found here. */
+/** The captures of one look come within this (ms). */
+const ONE_LOOK_MS = 30_000;
+
+/** The sky changes over minutes: the latest look's satellites replace the ones before, and join those found here. A look
+ *  may take several captures, each with other satellites. */
 export function mergeGnss(old: GnssHeard | undefined, r: GnssSky, now: number): GnssHeard {
-  return { satellites: r.satellites, seen: union(old?.seen, r.satellites.map((s) => s.prn)), at: now };
+  const before = old && now - old.at < ONE_LOOK_MS ? old.satellites.filter((o) => !r.satellites.some((s) => s.prn === o.prn)) : [];
+  return { satellites: [...before, ...r.satellites].sort((a, b) => b.cn0_db - a.cn0_db), seen: union(old?.seen, r.satellites.map((s) => s.prn)), at: now };
 }

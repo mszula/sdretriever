@@ -1076,13 +1076,13 @@ impl Identifier {
             if let Some(r) = &iridium {
                 classify::confirm_iridium(&mut classification, r);
             }
-            // GPS under the noise, wherever the target covers L1 and the capture holds its 2 MHz; not beside a jammer
-            let l1_at = crate::gnss::L1_HZ - center_hz;
-            let near_l1 = (hz - crate::gnss::L1_HZ).abs() < w / 2.0 + 1.1e6 && l1_at.abs() < fs / 2.0 - 1.05e6;
-            let gnss = if near_l1 && classification.class != "gnss_jammer" { crate::gnss::gps(&iq, fs, l1_at).filter(|s| !s.satellites.is_empty()) } else { None };
-            if let Some(s) = &gnss {
-                classify::confirm_gps(&mut classification, s);
-            }
+            // navigation satellites under the noise, wherever the target reaches their band and the capture holds it; not
+            // beside a jammer
+            let bands = if classification.class != "gnss_jammer" { &crate::gnss::Band::ALL[..] } else { &[] };
+            let gnss = bands
+                .iter()
+                .filter(|b| b.near(hz, *w))
+                .find_map(|&b| b.sky(&iq, fs, center_hz).filter(|s| !s.satellites.is_empty()).inspect(|s| classify::confirm_gnss(&mut classification, b, s)));
             // 802.11p on 5.9 GHz: the 10 MHz channel the target is in, when the capture holds it whole
             let v2x = if wifi.is_none() && (5850e6..=5930e6).contains(&hz) && [1.0, 2.0].iter().any(|k| (fs - k * crate::v2x::FS).abs() < 1.0) {
                 // the ITS channels (10 MHz apart, 5860–5920 MHz) that the capture holds whole, nearest the target first
@@ -1166,6 +1166,8 @@ impl Identifier {
                 }
                 "lte" => (lte.first().map(|c| c.freq_hz), lte.first().map(|c| c.freq_hz)),
                 "gps" => (Some(crate::gnss::L1_HZ), Some(crate::gnss::L1_HZ)),
+                "beidou" => (Some(crate::gnss::B1I_HZ), Some(crate::gnss::B1I_HZ)),
+                "glonass" => (Some(crate::gnss::G1_HZ), Some(crate::gnss::G1_HZ)),
                 // the whole carrier's centre when the cell gave it, else its synchronisation block's
                 "nr" => {
                     let best = nr.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db));
@@ -2449,19 +2451,40 @@ pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f
     to_cs8(&crate::dme::synth(fs, offset_hz, seconds, spacing_us, 3.5, rate, tacan, 0.03, 0.0, seed as u64))
 }
 
-/// The demo's GPS satellites as cs8 at `fs`, L1 `offset_hz` from the centre, `t` seconds into the demo: eight of
-/// them, each fading in and out over minutes and moving by its Doppler, the demo radio's clock 1.2 ppm fast.
+/// The demo's navigation satellites as cs8 at `fs`, those of one band (`gnss::Band::class`), its frequency `offset_hz`
+/// from the centre, `t` seconds into the demo: each fading in and out over minutes and moving by its Doppler, the demo
+/// radio's clock 1.2 ppm fast.
 #[wasm_bindgen]
-pub fn synth_gps(fs: f64, offset_hz: f64, seconds: f64, t: f64, seed: u32) -> Vec<u8> {
-    const SKY: [(usize, f64, f64); 8] = [(2, 46.0, 0.0), (5, 41.0, 1.1), (12, 44.0, 2.3), (13, 37.0, 3.0), (15, 33.0, 4.2), (18, 39.0, 5.1), (25, 43.0, 0.6), (29, 35.0, 2.8)];
-    let clock = 1.2e-6 * crate::gnss::L1_HZ;
-    let on_air: Vec<crate::gnss::OnAir> = SKY
+pub fn synth_gnss(band: &str, fs: f64, offset_hz: f64, seconds: f64, t: f64, seed: u32) -> Vec<u8> {
+    use crate::gnss::{Band, System};
+    const L1: [(i16, f64, f64); 9] =
+        [(2, 46.0, 0.0), (5, 41.0, 1.1), (12, 44.0, 2.3), (13, 37.0, 3.0), (15, 33.0, 4.2), (18, 39.0, 5.1), (25, 43.0, 0.6), (29, 35.0, 2.8), (123, 40.0, 0.4)];
+    const B1I: [(i16, f64, f64); 6] = [(6, 38.0, 0.9), (21, 45.0, 2.0), (26, 42.0, 3.7), (29, 39.0, 5.5), (35, 44.0, 1.6), (44, 37.0, 4.4)];
+    const G1: [(i16, f64, f64); 6] = [(-4, 44.0, 0.2), (-3, 38.0, 1.9), (1, 46.0, 3.3), (2, 41.0, 4.8), (5, 39.0, 5.9), (6, 43.0, 2.6)];
+    let Some(band) = Band::ALL.into_iter().find(|b| b.class() == band) else { return Vec::new() };
+    let sky = match band {
+        Band::L1 => &L1[..],
+        Band::B1I => &B1I,
+        Band::G1 => &G1,
+    };
+    let clock = 1.2e-6 * band.hz();
+    let on_air: Vec<crate::gnss::OnAir> = sky
         .iter()
-        .map(|&(prn, cn0_db, phase)| crate::gnss::OnAir {
-            prn,
-            cn0_db: cn0_db + 3.0 * (t / 240.0 + phase).sin(),
-            offset_hz: clock + 3_500.0 * (t / 900.0 + phase).sin(),
-            phase: 97.0 * prn as f64,
+        .map(|&(prn, cn0_db, phase)| {
+            let system = match band {
+                Band::L1 if prn >= 120 => System::Sbas,
+                Band::L1 => System::Gps,
+                Band::B1I => System::Beidou,
+                Band::G1 => System::Glonass,
+            };
+            let motion = if system == System::Sbas { 60.0 } else { 3_500.0 };
+            crate::gnss::OnAir {
+                system,
+                prn,
+                cn0_db: cn0_db + 3.0 * (t / 240.0 + phase).sin(),
+                offset_hz: clock + motion * (t / 900.0 + phase).sin(),
+                phase: 50.0 + 47.0 * prn.unsigned_abs() as f64 % 400.0,
+            }
         })
         .collect();
     let x = crate::gnss::synth(&on_air, fs, offset_hz, seconds, seed as u64);
@@ -3895,16 +3918,20 @@ mod demo_tests {
         }
     }
 
-    /// The look at L1 the app takes now and then, a MHz beside HackRF's DC: the demo's satellites, on L1 exactly.
+    /// The looks at the satellites' bands the app takes now and then: the demo's satellites, on their frequency exactly.
     #[test]
-    fn a_look_at_l1_finds_the_satellites() {
-        let (fs, centre) = (4.56e6, crate::gnss::L1_HZ + 1e6);
-        let cs8 = synth_gps(fs, crate::gnss::L1_HZ - centre, 0.06, 0.0, 3);
-        let out = Identifier::new().identified(&cs8, fs, centre, &[crate::gnss::L1_HZ - centre], &[2.046e6], vec!["gnss".into()]);
-        let sky = out[0].gnss.as_ref().expect("satellites");
-        assert_eq!(out[0].classification.class, "gps");
-        assert!(sky.satellites.len() >= 6, "{sky:?}");
-        assert_eq!(out[0].freq_hz, Some(crate::gnss::L1_HZ));
+    fn a_look_at_each_band_finds_the_satellites() {
+        use crate::gnss::Band;
+        // GLONASS's channels need a wide one, centred on the middle of them
+        for (band, fs, aside, w, least) in [(Band::L1, 4.56e6, 1e6, 2.046e6, 7), (Band::B1I, 4.56e6, 0.5e6, 2.046e6, 5), (Band::G1, 12e6, -281_250.0, 8.4e6, 5)] {
+            let cs8 = synth_gnss(band.class(), fs, -aside, 0.06, 0.0, 3);
+            let at = if band == Band::G1 { 0.0 } else { -aside };
+            let out = Identifier::new().identified(&cs8, fs, band.hz() + aside, &[at], &[w], vec!["gnss".into()]);
+            let sky = out[0].gnss.as_ref().unwrap_or_else(|| panic!("satellites on {band:?}"));
+            assert_eq!(out[0].classification.class, band.class());
+            assert!(sky.satellites.len() >= least, "{band:?}: {sky:?}");
+            assert_eq!(out[0].freq_hz, Some(band.hz()));
+        }
     }
 
     /// A sweep across L1 is a jammer; the same sweep where no satellite transmits is only a sweep.

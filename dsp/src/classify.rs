@@ -171,9 +171,9 @@ pub fn name_sweep(c: &mut Classification, f: &Features, centre_hz: f64, width_hz
     }
 }
 
-/// GPS satellites, each found by its own code: the C/N0 of each, strongest first, in the evidence.
-pub fn confirm_gps(c: &mut Classification, sky: &crate::gnss::Sky) {
-    c.class = "gps";
+/// Navigation satellites, each found by its own code (GLONASS: on its own channel), strongest first in the evidence.
+pub fn confirm_gnss(c: &mut Classification, band: crate::gnss::Band, sky: &crate::gnss::Sky) {
+    c.class = band.class();
     c.family = "aviation";
     c.confidence = 0.99;
     // what the features saw is the noise over the satellites
@@ -299,6 +299,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "dme" | "tacan" => &[(960.0, 1215.0)],
         "iridium" => &[(1616.0, 1626.5)],
         "gps" => &[(1575.0, 1576.0)],
+        "beidou" => &[(1559.0, 1563.2)],
+        "glonass" => &[(1597.5, 1606.0)],
         "gnss_jammer" => &[(1164.0, 1300.0), (1559.0, 1610.0)],
         // radars: secondary radar's interrogations, L band, S band, C band (of what the radios reach)
         "ssr" => &[(1029.0, 1031.0)],
@@ -314,7 +316,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "sarsat", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "sarsat", "packet", "gps", "beidou", "glonass", "drm", "cdr", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {

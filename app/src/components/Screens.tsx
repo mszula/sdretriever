@@ -787,7 +787,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
             selected={selected}
             items={satellites.map((e) => {
               const { meteor, orbcomm, iridium, gnss } = e.identity!;
-              if (gnss) return { ...rowOf(e), name: "GPS", sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
+              if (gnss) return { ...rowOf(e), name: classLabel(e.identity!, e.rds), sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
               if (iridium) {
                 const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
                 return {

@@ -180,7 +180,7 @@ fn targets(r: &Recording, cs8: &[u8]) -> Vec<Target> {
     if r.fs >= 8e6 {
         found.push((r.center_hz, 0.75 * r.fs));
     }
-    let channels: [Target; 9] = [
+    let channels: [Target; 11] = [
         (ais::CHANNELS_HZ[0], 25e3),
         (ais::CHANNELS_HZ[1], 25e3),
         (aprs::FREQ_HZ, 25e3),
@@ -189,6 +189,8 @@ fn targets(r: &Recording, cs8: &[u8]) -> Vec<Target> {
         (uat::CHANNEL_HZ, 1.3e6),
         (wmbus::CHANNEL_HZ, 300e3),
         (gnss::L1_HZ, 2e6),
+        (gnss::B1I_HZ, 2e6),
+        (gnss::G1_HZ - 281_250.0, 8.4e6),
         (1090e6, 2e6),
     ];
     for (hz, w) in channels {
