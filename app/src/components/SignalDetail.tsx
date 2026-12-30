@@ -6,7 +6,7 @@ import { isAprs } from "../aprs.ts";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
-import { cellMessageKind, cellMessages, trafficText, type HeardPage } from "../bulletins.ts";
+import { cellMessageKind, cellMessages, stationName, trafficText, type HeardPage } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
 import { audioServices, dabKind, warningText } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
@@ -462,7 +462,7 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   // programme type 0 is "none": not worth showing
   const pty = rds.pty ? ptyName(rds.pty, false) : null;
   return (
-    <Reads title={(named && rds.ps.trim()) || "RDS"}>
+    <Reads title={(named && stationName(rds)) || "RDS"}>
       {rds.alarm && <p className="big">{tr("Public warning")}</p>}
       {rds.rt && <p className="big">{rds.rt}</p>}
       <Facts

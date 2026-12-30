@@ -3,7 +3,7 @@
 // in the settings.
 import { aircraftAlarm, aircraftCategory, inEmergency } from "./aircraft.ts";
 import { flagName, isBeacon, mmsiText, shipKind } from "./ais.ts";
-import { cellMessages, mergePages } from "./bulletins.ts";
+import { cellMessages, mergePages, stationName } from "./bulletins.ts";
 import { warningText, warnsHere } from "./dab.ts";
 import { dscFacts, isDistress, position } from "./dsc.ts";
 import { droneFacts, droneName } from "./drones.ts";
@@ -64,7 +64,7 @@ export const aircraftAlerts = (aircraft: Aircraft[], home: Point | null): Alert[
 
 /** An FM station that warns the public. */
 export const stationAlerts = (s: RdsStation | null | undefined): Alert[] =>
-  s?.alarm ? [{ kind: "warning", key: `rds ${s.pi}`, title: tr("Public warning"), text: [s.ps.trim(), s.rt.trim()].filter(Boolean).join(": ") }] : [];
+  s?.alarm ? [{ kind: "warning", key: `rds ${s.pi}`, title: tr("Public warning"), text: [stationName(s), s.rt.trim()].filter(Boolean).join(": ") }] : [];
 
 /** What a DAB ensemble warns of. */
 export const dabAlerts = (d: { ensemble_id: string | null; services: DabService[]; warnings?: DabWarning[] } | null | undefined, home: Point | null): Alert[] =>

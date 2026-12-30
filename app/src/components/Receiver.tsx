@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
+import { stationName } from "../bulletins.ts";
 import { audioServices, codecText, warningStation, warningText } from "../dab.ts";
 import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
@@ -160,7 +161,7 @@ function Tuner({ l }: { l: Listening }) {
 
   const step = (dir: number, by = place) => store.tune({ freqHz: within(Math.round(l.freqHz / by) * by + dir * by) });
   const wide = s.mode === "wfm";
-  const station = l.station?.ps.trim();
+  const station = stationName(l.station);
   const state = !l.live ? tr("Tuning…") : wide ? station || tr("FM station") : l.open ? tr("Hearing a signal") : tr("Silence");
   const level = l.powerDb === null ? null : Math.min(LEVEL_HI, Math.max(LEVEL_LO, l.powerDb));
   const [finding, setFinding] = useState(false);

@@ -25,6 +25,9 @@ over the noise beside it. Blocks A and B make a group, each with a CRC of 10 bit
 two captures of a thousand: without the pilot, one such group named a signal FM broadcasting. On synthetic stations the
 first groups come at a pilot of 16 dB, and with the strongest RDS allowed at about 10 dB.
 
+A station sends its name in four parts, two letters in each. The app shows and stores the name only once all four came,
+and a later reading that starts over keeps the whole name until it has one again.
+
 RadioText+ tags parts of the RadioText, such as the artist and the title, in a group that a 3A group announces.
 The card shows them while the station says an item is running, and only once every tagged character has come. EON
 (14A) sends the names of the broadcaster's other programmes, and the card lists those whose whole name has come. Both

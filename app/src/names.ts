@@ -1,6 +1,7 @@
 // What to call a signal: a word or two for the flags on the dial, and a line of facts for the lists.
 import { formatFreq, formatWidth } from "./bands.ts";
 import { categoryLabel } from "./ble.ts";
+import { stationName } from "./bulletins.ts";
 import { classLabel } from "./classes.ts";
 import { ago, tr, trn } from "./i18n.ts";
 import { inkOf, signatureOf, type Ink, type SignatureKind } from "./inks.ts";
@@ -44,7 +45,7 @@ export function flagName(e: Entry): string | null {
   if (e.emitter?.label) return e.emitter.label;
   const i = e.identity;
   if (!i || e.family === "unknown" || e.family === "carrier") return null;
-  const ps = e.rds?.ps.trim();
+  const ps = stationName(e.rds);
   if (ps) return ps;
   if (i.hd?.name) return i.hd.name;
   if (i.dab?.ensemble) return i.dab.ensemble;
@@ -94,7 +95,7 @@ export function flagName(e: Entry): string | null {
 export function entryName(e: Entry): string | null {
   const i = e.identity;
   if (e.comb) return tr("Power supply interference");
-  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
+  if (e.emitter?.label || stationName(e.rds) || (i && (i.gsm || i.vor || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
   return i ? classLabel(i, e.rds) : null;
 }
 

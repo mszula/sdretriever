@@ -55,10 +55,18 @@ export function mergeWeather(old: HeardBulletin[] | undefined, fresh: Bulletin[]
   return [...(fresh ?? []).map((w) => ({ ...w, at: now })), ...(old ?? []).filter((o) => !fresh?.some((w) => same(o, w)))].slice(0, KEPT_WEATHER);
 }
 
-/** The latest capture's station, with the traffic an earlier one heard when this one was too short to hear any. */
-export function mergeRds(old: RdsStation | undefined, fresh: RdsStation): RdsStation {
-  if (old?.pi !== fresh.pi || fresh.traffic?.length || !old.traffic?.length) return fresh;
-  return { ...fresh, tmc: true, traffic: old.traffic };
+/** A station's name once it came whole. It is sent in four parts, and until each was heard `ps` has gaps: "RADI  1". */
+export const stationName = (rds: RdsStation | null | undefined): string => (rds?.ps_complete ? rds.ps.trim() : "");
+
+/** The latest reading of a station, with what an earlier one heard when this one was too short for it: the whole name,
+ *  the traffic. */
+export function mergeRds(old: RdsStation | null | undefined, fresh: RdsStation): RdsStation {
+  if (old?.pi !== fresh.pi) return fresh;
+  return {
+    ...fresh,
+    ...(old.ps_complete && !fresh.ps_complete && { ps: old.ps, ps_complete: true }),
+    ...(old.traffic?.length && !fresh.traffic?.length && { tmc: true, traffic: old.traffic }),
+  };
 }
 
 /** What stays of a station when a newer version of the recognition heard none. The older ones took chance bits of noise

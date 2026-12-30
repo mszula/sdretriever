@@ -8,6 +8,7 @@ import { cdrStations, cdrTitle } from "../cdr.ts";
 import { hdStations } from "../hdradio.ts";
 import { drmName } from "../drm.ts";
 import { isBtc } from "../btc.ts";
+import { stationName } from "../bulletins.ts";
 import { nrBand } from "../carriers.ts";
 import { classLabel } from "../classes.ts";
 import { droneName, dronesOf, type HeardDrone } from "../drones.ts";
@@ -414,7 +415,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
   switch (id) {
     case "radio": {
       for (const e of entries.filter((x) => x.identity?.class.startsWith("fm_broadcast")).sort(byStrength))
-        one(e, e.emitter?.label || e.rds?.ps.trim() || e.identity!.hd?.name || freqText(shownFreq(e)), freqText(shownFreq(e)));
+        one(e, e.emitter?.label || stationName(e.rds) || e.identity!.hd?.name || freqText(shownFreq(e)), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dab)) {
         const n = e.identity!.dab!.services.filter((s) => s.label).length;
         one(e, e.identity!.dab!.ensemble ?? tr("DAB ensemble"), n ? trn(n, "{n} station", "{n} stations") : "DAB+");

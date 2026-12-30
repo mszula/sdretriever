@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 import { ALERT_KINDS, aircraftAlerts, alertsIn, beaconAlert, dabAlerts, dscAlerts, inJournal, isAlertKind, shipAlerts, stationAlerts, type Alert, type AlertKind } from "./alerts.ts";
 import { lastingEmergencies, recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
+import { mergeRds, stationName } from "./bulletins.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
@@ -2264,14 +2265,15 @@ class Store {
       case "listenRds": {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
-        this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb, open: m.open } });
+        const station = m.station && mergeRds(l.station, m.station);
+        this.set({ listening: { ...l, station: station ?? l.station, powerDb: m.powerDb, open: m.open } });
         const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
-        this.tell(stationAlerts(m.station), e, l.freqHz);
+        this.tell(stationAlerts(station), e, l.freqHz);
         if (!e) break;
         // the decoder has something new every two seconds, the messages come more often
         const hd = m.hd && m.hd.blocks !== this.hdBlocks && e.identity ? mergeHd(e.identity.hd, m.hd, Date.now()) : null;
         if (m.hd) this.hdBlocks = m.hd.blocks;
-        if (m.station || hd) void this.inventory.update({ ...e, ...(m.station && { rds: m.station }), ...(hd && { identity: { ...e.identity!, hd } }) });
+        if (m.station || hd) void this.inventory.update({ ...e, ...(m.station && { rds: mergeRds(e.rds, m.station) }), ...(hd && { identity: { ...e.identity!, hd } }) });
         break;
       }
     }
@@ -4653,7 +4655,7 @@ class Store {
       const heard = this.told.get(a.key);
       this.told.set(a.key, now);
       if (heard !== undefined && now - heard < TOLD_FOR_MS) continue;
-      if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: hz, name: [a.title, a.text].join(": "), family: e?.identity?.family });
+      if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: hz, name: [a.title, a.text].filter(Boolean).join(": "), family: e?.identity?.family });
       // a recording says what was, not what is
       if (this.snap.tellMe.includes(a.kind) && !a.quiet && !this.snap.playback) notify(a.title, a.text || (hz ? freqText(hz) : ""), `sdretriever-${a.key}`);
     }
@@ -5150,7 +5152,7 @@ const shiftOf = (spec: RadioSpec): number => spec.capture.shiftHz ?? 250e3;
 function playingName(l: Listening): string | null {
   if (l.settings.mode === "air") return modeInfo("air").label;
   const sid = l.settings.dabSid ?? l.dab?.sid;
-  const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? l.station?.ps : null;
+  const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? stationName(l.station) : null;
   return name?.trim() || null;
 }
 

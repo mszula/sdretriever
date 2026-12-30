@@ -2,6 +2,7 @@
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { getLang, num, tr, trn } from "./i18n.ts";
 import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, VideoReport, WifiNetwork } from "./radio/protocol.ts";
+import { stationName } from "./bulletins.ts";
 import { nrBand } from "./carriers.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
 import { isMeter } from "./meters.ts";
@@ -188,7 +189,7 @@ export function classLabel(
   if (c.evidence.some((e) => e.key === "image_suspect")) {
     return tr("{label} (mirror image)", { label: classLabel({ ...c, evidence: c.evidence.filter((e) => e.key !== "image_suspect") }, rds) });
   }
-  if (c.class === "fm_broadcast" && rds?.ps.trim()) return `${rds.ps.trim()} (FM)`;
+  if (c.class === "fm_broadcast" && stationName(rds)) return `${stationName(rds)} (FM)`;
   if (c.class === "ble" && c.ble) return trn(c.ble.devices.length, "Bluetooth LE, {n} device", "Bluetooth LE, {n} devices");
   if (c.class === "lte" && c.lte) {
     const plmn = c.lte.cell?.sib1?.plmns[0];

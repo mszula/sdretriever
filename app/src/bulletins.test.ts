@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cellMessageKind, cellMessages, keepRds, mergePages, mergeRds, mergeWeather, trafficText } from "./bulletins.ts";
+import { cellMessageKind, cellMessages, keepRds, mergePages, mergeRds, mergeWeather, stationName, trafficText } from "./bulletins.ts";
+import { classLabel } from "./classes.ts";
 import type { BroadcastPage, RdsStation } from "./radio/protocol.ts";
 
 const page = (o: Partial<BroadcastPage> = {}): BroadcastPage => ({ id: 50, serial: 16, kind: "info", language: "en", page: 1, of: 1, text: "Hello", ...o });
@@ -50,6 +51,26 @@ test("a capture too short to hear traffic keeps what an earlier one heard, for t
   assert.deepEqual([kept.rt, kept.tmc, kept.traffic], ["new", true, jam]);
   assert.deepEqual(mergeRds(station(2, jam, "old"), station(1, [], "new")).traffic, []);
   assert.deepEqual(mergeRds(station(1, jam, "old"), station(1, [{ kind: "closed", count: 1 }], "new")).traffic, [{ kind: "closed", count: 1 }]);
+});
+
+test("a station has no name until all of it came", () => {
+  const fm = { class: "fm_broadcast", family: "broadcast", confidence: 0.95, evidence: [] };
+  const station = (ps: string, ps_complete: boolean) => ({ pi: 0x1234, ps, ps_complete }) as RdsStation;
+  const [part, whole] = [station("RADI  1 ", false), station("RADIO 1 ", true)];
+  assert.deepEqual([stationName(part), stationName(whole), stationName(null), stationName(undefined)], ["", "RADIO 1", "", ""]);
+  assert.equal(classLabel(fm, part), classLabel(fm));
+  assert.equal(classLabel(fm, whole), "RADIO 1 (FM)");
+});
+
+test("a reading that starts over keeps the whole name of the same station until it has one again", () => {
+  const station = (pi: number, ps: string, ps_complete: boolean, rt = "") => ({ pi, ps, ps_complete, rt }) as RdsStation;
+  const whole = station(1, "RADIO 1 ", true, "old");
+  const kept = mergeRds(whole, station(1, "RADI    ", false, "new"));
+  assert.deepEqual([stationName(kept), kept.rt], ["RADIO 1", "new"]);
+  assert.equal(stationName(mergeRds(whole, station(1, "NEWS    ", true))), "NEWS");
+  assert.equal(stationName(mergeRds(whole, station(2, "POP     ", false))), "");
+  assert.equal(stationName(mergeRds(station(1, "RADI    ", false), station(1, "  O 1 ", false))), "");
+  assert.equal(stationName(mergeRds(undefined, whole)), "RADIO 1");
 });
 
 test("a programme code that chance bits gave goes, a station that was read stays", () => {
