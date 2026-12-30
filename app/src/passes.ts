@@ -3,6 +3,7 @@
 // listener is: that stays here, and so does the counting (orbits.ts).
 import { locatorPlace } from "./hams.ts";
 import { greenwich, lookFrom, motionOf, parseElements, passesOver, type Elements, type Look, type Pass, type Place } from "./orbits.ts";
+import { ORBITS } from "./project.ts";
 
 export type Satellite = {
   /** Its number in the catalogue. */
@@ -56,13 +57,11 @@ export const STALE_MS = 14 * 24 * 3_600_000;
 /** CelesTrak asks to be left alone for a quarter of an hour after an error. */
 export const REST_MS = 15 * 60_000;
 
-const CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?FORMAT=csv&CATNR=";
-
 /** The elements of all the satellites. After any answer but a good one nothing more is asked: CelesTrak wants it so. */
 export async function loadElements(get: (url: string) => Promise<Pick<Response, "ok" | "status" | "text">>): Promise<Elements[]> {
   const out: Elements[] = [];
   for (const { id } of SATELLITES) {
-    const r = await get(CELESTRAK + id);
+    const r = await get(ORBITS + id);
     if (!r.ok) throw new Error(`CelesTrak answered ${r.status}`);
     out.push(...parseElements(await r.text()).filter((e) => e.id === id));
   }

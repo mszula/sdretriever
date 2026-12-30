@@ -6,6 +6,6 @@ It applies in issues, pull requests, discussions and anywhere else someone repre
 In short: be kind, assume good intentions, criticise the code and not the person, and accept that people come here
 with different experience. Harassment, insults and publishing someone's private information are not acceptable.
 
-If someone breaks these rules, write to the maintainer, [Mateusz Szuła](https://github.com/mszula), at the e-mail
-address in the commit history. Reports stay confidential. The maintainer may edit or remove contributions, and warn or
+If someone breaks these rules, write to the maintainer, [Mateusz Szuła](https://github.com/mszula), at
+<mateusz.szulaa@gmail.com>. Reports stay confidential. The maintainer may edit or remove contributions, and warn or
 ban their author.

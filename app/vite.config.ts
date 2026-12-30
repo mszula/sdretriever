@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -5,6 +6,8 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+import { crateLicences } from "./tools/crate-licences.ts";
+import { csp } from "./tools/csp.ts";
 import { staticLanding } from "./tools/static-landing.ts";
 import { appVersion } from "./tools/version.ts";
 
@@ -40,7 +43,8 @@ const dumps: Plugin = {
 };
 
 // The licences go out with the app as one text file, linked from the settings: ours, the third-party notices with the
-// licences they refer to, the font's, and the packages of the main bundle, which Vite writes there first (build.license)
+// licences they refer to, the font's, the Rust crates of the DSP module, and the packages of the main bundle, which Vite
+// writes there first (build.license)
 const LICENCES = "licences.txt";
 const licences: Plugin = {
   name: "sdretriever-licences",
@@ -48,13 +52,15 @@ const licences: Plugin = {
   writeBundle({ dir }) {
     const root = resolve(__dirname, "..");
     const out = join(dir!, LICENCES);
+    const read = (file: string) => readFileSync(file, "utf8");
     const parts = [
-      ...["THIRD-PARTY-NOTICES.md", "LICENSE", ...readdirSync(join(root, "LICENSES")).map((f) => `LICENSES/${f}`)].map((f) => [f, join(root, f)]),
-      ["Radio Canada, the typeface", resolve(__dirname, "node_modules/@fontsource-variable/radio-canada/LICENSE")],
-      ["Packages", out],
+      ...["THIRD-PARTY-NOTICES.md", "LICENSE", ...readdirSync(join(root, "LICENSES")).map((f) => `LICENSES/${f}`)].map((f) => [f, read(join(root, f))]),
+      ["Radio Canada, the typeface", read(resolve(__dirname, "node_modules/@fontsource-variable/radio-canada/LICENSE"))],
+      ["Rust crates", crateLicences()],
+      ["Packages", read(out)],
     ];
     const line = "=".repeat(80);
-    writeFileSync(out, parts.map(([name, file]) => `${line}\n${name}\n${line}\n\n${readFileSync(file, "utf8").trim()}\n`).join("\n\n"));
+    writeFileSync(out, parts.map(([name, text]) => `${line}\n${name}\n${line}\n\n${text.trim()}\n`).join("\n\n"));
   },
 };
 
@@ -68,6 +74,8 @@ function visits(site?: string): Plugin {
   return {
     name: "sdretriever-visits",
     apply: "build",
+    // the page says that it counts (components/About.tsx)
+    config: () => ({ define: { __COUNTS_VISITS__: JSON.stringify(!!src) } }),
     transformIndexHtml() {
       if (!src || !id || !site) return;
       const attrs = {
@@ -83,6 +91,15 @@ function visits(site?: string): Plugin {
   };
 }
 
+// Where the build goes, for the hashes of the files kept offline
+let dist = "";
+const outDir: Plugin = {
+  name: "sdretriever-out-dir",
+  configResolved({ root, build }) {
+    dist = resolve(root, build.outDir);
+  },
+};
+
 const site = process.env.SITE_URL?.replace(/\/+$/, "");
 
 export default defineConfig({
@@ -93,6 +110,8 @@ export default defineConfig({
     licences,
     visits(site),
     staticLanding(site),
+    csp(process.env.UMAMI_SCRIPT),
+    outDir,
     VitePWA({
       // a new version waits for the right moment, and src/updates.ts registers the service worker
       registerType: "prompt",
@@ -122,6 +141,16 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 8_000_000,
         // from the first visit on, so that a version published meanwhile takes no files away from it
         clientsClaim: true,
+        // for a file that isn't there, as in the middle of publishing, the server sends index.html and says it is fine.
+        // Kept in place of a translation, it would leave the interface in English at every visit until the next version.
+        // With its hash known, the service worker refuses it, and the next visit tries again
+        manifestTransforms: [
+          (files) => ({
+            manifest: files.map((f) =>
+              f.url.startsWith("assets/") ? { ...f, integrity: `sha256-${createHash("sha256").update(readFileSync(join(dist, f.url))).digest("base64")}` } : f,
+            ),
+          }),
+        ],
         // the service worker answers every other address with the app
         navigateFallbackDenylist: [/\/licences\.txt$/, /\/version\.json$/],
       },

@@ -29,7 +29,7 @@ impl SynthStation {
             offset_hz,
             pi: 0x3201,
             ps: "DEMO RDS".into(),
-            rt: "Syntetyczna stacja do testow dekodera".into(),
+            rt: "A synthetic station to test the decoder".into(),
             pty: 10,
             level: 0.5,
             tags: Vec::new(),

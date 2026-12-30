@@ -16,7 +16,7 @@ const named: DabReport & { at: number } = {
   null_db: 18.4,
   freq_offset_hz: 3460,
   ensemble_id: "3201",
-  ensemble: "Mux Próba demo",
+  ensemble: "Demo Multiplex",
   ensemble_short: "Mux",
   services: [],
   seconds: 1,

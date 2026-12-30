@@ -32,7 +32,16 @@ if (import.meta.env.PROD) {
   if (document.readyState === "complete") register();
   else window.addEventListener("load", register);
 }
-await loadLang().catch((e) => console.error("the translation did not load, the interface stays in English", e));
+await loadLang().catch(async (e) => {
+  // the network dropped it, or a version published this very moment took it away. No radio is open yet, so the page tries
+  // once more from the start, as index.html does for the script itself
+  const [visit] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  if (visit?.type !== "reload") {
+    location.reload();
+    await new Promise(() => {});
+  }
+  console.error("the translation did not load, the interface stays in English", e);
+});
 const ready = store.init();
 
 const root = document.getElementById("root")!;

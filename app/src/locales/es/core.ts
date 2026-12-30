@@ -197,6 +197,7 @@ export const core: Dict = {
   "no readings": "sin lecturas",
   "No station yet. Checking signals one by one.": "Aún no hay ninguna emisora. Comprobando las señales una a una.",
   "no USB access": "sin acceso al USB",
+  "What to do": "Qué hacer",
   "NOAA Weather Radio": "NOAA Weather Radio",
   "Not checked": "Sin comprobar",
   "No networks or radios yet.": "Aún no hay redes ni radios.",

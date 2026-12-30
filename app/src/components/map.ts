@@ -6,10 +6,8 @@ import { useEffect, useRef, type RefObject } from "react";
 
 import { tr } from "../i18n.ts";
 import type { Ink } from "../inks.ts";
+import { TILES } from "../project.ts";
 
-// One constant, so a self-hosted or commercial tile server is a one-line change (OSM's own servers are fine for
-// personal use, not for heavy traffic).
-const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 export type Point = { lat: number; lon: number };
