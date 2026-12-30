@@ -423,6 +423,38 @@ fn beside_fm(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths:
     }
 }
 
+/// Looks for HD Radio in the sidebands of the FM stations among `out`, and between what may be two of its sidebands that
+/// the sweep found on their own: their middles are 164 kHz from the station.
+fn hd_radio(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64], out: &mut [Identified]) {
+    const SIDE_HZ: f64 = 164e3;
+    let mut finder = None;
+    let mut found: Vec<(f64, Option<crate::hdradio::Station>)> = Vec::new();
+    let mut look = |hz: f64| -> Option<crate::hdradio::Station> {
+        if let Some((_, r)) = found.iter().find(|(at, _)| (hz - at).abs() < 50e3) {
+            return r.clone();
+        }
+        let finder = finder.get_or_insert_with(|| crate::hdradio::Finder::new(iq, fs));
+        let r = finder.as_ref().and_then(|f| f.report(iq, hz - center_hz));
+        found.push((hz, r.clone()));
+        r
+    };
+    for (o, off) in out.iter_mut().zip(offsets).filter(|(o, _)| o.classification.class.starts_with("fm_broadcast")) {
+        o.hd = look(o.channel_hz.or(o.freq_hz).unwrap_or(center_hz + off));
+    }
+    for ((o, off), w) in out.iter_mut().zip(offsets).zip(widths) {
+        let at = center_hz + off;
+        if !unproven(o.classification.class) || o.channel_hz.is_some() || *w > 500e3 || !(87e6..108.5e6).contains(&at) {
+            continue;
+        }
+        let places = [-SIDE_HZ, SIDE_HZ, 0.0].map(|d| ((at + d) / 100e3).round() * 100e3);
+        if let Some((hz, r)) = places.into_iter().find_map(|hz| Some((hz, look(hz)?))) {
+            let mut c = o.classification.clone();
+            classify::confirm_hd_radio(&mut c, &r);
+            *o = Identified { freq_hz: Some(hz), channel_hz: Some(hz), hd: Some(r), ..Identified::new(std::mem::take(&mut o.key), o.features.clone(), c) };
+        }
+    }
+}
+
 /// A name that no code or checksum bears out: from the features, or from the rhythm of speech.
 fn unproven(class: &str) -> bool {
     classify::by_features(class) || class.starts_with("ofdm") || matches!(class, "carrier" | "am" | "fm_wide" | "am_voice" | "am_broadcast" | "fm_voice")
@@ -469,6 +501,8 @@ struct Identified {
     wpan: Option<crate::wpan::Report>,
     /// Z-Wave networks nearer to this target than to any other in the capture.
     zwave: Option<crate::zwave::Report>,
+    sigfox: Option<crate::sigfox::Report>,
+    elrs: Option<crate::elrs::Report>,
     nbiot: Option<crate::nbiot::Cell>,
     /// Bluetooth Classic connections nearer to this target than to any other in the capture.
     btc: Option<crate::btc::Report>,
@@ -477,11 +511,15 @@ struct Identified {
     /// POCSAG or FLEX: what the network is, without addresses or messages.
     pager: Option<crate::pager::Summary>,
     eot: Option<crate::eot::Report>,
+    /// Distress beacons nearer to this target than to any other in the capture.
+    sarsat: Option<crate::sarsat::Report>,
     uat: Option<crate::uat::Report>,
     meteor: Option<crate::meteor::Report>,
     orbcomm: Option<crate::orbcomm::Report>,
     /// Analogue FM voice: speech, and the CTCSS tone or DCS code under it.
     nfm: Option<crate::nfm::Report>,
+    /// A picture sent as sound: its mode. The picture is `SstvListener`'s.
+    sstv: Option<crate::sstv::Report>,
     /// DME or TACAN pulse pairs: a beacon's replies or an aircraft's interrogations.
     dme: Option<crate::dme::Report>,
     /// Iridium's ring alerts: satellites and beams, the pages only counted.
@@ -495,7 +533,6 @@ struct Identified {
     /// Digital selective calling on VHF channel 70: ships' and coast stations' calls, never a distress position.
     dsc: Option<crate::dsc::Report>,
     mpt1327: Option<crate::mpt1327::Report>,
-    sarsat: Option<crate::sarsat::Report>,
     /// The tone that rescuers home in on, on 121.5 and 243 MHz.
     homing: Option<crate::homing::Beacon>,
     /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
@@ -504,6 +541,8 @@ struct Identified {
     drm: Option<crate::drm::Report>,
     /// CDR, China's digital radio: beside this FM station, or the signal this target is a part of.
     cdr: Option<crate::cdr::Report>,
+    /// HD Radio in the sidebands of this FM station, or the station that this target is a sideband of.
+    hd: Option<crate::hdradio::Station>,
     /// Analogue video, AM or FM: its lines, colour and sound. The picture is `PictureListener`'s.
     video: Option<crate::video::Report>,
     /// The carrier or channel centre measured in the capture, Hz (the sweep only knows its 100 kHz bin).
@@ -552,15 +591,19 @@ impl Identified {
             ais: None,
             wpan: None,
             zwave: None,
+            sigfox: None,
+            elrs: None,
             nbiot: None,
             btc: None,
             adsl: None,
             pager: None,
             eot: None,
+            sarsat: None,
             uat: None,
             meteor: None,
             orbcomm: None,
             nfm: None,
+            sstv: None,
             dme: None,
             iridium: None,
             gnss: None,
@@ -568,11 +611,11 @@ impl Identified {
             v2x: None,
             dsc: None,
             mpt1327: None,
-            sarsat: None,
             homing: None,
             packet: None,
             drm: None,
             cdr: None,
+            hd: None,
             video: None,
             freq_hz: None,
             channel_hz: None,
@@ -609,6 +652,7 @@ impl Identified {
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wpan.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.zwave.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.sigfox.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.uat.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -704,6 +748,44 @@ fn zwave_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], wid
     out
 }
 
+/// ExpressLRS links in a capture, each with every target that has one of its channels in it.
+fn elrs_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::elrs::Report>> {
+    let mut out = vec![None; offsets.len()];
+    // what is much narrower than a channel is something else with the link passing over it
+    let could = |i: usize| widths[i] > 250e3 && crate::elrs::in_range(center_hz + offsets[i] - widths[i] / 2.0, center_hz + offsets[i] + widths[i] / 2.0);
+    if !(0..offsets.len()).any(could) {
+        return out;
+    }
+    let Some(r) = crate::elrs::scan(iq, fs, center_hz) else { return out };
+    for (i, out) in out.iter_mut().enumerate().filter(|(i, _)| could(*i)) {
+        let on = |f: &f64| (f - center_hz - offsets[i]).abs() < widths[i] / 2.0 + 100e3;
+        let links: Vec<_> = r.links.iter().filter(|l| l.channels.iter().any(on)).cloned().collect();
+        *out = (!links.is_empty()).then_some(crate::elrs::Report { links });
+    }
+    out
+}
+
+/// Sigfox messages in a capture, each with the target its first transmission is on.
+fn sigfox_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::sigfox::Report>> {
+    let mut out = vec![None; offsets.len()];
+    let near = |i: usize, at: f64| ((offsets[i] - at).abs() - widths[i] / 2.0).max(0.0);
+    // a hundred hertz or six, though what the sweep saw may be a few of its bins wide
+    let could = |(off, w): (&f64, &f64)| *w < 100e3 && crate::sigfox::in_range(center_hz + off - w / 2.0, center_hz + off + w / 2.0);
+    if !offsets.iter().zip(widths).any(could) {
+        return out;
+    }
+    let Some(r) = crate::sigfox::scan(iq, fs, center_hz) else { return out };
+    for m in r.messages {
+        let at = m.freq_hz - center_hz;
+        let Some(i) = (0..offsets.len()).min_by(|&a, &b| near(a, at).total_cmp(&near(b, at))).filter(|&i| near(i, at) < 20e3) else { continue };
+        out[i].get_or_insert(crate::sigfox::Report { messages: Vec::new(), constellation: None }).messages.push(m);
+    }
+    for r in out.iter_mut().flatten() {
+        r.constellation = crate::sigfox::constellation(&r.messages);
+    }
+    out
+}
+
 /// Bluetooth Classic connections in a capture from the 2.4 GHz band, each with the target nearest to one of the
 /// channels it was heard on: they hop over the whole band, so a connection has no place of its own.
 fn btc_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::btc::Report>> {
@@ -785,6 +867,8 @@ impl Identifier {
         let tv = multiplex(&iq, fs, center_hz);
         let mut wpans = wpan_reports(&iq, fs, center_hz, offsets, widths);
         let mut zwaves = zwave_reports(&iq, fs, center_hz, offsets, widths);
+        let mut sigfoxes = sigfox_reports(&iq, fs, center_hz, offsets, widths);
+        let mut elrses = elrs_reports(&iq, fs, center_hz, offsets, widths);
         let mut btcs = btc_reports(&iq, fs, center_hz, offsets, widths);
         let mut adsls = adsl_reports(&iq, fs, center_hz, offsets, widths);
         // as wide as the app has a narrow target at most (NARROW_MAX_HZ in store.ts)
@@ -954,6 +1038,18 @@ impl Identifier {
             if let Some(r) = &eot {
                 classify::confirm_eot(&mut classification, r);
             }
+            // distress beacons, in the band that is theirs all over the world
+            let (lo, hi) = crate::sarsat::BAND_HZ;
+            let sarsat = (long && hz + w / 2.0 > lo && hz - w / 2.0 < hi && (lo - center_hz).min(center_hz - hi) > -fs / 2.0)
+                .then(|| crate::sarsat::report(&iq, fs, center_hz))
+                .flatten()
+                .and_then(|mut r| {
+                    r.beacons.retain(|b| offsets.iter().all(|o| (b.hz - hz).abs() <= (b.hz - center_hz - o).abs()));
+                    (!r.beacons.is_empty()).then_some(r)
+                });
+            if let Some(r) = &sarsat {
+                classify::confirm_sarsat(&mut classification, r);
+            }
             // utility meters on their channels, wherever the target covers them: 868.95 MHz (modes T and C) and the
             // 169.4 MHz band (mode N), where land mobile radio works elsewhere. A capture there holds the pagers and
             // radios next to mode N's channels too, and the sweep may join them into one detection: a telegram within
@@ -979,12 +1075,6 @@ impl Identifier {
             let dsc = if f.width_hz < 40e3 && long && (hz - crate::dsc::CHANNEL_HZ).abs() < 30e3 { crate::dsc::report(&iq, fs, center_hz) } else { None };
             if let Some(r) = &dsc {
                 classify::confirm_dsc(&mut classification, r);
-            }
-            // distress beacons, half a second in fifty, in a band of their own the same everywhere
-            let (b_lo, b_hi) = crate::sarsat::BAND_HZ;
-            let sarsat = if (b_lo - 60e3..=b_hi + 60e3).contains(&hz) { crate::sarsat::report(&iq, fs, center_hz) } else { None };
-            if let Some(r) = &sarsat {
-                classify::confirm_sarsat(&mut classification, r);
             }
             // the control channel of an analogue trunked network, where land mobile radio works
             let trunked = [(66e6, 88e6), (136e6, 225e6), (300e6, 512e6), (806e6, 960e6)];
@@ -1033,11 +1123,13 @@ impl Identifier {
             // speech
             let fm_bands = [(25e6, 88e6), (136e6, 174e6), (216e6, 225e6), (380e6, 512e6), (806e6, 960e6), (1240e6, 1300e6)];
             let analogue = quiet && meters.is_none() && pager.is_none() && packet.is_none() && sonde.is_none() && unnamed_sonde.is_none() && tetra.is_none() && !am.as_ref().is_some_and(|a| a.speech);
-            let nfm = if analogue && f.width_hz < 40e3 && long && fm_bands.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
-                crate::nfm::report(&iq, fs, pager_at.unwrap_or_else(narrow_centre))
-            } else {
-                None
-            };
+            let fm_at = (analogue && f.width_hz < 40e3 && long && fm_bands.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))).then(|| pager_at.unwrap_or_else(narrow_centre));
+            // a picture in the place of the speech
+            let sstv = fm_at.and_then(|at| crate::sstv::report(&iq, fs, at));
+            if let Some(r) = &sstv {
+                classify::confirm_sstv(&mut classification, r);
+            }
+            let nfm = fm_at.filter(|_| sstv.is_none()).and_then(|at| crate::nfm::report(&iq, fs, at));
             if let Some(r) = &nfm {
                 classify::confirm_fm_voice(&mut classification, r);
             }
@@ -1124,7 +1216,7 @@ impl Identifier {
                 classify::confirm_gsm(&mut classification, r);
             }
             // NB-IoT: a cellular carrier one resource block wide, on its own or beside an LTE carrier
-            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && nfm.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
+            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && nfm.is_none() && sstv.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
                 let half = w.max(180e3) / 2.0 + 60e3;
                 crate::nbiot::carrier(&iq, fs, center_hz, off - half, off + half)
             } else {
@@ -1137,14 +1229,22 @@ impl Identifier {
             if let Some(r) = &zwave {
                 classify::confirm_zwave(&mut classification, r);
             }
-            let adsl = adsls[i].take().filter(|_| meters.is_none() && zwave.is_none());
+            let sigfox = sigfoxes[i].take().filter(|_| meters.is_none() && zwave.is_none());
+            if let Some(r) = &sigfox {
+                classify::confirm_sigfox(&mut classification, r);
+            }
+            let adsl = adsls[i].take().filter(|_| meters.is_none() && zwave.is_none() && sigfox.is_none());
             if let Some(r) = &adsl {
                 classify::confirm_adsl(&mut classification, r);
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || sarsat.is_some() || homing.is_some() || packet.is_some();
-            let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || homing.is_some() || packet.is_some();
+            let elrs = elrses[i].take().filter(|_| !claimed);
+            if let Some(r) = &elrs {
+                classify::confirm_elrs(&mut classification, r);
+            }
+            let lora = if !claimed && elrs.is_none() && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
             } else {
@@ -1258,7 +1358,6 @@ impl Identifier {
                     (f0, n.or(Some(crate::wmbus::CHANNEL_HZ)))
                 }
                 "dsc" => (Some(crate::dsc::CHANNEL_HZ), Some(crate::dsc::CHANNEL_HZ)),
-                "sarsat" => (sarsat.as_ref().map(|r| r.beacons[0].freq_hz), None),
                 // the reference frequency, on a whole kHz as broadcasters announce it
                 "drm" => {
                     let f0 = drm.as_ref().map(|r| center_hz + r.reference_offset_hz);
@@ -1274,6 +1373,17 @@ impl Identifier {
                 "zwave" => {
                     let best = zwave.as_ref().and_then(|r| r.networks.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
                     (best.map(|n| n.freq_hz), None)
+                }
+                "sigfox" => {
+                    let best = sigfox.as_ref().and_then(|r| r.messages.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
+                    (best.map(|m| m.freq_hz), None)
+                }
+                // one of its channels, unless there are several in the target
+                "elrs" => {
+                    let on = |f: &&f64| (*f - center_hz - off).abs() < w / 2.0 + 100e3;
+                    let channels: Vec<f64> = elrs.iter().flat_map(|r| &r.links).flat_map(|l| l.channels.iter().filter(on)).copied().collect();
+                    let one = channels.first().copied().filter(|_| *w < 800e3).map(|f| channels.iter().copied().min_by(|a, b| (a - hz).abs().total_cmp(&(b - hz).abs())).unwrap_or(f));
+                    (one, one)
                 }
                 "nbiot" => {
                     let f0 = nbiot.as_ref().map(|c| c.freq_hz);
@@ -1291,6 +1401,7 @@ impl Identifier {
                     let f0 = eot_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, crate::eot::CHANNEL_HZ, 1e9, 5e3)))
                 }
+                "sarsat" => (sarsat.as_ref().and_then(|r| r.beacons.last()).map(|b| b.hz), None),
                 "uat" => (Some(crate::uat::CHANNEL_HZ), Some(crate::uat::CHANNEL_HZ)),
                 // the Doppler shift moves them by kHz during a pass: their channels only
                 "meteor_lrpt" => (None, [137.1e6, 137.9e6].into_iter().find(|c| (hz - c).abs() < 40e3)),
@@ -1301,6 +1412,10 @@ impl Identifier {
                 // analogue radio's channels lie on 6.25 kHz (or CB's 5 kHz)
                 "fm_voice" => {
                     let f0 = nfm.as_ref().map(|r| center_hz + r.carrier_hz);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0).or_else(|| snap(v, 0.0, 5e3, 1000.0))))
+                }
+                "sstv" => {
+                    let f0 = fm_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0).or_else(|| snap(v, 0.0, 5e3, 1000.0))))
                 }
                 "dme" | "tacan" => (None, Some((hz / 1e6).round() * 1e6)),
@@ -1329,12 +1444,14 @@ impl Identifier {
             let width_hz = measured
                 .filter(|m| freq_hz.is_some_and(|f0| (f0 - m).abs() <= (f.width_hz as f64 / 2.0).max(2e3)))
                 .map(|_| f.width_hz as f64);
+            // a tone in FM is lines with gaps between, of which the features take the strongest
+            let width_hz = sstv.as_ref().map(|r| r.width_hz).or(width_hz);
             let stands_db = steady.as_ref().filter(|_| narrow(*w)).and_then(|s| s.stands_db(*off, *w));
             // the modulation read blind gives way to a decoder's name
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, sarsat, homing, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -1347,6 +1464,7 @@ impl Identifier {
             }
         }
         beside_fm(&iq, fs, center_hz, offsets, widths, &mut out);
+        hd_radio(&iq, fs, center_hz, offsets, widths, &mut out);
         // A camera's FM takes a dozen megahertz and has no edges, and its spectrum moves with the picture: a sweep makes
         // narrow pieces of it, and none is wide enough for its lines to show. So about the strongest piece that nobody
         // has named, all there is is looked at at once
@@ -1603,7 +1721,6 @@ pub fn synth_dect(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
 pub struct NarrowListener {
     rx: crate::receiver::Receiver,
     same: SameEar,
-    sstv: crate::sstv::Decoder,
     /// In FM: who spoke, on Europe's inland waterways.
     atis: Option<crate::atis::Decoder>,
     signed: Vec<String>,
@@ -1612,8 +1729,6 @@ pub struct NarrowListener {
     time: Option<crate::wwv::Reading>,
     /// In SSB and CW: radioteletype.
     rtty: Option<crate::rtty::Decoder>,
-    /// The picture that was asked about last (take_picture).
-    picture: Vec<u8>,
 }
 
 /// Listens for the data before a warning (SAME) in what is being listened to.
@@ -1656,12 +1771,11 @@ impl NarrowListener {
         let m = crate::receiver::Mode::parse(mode).ok_or_else(|| JsError::new("unknown mode"))?;
         let rx = crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db));
         let same = SameEar::new(rx.audio_rate);
-        let sstv = crate::sstv::Decoder::new(rx.audio_rate);
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
         let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
         let sideband = matches!(m, crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw);
         let rtty = sideband.then(|| crate::rtty::Decoder::new(rx.audio_rate));
-        Ok(Self { rx, same, sstv, atis, signed: Vec::new(), wwv, time: None, rtty, picture: Vec::new() })
+        Ok(Self { rx, same, atis, signed: Vec::new(), wwv, time: None, rtty })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1671,7 +1785,6 @@ impl NarrowListener {
     pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
         let sound = self.rx.process(&cs8_to_complex(cs8));
         self.same.hear(&sound);
-        self.sstv.push(&sound);
         if let Some(d) = &mut self.atis {
             self.signed.extend(d.push(&sound).into_iter().map(|s| s.id));
         }
@@ -1708,29 +1821,8 @@ impl NarrowListener {
         self.same.take()
     }
 
-    /// The next picture that somebody sent as sound (`sstv::Picture`), or with `coming` the one that is coming in;
-    /// undefined for none. `picture` has it.
-    pub fn take_picture(&mut self, coming: bool) -> Result<JsValue, JsValue> {
-        let about = if let Some((p, image)) = self.sstv.take_one() {
-            self.picture = image;
-            p
-        } else if let Some(p) = self.sstv.picture().filter(|_| coming) {
-            self.picture = self.sstv.image();
-            p
-        } else {
-            return Ok(JsValue::UNDEFINED);
-        };
-        about.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
-    }
-
-    /// The picture that take_picture told of, as RGBA.
-    pub fn picture(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.picture)
-    }
-
-    /// The listening is over: a picture or a text that is coming in ends here.
+    /// The listening is over: a text that is coming in ends here.
     pub fn end(&mut self) {
-        self.sstv.end();
         if let Some(d) = &mut self.rtty {
             d.end();
         }
@@ -1754,24 +1846,6 @@ impl NarrowListener {
 #[wasm_bindgen]
 pub fn synth_signed(fs: f64, offset_hz: f64, id: &str) -> Vec<u8> {
     to_cs8(&crate::atis::spoken(fs, offset_hz, id))
-}
-
-/// The demo's radio amateurs that send pictures: one after another in `mode` ("Robot 36"), in FM or USB, as cs8.
-#[wasm_bindgen]
-pub struct SstvTransmitter {
-    inner: crate::sstv::Transmitter,
-}
-
-#[wasm_bindgen]
-impl SstvTransmitter {
-    #[wasm_bindgen(constructor)]
-    pub fn new(mode: &str, fm: bool, fs: f64, offset_hz: f64) -> SstvTransmitter {
-        SstvTransmitter { inner: crate::sstv::Transmitter::new(mode, fm, fs, offset_hz, 6.0) }
-    }
-
-    pub fn next(&mut self, samples: usize) -> Vec<u8> {
-        to_cs8(&self.inner.next(samples))
-    }
 }
 
 /// WWV or WWVH (`id`) from `unix_s` on, as cs8.
@@ -2613,6 +2687,13 @@ pub fn zwave_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValu
     report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Sigfox messages in a cs8 stretch centred on `center_hz` (the device monitor); null when none.
+#[wasm_bindgen]
+pub fn sigfox_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let report = crate::sigfox::scan_cs8(cs8, fs, center_hz);
+    report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// Aircraft on ADS-L in a cs8 stretch centred on `center_hz` (the device monitor); null when none.
 #[wasm_bindgen]
 pub fn adsl_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
@@ -2621,16 +2702,18 @@ pub fn adsl_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue
 }
 
 /// LoRa packets between `lo_hz` and `hi_hz` from the centre of a cs8 stretch (the device monitor), read from the
-/// bytes as needed.
+/// bytes as needed. `known`: what another decoder has read, four numbers each: from and to, s, and between which
+/// frequencies, Hz from the centre.
 #[wasm_bindgen]
-pub fn lora_scan(cs8: &[u8], fs: f64, lo_hz: f64, hi_hz: f64) -> Result<JsValue, JsValue> {
+pub fn lora_scan(cs8: &[u8], fs: f64, lo_hz: f64, hi_hz: f64, known: &[f64]) -> Result<JsValue, JsValue> {
+    let known: Vec<crate::lora::Known> = known.chunks_exact(4).map(|k| crate::lora::Known { from_s: k[0], to_s: k[1], lo_hz: k[2], hi_hz: k[3] }).collect();
     let read = |at: usize, out: &mut [Complex32]| {
         for (i, o) in out.iter_mut().enumerate() {
             let k = 2 * (at + i);
             *o = Complex32::new(cs8[k] as i8 as f32 / 128.0, cs8[k + 1] as i8 as f32 / 128.0);
         }
     };
-    let packets = crate::lora::scan_by(cs8.len() / 2, fs, lo_hz, hi_hz, read);
+    let packets = crate::lora::scan_by(cs8.len() / 2, fs, lo_hz, hi_hz, &known, read);
     packets.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
@@ -2848,14 +2931,6 @@ pub fn synth_dsc(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> V
     to_cs8(&x)
 }
 
-/// The demo's distress beacon on 406 MHz, as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into its schedule.
-#[wasm_bindgen]
-pub fn synth_sarsat(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    let mut x = noise((fs * seconds) as usize, 0.03, seed);
-    crate::sarsat::add_demo(&mut x, fs, offset_hz, t0);
-    to_cs8(&x)
-}
-
 /// The demo satellite's 9600 bit/s packet telemetry, as cs8 at `fs`, `offset_hz` from the centre, `t0` seconds into
 /// its schedule.
 #[wasm_bindgen]
@@ -2870,6 +2945,35 @@ pub fn synth_packet(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -
 pub fn add_zwave(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
     let mut x = cs8_to_complex(cs8);
     crate::zwave::add_demo(&mut x, fs, center_hz, t0);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
+/// ExpressLRS links in a cs8 stretch centred on `center_hz` (the device monitor); null when none.
+#[wasm_bindgen]
+pub fn elrs_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let report = crate::elrs::scan_cs8(cs8, fs, center_hz);
+    report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// The demo's drone, added onto a cs8 buffer the same way.
+#[wasm_bindgen]
+pub fn add_elrs(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::elrs::add_demo(&mut x, fs, center_hz, t0);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
+/// The demo's Sigfox sensor, added onto a cs8 buffer the same way.
+#[wasm_bindgen]
+pub fn add_sigfox(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::sigfox::add_demo(&mut x, fs, center_hz, t0);
     for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
@@ -2919,6 +3023,46 @@ impl RdsDecoder {
         let d = rds::decode_mpx(&self.mpx[start..], self.fs);
         self.acc.add(&d.groups);
         serde_wasm_bindgen::to_value(&self.acc.station()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// HD Radio beside an FM station that is listened to, in its own worker too: the station's names, and what its
+/// programmes play.
+#[wasm_bindgen]
+pub struct HdRadioListener {
+    inner: crate::hdradio::Listener,
+}
+
+#[wasm_bindgen]
+impl HdRadioListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::hdradio::Listener::new(fs, offset_hz) }
+    }
+
+    /// Whether a stream at `fs` holds the whole of a station `offset_hz` from its middle.
+    pub fn fits(fs: f64, offset_hz: f64) -> bool {
+        crate::hdradio::fits(fs, offset_hz)
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    /// Null until a block of the station's information has passed its checksum.
+    pub fn station(&self) -> Result<JsValue, JsValue> {
+        self.inner.station().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's HD Radio, added onto a cs8 buffer that holds the FM station `offset_hz` from its middle.
+#[wasm_bindgen]
+pub fn add_hd_radio(cs8: &mut [u8], fs: f64, offset_hz: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::hdradio::synth::add_demo(&mut x, fs, offset_hz);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
     }
 }
 
@@ -3718,6 +3862,97 @@ pub fn synth_hams(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
     to_cs8(&crate::hams::demo(start_s, seconds, fs))
 }
 
+/// Pictures sent as sound (SSTV), on every channel for them that a stream has and on one more in FM.
+#[wasm_bindgen]
+pub struct SstvListener {
+    inner: crate::sstv::Listener,
+}
+
+#[wasm_bindgen]
+impl SstvListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64, more_hz: Option<f64>) -> Self {
+        Self { inner: crate::sstv::Listener::new(fs, center_hz, more_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The rows of a picture received so far, RGBA; empty when it is gone.
+    pub fn picture(&self, id: u32) -> Vec<u8> {
+        self.inner.picture(id).unwrap_or_default()
+    }
+}
+
+/// The demo's sender of a picture in FM: `mode`, which says how large `rgb` is, again every `every_s`.
+#[wasm_bindgen]
+pub struct SstvDemo {
+    inner: crate::sstv::Transmitter,
+    seed: u64,
+}
+
+#[wasm_bindgen]
+impl SstvDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(mode: &str, rgb: Vec<u8>, fs: f64, offset_hz: f64, wait_s: f64, every_s: f64) -> Self {
+        let sender = crate::sstv::Sender::new(crate::sstv::mode_of(mode).unwrap(), rgb, 1.0002);
+        Self { inner: crate::sstv::Transmitter::new(sender, crate::sstv::Way::Fm, fs, offset_hz, wait_s, every_s), seed: 1 }
+    }
+
+    /// The next samples, cs8.
+    pub fn next(&mut self, n: usize) -> Vec<u8> {
+        let mut x = self.inner.next(n);
+        self.seed += 1;
+        let mut g = crate::voice::Lcg(self.seed);
+        x.iter_mut().for_each(|v| *v = *v * 0.5 + Complex32::new(0.15 * g.next(), 0.15 * g.next()));
+        to_cs8(&x)
+    }
+}
+
+/// Distress beacons on 406 MHz, their whole band, from a stream tuned to `center_hz`.
+#[wasm_bindgen]
+pub struct SarsatListener {
+    inner: crate::sarsat::Listener,
+}
+
+#[wasm_bindgen]
+impl SarsatListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { inner: crate::sarsat::Listener::new(fs, center_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.shown().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's distress beacons from `start_s`, as cs8 at `fs` around `center_hz`; one of them says it is at (lat, lon).
+#[wasm_bindgen]
+pub fn synth_sarsat(fs: f64, center_hz: f64, start_s: f64, seconds: f64, lat: f64, lon: f64) -> Vec<u8> {
+    let mut g = crate::voice::Lcg(start_s as u64 + 1);
+    let mut x: Vec<Complex32> = (0..(seconds * fs) as usize).map(|_| Complex32::new(0.04 * g.next(), 0.04 * g.next())).collect();
+    crate::sarsat::add_demo(&mut x, fs, center_hz, (start_s * fs) as u64, (lat, lon));
+    to_cs8(&x)
+}
+
 /// AIS on both its channels, from a stream tuned to `center_hz`: ships, shore stations and buoys.
 #[wasm_bindgen]
 pub struct AisListener {
@@ -3991,18 +4226,50 @@ mod demo_tests {
         assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
     }
 
-    /// The demo's DRM station on short wave at the rates the radios that reach it capture narrow signals with
-    /// (HackRF, an RTL-SDR, Airspy HF+), the sweep's target beside it and wider; an AM station is not taken for it.
-    /// The demo's beacon in the long narrow capture that the app makes of its band, whatever the sweep's bin said.
+    /// A second and a half of a picture is told from speech, and keeps the frequency of its channel.
     #[test]
-    fn the_demo_beacon_is_read_in_a_minute_of_its_band() {
+    fn a_picture_sent_as_sound_is_no_speech() {
+        for (mode, pixels) in [("Martin M2", 320 * 256), ("Robot 36", 320 * 240)] {
+            let (fs, centre) = (2.28e6, 145.7e6);
+            let rgb = (0..pixels * 3).map(|i| (i / 7) as u8).collect();
+            let mut demo = SstvDemo::new(mode, rgb, fs, 100e3, 0.0, 200.0);
+            demo.next((fs * 4.0) as usize);
+            let out = Identifier::new().identified(&demo.next((fs * 1.5) as usize), fs, centre, &[101e3], &[14e3], vec!["a".into()]);
+            let o = &out[0];
+            assert_eq!((o.classification.class, o.channel_hz, o.sstv.as_ref().map(|r| r.mode)), ("sstv", Some(145.8e6), Some(mode)), "{:?}", o.classification);
+            assert!(o.nfm.is_none());
+        }
+    }
+
+    /// The demo's two distress beacons, each on its own frequency, and beside targets that aren't theirs.
+    #[test]
+    fn a_distress_beacon_goes_to_the_nearest_target() {
+        let (fs, centre) = (2.28e6, 406.6e6);
+        for (start_s, at, test) in [(15.3, 406.031e6, true), (27.3, 406.0372e6, false)] {
+            let cs8 = synth_sarsat(fs, centre, start_s, 1.5, 48.5, -30.25);
+            let out = Identifier::new().identified(&cs8, fs, centre, &[at + 1e3 - centre, at - 20e3 - centre], &[4e3; 2], vec!["a".into(), "b".into()]);
+            let o = &out[0];
+            assert_eq!(o.classification.class, "sarsat", "{:?}", o.classification);
+            assert!((o.freq_hz.unwrap() - at).abs() < 10.0 && o.nfm.is_none());
+            let b = &o.sarsat.as_ref().unwrap().beacons[0].beacon;
+            assert_eq!((b.test, b.lat.map(|v| (v - 48.5).abs() < 0.001)), (test, (!test).then_some(true)));
+            assert!(out[1].sarsat.is_none(), "{:?}", out[1].classification);
+        }
+    }
+
+    /// The demo's beacons in the long narrow capture that the app makes of their band, whatever the sweep's bin said. A
+    /// person's has no number.
+    #[test]
+    fn the_demo_beacons_are_read_in_a_minute_of_their_band() {
         let fs = 125e3;
-        let cs8 = synth_sarsat(fs, 406.028e6 - 406.05e6, 31.0, 55.0, 6);
+        let cs8 = synth_sarsat(fs, 406.05e6, 0.0, 54.0, 48.5, -30.25);
         let r = Identifier::new().identified(&cs8, fs, 406.05e6, &[40e3], &[100e3], vec!["e1".into()]);
         assert_eq!((r.len(), r[0].classification.class), (1, "sarsat"), "{:?}", r[0].classification);
-        let s = r[0].sarsat.as_ref().expect("a beacon");
-        assert_eq!((s.bursts, s.beacons[0].message.alert, s.beacons[0].message.country), (1, "self_test", 211), "{s:?}");
-        assert!((r[0].freq_hz.unwrap() - 406.028e6).abs() < 5.0);
+        let of = |kind: &str| r[0].sarsat.as_ref().unwrap().beacons.iter().find(|b| b.beacon.kind == Some(kind)).unwrap();
+        let (ship, person) = (of("epirb"), of("plb"));
+        assert_eq!((ship.beacon.mmsi.as_deref(), ship.beacon.test, person.beacon.test, person.beacon.mid), (Some("261123456"), false, true, 261));
+        assert!((ship.hz - 406.0372e6).abs() < 5.0 && (person.hz - 406.031e6).abs() < 5.0);
+        assert_eq!((person.beacon.serial, person.beacon.lat), (None, None));
     }
 
     #[test]
@@ -4017,6 +4284,8 @@ mod demo_tests {
         assert!(out[1].hfdl.is_none(), "{:?}", out[1].classification);
     }
 
+    /// The demo's DRM station on short wave at the rates the radios that reach it capture narrow signals with
+    /// (HackRF, an RTL-SDR, Airspy HF+), the sweep's target beside it and wider; an AM station is not taken for it.
     #[test]
     fn the_demo_drm_station_is_read_and_am_stays_am() {
         let centre = 13.7e6;
@@ -4078,6 +4347,61 @@ mod demo_tests {
         let x: Vec<Complex32> = alone.iter().map(|v| v * 0.1).collect();
         let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &[at + 40e3 - centre], &[210e3], vec!["a".into()]);
         assert_eq!(is(&out[0]), ("cdr", Some(at), true), "{:?}", out[0].classification);
+    }
+
+    /// HD Radio in the sidebands of an FM station: the station keeps its name, a sideband that the sweep found on its own
+    /// is HD Radio, and the station next to it has none.
+    #[test]
+    fn hd_radio_is_read_beside_its_fm_station() {
+        let (fs, centre, at) = (2.28e6, 98.4e6, 98.7e6);
+        let mut cs8 = synth_fm(fs, 1.2, &[at - centre, -500e3], &[1, 2], 3);
+        add_hd_radio(&mut cs8, fs, at - centre);
+        let offsets = [at - centre, at + 164e3 - centre, at - 170e3 - centre, -500e3, -320e3];
+        let widths = [180e3, 70e3, 60e3, 180e3, 60e3];
+        let out = Identifier::new().identified(&cs8, fs, centre, &offsets, &widths, (0..5).map(|i| i.to_string()).collect());
+        let is = |o: &Identified| (o.classification.class, o.channel_hz, o.hd.as_ref().and_then(|h| h.name.clone()));
+        let name = Some("POP-FM".to_string());
+        assert_eq!(is(&out[0]), ("fm_broadcast", Some(at), name.clone()));
+        assert!(out[0].rds.is_some());
+        for o in &out[1..3] {
+            assert_eq!(is(o), ("hd_radio", Some(at), name.clone()), "{:?}", o.classification);
+        }
+        assert_eq!(is(&out[3]), ("fm_broadcast", Some(centre - 500e3), None));
+        assert_ne!(out[4].classification.class, "hd_radio");
+    }
+
+    /// A drone's link is what a channel of its own is, and what covers several of them, but not a narrow signal it passes.
+    #[test]
+    fn an_expresslrs_link_is_read_in_a_capture() {
+        let (fs, centre) = (8e6, 866.6e6);
+        let mut x = cs8_to_complex(&synth_ism(fs, 1e9, 0.0, 1.0, 4));
+        let tx = crate::elrs::Tx { version: 4, rate: 0, number: 0x0B5D, region: 0, telemetry: 3, wide: false, ppm: 3.0, amp: 0.1, answer_ppm: -3.0, answer_amp: 0.05 };
+        tx.add_to(&mut x, fs, centre, 41.0);
+        let at = [866.42e6 - centre, 866.5e6 - centre, 866.42e6 - centre];
+        let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &at, &[480e3, 5.5e6, 30e3], vec!["a".into(), "b".into(), "c".into()]);
+        for o in &out[..2] {
+            assert_eq!((o.classification.class, o.classification.family), ("elrs", "data"), "{:?}", o.classification);
+            assert_eq!(o.elrs.as_ref().unwrap().links[0].packets_per_s, 200.0);
+            assert!(o.lora.is_none());
+        }
+        assert_eq!((out[0].freq_hz, out[1].freq_hz), (Some(866.425e6), None));
+        assert!(out[2].elrs.is_none());
+    }
+
+    /// A Sigfox frame at 600 Bd in a short capture goes to the narrow signal it is, and not to its neighbour.
+    #[test]
+    fn sigfox_is_read_in_a_capture() {
+        let (fs, centre) = (4e6, 902.7e6);
+        let mut x = cs8_to_complex(&synth_ism(fs, 1e9, 0.0, 0.6, 4));
+        let p = crate::sigfox::made_up(0x0012_ABCD, 300, &[0x10, 0x20], false);
+        let tx = crate::sigfox::Tx { bits: crate::sigfox::bits_of(&p, 0), baud: 600.0, offset_hz: -531e3, drift: 0.0, amp: 0.1 };
+        tx.add_to(&mut x, fs, -0.2);
+        let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &[-530e3, -600e3], &[8e3, 8e3], vec!["a".into(), "b".into()]);
+        assert_eq!((out[0].classification.class, out[0].classification.family), ("sigfox", "data"), "{:?}", out[0].classification);
+        let m = &out[0].sigfox.as_ref().unwrap().messages[0];
+        assert_eq!((m.id, m.seq, m.payload.as_slice()), (0x0012_ABCD, 300, &[0x10, 0x20][..]));
+        assert!((out[0].freq_hz.unwrap() - (centre - 531e3)).abs() < 10.0);
+        assert!(out[1].sigfox.is_none());
     }
 
     /// Analogue TV in a UHF channel's capture names every piece of the channel; an FPV camera on 5.8 GHz in a wide

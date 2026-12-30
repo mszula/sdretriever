@@ -12,6 +12,7 @@ export const detail: Dict = {
   "reception {pct}%": "Empfang {pct}%",
   "Squelch threshold, {db} dB": "Schwelle der Rauschsperre, {db} dB",
   "The scan stops and the radio stays on {freq}.": "Der Scan stoppt, und der Empfänger bleibt auf {freq}.",
+  "This is my device, show what it sends": "Das ist mein Gerät, zeige, was es sendet",
   "TV": "TV",
   "Cellular networks": "Mobilfunknetze",
   "Wi-Fi": "WLAN",

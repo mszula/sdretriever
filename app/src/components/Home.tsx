@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { dmeName } from "../analogue.ts";
 import { cdrStations, cdrTitle } from "../cdr.ts";
+import { hdStations } from "../hdradio.ts";
 import { drmName } from "../drm.ts";
 import { isBtc } from "../btc.ts";
 import { nrBand } from "../carriers.ts";
@@ -37,7 +38,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; teletype: number; charts: number; hams: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; teletype: number; charts: number; hams: number; sstv: number; sarsat: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -65,6 +66,8 @@ export function Home({ entries }: { entries: Entry[] }) {
     teletype: store.inventory.visit?.teletype?.length ?? 0,
     charts: store.inventory.pictures.length,
     hams: store.hamsHeard().length,
+    sstv: store.sstvHeard().length,
+    sarsat: store.beaconsHeard().length,
     ships: store.shipsHeard()?.ships.length ?? 0,
     monitored: store.devicesBeside(),
   });
@@ -248,7 +251,7 @@ function EarlierVisit({ visit, known }: { visit: Visit; known: Entry[] }) {
 function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; name: string }) {
   const [renaming, setRenaming] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: shelf.pictures.size, hams: visit.hams?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: shelf.pictures.size, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -360,7 +363,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
   switch (id) {
     case "radio": {
       for (const e of entries.filter((x) => x.identity?.class.startsWith("fm_broadcast")).sort(byStrength))
-        one(e, e.emitter?.label || e.rds?.ps.trim() || freqText(shownFreq(e)), freqText(shownFreq(e)));
+        one(e, e.emitter?.label || e.rds?.ps.trim() || e.identity!.hd?.name || freqText(shownFreq(e)), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dab)) {
         const n = e.identity!.dab!.services.filter((s) => s.label).length;
         one(e, e.identity!.dab!.ensemble ?? tr("DAB ensemble"), n ? trn(n, "{n} station", "{n} stations") : "DAB+");
@@ -368,6 +371,8 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.drm)) one(e, e.emitter?.label || drmName(e.identity!.drm!) || freqText(shownFreq(e)), "DRM");
       // often the same signal as an FM station above, so a key of its own
       for (const e of cdrStations(entries)) items.push({ key: `cdr${e.key}`, label: cdrTitle(e) ?? freqText(shownFreq(e)), sub: "CDR", entry: e });
+      // the sidebands of an FM station that was not found itself
+      for (const e of hdStations(entries).filter((x) => x.identity!.class === "hd_radio")) one(e, e.emitter?.label || e.identity!.hd!.name || freqText(shownFreq(e)), "HD Radio");
       for (const e of entries.filter((x) => x.identity?.class === "am_broadcast").sort(byStrength)) one(e, e.emitter?.label || freqText(shownFreq(e)), "AM");
       for (const id of new Set(beside.timecode)) items.push({ key: `t${id}`, label: id, sub: tr("time signal") });
       return { headline: trn(items.length, "{n} station", "{n} stations"), items };
@@ -460,13 +465,15 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dmr || x.identity?.voice)) one(e, modesHeard(e.identity!.dmr, e.identity!.voice).join(", "), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), freqText(shownFreq(e)));
-      const { aprs, ships, navtex, teletype, charts, hams } = beside;
+      const { aprs, ships, navtex, teletype, charts, hams, sstv, sarsat } = beside;
+      if (sarsat) items.push({ key: "sarsat", label: tr("Distress beacons"), sub: trn(sarsat, "{n} station", "{n} stations") });
       if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });
       if (ships) items.push({ key: "ais", label: "AIS", sub: trn(ships, "{n} station", "{n} stations") });
       if (navtex) items.push({ key: "navtex", label: "NAVTEX", sub: trn(navtex, "{n} message", "{n} messages") });
       if (teletype) items.push({ key: "teletype", label: "RTTY", sub: trn(teletype, "{n} message", "{n} messages") });
       if (charts) items.push({ key: "charts", label: tr("Weather charts"), sub: trn(charts, "{n} chart", "{n} charts") });
       if (hams) items.push({ key: "hams", label: "FT8, WSPR", sub: trn(hams, "{n} station", "{n} stations") });
+      if (sstv) items.push({ key: "sstv", label: "SSTV", sub: trn(sstv, "{n} picture", "{n} pictures") });
       for (const e of entries.filter((x) => x.identity && !x.identity.tetra && !x.identity.dmr && !x.identity.voice && !x.identity.dect && x.identity.class !== "ais").sort(byStrength))
         one(e, e.emitter?.label || classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       return { headline: trn(items.length, "{n} signal", "{n} signals"), items };

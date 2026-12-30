@@ -11,6 +11,8 @@ import { msg } from "./i18n.ts";
 import type { AprsSaved, Emitter, Identity, JournalEvent, SavedDevice, Session, Sighting } from "./inventory.ts";
 import { COPY_FORMAT } from "./old-name.ts";
 import { joinHams } from "./hams.ts";
+import { joinSstv } from "./sstv.ts";
+import { joinSarsat } from "./sarsat.ts";
 import { joinNavtex } from "./navtex.ts";
 import { joinTeletype } from "./teletype.ts";
 import { isPictureUrl, type HeardPicture } from "./pictures.ts";
@@ -56,7 +58,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -72,7 +74,7 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   aprs: (r) => isText(r.call) && isTime(r.first) && isTime(r.last),
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
   // the picture goes on the page as an address: nothing but what the app draws itself
-  pictures: (r) => (r.kind === "fax" || r.kind === "sstv") && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
+  pictures: (r) => r.kind === "fax" && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
 const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last))(x.aircraft) && listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isHfdl = (x: unknown) =>
@@ -87,7 +89,14 @@ const isTeletype = (x: unknown) => isRow(x) && isText(x.text) && [x.hz, x.baud, 
 const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every(isNumber) && [x.first, x.last].every(isTime);
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));
+const isSstv = (x: unknown) => isRow(x) && [x.mode, x.image].every(isText) && [x.hz, x.width, x.rows].every(isNumber) && [x.at, x.last].every(isTime);
+const isBeacon = (x: unknown) =>
+  isRow(x) && isText(x.id) && [x.hz, x.mid].every(isNumber) && [x.first, x.last].every(isTime) && listOf(isText)(x.nature) &&
+  [x.lat, x.lon, x.within_m].every((v) => v === null || isNumber(v)) && [x.kind, x.mmsi, x.call, x.registration, x.icao, x.operator].every((v) => v === null || isText(v)) &&
+  (x.altitude_m === null || (Array.isArray(x.altitude_m) && isNumber(x.altitude_m[0]) && (x.altitude_m[1] === null || isNumber(x.altitude_m[1]))));
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
+
+const isDrawing = (image: unknown) => isText(image) && image.startsWith("data:image/jpeg;base64,");
 
 /** Reads a copy. `unread`: rows that make no sense, left out. */
 export function readCopy(json: string): { rows: Rows; unread: number } {
@@ -109,8 +118,9 @@ export function readCopy(json: string): { rows: Rows; unread: number } {
   };
   const rows: Rows = { visits: read("visits"), emitters: read("emitters"), sessions: read("sessions"), events: read("events"), aprs: read("aprs"), devices: read("devices"), pictures: read("pictures") };
   if (version < 5) asOneVisit(rows);
-  // the picture goes on the page as an address: nothing but what the app draws itself (jpegOf)
-  for (const e of rows.emitters) if (e.identity?.lrpt && !String(e.identity.lrpt.image).startsWith("data:image/jpeg;base64,")) delete e.identity.lrpt;
+  // a picture goes on the page as an address: nothing but what the app draws itself (jpegOf)
+  for (const e of rows.emitters) if (e.identity?.lrpt && !isDrawing(e.identity.lrpt.image)) delete e.identity.lrpt;
+  for (const v of rows.visits) if (v.sstv) v.sstv = v.sstv.filter((p) => isDrawing(p.image));
   // what belongs to no visit would never show
   const visits = new Set(rows.visits.map((v) => v.id));
   const placed = <T extends { visit: number }>(all: T[]): T[] => {
@@ -183,6 +193,8 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
   const teletype = here.teletype && copy.teletype ? joinTeletype(here.teletype, copy.teletype) : (here.teletype ?? copy.teletype);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
+  const sstv = here.sstv && copy.sstv ? joinSstv(here.sstv, copy.sstv) : (here.sstv ?? copy.sstv);
+  const sarsat = here.sarsat && copy.sarsat ? joinSarsat(here.sarsat, copy.sarsat) : (here.sarsat ?? copy.sarsat);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
   return {
@@ -196,6 +208,8 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(navtex && { navtex }),
     ...(teletype && { teletype }),
     ...(hams && { hams }),
+    ...(sstv && { sstv }),
+    ...(sarsat && { sarsat }),
     ...(ais && { ais }),
     ...(air && { air }),
   };

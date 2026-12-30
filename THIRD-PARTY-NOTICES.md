@@ -228,6 +228,11 @@ protocols work in practice, and constants, bit orders and code tables were check
 - VDL2 and ACARS: [dumpvdl2](https://github.com/szpajder/dumpvdl2) and [libacars](https://github.com/szpajder/libacars)
 - APRS: [Dire Wolf](https://github.com/wb2osz/direwolf)
 - BeiDou, QZSS and SBAS: [PocketSDR](https://github.com/tomojitakasu/PocketSDR) and [GNSS-SDR](https://github.com/gnss-sdr/gnss-sdr)
+- HD Radio: [nrsc5](https://github.com/theori-io/nrsc5) and [gr-nrsc5](https://github.com/argilo/gr-nrsc5), both
+  GPL-3.0-or-later. The interleavers, the polynomials and the layout of the messages come from them.
+- Sigfox: [renard](https://github.com/Jeija/renard-spec), a specification from reverse engineering
+- ExpressLRS: [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS), GPL-3.0. The packets, the rates and the channels
+  come from its source.
 - RS41: [rs1729's decoders](https://github.com/rs1729/RS)
 
 The names of radios, services and networks belong to their owners. This project is not affiliated with any of them.

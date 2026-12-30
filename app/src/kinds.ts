@@ -9,6 +9,8 @@ import { isLora } from "./lora.ts";
 import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
 import type { FromRadio, Identified, IsmEvent } from "./radio/protocol.ts";
+import { isElrs } from "./elrs.ts";
+import { isSigfox } from "./sigfox.ts";
 import { isWpan } from "./zigbee.ts";
 import { isZwave } from "./zwave.ts";
 
@@ -48,6 +50,8 @@ function deviceKind(ev: IsmEvent): string | null {
   if (isMeter(ev)) return "wmbus";
   if (isWpan(ev)) return "wpan";
   if (isZwave(ev)) return "zwave";
+  if (isSigfox(ev)) return "sigfox";
+  if (isElrs(ev)) return "elrs";
   if (isBtc(ev)) return "btc";
   return isAdsl(ev) ? "adsl" : "ism_device";
 }
@@ -82,6 +86,10 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.pictures.some((p) => p.lines > 100), "fax");
     case "hams":
       return [...new Set(m.summary.stations.map((s) => s.mode))];
+    case "sarsat":
+      return one(m.summary.bursts > 0, "sarsat");
+    case "sstv":
+      return one(m.summary.pictures.length > 0, "sstv");
     case "ais":
       return one(m.summary.messages > 0, "ais");
     case "meteorPass":

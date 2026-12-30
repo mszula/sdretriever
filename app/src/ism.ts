@@ -8,6 +8,8 @@ import { PULSES } from "./pulses.ts";
 import { readingText } from "./readings.ts";
 import type { IsmDevice, IsmEvent } from "./radio/protocol.ts";
 import type { Entry } from "./signals.ts";
+import { elrsFacts, elrsIdentity, isElrs } from "./elrs.ts";
+import { isSigfox, sigfoxFacts, sigfoxIdentity } from "./sigfox.ts";
 import { isWpan, wpanFacts, wpanIdentity, wpanModel } from "./zigbee.ts";
 import { isZwave, zwaveFacts, zwaveIdentity } from "./zwave.ts";
 
@@ -50,6 +52,8 @@ export function ismFacts(ev: IsmEvent, home: { lat: number; lon: number } | null
   if (isMeter(ev)) return meterFacts(ev);
   if (isWpan(ev)) return wpanFacts(ev);
   if (isZwave(ev)) return zwaveFacts(ev);
+  if (isSigfox(ev)) return sigfoxFacts(ev);
+  if (isElrs(ev)) return elrsFacts(ev);
   if (isBtc(ev)) return btcFacts(ev);
   if (isGlider(ev)) return gliderFacts(ev, home);
   if (isPulses(ev)) {
@@ -75,6 +79,8 @@ export function ismIdentity(ev: IsmEvent): string {
   if (isMeter(ev)) return meterIdentity(ev);
   if (isWpan(ev)) return wpanIdentity(ev);
   if (isZwave(ev)) return zwaveIdentity(ev);
+  if (isSigfox(ev)) return sigfoxIdentity(ev);
+  if (isElrs(ev)) return elrsIdentity(ev);
   if (isBtc(ev)) return btcIdentity(ev);
   if (isGlider(ev)) return gliderIdentity(ev);
   if (isPulses(ev)) return Number(ev.variants ?? 1) > 1 ? "" : tr("code {value}", { value: String(ev.code) });

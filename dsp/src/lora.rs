@@ -22,7 +22,7 @@ use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use serde::Serialize;
 
-use crate::filter::{ComplexDecimator, lowpass, resample_poly};
+use crate::filter::{ComplexDecimator, cut_out, lowpass, resample_poly};
 use crate::fm::Mixer;
 use crate::lora_mac::{self, Fanet, LoRaWan, LoraAprs, Mesh, MeshCore};
 
@@ -262,7 +262,46 @@ fn payload(syms: &[u32], sf: usize, h: &Header, ldro: bool) -> Option<(Vec<u8>, 
     Some((bytes, crc))
 }
 
+/// All the data symbols of a packet that has neither a header nor a CRC (both ends know its length and coding). Its
+/// first block is still at the most robust coding, and the payload starts right there.
+pub(crate) fn bare_symbols(len: usize, sf: usize, cr: u8) -> usize {
+    8 + (2 * len).saturating_sub(sf - 2).div_ceil(sf) * (4 + cr as usize)
+}
+
+/// The payload of such a packet.
+pub(crate) fn bare_payload(syms: &[u32], sf: usize, cr: u8, len: usize) -> Option<Vec<u8>> {
+    let syms = syms.get(..bare_symbols(len, sf, cr))?;
+    let mut nib = block_nibbles(&syms[..8], sf, sf - 2, 4, true);
+    for b in syms[8..].chunks(4 + cr as usize) {
+        nib.extend(block_nibbles(b, sf, sf, cr, false));
+    }
+    Some(whitening(len).iter().enumerate().map(|(i, w)| (nib[2 * i] | nib[2 * i + 1] << 4) ^ w).collect())
+}
+
 // ---------- transmitter (tests and the demo) ----------
+
+/// Nibbles as symbols: the first block at the most robust coding, the rest at `cr`.
+fn chirps(nib: &[u8], sf: usize, cr: u8, ldro: bool) -> Vec<u32> {
+    let n = 1u32 << sf;
+    let mut syms = Vec::new();
+    let (mut i, mut first) = (0, true);
+    while first || i < nib.len() {
+        let reduced = first || ldro;
+        let sf_app = if reduced { sf - 2 } else { sf };
+        let cr = if first { 4 } else { cr };
+        let cws: Vec<u8> = (0..sf_app).map(|k| hamming_encode(nib.get(i + k).copied().unwrap_or(0), cr)).collect();
+        i += sf_app;
+        syms.extend(interleave(&cws, sf_app, 4 + cr as usize, reduced).into_iter().map(|v| (gray_decode(v) + 1) % n));
+        first = false;
+    }
+    syms
+}
+
+/// The symbols of a packet without a header or a CRC.
+pub(crate) fn bare_chirps(payload: &[u8], sf: usize, cr: u8) -> Vec<u32> {
+    let nib: Vec<u8> = payload.iter().zip(whitening(payload.len())).flat_map(|(b, w)| [(b ^ w) & 15, (b ^ w) >> 4]).collect();
+    chirps(&nib, sf, cr, false)
+}
 
 #[derive(Clone, Debug)]
 pub struct Tx {
@@ -283,8 +322,6 @@ impl Tx {
 
     /// The data symbols (chirp start bins) for `payload`, explicit header and CRC included.
     pub fn symbols(&self, payload: &[u8]) -> Vec<u32> {
-        let sf = self.sf as usize;
-        let n = 1u32 << sf;
         let len = payload.len() as u8;
         let h = [len >> 4, len & 15, self.cr << 1 | self.crc as u8];
         let c = header_checksum(h);
@@ -295,18 +332,7 @@ impl Tx {
         if let Some(c) = payload_crc(payload).filter(|_| self.crc) {
             nib.extend([c & 15, c >> 4 & 15, c >> 8 & 15, c >> 12].map(|v| v as u8));
         }
-        let mut syms = Vec::new();
-        let (mut i, mut first) = (0, true);
-        while first || i < nib.len() {
-            let reduced = first || self.ldro();
-            let sf_app = if reduced { sf - 2 } else { sf };
-            let cr = if first { 4 } else { self.cr };
-            let cws: Vec<u8> = (0..sf_app).map(|k| hamming_encode(nib.get(i + k).copied().unwrap_or(0), cr)).collect();
-            i += sf_app;
-            syms.extend(interleave(&cws, sf_app, 4 + cr as usize, reduced).into_iter().map(|v| (gray_decode(v) + 1) % n));
-            first = false;
-        }
-        syms
+        chirps(&nib, self.sf as usize, self.cr, self.ldro())
     }
 
     /// Symbols on air: preamble, sync word, 2¼ downchirps and data.
@@ -320,6 +346,12 @@ impl Tx {
     /// in pieces across buffers stays continuous.
     #[allow(clippy::too_many_arguments)]
     pub fn add_to(&self, x: &mut [Complex32], fs: f64, start_s: f64, payload: &[u8], offset_hz: f64, carrier_hz: f64, ppm: f64, amp: f32) {
+        self.add_symbols(x, fs, start_s, &self.symbols(payload), offset_hz, carrier_hz, ppm, amp);
+    }
+
+    /// The same with the data symbols as they are.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_symbols(&self, x: &mut [Complex32], fs: f64, start_s: f64, syms: &[u32], offset_hz: f64, carrier_hz: f64, ppm: f64, amp: f32) {
         let n = (1u64 << self.sf) as f64;
         let k = 1.0 + ppm * 1e-6;
         let ts = n / (self.bw * k);
@@ -328,7 +360,7 @@ impl Tx {
         segs.push(((self.sync_word >> 4) as f64 * 8.0, 1.0, false));
         segs.push(((self.sync_word & 15) as f64 * 8.0, 1.0, false));
         segs.extend([(0.0, 1.0, true), (0.0, 1.0, true), (0.0, 0.25, true)]);
-        segs.extend(self.symbols(payload).into_iter().map(|s| (s as f64, 1.0, false)));
+        segs.extend(syms.iter().map(|&s| (s as f64, 1.0, false)));
         let starts: Vec<f64> = segs.iter().scan(0.0, |t, s| {
             let a = *t;
             *t += s.1;
@@ -581,7 +613,8 @@ fn refine(dc: &mut Dechirper, x4: &[Complex32], f: f64, mut p: f64, mut step: f6
     (p, step)
 }
 
-/// A packet whose preamble is the run of windows `run` (on the grid of `x1`, one sample per chip).
+/// A packet whose preamble is the run of windows `run` (on the grid of `x1`, one sample per chip). With `bare` it has no
+/// header, and that many symbols are read after the first eight.
 #[allow(clippy::too_many_arguments)]
 fn decode(
     dc: &mut Dechirper,
@@ -593,6 +626,7 @@ fn decode(
     bw: f64,
     inverted: bool,
     thr: f32,
+    bare: Option<usize>,
 ) -> Option<(Packet, usize)> {
     let n = dc.n;
     let (ni, nf) = (n as isize, n as f64);
@@ -669,12 +703,12 @@ fn decode(
     let lowrate = ldro(sf, bw);
     let mut syms = Vec::new();
     let mut ratios = Vec::new();
-    for k in 0..8 {
+    for k in 0..8 + bare.unwrap_or(0) {
         let Some((s, r)) = rd.symbol(dc, k) else { break };
         syms.push(s);
         ratios.push(r);
     }
-    let h = (syms.len() == 8).then(|| header(&block_nibbles(&syms, sfu, sfu - 2, 4, true))).flatten();
+    let h = (syms.len() == 8 && bare.is_none()).then(|| header(&block_nibbles(&syms, sfu, sfu - 2, 4, true))).flatten();
     let mut pk = Packet {
         at_s: rd.t / bw,
         offset_hz: f * bw / nf,
@@ -765,7 +799,7 @@ fn interpret(pk: &mut Packet, bytes: &[u8]) {
 }
 
 /// Packets of spreading factor `sf` in one channel.
-fn find(x1: &[Complex32], x4: &[Complex32], sf: u8, bw: f64, inverted: bool) -> Vec<Packet> {
+fn find(x1: &[Complex32], x4: &[Complex32], sf: u8, bw: f64, inverted: bool, bare: Option<usize>) -> Vec<Packet> {
     let n = 1usize << sf;
     let wins = x1.len() / n;
     let mut out = Vec::new();
@@ -773,8 +807,9 @@ fn find(x1: &[Complex32], x4: &[Complex32], sf: u8, bw: f64, inverted: bool) -> 
         return out;
     }
     let mut dc = Dechirper::new(sf);
-    // noise alone tops ln N times its mean; a preamble chirp stands far above that
-    let thr = 4.0 * (n as f32).ln();
+    // noise alone tops ln N times its mean; a preamble chirp stands far above that. The short chirps of packets without a
+    // header stand lower, but there the caller checks what was read
+    let thr = if bare.is_some() { 2.2 } else { 4.0 } * (n as f32).ln();
     let looks: Vec<(usize, f32)> = (0..wins).map(|k| peak(dc.spectrum(&x1[k * n..(k + 1) * n], false))).collect();
     let mut k = 0;
     while k < wins {
@@ -790,7 +825,7 @@ fn find(x1: &[Complex32], x4: &[Complex32], sf: u8, bw: f64, inverted: bool) -> 
             k = e + 1;
             continue;
         }
-        match decode(&mut dc, x1, x4, (k, e), &looks, sf, bw, inverted, thr) {
+        match decode(&mut dc, x1, x4, (k, e), &looks, sf, bw, inverted, thr, bare) {
             Some((p, end)) => {
                 out.push(p);
                 k = end.max(e + 1);
@@ -811,7 +846,7 @@ fn channel(iq: &[Complex32], fs: f64, offset_hz: f64, bw: f64, t0: f64) -> Vec<P
         }
         let x1: Vec<Complex32> = x4.iter().step_by(OS).copied().collect();
         for sf in 7..=12u8 {
-            for mut p in find(&x1, &x4, sf, bw, inverted) {
+            for mut p in find(&x1, &x4, sf, bw, inverted, None) {
                 p.at_s += t0;
                 // the conjugate turned the frequency error around
                 p.offset_hz = offset_hz + if inverted { -p.offset_hz } else { p.offset_hz };
@@ -819,6 +854,17 @@ fn channel(iq: &[Complex32], fs: f64, offset_hz: f64, bw: f64, t0: f64) -> Vec<P
             }
         }
     }
+    out
+}
+
+/// Packets without a header in one channel of a stretch, for each spreading factor in `sfs`: the first eight symbols of
+/// each packet and as many after them as go with it there. Where a packet ends is not known here, so the last ones may be
+/// noise.
+pub(crate) fn bare(iq: &[Complex32], fs: f64, offset_hz: f64, bw: f64, sfs: &[(u8, usize)]) -> Vec<Packet> {
+    let x4 = cut_out(iq.len(), fs, offset_hz, (0.51 * bw, 0.73 * bw), OS as f64 * bw, |at, out| out.copy_from_slice(&iq[at..at + out.len()]));
+    let x1: Vec<Complex32> = x4.iter().step_by(OS).copied().collect();
+    let mut out: Vec<Packet> = sfs.iter().flat_map(|&(sf, more)| find(&x1, &x4, sf, bw, false, Some(more))).collect();
+    out.iter_mut().for_each(|p| p.offset_hz += offset_hz);
     out
 }
 
@@ -868,7 +914,7 @@ fn box_smooth(v: &[f32], w: usize) -> Vec<f32> {
 /// Packet-sized bursts between `lo_hz` and `hi_hz` (from the centre): a short-time spectrum (bins of ~4 kHz,
 /// rows of ~2 ms) against each bin's floor, smoothed over ~25 kHz and 10 ms, so a packet a few dB under the noise
 /// still stands out; then per channel, its stretches in time, and for each the band its spectrum fills.
-fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: &impl Fn(usize, &mut [Complex32])) -> Vec<Burst> {
+fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, known: &[Known], read: &impl Fn(usize, &mut [Complex32])) -> Vec<Burst> {
     let m = ((fs / 4000.0) as usize).next_power_of_two().clamp(256, 4096);
     let bin = fs / m as f64;
     let per_row = ((0.002 * fs / m as f64).round() as usize).max(1);
@@ -911,7 +957,13 @@ fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: &impl Fn(usize, &mu
     for f in &mut floor {
         *f = f.min(2.0 * typical).max(1e-20);
     }
-    let e: Vec<f32> = p.iter().enumerate().map(|(i, &v)| v / floor[i % cols] - 1.0).collect();
+    let mut e: Vec<f32> = p.iter().enumerate().map(|(i, &v)| v / floor[i % cols] - 1.0).collect();
+    for k in known {
+        let (r0, r1) = ((k.from_s * fs / row as f64).max(0.0) as usize, ((k.to_s * fs / row as f64).max(0.0) as usize + 1).min(rows));
+        let col = |hz: f64| ((hz / bin).round() as i64 - k_lo).clamp(0, cols as i64) as usize;
+        let (c0, c1) = (col(k.lo_hz), col(k.hi_hz));
+        (r0..r1).for_each(|r| e[r * cols + c0..r * cols + c1.max(c0)].fill(0.0));
+    }
     // two scales: ~25 kHz × 10 ms for short packets, ~100 kHz × 100 ms for long weak ones (at SF11 and SF12 LoRa
     // still decodes well under the noise, and its packets last half a second and more)
     let scales = [(25e3, 5usize, 7.0f32), (100e3, 50, 5.0)].map(|(hz, t, k)| (((hz / bin).round() as usize).max(1), t.min(rows), k));
@@ -967,6 +1019,16 @@ fn bursts(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: &impl Fn(usize, &mu
         }
     }
     out
+}
+
+/// Something another decoder has read already: when, s, and where, Hz from the centre. A search for LoRa next to a drone's
+/// link that hops over the whole band would otherwise try every setting on every one of its packets.
+#[derive(Clone, Copy, Debug)]
+pub struct Known {
+    pub from_s: f64,
+    pub to_s: f64,
+    pub lo_hz: f64,
+    pub hi_hz: f64,
 }
 
 /// The rows of a burst (rows `r0..=r1`, columns `c0..=c1`) that a strong transmitter fills, when the rest of it is only
@@ -1026,16 +1088,17 @@ fn bands(e: &[f32], cols: usize, (r0, r1): (usize, usize), (c0, c1): (usize, usi
 
 /// LoRa packets between `lo_hz` and `hi_hz` from the centre of a capture at `fs`.
 pub fn scan(iq: &[Complex32], fs: f64, lo_hz: f64, hi_hz: f64) -> Vec<Packet> {
-    scan_by(iq.len(), fs, lo_hz, hi_hz, |at, out: &mut [Complex32]| out.copy_from_slice(&iq[at..at + out.len()]))
+    scan_by(iq.len(), fs, lo_hz, hi_hz, &[], |at, out: &mut [Complex32]| out.copy_from_slice(&iq[at..at + out.len()]))
 }
 
-/// The same over `len` samples that `read` hands out on request (a long monitor stretch stays in cs8 that way).
-pub fn scan_by(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, read: impl Fn(usize, &mut [Complex32])) -> Vec<Packet> {
+/// The same over `len` samples that `read` hands out on request (a long monitor stretch stays in cs8 that way), leaving
+/// out what is `known`.
+pub fn scan_by(len: usize, fs: f64, lo_hz: f64, hi_hz: f64, known: &[Known], read: impl Fn(usize, &mut [Complex32])) -> Vec<Packet> {
     // a weak packet may show only in pieces, and its preamble (a quarter of a second at SF12) may be among the
     // faint parts: widen each stretch, and join the pieces of one channel. A strong burst needs none of that, and
     // other systems send plenty of them (four aircraft on ADS-L made the whole search ten times slower)
     let mut found: Vec<Burst> = Vec::new();
-    for mut b in bursts(len, fs, lo_hz, hi_hz, &read) {
+    for mut b in bursts(len, fs, lo_hz, hi_hz, known, &read) {
         let (before, after) = if b.whole { (0.005, 0.005) } else { (0.3, 0.06) };
         let (before, after) = ((before * fs) as usize, (after * fs) as usize);
         b.start = b.start.saturating_sub(before);
@@ -1478,7 +1541,7 @@ mod tests {
         let mut x = vec![Complex32::default(); (3.0 * fs) as usize];
         crate::adsl::add_demo(&mut x, fs, center, 0.0, 10.0, 20.0);
         Noise(Lcg(31)).add(&mut x, 0.02);
-        let look = |x: &[Complex32]| bursts(x.len(), fs, -0.45 * fs, 0.45 * fs, &|at, out: &mut [Complex32]| out.copy_from_slice(&x[at..at + out.len()]));
+        let look = |x: &[Complex32]| bursts(x.len(), fs, -0.45 * fs, 0.45 * fs, &[], &|at, out: &mut [Complex32]| out.copy_from_slice(&x[at..at + out.len()]));
         let found = look(&x);
         assert!(!found.is_empty() && found.iter().all(|b| b.whole && b.end - b.start < (0.05 * fs) as usize), "{found:?}");
         // a packet 5 dB under the noise on the aircraft's channel, right after a burst of theirs

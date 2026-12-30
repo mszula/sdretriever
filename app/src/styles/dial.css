@@ -63,14 +63,6 @@
 .receiver .now b { font-size: 20px; line-height: 24px; }
 .receiver .now span { color: var(--on-chassis-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .receiver .now .warning { color: var(--lamp); white-space: normal; }
-.receiver .now:has(.sent) { grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; }
-.receiver .sent { grid-row: 1 / 3; padding: 0; border: 0; background: none; cursor: zoom-in; line-height: 0; border-radius: var(--radius-field); }
-.receiver .sent canvas { height: 56px; max-width: 100px; object-fit: contain; border-radius: var(--radius-field); }
-.receiver .now:has(.sent[aria-expanded="true"]) { grid-template-columns: minmax(0, 1fr); }
-.receiver .sent[aria-expanded="true"] { grid-row: auto; justify-self: start; cursor: zoom-out; }
-.receiver .sent[aria-expanded="true"] canvas { height: auto; max-width: min(320px, 100%); max-height: 240px; }
-.receiver .now:has(.sent) b { align-self: end; }
-.receiver .now:has(.sent) span { align-self: start; }
 .receiver .now.pictured { display: flex; align-items: center; gap: 16px; }
 .receiver .slide img { display: block; width: auto; height: 96px; max-width: 128px; object-fit: contain; }
 .receiver .panel { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }

@@ -1,8 +1,8 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
 // devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, weather
-// charts and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder
-// is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+// charts, distress beacons, radio amateurs and their pictures. A radio runs one at a time (radio-worker.ts), and a new one ends
+// the one before. A new decoder is added here, for all radios.
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
@@ -25,11 +25,13 @@ import type {
   FaxSummary,
   FromRadio,
   HamsSummary,
+  SstvSummary,
   HfdlSummary,
   ListenSettings,
-  MeteorPicture,
+  Drawn,
   MeteorSummary,
   NavtexSummary,
+  SarsatSummary,
   Sonde,
   TimecodeSummary,
   ToRadio,
@@ -56,6 +58,8 @@ export const STATE = {
   navtex: (freqHz: number | null): FromRadio => ({ type: "navtexListening", freqHz }),
   fax: (freqHz: number | null): FromRadio => ({ type: "faxListening", freqHz }),
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
+  sstv: (freqHz: number | null): FromRadio => ({ type: "sstvListening", freqHz }),
+  sarsat: (freqHz: number | null): FromRadio => ({ type: "sarsatListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
   picture: (freqHz: number | null): FromRadio => ({ type: "picturing", freqHz }),
@@ -80,6 +84,8 @@ export const STOPS = {
   stopNavtex: "navtex",
   stopFax: "fax",
   stopHams: "hams",
+  stopSstv: "sstv",
+  stopSarsat: "sarsat",
   stopAis: "ais",
   stopMeteor: "meteor",
   stopPicture: "picture",
@@ -436,6 +442,21 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         make: ({ fs, centerHz }) => new HamsListener(fs, centerHz, evenMinuteIn(Date.now())),
         heard: (h) => ({ type: "hams", freqHz: m.freqHz, summary: h.summary() as HamsSummary, seconds: h.seconds() }),
       });
+    case "sstv": {
+      const heard = sstvPictures(m.freqHz);
+      return decoding(kit, "sstv", m.freqHz, {
+        tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new SstvListener(fs, centerHz, m.moreHz),
+        heard: (l) => heard(l),
+      });
+    }
+    // the whole of their band
+    case "sarsat":
+      return decoding(kit, "sarsat", m.freqHz, {
+        tuning: () => faint(place(m.freqHz, rates.decoder)),
+        make: ({ fs, centerHz }) => new SarsatListener(fs, centerHz),
+        heard: (b) => ({ type: "sarsat", summary: b.summary() as SarsatSummary, seconds: b.seconds() }),
+      });
     // both channels, the frequency halfway between them
     case "ais":
       return decoding(kit, "ais", m.freqHz, {
@@ -464,7 +485,7 @@ export function meteorPass(): (l: Pick<MeteorListener, "summary" | "picture">) =
   let sentAt = -Infinity;
   return (l) => {
     const summary = l.summary() as MeteorSummary;
-    let picture: MeteorPicture | null = null;
+    let picture: Drawn | null = null;
     if (summary.lines > lines && performance.now() - sentAt >= PICTURE_EVERY_S * 1000) {
       const rgba = l.picture(4);
       const width = 1568 / 4;
@@ -490,6 +511,30 @@ export function faxCharts(freqHz: number): (f: Pick<FaxListener, "summary" | "pi
       sent.set(id, { lines, open, at: performance.now() });
     }
     return { type: "fax", freqHz, summary, images, seconds: f.seconds() };
+  };
+}
+
+/** Seconds between two states of a picture that is coming, a few rows apart. */
+const ROWS_EVERY_S = 2;
+
+/** What an SSTV session says each second: the pictures, and what they look like when they have grown and a while has passed,
+ *  or have ended. */
+export function sstvPictures(freqHz: number): (l: Pick<SstvListener, "summary" | "picture" | "seconds">) => FromRadio {
+  const sent = new Map<number, { over: boolean; rows: number; at: number }>();
+  return (l) => {
+    const summary = l.summary() as SstvSummary;
+    const seconds = l.seconds();
+    const drawn = summary.pictures
+      .filter((p) => {
+        const s = sent.get(p.id);
+        return p.over ? !s?.over : p.rows > (s?.rows ?? 0) && seconds - (s?.at ?? -Infinity) >= ROWS_EVERY_S;
+      })
+      .map((p) => {
+        sent.set(p.id, { over: p.over, rows: p.rows, at: seconds });
+        const rgba = l.picture(p.id);
+        return { id: p.id, picture: { width: p.width, height: rgba.length / 4 / p.width, rgba: new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length) } };
+      });
+    return { type: "sstv", freqHz, summary, drawn: drawn.filter((d) => d.picture.height > 0), seconds };
   };
 }
 

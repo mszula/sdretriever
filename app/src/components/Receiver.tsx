@@ -13,7 +13,6 @@ import { dabBlock } from "../screens.ts";
 import { lasting } from "../sound.ts";
 import { store, useStore, type KeptFile, type Listening } from "../store.ts";
 import { stationClock } from "../timecode.ts";
-import { Canvas } from "./HeardPictures.tsx";
 import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
 
 const MIN_HZ = 1e6;
@@ -187,10 +186,9 @@ function Tuner({ l }: { l: Listening }) {
         </div>
       </div>
       <div className="now" aria-live="polite">
-        {l.picture && <Sent picture={l.picture} />}
         <b>{state}</b>
         {wide && l.station?.rt && <span>{l.station.rt.trim()}</span>}
-        {!wide && <span>{l.picture?.open ? tr("a picture is coming in ({mode})", { mode: l.picture.mode }) : modeInfo(s.mode).label}</span>}
+        {!wide && <span>{modeInfo(s.mode).label}</span>}
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
         {l.typed && <span aria-live="off">{l.typed}</span>}
         {l.signed && Date.now() - l.signed.at < SIGNED_FOR_MS && <span>{tr("Ship {name}", { name: [l.signed.ship, l.signed.country].filter(Boolean).join(", ") })}</span>}
@@ -425,16 +423,6 @@ function AirReceiver({ l }: { l: Listening }) {
         <KeepLastKey l={l} />
       </div>
     </>
-  );
-}
-
-/** One that somebody sends as sound, line by line; a click shows it in full. */
-function Sent({ picture }: { picture: NonNullable<Listening["picture"]> }) {
-  const [full, setFull] = useState(false);
-  return (
-    <button type="button" className="sent" aria-expanded={full} aria-label={tr("Picture sent as sound")} onClick={() => setFull(!full)}>
-      <Canvas image={picture} />
-    </button>
   );
 }
 

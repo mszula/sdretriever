@@ -66,7 +66,7 @@ The first run takes a few minutes, because it downloads rtl_433 and compiles it 
 | RTL-SDR with an R820T, R820T2, R860 or R828D tuner | 24-1766 MHz, a full sweep in about a minute | everything that fits in 2.4 MHz, so no 5G, LTE, Wi-Fi, Bluetooth, Zigbee or digital TV decoding |
 | Airspy R2 and Mini | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
 | HydraSDR RFOne | 26-1800 MHz, not tested on hardware yet | the same as RTL-SDR |
-| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, weather charts, FT8 and WSPR, time signals; no DAB, ACARS, aircraft or radiosondes |
+| Airspy HF+ | 10 kHz-31 MHz and 60-260 MHz, not tested on hardware yet | signals up to 0.4 MHz wide: FM and narrow radio, APRS, DMR, VDL2, HFDL, AIS, NAVTEX, weather charts, FT8 and WSPR, SSTV, time signals; no DAB, ACARS, aircraft or radiosondes |
 
 A HackRF with a PortaPack that shows its own menu (Mayhem) is no radio to the browser. If yours is missing from the list,
 close the list and the app offers to switch it to HackRF mode.
@@ -78,13 +78,13 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) and short ones (WWV, WWVH) | station names, what is playing, live audio (not DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), the date and time that set radio-controlled clocks |
+| Radio | FM with RDS, HD Radio, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) and short ones (WWV, WWVH) | station names, what is playing, live audio (not HD Radio's, DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), the date and time that set radio-controlled clocks |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, switching channels across multiplexes (DVB-T on a HackRF or an RTL-SDR, the others on a HackRF); analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and messages to everybody: public warnings on LTE and GSM, operators' notices on GSM |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
 | Aviation | ADS-B with Mode A/C replies, UAT, ACARS on VHF, VDL2 and HFDL, VOR, ILS, DME, TACAN, RS41, DFM, M10 and M20 radiosondes, drones' Remote ID, ADS-L, FANET, AM voice, Meteor-M LRPT, Orbcomm and Iridium satellites, navigation satellites (GPS, Galileo, GLONASS, BeiDou, QZSS, SBAS), pulse radars | aircraft, gliders and sondes on a map, drones, messages, weather reports for pilots, bearings, the VOR a DME belongs to, satellites passing over, how well each navigation satellite is heard (never where you are), what kind of radar turns nearby, live audio |
-| Radio comms | TETRA, MPT 1327, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, FT8 and WSPR, AIS, DSC, ATIS, NAVTEX, radiofax, SSTV, RTTY, distress beacons (406, 121.5 and 243 MHz), POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts, positions and pictures, on short waves from other continents, a radio's squelch tone or code, stations and ships on a map, warnings, forecasts and weather charts for ships, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
-| Devices | over 200 protocols through rtl_433, wireless M-Bus (868 and 169 MHz), LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Zigbee, Thread, Z-Wave, analogue video in FM | weather sensors, remotes, meters, mesh nodes, smart home networks, FPV drones and wireless cameras, with their picture live on a HackRF |
+| Radio comms | TETRA, MPT 1327, DMR, D-STAR, YSF, P25, NXDN, dPMR, M17, analogue FM with CTCSS and DCS, DECT, APRS, 9600 bit/s packet, FT8 and WSPR, AIS, DSC, ATIS, NAVTEX, radiofax, SSTV, RTTY, distress beacons (406, 121.5 and 243 MHz), POCSAG and FLEX pagers, end-of-train devices, V2X (ITS-G5, DSRC) | networks, talkgroups and radio IDs, radio amateurs' texts and positions, on short waves from other continents, the pictures they and the space station send, a radio's squelch tone or code, stations and ships on a map, warnings, forecasts and weather charts for ships, whose distress beacon calls and from where, how busy pagers are, freight trains' brake pressure, cars, buses and traffic lights, where they are and what they warn of |
+| Devices | over 200 protocols through rtl_433, wireless M-Bus (868 and 169 MHz), LoRaWAN, Meshtastic, MeshCore, LoRa APRS, Sigfox, ExpressLRS below 1 GHz, Zigbee, Thread, Z-Wave, analogue video in FM | weather sensors, remotes, meters, mesh nodes, smart home networks, remote controls of drones, FPV drones and wireless cameras, with their picture live on a HackRF |
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
@@ -93,7 +93,6 @@ whichever channel somebody speaks on. While you listen, the receiver can record 
 and show the level large, with its peak, the last minute and a beep that rises with it, to walk towards the transmitter.
 What has just been received, up to 20 seconds of it, can be kept as a recording too, and if you want, the app keeps one by
 itself of each kind of signal it reads for the first time, except pagers and private conversations.
-Pictures that radio amateurs send as sound (SSTV) are drawn as they come.
 
 The app can notify you when a kind of signal you picked, such as a weather balloon or a paraglider, comes on the air, and
 of calls for help, public warnings and drones, whichever signal they come from.
@@ -113,8 +112,8 @@ decode calls, show messages addressed to a person or track subscribers.
 Some systems encrypt what they carry, or carry only private traffic. From 5G, LTE, NB-IoT, TETRA, MPT 1327, DMR, P25,
 NXDN, dPMR, DECT, LoRaWAN, Zigbee and Thread it reads the open signalling a network uses to introduce itself, and from
 GSM also the messages that go to every phone in a cell. From the public channels of Meshtastic and MeshCore it shows the
-texts and where the nodes are, but messages to one node are only counted. What meters and Z-Wave devices say without
-encryption shows only if you mark them as yours. It shows how many pages a pager network or an Iridium satellite sends,
+texts and where the nodes are, but messages to one node are only counted. What meters, Z-Wave and Sigfox devices say
+without encryption shows only if you mark them as yours. It shows how many pages a pager network or an Iridium satellite sends,
 but not to whom or what, and where cars and traffic lights on 5.9 GHz are at the moment, but not who. An aircraft that
 hides its address stays hidden.
 

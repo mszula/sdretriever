@@ -31,8 +31,8 @@ import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
-import { beaconFacts, beaconName, type SarsatHeard } from "../sarsat.ts";
 import { cdrElsewhere, cdrFacts, cdrNetwork, programmeName as cdrProgrammeName, type CdrHeard } from "../cdr.ts";
+import { hdKind, hdProgramName, hdSong, type HdHeard } from "../hdradio.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
@@ -50,6 +50,8 @@ import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
 import { sondeRange } from "../sonde.ts";
 import { digitalVoiceRange } from "../voice.ts";
 import { isWpan, wpanRange } from "../zigbee.ts";
+import { isElrs } from "../elrs.ts";
+import { isSigfox } from "../sigfox.ts";
 import { isZwave, saysThings } from "../zwave.ts";
 import { AcarsBlock } from "./Acars.tsx";
 import { AisBlock } from "./Ais.tsx";
@@ -68,6 +70,8 @@ import { AnaloguePlayer, usePicture } from "./AnaloguePlayer.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
 import { WeatherList } from "./Weather.tsx";
 import { MeteorBlock } from "./Meteor.tsx";
+import { SarsatBlock } from "./Sarsat.tsx";
+import { SstvBlock } from "./Sstv.tsx";
 import { SondeBlock } from "./Sonde.tsx";
 import { Button, Checkbox, Facts, Field, IconButton, JobKey, Key, LinkButton, Meter, More, Note, Notice, Select, SplitKey, Trend, Why } from "./ui.tsx";
 import { Waterfall } from "./Waterfall.tsx";
@@ -75,10 +79,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["sarsat", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "analog_tv", "fm_video"]);
+const DATA_ONLY = new Set(["sarsat", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["sarsat", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["sarsat", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -100,18 +104,18 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   // packets narrower than a megahertz may be a sensor, a remote or a meter: worth listening for a while
   const canSense =
     store.canDo("sense", freq) &&
-    (["ism_device", "lora", "wmbus", "wpan", "zwave", "btc", "adsl"].includes(identity?.class ?? "") ||
+    (["ism_device", "lora", "wmbus", "wpan", "zwave", "sigfox", "elrs", "btc", "adsl"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee and Bluetooth Classic only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet"].includes(identity?.class ?? "")));
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["sarsat", "homing", "tetra", "ism_device", "wmbus", "zwave", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet"].includes(identity?.class ?? "") &&
+    !["sarsat", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "sstv"].includes(identity?.class ?? "") &&
     !isAprs(freq);
-  const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq);
+  const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq) && identity?.class !== "sarsat";
   // a weather satellite's pictures: one that a capture read, or a signal as wide as its LRPT in the band it sends in
   const canMeteor = store.canDo("meteor", freq) && (identity?.class === "meteor_lrpt" || (lrptRange(freq) && width > 60e3 && width < 250e3));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
@@ -197,6 +201,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
       {identity?.drm && <DrmBlock drm={identity.drm} />}
       {identity?.cdr && <CdrBlock cdr={identity.cdr} freq={freq} />}
+      {identity?.hd && <HdBlock hd={identity.hd} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} tv={tv} />}
       {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} tv={tv} />}
@@ -221,11 +226,12 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.eot && <EotBlock eot={identity.eot} />}
       {identity?.mpt1327 && <TrunkBlock trunk={identity.mpt1327} />}
       {identity?.dsc && <DscBlock dsc={identity.dsc} home={home} />}
-      {identity?.sarsat && <SarsatBlock sarsat={identity.sarsat} home={home} />}
       {identity?.packet && <PacketBlock packet={identity.packet} />}
       {identity?.adsb?.mode_ac?.length && !trackingHere ? <ModeAcBlock codes={identity.adsb.mode_ac} /> : null}
       {identity?.uat && <UatBlock uat={identity.uat} home={home} />}
       {identity?.fmVoice && <FmVoiceBlock heard={identity.fmVoice} />}
+      {identity?.class === "sstv" && <SstvBlock freq={freq} />}
+      {identity?.class === "sarsat" && <SarsatBlock freq={freq} />}
       {identity?.dme && <DmeBlock dme={identity.dme} />}
       {identity?.radar && <RadarBlock radar={identity.radar} title={classLabel(identity, null)} />}
       {identity?.v2x && <V2xBlock v2x={identity.v2x} home={home} />}
@@ -620,20 +626,27 @@ function CdrBlock({ cdr, freq }: { cdr: CdrHeard; freq: number }) {
   );
 }
 
-function SarsatBlock({ sarsat, home }: { sarsat: SarsatHeard; home: Point | null }) {
-  return (
-    <Reads title={tr("Distress beacons")}>
-      <Facts rows={sarsat.beacons.map((b): [string, string] => [beaconName(b), joined(...beaconFacts(b, home), ago(b.seen))])} />
-      <p className="t-small muted">{tr("The satellites of COSPAS-SARSAT listen for these and tell the rescuers.")}</p>
-    </Reads>
-  );
-}
-
 function TrunkBlock({ trunk }: { trunk: TrunkHeard }) {
   return (
     <Reads title={tr("System {n}", { n: trunk.system })}>
       <p>{joined(trunkFacts(trunk), ago(trunk.at))}</p>
       <p className="t-small muted">{tr("Radios wait here, and the network sends each call to a channel of its own.")}</p>
+    </Reads>
+  );
+}
+
+/** HD Radio: each programme with what it plays. Its sound is in a codec nobody has published. */
+function HdBlock({ hd }: { hd: HdHeard }) {
+  return (
+    <Reads title={joined("HD Radio", hd.name)}>
+      {hd.alert && <p className="big">{hd.alert}</p>}
+      <Facts
+        rows={[
+          ...hd.programs.map((p): [string, string] => [hdProgramName(p), joined(hdSong(p), p.album, hdKind(p)) || tr("no title yet")]),
+          hd.message ? [tr("Message"), hd.message] : null,
+        ]}
+      />
+      <p className="t-small muted">{joined(hd.slogan, tr("mode {mode}", { mode: `MP${hd.mode}` }))}</p>
     </Reads>
   );
 }
@@ -1305,10 +1318,12 @@ function sourceOf(messages: IsmEvent[]): string {
   if (messages.every(isMeter)) return tr("Read from Wireless M-Bus telegrams. A meter's reading shows only when you mark it as your own.");
   if (messages.every(isWpan)) return tr("Read from the headers of IEEE 802.15.4 frames. What the devices say is encrypted.");
   if (messages.every(isZwave)) return tr("Read from the headers of Z-Wave frames. SDRetriever leaves out what the devices say.");
+  if (messages.every(isSigfox)) return tr("Read from the frames of Sigfox devices. Only their owners know what the bytes mean.");
+  if (messages.every(isElrs)) return tr("Packets between a remote control and what it steers. SDRetriever leaves out the positions of the sticks and the number that pairs the two.");
   if (messages.every(isBtc)) return tr("Read from the codes and headers that begin Bluetooth packets. What they carry stays unread.");
   if (messages.every(isGlider)) return tr("Aircraft send this about themselves, so that others nearby can see them.");
   if (messages.every((m) => m.model === PULSES)) return tr("No rtl_433 decoder knows it. Its pulse analysis shows how it transmits.");
-  return messages.some((m) => isLora(m) || isMeter(m) || isWpan(m) || isZwave(m) || isBtc(m) || isGlider(m)) ? tr("Decoded by SDRetriever and rtl_433.") : tr("Decoded by rtl_433.");
+  return messages.some((m) => isLora(m) || isMeter(m) || isWpan(m) || isZwave(m) || isSigfox(m) || isElrs(m) || isBtc(m) || isGlider(m)) ? tr("Decoded by SDRetriever and rtl_433.") : tr("Decoded by rtl_433.");
 }
 
 type IsmProps = { home: Point | null; sensing: Sensing | null; saved: { devices: IsmDevice[]; at: number } | null; canSense: boolean; emitterId?: number; freq: number };
@@ -1357,7 +1372,7 @@ function IsmBlock({ home, sensing, saved, canSense, emitterId, freq }: IsmProps)
                   <code className="code">rtl_433 -X '{String(d.message.flex)}'</code>
                 </li>
               )}
-              {((isMeter(d.message) && hasReadings(d.message)) || (isZwave(d.message) && saysThings(d.message))) && (
+              {((isMeter(d.message) && hasReadings(d.message)) || (isZwave(d.message) && saysThings(d.message)) || isSigfox(d.message)) && (
                 <li>
                   <Checkbox
                     checked={ownMeters().has(String(d.message.id))}
@@ -1367,7 +1382,11 @@ function IsmBlock({ home, sensing, saved, canSense, emitterId, freq }: IsmProps)
                     }}
                     hint={SHOW_ALL_READINGS ? tr("The local build shows every reading in any case.") : undefined}
                   >
-                    {isMeter(d.message) ? tr("This is my meter — show its reading") : tr("This is my network, show what its devices say")}
+                    {isMeter(d.message)
+                      ? tr("This is my meter — show its reading")
+                      : isSigfox(d.message)
+                        ? tr("This is my device, show what it sends")
+                        : tr("This is my network, show what its devices say")}
                   </Checkbox>
                 </li>
               )}

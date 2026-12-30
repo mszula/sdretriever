@@ -8,7 +8,6 @@ import { isMeter } from "./meters.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 import { operatorName } from "./plmn.ts";
 import { pulsesText } from "./radars.ts";
-import { burstsText } from "./sarsat.ts";
 
 export type Family =
   | "broadcast"
@@ -56,6 +55,8 @@ const CLASS_LABELS: Record<string, string> = {
   wmbus: "Wireless M-Bus",
   get wpan() { return tr("Zigbee or Thread"); },
   zwave: "Z-Wave",
+  sigfox: "Sigfox",
+  elrs: "ExpressLRS",
   gsm: "GSM",
   dmr: "DMR",
   dstar: "D-STAR",
@@ -84,6 +85,7 @@ const CLASS_LABELS: Record<string, string> = {
   get radar() { return tr("Pulse radar"); },
   get v2x() { return tr("Vehicles (V2X)"); },
   get fm_voice() { return tr("FM voice"); },
+  sstv: "SSTV",
   dme: "DME",
   tacan: "TACAN",
   vdl2: "VDL2 (ACARS)",
@@ -104,6 +106,7 @@ const CLASS_LABELS: Record<string, string> = {
   get ofdm_dab() { return tr("Digital DAB+ radio"); },
   get drm() { return tr("Digital DRM radio"); },
   get cdr() { return tr("Digital CDR radio"); },
+  hd_radio: "HD Radio",
   get analog_tv() { return tr("Analogue TV"); },
   get fm_video() { return tr("Analogue video (FM)"); },
   get dab() { return tr("DAB+ multiplex"); },
@@ -166,6 +169,14 @@ export function classLabel(
   if (c.class === "zwave" && c.ism?.devices.length) {
     const ds = c.ism.devices;
     return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "Z-Wave, {n} network", "Z-Wave, {n} networks");
+  }
+  if (c.class === "sigfox" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "Sigfox, {n} device", "Sigfox, {n} devices");
+  }
+  if (c.class === "elrs" && c.ism?.devices.length) {
+    const ds = c.ism.devices;
+    return ds.length === 1 ? [ismModel(ds[0].message), ismIdentity(ds[0].message)].join(" ") : trn(ds.length, "ExpressLRS, {n} link", "ExpressLRS, {n} links");
   }
   if (c.class === "btc" && c.ism?.devices.length) return trn(c.ism.devices.length, "Bluetooth Classic, {n} connection", "Bluetooth Classic, {n} connections");
   if (c.class === "adsl" && c.ism?.devices.length) {
@@ -294,6 +305,8 @@ export function evidenceText(e: Evidence): string | null {
       return [trn(e.value, "{n} frame header", "{n} frame headers"), e.detail].filter(Boolean).join(", ");
     case "cdr_subframes":
       return tr("{ok} of {total} subframes error-free", { ok: num(e.value), total: e.detail ?? "" });
+    case "hd_blocks":
+      return trn(e.value, "{n} block of station information error-free", "{n} blocks of station information error-free");
     case "atsc_pilot_db":
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_l1":
@@ -385,8 +398,6 @@ export function evidenceText(e: Evidence): string | null {
       const [from, to] = (e.detail ?? "").split(" ");
       return tr("tone sliding from {from} to {to} Hz, {rate} times a second", { from: num(Number(from)), to: num(Number(to)), rate: num(e.value, 1) });
     }
-    case "sarsat_bursts":
-      return burstsText(e.value, Number(e.detail));
     case "packet_frames": {
       const n = trn(e.value, "{n} AX.25 frame", "{n} AX.25 frames");
       return e.detail ? `${n} (${e.detail})` : n;
@@ -399,6 +410,10 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} IEEE 802.15.4 frame", "{n} IEEE 802.15.4 frames");
     case "zwave_frames":
       return trn(e.value, "{n} Z-Wave frame", "{n} Z-Wave frames");
+    case "sigfox_frames":
+      return trn(e.value, "{n} Sigfox frame", "{n} Sigfox frames");
+    case "elrs_packets":
+      return trn(e.value, "{n} ExpressLRS packet", "{n} ExpressLRS packets");
     case "btc_packets":
       return trn(e.value, "{n} Bluetooth Classic packet", "{n} Bluetooth Classic packets");
     case "adsl_packets":
@@ -414,6 +429,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} page", "{n} pages");
     case "eot_packets":
       return `${trn(e.value, "{n} end-of-train packet", "{n} end-of-train packets")}, ${trn(Number(e.detail), "{n} device", "{n} devices")}`;
+    case "sarsat_bursts":
+      return trn(e.value, "{n} message of a distress beacon", "{n} messages of distress beacons");
     case "uat_frames": {
       const frames = trn(e.value, "{n} UAT frame", "{n} UAT frames");
       const planes = Number(e.detail);
@@ -433,6 +450,8 @@ export function evidenceText(e: Evidence): string | null {
       const code = `DCS ${(e.detail ?? "").replace(/I$/, "")}`;
       return e.detail?.endsWith("I") ? tr("{code} inverted", { code }) : code;
     }
+    case "sstv_pulses":
+      return tr("a picture in {mode}", { mode: e.detail ?? "" });
     case "fm_speech":
       return tr("speech");
     case "deviation_khz":
@@ -554,10 +573,10 @@ const ptyRds = () => [
   tr("religion"), tr("phone-in"), tr("travel"), tr("leisure"), "jazz", "country", tr("national music"), "oldies",
   "folk", tr("documentary"), tr("alarm test"), tr("alarm"),
 ];
-const ptyRbds = () => [
+const ptyRbds = (): (string | null)[] => [
   tr("none"), tr("news"), tr("information"), tr("sport"), "talk", "rock", "classic rock", "adult hits", "soft rock",
   "top 40", "country", "oldies", "soft", "nostalgia", "jazz", tr("classical"), "R&B", "soft R&B", tr("foreign language"),
-  tr("religious music"), tr("religious talk"), tr("personality"), "public", "college", "—", "—", "—", "—", "—",
+  tr("religious music"), tr("religious talk"), tr("personality"), "public", "college", tr("talk in Spanish"), tr("music in Spanish"), "hip-hop", null, null,
   tr("weather"), tr("alarm test"), tr("alarm"),
 ];
 

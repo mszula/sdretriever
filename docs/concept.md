@@ -173,6 +173,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | DTMB | 470-862 | channel and the kind of frame header; modulation, code rate and programmes from the data; the programmes, live | our own (`dtmb.rs`, `dtmb_data.rs`), after GB 20600 | H | exists, checked on real multiplexes |
 | AM, shortwave | 0.5-30 | stations, audio | our own (`am.rs`) | R (V4) | hard because of hardware |
 | CDR | 87.4-108.1 | the network's name, ID and frequencies, the programmes' IDs and how their audio is coded | our own (`cdr.rs`, `cdr_fec.rs`), after GY/T 268.1 and 268.2 | H R | exists, checked on a recording of one station, not live |
+| HD Radio | 87.9-107.9 | the station's name, slogan and message, alerts, the programmes, artist and title | our own (`hdradio.rs`), with the constants of nrsc5 and gr-nrsc5 | H R | exists, checked on a recording of one station, not live |
 | Time signals (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, and EFR's DCF49, DCF39 and HGA22) | 0.04-0.225 | the date and time that set radio-controlled clocks, summer time, a change of it or a leap second to come | our own (`timecode.rs`, `efr.rs`), after what PTB, NPL, NICT, NIST, LNE-SYRTE and GUM publish, and K. Betke on EFR | Airspy HF+; HackRF Pro only from 0.129 | exists, all but JJY and WWVB checked on a recording, those on synthetic signals, not live |
 | Aviation voice | 118-137 | active channels, ATIS, audio | our own (`am.rs`) | H R | exists |
 | ADS-B, Mode S | 1090 | callsign, altitude, position → map; squawk, heading, air speeds and autopilot settings from replies to radars; Mode A/C codes (squawk or altitude) | our own (`adsb.rs`) | R H | exists; Mode A/C and the replies to radars checked on synthetic signals |
@@ -197,9 +198,9 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | SAME (NOAA Weather Radio, Emergency Alert System) | 162.4-162.55 and broadcast stations, North America | what a warning is about, where and until when, while listening | our own (`same.rs`), after 47 CFR 11.31 | R H | exists, checked on synthetic signals |
 | NAVTEX | 0.49, 0.518, 4.2095; safety information in the same form on 4.21-26.1 | what coast stations broadcast to all ships: navigational and weather warnings, forecasts, search and rescue, as text | our own (`navtex.rs`), after ITU-R M.476 and M.540 | Airspy HF+; HackRF Pro; HackRF One only from 4.2 | exists, checked on synthetic signals only |
 | Radiofax (weather charts) | 2-22.6, 68 channels around the world | the charts that coast stations send to ships, line by line, as pictures | our own (`fax.rs`), after WMO-No. 386 and NOAA's list of schedules | H, Airspy HF+ | exists, checked on synthetic signals only |
-| SSTV | anywhere in FM or SSB: 14.23, 21.34, 28.68, 145.8 (the space station) | pictures that radio amateurs send as sound, line by line, while listening | our own (`sstv.rs`) | H, R from 24, Airspy HF+ | exists, checked on synthetic signals only |
 | FT8 | on every amateur band from 1.84 to 1296 | radio amateurs across continents: call signs, locators, the messages of a contact | our own (`ft8.rs`, `ft8_fec.rs`, `ft8_message.rs`), after the authors' paper in QEX and WSJT-X | H, Airspy HF+; R from 24 | exists, checked on synthetic signals and one recording, not live |
 | WSPR | on every amateur band from 0.136 to 1296 but 5.3 | radio amateurs' beacons: call sign, locator, power | our own (`wspr.rs`, `wspr_message.rs`), after WSJT-X | H, Airspy HF+; R from 24 | exists, checked on synthetic signals only |
+| SSTV | 3.7, 7.0-7.2, 14.2, 21.3, 28.7, 144.5, 145.5, 145.8 (the space station), 433.4 | radio amateurs' pictures | our own (`sstv.rs`), after the Dayton Paper and the SSTV Handbook | R H, Airspy HF+ | exists, checked on synthetic signals only |
 | Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters, what beacons say | our own (`g3ruh.rs`, `aprs.rs`) | R H | exists, checked on synthetic signals |
 | End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | our own (`eot.rs`) | R H | exists, checked on synthetic signals |
 | UAT | 978 (North America) | aircraft like ADS-B's; weather reports from the ground stations | our own (`uat.rs`, `rs.rs`) | H R | exists, checked on synthetic signals |
@@ -223,6 +224,8 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | BLE | 2402-2480 | devices, manufacturer, Find My, what sensors measure | our own (`ble.rs`, `ble_sensors.rs`) | H | exists |
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
 | Z-Wave | 865-869, 908-926 | networks (home ID), number of devices; what devices say without encryption, shown only locally or for your own network | our own (`zwave.rs`, `zwave_data.rs`) | R H | exists, checked on synthetic signals |
+| Sigfox | 865-869, 902.2, 920.8-923.3 | devices (number), messages, whether they wait for a reply; the bytes shown only locally or for your own device | our own (`sigfox.rs`), after the open specification renard | R H | exists, checked on synthetic signals and published frames |
+| ExpressLRS | 423-438, 863-870, 902-928 | links between a remote control and a drone: version, rate, telemetry; never the number that pairs the two | our own (`elrs.rs`), after ExpressLRS's source | R H | exists, checked on synthetic signals; nothing on 2.4 GHz |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |
@@ -333,7 +336,8 @@ neighbour's meter on screen. The decoder reads the two volume registers; the int
 build (for the developer's own use) or, in the published build, for a meter the user has marked as their own. Every other
 meter stays metadata only. The app has no server, so no reading leaves the machine that heard it in any case. Meters with
 real encryption keep their readings. Meters that send the common format in the clear are read behind the same gate, and so
-are Z-Wave devices and the Bluetooth sensors that tell whether somebody is at home.
+are Z-Wave devices and the Bluetooth sensors that tell whether somebody is at home. So are the bytes that Sigfox devices
+send: nothing in them says whether they come from a meter, a door or a weather station.
 
 Vehicles on 5.9 GHz say where they are ten times a second, under names that change every few minutes so that nobody can
 be followed. We keep to that: the app shows the last position a capture heard and keeps neither names nor a trail.

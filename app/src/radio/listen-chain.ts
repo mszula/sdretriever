@@ -1,14 +1,12 @@
 // The listening chain shared by the radio workers: IQ in, audio and the channel's level out. Wide FM goes
-// through the broadcast demodulator (stereo pilot, de-emphasis, RDS in its own worker); everything else through
+// through the broadcast demodulator (stereo pilot, de-emphasis, RDS and HD Radio in their own worker); everything else through
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
-import { FmListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { FmListener, HdRadioListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { RdsClient } from "./rds-client.ts";
-import type { FromRadio, ListenSettings, RttyText, SameAlert, SstvPicture, WwvTime } from "./protocol.ts";
+import type { FromRadio, ListenSettings, RttyText, SameAlert, WwvTime } from "./protocol.ts";
 
 const CHUNK_S = 0.1;
 const STATUS_MS = 250;
-/** How often a picture that is coming in is drawn. */
-const PICTURE_MS = 2000;
 /** Where Morse code on the dial's frequency is heard (dsp/src/receiver.rs). */
 const CW_TONE_HZ = 700;
 /** How often a text that is coming in is passed on. */
@@ -33,10 +31,10 @@ export class ListenChain {
   private pending: Float32Array[] = [];
   private pendingLen = 0;
   private lastStatus = 0;
-  private lastPicture = 0;
   private lastText = 0;
-  private pictureBegan = new Beginning();
   private textBegan = new Beginning();
+  /** The stream holds the station's HD Radio sidebands, if it has any. */
+  private hd = false;
   private readonly fs: number;
   readonly centerHz: number;
   private readonly deemphasisUs: number;
@@ -75,9 +73,11 @@ export class ListenChain {
     const s = this.settings;
     if (s.mode === "wfm") {
       const l = new FmListener(this.fs, off, this.deemphasisUs);
-      this.rds().start(l.mpx_rate());
+      this.hd = HdRadioListener.fits(this.fs, off);
+      this.rds().start(l.mpx_rate(), this.hd ? { fs: this.fs, offsetHz: off } : null);
       return l;
     }
+    this.hd = false;
     return new NarrowListener(this.fs, off, s.mode, s.bandwidthHz, s.squelch, s.squelchDb);
   }
 
@@ -99,7 +99,6 @@ export class ListenChain {
       return true;
     }
     this.l = this.make();
-    this.pictureBegan = new Beginning();
     this.textBegan = new Beginning();
     return true;
   }
@@ -111,13 +110,13 @@ export class ListenChain {
     const alerts = l.take_alerts() as SameAlert[] | undefined;
     if (alerts) this.post({ type: "same", alerts });
     if (l instanceof NarrowListener) {
-      this.pictures(l);
       this.texts(l);
       const ids = l.take_signed();
       if (ids.length) this.post({ type: "signed", ids });
       const time = l.take_time() as WwvTime | undefined;
       if (time) this.post({ type: "timeHeard", freqHz: this.freqHz, time });
     }
+    if (this.hd) this.rds().pushIq(cs8);
     this.pending.push(a);
     this.pendingLen += a.length;
     if (this.pendingLen >= l.audio_rate() * CHUNK_S) this.flush();
@@ -128,27 +127,14 @@ export class ListenChain {
       this.post({
         type: "listenRds",
         station: fm ? this.rds().station : null,
+        ...(fm && this.rds().hd && { hd: this.rds().hd! }),
         powerDb: l.power_db(),
         open: fm || l.is_open(),
       });
     }
   }
 
-  /** Passes on the pictures that have ended, and now and then the one that is coming in. */
-  private pictures(l: NarrowListener) {
-    const now = performance.now();
-    const due = now - this.lastPicture > PICTURE_MS;
-    if (due) this.lastPicture = now;
-    for (;;) {
-      const picture = l.take_picture(due) as SstvPicture | undefined;
-      if (!picture) return;
-      const rgba = new Uint8ClampedArray(l.picture());
-      this.post({ type: "sstv", freqHz: this.freqHz, at: this.pictureBegan.of(picture), picture, rgba }, [rgba.buffer]);
-      if (picture.open) return;
-    }
-  }
-
-  /** The same of radioteletype. */
+  /** Passes on the texts of radioteletype that have ended, and now and then the one that is coming in. */
   private texts(l: NarrowListener) {
     const now = performance.now();
     const due = now - this.lastText > TEXT_MS;
@@ -180,7 +166,6 @@ export class ListenChain {
     if (this.l instanceof FmListener) this.rds().stop();
     else {
       this.l.end();
-      this.pictures(this.l);
       this.texts(this.l);
     }
     this.l.free();

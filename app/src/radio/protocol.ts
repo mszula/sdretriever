@@ -97,6 +97,13 @@ export type ToRadio =
    *  (hamsStops). */
   | { type: "hams"; freqHz: number }
   | { type: "stopHams" }
+  /** Pause the sweep and receive SSTV pictures on every channel for them in the stream around `freqHz` (sstvStops), and on
+   *  `moreHz` in FM. */
+  | { type: "sstv"; freqHz: number; moreHz?: number }
+  | { type: "stopSstv" }
+  /** Pause the sweep and read distress beacons in their band, `freqHz` its middle. */
+  | { type: "sarsat"; freqHz: number }
+  | { type: "stopSarsat" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -174,8 +181,6 @@ export type FromRadio =
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
-  /** A picture in what is being listened to, as it stands: it began `at` (ms since the epoch). */
-  | { type: "sstv"; freqHz: number; at: number; picture: SstvPicture; rgba: Uint8ClampedArray<ArrayBuffer> }
   /** Radioteletype on the channel listened to, as it stands: the text began `at` (ms since the epoch), and the middle
    *  between its tones is at `stationHz`. */
   | { type: "teletype"; freqHz: number; stationHz: number; at: number; text: RttyText }
@@ -183,8 +188,8 @@ export type FromRadio =
   | { type: "timeHeard"; freqHz: number; time: WwvTime }
   /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
   | { type: "signed"; ids: string[] }
-  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
-  | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
+  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM). */
+  | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
   | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }
@@ -216,6 +221,12 @@ export type FromRadio =
   | { type: "hamsListening"; freqHz: number | null }
   /** Once a second while reading FT8 and WSPR around `freqHz`. */
   | { type: "hams"; freqHz: number; summary: HamsSummary; seconds: number }
+  | { type: "sstvListening"; freqHz: number | null }
+  /** Once a second while receiving SSTV around `freqHz`; `drawn`: the pictures that have grown, every few seconds. */
+  | { type: "sstv"; freqHz: number; summary: SstvSummary; drawn: { id: number; picture: Drawn }[]; seconds: number }
+  | { type: "sarsatListening"; freqHz: number | null }
+  /** Once a second while reading distress beacons. */
+  | { type: "sarsat"; summary: SarsatSummary; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -225,7 +236,7 @@ export type FromRadio =
   /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. */
   | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
-  | { type: "meteorPass"; summary: MeteorSummary; picture: MeteorPicture | null }
+  | { type: "meteorPass"; summary: MeteorSummary; picture: Drawn | null }
   /** Analogue video as it comes: a picture for every field, RGBA, to be shown as 4:3, `atS` seconds into the stream. */
   | { type: "pictureFrame"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; atS: number }
   /** Its sound, one channel, by the same clock. */
@@ -1201,6 +1212,48 @@ export type ZwaveNetwork = {
 
 export type ZwaveReport = { networks: ZwaveNetwork[] };
 
+/** dsp/src/sigfox.rs: Message (what a Sigfox device sent, from all of its transmissions that were heard). */
+export type SigfoxMessage = {
+  id: number;
+  /** Counts the device's messages, 0–4095. */
+  seq: number;
+  /** Empty when the message is a single bit. */
+  payload: number[];
+  bit: boolean | null;
+  wants_reply: boolean;
+  /** Which of the three transmissions were read, 1–3, and when each started. */
+  copies: number[];
+  times: number[];
+  baud: number;
+  first_s: number;
+  seconds: number;
+  freq_hz: number;
+  snr_db: number;
+};
+
+export type SigfoxReport = { messages: SigfoxMessage[] };
+
+/** dsp/src/elrs.rs: Link (an ExpressLRS remote control and its aircraft). */
+export type ElrsLink = {
+  /** 3 or 4: the two don't understand each other. */
+  version: number;
+  packets_per_s: number;
+  /** 8, or 13 at full resolution. */
+  bytes: number;
+  /** The aircraft answers in one slot of this many, 0: never, null: not heard yet. */
+  telemetry: number | null;
+  /** Packets that agreed with each other, and the channels they were on. */
+  packets: number;
+  channels: number[];
+  /** Each packet: when it began, s, and on which channel, Hz. */
+  heard: [number, number][];
+  first_s: number;
+  packet_s: number;
+  snr_db: number;
+};
+
+export type ElrsReport = { links: ElrsLink[] };
+
 /** dsp/src/btc.rs: Piconet (a Bluetooth Classic connection, by the access code its packets begin with). */
 export type BtcPiconet = {
   /** The lower half of the address of the device that runs it. */
@@ -1381,6 +1434,33 @@ export type MptReport = {
   seconds: number;
 };
 
+/** dsp/src/hdradio.rs: Program, one of an HD Radio station's. */
+export type HdProgram = {
+  /** From 1. */
+  number: number;
+  /** The programme type, numbered as in North America's RDS. */
+  kind: number | null;
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+};
+
+/** dsp/src/hdradio.rs: Station, the digital sidebands of an FM station. */
+export type HdStation = {
+  mode: number;
+  name: string | null;
+  slogan: string | null;
+  message: string | null;
+  /** An emergency alert, while the station sends it. */
+  alert: string | null;
+  programs: HdProgram[];
+  /** Blocks whose station information passed its checksum. */
+  blocks: number;
+  mer_db: number;
+  /** Against the centre the station was looked for at. */
+  freq_offset_hz: number;
+};
+
 /** dsp/src/dsc.rs: Call, a digital selective call on VHF channel 70. */
 export type DscCall = {
   at_s: number;
@@ -1404,34 +1484,8 @@ export type DscCall = {
 
 export type DscReport = { calls: DscCall[]; seconds: number };
 
-/** dsp/src/sarsat.rs: Beacon, a distress beacon on 406 MHz and its last message. */
-export type SarsatBeacon = {
-  at_s: number;
-  freq_hz: number;
-  /** `cancelled`: the aircraft took its alert back; `calibration`: one of the system's own; `security`: a ship under attack. */
-  alert: "distress" | "self_test" | "test" | "calibration" | "security" | "cancelled";
-  /** Of a ship, an aircraft or a person; null where the format doesn't say. */
-  beacon: "epirb" | "elt" | "plb" | null;
-  /** The country it is registered in, as in an MMSI. */
-  country: number;
-  owner: { kind: "mmsi" | "call_sign" | "registration" | "icao" | "operator"; value: string } | null;
-  /** It sends a position; where, only for ships and aircraft. */
-  placed: boolean;
-  lat: number | null;
-  lon: number | null;
-  within_m: number | null;
-  emergency: ("fire" | "flooding" | "collision" | "grounding" | "listing" | "sinking" | "adrift" | "abandoning" | "medical" | "disabled")[];
-  automatic: boolean | null;
-  homing: boolean | null;
-  /** The lower and the upper edge of an aircraft's altitude, m. */
-  altitude_m: [number, number | null] | null;
-  acknowledged: boolean;
-};
-
 /** dsp/src/homing.rs: Beacon. The tone that rescuers home in on; `distress`: on 121.5 or 243 MHz, not for training. */
 export type HomingBeacon = { rate: number; from_hz: number; to_hz: number; distress: boolean };
-
-export type SarsatReport = { beacons: SarsatBeacon[]; bursts: number; seconds: number };
 
 /** dsp/src/g3ruh.rs: Packet, an AX.25 frame at 9600 bit/s: who to whom, and what a frame to everybody (UI)
  *  says, as `text` or as `data` in hex. */
@@ -1621,13 +1675,18 @@ export type Identified = {
   /** The same: Bluetooth Classic hops over the whole band. */
   btc: BtcReport | null;
   zwave: ZwaveReport | null;
+  sigfox: SigfoxReport | null;
+  elrs: ElrsReport | null;
   adsl: AdslReport | null;
   pager: PagerSummary | null;
   eot: EotReport | null;
+  sarsat: Pick<SarsatSummary, "beacons"> | null;
   uat: UatReport | null;
   meteor: MeteorReport | null;
   orbcomm: OrbcommReport | null;
   nfm: FmVoiceReport | null;
+  /** A picture sent as sound was on the air (dsp/src/sstv.rs: Report). */
+  sstv: { mode: string; pulses: number } | null;
   dme: DmeReport | null;
   iridium: IridiumReport | null;
   gnss: GnssSky | null;
@@ -1635,11 +1694,11 @@ export type Identified = {
   v2x: V2xReport | null;
   dsc: DscReport | null;
   mpt1327: MptReport | null;
-  sarsat: SarsatReport | null;
   homing: HomingBeacon | null;
   packet: PacketReport | null;
   drm: DrmReport | null;
   cdr: CdrReport | null;
+  hd: HdStation | null;
   video: VideoReport | null;
   /** Carrier or channel centre measured in the capture, Hz. */
   freq_hz: number | null;
@@ -1748,6 +1807,42 @@ export type HamsSummary = {
   read: number;
 };
 
+/** dsp/src/sstv.rs: Shown. A picture of this stream: its `rows` of `height` so far, on the dial `hz`; `header`: it was heard
+ *  from its beginning; `at_s` when that was, or would have been. */
+export type SstvShown = { id: number; hz: number; mode: string; width: number; rows: number; height: number; header: boolean; over: boolean; db: number; at_s: number };
+/** The ones coming and the last few that ended. */
+export type SstvSummary = { pictures: SstvShown[] };
+
+/** dsp/src/sarsat.rs: Beacon. What a distress beacon's message says. `id`: the 15 hexadecimal digits it is registered under,
+ *  without its position; `kind`: "epirb", "elt", "plb", "ssas" or "reference"; `mid`: the country, as a ship's number begins;
+ *  `within_m`: how far off the position may be by its resolution; `withheld`: a person's beacon, which comes without its
+ *  number and its position, sent one; `altitude_m`: from, to. */
+export type SarsatBeacon = {
+  id: string;
+  kind: string | null;
+  mid: number;
+  test: boolean;
+  cancelled: boolean;
+  mmsi: string | null;
+  call: string | null;
+  registration: string | null;
+  icao: string | null;
+  operator: string | null;
+  serial: number | null;
+  approval: number | null;
+  lat: number | null;
+  lon: number | null;
+  within_m: number | null;
+  withheld: boolean;
+  altitude_m: [number, number | null] | null;
+  nature: string[];
+  automatic: boolean | null;
+  homing: boolean;
+};
+
+/** dsp/src/sarsat.rs: Summary. Beacons, the latest at the end; times in seconds of the stream. */
+export type SarsatSummary = { beacons: (SarsatBeacon & { hz: number; db: number; bursts: number; first_s: number; last_s: number })[]; bursts: number };
+
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
  *  "base" a shore station, "aton" a buoy or a lighthouse, "sar" a rescue aircraft. */
 export type AisMessage = {
@@ -1798,8 +1893,8 @@ export type MeteorSummary = {
   seconds: number;
 };
 
-/** The picture of a pass so far, RGBA at a quarter of the scanner's 1568 pixels across. */
-export type MeteorPicture = { width: number; height: number; rgba: Uint8ClampedArray };
+/** A picture as it is so far, RGBA. */
+export type Drawn = { width: number; height: number; rgba: Uint8ClampedArray };
 
 /** dsp/src/sonde.rs: Frame. */
 export type SondeFrame = {
@@ -1940,10 +2035,6 @@ export type GsmReport = {
   snr_db: number;
   seconds: number;
 };
-
-/** dsp/src/sstv.rs: Picture. One that somebody sends as sound: `mode` "Martin 1", `height` the rows so far, `open` while it
- *  is coming, `whole` from its first line to its last. */
-export type SstvPicture = { id: number; mode: string; width: number; height: number; age_s: number; open: boolean; whole: boolean };
 
 /** dsp/src/rtty.rs: Text. `middle_hz` is in the sound; `text` has `*` for each of the `lost` letters, `open` while more may come. */
 export type RttyText = { id: number; baud: number; shift_hz: number; middle_hz: number; text: string; lost: number; age_s: number; open: boolean };

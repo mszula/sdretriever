@@ -4,6 +4,7 @@
 // (so they share the device list, the inventory and the journal), and words.
 import { symbolName, weatherText } from "./aprs.ts";
 import { isBtc, mergeBtc } from "./btc.ts";
+import { isElrs, mergeElrs } from "./elrs.ts";
 import { FANET, fanetFields, isGlider, mergeGlider } from "./gliders.ts";
 import { num, tr, trn } from "./i18n.ts";
 import { compass, formatDistance, offset } from "./locate.ts";
@@ -142,6 +143,7 @@ export function mergeMessage(old: IsmEvent, ev: IsmEvent): IsmEvent {
   if (isZwave(old) && isZwave(ev)) return mergeZwave(old, ev);
   if (isBtc(old) && isBtc(ev)) return mergeBtc(old, ev);
   if (isGlider(old) && isGlider(ev)) return mergeGlider(old, ev);
+  if (isElrs(old) && isElrs(ev)) return mergeElrs(old, ev);
   if (!isLora(old) || !isLora(ev)) return ev;
   const kept = { ...old };
   // a new place comes with its own accuracy and altitude, or with none

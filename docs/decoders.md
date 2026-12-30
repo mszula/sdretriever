@@ -108,6 +108,7 @@ an estimate.
 | POCSAG, FLEX | two levels, or FLEX's four, from batches and frames that passed their checks |
 | Zigbee | the chips of O-QPSK, each in-phase chip with the quadrature one a chip later, turned onto the phase of their symbol, from frames whose check sequence held |
 | Z-Wave | the two levels at 9.6 and 40 kbit/s, from frames whose check held (at 100 kbit/s an eye, below) |
+| Sigfox | the strongest frame's symbols on their two phases, the carrier followed from symbol to symbol |
 | UAT | the two levels of every bit of frames whose Reed–Solomon code held |
 
 One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
@@ -206,6 +207,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 | CDR, China's digital radio in the FM band, beside an analogue station or alone (modes 1 to 3): the network's name, ID, country and frequencies, the neighbouring networks' frequencies, the programmes with their IDs, audio coding and language, modulation, code rate | `cdr.rs`, `cdr_fec.rs` | `cdr -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
+| HD Radio, the digital sidebands of FM stations in North America: the station's name, slogan and message, emergency alerts, the programmes with their types and the artist and title of what they play | `hdradio.rs` | `hdradio -- FILE.cs8 FS [OFFSET_HZ]` (`.cu8` too) |
 | Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz), ALS162 (162 kHz), e-CzasPL (225 kHz), and DCF49 (129.1 kHz), HGA22 (135.6 kHz) and DCF39 (139 kHz) of EFR: the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs`, `efr.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
 
 RDS takes its carrier and its bit clock from the stereo pilot, so it is read only where the pilot stands more than 10 dB
@@ -480,6 +482,21 @@ between them keeps its own and has the CDR on its card. The audio (DRA+) is not 
 and the programmes' names, which the standard puts in the electronic guide, are not read. CDR has been checked on
 synthetic signals in every mode, with the frame spread or not, a clock 40 ppm off, a frequency error and noise down to
 7 dB, and beside a stronger FM station, and on a recording of one real station in mode 1.
+
+HD Radio (NRSC-5, system C of ITU-R BS.1114) is OFDM in two sidebands 129 to 198 kHz off an FM station's carrier, some
+20 dB under it. `hdradio.rs` finds the symbols by their cyclic prefix and the block by the reference carriers, whose
+known bits also give the frequency error and the mode. In every block of 93 ms are 80 bits of station information
+(CRC-12): the name, the slogan, the message and the types of the programmes, a piece at a time. The main channel is
+spread over a frame of 1.5 s, so it takes a longer capture or listening: there every programme has a Reed-Solomon
+header and packets with ID3 tags, the artist and title of what plays. Both are under a convolutional code. Any station
+in a capture is looked at in one spectrum of its first fifth of a second first, since most have no HD Radio. The FM
+station keeps its name and has the HD Radio on its card, and a sideband that the sweep found on its own is called HD
+Radio. The sound (HDC) is not decoded, since nobody has published its decoder. Programmes in the extended partitions
+(the third or fourth of some stations), the all-digital modes and HD Radio on AM are not read either. A station also
+sends where its transmitter stands, and that is left out, because it would tell where the listener is. The
+constants come from two free programs, nrsc5 and gr-nrsc5. HD Radio has been checked on synthetic signals with a clock
+45 ppm off, a frequency error and noise down to 9 dB, beside an FM signal 20 dB stronger, and on nrsc5's recording of
+one real station, read to its end without a wrong checksum. Nobody has tried it live.
 
 Time signals set radio-controlled clocks. A station of long waves keys its carrier once a second, the length of each
 drop is a digit, and a minute of them spells the date and the time. `timecode.rs` follows what the operators publish:
@@ -841,9 +858,9 @@ real one.
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
-| Pictures that radio amateurs send as sound (SSTV), in whatever is listened to in FM, SSB or AM: Martin, Scottie, Robot and PD modes | `sstv.rs` | `sstv -- FILE.cs8 2 50e3 nfm` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
+| SSTV, pictures sent as sound in single sideband and FM, the space station's among them: 26 modes | `sstv.rs` | `sstv -- FILE.cs8 145.7 2e6` writes the pictures; add MHz for another FM channel |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
 | Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, where they are and how fast they go | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
 
@@ -916,17 +933,21 @@ sign isn't sent, so `atis.ts` puts it there where the country leaves one choice;
 memory, after the ITU's blocks of call signs. A ship that AIS has heard is called by its name. Checked on the standard's
 own example and on synthetic signals, from 12 dB over the noise in the channel; no real ship has been heard yet.
 
-Distress beacons send half a second every 50 s on 406.0–406.1 MHz, which has nothing else in it anywhere: EPIRBs of
-ships, ELTs of aircraft and PLBs that people carry, for the satellites of COSPAS-SARSAT (C/S T.001). A burst is 160 ms of
-bare carrier, then 112 or 144 bits at 400 bit/s as ±1.1 rad of phase. `sarsat.rs` looks for lines that stand for 50 ms or
-more, takes the frequency off the line, follows the phase on what the modulation leaves of it, and finds the 24 bits of
-synchronisation, which a self-test sends the other way round. The first 61 bits are under a BCH code that corrects
-three, the rest of a long message under one that corrects two. The sweep sees at most a flash, so one is enough for the
-app to record the whole band for 54 s, at 125 kS/s, while the sweep waits. A ship is named by its MMSI or call sign, an
-aircraft by its registration or ICAO address, as in AIS and ADS-B, with the position they send. A person's beacon is
-shown with its country and with whether it sends a position, but neither the position nor its serial number. The second
-generation (spread spectrum, C/S T.018) is not read. Checked on the specification's own examples and on synthetic
-bursts, 12 dB for a bit, a hundredth off the bit rate and off the frequency; no real one has been heard yet.
+A distress beacon calls the rescue satellites for half a second every 50 seconds, in the clear, and whoever is near hears it
+as well. `sarsat.rs` reads the first generation, after the specification C/S T.001: ships' EPIRBs, aircraft's ELTs, people's
+PLBs and ships' silent alarms, by every protocol in it. A message says whose the beacon is, in which country it is
+registered, sometimes what happened, and where it is, to 100 m when its second half came through. BCH codes mend up to
+three wrong bits in the first half and two in the second, and what they can't mend is dropped. A self-test has a frame sync
+of its own, and the app never calls it an alert. A person's beacon is shown with its country and with whether it sends a
+position, but neither the position nor its number.
+
+A burst begins with 160 ms of bare carrier, so any number of beacons in the band are followed at once, each at its own
+frequency. On synthetic bursts all of 40 were read at 33 dBHz (a burst 10 dB above the noise in 200 Hz), 34 at 32 dBHz and 5
+at 30, none of them wrong. Clocks 0.9 % off did no harm, and speech, bare carriers and noise gave no beacon. The messages
+that the specification prints as examples come out as it says. Nobody has tried it on a beacon from the air yet. A capture
+for recognition seldom falls on a burst, but nothing else is on 406.0-406.1 MHz anywhere, so after a flash there the app
+records the whole band for 54 s, at 125 kS/s. The monitor listens for longer. Beacons of the second generation (C/S T.018,
+spread spectrum) are not read.
 
 The same beacons have a second transmitter for rescuers who are near: on 121.5 MHz, some on 243 MHz, a carrier in AM with
 a tone that slides one way by 700 Hz or more between 300 and 1600 Hz, two to four times a second (Rec. ITU-R M.690-3).
@@ -966,18 +987,6 @@ miss its end at 5 dB, and isn't found at 2 dB. The recordings of short waves her
 On long waves, a station that sends data was once taken for one, but none of the channels is there. The list
 of channels in `fax.ts` is NOAA's, and a chart comes a few times a day at set hours, so the monitor goes round them. It
 has not been tried on the air.
-
-Radio amateurs send still pictures too, as sound (SSTV): the pitch is the shade, 1500 Hz for black and 2300 Hz for white,
-and every line has a pulse of 1200 Hz. `sstv.rs` listens to the sound of whatever is played in narrow FM, SSB or AM, like
-`same.rs`, so there is nothing to start: a picture begins with a header that says its mode, and one whose header was
-missed is known by how far apart its pulses are. The pulses also take out the slant between two clocks. Pictures of 14
-modes are read: Martin 1 and 2, Scottie 1, 2 and DX, Robot 36 and 72, and PD 50 to 290. The times of Martin, Scottie and
-Robot are those of an open source decoder (colaclanth/sstv). Those of PD add up to the lengths that Wikipedia gives, but
-the order of its colours, the pitch that tells Robot 36's two colour differences apart, and the header's codes of PD 50 and
-290 were written from memory. On synthetic signals a picture is whole from 8 dB over the noise in 3 kHz, with grain that
-grows below 15 dB, and at 2 dB one can still tell what is on it. What is below 650 Hz counts against a pulse, or the
-weak copies of a time station's tone would pass for pulses. Fifty seconds of voices in FM and of an amateur band in SSB,
-and a minute of WWV, gave no false picture. No real picture has been received yet.
 
 WWV in Colorado and WWVH in Hawaii tell the time on 2.5, 5, 10, 15 and 20 MHz (WWV on 25 too), in AM: ticks, a voice, and a
 tone of 100 Hz under them that spells the minute, the hour, the day of the year and the year, a digit of two a second (NIST
@@ -1022,6 +1031,19 @@ on each for one whole transmission of WSPR, two minutes by the computer's clock,
 transmission is longer than the captures of recognition, so only the monitor finds them. FT8 was checked on synthetic
 signals and on one public recording made for DRM, which held 20 messages of 13 stations on 20 m. WSPR was checked on
 synthetic signals only: the recordings here are shorter than one of its transmissions. Nobody has tried either live yet.
+
+SSTV sends a picture as one tone, from 1500 Hz for black to 2300 Hz for white, line by line, with a pulse of 1200 Hz in
+each. `sstv.rs` has the modes of the Dayton Paper by J. L. Barber (N7CXI) and of the SSTV Handbook by M. Bruchanov
+(OK2MNM): Martin, Scottie, Robot 36 and 72, Wraase SC2-180, Pasokon, PD and MMSSTV's MP. A picture is found by its header,
+which names the mode, or by its pulses when the radio came late: no two modes have the same interval and length of them. The
+pulses keep the time, so that a sender's clock may be 0.1 % off, and in single sideband they give the dial, to 10 Hz. A
+pixel is the pitch around it, over the longer a time the more noise there is.
+
+On synthetic signals a whole picture is received down to -3 dB against the noise in 2500 Hz in single sideband, and down to
+3 dB in the 12.5 kHz of an FM channel. Forty minutes of noise gave no picture, nor did 254 channels of the voice and data
+recordings here. The monitor goes from band to band, 2 m first, 15 s on each, and stays while a picture is coming. In
+recognition, a second and a half of an FM channel is enough for the modes with a line in less than 0.38 s, and for some of
+the slower ones; single sideband is left to the monitor. Nobody has tried it on a picture from the air yet.
 
 Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
 frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the
@@ -1074,6 +1096,28 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
   battery. That tells whether somebody is at home, so the interface shows it under the same rule as meters' readings,
   for a network the user marked as their own. Z-Wave Long Range is something else and is not read. The reports have been
   compared with zwave-js, and everything has been checked on synthetic frames only.
+- Sigfox uplinks: `sigfox.rs`, tried with `sigfox -- FILE.cs8 4e6 868e6`. Sensors, trackers and alarms send a few bytes
+  in DBPSK only 100 or 600 Hz wide, up to three times in a row on frequencies picked at random in a channel of
+  192 kHz. The decoder looks for such lines in a spectrogram on the channels of all seven regions, and reads the
+  device's number, the message's, up to twelve bytes or a single bit, and whether the device waits for a reply. Only
+  frames whose CRC held count. The authentication code needs the device's secret key, so it is not checked. What the
+  bytes mean only the owner knows, and some encrypt them. They may come from a meter or a door, so the interface shows
+  them under the same rule as meters' readings, and otherwise only says how many there are. What the network sends back
+  and the service frames (type `f67`) are not read. The format is from the open specification
+  [renard](https://github.com/Jeija/renard), whose published frames are in the tests; otherwise it has been checked on
+  synthetic signals only. In noise it reads nine frames of ten from 11 dB in the width of the symbol rate. A frame at
+  100 Bd takes up to two seconds, longer than most captures of the scan, so in Europe it is the monitor that hears
+  them.
+- ExpressLRS below 1 GHz: `elrs.rs`, tried with `elrs -- FILE.cs8 4e6 868e6`. It is the link between a remote control
+  and a drone or a model aircraft: LoRa at 500 kHz without a header, 25 to 200 short packets a second, on one channel
+  after another. A packet's CRC starts from a number that comes from the phrase the two were paired with, so one packet
+  proves nothing. The decoder runs the CRC backwards to that number, and says there is a link when at least four packets
+  agree on it. It tells the version (3 or 4), the rate, and how often the aircraft answers. The number would help
+  somebody to take the aircraft over, so it never leaves the decoder, and the positions of the sticks are not read. The
+  format, the rates and the channels of all regions are from ExpressLRS's own source. It reads all six rates down to
+  about -2 dB in the channel. The rates at SF5 and in FSK, which only the newest modules have, are not read, and nothing
+  on 2.4 GHz is: most links are there, but how LoRa interleaves its bits on that band has not been published. It has
+  been checked on synthetic signals only.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
   LoRaWAN, Meshtastic and MeshCore headers, and what the two mesh networks send to everybody: the nodes' names, types
   and places, sensor readings, and the texts on the public channels, whose keys their projects publish. A Meshtastic

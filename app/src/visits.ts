@@ -9,6 +9,8 @@ import type { TimecodeHeard } from "./timecode.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
+import type { SstvPicture } from "./sstv.ts";
+import type { BeaconSaved } from "./sarsat.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -38,6 +40,10 @@ export type Visit = {
   teletype?: TeletypeText[];
   /** Radio amateurs heard in FT8 and WSPR, the latest first. */
   hams?: HamStation[];
+  /** Pictures sent as sound (SSTV), the latest first. */
+  sstv?: SstvPicture[];
+  /** Distress beacons on 406 MHz, the latest first. */
+  sarsat?: BeaconSaved[];
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */

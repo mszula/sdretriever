@@ -4,7 +4,7 @@
 // `version` changes.
 import { useSyncExternalStore } from "react";
 
-import { ALERT_KINDS, alertsIn, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
+import { ALERT_KINDS, alertsIn, beaconAlert, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
 import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
@@ -36,19 +36,21 @@ import { modeInfo } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
-import { chartOf, encoded, pictureKey, rgbaOf, sentAsSound, type HeardPicture, type Rgba } from "./pictures.ts";
+import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
-import { isSarsat, SARSAT } from "./sarsat.ts";
 import { GNSS_BANDS, gnssCaptures, type GnssBand } from "./satellites.ts";
 import { readSignature, signedName } from "./atis.ts";
+import { BESIDE_HZ, joinSstv, MIN_ROWS, received, SSTV_HZ, SSTV_QUIET_S, sstvStops, type SstvPicture } from "./sstv.ts";
+import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
 import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
+import { mergeHd } from "./hdradio.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
@@ -59,6 +61,8 @@ import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type Cloc
 import { sondeName } from "./sonde.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
+import { isElrs } from "./elrs.ts";
+import { isSigfox } from "./sigfox.ts";
 import { isZwave } from "./zwave.ts";
 import type {
   Aircraft,
@@ -68,7 +72,7 @@ import type {
   DmrBurst,
   DmrSummary,
   VoiceReport,
-  MeteorPicture,
+  Drawn,
   MeteorSummary,
   Sonde,
   PictureStatus,
@@ -80,6 +84,8 @@ import type {
   FaxSummary,
   NavtexSummary,
   HamsSummary,
+  SstvSummary,
+  SarsatSummary,
   CaptureTarget,
   DetectedSignal,
   FromAnalysis,
@@ -202,6 +208,8 @@ function alive(m: FromRadio): boolean {
     case "navtex":
     case "fax":
     case "hams":
+    case "sstv":
+    case "sarsat":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -225,6 +233,8 @@ function alive(m: FromRadio): boolean {
     case "navtexListening":
     case "faxListening":
     case "hamsListening":
+    case "sstvListening":
+    case "sarsatListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -351,8 +361,6 @@ export type Listening = {
   slide?: { sid: string; file: Blob };
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
-  /** The last picture sent as sound (SSTV), `open` while it is coming in. */
-  picture?: Rgba & { mode: string; open: boolean };
   /** The last warning whose data came with the sound, and until when it holds (ms). */
   warning?: { text: string; until: number };
   /** The ship that spoke last, by the signature after its words, and when (ms). */
@@ -537,14 +545,44 @@ export type HamsSession = {
   startedAt: number;
 };
 
+/** Receiving SSTV pictures, one band after another or one alone; they go on the visit's list (inventory.visit.sstv). */
+export type SstvSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  /** The signal it was started for. */
+  moreHz?: number;
+  summary: SstvSummary;
+  /** What the pictures look like so far, by their ids. */
+  drawn: Record<number, Drawn>;
+  /** Seconds at this stop, and when a picture was last coming there. */
+  seconds: number;
+  heardS: number;
+  live: boolean;
+  /** When the stream of this stop started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Following a Meteor-M pass for its pictures; the picture goes on the card it was started from. */
 export type MeteorSession = {
   radio: RadioId;
   freqHz: number;
   emitterId?: number;
   summary: MeteorSummary | null;
-  picture: MeteorPicture | null;
+  picture: Drawn | null;
   live: boolean;
+  startedAt: number;
+};
+
+/** Reading distress beacons; they go on the visit's list (inventory.visit.sarsat). */
+export type SarsatSession = {
+  radio: RadioId;
+  freqHz: number;
+  summary: SarsatSummary;
+  seconds: number;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
   startedAt: number;
 };
 
@@ -718,6 +756,8 @@ export type Snapshot = {
   navtex: NavtexSession | null;
   fax: FaxSession | null;
   hams: HamsSession | null;
+  sstv: SstvSession | null;
+  sarsat: SarsatSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
@@ -804,6 +844,8 @@ class Store {
   /** Analyses come back and are being written down. */
   private applying = 0;
   private nextJobId = 1;
+  /** How far HD Radio had been read when the station listened to was last updated. */
+  private hdBlocks = 0;
   private jobTimers = new Map<RadioId, ReturnType<typeof setTimeout>>();
   /** Radios about to begin a round, once what they found is on record. */
   private beginning = new Set<RadioId>();
@@ -867,6 +909,8 @@ class Store {
     navtex: null,
     fax: null,
     hams: null,
+    sstv: null,
+    sarsat: null,
     ais: null,
     meteor: null,
     skyHeard: null,
@@ -1163,6 +1207,14 @@ class Store {
       void this.keepHams(s.hams);
       this.set({ hams: null });
     }
+    if (s.sstv?.radio === id) {
+      void this.keepSstv(s.sstv);
+      this.set({ sstv: null });
+    }
+    if (s.sarsat?.radio === id) {
+      void this.keepSarsat(s.sarsat);
+      this.set({ sarsat: null });
+    }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1315,6 +1367,8 @@ class Store {
     if (s.navtex?.radio === id) return "navtex";
     if (s.fax?.radio === id) return "fax";
     if (s.hams?.radio === id) return "hams";
+    if (s.sstv?.radio === id) return "sstv";
+    if (s.sarsat?.radio === id) return "sarsat";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1379,6 +1433,8 @@ class Store {
     if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
     if (this.snap.fax?.radio === id && f !== "fax") this.endFax();
     if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
+    if (this.snap.sstv?.radio === id && f !== "sstv") this.endSstv();
+    if (this.snap.sarsat?.radio === id && f !== "sarsat") this.endSarsat();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -1740,6 +1796,56 @@ class Store {
         if (h.stops.length > 1 && hadItsTurn(h.startedAt, Date.now())) this.nextHamsStop(next);
         break;
       }
+      case "sstvListening":
+        if (this.snap.sstv?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepSstv(this.snap.sstv);
+          this.set({ sstv: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.sstv.freqHz) {
+          this.set({ sstv: { ...this.snap.sstv, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "sstv": {
+        const v = this.snap.sstv;
+        // a last word from the band before may still come
+        if (v?.radio !== id || !v.live || m.freqHz !== v.freqHz) break;
+        const { pictures } = m.summary;
+        const drawn: SstvSession["drawn"] = { ...v.drawn, ...Object.fromEntries(m.drawn.map((d) => [d.id, d.picture])) };
+        const next: SstvSession = {
+          ...v,
+          summary: m.summary,
+          drawn: Object.fromEntries(pictures.filter((p) => p.id in drawn).map((p) => [p.id, drawn[p.id]])),
+          seconds: m.seconds,
+          heardS: pictures.some((p) => !p.over) ? m.seconds : v.heardS,
+        };
+        this.set({ sstv: next });
+        // each as it ends, and one that is still coming now and then
+        const ended = m.drawn.filter((d) => pictures.find((p) => p.id === d.id)?.over).map((d) => d.id);
+        if (ended.length) void this.keepSstv(next, ended);
+        if (Date.now() - this.sstvSavedAt > 20_000) void this.keepSstv(next);
+        if (v.stops.length > 1 && next.seconds - next.heardS > SSTV_QUIET_S) this.nextSstvStop(next);
+        break;
+      }
+      case "sarsatListening":
+        if (this.snap.sarsat?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepSarsat(this.snap.sarsat);
+          this.set({ sarsat: null });
+          this.freed(id);
+        } else {
+          this.set({ sarsat: { ...this.snap.sarsat, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "sarsat": {
+        const b = this.snap.sarsat;
+        if (b?.radio !== id) break;
+        const next = { ...b, summary: m.summary, seconds: m.seconds };
+        this.set({ sarsat: next });
+        // one is too rare to lose
+        if (m.summary.bursts > b.summary.bursts) void this.keepSarsat(next);
+        break;
+      }
       case "aisListening":
         if (this.snap.ais?.radio !== id) break;
         if (m.freqHz === null) {
@@ -1947,14 +2053,6 @@ class Store {
         }
         break;
       }
-      case "sstv": {
-        const image = { width: m.picture.width, height: m.picture.height, rgba: m.rgba };
-        const l = this.snap.listening;
-        if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, picture: { ...image, mode: m.picture.mode, open: m.picture.open } } });
-        // one that ends comes also after the listening; one that is coming is saved now and then
-        if (!m.picture.open || Date.now() - this.pictureSavedAt > 30_000) this.keepPicture(sentAsSound(m.picture, m.freqHz, m.at), image);
-        break;
-      }
       case "teletype": {
         const l = this.snap.listening;
         if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, typed: m.text.open ? lastWords(m.text.text) : undefined } });
@@ -1984,10 +2082,12 @@ class Store {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
         this.set({ listening: { ...l, station: m.station ?? l.station, powerDb: m.powerDb, open: m.open } });
-        if (m.station && l.emitterId !== undefined) {
-          const e = this.inventory.emitters.get(l.emitterId);
-          if (e) void this.inventory.update({ ...e, rds: m.station });
-        }
+        const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
+        if (!e) break;
+        // the decoder has something new every two seconds, the messages come more often
+        const hd = m.hd && m.hd.blocks !== this.hdBlocks && e.identity ? mergeHd(e.identity.hd, m.hd, Date.now()) : null;
+        if (m.hd) this.hdBlocks = m.hd.blocks;
+        if (m.station || hd) void this.inventory.update({ ...e, ...(m.station && { rds: m.station }), ...(hd && { identity: { ...e.identity!, hd } }) });
         break;
       }
     }
@@ -2598,10 +2698,10 @@ class Store {
           v2x: r.v2x,
           dsc: r.dsc,
           mpt1327: r.mpt1327,
-          sarsat: r.sarsat,
           packet: r.packet,
           drm: r.drm,
           cdr: r.cdr,
+          hd: r.hd,
           video: r.video,
           dvbt: r.dvbt,
           isdbt: r.isdbt,
@@ -2633,6 +2733,7 @@ class Store {
     for (const r of results) {
       const { beside } = cardAndBeside(r.ism, r.classification.class);
       if (beside.length) await this.addDevices(beside);
+      if (r.sarsat) await this.addBeacons(addSarsat(undefined, r.sarsat, Date.now() - HEARD_AGO_MS));
       if (r.ais) await this.addShips(r.ais, Date.now() - HEARD_AGO_MS);
       if (r.acars?.messages.length) await this.keepAcars(r.acars.messages, Date.now() - HEARD_AGO_MS);
       if (r.hfdl) await this.keepHfdl(r.hfdl, Date.now() - HEARD_AGO_MS, r.hfdl.bursts);
@@ -2814,7 +2915,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
@@ -2906,7 +3007,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.sarsat, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -3477,7 +3578,6 @@ class Store {
   private faxSavedAt = 0;
   /** Charts are saved one after another: the last state of one has to be the last one written. */
   private pictureSaves: Promise<void> = Promise.resolve();
-  private pictureSavedAt = 0;
 
   /** Receives weather charts, one part of the short waves after another; the sweep pauses meanwhile. */
   listenFax() {
@@ -3534,19 +3634,6 @@ class Store {
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
       })
       .catch((e) => console.error("a chart was not saved", e));
-  }
-
-  /** A picture sent as sound (SSTV) goes to the visit's. */
-  private keepPicture(about: Omit<HeardPicture, "image">, p: Rgba) {
-    this.pictureSavedAt = Date.now();
-    this.pictureSaves = this.pictureSaves
-      .then(async () => {
-        const image = await encoded(p, "image/webp", 0.85);
-        if (!image) return;
-        await this.inventory.savePicture({ ...about, image });
-        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
-      })
-      .catch((e) => console.error("a picture was not saved", e));
   }
 
   /** The charts of the visit: `coming`, those of this session that aren't saved for good yet, the latest first. */
@@ -3614,6 +3701,131 @@ class Store {
   private async keepHams(h: HamsSession) {
     if (!h.summary.stations.length) return;
     await this.inventory.saveHams(this.hamsHeard(h));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  // ---------- pictures sent as sound ----------
+
+  private sstvSavedAt = 0;
+
+  /** A frequency of SSTV to ask about (canDo, whyNot): the first one within reach. */
+  get sstvHz(): number {
+    return SSTV_HZ.find((hz) => this.canDo("sstv", hz)) ?? SSTV_HZ[0];
+  }
+
+  /** The stops of the radio that receives them, or would, from the lowest band up. */
+  sstvBands(): number[] {
+    const id = this.snap.sstv?.radio ?? this.radiosFor("sstv", this.sstvHz)[0];
+    return id ? this.sstvStopsOf(id).sort((a, b) => a - b) : [];
+  }
+
+  private sstvStopsOf(id: RadioId): number[] {
+    const r = this.snap.radios[id];
+    return sstvStops(r, RADIOS[r.kind].maxWidthHz);
+  }
+
+  /** Receives pictures on `only` this stop of a radio's (sstvStops), or on all in turn; the sweep pauses meanwhile. */
+  listenSstv(only: number | null = null) {
+    this.beginSstv(only ?? this.sstvHz, (id) => (only === null ? this.sstvStopsOf(id) : [only]));
+  }
+
+  /** Receives pictures from the signal on `freqHz`, sent in FM. */
+  receiveSstv(freqHz: number) {
+    this.beginSstv(freqHz, (id) => [nearest(this.snap.radios[id], freqHz + BESIDE_HZ)], freqHz);
+  }
+
+  private beginSstv(hz: number, stopsOf: (id: RadioId) => number[], moreHz?: number) {
+    const cur = this.snap.sstv;
+    const id = this.takeRadio("sstv", hz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepSstv(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSstv" });
+    }
+    const stops = stopsOf(id);
+    this.tuneSstv({ radio: id, stops, freqHz: stops[0], moreHz });
+  }
+
+  private tuneSstv(at: Pick<SstvSession, "radio" | "stops" | "freqHz" | "moreHz">) {
+    this.sstvSavedAt = Date.now();
+    this.set({ sstv: { ...at, summary: { pictures: [] }, drawn: {}, seconds: 0, heardS: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "sstv", freqHz: at.freqHz, moreHz: at.moreHz });
+  }
+
+  /** On to the next band. */
+  private nextSstvStop(v: SstvSession) {
+    this.tuneSstv({ radio: v.radio, stops: v.stops, freqHz: v.stops[(v.stops.indexOf(v.freqHz) + 1) % v.stops.length] });
+  }
+
+  endSstv() {
+    const v = this.snap.sstv;
+    if (!v) return;
+    this.toRadio(v.radio, { type: "stopSstv" });
+    void this.keepSstv(v);
+    this.set({ sstv: null });
+    this.freed(v.radio);
+  }
+
+  /** The pictures of the visit. */
+  sstvHeard(): SstvPicture[] {
+    return this.inventory.visit?.sstv ?? [];
+  }
+
+  /** Keeps the pictures `ids`, or the ones that are still coming as far as they have come. */
+  private async keepSstv(v: SstvSession, ids?: number[]) {
+    this.sstvSavedAt = Date.now();
+    const visit = this.inventory.visit;
+    const pictures = v.summary.pictures.filter((p) => (ids ? ids.includes(p.id) : !p.over) && v.drawn[p.id]?.height >= MIN_ROWS);
+    if (!visit || !pictures.length) return;
+    const images = await Promise.all(pictures.map((p) => encoded(v.drawn[p.id], "image/jpeg", 0.9)));
+    const kept = pictures.flatMap((p, i) => images[i] ? [received(p, v.startedAt, v.seconds, images[i], v.drawn[p.id].height)] : []);
+    if (!kept.length) return;
+    await this.inventory.saveSstv(visit, joinSstv(visit.sstv ?? [], kept));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  // ---------- distress beacons ----------
+
+  /** Reads distress beacons on 406 MHz; the sweep pauses meanwhile. */
+  listenSarsat() {
+    const cur = this.snap.sarsat;
+    const id = this.takeRadio("sarsat", SARSAT_HZ, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepSarsat(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSarsat" });
+    }
+    this.set({ sarsat: { radio: id, freqHz: SARSAT_HZ, summary: { beacons: [], bursts: 0 }, seconds: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "sarsat", freqHz: SARSAT_HZ });
+  }
+
+  endSarsat() {
+    const b = this.snap.sarsat;
+    if (!b) return;
+    this.toRadio(b.radio, { type: "stopSarsat" });
+    void this.keepSarsat(b);
+    this.set({ sarsat: null });
+    this.freed(b.radio);
+  }
+
+  /** The beacons of the visit, this session's among them. */
+  beaconsHeard(b = this.snap.sarsat): BeaconSaved[] {
+    const kept = this.inventory.visit?.sarsat;
+    return b?.summary.bursts ? addSarsat(kept, b.summary, b.startedAt) : (kept ?? []);
+  }
+
+  private async keepSarsat(b: SarsatSession) {
+    if (b.summary.bursts) await this.addBeacons(addSarsat(undefined, b.summary, b.startedAt));
+  }
+
+  /** Beacons of a session or of a capture. Each goes in the journal once in a visit, one that calls for help as an alert. */
+  private async addBeacons(now: BeaconSaved[]) {
+    const kept = this.inventory.visit?.sarsat ?? [];
+    for (const b of now.filter(isAlert)) this.tell([beaconAlert(b)], undefined, b.hz);
+    for (const b of now.filter((b) => !isAlert(b) && !kept.some((k) => k.id === b.id && k.test === b.test))) {
+      void this.log({ at: Date.now(), kind: "beacon", name: beaconName(b), detail: [beaconState(b), ...beaconFacts(b)].filter(Boolean).join(", "), freq: b.hz, family: "voice" });
+    }
+    await this.inventory.saveSarsat(joinSarsat(kept, now));
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
@@ -3910,7 +4122,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.sarsat || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -3921,15 +4133,15 @@ class Store {
   }
 
   /** Tells what came up, once for as long as it keeps coming. */
-  private tell(alerts: Alert[], e: Emitter | undefined) {
+  private tell(alerts: Alert[], e: Emitter | undefined, hz = e?.freq) {
     const now = Date.now();
     for (const a of alerts) {
       const heard = this.told.get(a.key);
       this.told.set(a.key, now);
       if (heard !== undefined && now - heard < TOLD_FOR_MS) continue;
-      if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: e?.freq, name: [a.title, a.text].join(": "), family: e?.identity?.family });
+      if (inJournal(a)) void this.log({ at: now, kind: "alert", emitterId: e?.id, freq: hz, name: [a.title, a.text].join(": "), family: e?.identity?.family });
       // a recording says what was, not what is
-      if (this.snap.tellMe.includes(a.kind) && !this.snap.playback) notify(a.title, a.text || (e ? freqText(e.freq) : ""), `sdretriever-${a.key}`);
+      if (this.snap.tellMe.includes(a.kind) && !this.snap.playback) notify(a.title, a.text || (hz ? freqText(hz) : ""), `sdretriever-${a.key}`);
     }
   }
 
@@ -4218,6 +4430,8 @@ class Store {
     if (this.snap.navtex) this.endNavtex();
     if (this.snap.fax) this.endFax();
     if (this.snap.hams) this.endHams();
+    if (this.snap.sstv) this.endSstv();
+    if (this.snap.sarsat) this.endSarsat();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();
@@ -4351,7 +4565,7 @@ const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) ? Number
 const deviceFamily = (ev: IsmEvent) => (isGlider(ev) ? "aviation" : isBtc(ev) ? "wifi" : "data");
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isElrs(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }

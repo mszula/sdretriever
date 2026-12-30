@@ -8,9 +8,9 @@ import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { gsmName, operatorName } from "./plmn.ts";
 import { eotFacts, pagerFacts, pagerName } from "./paging.ts";
 import { station } from "./dsc.ts";
-import { beaconName } from "./sarsat.ts";
 import { cdrName, programmeName } from "./cdr.ts";
 import { drmName, serviceName } from "./drm.ts";
+import { hdPrograms } from "./hdradio.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import type { BleReport } from "./radio/protocol.ts";
@@ -46,6 +46,7 @@ export function flagName(e: Entry): string | null {
   if (!i || e.family === "unknown" || e.family === "carrier") return null;
   const ps = e.rds?.ps.trim();
   if (ps) return ps;
+  if (i.hd?.name) return i.hd.name;
   if (i.dab?.ensemble) return i.dab.ensemble;
   if (e.family === "tv") return tvName(e);
   if (i.lte) {
@@ -75,13 +76,14 @@ export function flagName(e: Entry): string | null {
   if (i.eot?.units.length === 1) return tr("End of train {unit}", { unit: i.eot.units[0].unit });
   if (i.drm) return drmName(i.drm) ?? "DRM";
   if (i.class === "cdr") return (i.cdr && cdrName(i.cdr)) ?? "CDR";
+  if (i.class === "hd_radio") return "HD Radio";
   if (i.class === "fm_video") return tr("Analogue video");
   if (i.class === "btc") return "Bluetooth";
   if (i.ism?.devices.length) {
     const models = [...new Set(i.ism.devices.map((d) => ismModel(d.message)))];
     return models.length === 1 ? models[0] : trn(i.ism.devices.length, "{n} device", "{n} devices");
   }
-  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", mpt1327: "MPT 1327", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", nxdn: "NXDN", dpmr: "dPMR", m17: "M17", nbiot: "NB-IoT", adsl: "ADS-L", uat: "UAT", pocsag: "POCSAG", flex: "FLEX", eot: "EOT", meteor_lrpt: "Meteor", orbcomm: "Orbcomm", iridium: "Iridium", dme: "DME", tacan: "TACAN", vdl2: "VDL2", acars: "ACARS", hfdl: "HFDL", ais: "AIS", dsc: "DSC", packet: "Packet 9600", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
+  const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", mpt1327: "MPT 1327", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", nxdn: "NXDN", dpmr: "dPMR", m17: "M17", sstv: "SSTV", sarsat: "406 MHz", nbiot: "NB-IoT", adsl: "ADS-L", uat: "UAT", pocsag: "POCSAG", flex: "FLEX", eot: "EOT", meteor_lrpt: "Meteor", orbcomm: "Orbcomm", iridium: "Iridium", dme: "DME", tacan: "TACAN", vdl2: "VDL2", acars: "ACARS", hfdl: "HFDL", ais: "AIS", dsc: "DSC", packet: "Packet 9600", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
   if (i.class === "am_voice" || i.class === "am_broadcast" || i.class === "fm_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
@@ -91,7 +93,7 @@ export function flagName(e: Entry): string | null {
 /** The full name of an entry, or null when nobody recognised or named it. The dial's name where it says as much. */
 export function entryName(e: Entry): string | null {
   const i = e.identity;
-  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
+  if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
   return i ? classLabel(i, e.rds) : null;
 }
 
@@ -127,8 +129,8 @@ function readings(e: Entry): string {
   if (i.ism?.devices.length) {
     const ds = i.ism.devices;
     return ds.length === 1
-      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks and aircraft have the identity in them (classLabel)
-        [!["lora", "wmbus", "wpan", "zwave", "adsl"].includes(i.class) && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
+      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks, Sigfox devices and aircraft have the identity in them (classLabel)
+        [!["lora", "wmbus", "wpan", "zwave", "sigfox", "elrs", "adsl"].includes(i.class) && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
       : ds.map((d) => [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" ")).join(", ");
   }
   if (i.dect) return i.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ");
@@ -138,14 +140,16 @@ function readings(e: Entry): string {
   if (i.adsb?.mode_ac?.length) return i.adsb.mode_ac.map((m) => m.code).join(", ");
   if (i.uat) return i.uat.aircraft.map((a) => a.callsign || a.icao).join(", ");
   if (i.pager) return pagerFacts(i.pager).join(", ");
+  if (i.class === "sstv") return i.evidence.find((e) => e.key === "sstv_pulses")?.detail ?? "";
+  if (i.class === "sarsat") return i.evidence.find((e) => e.key === "sarsat_bursts")?.detail ?? "";
   if (i.eot) return i.eot.units.map((u) => `${u.unit} ${eotFacts(u)[0]}`).join(", ");
   if (i.mpt1327) return tr("system {n}", { n: i.mpt1327.system });
   if (i.dsc) return [...new Set(i.dsc.calls.map((c) => station(c.from)))].join(", ");
-  if (i.sarsat) return i.sarsat.beacons.map(beaconName).join(", ");
   if (i.packet) return i.packet.stations.map((s) => s.call).join(", ");
   // the first label is the name already
   if (i.drm) return ["DRM", ...i.drm.services.map(serviceName).filter((n) => n !== drmName(i.drm!))].join(", ");
   if (i.class === "cdr" && i.cdr) return ["CDR", ...i.cdr.programmes.map(programmeName)].join(", ");
+  if (i.hd) return ["HD Radio", hdPrograms(i.hd)].filter(Boolean).join(", ");
   if (i.meteor) return trn(i.meteor.apids.length, "{n} instrument channel", "{n} instrument channels");
   if (i.orbcomm) return trn(i.orbcomm.satellites.length, "satellite {list}", "satellites {list}", { list: i.orbcomm.satellites.join(", ") });
   if (i.iridium?.satellites.length) return trn(i.iridium.satellites.length, "satellite {list}", "satellites {list}", { list: i.iridium.satellites.map((s) => s.id).join(", ") });

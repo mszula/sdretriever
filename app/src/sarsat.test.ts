@@ -1,43 +1,56 @@
 // node --experimental-strip-types --test src/sarsat.test.ts
+// The distress beacons of a visit: one list for captures and monitors, a self-test apart from an alert.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { joinVisits, readCopy } from "./copy.ts";
 import type { SarsatBeacon } from "./radio/protocol.ts";
-import { notWorth } from "./recognition.ts";
-import { beaconFacts, beaconName, inDistress, isSarsat, mergeSarsat } from "./sarsat.ts";
+import { addSarsat, beaconFacts, beaconName, beaconPlace, beaconState, isSarsat, joinSarsat, type BeaconSaved } from "./sarsat.ts";
+import type { Visit } from "./visits.ts";
 
-const NOW = 1_796_550_000_000;
+const said = (b: Partial<SarsatBeacon> = {}): SarsatBeacon => ({
+  id: "20A4E2403FDFF7F", kind: "epirb", mid: 261, test: false, cancelled: false, mmsi: "261123456", call: null, registration: null, icao: null, operator: null,
+  serial: null, approval: null, lat: null, lon: null, within_m: null, withheld: false, altitude_m: null, nature: [], automatic: null, homing: true, ...b,
+});
+const heard = (at: number, b: Partial<SarsatBeacon> = {}) => ({ ...said(b), hz: 406.0372e6, db: 20, bursts: 1, first_s: at, last_s: at });
+const T = 1_796_212_800_000;
 
-const beacon = (more: Partial<SarsatBeacon>): SarsatBeacon => ({
-  at_s: 10, freq_hz: 406.028e6, alert: "distress", beacon: "epirb", country: 211, owner: { kind: "mmsi", value: "211999902" }, placed: true, lat: -10.5, lon: -120.25,
-  within_m: 62, emergency: [], automatic: null, homing: true, altitude_m: null, acknowledged: false, ...more,
+test("a beacon is one thing however often it is heard, and its self-test another", () => {
+  const once = addSarsat(undefined, { beacons: [heard(10, { lat: 48.5, lon: -30.25, within_m: 90 })] }, T);
+  assert.deepEqual([once[0].first, once[0].last, "bursts" in once[0]], [T + 10_000, T + 10_000, false]);
+  // the same report again a second later, then a message that lost its second half
+  const again = addSarsat(once, { beacons: [heard(10, { lat: 48.5, lon: -30.25, within_m: 90 })] }, T);
+  assert.deepEqual(again, once);
+  const later = addSarsat(again, { beacons: [heard(60, { lat: 48.5, lon: -30.3, within_m: 20_000 }), heard(70, { test: true })] }, T);
+  assert.deepEqual(later.map((b) => [b.test, b.lon, b.within_m, b.first, b.last]), [[true, null, null, T + 70_000, T + 70_000], [false, -30.25, 90, T + 10_000, T + 60_000]]);
+  // whichever way round two lists come together
+  const [a, b] = [once, addSarsat(undefined, { beacons: [heard(60)] }, T)];
+  assert.deepEqual(joinSarsat(a, b), joinSarsat(b, a));
 });
 
-test("a beacon heard again keeps its last message", () => {
-  const first = mergeSarsat(undefined, { beacons: [beacon({ alert: "self_test" })], bursts: 1, seconds: 54 }, NOW - 100_000);
-  const next = mergeSarsat(first, { beacons: [beacon({}), beacon({ beacon: "plb", owner: null, lat: null, lon: null })], bursts: 3, seconds: 54 }, NOW);
-  assert.deepEqual(next.beacons.map((b) => [beaconName(b), b.alert, b.count, b.seen]), [
-    ["EPIRB 211999902", "distress", 2, NOW - 44_000],
-    ["PLB", "distress", 1, NOW - 44_000],
-  ]);
+test("who, what and where", () => {
+  const ship = said({ lat: 48.5, lon: -30.25, within_m: 90, nature: ["sinking"] });
+  assert.deepEqual([beaconName(ship), beaconState(ship), ...beaconFacts(ship)], ["MMSI 261123456", "alert", "ship's beacon (EPIRB)", "Poland", "sinking"]);
+  assert.equal(beaconPlace(ship, { lat: 48.5, lon: -30 }), "at 48.5000, -30.2500, 18 km west of you");
+  assert.equal(beaconPlace({ ...ship, within_m: 20_000 }), "48°30′ N, 30°15′ W ±20 km");
+  const aircraft = said({ kind: "elt", mmsi: null, icao: "48ABCD", operator: "ABC", altitude_m: [4000, 4800], automatic: true, cancelled: true });
+  assert.deepEqual([beaconName(aircraft), beaconState(aircraft), ...beaconFacts(aircraft)], ["ICAO 48ABCD", "called off", "aircraft's beacon (ELT)", "Poland", "operator ABC", "altitude 4000–4800 m", "switched on by itself"]);
+  const person = said({ id: "PLB 261 406028", kind: "plb", mmsi: null, test: true, withheld: true });
+  assert.deepEqual([beaconName(person), beaconState(person), ...beaconFacts(person), beaconPlace(person)], ["PLB", "self-test", "personal beacon (PLB)", "Poland", "sends its position", null]);
+  assert.equal(beaconState(said({ kind: "reference" })), null);
 });
 
-test("what a beacon says, in words", () => {
-  assert.deepEqual(beaconFacts(beacon({ emergency: ["sinking"] }), { lat: -10.5, lon: -120.35 }), [
-    "distress alert", "sinking", "Germany", "10°30′ S, 120°15′ W", "11 km east of you", "also on 121.5 MHz",
-  ]);
-  // a person's gives no place
-  assert.deepEqual(beaconFacts(beacon({ beacon: "plb", owner: null, lat: null, lon: null, homing: false })), ["distress alert", "Germany", "sends its position"]);
-  const plane = beacon({ alert: "cancelled", beacon: "elt", owner: { kind: "icao", value: "47ABCD" }, placed: false, lat: null, lon: null, homing: null, altitude_m: [1200, 1600] });
-  assert.deepEqual([beaconName(plane), ...beaconFacts(plane)], ["ELT 47ABCD", "alert cancelled", "Germany", "1200–1600 m up"]);
-  assert.ok(inDistress(beacon({})) && !inDistress(plane));
+test("a copy of the visits has them, unless they make no sense", () => {
+  const visit = (...sarsat: object[]) => ({ id: T, start: T, last: T, sarsat }) as unknown as Visit;
+  const [b] = addSarsat(undefined, { beacons: [heard(10)] }, T);
+  const older: BeaconSaved = { ...b, first: T, last: T };
+  assert.deepEqual(joinVisits(visit(b), visit(older)).sarsat!.map((x) => [x.first, x.last]), [[T, T + 10_000]]);
+  const file = JSON.stringify({ format: "sdretriever-inventory/5", visits: [visit(b), { ...visit({ id: "1", last: T }), id: T + 1 }] });
+  const { rows, unread } = readCopy(file);
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
-test("one flash in the beacons' band is worth a capture", () => {
-  const s = { freq: 406.0e6, freq_lo: 405.95e6, freq_hi: 406.05e6, peak_db: 20, mean_db: 2, activity: 0.02, kind: "bursts" as const, bursts: 1, sweeps: 40, level_db: -60, clock_spur: false, line: false };
-  assert.ok(isSarsat(s));
-  assert.equal(notWorth(s, "hackrf"), null);
-  assert.equal(notWorth({ ...s, freq: 407e6 }, "hackrf"), "brief");
-  // a steady line there is somebody's oscillator
-  assert.ok(!isSarsat({ ...s, kind: "continuous" }));
+test("a flash in their band is worth a minute of it", () => {
+  const flash = { freq: 406.05e6, freq_lo: 406.0e6, freq_hi: 406.1e6, kind: "bursts" };
+  assert.deepEqual([flash, { ...flash, kind: "continuous" }, { ...flash, freq: 405.3e6 }, { ...flash, freq_hi: 406.6e6 }].map(isSarsat), [true, false, false, false]);
 });

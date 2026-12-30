@@ -1,80 +1,120 @@
-// Distress beacons on 406 MHz (dsp/src/sarsat.rs), which the satellites of COSPAS-SARSAT listen for: of ships (EPIRB),
-// aircraft (ELT) and people (PLB). What they said, kept over captures.
-import { countryOfMid } from "./ais.ts";
+// Distress beacons heard in a visit (Cospas-Sarsat, dsp/src/sarsat.rs): whose they are and where. They call the rescue
+// satellites, in the clear, for whoever can hear. Recognition and the monitor add to the same list; mostly the monitor, as
+// a beacon sends for half a second every 50.
+import { flagName } from "./ais.ts";
 import { position } from "./dsc.ts";
-import { tr, trn } from "./i18n.ts";
+import { tr } from "./i18n.ts";
 import { compass, formatDistance, offset } from "./locate.ts";
-import type { SarsatBeacon, SarsatReport } from "./radio/protocol.ts";
+import type { SarsatBeacon, SarsatSummary } from "./radio/protocol.ts";
 
-/** The band, the same everywhere, and nothing else in it. */
-const BAND: [number, number] = [406.0e6, 406.1e6];
-/** Its middle and its width in one narrow capture, for as long as a beacon takes to come round again (47.5–52.5 s). */
-export const SARSAT = { hz: 406.05e6, sampleRate: 125_000, seconds: 54 };
+/** The middle of the beacons' band, 406.0-406.1 MHz, the same all over the world. */
+export const SARSAT_HZ = 406.05e6;
+
+/** The band in one narrow capture, for as long as a beacon takes to come round again (47.5–52.5 s). */
+export const SARSAT = { hz: SARSAT_HZ, sampleRate: 125_000, seconds: 54 };
 
 /** A flash in the beacons' band, as far as the sweep's bins (~100 kHz) can tell. */
 export const isSarsat = (s: { freq: number; freq_lo: number; freq_hi: number; kind: string }) =>
-  s.kind !== "continuous" && s.freq > BAND[0] - 50e3 && s.freq < BAND[1] + 50e3 && s.freq_hi - s.freq_lo <= 400e3;
+  s.kind !== "continuous" && Math.abs(s.freq - SARSAT_HZ) < 100e3 && s.freq_hi - s.freq_lo <= 400e3;
 
-/** Beacons heard here, each with its last message, when that was (ms) and how many captures heard it. */
-export type SarsatHeard = { beacons: (SarsatBeacon & { seen: number; count: number })[]; at: number };
+/** A beacon, and what its last message said; times in ms since the epoch. */
+export type BeaconSaved = SarsatBeacon & { hz: number; first: number; last: number };
 
-const KEEP = 20;
+const KEEP = 100;
 
-const beaconKey = (b: SarsatBeacon) => [b.beacon, b.country, b.owner?.value ?? Math.round(b.freq_hz / 1e3)].join("|");
+/** A self-test and an alert of the same beacon are two things. */
+const same = (a: BeaconSaved, b: BeaconSaved) => a.id === b.id && a.test === b.test;
 
-export function mergeSarsat(old: SarsatHeard | undefined, r: SarsatReport, now: number): SarsatHeard {
-  const by = new Map((old?.beacons ?? []).map((b) => [beaconKey(b), b]));
-  for (const b of r.beacons) {
-    const k = beaconKey(b);
-    by.set(k, { ...b, count: (by.get(k)?.count ?? 0) + 1, seen: Math.round(now - Math.max(0, r.seconds - b.at_s) * 1000) });
+/** One beacon in two states. A message whose second half was lost has a rough position, or none, and stands on what an
+ *  earlier one said. */
+function both(a: BeaconSaved, b: BeaconSaved): BeaconSaved {
+  const [old, now] = b.last >= a.last ? [a, b] : [b, a];
+  const rough = !now.cancelled && (now.within_m ?? Infinity) > (old.within_m ?? Infinity);
+  return {
+    ...now,
+    ...(rough && { lat: old.lat, lon: old.lon, within_m: old.within_m }),
+    operator: now.operator ?? old.operator,
+    first: Math.min(old.first, now.first),
+  };
+}
+
+/** Two lists as one, the latest first. */
+export function joinSarsat(old: BeaconSaved[], now: BeaconSaved[]): BeaconSaved[] {
+  const out = [...old];
+  for (const b of now) {
+    const i = out.findIndex((o) => same(o, b));
+    if (i < 0) out.push(b);
+    else out[i] = both(out[i], b);
   }
-  return { beacons: [...by.values()].sort((a, b) => b.seen - a.seen).slice(0, KEEP), at: now };
+  return out.sort((a, b) => b.last - a.last).slice(0, KEEP);
 }
 
-/** "EPIRB 211999902", "PLB". */
-export function beaconName(b: SarsatBeacon): string {
-  return [b.beacon?.toUpperCase() ?? tr("Beacon"), b.owner?.value].filter(Boolean).join(" ");
+/** Adds what a stream that began at `startedAt` gave so far; the rest may be there already. */
+export function addSarsat(old: BeaconSaved[] | undefined, now: Pick<SarsatSummary, "beacons">, startedAt: number): BeaconSaved[] {
+  const ms = (t: number) => Math.round(startedAt + t * 1000);
+  return joinSarsat(old ?? [], now.beacons.map(({ first_s, last_s, bursts: _, db: __, ...b }) => ({ ...b, first: ms(first_s), last: ms(last_s) })));
 }
 
-const ALERT: Record<SarsatBeacon["alert"], () => string> = {
-  distress: () => tr("distress alert"),
-  self_test: () => tr("self-test"),
-  test: () => tr("test"),
-  calibration: () => tr("the system's own beacon"),
-  security: () => tr("ship under attack"),
-  cancelled: () => tr("alert cancelled"),
+/** Somebody asks for help with it, as far as the message says. */
+export const isAlert = (b: SarsatBeacon) => !b.test && !b.cancelled && b.kind !== "reference";
+
+/** Who it belongs to, or else its number. Not of a person's, which comes without one. */
+export const beaconName = (b: SarsatBeacon): string => (b.kind === "plb" && "PLB") || (b.call ?? b.registration ?? (b.mmsi && `MMSI ${b.mmsi}`) ?? (b.icao && `ICAO ${b.icao}`) ?? b.id);
+
+const KINDS: Record<string, () => string> = {
+  epirb: () => tr("ship's beacon (EPIRB)"),
+  elt: () => tr("aircraft's beacon (ELT)"),
+  plb: () => tr("personal beacon (PLB)"),
+  ssas: () => tr("a ship's silent alarm"),
+  reference: () => tr("reference transmitter"),
 };
 
-const EMERGENCY: Record<SarsatBeacon["emergency"][number], () => string> = {
+const NATURES: Record<string, () => string> = {
   fire: () => tr("fire"),
   flooding: () => tr("flooding"),
   collision: () => tr("collision"),
   grounding: () => tr("aground"),
   listing: () => tr("listing"),
   sinking: () => tr("sinking"),
-  adrift: () => tr("adrift"),
+  disabled: () => tr("disabled and adrift"),
   abandoning: () => tr("abandoning ship"),
   medical: () => tr("medical help needed"),
-  disabled: () => tr("disabled"),
 };
 
-/** Whether somebody may need help. */
-export const inDistress = (b: SarsatBeacon) => b.alert === "distress" || b.alert === "security";
+export const beaconKind = (b: SarsatBeacon): string => (b.kind && KINDS[b.kind]?.()) ?? tr("distress beacon");
 
-/** "distress alert, sinking, Germany, 54°42′ N, 12°24′ E". `home`: where the receiver is, when it is known. */
-export function beaconFacts(b: SarsatBeacon, home: { lat: number; lon: number } | null = null): string[] {
-  const at = b.lat !== null && b.lon !== null ? { lat: b.lat, lon: b.lon } : null;
-  const o = home && at && offset(home, at);
+export function beaconState(b: SarsatBeacon): string | null {
+  if (b.cancelled) return tr("called off");
+  if (b.test) return tr("self-test");
+  return isAlert(b) ? tr("alert") : null;
+}
+
+function altitude([from, to]: [number, number | null]): string {
+  if (to === null) return tr("altitude over {alt} m", { alt: from });
+  return tr("altitude {alt} m", { alt: `${from}–${to}` });
+}
+
+/** What it is, whose, and what happened. */
+export function beaconFacts(b: SarsatBeacon): string[] {
   return [
-    ALERT[b.alert](),
-    ...b.emergency.map((e) => EMERGENCY[e]()),
-    countryOfMid(b.country),
-    at ? position(at.lat, at.lon) : b.placed && tr("sends its position"),
-    o && tr("{distance} {direction} of you", { distance: formatDistance(o.m), direction: compass(o.deg) }),
-    b.altitude_m && (b.altitude_m[1] === null ? tr("above {m} m", { m: b.altitude_m[0] }) : tr("{lo}–{hi} m up", { lo: b.altitude_m[0], hi: b.altitude_m[1] })),
-    b.homing && tr("also on 121.5 MHz"),
-    b.acknowledged && tr("received by the satellites"),
+    beaconKind(b),
+    flagName(b.mid * 1e6),
+    ...b.nature.map((n) => NATURES[n]?.()),
+    b.operator && tr("operator {name}", { name: b.operator }),
+    b.altitude_m && altitude(b.altitude_m),
+    b.withheld && tr("sends its position"),
+    b.automatic === true && tr("switched on by itself"),
+    b.automatic === false && tr("switched on by hand"),
   ].filter((v): v is string => !!v);
 }
 
-export const burstsText = (n: number, beacons: number) => `${trn(n, "{n} burst", "{n} bursts")}, ${trn(beacons, "{n} distress beacon", "{n} distress beacons")}`;
+/** Where it says it is. `home`: where the receiver is, when it is known. */
+export function beaconPlace(b: SarsatBeacon, home: { lat: number; lon: number } | null = null): string | null {
+  if (b.lat === null || b.lon === null) return null;
+  const o = home && offset(home, { lat: b.lat, lon: b.lon });
+  const fine = (b.within_m ?? 0) < 1000;
+  return [
+    fine ? tr("at {lat}, {lon}", { lat: b.lat.toFixed(4), lon: b.lon.toFixed(4) }) : `${position(b.lat, b.lon)} ±${formatDistance(b.within_m!)}`,
+    o && tr("{distance} {direction} of you", { distance: formatDistance(o.m), direction: compass(o.deg) }),
+  ].filter(Boolean).join(", ");
+}

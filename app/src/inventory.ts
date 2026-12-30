@@ -13,9 +13,9 @@ import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard } from "./dsc.ts";
 import { mergeTrunk, type TrunkHeard } from "./mpt1327.ts";
-import { mergeSarsat, type SarsatHeard } from "./sarsat.ts";
 import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
+import { mergeHd, type HdHeard } from "./hdradio.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeAtsc, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
@@ -38,6 +38,8 @@ import type { NavtexMessage } from "./navtex.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import { KEEP_PICTURES, pictureKey, type HeardPicture } from "./pictures.ts";
+import type { SstvPicture } from "./sstv.ts";
+import type { BeaconSaved } from "./sarsat.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -45,7 +47,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 59;
+export const RECOGNITION_VERSION = 63;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -124,13 +126,14 @@ export type Identity = Classification & {
   /** Ships' and coast stations' digital selective calls on channel 70, never a distress position. */
   dsc?: DscHeard;
   mpt1327?: TrunkHeard;
-  sarsat?: SarsatHeard;
   /** Packet radio at 9600 bit/s: stations and whom they sent to. */
   packet?: PacketHeard;
   /** A DRM multiplex: its services, their labels and how their audio is coded. */
   drm?: DrmHeard;
   /** CDR, China's digital radio: beside this FM station, or the signal this is a part of. */
   cdr?: CdrHeard;
+  /** HD Radio in the sidebands of this FM station, or of the station that this is a sideband of. */
+  hd?: HdHeard;
   /** Analogue video, broadcast TV or a camera in FM: its lines, colour and sound. The picture is shown live only (picture.worker.ts) and never kept. */
   video?: VideoReport & { at: number };
   /** Where the symbols lay in the latest capture a decoder read. */
@@ -140,7 +143,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "sarsat" | "packet" | "drm" | "cdr" | "video" | "broadcasts">>;
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">>;
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -193,7 +196,7 @@ export type JournalEvent = {
   /** The visit it happened in (Visit.id). */
   visit?: number;
   at: number;
-  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship" | "alert";
+  kind: "session_start" | "session_end" | "new" | "new_many" | "identified" | "flag" | "appeared" | "gone" | "aircraft" | "device" | "station" | "call" | "sonde" | "ship" | "beacon" | "alert";
   emitterId?: number;
   freq?: number;
   name?: string;
@@ -446,7 +449,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.sarsat || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -470,6 +473,7 @@ export class Inventory {
     this.visits.set(v.id, v);
     this.visit = v;
     this.shelf = this.shelfOf(v.id);
+    this.touchedAt = 0;
     this.lastSave.clear();
     localStorage.setItem(VISIT_KEY, String(v.id));
   }
@@ -480,9 +484,15 @@ export class Inventory {
     await this.db.put("visits", v);
   }
 
-  /** Something was heard in the current visit just now. */
+  private touchedAt = 0;
+
+  /** Something was heard in the current visit just now. Written down now and then: pictures make a visit a megabyte large. */
   private touch() {
-    if (this.visit) void this.updateVisit(this.visit, { last: Date.now() });
+    if (!this.visit) return;
+    this.visit.last = Date.now();
+    if (Math.abs(Date.now() - this.touchedAt) < 10_000) return;
+    this.touchedAt = Date.now();
+    void this.updateVisit(this.visit, {});
   }
 
   /** Deletes a visit other than the current one, with everything heard in it. */
@@ -776,12 +786,12 @@ export class Inventory {
     if (more.gnss?.satellites.length) e.identity.gnss = mergeGnss(old?.gnss, more.gnss, now);
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
-    if (more.sarsat) e.identity.sarsat = mergeSarsat(old?.sarsat, more.sarsat, now);
     if (more.mpt1327) e.identity.mpt1327 = mergeTrunk(old?.mpt1327, more.mpt1327, now);
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
     if (more.drm) e.identity.drm = mergeDrm(old?.drm, more.drm, now);
     if (more.cdr) e.identity.cdr = mergeCdr(old?.cdr, more.cdr, now);
+    if (more.hd) e.identity.hd = mergeHd(old?.hd, more.hd, now);
     if (more.video) e.identity.video = { ...more.video, at: now };
     if (more.constellation) e.identity.constellation = { ...more.constellation, at: now };
     if (more.eye) e.identity.eye = { ...more.eye, at: now };
@@ -962,6 +972,16 @@ export class Inventory {
   /** Radio amateurs heard in the visit, as they stand. */
   async saveHams(hams: HamStation[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), hams });
+  }
+
+  /** The SSTV pictures of a visit: they take a moment to pack, and another one may have begun meanwhile. */
+  async saveSstv(v: Visit, sstv: SstvPicture[]) {
+    await this.updateVisit(v, { last: Math.max(v.last, sstv[0].last), sstv });
+  }
+
+  /** Distress beacons heard in the visit, as they stand. */
+  async saveSarsat(sarsat: BeaconSaved[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), sarsat });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */

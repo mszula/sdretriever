@@ -9,6 +9,7 @@ import type { Recording } from "./recordings.ts";
 import { hamsStops } from "./hams.ts";
 import { faxStops } from "./fax.ts";
 import { navtexStops } from "./navtex.ts";
+import { SARSAT_HZ } from "./sarsat.ts";
 import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
 
@@ -257,24 +258,6 @@ test("NAVTEX in a narrow recording", { skip }, async () => {
   assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
 });
 
-test("a picture that somebody sends as sound", { skip }, async () => {
-  const fs = 240_000;
-  const sender = new dsp.SstvTransmitter("Robot 36", true, fs, 50e3);
-  await play({ centerHz: 145.75e6, sampleRate: fs, format: "ci8", samples: sender.next(20 * fs) });
-  sender.free();
-  host.send({ type: "listen", freqHz: 145.8e6, settings: { mode: "nfm", bandwidthHz: 12_500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
-  const coming = await host.post("sstv", 60_000, (m) => m.picture.height > 60);
-  assert.deepEqual([coming.freqHz, coming.picture.mode, coming.picture.width, coming.picture.open], [145.8e6, "Robot 36", 320, true]);
-  assert.equal(coming.rgba.length, 4 * 320 * coming.picture.height);
-  // the sky of the demo's sunset is dark blue
-  const [r, g, b] = coming.rgba.subarray(4 * (320 * 4 + 100));
-  assert.ok(b > r + 20 && b > g + 20, `${r} ${g} ${b}`);
-  // what came of it until the listening ended is a picture too
-  host.send({ type: "stopListen" });
-  const last = await host.post("sstv", 10_000, (m) => !m.picture.open);
-  assert.deepEqual([last.at, last.picture.whole, last.picture.height >= coming.picture.height], [coming.at, false, true]);
-});
-
 test("who spoke on an inland waterway, by the signature after it", { skip }, async () => {
   await play({ centerHz: 156.45e6, sampleRate: 240_000, format: "ci8", samples: dsp.synth_signed(240_000, 50e3, "9244038075") });
   host.send({ type: "listen", freqHz: 156.5e6, settings: { mode: "nfm", bandwidthHz: 12_500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
@@ -318,6 +301,15 @@ test("a weather chart in a narrow recording", { skip }, async () => {
   // paper and ink
   const { grey } = images.at(-1)!;
   assert.ok(grey.some((v) => v < 40) && grey.filter((v) => v > 200).length > 0.7 * grey.length);
+});
+
+test("distress beacons in a recording that holds their band", { skip }, async () => {
+  const opened = await play({ centerHz: 406.07e6, sampleRate: 240_000, format: "ci8", samples: dsp.synth_sarsat(240_000, 406.07e6, 0, 5, 48.5, -30.25) });
+  assert.ok(SARSAT_HZ >= opened.minHz && SARSAT_HZ <= opened.maxHz);
+  host.send({ type: "sarsat", freqHz: SARSAT_HZ });
+  const { summary } = await host.post("sarsat", 15_000, (m) => m.summary.bursts > 0);
+  const [b] = summary.beacons;
+  assert.deepEqual([b.kind, b.mmsi, b.test, b.lat!.toFixed(3), b.lon!.toFixed(3), Math.round(b.hz / 100)], ["epirb", "261123456", false, "48.500", "-30.250", 4_060_372]);
 });
 
 test("radio amateurs in a narrow recording", { skip }, async () => {

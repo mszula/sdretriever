@@ -601,13 +601,16 @@ mod tests {
     #[test]
     fn nothing_from_pictures() {
         // black and white are two tones, and a line may last as long as some letters
-        for mode in ["Martin 1", "Robot 36", "PD 120"] {
-            let mut tx = crate::sstv::Transmitter::new(mode, false, 96e3, 20e3, 6.0);
+        for name in ["Martin M1", "Robot 36", "PD120"] {
+            let mode = crate::sstv::mode_of(name).unwrap();
+            let sender = crate::sstv::Sender::new(mode, crate::sstv::view(mode.width, mode.height), 1.0);
+            let every = sender.seconds() + 6.0;
+            let mut tx = crate::sstv::Transmitter::new(sender, crate::sstv::Way::Usb, 96e3, 20e3, 1.0, every);
             let mut rx = Receiver::new(96e3, 20e3, Mode::Usb, 2_700.0, Squelch::Off);
             let mut d = Decoder::new(rx.audio_rate);
             for s in 0..150 {
                 d.push(&rx.process(&tx.next(96_000)));
-                assert!(d.text().is_none(), "{mode} at {s} s: {:?}", d.text());
+                assert!(d.text().is_none(), "{name} at {s} s: {:?}", d.text());
             }
         }
     }

@@ -1,25 +1,21 @@
-// Pictures that came over the air, on the Radio comms screen: one as it comes in, those received before, and radio
-// amateurs' (SSTV), which come with listening.
+// Weather charts on the Radio comms screen: one as it comes in, and those received before.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formatFreq } from "../bands.ts";
-import { clock, num, tr, trn } from "../i18n.ts";
-import { pictureKey, rgbaOf, SSTV_CHANNELS, type HeardPicture, type Rgba } from "../pictures.ts";
+import { clock, num, tr } from "../i18n.ts";
+import { pictureKey, rgbaOf, type HeardPicture } from "../pictures.ts";
 import type { FaxImage } from "../radio/protocol.ts";
-import { store, useStore } from "../store.ts";
-import { Channels } from "./parts.tsx";
-import { More, Part } from "./ui.tsx";
+import { More } from "./ui.tsx";
 
 /** As many are shown at once, the rest on request. */
 const LISTED = 6;
 
-export function Canvas({ image }: { image: FaxImage | Rgba }) {
+export function Canvas({ image }: { image: FaxImage }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = canvas.current;
     if (!c || !image.height) return;
     c.width = image.width;
     c.height = image.height;
-    const { rgba } = "rgba" in image ? image : rgbaOf(image);
+    const { rgba } = rgbaOf(image);
     c.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(rgba), image.width, image.height), 0, 0);
   }, [image]);
   return <canvas ref={canvas} />;
@@ -51,7 +47,7 @@ export function Gallery({ saved, label, part, file, earlier }: {
           label={label(p)}
           foot={
             <>
-              {khz(p.hz)} · {[clock(p.at), p.mode, !p.whole && part].filter(Boolean).join(", ")} ·{" "}
+              {khz(p.hz)} · {[clock(p.at), !p.whole && part].filter(Boolean).join(", ")} ·{" "}
               <a href={p.image} download={`${file}-${p.hz / 1e3}kHz-${new Date(p.at).toISOString().slice(0, 16).replace(":", "")}.webp`}>
                 {tr("Save picture")}
               </a>
@@ -72,28 +68,3 @@ export function Gallery({ saved, label, part, file, earlier }: {
 }
 
 export const khz = (hz: number) => `${num(hz / 1e3, hz % 1e3 ? 1 : 0)} kHz`;
-
-export function SstvSection() {
-  useStore();
-  const saved = store.inventory.pictures.filter((p) => p.kind === "sstv");
-  const channels = SSTV_CHANNELS.filter((c) => store.canListen(c.hz));
-  if (!saved.length && !channels.length) return null;
-  return (
-    <Part title={tr("Pictures sent as sound (SSTV)")}>
-      <Channels
-        text={tr("Radio amateurs send them, and now and then the space station. While you listen to one, it is drawn line by line.")}
-        channels={channels.map((c) => {
-          const at = formatFreq(c.hz, 3);
-          return { ...c, name: c.space ? tr("Space station, {freq}", { freq: at }) : at };
-        })}
-      />
-      <Gallery
-        saved={saved}
-        label={(p) => tr("Picture on {freq}", { freq: khz(p.hz) })}
-        part={tr("part of a picture")}
-        file="sstv"
-        earlier={(n) => trn(n, "{n} earlier picture", "{n} earlier pictures")}
-      />
-    </Part>
-  );
-}

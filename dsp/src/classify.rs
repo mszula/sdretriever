@@ -263,7 +263,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // the long, medium and short wave broadcasting bands, 148.5 kHz to 26.1 MHz (DRM's modes A to D; mode E, for
         // VHF, is not read)
         "drm" => &[(0.148, 26.2)],
-        "cdr" => &[(87.0, 108.5)],
+        "cdr" | "hd_radio" => &[(87.0, 108.5)],
         "am_broadcast" => &[(0.148, 26.2)],
         // analogue TV from band I to the top of UHF, and amateur TV in AM on 23 cm
         "analog_tv" => &[(41.0, 960.0), (1240.0, 1300.0)],
@@ -290,6 +290,9 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "wpan" => &[(2400.0, 2485.0)],
         // India and Europe; the Americas, Australia and East Asia
         "zwave" => &[(865.0, 870.0), (908.0, 927.0)],
+        // India, Europe, Russia; the Americas, Asia and the Pacific
+        "sigfox" => &[(865.0, 869.0), (902.0, 902.4), (920.6, 923.5)],
+        "elrs" => &[(423.0, 438.5), (862.9, 870.0), (902.3, 927.7)],
         // paging: low VHF, VHF, UHF, and the narrowband PCS and paging bands of 900 MHz
         "pocsag" | "flex" => &[(25.0, 54.0), (66.0, 88.0), (136.0, 175.0), (400.0, 512.0), (901.0, 902.0), (929.0, 932.0), (940.0, 941.0)],
         // North America's end-of-train channel (and the head's)
@@ -298,7 +301,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // the satellites' band of 137-138 MHz
         "meteor_lrpt" | "orbcomm" => &[(137.0, 138.0)],
         // analogue two-way radio: CB and low VHF, VHF with marine, 1.25 m, UHF with PMR and FRS, 800/900 MHz, 23 cm
-        "fm_voice" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
+        "fm_voice" | "sstv" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
         // ICAO's DME band
         "dme" | "tacan" => &[(960.0, 1215.0)],
         "iridium" => &[(1616.0, 1626.5)],
@@ -320,7 +323,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -485,14 +488,6 @@ pub fn confirm_dsc(c: &mut Classification, r: &crate::dsc::Report) {
     c.evidence.push(ev_d("dsc_calls", r.calls.len() as f32, stations.len().to_string()));
 }
 
-/// Distress beacons: bursts whose synchronisation and BCH codes held.
-pub fn confirm_sarsat(c: &mut Classification, r: &crate::sarsat::Report) {
-    c.class = "sarsat";
-    c.family = "voice";
-    c.confidence = 0.99;
-    c.evidence.push(ev_d("sarsat_bursts", r.bursts as f32, r.beacons.len().to_string()));
-}
-
 /// What rescuers home in on: a tone that slides one way, over and over.
 pub fn confirm_homing(c: &mut Classification, b: &crate::homing::Beacon) {
     c.class = "homing";
@@ -516,6 +511,15 @@ pub fn confirm_cdr(c: &mut Classification, r: &crate::cdr::Report) {
     c.family = "broadcast";
     c.confidence = 0.99;
     c.evidence.push(ev_d("cdr_subframes", r.subframes as f32, r.subframes_total.to_string()));
+}
+
+/// One of HD Radio's sidebands, found apart from the FM station between them: its station information passed the CRC.
+pub fn confirm_hd_radio(c: &mut Classification, r: &crate::hdradio::Station) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_") && e.key != "modulation");
+    c.class = "hd_radio";
+    c.family = "broadcast";
+    c.confidence = 0.99;
+    c.evidence.push(ev("hd_blocks", r.blocks as f32));
 }
 
 /// Packet radio at 9600 bit/s: AX.25 frames, descrambled, whose FCS held.
@@ -561,6 +565,23 @@ pub fn confirm_zwave(c: &mut Classification, r: &crate::zwave::Report) {
     c.evidence.push(ev_d("zwave_frames", r.networks.iter().map(|n| n.frames).sum::<u32>() as f32, r.networks.len().to_string()));
 }
 
+/// Sigfox: frames whose CRC held, from the devices named in them.
+pub fn confirm_sigfox(c: &mut Classification, r: &crate::sigfox::Report) {
+    c.class = "sigfox";
+    c.family = "data";
+    c.confidence = 0.99;
+    let devices: std::collections::BTreeSet<u32> = r.messages.iter().map(|m| m.id).collect();
+    c.evidence.push(ev_d("sigfox_frames", r.messages.iter().map(|m| m.copies.len()).sum::<usize>() as f32, devices.len().to_string()));
+}
+
+/// ExpressLRS: packets whose CRCs agree on where they started from.
+pub fn confirm_elrs(c: &mut Classification, r: &crate::elrs::Report) {
+    c.class = "elrs";
+    c.family = "data";
+    c.confidence = 0.99;
+    c.evidence.push(ev("elrs_packets", r.links.iter().map(|l| l.packets).sum::<usize>() as f32));
+}
+
 /// LoRa: a run of upchirps, the sync word and downchirps (nothing else chirps like that); a header whose checksum
 /// held, or a whole packet with a good CRC, makes it certain.
 pub fn confirm_lora(c: &mut Classification, r: &crate::lora::Report) {
@@ -592,6 +613,15 @@ pub fn confirm_eot(c: &mut Classification, r: &crate::eot::Report) {
     c.family = "voice";
     c.confidence = 0.99;
     c.evidence.push(ev_d("eot_packets", r.packets as f32, r.units.len().to_string()));
+}
+
+/// A distress beacon: bursts whose code held, and what sent the last.
+pub fn confirm_sarsat(c: &mut Classification, r: &crate::sarsat::Report) {
+    c.class = "sarsat";
+    c.family = "voice";
+    c.confidence = 0.99;
+    let bursts: u32 = r.beacons.iter().map(|b| b.bursts).sum();
+    c.evidence.push(ev_d("sarsat_bursts", bursts as f32, r.beacons.last().map_or(String::new(), |b| if b.beacon.kind == Some("plb") { "PLB".into() } else { b.beacon.id.clone() })));
 }
 
 /// UAT: aircraft frames and ground uplinks whose Reed–Solomon code held.
@@ -638,6 +668,14 @@ pub fn confirm_fm_voice(c: &mut Classification, r: &crate::nfm::Report) {
         c.evidence.push(ev("fm_speech", r.rhythm));
     }
     c.evidence.push(ev("deviation_khz", r.deviation_khz));
+}
+
+/// SSTV: a sound that is a single tone, with the pulses of one of its modes.
+pub fn confirm_sstv(c: &mut Classification, r: &crate::sstv::Report) {
+    c.class = "sstv";
+    c.family = "voice";
+    c.confidence = 0.97;
+    c.evidence.push(ev_d("sstv_pulses", r.pulses as f32, r.mode.to_string()));
 }
 
 /// DME or TACAN: pulse pairs of the width and spacing ICAO gives, on a channel of the DME band.
