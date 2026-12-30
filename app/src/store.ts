@@ -338,6 +338,8 @@ export type Listening = {
   dab?: DabStatus | null;
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
+  /** DAB: the last picture that a station sent, and which one. */
+  slide?: { sid: string | null; image: Blob };
 };
 
 /** A finished recording of what the receiver played, to download. */
@@ -1797,6 +1799,11 @@ class Store {
         // started without a station (the ensemble's names were not read yet): the first with audio, once known
         const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
+        break;
+      }
+      case "dabSlide": {
+        const l = this.snap.listening;
+        if (l?.radio === id && l.settings.mode === "dab") this.set({ listening: { ...l, slide: { sid: m.sid, image: m.image } } });
         break;
       }
       case "listenRds": {

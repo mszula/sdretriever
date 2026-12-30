@@ -574,23 +574,39 @@ let chain: ListenChain | DabChain | null = null;
 const rds = () => (rdsClient ??= new RdsClient());
 
 /** The demo's DAB clips (public/demo): AAC for the DAB+ stations, Layer II for the MP2 one. */
-let dabClips: Promise<[Uint8Array, Uint8Array]> | null = null;
+let dabClips: Promise<[Uint8Array, Uint8Array, Uint8Array]> | null = null;
 const clip = (name: string) =>
   fetch(`/demo/${name}`)
     .then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0)))
     .then((b) => new Uint8Array(b))
     .catch(() => new Uint8Array(0));
 
+/** The picture that the demo's DAB stations send: a wave on the scale, few colours so that it takes few bytes. */
+async function dabPicture(): Promise<Uint8Array> {
+  if (typeof OffscreenCanvas === "undefined") return new Uint8Array(0);
+  const c = new OffscreenCanvas(320, 240);
+  const g = c.getContext("2d");
+  if (!g) return new Uint8Array(0);
+  g.fillStyle = "#1d1026";
+  g.fillRect(0, 0, 320, 240);
+  g.fillStyle = "#f2b632";
+  for (let i = 0; i < 20; i++) {
+    const h = Math.round(90 * Math.abs(Math.sin(i * 0.55)) * Math.exp(-(((i - 9.5) / 8) ** 2))) + 6;
+    g.fillRect(12 + i * 15, 120 - h, 9, 2 * h);
+  }
+  return new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+}
+
 /** A demo DAB ensemble streamed at real-time pace into the DAB chain (the scene's blocks 12A and 12D). */
 async function listenDab(freqHz: number, settings: ListenSettings) {
   const token = ++dabToken;
-  dabClips ??= Promise.all([clip("dab-aac.bin"), clip("dab-mp2.bin")]);
-  const [aac, mp2] = await dabClips;
+  dabClips ??= Promise.all([clip("dab-aac.bin"), clip("dab-mp2.bin"), dabPicture()]);
+  const [aac, mp2, picture] = await dabClips;
   // stopped or replaced while the clips loaded
   if (token !== dabToken) return;
   const which = Math.abs(freqHz - 229.072e6) < Math.abs(freqHz - 223.936e6) ? 1 : 0;
   const fs = 2_048_000;
-  const tx = new DabDemo(which, 0, aac, mp2, 11);
+  const tx = new DabDemo(which, 0, aac, mp2, picture, 11);
   const c = new DabChain(fs, freqHz, freqHz, settings, post);
   chain = c;
   const chunk = 131_072;

@@ -194,7 +194,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | Signal | Source | Example |
 |---|---|---|
 | FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), and from the TMC traffic service what its messages tell of | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
-| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, transmitters by their TII | `dab.rs`, `dab_audio.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
+| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, the pictures sent with them, transmitters by their TII | `dab.rs`, `dab_audio.rs`, `dab_mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
@@ -219,6 +219,8 @@ The card shows them while the station says an item is running, and only once eve
 have been checked on synthetic signals only.
 
 DAB audio is decoded by the browser through WebCodecs. The crate only delivers the access units and Layer II frames.
+The pictures of a slideshow (MOT) come from the programme's own data (X-PAD), one piece with each frame of sound, so a
+picture takes from seconds to a minute. Those sent in a packet channel of their own are not read.
 
 All transmitters of a DAB network send the same signal on the same frequency, but each fills the null symbol of every
 other frame with a few carrier pairs of its own: its TII (EN 300 401, clause 14.8). The comb of pairs is the SubId,

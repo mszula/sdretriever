@@ -73,6 +73,8 @@ export class DabChain {
       }
     }
     if (lens.length && this.codec) this.decode(bytes, lens, this.codec);
+    const slide = this.l.take_slide();
+    if (slide) this.post({ type: "dabSlide", sid: this.settings.dabSid ?? null, image: new Blob([Uint8Array.from(slide)], { type: this.l.slide_type() }) });
   }
 
   private decode(bytes: Uint8Array, lens: Uint32Array, c: DabCodec) {
