@@ -732,7 +732,7 @@
 141304.883 usb: 7 commands, 6 reads, 21b3e08ef6
 141364.121 rds.worker type=mpx samples=[Float32Array 52432]
 141364.121 rds.worker type=iq cs8=[Uint8Array 262144]
-141364.121 post type=listenRds station=null powerDb=-17.79 open=true
+141364.121 post type=listenRds station=null powerDb=-17.78 open=true
 141364.121 usb: 0 commands, 1 reads, bc8778db6a
 141421.608 rds.worker type=mpx samples=[Float32Array 52428]
 141421.608 rds.worker type=iq cs8=[Uint8Array 262144]
@@ -2003,7 +2003,7 @@
 300818.015 post type=live start=194 values=[Float32Array 80]
 300818.015 rds.worker type=mpx samples=[Float32Array 52428]
 300818.015 rds.worker type=iq cs8=[Uint8Array 262144]
-300818.015 post type=listenRds station=null powerDb=-17.78 open=true
+300818.015 post type=listenRds station=null powerDb=-17.77 open=true
 300818.015 usb: 0 commands, 1 reads, bc8778db6a
 300875.503 rds.worker type=mpx samples=[Float32Array 52428]
 300875.503 rds.worker type=iq cs8=[Uint8Array 262144]
@@ -2042,7 +2042,7 @@
 301392.892 post type=live start=194 values=[Float32Array 80]
 301392.892 rds.worker type=mpx samples=[Float32Array 52428]
 301392.892 rds.worker type=iq cs8=[Uint8Array 262144]
-301392.892 post type=listenRds station=null powerDb=-17.78 open=true
+301392.892 post type=listenRds station=null powerDb=-17.77 open=true
 301392.892 usb: 0 commands, 1 reads, bc8778db6a
 301450.380 rds.worker type=mpx samples=[Float32Array 52428]
 301450.380 rds.worker type=iq cs8=[Uint8Array 262144]

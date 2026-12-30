@@ -586,7 +586,7 @@ mod tests {
             assert_eq!(frames[0].bytes, psdu);
             assert_eq!(frames[0].rate_mbps, mbps);
             let n = network_of(&frames[0]).unwrap();
-            assert_eq!(n.ssid.as_deref(), Some("Dom pod lipą"));
+            assert_eq!(n.ssid.as_deref(), Some("Lindenhöhe"));
         }
     }
 

@@ -1179,7 +1179,7 @@ pub mod synth {
             fm: true,
             slogan: "Pop FM, now in digital".into(),
             message: "The station that is not there".into(),
-            programs: vec![program(9, "Demo", "Zespol Testowy"), program(14, "Cyclic Prefix", "The Subcarriers")],
+            programs: vec![program(9, "Demo", "The Test Signals"), program(14, "Cyclic Prefix", "The Subcarriers")],
             ..SynthStation::example()
         }
     }

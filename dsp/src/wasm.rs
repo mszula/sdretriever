@@ -1620,12 +1620,12 @@ impl FmListener {
 #[wasm_bindgen]
 pub fn synth_fm(fs: f64, seconds: f64, offsets: &[f64], ids: &[u32], seed: u32) -> Vec<u8> {
     const NAMES: [(&str, &str, u16, u8); 6] = [
-        ("RADIO 1 ", "Wiadomosci o pelnej godzinie", 0x3201, 1),
-        ("POP FM  ", "Teraz gra: Zespol Testowy - Demo", 0x3202, 10),
-        ("ROCK 99 ", "Rockowy wieczor do polnocy", 0x3203, 11),
-        ("KLASYKA ", "Chopin - Nokturn Es-dur op. 9", 0x3204, 14),
-        ("MIASTO  ", "Korki na obwodnicy, objazd przez centrum", 0x3205, 3),
-        ("JAZZ FM ", "Jazz na dobranoc", 0x3206, 24),
+        ("RADIO 1 ", "News every hour, on the hour", 0x3201, 1),
+        ("POP FM  ", "Now playing: The Test Signals - Demo", 0x3202, 10),
+        ("ROCK 99 ", "Rock until midnight", 0x3203, 11),
+        ("CLASSIC ", "Chopin - Nocturne in E flat, Op. 9", 0x3204, 14),
+        ("CITY FM ", "Slow traffic on the ring road", 0x3205, 3),
+        ("JAZZ FM ", "Jazz for a good night", 0x3206, 24),
     ];
     let stations: Vec<crate::rds_synth::SynthStation> = offsets
         .iter()
@@ -1635,8 +1635,8 @@ pub fn synth_fm(fs: f64, seconds: f64, offsets: &[f64], ids: &[u32], seed: u32) 
             // RT+ marks the artist (4) and title (1) where the text names them; the first station's broadcaster
             // has two more programmes (EON), and the city's own station traffic messages
             let tags = match pi {
-                0x3202 => vec![(4, 11, 14), (1, 28, 4)],
-                0x3204 => vec![(4, 0, 6), (1, 9, 20)],
+                0x3202 => vec![(4, 13, 16), (1, 32, 4)],
+                0x3204 => vec![(4, 0, 6), (1, 9, 25)],
                 _ => Vec::new(),
             };
             let others = if pi == 0x3201 { vec![(0x3211, "RADIO 2 ".into()), (0x3221, "RADIO 3 ".into())] } else { Vec::new() };

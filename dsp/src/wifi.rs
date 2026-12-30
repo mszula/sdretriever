@@ -645,15 +645,15 @@ pub fn modulate(raw: &[u8]) -> Vec<Complex32> {
 /// Access points of the demo: a home network, a hidden one and a guest network on a virtual BSSID.
 pub fn demo_aps(channel: u8) -> Vec<SynthAp> {
     vec![
-        SynthAp { bssid: [0x50, 0xC7, 0xBF, 0x12, 0x34, 0x56], ssid: "Dom pod lipą".into(), channel, security: "wpa2/wpa3", level: 0.35, phase_ms: 13.0, elements: Vec::new() },
-        SynthAp { bssid: [0x52, 0xC7, 0xBF, 0x12, 0x34, 0x57], ssid: "Dom pod lipą — goście".into(), channel, security: "open", level: 0.35, phase_ms: 41.0, elements: Vec::new() },
+        SynthAp { bssid: [0x50, 0xC7, 0xBF, 0x12, 0x34, 0x56], ssid: "Lindenhöhe".into(), channel, security: "wpa2/wpa3", level: 0.35, phase_ms: 13.0, elements: Vec::new() },
+        SynthAp { bssid: [0x52, 0xC7, 0xBF, 0x12, 0x34, 0x57], ssid: "Lindenhöhe — guests".into(), channel, security: "open", level: 0.35, phase_ms: 41.0, elements: Vec::new() },
         SynthAp { bssid: [0xD8, 0x07, 0xB6, 0xAA, 0xBB, 0xCC], ssid: String::new(), channel, security: "wpa2", level: 0.08, phase_ms: 77.0, elements: Vec::new() },
     ]
 }
 
 /// The demo's other channel: one café network, WPA3 only.
 pub fn demo_cafe(channel: u8) -> Vec<SynthAp> {
-    vec![SynthAp { bssid: [0x9C, 0x53, 0x22, 0x0F, 0xE1, 0x70], ssid: "Kawiarnia Retriever".into(), channel, security: "wpa3", level: 0.2, phase_ms: 55.0, elements: Vec::new() }]
+    vec![SynthAp { bssid: [0x9C, 0x53, 0x22, 0x0F, 0xE1, 0x70], ssid: "Café Retriever".into(), channel, security: "wpa3", level: 0.2, phase_ms: 55.0, elements: Vec::new() }]
 }
 
 /// A drone's Remote ID beacon on the demo's channel, 600 m north-east of a place and coming back.
@@ -752,7 +752,7 @@ mod tests {
         let r = report(&x, FS, 0.0).expect("report");
         assert_eq!(r.networks.len(), 3, "{r:?}");
         let home = r.networks.iter().find(|n| n.bssid == "50:c7:bf:12:34:56").unwrap();
-        assert_eq!(home.ssid.as_deref(), Some("Dom pod lipą"));
+        assert_eq!(home.ssid.as_deref(), Some("Lindenhöhe"));
         assert_eq!(home.security, "wpa2/wpa3");
         assert_eq!(home.channel, Some(6));
         assert_eq!(home.country.as_deref(), Some("PL"));
@@ -781,7 +781,7 @@ mod tests {
             .collect();
         let r = report(&y, FS, 1.5e6).expect("report");
         assert_eq!(r.networks.len(), 1, "{r:?}");
-        assert_eq!(r.networks[0].ssid.as_deref(), Some("Dom pod lipą"));
+        assert_eq!(r.networks[0].ssid.as_deref(), Some("Lindenhöhe"));
     }
 
     #[test]
