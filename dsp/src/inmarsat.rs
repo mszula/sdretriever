@@ -509,11 +509,11 @@ impl Carrier {
         loop {
             let from = self.next.map_or(self.gone as f64, |n| (n - margin).max(self.gone as f64));
             let to = self.next.map_or(from + 1.1 * frame, |n| n + frame + margin);
-            let (a, b) = ((from - self.gone as f64) as usize, (to - self.gone as f64) as usize);
-            if b > self.y.len() {
+            let index = |at: f64| (at - self.gone as f64) as usize;
+            if index(to) > self.y.len() {
                 return;
             }
-            let Some((s, f)) = demodulate(&self.y[a..b], self.rate) else { return };
+            let Some((s, f)) = demodulate(&self.y[index(from)..index(to)], self.rate) else { return };
             let place = |k: usize| from.floor() + s.at.get(k).copied().unwrap_or_else(|| s.at[0] + k as f64 * symbol);
             let found = if self.next.is_some() { find(&s.soft, 0, 2 * MARGIN) } else { find(&s.soft, 0, FRAME) };
             self.next = match found {
@@ -531,13 +531,23 @@ impl Carrier {
                 // it begins in what is still to come
                 Some((o, _)) => Some(place(o)),
                 None => {
-                    (self.failed, self.going) = (self.failed + 1, None);
-                    self.lost += (self.frames > 0) as u32;
+                    // where samples went missing the frames moved, and one of them begins in the frame before this place
+                    let moved = self.next.and_then(|n| {
+                        let back = (n - frame + margin).max(self.gone as f64);
+                        let (s, _) = demodulate(&self.y[index(back)..index(to)], self.rate)?;
+                        let (o, _) = find(&s.soft, 0, ((n - margin - back).max(0.0) / symbol) as usize)?;
+                        Some(back.floor() + s.at[o])
+                    });
+                    self.failed += 1;
+                    if moved.is_none() {
+                        self.going = None;
+                        self.lost += (self.frames > 0) as u32;
+                    }
                     // the clock keeps the place for a while; without one, on to what hasn't been looked at
-                    self.next.map(|n| n + frame).filter(|_| self.failed < 3)
+                    moved.or(self.next.map(|n| n + frame).filter(|_| self.failed < 3))
                 }
             };
-            let keep = self.next.map_or(from + 0.5 * frame, |n| n - margin);
+            let keep = self.next.map_or(from + 0.5 * frame, |n| n - frame);
             let drop = ((keep - self.gone as f64).max(0.0) as usize).min(self.y.len());
             self.y.drain(..drop);
             self.gone += drop as u64;
@@ -1067,6 +1077,20 @@ mod tests {
         iq[from..].iter_mut().for_each(|v| *v = -*v);
         let l = listen(&iq);
         assert_eq!(l.summary.messages.iter().map(|m| m.whole).collect::<Vec<_>>(), [true]);
+    }
+
+    #[test]
+    fn samples_that_went_missing() {
+        // in the middle of the frame before the message, which is lost with them, and at its very end, where it can still
+        // be read and only the next one isn't where the clock has it
+        for (at, seconds, lost) in [(2.5, 3.0, 1), (2.95, 0.4, 0)] {
+            let mut iq = on_air(&after_a_while(&WARNING), 1, heard_at(0.0, 53.0));
+            let from = ((0.3 + at * FRAME_S) * FS) as usize;
+            iq.drain(from..from + (seconds * FS) as usize);
+            let l = listen(&iq);
+            assert_eq!(l.summary.messages.iter().map(|m| (m.text.as_str(), m.whole)).collect::<Vec<_>>(), [(TEXT.trim(), true)], "{at}");
+            assert_eq!(l.summary.on_air[0].lost, lost, "{at}");
+        }
     }
 
     #[test]

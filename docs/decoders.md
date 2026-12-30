@@ -1050,8 +1050,11 @@ rectangle (IMO, MSC.1/Circ.1364). A message is sent again six minutes later, and
 filled in; until then the text has `[…]` there. Messages and calls to one ship, which share the channel, and FleetNET,
 which is for subscribers, are passed over. No public standard describes the frame, so that part follows three open
 decoders that agree (inmarsatc, inmarsat-sniffer, xng). On synthetic signals it holds an offset of 31 kHz, drift and a
-clock 25 ppm off, and in noise a whole message comes through down to 0.2 dB of Es/N0; at -0.7 dB pieces are missing. It
-hasn't been checked on a real signal yet. It takes an antenna for 1.5 GHz with an amplifier, pointed at the satellite.
+clock 25 ppm off, and in noise a whole message comes through down to 0.2 dB of Es/N0; at -0.7 dB pieces are missing.
+Samples that went missing move the frames, and their new place is found without losing another one. On a public recording
+of the Atlantic's east from 2008 all four whole frames are read, every packet in them is right, and their numbers agree
+with the time in the warning they carry; with noise added the warning still comes through at 0 dB of Es/N0. It hasn't
+been tried on a radio yet: that takes an antenna for 1.5 GHz with an amplifier, pointed at the satellite.
 
 Coast stations also draw: weather charts for ships come as pictures on short waves, a line at a time, ten minutes each
 (WMO-No. 386). The frequency is the shade, 400 Hz up from the middle of the channel for white and 400 Hz down for black,
