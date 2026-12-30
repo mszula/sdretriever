@@ -1077,7 +1077,7 @@ one more it is sent three times in a row, 0.392 s for all. Later generations of 
 
 `ale.rs` listens to the same sound, up to 125 Hz off the dial. The Golay code alone finds something in every third word of
 noise, so a word has to be there in its tones: 29 of the 49 have to be exactly those that it would be sent with, where
-noise has 14 and never had more than 24, and a transmission needs two words in step. A steady tone looks the same three
+noise has 14 and never had more than 25, and a transmission needs two words in step. A steady tone looks the same three
 times over too, so what has one tone 33 times or more is no word. Each transmission is a line in the words of the standard:
 `TO Q1TEST, THIS IS Q0TEST`, and `THIS WAS` when the station wants no answer. A \* stands where a part is missing, also when
 the end of an address couldn't be read. When a fade takes that end away altogether nothing shows it, and the address is

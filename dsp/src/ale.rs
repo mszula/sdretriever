@@ -11,21 +11,21 @@
 
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use rustfft::num_complex::Complex32;
-use rustfft::{Fft, FftPlanner};
 
 use crate::filter::{RealDecimator, lowpass};
 use crate::written::{Pages, Text};
 
-/// The sound is brought down to this, about, so that a tone takes so many samples; it is looked at so many times in one.
-const RATE: f64 = 8_000.0;
-const TONE: usize = 64;
+/// Tones a second, and how many times the sound is looked at in one.
+const BAUD: f64 = 125.0;
 const TIMES: usize = 4;
-/// The spectrum of a tone has a place every 31.25 Hz: the lowest tone's, how far the next one is, and how far off the
-/// station may be.
-const FFT: usize = 256;
+/// The sound is brought down to about this, its own rate over a whole number.
+const RATE: f64 = 8_000.0;
+/// The strength of a tone is taken every so many Hz: at the lowest one, the next one and so on, and at so many places on
+/// both sides, as the station may be off.
+const PLACE_HZ: f64 = 31.25;
 const LOWEST: usize = 24;
 const NEXT: usize = 8;
 const OFF: usize = 4;
@@ -38,7 +38,7 @@ const STEP: u64 = (WORD * TIMES) as u64;
 
 /// How alike the three copies have to be to read them, 1 when they are the same (one in a hundred is that in noise), and
 /// how many of the 49 tones have to be those that the word would be sent with: for a word anywhere, and for one where the
-/// next is expected. In noise 14 are, and up to 24 in fourteen thousand words.
+/// next is expected. In noise 14 are, and up to 25 in fourteen thousand words.
 const ALIKE: f32 = 0.72;
 const SURE: u32 = 29;
 const EXPECTED: u32 = 26;
@@ -165,8 +165,12 @@ impl Transmission {
 
 pub struct Decoder {
     low: RealDecimator,
+    rate: f64,
+    /// The latest sound, and where in it the next look begins.
     sound: Vec<f32>,
-    fft: Arc<dyn Fft<f32>>,
+    from: f64,
+    /// A wave as long as a tone for each frequency that is looked at, from the lowest up.
+    waves: Vec<Vec<Complex32>>,
     /// The latest looks, and how many there were.
     looks: VecDeque<Look>,
     now: u64,
@@ -179,34 +183,39 @@ pub struct Decoder {
 impl Decoder {
     pub fn new(fs: f64) -> Decoder {
         let step = ((fs / RATE).round() as usize).max(1);
-        let mut pages = Pages::new("ale", fs / step as f64 * TIMES as f64 / TONE as f64, APART_HZ);
+        let rate = fs / step as f64;
+        let mut pages = Pages::new("ale", BAUD * TIMES as f64, APART_HZ);
         pages.over_s = PAUSE_S;
+        let wave = |place: usize| {
+            let turn = -TAU * place as f64 * PLACE_HZ / rate;
+            (0..(rate / BAUD).round() as usize).map(|i| Complex32::from_polar(1.0, (turn * i as f64) as f32)).collect()
+        };
         Decoder {
-            low: RealDecimator::new(lowpass(12 * step + 1, 3_200.0, fs), step), sound: Vec::new(), fft: FftPlanner::new().plan_fft_forward(FFT),
+            low: RealDecimator::new(lowpass(12 * step + 1, 3_200.0, fs), step), rate, sound: Vec::new(), from: 0.0,
+            waves: (LOWEST - OFF..=LOWEST + 7 * NEXT + OFF).map(wave).collect(),
             looks: VecDeque::new(), now: 0, best: None, coming: None, pages,
         }
     }
 
     pub fn push(&mut self, sound: &[f32]) {
         self.low.process(sound, &mut self.sound);
-        let sound = std::mem::take(&mut self.sound);
-        let mut from = 0;
-        while from + TONE <= sound.len() {
-            self.look(&sound[from..from + TONE]);
+        while self.look() {
             self.listen();
-            from += TONE / TIMES;
         }
-        self.sound = sound[from..].to_vec();
+        let gone = (self.from as usize).min(self.sound.len());
+        self.sound.drain(..gone);
+        self.from -= gone as f64;
         self.pages.tidy(self.now);
     }
 
-    /// The tones in the latest part of the sound.
-    fn look(&mut self, sound: &[f32]) {
-        let mut x = [Complex32::default(); FFT];
-        x.iter_mut().zip(sound).for_each(|(x, &v)| x.re = v);
-        self.fft.process(&mut x);
+    /// Takes the tones in the next part of the sound; false when it isn't there yet.
+    fn look(&mut self) -> bool {
+        let from = self.from.round() as usize;
+        let Some(sound) = self.sound.get(from..from + self.waves[0].len()) else { return false };
+        self.from += self.rate / BAUD / TIMES as f64;
+        let there: Vec<f32> = self.waves.iter().map(|w| w.iter().zip(sound).map(|(w, &v)| w * v).sum::<Complex32>().norm()).collect();
         let look = std::array::from_fn(|place| {
-            let tones: [f32; 8] = std::array::from_fn(|k| x[LOWEST - OFF + place + k * NEXT].norm());
+            let tones: [f32; 8] = std::array::from_fn(|k| there[place + k * NEXT]);
             let bits = std::array::from_fn(|b| {
                 let most = |one: u8| tones.iter().zip(BITS).filter(|(_, t)| t >> (2 - b) & 1 == one).fold(0f32, |a, (v, _)| a.max(*v));
                 let (one, zero) = (most(1), most(0));
@@ -221,6 +230,7 @@ impl Decoder {
         if self.looks.len() > STEP as usize + 2 * (NEAR + LATE) as usize {
             self.looks.pop_front();
         }
+        true
     }
 
     /// The three copies of a word that would end with look `at` on top of each other, and how alike they are.
@@ -325,8 +335,8 @@ impl Decoder {
     fn write(&mut self) {
         let Some(t) = self.coming.take() else { return };
         let Some(line) = said(&t.words) else { return };
-        let page = self.pages.of((t.place as f64 - OFF as f64) * RATE / FFT as f64, RATE / TONE as f64, t.at);
-        page.text.shift_hz = NEXT as f64 * RATE / FFT as f64;
+        let page = self.pages.of((t.place as f64 - OFF as f64) * PLACE_HZ, BAUD, t.at);
+        page.text.shift_hz = NEXT as f64 * PLACE_HZ;
         if !page.text.text.is_empty() {
             page.text.text.push('\n');
         }
@@ -500,16 +510,16 @@ fn transmission(line: &str, scan: usize) -> Vec<Word> {
 
 impl Sender {
     pub fn new(lines: &[&str], scan: usize, pause_s: f64, fs: f64) -> Sender {
-        let quiet = (pause_s * RATE / TONE as f64) as usize;
+        let quiet = (pause_s * BAUD) as usize;
         let tones = lines.iter().flat_map(|l| {
             let words = transmission(l, scan);
             words.iter().flat_map(tones).map(Some).chain(std::iter::repeat_n(None, quiet)).collect::<Vec<_>>()
         });
-        Sender { tones: tones.collect(), step: RATE / TONE as f64 / fs, at: 0.0, fs, phase: 0.0 }
+        Sender { tones: tones.collect(), step: BAUD / fs, at: 0.0, fs, phase: 0.0 }
     }
 
     pub fn seconds(&self) -> f64 {
-        self.tones.len() as f64 * TONE as f64 / RATE
+        self.tones.len() as f64 / BAUD
     }
 
     /// The angle of the next samples `off_hz` from where a dial would be; None in a pause.
@@ -530,21 +540,31 @@ mod tests {
     use super::*;
     use crate::ofdm::synth::Rng;
 
-    const FS: f64 = 24_000.0;
+    /// What the app's receiver gives when the radio runs at 2.28 MS/s: no whole number of samples in a tone.
+    const FS: f64 = 23_750.0;
 
     /// The sound of the stations, each tone with an amplitude of 0.1, in noise that many dB under them in 3 kHz. Fades take
     /// 16 dB, once in so many seconds.
     fn sound(lines: &[&str], scan: usize, seconds: f64, off_hz: f64, snr_db: f64, fades_s: f64, seed: u64) -> Vec<f32> {
+        sound_at(FS, lines, scan, seconds, off_hz, snr_db, fades_s, seed)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sound_at(fs: f64, lines: &[&str], scan: usize, seconds: f64, off_hz: f64, snr_db: f64, fades_s: f64, seed: u64) -> Vec<f32> {
         let mut g = Rng(seed);
-        let mut s = Sender::new(lines, scan, 1.3, FS);
-        let noise = (0.005 / 10f64.powf(snr_db / 10.0) * (FS / 2.0) / 3_000.0).sqrt() as f32;
-        let sent = s.next((seconds * FS) as usize, off_hz);
-        let strength = |i: usize| if fades_s > 0.0 { 0.15 + 0.85 * (TAU / 2.0 * i as f64 / FS / fades_s).sin().abs() as f32 } else { 1.0 };
+        let mut s = Sender::new(lines, scan, 1.3, fs);
+        let noise = (0.005 / 10f64.powf(snr_db / 10.0) * (fs / 2.0) / 3_000.0).sqrt() as f32;
+        let sent = s.next((seconds * fs) as usize, off_hz);
+        let strength = |i: usize| if fades_s > 0.0 { 0.15 + 0.85 * (TAU / 2.0 * i as f64 / fs / fades_s).sin().abs() as f32 } else { 1.0 };
         sent.iter().enumerate().map(|(i, p)| p.map_or(0.0, |p| 0.1 * strength(i) * p.sin() as f32) + noise * g.gauss()).collect()
     }
 
     fn read(x: &[f32]) -> Vec<Text> {
-        let mut d = Decoder::new(FS);
+        read_at(FS, x)
+    }
+
+    fn read_at(fs: f64, x: &[f32]) -> Vec<Text> {
+        let mut d = Decoder::new(fs);
         x.chunks(2_400).for_each(|part| d.push(part));
         d.end();
         d.take()
@@ -575,6 +595,16 @@ mod tests {
         assert_eq!((bits[0], bits[2], bits[4]), (0, 1, 0), "the kind");
         assert_eq!(bits[1], (w.bits() >> 11 & 1) as u8);
         assert_eq!((bits[48], &bits[..49], &bits[49..98]), (0, &bits[98..], &bits[98..]));
+    }
+
+    /// Radios and recordings have many rates, and few of them end in a round one here.
+    #[test]
+    fn at_any_rate() {
+        let sent = ["Q0TEST!", "Q1TEST>Q2TEST"];
+        for fs in [23_437.5, 2e6 / 84.0, 24_000.0, 25_000.0, 25_600.0, 48_000.0] {
+            let got = read_at(fs, &sound_at(fs, &sent, 6, Sender::new(&sent, 6, 1.3, fs).seconds(), -100.0, -7.0, 0.0, 5));
+            assert_eq!(got.iter().map(|t| &t.text[..]).collect::<Vec<_>>(), ["THIS WAS Q0TEST\nTO Q2TEST, THIS IS Q1TEST"], "{fs}");
+        }
     }
 
     #[test]
@@ -672,13 +702,8 @@ mod tests {
             let mut best: Option<(u32, u32, Word)> = None;
             for _ in 0..200 {
                 let x: Vec<f32> = s.next(FS as usize, 0.0).iter().map(|p| db.map_or(0.0, |_| 0.1 * p.unwrap().sin() as f32) + noise * g.gauss()).collect();
-                let mut low = Vec::new();
-                d.low.process(&x, &mut low);
-                for x in low.chunks_exact(TONE / TIMES) {
-                    d.sound.extend_from_slice(x);
-                    let from = d.sound.len().saturating_sub(TONE);
-                    let x = d.sound[from..].to_vec();
-                    d.look(&x);
+                d.low.process(&x, &mut d.sound);
+                while d.look() {
                     // the word comes again and again, so one of these is in step
                     if let Some(c) = d.copies(d.now, OFF).filter(|_| db.is_some() || d.now % 7 == 0) {
                         let (word, there) = d.word(d.now, OFF, 0.0).unwrap();
