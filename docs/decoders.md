@@ -815,6 +815,7 @@ real one.
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
+| ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
@@ -884,6 +885,14 @@ keeps a call only when its format agrees in two copies and the check character h
 distress), what is proposed and the working channel. A distress alert, and the relays and acknowledgements that follow
 it, also say where the ship is, to a minute of arc, and when it was there. It has been checked on synthetic calls
 only, and on the recordings here for false finds.
+
+On Europe's inland waterways a ship's radio signs whatever is said on it, on any VHF channel, when the button is let go:
+ATIS (EN 300 698-1, annexes B and C), 0.3 s built like a digital selective call with 121 for its kind. Ten digits stand
+for the ship: a 9, its country, the second letter of its call sign as a number, and the number in the call sign.
+`atis.rs` listens to the sound of whatever is played in narrow FM, with the reader of `dsc.rs`. The first letter of a call
+sign isn't sent, so `atis.ts` puts it there where the country leaves one choice; the table of those was written from
+memory, after the ITU's blocks of call signs. A ship that AIS has heard is called by its name. Checked on the standard's
+own example and on synthetic signals, from 12 dB over the noise in the channel; no real ship has been heard yet.
 
 Distress beacons send half a second every 50 s on 406.0–406.1 MHz, which has nothing else in it anywhere: EPIRBs of
 ships, ELTs of aircraft and PLBs that people carry, for the satellites of COSPAS-SARSAT (C/S T.001). A burst is 160 ms of

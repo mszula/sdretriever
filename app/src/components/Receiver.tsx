@@ -16,6 +16,8 @@ import { Canvas } from "./HeardPictures.tsx";
 import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
 
 const MIN_HZ = 1e6;
+/** How long the ship that spoke last is shown. */
+const SIGNED_FOR_MS = 60_000;
 const MAX_HZ = 6e9;
 /** The range of the level scale, dB full scale. */
 const LEVEL_LO = -110;
@@ -188,6 +190,7 @@ function Tuner({ l }: { l: Listening }) {
         <b>{state}</b>
         {wide && l.station?.rt && <span>{l.station.rt.trim()}</span>}
         {!wide && <span>{l.picture?.open ? tr("a picture is coming in ({mode})", { mode: l.picture.mode }) : modeInfo(s.mode).label}</span>}
+        {l.signed && Date.now() - l.signed.at < SIGNED_FOR_MS && <span>{tr("Ship {name}", { name: [l.signed.ship, l.signed.country].filter(Boolean).join(", ") })}</span>}
         {l.warning && l.warning.until > Date.now() && <span className="warning">{l.warning.text}</span>}
       </div>
       <StopKey />

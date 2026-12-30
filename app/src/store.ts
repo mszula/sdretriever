@@ -42,6 +42,7 @@ import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
 import { isSarsat, SARSAT } from "./sarsat.ts";
 import { GNSS_BANDS, gnssCaptures, type GnssBand } from "./satellites.ts";
+import { readSignature, signedName } from "./atis.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -353,6 +354,8 @@ export type Listening = {
   picture?: Rgba & { mode: string; open: boolean };
   /** The last warning whose data came with the sound, and until when it holds (ms). */
   warning?: { text: string; until: number };
+  /** The ship that spoke last, by the signature after its words, and when (ms). */
+  signed?: { ship: string; country: string | null; at: number };
   /** The whole airband: the channel that plays, Hz. */
   air?: number | null;
 };
@@ -1272,6 +1275,7 @@ class Store {
     this.aprsBase.clear();
     this.aisBase = undefined;
     this.aisLogged.clear();
+    this.signedLogged.clear();
     this.freshLook();
     for (const r of Object.values(this.snap.radios)) {
       this.setRadio(r.id, { signals: [], held: [], row: undefined, lines: [], mean: undefined, max: undefined, floor: undefined, sweeps: 0, progress: 0 });
@@ -1914,6 +1918,18 @@ class Store {
           const text = sameText(a, now);
           this.set({ listening: { ...this.snap.listening!, warning: { text, until: endsAt(a, now) } } });
           if (!isDrill(a)) this.tell([{ kind: "warning", key: sameKey(a), title: tr("Public warning"), text }], e);
+        }
+        break;
+      }
+      case "signed": {
+        const l = this.snap.listening;
+        if (l?.radio !== id) break;
+        for (const sign of m.ids) {
+          const signed = { ship: signedName(sign, this.inventory.visit?.ais), country: readSignature(sign).country, at: Date.now() };
+          this.set({ listening: { ...this.snap.listening!, signed } });
+          if (this.signedLogged.has(sign)) continue;
+          this.signedLogged.add(sign);
+          void this.log({ at: Date.now(), kind: "ship", name: signed.ship, detail: ["ATIS", signed.country].filter(Boolean).join(", "), freq: l.freqHz, family: "voice" });
         }
         break;
       }
@@ -2774,7 +2790,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
@@ -3582,6 +3598,8 @@ class Store {
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
   private aisBase: AisHeard | undefined;
   private aisLogged = new Set<number>();
+  /** The same of the ships that signed what they said (ATIS). */
+  private signedLogged = new Set<string>();
   private aisSavedAt = 0;
 
   /** Decodes AIS on both its channels; the sweep pauses meanwhile. */
@@ -4195,6 +4213,7 @@ class Store {
     this.aprsBase.clear();
     this.aisBase = undefined;
     this.aisLogged.clear();
+    this.signedLogged.clear();
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1, journalVersion: this.snap.journalVersion + 1, skyHeard: null, vdl2Heard: null });
   }
 

@@ -13,7 +13,7 @@ use serde::Serialize;
 
 /// Channel 70, the same everywhere.
 pub const CHANNEL_HZ: f64 = 156.525e6;
-const BAUD: f64 = 1200.0;
+pub(crate) const BAUD: f64 = 1200.0;
 /// The higher tone is B (0), the lower Y (1).
 const B_HZ: f64 = 2100.0;
 const Y_HZ: f64 = 1300.0;
@@ -191,12 +191,35 @@ fn strength(x: &[f32], rate: f64, f: f64, len: usize) -> Vec<f32> {
     (0..x.len().saturating_sub(len)).map(|i| (re[i + len] - re[i]).hypot(im[i + len] - im[i]) as f32).collect()
 }
 
+/// The characters of one sequence, its error-check character agreeing.
+pub(crate) struct Sequence {
+    /// Its phasing, seconds from the start of the sound.
+    pub at_s: f64,
+    pub format: u8,
+    /// Between the format specifier and the end of sequence.
+    pub content: Vec<u8>,
+    pub eos: u8,
+}
+
 /// Calls in the channel `offset_hz` from the centre of a capture.
 pub fn scan(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Call> {
     if fs < 30e3 || offset_hz.abs() + 12.5e3 > fs / 2.0 {
         return Vec::new();
     }
     let (rate, freq, _) = crate::fm::discriminate(iq, fs, offset_hz, 8e3, 24e3);
+    let mut out: Vec<Call> = Vec::new();
+    for s in sequences(&freq, rate, &FORMATS) {
+        let Some(call) = parse(s.format, &s.content, s.eos).map(|c| Call { at_s: s.at_s, ..c }) else { continue };
+        if !out.iter().any(|c| Call { at_s: c.at_s, ..call.clone() } == *c && (c.at_s - call.at_s).abs() < 0.1) {
+            out.push(call);
+        }
+    }
+    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
+    out
+}
+
+/// The sequences that begin with one of `formats` in the sound of a channel, each as often as a bit phase finds it.
+pub(crate) fn sequences(freq: &[f32], rate: f64, formats: &[u8]) -> Vec<Sequence> {
     let spb = rate / BAUD;
     let len = spb.round() as usize;
     if freq.len() < 40 * len {
@@ -215,7 +238,7 @@ pub fn scan(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Call> {
         })
         .collect();
     let (sb, sy) = (strength(&audio, rate, B_HZ, len), strength(&audio, rate, Y_HZ, len));
-    let mut out: Vec<Call> = Vec::new();
+    let mut out: Vec<Sequence> = Vec::new();
     let phases = 8.min(len);
     for ph in 0..phases {
         let start = ph as f64 * spb / phases as f64;
@@ -234,31 +257,27 @@ pub fn scan(iq: &[Complex32], fs: f64, offset_hz: f64) -> Vec<Call> {
                 p += 1;
                 continue;
             }
-            match read(&at, p) {
-                Some((mut call, end)) => {
-                    call.at_s = (start + p as f64 * spb) / rate;
-                    if !out.iter().any(|c| Call { at_s: c.at_s, ..call.clone() } == *c && (c.at_s - call.at_s).abs() < 0.1) {
-                        out.push(call);
-                    }
+            match read(&at, p, formats) {
+                Some((s, end)) => {
+                    out.push(Sequence { at_s: (start + p as f64 * spb) / rate, ..s });
                     p = end;
                 }
                 None => p += 1,
             }
         }
     }
-    out.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
     out
 }
 
-/// The call whose phasing starts at bit `p`, and the bit after it, when its error-check character agrees.
-fn read(at: &impl Fn(usize) -> Option<u8>, p: usize) -> Option<(Call, usize)> {
+/// The sequence whose phasing starts at bit `p`, and the bit after it, when its error-check character agrees.
+fn read(at: &impl Fn(usize) -> Option<u8>, p: usize, formats: &[u8]) -> Option<(Sequence, usize)> {
     let dx = |k: usize| at(p + 20 * k);
     let rx = |k: usize| at(p + 20 * k + 10);
     // a character is sent in the DX position, and again four characters later in the RX one
     let char_at = |d: usize| dx(d).or(rx(d + 2));
     // the format specifier, sent twice in each position: two copies that agree
     let copies = [dx(6), dx(7), rx(8), rx(9)];
-    let format = FORMATS.into_iter().find(|f| copies.iter().filter(|c| **c == Some(*f)).count() >= 2)?;
+    let format = formats.iter().copied().find(|f| copies.iter().filter(|c| **c == Some(*f)).count() >= 2)?;
     let mut content = Vec::new();
     let mut d = 8;
     let eos = loop {
@@ -277,7 +296,7 @@ fn read(at: &impl Fn(usize) -> Option<u8>, p: usize) -> Option<(Call, usize)> {
     if sum != ecc {
         return None;
     }
-    Some((parse(format, &content, eos)?, p + 20 * (d + 4)))
+    Some((Sequence { at_s: 0.0, format, content, eos }, p + 20 * (d + 4)))
 }
 
 /// For recognition: calls in a capture centred on `center_hz`, if there were any.

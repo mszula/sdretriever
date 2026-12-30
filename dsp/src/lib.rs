@@ -8,6 +8,7 @@ pub mod airband;
 pub mod ais;
 pub mod am;
 pub mod aprs;
+pub mod atis;
 pub mod atsc;
 pub mod atsc_data;
 pub mod avs;

@@ -90,7 +90,11 @@ export class ListenChain {
     if (l instanceof FmListener) this.rds().push(l.take_mpx());
     const alerts = l.take_alerts() as SameAlert[] | undefined;
     if (alerts) this.post({ type: "same", alerts });
-    if (l instanceof NarrowListener) this.pictures(l);
+    if (l instanceof NarrowListener) {
+      this.pictures(l);
+      const ids = l.take_signed();
+      if (ids.length) this.post({ type: "signed", ids });
+    }
     this.pending.push(a);
     this.pendingLen += a.length;
     if (this.pendingLen >= l.audio_rate() * CHUNK_S) this.flush();

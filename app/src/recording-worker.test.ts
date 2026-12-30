@@ -275,6 +275,12 @@ test("a picture that somebody sends as sound", { skip }, async () => {
   assert.deepEqual([last.at, last.picture.whole, last.picture.height >= coming.picture.height], [coming.at, false, true]);
 });
 
+test("who spoke on an inland waterway, by the signature after it", { skip }, async () => {
+  await play({ centerHz: 156.45e6, sampleRate: 240_000, format: "ci8", samples: dsp.synth_signed(240_000, 50e3, "9244038075") });
+  host.send({ type: "listen", freqHz: 156.5e6, settings: { mode: "nfm", bandwidthHz: 12_500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  assert.deepEqual((await host.post("signed", 20_000)).ids, ["9244038075"]);
+});
+
 test("a weather chart in a narrow recording", { skip }, async () => {
   const station = new dsp.FaxTransmitter(48_000);
   const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });

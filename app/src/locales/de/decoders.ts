@@ -297,6 +297,7 @@ export const decoders: Dict = {
   "Weather charts": "Wetterkarten",
 
   // components/HeardPictures.tsx, Receiver.tsx
+  "Ship {name}": "Schiff {name}",
   "a picture is coming in ({mode})": "ein Bild kommt herein ({mode})",
   "Picture sent as sound": "Als Ton gesendetes Bild",
   "Pictures sent as sound (SSTV)": "Als Ton gesendete Bilder (SSTV)",

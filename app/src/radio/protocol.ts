@@ -172,11 +172,13 @@ export type FromRadio =
   /** The same of a sound that the browser decodes (MPEG audio, AAC): frames end to end, `meta` two numbers a frame
    *  (length, presentation time in µs or NaN). */
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
-  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
   /** A picture in what is being listened to, as it stands: it began `at` (ms since the epoch). */
   | { type: "sstv"; freqHz: number; at: number; picture: SstvPicture; rgba: Uint8ClampedArray<ArrayBuffer> }
+  /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
+  | { type: "signed"; ids: string[] }
+  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
   | { type: "listenRds"; station: RdsStation | null; powerDb: number; open: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */

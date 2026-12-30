@@ -1592,6 +1592,9 @@ pub struct NarrowListener {
     rx: crate::receiver::Receiver,
     same: SameEar,
     sstv: crate::sstv::Decoder,
+    /// In FM: who spoke, on Europe's inland waterways.
+    atis: Option<crate::atis::Decoder>,
+    signed: Vec<String>,
     /// The picture that was asked about last (take_picture).
     picture: Vec<u8>,
 }
@@ -1637,7 +1640,8 @@ impl NarrowListener {
         let rx = crate::receiver::Receiver::new(fs, offset_hz, m, bandwidth_hz, squelch_of(squelch, level_db));
         let same = SameEar::new(rx.audio_rate);
         let sstv = crate::sstv::Decoder::new(rx.audio_rate);
-        Ok(Self { rx, same, sstv, picture: Vec::new() })
+        let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
+        Ok(Self { rx, same, sstv, atis, signed: Vec::new(), picture: Vec::new() })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1648,7 +1652,15 @@ impl NarrowListener {
         let sound = self.rx.process(&cs8_to_complex(cs8));
         self.same.hear(&sound);
         self.sstv.push(&sound);
+        if let Some(d) = &mut self.atis {
+            self.signed.extend(d.push(&sound).into_iter().map(|s| s.id));
+        }
         sound
+    }
+
+    /// The signatures of ships (`atis::Signature`) heard since the last call.
+    pub fn take_signed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.signed)
     }
 
     /// The headers of warnings heard since the last call (`same::Alert`), undefined for none.
@@ -1693,6 +1705,12 @@ impl NarrowListener {
     pub fn is_open(&self) -> bool {
         self.rx.is_open()
     }
+}
+
+/// A ship that says something for a second in FM and signs it (ATIS), as cs8; `id` has ten digits.
+#[wasm_bindgen]
+pub fn synth_signed(fs: f64, offset_hz: f64, id: &str) -> Vec<u8> {
+    to_cs8(&crate::atis::spoken(fs, offset_hz, id))
 }
 
 /// The demo's radio amateurs that send pictures: one after another in `mode` ("Robot 36"), in FM or USB, as cs8.

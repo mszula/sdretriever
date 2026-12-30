@@ -68,8 +68,9 @@ const called = (iso: string | null | undefined) => iso ? new Intl.DisplayNames([
 
 export const flagName = (mmsi: number): string | null => called(flagOf(mmsi));
 
-/** The country of three digits, as they stand in an MMSI. */
-export const countryOfMid = (mid: number): string | null => called(COUNTRY.get(String(mid)));
+/** The country of three digits, as they stand in an MMSI: its name, and its ISO code. */
+export const countryOfMid = (mid: number): string | null => called(isoOfMid(mid));
+export const isoOfMid = (mid: number): string | undefined => COUNTRY.get(String(mid));
 
 /** Search and rescue beacons: a transponder in a life raft, on a person overboard, on a sinking ship. */
 export const isBeacon = (s: AisMessage) => /^97[024]/.test(mmsiText(s.mmsi));
