@@ -100,6 +100,7 @@ pub mod rs;
 pub mod rs41;
 pub mod rtl_sweep;
 pub mod sarsat;
+pub mod sigfox;
 pub mod sonde;
 pub mod sstv;
 pub mod sweep;

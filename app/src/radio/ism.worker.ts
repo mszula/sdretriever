@@ -1,17 +1,18 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
 // message on the seam is not lost), through rtl_433 at the frequency asked for, LoRa across the whole stretch, and
-// Wireless M-Bus meters, Z-Wave networks and aircraft on ADS-L when their channels are in it. In 2.4 GHz: Zigbee,
+// Wireless M-Bus meters, Z-Wave networks, Sigfox devices and aircraft on ADS-L when their channels are in it. In 2.4 GHz: Zigbee,
 // Thread and Bluetooth Classic in whole stretches, one at a time.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { adsl_scan, btc_scan, ism_cu8, lora_scan, meter_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { adsl_scan, btc_scan, ism_cu8, lora_scan, meter_scan, sigfox_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
 import { btcEvents } from "../btc.ts";
 import { adslEvents } from "../gliders.ts";
 import { cutShort, loraEvents, loraSpan } from "../lora.ts";
 import { meterEvents } from "../meters.ts";
 import { PULSES } from "../pulses.ts";
+import { sigfoxEvents, sigfoxKey, sigfoxSpans } from "../sigfox.ts";
 import { wpanEvents } from "../zigbee.ts";
 import { zwaveEvents } from "../zwave.ts";
-import type { AdslReport, BtcReport, IsmEvent, LoraPacket, MeterTelegram, WpanReport, ZwaveReport } from "./protocol.ts";
+import type { AdslReport, BtcReport, IsmEvent, LoraPacket, MeterTelegram, SigfoxReport, WpanReport, ZwaveReport } from "./protocol.ts";
 import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.ts";
 
 export type ToIsm =
@@ -29,6 +30,8 @@ const OVERLAP_S = 2;
 /** Meters in modes T and C: one channel, 868.95 MHz, and about 100 kHz each side of it. */
 const METERS_HZ = 868.95e6;
 const METERS_HALF_HZ = 150e3;
+/** The three transmissions of a Sigfox message are done within this. */
+const SIGFOX_S = 10;
 const ready = init();
 let cfg: { sampleRate: number; offsetHz: number; freqHz: number } | null = null;
 let pending: Uint8Array[] = [];
@@ -92,6 +95,7 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   const hearsMeters = Math.abs(METERS_HZ - centerHz) + METERS_HALF_HZ < 0.5 * c.sampleRate;
   const meters = hearsMeters ? (meter_scan(data, c.sampleRate, centerHz) as MeterTelegram[]) : [];
   const zwave = zwave_scan(data, c.sampleRate, centerHz) as ZwaveReport | null;
+  const sigfox = sigfox_scan(data, c.sampleRate, centerHz) as SigfoxReport | null;
   const adsl = adsl_scan(data, c.sampleRate, centerHz) as AdslReport | null;
   // when the decoders heard something, with some room: a telegram is a few milliseconds long. Aircraft get less room,
   // as each sends every second and would hide the rest
@@ -100,13 +104,15 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
     ...packets.map(loraSpan).map(([a, b]): [number, number] => [a - 0.1, b + 0.1]),
     ...meters.map((t) => around(t.at_s)),
     ...(zwave?.networks ?? []).map((n) => around(n.first_s)),
+    ...(sigfox?.messages ?? []).flatMap(sigfoxSpans),
     ...(adsl?.times ?? []).map((at) => around(at, 0.02)),
   ];
-  const own = (evs: IsmEvent[], from: string) => {
+  // `within`: a message may come again up to this much later, s
+  const own = (evs: IsmEvent[], from: string, id: (ev: Rtl433Event) => string = deviceKey, within = 0.05) => {
     for (const ev of evs as Rtl433Event[]) {
-      const key = `${from}|${deviceKey(ev)}`;
+      const key = `${from}|${id(ev)}`;
       const at = Number(ev.at_s);
-      if (recent.some((r) => r.key === key && Math.abs(r.at - at) < 0.05)) continue;
+      if (recent.some((r) => r.key === key && Math.abs(r.at - at) < within)) continue;
       recent.push({ key, at });
       fresh.push({ ...ev, at_s: at });
     }
@@ -115,9 +121,10 @@ async function decodePiece(c: NonNullable<typeof cfg>, data: Uint8Array, startS:
   own(loraEvents(packets, centerHz, startS), "lora");
   own(meterEvents(meters, centerHz, startS), "meter");
   if (zwave) own(zwaveEvents(zwave, startS), "zwave");
+  if (sigfox) own(sigfoxEvents(sigfox, startS), "sigfox", sigfoxKey, SIGFOX_S);
   if (adsl) own(adslEvents(adsl, startS), "adsl");
   for (const ev of events) {
-    // the pulse analyser sees LoRa's chirps, the meters' telegrams, Z-Wave and ADS-L as an unknown transmitter
+    // the pulse analyser sees LoRa's chirps, the meters' telegrams, Z-Wave, Sigfox and ADS-L as an unknown transmitter
     if (ev.model === PULSES && spans.some(([a, b]) => eventSeconds(ev) >= a && eventSeconds(ev) <= b)) continue;
     const at = startS + eventSeconds(ev);
     const key = deviceKey(ev) + JSON.stringify({ ...ev, time: null, rssi: null, snr: null, noise: null, repeats: null });

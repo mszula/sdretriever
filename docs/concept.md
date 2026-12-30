@@ -217,6 +217,7 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | BLE | 2402-2480 | devices, manufacturer, Find My, what sensors measure | our own (`ble.rs`, `ble_sensors.rs`) | H | exists |
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), channels, occupancy | gr-ieee802-11 | H | medium |
 | Z-Wave | 865-869, 908-926 | networks (home ID), number of devices; what devices say without encryption, shown only locally or for your own network | our own (`zwave.rs`, `zwave_data.rs`) | R H | exists, checked on synthetic signals |
+| Sigfox | 865-869, 902.2, 920.8-923.3 | devices (number), messages, whether they wait for a reply; the bytes shown only locally or for your own device | our own (`sigfox.rs`), after the open specification renard | R H | exists, checked on synthetic signals and published frames |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
 | Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |
@@ -327,7 +328,8 @@ neighbour's meter on screen. The decoder reads the two volume registers; the int
 build (for the developer's own use) or, in the published build, for a meter the user has marked as their own. Every other
 meter stays metadata only. The app has no server, so no reading leaves the machine that heard it in any case. Meters with
 real encryption keep their readings. Meters that send the common format in the clear are read behind the same gate, and so
-are Z-Wave devices and the Bluetooth sensors that tell whether somebody is at home.
+are Z-Wave devices and the Bluetooth sensors that tell whether somebody is at home. So are the bytes that Sigfox devices
+send: nothing in them says whether they come from a meter, a door or a weather station.
 
 Vehicles on 5.9 GHz say where they are ten times a second, under names that change every few minutes so that nobody can
 be followed. We keep to that: the app shows the last position a capture heard and keeps neither names nor a trail.

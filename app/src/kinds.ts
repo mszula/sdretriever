@@ -9,6 +9,7 @@ import { isLora } from "./lora.ts";
 import { isMeter } from "./meters.ts";
 import { PULSES } from "./pulses.ts";
 import type { FromRadio, Identified, IsmEvent } from "./radio/protocol.ts";
+import { isSigfox } from "./sigfox.ts";
 import { isWpan } from "./zigbee.ts";
 import { isZwave } from "./zwave.ts";
 
@@ -47,6 +48,7 @@ function deviceKind(ev: IsmEvent): string | null {
   if (isMeter(ev)) return "wmbus";
   if (isWpan(ev)) return "wpan";
   if (isZwave(ev)) return "zwave";
+  if (isSigfox(ev)) return "sigfox";
   if (isBtc(ev)) return "btc";
   return isAdsl(ev) ? "adsl" : "ism_device";
 }

@@ -501,6 +501,7 @@ struct Identified {
     wpan: Option<crate::wpan::Report>,
     /// Z-Wave networks nearer to this target than to any other in the capture.
     zwave: Option<crate::zwave::Report>,
+    sigfox: Option<crate::sigfox::Report>,
     nbiot: Option<crate::nbiot::Cell>,
     /// Bluetooth Classic connections nearer to this target than to any other in the capture.
     btc: Option<crate::btc::Report>,
@@ -586,6 +587,7 @@ impl Identified {
             ais: None,
             wpan: None,
             zwave: None,
+            sigfox: None,
             nbiot: None,
             btc: None,
             adsl: None,
@@ -643,6 +645,7 @@ impl Identified {
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wpan.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.zwave.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.sigfox.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.uat.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.v2x.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.dab.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -738,6 +741,27 @@ fn zwave_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], wid
     out
 }
 
+/// Sigfox messages in a capture, each with the target its first transmission is on.
+fn sigfox_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::sigfox::Report>> {
+    let mut out = vec![None; offsets.len()];
+    let near = |i: usize, at: f64| ((offsets[i] - at).abs() - widths[i] / 2.0).max(0.0);
+    // a hundred hertz or six, though what the sweep saw may be a few of its bins wide
+    let could = |(off, w): (&f64, &f64)| *w < 100e3 && crate::sigfox::in_range(center_hz + off - w / 2.0, center_hz + off + w / 2.0);
+    if !offsets.iter().zip(widths).any(could) {
+        return out;
+    }
+    let Some(r) = crate::sigfox::scan(iq, fs, center_hz) else { return out };
+    for m in r.messages {
+        let at = m.freq_hz - center_hz;
+        let Some(i) = (0..offsets.len()).min_by(|&a, &b| near(a, at).total_cmp(&near(b, at))).filter(|&i| near(i, at) < 20e3) else { continue };
+        out[i].get_or_insert(crate::sigfox::Report { messages: Vec::new(), constellation: None }).messages.push(m);
+    }
+    for r in out.iter_mut().flatten() {
+        r.constellation = crate::sigfox::constellation(&r.messages);
+    }
+    out
+}
+
 /// Bluetooth Classic connections in a capture from the 2.4 GHz band, each with the target nearest to one of the
 /// channels it was heard on: they hop over the whole band, so a connection has no place of its own.
 fn btc_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::btc::Report>> {
@@ -818,6 +842,7 @@ impl Identifier {
         let tv = multiplex(&iq, fs, center_hz);
         let mut wpans = wpan_reports(&iq, fs, center_hz, offsets, widths);
         let mut zwaves = zwave_reports(&iq, fs, center_hz, offsets, widths);
+        let mut sigfoxes = sigfox_reports(&iq, fs, center_hz, offsets, widths);
         let mut btcs = btc_reports(&iq, fs, center_hz, offsets, widths);
         let mut adsls = adsl_reports(&iq, fs, center_hz, offsets, widths);
         // as wide as the app has a narrow target at most (NARROW_MAX_HZ in store.ts)
@@ -1166,13 +1191,17 @@ impl Identifier {
             if let Some(r) = &zwave {
                 classify::confirm_zwave(&mut classification, r);
             }
-            let adsl = adsls[i].take().filter(|_| meters.is_none() && zwave.is_none());
+            let sigfox = sigfoxes[i].take().filter(|_| meters.is_none() && zwave.is_none());
+            if let Some(r) = &sigfox {
+                classify::confirm_sigfox(&mut classification, r);
+            }
+            let adsl = adsls[i].take().filter(|_| meters.is_none() && zwave.is_none() && sigfox.is_none());
             if let Some(r) = &adsl {
                 classify::confirm_adsl(&mut classification, r);
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || packet.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -1297,6 +1326,10 @@ impl Identifier {
                     let best = zwave.as_ref().and_then(|r| r.networks.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
                     (best.map(|n| n.freq_hz), None)
                 }
+                "sigfox" => {
+                    let best = sigfox.as_ref().and_then(|r| r.messages.iter().max_by(|a, b| a.snr_db.total_cmp(&b.snr_db)));
+                    (best.map(|m| m.freq_hz), None)
+                }
                 "nbiot" => {
                     let f0 = nbiot.as_ref().map(|c| c.freq_hz);
                     (f0, f0)
@@ -1358,7 +1391,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, sigfox, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2454,6 +2487,13 @@ pub fn zwave_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValu
     report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Sigfox messages in a cs8 stretch centred on `center_hz` (the device monitor); null when none.
+#[wasm_bindgen]
+pub fn sigfox_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let report = crate::sigfox::scan_cs8(cs8, fs, center_hz);
+    report.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// Aircraft on ADS-L in a cs8 stretch centred on `center_hz` (the device monitor); null when none.
 #[wasm_bindgen]
 pub fn adsl_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
@@ -2680,6 +2720,17 @@ pub fn synth_packet(fs: f64, offset_hz: f64, t0: f64, seconds: f64, seed: u32) -
 pub fn add_zwave(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
     let mut x = cs8_to_complex(cs8);
     crate::zwave::add_demo(&mut x, fs, center_hz, t0);
+    for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
+        b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+        b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
+    }
+}
+
+/// The demo's Sigfox sensor, added onto a cs8 buffer the same way.
+#[wasm_bindgen]
+pub fn add_sigfox(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
+    let mut x = cs8_to_complex(cs8);
+    crate::sigfox::add_demo(&mut x, fs, center_hz, t0);
     for (b, v) in cs8.chunks_exact_mut(2).zip(&x) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
@@ -4000,6 +4051,22 @@ mod demo_tests {
         }
         assert_eq!(is(&out[3]), ("fm_broadcast", Some(centre - 500e3), None));
         assert_ne!(out[4].classification.class, "hd_radio");
+    }
+
+    /// A Sigfox frame at 600 Bd in a short capture goes to the narrow signal it is, and not to its neighbour.
+    #[test]
+    fn sigfox_is_read_in_a_capture() {
+        let (fs, centre) = (4e6, 902.7e6);
+        let mut x = cs8_to_complex(&synth_ism(fs, 1e9, 0.0, 0.6, 4));
+        let p = crate::sigfox::made_up(0x0012_ABCD, 300, &[0x10, 0x20], false);
+        let tx = crate::sigfox::Tx { bits: crate::sigfox::bits_of(&p, 0), baud: 600.0, offset_hz: -531e3, drift: 0.0, amp: 0.1 };
+        tx.add_to(&mut x, fs, -0.2);
+        let out = Identifier::new().identified(&to_cs8(&x), fs, centre, &[-530e3, -600e3], &[8e3, 8e3], vec!["a".into(), "b".into()]);
+        assert_eq!((out[0].classification.class, out[0].classification.family), ("sigfox", "data"), "{:?}", out[0].classification);
+        let m = &out[0].sigfox.as_ref().unwrap().messages[0];
+        assert_eq!((m.id, m.seq, m.payload.as_slice()), (0x0012_ABCD, 300, &[0x10, 0x20][..]));
+        assert!((out[0].freq_hz.unwrap() - (centre - 531e3)).abs() < 10.0);
+        assert!(out[1].sigfox.is_none());
     }
 
     /// Analogue TV in a UHF channel's capture names every piece of the channel; an FPV camera on 5.8 GHz in a wide

@@ -129,8 +129,8 @@ function readings(e: Entry): string {
   if (i.ism?.devices.length) {
     const ds = i.ism.devices;
     return ds.length === 1
-      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks and aircraft have the identity in them (classLabel)
-        [!["lora", "wmbus", "wpan", "zwave", "adsl"].includes(i.class) && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
+      ? // the names of LoRa nodes, meters, Zigbee and Z-Wave networks, Sigfox devices and aircraft have the identity in them (classLabel)
+        [!["lora", "wmbus", "wpan", "zwave", "sigfox", "adsl"].includes(i.class) && ismIdentity(ds[0].message), ...ismFacts(ds[0].message).slice(0, 3)].filter(Boolean).join(", ")
       : ds.map((d) => [ismModel(d.message), ismIdentity(d.message)].filter(Boolean).join(" ")).join(", ");
   }
   if (i.dect) return i.dect.bases.map((b) => `RFPI ${b.rfpi}`).join(", ");

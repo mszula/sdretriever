@@ -108,6 +108,7 @@ an estimate.
 | POCSAG, FLEX | two levels, or FLEX's four, from batches and frames that passed their checks |
 | Zigbee | the chips of O-QPSK, each in-phase chip with the quadrature one a chip later, turned onto the phase of their symbol, from frames whose check sequence held |
 | Z-Wave | the two levels at 9.6 and 40 kbit/s, from frames whose check held (at 100 kbit/s an eye, below) |
+| Sigfox | the strongest frame's symbols on their two phases, the carrier followed from symbol to symbol |
 | UAT | the two levels of every bit of frames whose Reed–Solomon code held |
 
 One LTE or 5G capture often holds several carriers. Each constellation goes with the frequency of its carrier, and a
@@ -996,6 +997,18 @@ been checked on synthetic packets only, with noise, a frequency offset and clock
   battery. That tells whether somebody is at home, so the interface shows it under the same rule as meters' readings,
   for a network the user marked as their own. Z-Wave Long Range is something else and is not read. The reports have been
   compared with zwave-js, and everything has been checked on synthetic frames only.
+- Sigfox uplinks: `sigfox.rs`, tried with `sigfox -- FILE.cs8 4e6 868e6`. Sensors, trackers and alarms send a few bytes
+  in DBPSK only 100 or 600 Hz wide, up to three times in a row on frequencies picked at random in a channel of
+  192 kHz. The decoder looks for such lines in a spectrogram on the channels of all seven regions, and reads the
+  device's number, the message's, up to twelve bytes or a single bit, and whether the device waits for a reply. Only
+  frames whose CRC held count. The authentication code needs the device's secret key, so it is not checked. What the
+  bytes mean only the owner knows, and some encrypt them. They may come from a meter or a door, so the interface shows
+  them under the same rule as meters' readings, and otherwise only says how many there are. What the network sends back
+  and the service frames (type `f67`) are not read. The format is from the open specification
+  [renard](https://github.com/Jeija/renard), whose published frames are in the tests; otherwise it has been checked on
+  synthetic signals only. In noise it reads nine frames of ten from 11 dB in the width of the symbol rate. A frame at
+  100 Bd takes up to two seconds, longer than most captures of the scan, so in Europe it is the monitor that hears
+  them.
 - LoRa: `lora.rs` finds and demodulates packets with SF7-SF12 at 62.5, 125, 250 and 500 kHz, and `lora_mac.rs` reads
   LoRaWAN, Meshtastic and MeshCore headers, and what the two mesh networks send to everybody: the nodes' names, types
   and places, sensor readings, and the texts on the public channels, whose keys their projects publish. A Meshtastic

@@ -1194,6 +1194,27 @@ export type ZwaveNetwork = {
 
 export type ZwaveReport = { networks: ZwaveNetwork[] };
 
+/** dsp/src/sigfox.rs: Message (what a Sigfox device sent, from all of its transmissions that were heard). */
+export type SigfoxMessage = {
+  id: number;
+  /** Counts the device's messages, 0–4095. */
+  seq: number;
+  /** Empty when the message is a single bit. */
+  payload: number[];
+  bit: boolean | null;
+  wants_reply: boolean;
+  /** Which of the three transmissions were read, 1–3, and when each started. */
+  copies: number[];
+  times: number[];
+  baud: number;
+  first_s: number;
+  seconds: number;
+  freq_hz: number;
+  snr_db: number;
+};
+
+export type SigfoxReport = { messages: SigfoxMessage[] };
+
 /** dsp/src/btc.rs: Piconet (a Bluetooth Classic connection, by the access code its packets begin with). */
 export type BtcPiconet = {
   /** The lower half of the address of the device that runs it. */
@@ -1602,6 +1623,7 @@ export type Identified = {
   /** The same: Bluetooth Classic hops over the whole band. */
   btc: BtcReport | null;
   zwave: ZwaveReport | null;
+  sigfox: SigfoxReport | null;
   adsl: AdslReport | null;
   pager: PagerSummary | null;
   eot: EotReport | null;
