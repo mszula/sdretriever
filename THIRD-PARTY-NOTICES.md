@@ -253,8 +253,8 @@ and where no specification is public, or it leaves a question open, they come fr
 - UAT: [dump978](https://github.com/mutability/dump978) by Oliver Jowett
 - Drones' Remote ID: [opendroneid-core-c](https://github.com/opendroneid/opendroneid-core-c)
 - APRS: [Dire Wolf](https://github.com/wb2osz/direwolf)
-- FT8 and WSPR: [WSJT-X](https://github.com/WSJTX/wsjtx), GPL-3.0. The table of frequencies and the definition of WSPR
-  come from it.
+- FT8, FT4 and WSPR: [WSJT-X](https://github.com/WSJTX/wsjtx), GPL-3.0. The table of frequencies and the definition of
+  WSPR come from it. Also [mfsk-core](https://docs.rs/mfsk-core) for FT4
 - BeiDou, QZSS and SBAS: [PocketSDR](https://github.com/tomojitakasu/PocketSDR) and
   [GNSS-SDR](https://github.com/gnss-sdr/gnss-sdr)
 - Iridium: [gr-iridium](https://github.com/muccc/gr-iridium) and
