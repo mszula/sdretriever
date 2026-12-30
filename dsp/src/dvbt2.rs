@@ -576,6 +576,11 @@ fn p2_layout(fft: usize, extended: bool, miso: bool) -> Option<P2Layout> {
 /// The frequency interleaver's permutation for `ndata` cells (clause 8.5): H in 32K, else H0, or H1 for odd
 /// symbols.
 pub(crate) fn freq_permutation(fft: usize, ndata: usize, odd: bool) -> Vec<usize> {
+    freq_permutation_with(fft, ndata, odd, 0)
+}
+
+/// The same with `offset` over every address: ATSC 3.0 moves the permutation on from symbol to symbol that way.
+pub(crate) fn freq_permutation_with(fft: usize, ndata: usize, odd: bool, offset: usize) -> Vec<usize> {
     let (taps, perm): (&[usize], [&[usize]; 2]) = match fft {
         1024 => (&[0, 4], [&[4, 3, 2, 1, 0, 5, 6, 7, 8], &[3, 2, 5, 0, 1, 4, 7, 8, 6]]),
         2048 => (&[0, 3], [&[0, 7, 5, 1, 8, 2, 6, 9, 3, 4], &[3, 2, 7, 0, 1, 5, 8, 4, 9, 6]]),
@@ -606,7 +611,7 @@ pub(crate) fn freq_permutation(fft: usize, ndata: usize, odd: bool) -> Vec<usize
         for (j, &to) in perm.iter().enumerate() {
             r |= (rp >> (w - 1 - j) & 1) << to;
         }
-        let hv = (i % 2) << (nr - 1) | r;
+        let hv = ((i % 2) << (nr - 1) | r) ^ offset;
         if hv < ndata {
             h.push(hv);
         }

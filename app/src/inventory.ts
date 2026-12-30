@@ -18,7 +18,7 @@ import { mergeDrm, type DrmHeard } from "./drm.ts";
 import { mergeHd, type HdHeard } from "./hdradio.ts";
 import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
-import { mergeAtsc, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
+import { mergeAtsc, mergeAtsc3, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
 import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type LrptHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
@@ -33,7 +33,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
@@ -88,10 +88,11 @@ export type Identity = Classification & {
   dab?: DabReport & { at: number };
   /** DVB-T2 parameters from the latest P1 symbols. */
   dvbt2?: Dvbt2Report;
-  /** DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs, DTMB's frame headers: from the latest capture of the channel. */
+  /** DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs, ATSC 3.0's bootstraps, DTMB's frame headers: from the latest capture of the channel. */
   dvbt?: DvbtReport;
   isdbt?: IsdbtReport;
   atsc?: AtscReport;
+  atsc3?: Atsc3Report;
   dtmb?: DtmbReport;
   /** A radiosonde's latest state and trail, from recognition or following it. */
   sonde?: Sonde & { at: number };
@@ -147,7 +148,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -757,6 +758,7 @@ export class Inventory {
     if (more.dvbt) e.identity.dvbt = mergeDvbt(old?.dvbt, more.dvbt);
     if (more.isdbt) e.identity.isdbt = more.isdbt;
     if (more.atsc) e.identity.atsc = mergeAtsc(old?.atsc, more.atsc);
+    if (more.atsc3) e.identity.atsc3 = mergeAtsc3(old?.atsc3, more.atsc3);
     if (more.dtmb) e.identity.dtmb = mergeDtmb(old?.dtmb, more.dtmb);
     // a reading without the name keeps the name an earlier one heard
     if (vor) e.identity.vor = { ...vor, ident: vor.ident ?? old?.vor?.ident ?? null, at: now };

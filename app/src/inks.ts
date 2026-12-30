@@ -138,6 +138,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   dvbt: "tv",
   isdbt: "tv",
   atsc: "tv",
+  atsc3: "tv",
   dtmb: "tv",
   ofdm_dvbt: "tv",
   analog_tv: "tv",

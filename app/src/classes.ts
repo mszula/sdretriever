@@ -116,6 +116,7 @@ const CLASS_LABELS: Record<string, string> = {
   dvbt: "DVB-T",
   isdbt: "ISDB-T",
   atsc: "ATSC 1.0",
+  atsc3: "ATSC 3.0",
   dtmb: "DTMB",
   get ofdm_dvbt() { return tr("OFDM like DVB-T"); },
   get ofdm() { return tr("Unknown OFDM"); },
@@ -312,6 +313,10 @@ export function evidenceText(e: Evidence): string | null {
       return tr("Received by the radio's own DVB-T demodulator, {detail}", { detail: e.detail ?? "" });
     case "atsc_fields":
       return trn(e.value, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart");
+    case "atsc3_bootstrap":
+      return trn(e.value, "{n} bootstrap of version {version}", "{n} bootstraps of version {version}", { version: e.detail ?? "" });
+    case "atsc3_l1":
+      return tr("L1 signalling decoded, {detail}", { detail: e.detail ?? "" });
     case "dtmb_frames":
       return [trn(e.value, "{n} frame header", "{n} frame headers"), e.detail].filter(Boolean).join(", ");
     case "cdr_subframes":

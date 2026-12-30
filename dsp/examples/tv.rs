@@ -1,12 +1,12 @@
-//! DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs and DTMB's frame headers in a cs8 capture at a TV channel's
+//! DVB-T's TPS, ISDB-T's TMCC, ATSC 1.0's field syncs, ATSC 3.0's bootstrap and DTMB's frame headers in a cs8 capture at a TV channel's
 //! elementary rate (8/7 of its width: 64/7 MS/s for 8 MHz, 8 for 7, 48/7 for 6), centred on the channel:
-//!   cargo run --release --example tv -- capture.cs8 [6|7|8]
-//! With `--synth dvbt|isdbt|dtmb|atsc` instead of a file it makes the signal itself (with noise, a frequency error and a
+//!   cargo run --release --example tv -- capture.cs8 [6|7|8] [MHz of the channel, for ATSC 3.0's clock]
+//! With `--synth dvbt|isdbt|dtmb|atsc|atsc3` instead of a file it makes the signal itself (with noise, a frequency error and a
 //! drifting clock), to time the decoders. The data of ATSC, DVB-T and DTMB is decoded down to the services, DVB-T's BITS=n
 //! bits out of Viterbi at most (4 million unless set).
 use rustfft::num_complex::Complex32;
 use sdretriever_dsp::filter::{cs8_to_complex, resample_poly};
-use sdretriever_dsp::{atsc, dtmb, dvbt, isdbt};
+use sdretriever_dsp::{atsc, atsc3, dtmb, dvbt, isdbt};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +26,7 @@ fn main() {
                 let fs = 64e6 / 7.0;
                 (dvbt::synth::received(&dtmb::synth::signal(945, 0.5, 1), fs, 2_700.0, 9.0, 0.05, 1), fs)
             }
+            "atsc3" => (atsc3::synth::DEMO.received(48e6 / 7.0, 563e6, 300.0, 9.0, 0.05, 0.5, 0.05, 1), 48e6 / 7.0),
             _ => (atsc::synth::signal(48e6 / 7.0, 0.5, 2_500.0, 0.05, 1), 48e6 / 7.0),
         }
     } else {
@@ -64,6 +65,15 @@ fn main() {
     match isdbt::report(&iq, fs, tu) {
         Some(r) => println!("ISDB-T {r:?}"),
         None => println!("no TMCC"),
+    }
+    println!("  {} ms", t.elapsed().as_millis());
+    let t = std::time::Instant::now();
+    match atsc3::report(&iq, fs, a.get(2).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) * 1e6) {
+        Some(mut r) => {
+            let mer = r.cells.take().map(|c| c.mer_db);
+            println!("ATSC 3.0 {r:?}, MER of L1-Basic {mer:?} dB");
+        }
+        None => println!("no bootstrap"),
     }
     println!("  {} ms", t.elapsed().as_millis());
     let t = std::time::Instant::now();

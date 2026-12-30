@@ -1023,6 +1023,47 @@ export type AtscData = {
   ts: TsSummary;
 };
 
+/** ATSC 3.0 from its bootstrap (`atsc3::Report`), and what L1-Basic said when it came through. */
+export type Atsc3Report = {
+  frames: number;
+  major: number;
+  minor: number;
+  /** Not 0: receivers are to wake up for an emergency message. */
+  wake_up: number;
+  /** The next frame comes in this many ms or later. */
+  next_ms: number;
+  /** null when wider than 8 MHz. */
+  width_mhz: number | null;
+  sample_rate: number;
+  /** The symbol after the bootstrap. */
+  preamble: { fft: number; guard: number; l1_mode: number } | null;
+  /** Measured from one bootstrap to the next. */
+  frame_ms: number | null;
+  freq_offset_hz: number;
+  snr_db: number;
+  l1: Atsc3L1 | null;
+  seconds: number;
+};
+
+/** The frame and its first subframe, as L1-Basic describes them (`atsc3::L1`). */
+export type Atsc3L1 = {
+  version: number;
+  /** A data pipe here has the table of services, and L1-Detail the time. */
+  services: boolean;
+  time: boolean;
+  frame_ms: number | null;
+  subframes: number;
+  preamble_symbols: number;
+  detail_bytes: number;
+  fft: number;
+  guard: number;
+  symbols: number;
+  /** Scattered pilots: every how many carriers, and every how many symbols. */
+  pilots: [number, number];
+  mimo: boolean;
+  miso: boolean;
+};
+
 /** dsp/src/dtmb.rs: Report, DTMB from the headers of its frames, `header` (420, 595 or 945) symbols long. Results from
  *  before the data was read have no `data`. */
 export type DtmbReport = { header: number; frames: number; sync_quality: number; bandwidth_mhz: number; seconds: number; data?: DtmbData | null };
@@ -1731,6 +1772,7 @@ export type Identified = {
   dvbt: DvbtReport | null;
   isdbt: IsdbtReport | null;
   atsc: AtscReport | null;
+  atsc3: Atsc3Report | null;
   dtmb: DtmbReport | null;
   vor: VorReport | null;
   gsm: GsmReport | null;

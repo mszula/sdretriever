@@ -1,6 +1,6 @@
 // The services of digital TV multiplexes, as their transport streams name them.
 import { tr } from "./i18n.ts";
-import type { AtscReport, DtmbReport, Dvbt2Report, DvbtReport, TsService, TsSummary, TvSystem } from "./radio/protocol.ts";
+import type { Atsc3Report, AtscReport, DtmbReport, Dvbt2Report, DvbtReport, TsService, TsSummary, TvSystem } from "./radio/protocol.ts";
 
 const VIDEO = ["HEVC", "H.264", "MPEG-2", "AVS", "VVC"];
 
@@ -99,6 +99,11 @@ export function mergeAtsc(old: AtscReport | undefined, now: AtscReport): AtscRep
   if (!old) return now;
   if (!now.data) return { ...now, data: old.data ?? null };
   return { ...now, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };
+}
+
+/** The same for ATSC 3.0: a weak one may give L1-Basic only now and then. */
+export function mergeAtsc3(old: Atsc3Report | undefined, now: Atsc3Report): Atsc3Report {
+  return old ? { ...now, frame_ms: now.frame_ms ?? old.frame_ms, l1: now.l1 ?? old.l1 } : now;
 }
 
 /** The same for DTMB. */

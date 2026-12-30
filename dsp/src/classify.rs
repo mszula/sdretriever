@@ -290,7 +290,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
-        "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" | "dtmb" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
+        "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
         "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 7125.0)],
         // base stations of every FDD band
@@ -342,7 +342,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "dsc", "sarsat", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -935,6 +935,18 @@ pub fn confirm_atsc(c: &mut Classification, r: &crate::atsc::Report) {
     c.confidence = 0.99;
     c.evidence.push(ev_d("atsc_fields", r.fields as f32, format!("{:.2}", r.sync_quality)));
     c.evidence.push(ev("atsc_pilot_db", r.pilot_db));
+}
+
+/// ATSC 3.0: bootstraps whose sequence matches a version of the standard, and L1-Basic when its CRC held.
+pub fn confirm_atsc3(c: &mut Classification, r: &crate::atsc3::Report) {
+    c.evidence.retain(|e| !e.key.starts_with("ofdm_"));
+    c.class = "atsc3";
+    c.family = "tv";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("atsc3_bootstrap", r.frames as f32, format!("{}.{}", r.major, r.minor)));
+    if let Some(l1) = &r.l1 {
+        c.evidence.push(ev_d("atsc3_l1", 1.0, format!("{}K, {}", l1.fft / 1024, l1.guard)));
+    }
 }
 
 /// DTMB: headers that repeat within themselves (or from frame to frame) at the pace of its frames.

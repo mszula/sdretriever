@@ -26,7 +26,7 @@ import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn
 import { nrBand, nrNames, strongestCell, umtsBand, umtsCellName } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
-import type { AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, UmtsCell, VorReport } from "../radio/protocol.ts";
+import type { Atsc3Report, AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, UmtsCell, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
@@ -80,10 +80,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["sarsat", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
+const DATA_ONLY = new Set(["sarsat", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["sarsat", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["sarsat", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -214,6 +214,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} tv={tv} />}
       {identity?.isdbt && <IsdbtBlock r={identity.isdbt} freq={freq} />}
       {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} tv={tv} />}
+      {identity?.atsc3 && <Atsc3Block r={identity.atsc3} freq={freq} />}
       {identity?.dtmb && <DtmbBlock r={identity.dtmb} freq={freq} tv={tv} />}
       {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
       {picture?.here && page !== (picture.fm ? "devices" : "tv") && <AnaloguePlayer p={picture.here} />}
@@ -1007,6 +1008,29 @@ function AtscBlock({ r, freq, tv }: { r: AtscReport; freq: number; tv: TvWatch }
       {r.data && <TvServices ts={r.data.ts} tv={tv} />}
       <p>{joined("8VSB", tr("pilot {db} dB above the signal", { db: num(r.pilot_db) }))}</p>
       <TvFooter bw={6} frames={trn(r.fields, "{n} field sync, 24.2 ms apart", "{n} field syncs, 24.2 ms apart")} names={!!r.data} />
+    </Reads>
+  );
+}
+
+/** ATSC 3.0: the frame's make-up. Its programmes travel as files over IP, which nothing here reads. */
+function Atsc3Block({ r, freq }: { r: Atsc3Report; freq: number }) {
+  const ch = tvChannel(freq);
+  const { l1 } = r;
+  const symbol = l1 ?? r.preamble;
+  const frame = l1?.frame_ms ?? r.frame_ms;
+  return (
+    <Reads title={ch ? tr("{system}, channel {ch}", { system: "ATSC 3.0", ch }) : "ATSC 3.0"}>
+      {r.wake_up > 0 && <p>{tr("Wakes receivers up for an emergency message.")}</p>}
+      <Facts
+        rows={[
+          symbol && ["FFT", `${symbol.fft / 1024}K`],
+          symbol && [tr("Guard interval"), `${num((symbol.guard / r.sample_rate) * 1e6)} µs`],
+          l1 && [tr("Pilots"), `SP${l1.pilots[0]}_${l1.pilots[1]}`],
+          frame !== null && [tr("Frame"), joined(`${num(frame)} ms`, l1 && l1.subframes > 1 && trn(l1.subframes, "{n} subframe", "{n} subframes"))],
+          ["SNR", `${num(r.snr_db)} dB`],
+        ]}
+      />
+      <TvFooter bw={r.width_mhz ?? 6} frames={trn(r.frames, "{n} bootstrap", "{n} bootstraps")} />
     </Reads>
   );
 }

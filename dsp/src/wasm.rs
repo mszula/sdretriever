@@ -312,7 +312,7 @@ fn dab_report(iq: &[Complex32], fs: f64, center_hz: f64, target_hz: f64) -> Opti
 }
 
 /// A TV multiplex: what the whole channel looks like, and what its signalling said: P1 symbols when it is DVB-T2,
-/// TPS when DVB-T, TMCC when ISDB-T, field syncs when ATSC 1.0, frame headers when DTMB.
+/// TPS when DVB-T, TMCC when ISDB-T, field syncs when ATSC 1.0, bootstraps when ATSC 3.0, frame headers when DTMB.
 struct Multiplex {
     features: features::Features,
     classification: classify::Classification,
@@ -320,6 +320,7 @@ struct Multiplex {
     dvbt: Option<crate::dvbt::Report>,
     isdbt: Option<crate::isdbt::Report>,
     atsc: Option<crate::atsc::Report>,
+    atsc3: Option<crate::atsc3::Report>,
     dtmb: Option<crate::dtmb::Report>,
     video: Option<crate::video::Report>,
 }
@@ -340,8 +341,11 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
     let features = features::analyze(iq, fs, 0.0, width * 0.95);
     let mut classification = classify::classify(&features);
     let (mut dvbt, mut isdbt, mut atsc) = (None, None, None);
+    let atsc3 = if dvbt2.is_none() { crate::atsc3::report(iq, fs, center_hz) } else { None };
     if let Some(r) = &dvbt2 {
         classify::confirm_dvbt2(&mut classification, r);
+    } else if let Some(r) = &atsc3 {
+        classify::confirm_atsc3(&mut classification, r);
     } else if classification.class == "ofdm_dvbt" {
         let tu = features.ofdm.as_ref().map(|o| o.tu_us);
         dvbt = crate::dvbt::report_with_data(iq, fs, tu, DVBT_BITS);
@@ -361,22 +365,22 @@ fn multiplex(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Multiplex> {
         }
     }
     // DTMB's 3780 carriers have no guard interval that repeats, so it looks like nothing in particular too
-    let none_yet = dvbt2.is_none() && dvbt.is_none() && isdbt.is_none() && atsc.is_none();
+    let none_yet = dvbt2.is_none() && dvbt.is_none() && isdbt.is_none() && atsc.is_none() && atsc3.is_none();
     let dtmb = if none_yet { crate::dtmb::report_with_data(iq, fs, DTMB_PACKETS) } else { None };
     if let Some(r) = &dtmb {
         classify::confirm_dtmb(&mut classification, r);
     }
     // a channel that is no digital multiplex may still carry analogue TV (or video in FM)
     let mut video = None;
-    if !matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "dtmb") {
+    if !matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb") {
         video = crate::video::report(iq, fs, 0.0, width);
         if let Some(r) = &video {
             classify::confirm_video(&mut classification, r);
         }
     }
     classify::realistic(&mut classification, center_hz);
-    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "dtmb" | "analog_tv" | "fm_video")
-        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc, dtmb, video })
+    matches!(classification.class, "dvbt2" | "ofdm_dvbt" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "analog_tv" | "fm_video")
+        .then_some(Multiplex { features, classification, dvbt2, dvbt, isdbt, atsc, atsc3, dtmb, video })
 }
 
 /// Looks for CDR beside the FM stations among `out`, and around the targets that nothing named: its bands lie up to 200 kHz
@@ -481,6 +485,7 @@ struct Identified {
     dvbt: Option<crate::dvbt::Report>,
     isdbt: Option<crate::isdbt::Report>,
     atsc: Option<crate::atsc::Report>,
+    atsc3: Option<crate::atsc3::Report>,
     dtmb: Option<crate::dtmb::Report>,
     vor: Option<crate::vor::Report>,
     gsm: Option<crate::gsm::Report>,
@@ -578,6 +583,7 @@ impl Identified {
             dvbt: None,
             isdbt: None,
             atsc: None,
+            atsc3: None,
             dtmb: None,
             vor: None,
             gsm: None,
@@ -666,6 +672,7 @@ impl Identified {
             .or_else(|| own(self.dvbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.isdbt.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.atsc.as_ref().and_then(|r| r.levels.as_ref())))
+            .or_else(|| own(self.atsc3.as_ref().and_then(|r| r.cells.as_ref())))
             .or_else(|| own(self.nbiot.as_ref().and_then(|c| c.constellation.as_ref())))
             .or_else(|| self.voice.as_ref().and_then(|r| r.constellation()))
             .or_else(|| self.pager.as_ref().and_then(|r| r.constellation()))
@@ -882,12 +889,13 @@ impl Identifier {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
                 out.push(Identified {
                     freq_hz: m.dvbt2.as_ref().and_then(|r| r.p1.first()).map(|p| center_hz + p.freq_offset_hz).or(m.video.as_ref().map(|v| center_hz + v.carrier_offset_hz)),
-                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some() || m.dtmb.is_some() || m.video.is_some()).then_some(center_hz),
+                    channel_hz: (m.dvbt2.is_some() || m.dvbt.is_some() || m.isdbt.is_some() || m.atsc.is_some() || m.atsc3.is_some() || m.dtmb.is_some() || m.video.is_some()).then_some(center_hz),
                     video: m.video.clone(),
                     dvbt2: m.dvbt2.clone(),
                     dvbt: m.dvbt.clone(),
                     isdbt: m.isdbt.clone(),
                     atsc: m.atsc.clone(),
+                    atsc3: m.atsc3.clone(),
                     dtmb: m.dtmb.clone(),
                     ..Identified::new(key, m.features.clone(), m.classification.clone())
                 });
@@ -1469,7 +1477,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2139,6 +2147,14 @@ pub fn synth_dvbt(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let x = crate::dvbt::synth::signal(&p, 8.0, seconds + 0.01, seed as u64);
     let y = crate::dvbt::synth::received(&x, fs, offset_hz + 2_900.0, 8.0, 0.04, seed as u64);
     to_cs8(&y.iter().map(|v| v * 0.18).collect::<Vec<_>>())
+}
+
+/// The demo's ATSC 3.0 station on `freq_hz` as a cs8 capture at `fs` centred on `center_hz`, by a radio whose clock is
+/// `slow_ppm` slow, `t0` seconds in.
+#[wasm_bindgen]
+pub fn synth_atsc3(fs: f64, center_hz: f64, freq_hz: f64, slow_ppm: f64, t0: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let x = crate::atsc3::synth::DEMO.received(fs, center_hz, freq_hz - center_hz, slow_ppm, t0, seconds, 0.03, seed as u64);
+    to_cs8(&x.iter().map(|v| v * 0.18).collect::<Vec<_>>())
 }
 
 /// The demo's DAB ensembles (`which` 0 or 1) as a 2.048 MS/s cs8 capture, `offset_hz` from the centre, with a
@@ -4431,6 +4447,17 @@ mod tv_tests {
         assert_eq!(r.levels.map(|c| (c.modulation, c.dims)), Some(("vsb8", 1)));
         let names: Vec<_> = r.data.expect("a transport stream").ts.services.into_iter().filter_map(|s| s.name).collect();
         assert_eq!(names, ["DEMO-HD", "DEMO-FM"]);
+    }
+
+    #[test]
+    fn atsc_3_by_its_bootstrap() {
+        let iq = crate::atsc3::synth::DEMO.received(48e6 / 7.0, 563e6, 250.0, 7.0, 0.1, 0.5, 0.05, 5);
+        let m = multiplex(&iq, 48e6 / 7.0, 563e6).expect("ATSC 3.0");
+        assert_eq!((m.classification.class, m.classification.family), ("atsc3", "tv"), "{:?}", m.classification);
+        assert!(["atsc3_bootstrap", "atsc3_l1"].iter().all(|k| m.classification.evidence.iter().any(|e| e.key == *k)));
+        let r = m.atsc3.expect("bootstraps");
+        assert_eq!((r.frames, r.frame_ms), (2, Some(200.0)));
+        assert!(m.dvbt2.is_none() && m.dvbt.is_none() && m.isdbt.is_none() && m.atsc.is_none() && m.dtmb.is_none());
     }
 
     #[test]

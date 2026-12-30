@@ -74,7 +74,8 @@ an estimate.
 | DVB-T2 | the first cells of the PLP with the richest constellation that a block held in, a rotated one turned back with its imaginary part from the cell that carried it |
 | DVB-T | the equalised data cells of eight symbols against the constellation the TPS names, α's points when hierarchical |
 | ISDB-T | the data cells of the layer with the most segments, when every segment is coherent |
-| ATSC | the eight levels of six segments |
+| ATSC 1.0 | the eight levels of six segments |
+| ATSC 3.0 | the cells of L1-Basic, equalised from the preamble's pilots, when its CRC held |
 | P25, YSF | the four levels of C4FM, from the frames that passed their checks |
 | NXDN, dPMR, M17 | the four levels of 4FSK, likewise |
 | POCSAG, FLEX | two levels, or FLEX's four, from batches and frames that passed their checks |

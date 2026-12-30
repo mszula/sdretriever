@@ -154,7 +154,7 @@ const DVBT = { seconds: 2.5, againMs: 6 * 3_600_000 };
 /** A multiplex known to be DTMB, for its names: its interleaver holds the first packet back for a third of a second. */
 const DTMB_S = 1;
 /** Classes of a whole TV channel: a capture of the channel answers for every piece the sweep broke it into. */
-const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb"]);
+const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb"]);
 /** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
@@ -2911,6 +2911,7 @@ class Store {
           dvbt: r.dvbt,
           isdbt: r.isdbt,
           atsc: r.atsc,
+          atsc3: r.atsc3,
           dtmb: r.dtmb,
           constellation: constellationAt(r, at),
           eye: r.eye,

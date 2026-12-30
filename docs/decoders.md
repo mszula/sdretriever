@@ -44,6 +44,7 @@ How each works: [decoders/broadcast.md](decoders/broadcast.md).
 | DVB-T | 174-230, 470-862 | mode, constellation, hierarchy, code rates, guard interval, cell ID, bit rate from the TPS; the programmes, live | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, after EN 300 744; on an RTL-SDR the stick's demodulator (`rtl2832-dvbt.ts`) | H, R | synthetic, and a made-up stick |
 | ISDB-T | 174-216, 470-806 | layers (segments, modulation, code rate, interleaving), one-seg, emergency warning flag from the TMCC | `isdbt.rs`, `ofdm.rs`, after ARIB STD-B31 | H | synthetic |
 | ATSC 1.0 | 54-216, 470-608 | channel, from the field syncs and pilot; the channels' names and numbers from the data; the programmes, live | `atsc.rs`, `atsc_data.rs`, after A/53 and A/65 | H | recording |
+| ATSC 3.0 | 54-216, 470-698 | channel, version, emergency wake-up, the frame: length, FFT size, guard interval, pilots | `atsc3.rs`, after A/321 and A/322 | H | synthetic |
 | DTMB | 470-862 | channel and the kind of frame header; modulation, code rate and programmes from the data; the programmes, live | `dtmb.rs`, `dtmb_data.rs`, after GB 20600 | H | recording |
 | AM broadcasting | 0.15-26.1 | that it is a broadcaster; sound | `am.rs` | H, Airspy HF+ | recording |
 | DRM | 0.15-26.1 | the services with their IDs, labels, language, programme type and audio coding | `drm.rs`, after ES 201 980 | H, Airspy HF+ | recording |
@@ -157,7 +158,7 @@ How each works: [decoders/devices.md](decoders/devices.md).
 ### Not read
 
 - **NOAA APT** on 137 MHz: the last of those satellites, NOAA-15, was switched off on 19 August 2025.
-- **ATSC 3.0**, the sound of HD Radio, and the colour of SECAM.
+- The programmes of **ATSC 3.0**, the sound of HD Radio, and the colour of SECAM.
 - Voice calls, encrypted data and messages to a person: [concept.md](concept.md#legal-scope) says why.
 
 ## All recordings at once

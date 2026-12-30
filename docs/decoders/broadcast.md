@@ -10,6 +10,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
 | ATSC 1.0 (8VSB): field syncs and the pilot; the data gives the transport stream: channels with their names, numbers (from the TVCT) and streams | `atsc.rs`, `atsc_data.rs`, `rs.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 6`, `tv_live -- atsc FILE.cs8 > out.ts` |
+| ATSC 3.0: the bootstrap (version, emergency wake-up, sample rate, time to the next frame) and L1-Basic (frame length, FFT size, guard interval, pilots) | `atsc3.rs` | `tv -- FILE.cs8 6 MHZ` |
 | DTMB: the frame headers and which of the three they are; the data gives the modulation, code rate, interleaver and bit rate, and the transport stream: the network, services, their names and streams | `dtmb.rs`, `dtmb_data.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8`, `tv_live -- dtmb FILE.cs8 8 > out.ts` |
 | A TV programme's picture and sound, live: MPEG-2, AVS, AVS+, H.264 and HEVC; AC-3, E-AC-3, MPEG audio and AAC | `tv.rs`, `tv_live.rs`, `mpeg2.rs`, `avs.rs`, `yuv.rs`, `eac3.rs` | `ts_video -- FILE.ts [PID] > out.yuv`, `eac3 -- FILE.ec3 out.wav` |
 | Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
@@ -71,9 +72,20 @@ of a capture is completed from the bits before its sync word, which the frame be
 field sync, which comes back every 24.2 ms while the data between never repeats. A receiver's clock 10 ppm off already
 makes a field 1.7 samples longer or shorter, enough to lose it, so the field's length is found first: in the capture
 summed over 8 samples, at lags 4 samples apart, then sample by sample at the sync it shows. That holds with the clock up
-to 60 ppm off, and the tests go to 50. ATSC 3.0 is not recognised. DVB-T and ISDB-T have been checked on synthetic
+to 60 ppm off, and the tests go to 50. DVB-T and ISDB-T have been checked on synthetic
 signals only: the multiplexes heard so far were DVB-T2, and these decoders find nothing in them. ATSC has been checked
 on a recording of a real station too.
+
+`atsc3.rs` looks for ATSC 3.0 after DVB-T2, before the look of the signal counts, because its symbols may be of any
+length. Each frame starts with a bootstrap: four symbols of 500 µs, always 4.5 MHz wide at 6.144 MS/s, whatever follows.
+Two parts of each symbol are sent again, one of them turned by a carrier, and that finds it with noise 3 dB above the
+signal. Its Zadoff–Chu sequence names the version, and the cyclic shift from one symbol to the next carries 8 bits: when
+the next frame comes, whether receivers are to wake up for an emergency, the channel's width and sample rate, and which of
+160 kinds of preamble follows. The first symbol of the preamble has pilots at every carrier the kind says, and among the
+other cells L1-Basic, 200 bits in one of five strengths, with an LDPC and a BCH code and a CRC. It describes the frame and
+its first subframe. The timing comes from the bootstrap and the clock from its frequency error, so the decoder needs to
+know the channel's frequency. L1-Detail, which describes the data pipes, is not read, nor are the programmes: they are
+files sent over IP, some of them encrypted. No recording of a real station has been tried.
 
 `atsc_data.rs` reads ATSC's data. 8VSB is a single carrier, so echoes are taken off by an equaliser instead of being
 measured carrier by carrier: 121 complex taps a symbol apart, solved for each field from the 704 symbols of its sync
