@@ -15,7 +15,7 @@ export const LNA_STEPS = [0, 8, 16, 24, 32, 40] as const;
 export const HACKRF: RadioSpec = {
   name: "HackRF",
   usb: HACKRF_USB_FILTERS,
-  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "hfdl", "navtex", "fax", "hams", "timecode", "tv", "picture", "camera"]),
+  features: new Set(["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "hfdl", "navtex", "fax", "hams", "timecode", "tv", "picture", "camera", "airband"]),
   sweep: {
     software: false,
     // rows hold one FFT per bin, so a bin's mean over n sweeps is Gamma-distributed: over 61k bins the "6 dB above the

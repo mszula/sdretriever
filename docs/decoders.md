@@ -194,7 +194,7 @@ BPSK, 12 dB for QPSK and π/4-DQPSK and 16 dB for 8PSK. Noise, an AM or FM voice
 | Signal | Source | Example |
 |---|---|---|
 | FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), and from the TMC traffic service what its messages tell of | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
-| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, transmitters by their TII | `dab.rs`, `dab_audio.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
+| DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, what plays and the pictures sent with it (SlideShow), transmitters by their TII | `dab.rs`, `dab_audio.rs`, `mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
 | ISDB-T: the TMCC gives each layer's segments, modulation, code rate and interleaving, one-seg and the emergency warning flag | `isdbt.rs`, `ofdm.rs` | `tv -- FILE.cs8 6` |
@@ -219,6 +219,8 @@ The card shows them while the station says an item is running, and only once eve
 have been checked on synthetic signals only.
 
 DAB audio is decoded by the browser through WebCodecs. The crate only delivers the access units and Layer II frames.
+Pictures come through the few bytes that a station leaves beside its sound, so one of 20 kB can take half a minute.
+`mot.rs` hands on only what begins like a JPEG or a PNG, and is checked on synthetic streams only.
 
 All transmitters of a DAB network send the same signal on the same frequency, but each fills the null symbol of every
 other frame with a few carrier pairs of its own: its TII (EN 300 401, clause 14.8). The comb of pairs is the SubId,
@@ -624,6 +626,7 @@ Wi-Fi NAN or Bluetooth long range.
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
 | AM voice: finds active carriers and tells speech from ATIS, empty carriers, single packets and FM | `am.rs` | `am -- --scan FILE.cs8 122 4.56e6` searches every busy channel |
+| The whole airband at once (118–137 MHz in one stream of 20 MS/s): plays the channel somebody speaks on, and lists the channels heard | `airband.rs` | `airband -- FILE.cs8 127.5 20e6 [out.wav]` |
 | UAT on 978 MHz (North America): aircraft, and the weather reports in the ground stations' uplinks | `uat.rs` with `rs.rs` | `uat -- FILE.cs8 978 4.56e6` |
 | Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels; the scanner's pictures while following a pass | `meteor.rs` with `psk.rs`, `rs.rs`, `msumr.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
@@ -632,6 +635,12 @@ Wi-Fi NAN or Bluetooth long range.
 | Navigation satellites: GPS, QZSS and SBAS on 1575.42 MHz, BeiDou on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
+
+The whole airband goes through one transform of 16384 bins, from which each open channel is cut out, so ten of them cost
+hardly more than one. A channel opens on its carrier: a line that holds most of the power around it, which VDL2 has not.
+The sound is a quarter of a second late, to leave out what is no voice (ACARS, a carrier with nothing on it) and the noise
+after the end. One channel plays until it falls silent for two seconds, and then the strongest one that is on. What never
+stops (ATIS, VOLMET) and what was on before the start is listed but not played. Checked on synthetic voices only.
 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
 CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel

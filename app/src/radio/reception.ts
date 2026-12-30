@@ -14,8 +14,9 @@ export const PULSE_RMS = 6;
 /** How fast to sample, and where to tune. */
 export type Place = { fs: number; centerHz: number };
 
-/** A place, and the level to bring it to. `bursts`: what counts there comes and goes. */
-export type Tuning = Place & { rms: number; bursts: boolean };
+/** A place, and the level to bring it to. `bursts`: what counts there comes and goes. `filterHz`: how wide the baseband
+ *  filter is to be, on a radio that has one to set, where not as the rate has it. */
+export type Tuning = Place & { rms: number; bursts: boolean; filterHz?: number };
 
 /** A sample rate, and how far off the middle of the band a narrow target sits at it, away from the DC spike. */
 export type Band = { fs: number; offsetHz: number };

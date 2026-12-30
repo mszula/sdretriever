@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, SstvTransmitter, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_sarsat, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_mpt1327, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AprsListener, DabDemo, DmrListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, SstvTransmitter, TimecodeListener, TvDemo, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_sarsat, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_mpt1327, synth_packet, synth_drm, synth_am_station, synth_fm_video } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -8,12 +8,15 @@ import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
 import { SSTV_CHANNELS } from "../pictures.ts";
 import { SWEEP } from "./hackrf.ts";
+import { AIRBAND, AIRBAND_STREAM } from "../airband.ts";
+import { AirChain } from "./air-chain.ts";
 import { DabChain } from "./dab-chain.ts";
 import { TvChain } from "./tv-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { PictureChain, picturePlace } from "./picture-chain.ts";
 import { LiveSpectrum } from "./live.ts";
+import { Recent } from "./recent.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { faxCharts, meteorPass } from "./sessions.ts";
@@ -220,8 +223,19 @@ function wholeRange() {
   return grid;
 }
 
+/** The last seconds of what a session's transmitters made, as a radio keeps of its stream. */
+let recent: Recent | null = null;
+
+/** `cs8` on its way to a session's decoder. */
+function aired(cs8: Uint8Array, fs: number, centerHz: number): Uint8Array {
+  recent ??= new Recent({ fs, centerHz });
+  recent.push(cs8);
+  return cs8;
+}
+
 /** The sweep pauses for a session tuned to `centerHz` at `fs`; what the radio hears there is shown meanwhile. */
 function tuneTo(centerHz: number, fs: number) {
+  recent = null;
   if (timer) clearInterval(timer);
   timer = null;
   live.needGrid(wholeRange);
@@ -235,6 +249,7 @@ function tuneTo(centerHz: number, fs: number) {
 function untune(resume: boolean) {
   if (liveTimer) clearInterval(liveTimer);
   liveTimer = null;
+  recent = null;
   // another session that takes over at once (`resume` false) leaves a sweep asked for meanwhile to its own end
   if (!resume || !lastScan) return;
   const fresh = deferred;
@@ -577,36 +592,69 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   captured(id, cs8, fs, centerHz, 20);
 }
 
-let chain: ListenChain | DabChain | null = null;
+let chain: ListenChain | DabChain | AirChain | null = null;
 const rds = () => (rdsClient ??= new RdsClient());
 
 /** The demo's DAB clips (public/demo): AAC for the DAB+ stations, Layer II for the MP2 one. */
-let dabClips: Promise<[Uint8Array, Uint8Array]> | null = null;
+let dabClips: Promise<[Uint8Array, Uint8Array, Uint8Array]> | null = null;
 const clip = (name: string) =>
   fetch(`/demo/${name}`)
     .then((r) => (r.ok ? r.arrayBuffer() : new ArrayBuffer(0)))
     .then((b) => new Uint8Array(b))
     .catch(() => new Uint8Array(0));
 
+/** The picture that the demo's stations send with their sound: a wave over a colour. */
+async function demoPicture(): Promise<Uint8Array> {
+  const c = new OffscreenCanvas(320, 240);
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#2b1b46";
+  g.fillRect(0, 0, 320, 240);
+  g.lineWidth = 10;
+  g.lineCap = "round";
+  for (let i = 0; i < 17; i++) {
+    const h = 12 + 78 * Math.abs(Math.sin(i * 0.55)) * Math.sin((Math.PI * (i + 0.5)) / 17);
+    g.strokeStyle = i % 4 === 1 ? "#ef8a52" : "#dfa543";
+    g.beginPath();
+    g.moveTo(32 + 16 * i, 120 - h);
+    g.lineTo(32 + 16 * i, 120 + h);
+    g.stroke();
+  }
+  return new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: 0.5 })).arrayBuffer());
+}
+
 /** A demo DAB ensemble streamed at real-time pace into the DAB chain (the scene's blocks 12A and 12D). */
 async function listenDab(freqHz: number, settings: ListenSettings) {
   const token = ++dabToken;
-  dabClips ??= Promise.all([clip("dab-aac.bin"), clip("dab-mp2.bin")]);
-  const [aac, mp2] = await dabClips;
+  dabClips ??= Promise.all([clip("dab-aac.bin"), clip("dab-mp2.bin"), demoPicture()]);
+  const [aac, mp2, picture] = await dabClips;
   // stopped or replaced while the clips loaded
   if (token !== dabToken) return;
   const which = Math.abs(freqHz - 229.072e6) < Math.abs(freqHz - 223.936e6) ? 1 : 0;
   const fs = 2_048_000;
-  const tx = new DabDemo(which, 0, aac, mp2, 11);
+  const tx = new DabDemo(which, 0, aac, mp2, picture, 11);
   const c = new DabChain(fs, freqHz, freqHz, settings, post);
   chain = c;
   const chunk = 131_072;
   post({ type: "listening", freqHz });
   listenTimer = setInterval(() => {
-    if (chain === c) c.push(tx.next(chunk));
+    if (chain === c) c.push(aired(tx.next(chunk), fs, freqHz));
   }, (chunk / fs) * 1000);
   dabTx = tx;
 }
+/** A part of the airband, with somebody on two channels in turn: all of it would take the page's time for noise. */
+function listenAir(settings: ListenSettings) {
+  const [fs, centerHz] = [2_500_000, 121.004e6];
+  const tx = new AirbandDemo(fs, centerHz);
+  const c = new AirChain(fs, centerHz, settings, post);
+  chain = c;
+  airTx = tx;
+  const chunk = 125_000;
+  post({ type: "listening", freqHz: AIRBAND.hz });
+  listenTimer = setInterval(() => {
+    if (chain === c) c.push(aired(tx.next(chunk), fs, centerHz));
+  }, (chunk / fs) * 1000);
+}
+let airTx: AirbandDemo | null = null;
 let dabTx: DabDemo | null = null;
 let dabToken = 0;
 
@@ -632,6 +680,11 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopWatch(false);
   stopMeteor(false);
   stopPicture(false);
+  if (settings.mode === "air") {
+    tuneTo(AIRBAND_STREAM.centerHz, AIRBAND_STREAM.fs);
+    listenAir(settings);
+    return;
+  }
   // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
   const dab = settings.mode === "dab";
   tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
@@ -657,11 +710,11 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   post({ type: "listening", freqHz });
   listenTimer = setInterval(() => {
     if (tx) {
-      c.push(tx.next(chunk / 2));
+      c.push(aired(tx.next(chunk / 2), fs, freqHz - 300e3));
       return;
     }
     const end = Math.min(pos + chunk, buf.length);
-    c.push(buf.subarray(pos, end));
+    c.push(aired(buf.subarray(pos, end), fs, freqHz - 300e3));
     pos = end >= buf.length ? 0 : end;
   }, (chunk / 2 / fs) * 1000);
 }
@@ -712,7 +765,7 @@ function sense(freqHz: number) {
     add_meter(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_zwave(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t);
     add_gliders(chunk, SENSE_FS, freqHz - SENSE_OFFSET, t, sky.lat, sky.lon);
-    ismClient!.push(chunk);
+    ismClient!.push(aired(chunk, SENSE_FS, freqHz - SENSE_OFFSET));
     t += 0.25;
   }, 250);
 }
@@ -736,6 +789,8 @@ async function hop(freqHz: number) {
     const cs8 = synth_fm(fs, WPAN_STRETCH_S, new Float64Array(), new Uint32Array(), i + 1);
     add_wpan(cs8, fs, center, atS);
     add_btc(cs8, fs, center, atS);
+    recent = new Recent({ fs, centerHz: center }, cs8.length);
+    recent.push(cs8);
     const events = await ismClient!.wpan(cs8, fs, center, atS);
     if (hopping !== token) return;
     post({ type: "ismEvents", events, seconds: atS });
@@ -782,7 +837,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   let last = performance.now();
   post({ type: "tracking", freqHz });
   trackTimer = setInterval(() => {
-    t.push(synth_adsb(2e6, 0, flightTime(), 0.25, sky.lat, sky.lon, seed++));
+    t.push(aired(synth_adsb(2e6, 0, flightTime(), 0.25, sky.lat, sky.lon, seed++), 2e6, freqHz));
     if (performance.now() - last >= 1000) {
       last = performance.now();
       post({ type: "aircraft", aircraft: t.aircraft(60) as Aircraft[], frames: t.frames(), seconds: t.seconds() });
@@ -830,7 +885,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   let last = performance.now();
   post({ type: "aprsListening", freqHz });
   aprsTimer = setInterval(() => {
-    a.push(synth_aprs(2e6, 300e3, t, 0.5, at.lat, at.lon, Math.round(t * 2)));
+    a.push(aired(synth_aprs(2e6, 300e3, t, 0.5, at.lat, at.lon, Math.round(t * 2)), 2e6, freqHz - 300e3));
     t += 0.5;
     if (performance.now() - last >= 1000) {
       last = performance.now();
@@ -871,7 +926,7 @@ function startDmr(freqHz: number) {
   let last = performance.now();
   post({ type: "dmrListening", freqHz });
   dmrTimer = setInterval(() => {
-    const piece = tape.subarray(at, at + chunk);
+    const piece = aired(tape.subarray(at, at + chunk), fs, freqHz - 50e3);
     d.bursts.push(piece);
     d.voice.push(piece);
     at = at + chunk >= tape.length ? 0 : at + chunk;
@@ -912,7 +967,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   let t = 600.7;
   post({ type: "sondeListening", freqHz });
   sondeTimer = setInterval(() => {
-    s.push((Math.abs(freqHz - DFM_HZ) < 10e3 ? synth_dfm : synth_rs41)(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)));
+    s.push(aired((Math.abs(freqHz - DFM_HZ) < 10e3 ? synth_dfm : synth_rs41)(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)), fs, freqHz - 50e3));
     t += 1;
     post({ type: "sondes", sondes: s.sondes() as Sonde[], unnamed: s.unnamed() ?? null, frames: s.frames(), seconds: s.seconds() });
   }, 1000);
@@ -947,7 +1002,7 @@ function startMeteor(freqHz: number) {
   const heard = meteorPass();
   post({ type: "meteorListening", freqHz });
   meteorTimer = setInterval(() => {
-    m.listener.push(m.tx.next(1));
+    m.listener.push(aired(m.tx.next(1), fs, freqHz - 100e3));
     post(heard(m.listener));
   }, 1000);
 }
@@ -1000,7 +1055,7 @@ function startPicture(freqHz: number, fm: boolean) {
       due = at.fs / 10;
     }
     for (; due >= 131_072; due -= 131_072) {
-      p.chain.push(p.tx.next(131_072));
+      p.chain.push(aired(p.tx.next(131_072), at.fs, at.centerHz));
       made += 131_072;
     }
   }, 10);
@@ -1046,7 +1101,7 @@ function startVdl2(channels: number[]) {
   let t = 0.6;
   post({ type: "vdl2Listening", on: true });
   vdl2Timer = setInterval(() => {
-    v.push(synth_vdl2(fs, 50e3, t, 0.7, Math.round(t * 10)));
+    v.push(aired(synth_vdl2(fs, 50e3, t, 0.7, Math.round(t * 10)), fs, channels[0] - 50e3));
     t += 0.7;
     post({ type: "vdl2", summary: v.summary() as Vdl2Summary, seconds: v.seconds() });
   }, 700);
@@ -1081,7 +1136,7 @@ function startAcars(freqHz: number) {
   let t = 1;
   post({ type: "acarsListening", freqHz });
   acarsTimer = setInterval(() => {
-    a.push(synth_acars(fs, freqHz, t, 1.1, Math.round(t * 10)));
+    a.push(aired(synth_acars(fs, freqHz, t, 1.1, Math.round(t * 10)), fs, freqHz));
     t += 1.1;
     post({ type: "acars", summary: a.summary() as AcarsSummary, seconds: a.seconds() });
   }, 1100);
@@ -1129,7 +1184,7 @@ function startHfdl(freqHz: number) {
   post({ type: "hfdlListening", freqHz });
   hfdlTimer = setInterval(() => {
     if (second % 4 === 0) turn = synth_hfdl(fs, second / 4);
-    h.push(turn.subarray((second % 4) * 2 * fs, ((second % 4) + 1) * 2 * fs));
+    h.push(aired(turn.subarray((second % 4) * 2 * fs, ((second % 4) + 1) * 2 * fs), fs, 8.96e6));
     second++;
     post({ type: "hfdl", freqHz, summary: h.summary() as HfdlSummary, seconds: h.seconds() });
   }, 1000);
@@ -1176,7 +1231,7 @@ function startTimecode(freqHz: number) {
   let second = 0;
   post({ type: "timecodeListening", freqHz });
   timecodeTimer = setInterval(() => {
-    t.push(synth_timecode(fs, start + second++, 1));
+    t.push(aired(synth_timecode(fs, start + second++, 1), fs, 187.75e3));
     post({ type: "timecode", summary: t.summary() as TimecodeSummary, seconds: t.seconds() });
   }, 1000);
 }
@@ -1220,7 +1275,7 @@ function startNavtex(freqHz: number) {
   let second = 0;
   post({ type: "navtexListening", freqHz });
   navtexTimer = setInterval(() => {
-    n.push(synth_navtex(fs, second++, 1));
+    n.push(aired(synth_navtex(fs, second++, 1), fs, 504e3));
     post({ type: "navtex", freqHz, summary: n.summary() as NavtexSummary, seconds: n.seconds() });
   }, 1000);
 }
@@ -1316,7 +1371,7 @@ function startHams(freqHz: number) {
   let second = Math.floor(Date.now() / 1000) % 900;
   post({ type: "hamsListening", freqHz });
   hamsTimer = setInterval(() => {
-    if (open) h.push(synth_hams(fs, second++, 1));
+    if (open) h.push(aired(synth_hams(fs, second++, 1), fs, HAMS_HZ));
     post({ type: "hams", freqHz, summary: h.summary() as HamsSummary, seconds: h.seconds() });
   }, 1000);
 }
@@ -1362,7 +1417,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   let t = Math.floor((performance.now() / 1000) % 1200) - 0.5;
   post({ type: "aisListening", freqHz });
   aisTimer = setInterval(() => {
-    a.push(synth_ais(fs, center, t, 1, sky.lat, sky.lon, Math.round(t)));
+    a.push(aired(synth_ais(fs, center, t, 1, sky.lat, sky.lon, Math.round(t)), fs, center));
     t += 1;
     post({ type: "ais", summary: a.summary() as AisSummary, seconds: a.seconds() });
   }, 1000);
@@ -1428,6 +1483,8 @@ function stopListen(resume = true, announce = true) {
   chain = null;
   dabTx?.free();
   dabTx = null;
+  airTx?.free();
+  airTx = null;
   if (announce) post({ type: "listening", freqHz: null });
   untune(resume);
 }
@@ -1494,7 +1551,7 @@ async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio,
     }
     const n = Math.floor(due / 65_536) * 65_536;
     if (n <= 0) return;
-    c.push(tx.next(n));
+    c.push(aired(tx.next(n), fs, freqHz));
     made += n;
   }, 25);
 }
@@ -1596,6 +1653,11 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopMeteor") stopMeteor(true, false);
   else if (m.type === "picture") startPicture(m.freqHz, m.fm);
   else if (m.type === "stopPicture") stopPicture(true, false);
+  else if (m.type === "keepLast") {
+    const cs8 = recent?.last(m.bytes);
+    if (recent && cs8?.length) post({ type: "capture", id: m.id, cs8: cs8.buffer, sampleRate: recent.fs, centerHz: recent.centerHz, vga: 0, rms: 0 }, [cs8.buffer]);
+    else post({ type: "captureFailed", id: m.id, message: "nothing received yet" });
+  }
   // nothing to power: it says what a HackRF would
   else if (m.type === "antennaPower") post({ type: "antennaPower", on: m.on });
   else if (m.type === "clock") {

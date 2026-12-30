@@ -26,6 +26,9 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (r.status === "error") return { phase: "error", text: radioError(r.error) };
   const l = snap.listening;
   if (l?.radio === r.id) {
+    if (l.settings.mode === "air") {
+      return { phase: "listen", text: !l.live ? tr("tuning to {freq}…", { freq: f(l.freqHz) }) : l.air ? tr("playing {freq}", { freq: f(l.air) }) : tr("listening to the whole airband") };
+    }
     const station = dabStation(l);
     if (l.live && station) return { phase: "listen", text: tr("playing {station} (DAB)", { station }) };
     return { phase: "listen", text: l.live ? tr("playing {freq}", { freq: f(l.freqHz) }) : tr("tuning to {freq}…", { freq: f(l.freqHz) }) };

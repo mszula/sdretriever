@@ -2,8 +2,19 @@ import type { Dict } from "../../i18n.ts";
 
 export const misc: Dict = {
   // Journal
+  "Delete all recordings? This can't be undone.": "Supprimer tous les enregistrements ? C’est irréversible.",
+  "From when it is first read. They stay in this browser.": "De la première fois qu’il est lu. Ils restent dans ce navigateur.",
+  "Heard: {name}": "Entendu : {name}",
+  "Keep a recording of each kind of signal": "Garder un enregistrement de chaque type de signal",
+  "Keep the last seconds": "Garder les dernières secondes",
+  "Notifications": "Notifications",
+  "Notifications are blocked in the browser.": "Les notifications sont bloquées dans le navigateur.",
+  "Picture from {station}": "Image de {station}",
+  "Recordings": "Enregistrements",
   "signal": "signal",
   "Interesting: {name}": "Intéressant : {name}",
+  "There is no more room for recordings. Remove some first.": "Il n’y a plus de place pour les enregistrements. Supprimez-en d’abord.",
+  "This browser doesn't show notifications.": "Ce navigateur n’affiche pas de notifications.",
   "Watching: {name}": "Surveillé : {name}",
   "Hidden: {name}": "Masqué : {name}",
   "No longer interesting: {name}": "Plus intéressant : {name}",
@@ -14,6 +25,7 @@ export const misc: Dict = {
   "Scan ended": "Fin du scan",
   "Scan ended after {n} minute": { one: "Fin du scan après {n} minute", other: "Fin du scan après {n} minutes" },
   "New signal: {name}": "Nouveau signal : {name}",
+  "Kinds of signals, when one is heard after an hour of silence:": "Types de signaux, quand on en entend un après une heure de silence :",
   "{n} new signal in the first sweep": { one: "{n} nouveau signal au premier balayage", other: "{n} nouveaux signaux au premier balayage" },
   "Identified: {name}": "Identifié : {name}",
   "Heard again: {name}": "De nouveau entendu : {name}",

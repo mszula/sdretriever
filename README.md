@@ -78,7 +78,7 @@ station while the HackRF keeps scanning.
 
 | Group | Signals | What you see |
 |---|---|---|
-| Radio | FM with RDS, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) | station names, what is playing, live audio (not DRM's or CDR's), the warnings of North American stations in words (SAME), the date and time that set radio-controlled clocks |
+| Radio | FM with RDS, DAB and DAB+, AM, DRM, CDR, time signals on long waves (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, DCF49, DCF39, HGA22) | station names, what is playing, live audio (not DRM's or CDR's), the pictures of DAB stations, the warnings of North American stations in words (SAME), the date and time that set radio-controlled clocks |
 | TV | DVB-T2, DVB-T, ISDB-T, ATSC 1.0, DTMB, analogue TV | channel and transmission parameters; DVB-T2's PLPs with their modulation and bit rate; the names of DVB-T, DVB-T2, ATSC and DTMB programmes, and their picture and sound, live, switching channels across multiplexes (DVB-T on a HackRF or an RTL-SDR, the others on a HackRF); analogue TV live, in colour with sound on a HackRF, in black and white on an RTL-SDR |
 | Cellular | 5G, LTE, NB-IoT, GSM, GSM-R | operator, area and cell from what the tower broadcasts, and messages to everybody: public warnings on LTE and GSM, operators' notices on GSM |
 | Wi-Fi and Bluetooth | 802.11a/b/g beacons, BLE advertisements, Bluetooth Classic | networks, channels, security, device makers, what sensors measure, connections nearby |
@@ -88,11 +88,15 @@ station while the HackRF keeps scanning.
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
-USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). While you listen, the receiver can record the sound to WAV,
+USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). A HackRF also listens to the whole airband at once and plays
+whichever channel somebody speaks on. While you listen, the receiver can record the sound to WAV,
 and show the level large, with its peak, the last minute and a beep that rises with it, to walk towards the transmitter.
+What has just been received, up to 20 seconds of it, can be kept as a recording too, and if you want, the app keeps one by
+itself of each kind of signal it reads for the first time, except pagers and private conversations.
 Pictures that radio amateurs send as sound (SSTV) are drawn as they come.
 
-The app can notify you of calls for help, public warnings, radiosondes and drones, whichever signal they come from.
+The app can notify you when a kind of signal you picked, such as a weather balloon or a paraglider, comes on the air, and
+of calls for help, public warnings and drones, whichever signal they come from.
 
 Recordings from SDRetriever or another program open in the app and are recognised, played and decoded like the air:
 SigMF, WAV with I and Q in its two channels, and raw samples (`.cs8`, `.cu8`, `.cs16`, `.cf32` and the like) named after

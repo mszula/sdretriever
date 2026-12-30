@@ -6,6 +6,7 @@ import init, { NarrowCapture, PulseCapture } from "../dsp/pkg/sdretriever_dsp.js
 import { LiveSpectrum } from "./live.ts";
 import { findDevice, type FromRadio, type Grid, type ScanSettings, type ToRadio } from "./protocol.ts";
 import { RdsClient } from "./rds-client.ts";
+import { Recent } from "./recent.ts";
 import { TARGET_RMS, type Band, type Level, type OnData, type Place, type Rates, type Tuning } from "./reception.ts";
 import { scope } from "./scope.ts";
 import { asksSession, Ism, sessionFor, STOPS, type Kind, type Kit, type Session } from "./sessions.ts";
@@ -13,10 +14,11 @@ import { asksSession, Ism, sessionFor, STOPS, type Kind, type Kit, type Session 
 export type Open = Extract<ToRadio, { type: "open" }>;
 export type NewGains = Extract<ToRadio, { type: "gains" }>;
 export type Capture = Extract<ToRadio, { type: "capture" }>;
+type KeepLast = Extract<ToRadio, { type: "keepLast" }>;
 
 /** Where the radio is tuned for a stream (on the true scale), at what gain, dB as the app counts it, and with what
  *  clock correction, ppm (clock.ts). */
-export type Tuned = Place & { gainDb: number; ppm: number };
+export type Tuned = Place & { gainDb: number; ppm: number; filterHz?: number };
 
 /** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up: a radio
  *  that a hub or the computer's power saving cut off for a while comes back. */
@@ -43,6 +45,8 @@ export abstract class RadioWorker<T extends Tuned> {
   /** The session that holds the radio. */
   protected session: Session | null = null;
   protected readonly ism = new Ism(post);
+  /** The last seconds of its stream; null when no session is on. */
+  protected recent: Recent | null = null;
   private rdsClient: RdsClient | null = null;
   private readonly kit: Kit;
   /** How far the radio's clock is off, ppm (clock.ts): each tuning from now on makes up for it, and says so. */
@@ -71,6 +75,7 @@ export abstract class RadioWorker<T extends Tuned> {
     else if (m.type === "close") await this.close();
     else if (m.type === "antennaPower") await this.antennaPower(m.on);
     else if (m.type === "clock") this.setClock(m.ppm);
+    else if (m.type === "keepLast") this.keepLast(m);
     else if (asksSession(m)) await this.run(sessionFor(m, this.kit));
     else await this.end(STOPS[m.type]);
   }
@@ -178,10 +183,19 @@ export abstract class RadioWorker<T extends Tuned> {
 
   // ---------- sessions ----------
 
-  /** Takes a session's samples: they go to its decoder, and what it heard to the app every second. */
-  protected feed(s: Session): (cs8: Uint8Array) => void {
+  private keepLast({ id, bytes }: KeepLast) {
+    const cs8 = this.recent?.last(bytes);
+    if (!this.recent || !cs8?.length) return post({ type: "captureFailed", id, message: "nothing received yet" });
+    const { fs, centerHz } = this.recent;
+    post({ type: "capture", id, cs8: cs8.buffer, sampleRate: fs, centerHz, vga: 0, rms: 0 }, [cs8.buffer]);
+  }
+
+  /** Takes a session's samples, received `at`: they go to its decoder, and what it heard to the app every second. */
+  protected feed(s: Session, at: Place): (cs8: Uint8Array) => void {
+    const recent = (this.recent = new Recent(at));
     let last = performance.now();
     return (b) => {
+      recent.push(b);
       s.push(b);
       const now = performance.now();
       if (now - last < 1000) return;

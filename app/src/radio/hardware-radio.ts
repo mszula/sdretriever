@@ -6,6 +6,7 @@
 import { radioHz } from "../clock.ts";
 import { openRetrying, type FromRadio, type Grid, type ScanSettings, type ToRadio } from "./protocol.ts";
 import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
+import { Recent } from "./recent.ts";
 import { filling, settled, settlingBytes, type Band, type Level, type OnData, type Rates, type Tuning } from "./reception.ts";
 import { asksSession, STATE, type Kind, type Session } from "./sessions.ts";
 import { aside, CannotSweep, type Range } from "./spec.ts";
@@ -405,11 +406,11 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     return this.radio.vga(at.gainDb);
   }
 
-  protected async tune({ fs, centerHz, rms }: Tuning): Promise<Tuned> {
+  protected async tune({ fs, centerHz, rms, filterHz }: Tuning): Promise<Tuned> {
     const bytes = Math.round(fs * PROBE_S) * 2 - settlingBytes(fs);
     const ppm = this.clock;
-    const gainDb = await this.radio.findGain(centerHz, rms, (g) => this.record({ fs, centerHz, gainDb: g, ppm }, bytes));
-    return { fs, centerHz, gainDb, ppm };
+    const gainDb = await this.radio.findGain(centerHz, rms, (g) => this.record({ fs, centerHz, gainDb: g, ppm }, bytes, filterHz));
+    return { fs, centerHz, gainDb, ppm, filterHz };
   }
 
   protected setClock(ppm: number) {
@@ -546,6 +547,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     // a stretch under way ends by itself in half a second; stopped halfway, it would get in the way of what comes next
     await this.stretch?.catch(() => {});
     await this.driver?.stop();
+    this.recent = null;
     s.free();
     if (announce) post(STATE[s.kind](null));
   }
@@ -561,15 +563,16 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   /** The session's stream. One that stalls starts again; one that stalls again within a minute ends the session, and
    *  the sweep goes on. */
   private async follow(s: Session, r: D, at: Tuned) {
-    const feed = this.feed(s);
+    const feed = this.feed(s, at);
     // a session that moves on (another band, another channel) keeps its count
     const restarted = this.watched?.kind === s.kind ? this.watched.restarted : Number.NEGATIVE_INFINITY;
     const w: Watched = { kind: s.kind, token: null, at: performance.now(), restarted, start: async () => {} };
     w.start = async () => {
+      this.recent?.clear();
       await this.start(r, at, (b) => {
         w.at = performance.now();
         if (this.session === s) feed(b);
-      });
+      }, at.filterHz);
       // a transfer that fails is a stream that stalls
       r.done().catch(() => {});
       w.token = r.streaming;
@@ -640,6 +643,8 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     if (this.session !== s) return null;
     const cs8 = new Uint8Array(Math.round(at.fs * seconds) * 2);
     await this.read(at, filling(cs8));
+    this.recent = new Recent(at, cs8.length);
+    this.recent.push(cs8);
     return cs8;
   }
 }

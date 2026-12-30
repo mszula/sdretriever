@@ -149,6 +149,7 @@ function RadioStatus() {
                 {a.text}
               </span>
               {end && <LinkButton onClick={end}>{tr("End")}</LinkButton>}
+              {end && store.hasLast(r.id) && <LinkButton onClick={() => store.keepLast(r.id)}>{tr("Keep the last seconds")}</LinkButton>}
             </li>
           );
         })}

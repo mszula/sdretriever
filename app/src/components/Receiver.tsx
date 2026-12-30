@@ -1,16 +1,17 @@
 // The receiver while something plays: digits to tune by (the wheel, the arrows, or typed in), mode, channel width,
 // squelch with the level of the channel, volume, recording, and the level writ large to find a transmitter by. It stays
-// at the bottom whatever page is open, and the recordings stay there when nothing plays any more.
+// at the bottom whatever page is open, and the recordings stay there when nothing plays any more, with the last seconds of
+// other sessions that were kept.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
 import { audioServices, codecText } from "../dab.ts";
-import { locale, num, tr } from "../i18n.ts";
+import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
 import { dabBlock } from "../screens.ts";
 import { lasting } from "../sound.ts";
-import { store, useStore, type Listening } from "../store.ts";
+import { store, useStore, type KeptFile, type Listening } from "../store.ts";
 import { Canvas } from "./HeardPictures.tsx";
 import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
 
@@ -30,12 +31,14 @@ const PLACES = [1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1e3, 1e2, 1e1, 1];
 const within = (hz: number) => Math.min(MAX_HZ, Math.max(MIN_HZ, hz));
 
 export function Receiver() {
-  const { listening: l, sounds } = useStore();
-  if (!l && !sounds.length) return null;
+  const { listening: l, sounds, kept, justKept } = useStore();
+  const last = kept.filter((k) => justKept.includes(k.id)).reverse();
+  if (!l && !sounds.length && !last.length) return null;
   return (
     <Chassis>
-      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : <Tuner l={l} />)}
+      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : l.settings.mode === "air" ? <AirReceiver l={l} /> : <Tuner l={l} />)}
       {sounds.length > 0 && <Sounds />}
+      {last.length > 0 && <Kept files={last} />}
     </Chassis>
   );
 }
@@ -91,6 +94,39 @@ function RecordKey() {
     </Key>
   );
 }
+
+/** Keeps what the radio received a moment ago: samples, which can be opened, played and decoded again. */
+function KeepLastKey({ l }: { l: Listening }) {
+  return (
+    <Key light icon="record" disabled={!store.hasLast(l.radio)} onClick={() => store.keepLast(l.radio)}>
+      {tr("Keep the last seconds")}
+    </Key>
+  );
+}
+
+/** The last seconds of sessions, to download. They are in the settings too, and stay there. */
+function Kept({ files }: { files: KeptFile[] }) {
+  return (
+    <ul className="sounds">
+      {files.map((k) => (
+        <li key={k.id}>
+          <KeptText k={k} />
+          <a className="btn" href={k.url} download={k.file}>
+            {tr("Download recording")}
+          </a>
+          <IconButton icon="close" label={tr("Close")} onClick={() => store.closeKept(k)} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export const KeptText = ({ k, when }: { k: KeptFile; when?: string }) => (
+  <span>
+    {k.name && <b>{k.name} </b>}
+    {[formatFreq(k.hz), k.seconds < 10 ? `${num(k.seconds, 1)} s` : lasting(k.seconds), megabytes(k.blob.size), when].filter(Boolean).join(", ")}
+  </span>
+);
 
 /** What was recorded, to download. */
 function Sounds() {
@@ -202,6 +238,7 @@ function Tuner({ l }: { l: Listening }) {
           {tr("Find the transmitter")}
         </Key>
         <RecordKey />
+        <KeepLastKey l={l} />
       </div>
       {/* another frequency, mode or width is another level: the finder starts over */}
       {finding && <Finder key={`${l.freqHz}|${s.mode}|${s.bandwidthHz}`} level={l.live ? level : null} />}
@@ -284,6 +321,21 @@ function useBeep(on: boolean, level: { current: number | null }, volume: number)
   }, [on, level]);
 }
 
+/** The picture a station sends along: a cover, the presenter, the weather. In full in a tab of its own. */
+function StationPicture({ file, station }: { file: Blob; station: string }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return (
+    <a className="slide" href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt={tr("Picture from {station}", { station })} />
+    </a>
+  );
+}
+
 /** A DAB ensemble: the station and what is on, the ensemble's other stations to switch to (no retuning), how the
  *  signal is doing. */
 function DabReceiver({ l }: { l: Listening }) {
@@ -292,6 +344,8 @@ function DabReceiver({ l }: { l: Listening }) {
   const sid = l.settings.dabSid ?? st?.sid ?? null;
   const station = st?.services.find((x) => x.sid === sid) ?? null;
   const block = dabBlock(l.freqHz);
+  const name = station?.label ?? (sid ? `SId ${sid}` : tr("DAB radio"));
+  const slide = l.slide?.sid === sid ? l.slide?.file : undefined;
   const state = !l.live || !st ? tr("Tuning…") : !st.synced ? tr("Looking for the DAB signal…") : !st.decoding ? tr("Reading the station list…") : !st.codec ? tr("Waiting for the audio…") : null;
   const facts = [
     st?.ensemble ?? tr("DAB ensemble"),
@@ -308,9 +362,12 @@ function DabReceiver({ l }: { l: Listening }) {
           <span>{facts.filter(Boolean).join(", ")}</span>
         </div>
       </div>
-      <div className="now" aria-live="polite">
-        <b>{station?.label ?? (sid ? `SId ${sid}` : tr("DAB radio"))}</b>
-        <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
+      <div className="now pictured">
+        {slide && <StationPicture file={slide} station={name} />}
+        <div className="now" aria-live="polite">
+          <b>{name}</b>
+          <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
+        </div>
       </div>
       <StopKey />
       <div className="panel">
@@ -326,6 +383,40 @@ function DabReceiver({ l }: { l: Listening }) {
         )}
         <Volume />
         <RecordKey />
+        <KeepLastKey l={l} />
+      </div>
+    </>
+  );
+}
+
+/** The whole airband: the channel somebody speaks on, and keys to stay on it or never to hear it again. */
+function AirReceiver({ l }: { l: Listening }) {
+  const air = l.air ?? null;
+  const skipped = l.settings.skip?.length ?? 0;
+  const state = !l.live ? tr("Tuning…") : l.open ? tr("Hearing a signal") : tr("Silence");
+  return (
+    <>
+      <div className="freq">
+        <span className="tuning still">{air ? num(air / 1e6, 3, true) : "118–137"}<span className="unit">MHz</span></span>
+        <div className="under">
+          <span>{modeInfo("air").label}</span>
+          {skipped > 0 && <LinkButton onClick={() => void store.playSkippedAir()}>{trn(skipped, "Play {n} skipped channel again", "Play {n} skipped channels again")}</LinkButton>}
+        </div>
+      </div>
+      <div className="now" aria-live="polite">
+        <b>{state}</b>
+      </div>
+      <StopKey />
+      <div className="panel">
+        <Key light disabled={!air} onClick={() => air && void store.skipAirChannel(air)}>
+          {tr("Skip this channel")}
+        </Key>
+        <Key light disabled={!air} onClick={() => air && store.listen(air, settingsFor("am"))}>
+          {tr("Only this channel")}
+        </Key>
+        <Volume />
+        <RecordKey />
+        <KeepLastKey l={l} />
       </div>
     </>
   );

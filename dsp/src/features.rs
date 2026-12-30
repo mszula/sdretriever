@@ -925,7 +925,7 @@ mod tests {
         let carrier: Vec<Complex32> = (0..(fs * 0.5) as usize)
             .map(|i| Complex32::from_polar(0.4, ((i as f64 * 300e3 / fs).fract() * std::f64::consts::TAU) as f32) + Complex32::new(0.01 * rng.gauss(), 0.01 * rng.gauss()))
             .collect();
-        let am = cs8_to_complex(&crate::am::synth_capture(fs, 300e3, 0.6, 0.3, 0.1, 0.01, 3));
+        let am = cs8_to_complex(&crate::am::synth_capture(fs, 300e3, 0.6, 0.3, 0.1, 1.0, 3));
         for (err, width) in [(-42e3, 392e3), (20e3, 250e3), (0.0, 24.5e3)] {
             let f = analyze(&tetra, fs, 300e3 + err, width);
             let at = f.centre_hz.expect("centre") as f64 + err;

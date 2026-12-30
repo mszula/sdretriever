@@ -367,7 +367,7 @@ class RecordingWorker extends RadioWorker<At> {
       if (this.session !== s) return;
       r = at.retuner?.() ?? null;
       s.begin(at);
-      const feed = this.feed(s);
+      const feed = this.feed(s, at);
       const count = Math.ceil(this.fs * PLAYED_S);
       let from = at.from;
       let due = performance.now();
@@ -391,6 +391,7 @@ class RecordingWorker extends RadioWorker<At> {
    *  it, which the app already shows). */
   private ended(s: Session) {
     const replaced = this.session?.kind === s.kind;
+    this.recent = null;
     s.free(replaced);
     if (!replaced && !s.stopped) post(STATE[s.kind](null));
   }

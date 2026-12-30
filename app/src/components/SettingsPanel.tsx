@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
-import { ALERT_KINDS, type AlertKind } from "../alerts.ts";
+import { ALERT_KINDS } from "../alerts.ts";
 import { formatFreq, planLabel } from "../bands.ts";
 import { clockPpm } from "../clock.ts";
 import { NotACopy } from "../copy.ts";
@@ -11,9 +11,12 @@ import type { RadioId, ScanSettings } from "../radio/protocol.ts";
 import { lnaSteps, RADIOS, sweepsFrom } from "../radio/radios.ts";
 import { nearestStep } from "../radio/spec.ts";
 import { aprsHz, regionById, REGIONS, type RegionId } from "../region.ts";
-import { store, useStore, type RadioState } from "../store.ts";
+import { COMING } from "../announce.ts";
+import { kindLabel } from "../kinds.ts";
+import { store, useStore, whyNoNotice, type RadioState } from "../store.ts";
+import { KeptText } from "./Receiver.tsx";
 import { setTheme, themeChoice, type Theme } from "../theme.ts";
-import { Button, Checkbox, Field, Key, KeyGroup, Part, Select, SliderField, Switch, Why } from "./ui.tsx";
+import { Button, Checkbox, Field, IconButton, Key, KeyGroup, Part, Select, SliderField, Switch, Why } from "./ui.tsx";
 
 const BIN_CHOICES = [25_000, 50_000, 100_000, 200_000, 500_000, 1_000_000];
 
@@ -51,11 +54,12 @@ export function SettingsPanel() {
         </Switch>
         {snap.skipKnown && <SkippedBands />}
       </Part>
-      {typeof Notification !== "undefined" && <Notifications tellMe={snap.tellMe} />}
       <Fingerprints radios={radios} scanning={snap.scanning} />
       <Clocks radios={radios} />
       <LocationSettings />
       <GpsSettings gps={snap.gps} />
+      <Notices />
+      <Recordings />
       <SavedSignals />
     </>
   );
@@ -80,20 +84,6 @@ function Appearance() {
           ]}
         />
       </div>
-    </Part>
-  );
-}
-
-/** What the system notifies of as soon as a scan comes across it. */
-function Notifications({ tellMe }: { tellMe: AlertKind[] }) {
-  return (
-    <Part title={tr("Notifications")}>
-      {ALERT_KINDS.map(({ kind, label, hint }) => (
-        <Switch key={kind} checked={tellMe.includes(kind)} onChange={(e) => void store.setTellMe(kind, e.target.checked)} hint={hint?.()}>
-          {label()}
-        </Switch>
-      ))}
-      {tellMe.length > 0 && Notification.permission === "denied" && <p className="muted">{tr("The browser blocks them. Allow notifications for this page in the address bar.")}</p>}
     </Part>
   );
 }
@@ -389,6 +379,70 @@ function SkippedBands() {
     <p className="muted">
       {bands.length ? tr("Skipping {bands} MHz.", { bands: bands.map(([a, b]) => `${Math.round(a)}–${Math.round(b)}`).join(", ") }) : tr("Nothing to skip yet.")}
     </p>
+  );
+}
+
+/** Notifications: of what is urgent as soon as it is read, and of the kinds of signals that come and go. */
+function Notices() {
+  const { announced, tellMe } = useStore();
+  const why = whyNoNotice();
+  return (
+    <Part title={tr("Notifications")}>
+      <Why reason={why}>
+        {ALERT_KINDS.map(({ kind, label, hint }) => (
+          <Switch key={kind} checked={tellMe.includes(kind)} disabled={!!why} onChange={(e) => void store.setTellMe(kind, e.target.checked)} hint={hint?.()}>
+            {label()}
+          </Switch>
+        ))}
+        <p className="muted">{tr("Kinds of signals, when one is heard after an hour of silence:")}</p>
+        <div className="kinds">
+          {COMING.map((k) => (
+            <Checkbox key={k} checked={announced.includes(k)} disabled={!!why} onChange={(e) => store.setAnnounced(k, e.target.checked)}>
+              {kindLabel(k)}
+            </Checkbox>
+          ))}
+        </div>
+      </Why>
+    </Part>
+  );
+}
+
+/** The recordings of IQ in this browser, and whether signals get theirs by themselves. */
+function Recordings() {
+  const { kept, keepFirst, keptFull } = useStore();
+  return (
+    <Part title={tr("Recordings")} note={kept.length ? `${num(kept.reduce((n, k) => n + k.blob.size, 0) / 1e6)} MB` : undefined}>
+      <Switch checked={keepFirst} onChange={(e) => store.setKeepFirst(e.target.checked)} hint={tr("From when it is first read. They stay in this browser.")}>
+        {tr("Keep a recording of each kind of signal")}
+      </Switch>
+      {keptFull && <p role="alert">{tr("There is no more room for recordings. Remove some first.")}</p>}
+      {kept.length > 0 && (
+        <>
+          <ul className="files">
+            {kept.map((k) => (
+              <li key={k.id}>
+                <KeptText k={k} when={dateTime(k.at)} />
+                <a className="btn" href={k.url} download={k.file}>
+                  {tr("Download recording")}
+                </a>
+                <IconButton icon="close" label={tr("Remove recording")} onClick={() => void store.removeKept(k)} />
+              </li>
+            ))}
+          </ul>
+          {kept.length > 1 && (
+            <div className="line">
+              <Button
+                onClick={() => {
+                  if (confirm(tr("Delete all recordings? This can't be undone."))) void store.removeKept(...kept);
+                }}
+              >
+                {tr("Delete all")}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </Part>
   );
 }
 

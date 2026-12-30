@@ -41,6 +41,8 @@ export type ToRadio =
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. `dvbtHz`: no IQ, but the DVB-T channel
    *  of that width as the radio's own demodulator receives it. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number; pulses?: boolean; dvbtHz?: number }
+  /** The last seconds of what the running session receives, `bytes` of it at most: answered like a capture. */
+  | { type: "keepLast"; id: number; bytes: number }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
    *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. DAB: `freqHz`
    *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
@@ -106,8 +108,9 @@ export type ToRadio =
    *  and everything it reports is on the true scale. Sends nothing to the radio by itself. */
   | { type: "clock"; ppm: number };
 
-/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio. */
-export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab";
+/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio; every channel of the
+ *  airband at once (airband.ts). */
+export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab" | "air";
 
 /** Squelch: always open, open on a channel standing over the band beside it, or over a power level. */
 export type SquelchKind = "off" | "auto" | "level";
@@ -119,6 +122,8 @@ export type ListenSettings = {
   squelchDb: number;
   /** DAB: the station (SId, hex) of the ensemble to play; none yet: the first one with audio. */
   dabSid?: string;
+  /** The whole airband: channels not to play, Hz. */
+  skip?: number[];
 };
 
 export type FromRadio =
@@ -147,6 +152,11 @@ export type FromRadio =
   /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
    *  when the browser's decoder refused the stream. */
   | { type: "dabStatus"; status: DabStatus; audioError: string | null }
+  /** A picture that the station `sid` sent along with its sound, to be shown now: a JPEG or PNG file. */
+  | { type: "dabSlide"; sid: string; image: ArrayBuffer; mime: string }
+  /** Four times a second while listening to the whole airband: the channel that plays (also for a moment after it fell
+   *  silent), whether its carrier is there and how strong (dB full scale), and what ended since the last one. */
+  | { type: "airStatus"; hz: number | null; open: boolean; powerDb: number | null; heard: AirHeard[] }
   | { type: "watching"; freqHz: number | null }
   /** Twice a second while watching: the multiplex and the programme (`decodeMs`: a frame's decoding on average,
    *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
@@ -704,6 +714,10 @@ export type DabCodec = {
   description: number[];
   frame_samples: number;
 };
+
+/** Somebody spoke on a channel of the airband (`airband::Heard`). `steady`: and goes on without a pause; `db`: the carrier
+ *  over the noise. */
+export type AirHeard = { hz: number; seconds: number; db: number; steady: boolean };
 
 /** Listening to a DAB ensemble (`dab_audio::Status`). */
 export type DabStatus = {
@@ -1965,7 +1979,8 @@ export type ToAnalysis =
   /** The radio's own fingerprint for the current grid and gains (null: none). */
   | { type: "baseline"; mean: Float32Array | null }
   | { type: "clear" }
-  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean; warningsHz?: number; dvbt?: DvbtStream };
+  /** `back`: the samples are wanted back with the answer. */
+  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean; warningsHz?: number; dvbt?: DvbtStream; back?: boolean };
 
 export type FromAnalysis =
   | {
@@ -1976,8 +1991,8 @@ export type FromAnalysis =
       signals: DetectedSignal[];
       sweeps: number;
     }
-  /** `failed`: the recogniser broke down; its worker is of no more use. */
-  | { type: "identified"; id: number; results: Identified[]; ms: number; failed?: boolean };
+  /** `failed`: the recogniser broke down; its worker is of no more use. `cs8`: the samples, if they were wanted back. */
+  | { type: "identified"; id: number; results: Identified[]; ms: number; failed?: boolean; cs8?: ArrayBuffer };
 
 /** Finds a device this origin already has permission for (workers cannot show the chooser). */
 export async function findDevice(vendorId: number, productId: number, serial: string, nth = 0): Promise<USBDevice> {

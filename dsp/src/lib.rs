@@ -4,6 +4,7 @@
 pub mod acars;
 pub mod adsb;
 pub mod adsl;
+pub mod airband;
 pub mod ais;
 pub mod am;
 pub mod aprs;
@@ -34,6 +35,7 @@ pub mod dtmb_data;
 pub mod dstar;
 pub mod dvbt;
 pub mod dvb_fec;
+pub mod mot;
 pub mod mpeg2;
 pub mod mpeg_ts;
 pub mod mpt1327;

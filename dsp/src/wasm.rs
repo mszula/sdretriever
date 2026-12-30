@@ -1713,6 +1713,68 @@ impl SstvTransmitter {
     }
 }
 
+/// Listening to every channel of the airband at once (radio/air-chain.ts).
+#[wasm_bindgen]
+pub struct AirbandListener {
+    inner: crate::airband::Airband,
+}
+
+#[wasm_bindgen]
+impl AirbandListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64, lo_hz: f64, hi_hz: f64) -> Self {
+        Self { inner: crate::airband::Airband::new(fs, center_hz, lo_hz, hi_hz) }
+    }
+
+    pub fn audio_rate(&self) -> f64 {
+        crate::airband::AUDIO_RATE
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
+        self.inner.push(cs8)
+    }
+
+    pub fn skip(&mut self, hz: &[f64]) {
+        self.inner.skip(hz);
+    }
+
+    pub fn playing(&self) -> Option<f64> {
+        self.inner.playing()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.inner.is_open()
+    }
+
+    pub fn power_db(&self) -> Option<f32> {
+        self.inner.power_db()
+    }
+
+    pub fn take_heard(&mut self) -> Result<JsValue, JsValue> {
+        self.inner.take_heard().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's airband: a tower and a crew, an approach on another channel, a weather broadcast that never stops, and
+/// ACARS.
+#[wasm_bindgen]
+pub struct AirbandDemo {
+    band: crate::airband::synth::Band,
+}
+
+#[wasm_bindgen]
+impl AirbandDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { band: crate::airband::synth::demo(fs, center_hz) }
+    }
+
+    /// The next `n` samples, cs8.
+    pub fn next(&mut self, n: usize) -> Vec<u8> {
+        self.band.next(n)
+    }
+}
+
 /// A synthetic keyed AM voice channel as a cs8 capture at `fs`, `offset_hz` from the centre (the demo).
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
@@ -1794,6 +1856,31 @@ pub fn synth_dab(which: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) ->
 pub struct DabListener {
     rx: crate::dab_audio::Receiver,
     lengths: Vec<u32>,
+    slides: std::collections::VecDeque<crate::mot::Slide>,
+}
+
+/// A picture that a DAB station sent.
+#[wasm_bindgen]
+pub struct DabSlide(crate::mot::Slide);
+
+#[wasm_bindgen]
+impl DabSlide {
+    /// The file: JPEG or PNG, as `mime` says.
+    pub fn image(&self) -> Vec<u8> {
+        self.0.image.clone()
+    }
+
+    pub fn mime(&self) -> String {
+        self.0.mime.into()
+    }
+
+    /// When to show it, seconds since 1970; 0: at once.
+    pub fn at(&self) -> f64 {
+        match self.0.trigger {
+            crate::mot::Trigger::Now => 0.0,
+            crate::mot::Trigger::At(t) => t,
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -1801,12 +1888,13 @@ impl DabListener {
     /// `fs`: 2.048 MS/s; `offset_hz`: the ensemble's centre minus the tuned frequency.
     #[wasm_bindgen(constructor)]
     pub fn new(fs: f64, offset_hz: f64) -> Self {
-        Self { rx: crate::dab_audio::Receiver::new(fs, offset_hz), lengths: Vec::new() }
+        Self { rx: crate::dab_audio::Receiver::new(fs, offset_hz), lengths: Vec::new(), slides: Default::default() }
     }
 
     /// The station to play by SId (hex), or none.
     pub fn select(&mut self, sid: Option<String>) {
         self.rx.select(sid.as_deref());
+        self.slides.clear();
     }
 
     pub fn push(&mut self, cs8: &[u8]) {
@@ -1825,6 +1913,12 @@ impl DabListener {
         self.lengths.clone()
     }
 
+    /// The next picture that the station sent, one a call; none: there is none yet.
+    pub fn take_slide(&mut self) -> Option<DabSlide> {
+        self.slides.extend(self.rx.take_slides());
+        self.slides.pop_front().map(DabSlide)
+    }
+
     /// `dab_audio::Status`: the ensemble, its stations, what is playing and how well.
     pub fn status(&self) -> Result<JsValue, JsValue> {
         self.rx.status().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -1832,16 +1926,17 @@ impl DabListener {
 }
 
 /// The demo's DAB ensemble (`which` 0 or 1) as an endless 2.048 MS/s cs8 stream with its stations playing the
-/// demo clips (`aac`: AUs each after a u16 length; `mp2`: 96 kb/s Layer II frames), `offset_hz` from the centre.
+/// demo clips (`aac`: AUs each after a u16 length; `mp2`: 96 kb/s Layer II frames) and sending `image` (a PNG or JPEG
+/// file), `offset_hz` from the centre.
 #[wasm_bindgen]
 pub struct DabDemo(crate::dab_audio::DemoStream);
 
 #[wasm_bindgen]
 impl DabDemo {
     #[wasm_bindgen(constructor)]
-    pub fn new(which: u8, offset_hz: f64, aac: &[u8], mp2: &[u8], seed: u32) -> Self {
+    pub fn new(which: u8, offset_hz: f64, aac: &[u8], mp2: &[u8], image: &[u8], seed: u32) -> Self {
         let e = if which == 0 { crate::dab::demo_ensemble() } else { crate::dab::demo_second() };
-        Self(crate::dab_audio::DemoStream::new(&e, offset_hz, 2_700.0, aac, mp2, seed as u64))
+        Self(crate::dab_audio::DemoStream::new(&e, offset_hz, 2_700.0, aac, mp2, image, seed as u64))
     }
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {

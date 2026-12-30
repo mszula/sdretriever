@@ -22,6 +22,7 @@ import { mergeAtsc, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
 import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type LrptHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
+import type { AirChannel } from "./airband.ts";
 import type { AisHeard } from "./ais.ts";
 import { cellQuality, keepLteCell, mergeNbiot } from "./carriers.ts";
 import { carried, confirmedAt, DECODED, replaces } from "./confirmed.ts";
@@ -444,7 +445,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.ais;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -960,6 +961,11 @@ export class Inventory {
   /** Ships heard over AIS in the visit, as they stand. */
   async saveAis(ais: AisHeard) {
     await this.updateVisit(this.visit!, { last: Date.now(), ais });
+  }
+
+  /** Channels of the airband heard in the visit, as they stand. */
+  async saveAir(air: AirChannel[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), air });
   }
 
   async exportJson(): Promise<string> {

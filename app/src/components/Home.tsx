@@ -289,7 +289,8 @@ function Group({ id, digest, still, past }: { id: Exclude<ScreenId, "unknown">; 
   const plays = (e?: Entry) => {
     if (!e || !listening) return false;
     const hz = listening.settings.mode === "dab" ? dabBlockCentre(shownFreq(e)) : shownFreq(e);
-    return hz !== null && Math.abs(listening.freqHz - hz) < (e.identity?.class.startsWith("fm_broadcast") ? 150e3 : 5e3);
+    const now = listening.settings.mode === "air" ? listening.air : listening.freqHz;
+    return hz !== null && !!now && Math.abs(now - hz) < (e.identity?.class.startsWith("fm_broadcast") ? 150e3 : 5e3);
   };
   return (
     <section className="group">

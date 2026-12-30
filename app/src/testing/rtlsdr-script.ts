@@ -279,4 +279,29 @@ export async function rtlSdrScript(h: WorkerHost, onAir: OnAir[], multiplex: Mul
   await row();
   h.send({ type: "close" });
   await h.post("closed");
+
+  part("the last seconds of a session, and none without one");
+  const kept = new FakeRtlSdr(clock);
+  kept.loudness = loudness;
+  h.plug(kept);
+  h.send({ ...open, nth: 0 } as ToRadio);
+  await h.post("opened");
+  h.send({ type: "scan", settings: settings({}) });
+  await row();
+  // answered at once: the samples are there or they aren't
+  const last = (id: number) => {
+    h.send({ type: "keepLast", id, bytes: 1e6 });
+    return h.posts.at(-1)!;
+  };
+  assert.equal(last(90).type, "captureFailed");
+  h.send({ type: "listen", freqHz: 98.3e6, settings: listening({}), deemphasisUs: 50 });
+  await h.post("listening");
+  await clock.run(1500);
+  const got = last(91);
+  assert.ok(got.type === "capture" && got.id === 91 && got.cs8.byteLength === 1e6);
+  h.send({ type: "stopListen" });
+  await row();
+  assert.equal(last(92).type, "captureFailed");
+  h.send({ type: "close" });
+  await h.post("closed");
 }

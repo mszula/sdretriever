@@ -2,6 +2,7 @@
 // store). What is heard in one place belongs together: another city has other stations on the same frequencies, so
 // each visit has signals, devices and stations of its own and recognition never carries a name over.
 import type { AcarsHeard } from "./acars.ts";
+import type { AirChannel } from "./airband.ts";
 import type { AisHeard } from "./ais.ts";
 import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
@@ -36,6 +37,8 @@ export type Visit = {
   hams?: HamStation[];
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
+  /** Channels of the airband somebody spoke on, by frequency. */
+  air?: AirChannel[];
 };
 
 /** Without a location, silence this long means another visit. */

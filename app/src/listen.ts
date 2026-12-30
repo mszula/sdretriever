@@ -1,4 +1,5 @@
 // Listening by hand: the modes, their channel widths and tuning steps, and a first guess for a signal.
+import { AIRBAND } from "./airband.ts";
 import { num, tr } from "./i18n.ts";
 import type { ListenMode, ListenSettings } from "./radio/protocol.ts";
 import { region } from "./region.ts";
@@ -27,7 +28,10 @@ export const MODES: ModeInfo[] = [
 /** DAB: not a mode to pick for any signal (the station list of an ensemble starts it), but listening has one. */
 export const DAB_MODE: ModeInfo = { mode: "dab", short: "DAB", get label() { return tr("DAB and DAB+ digital radio"); }, widths: [1_536_000], step: 1e3 };
 
-export const modeInfo = (m: ListenMode): ModeInfo => (m === "dab" ? DAB_MODE : MODES.find((x) => x.mode === m)!);
+/** The whole airband: started from the aviation page. */
+export const AIR_MODE: ModeInfo = { mode: "air", short: "AM", get label() { return tr("The whole airband"); }, widths: [AIRBAND.widthHz], step: 25e3 };
+
+export const modeInfo = (m: ListenMode): ModeInfo => (m === "dab" ? DAB_MODE : m === "air" ? AIR_MODE : MODES.find((x) => x.mode === m)!);
 
 /** Settings for a DAB ensemble (tuned to its block centre): the station `sid` or, without one, the first. */
 export const dabSettings = (sid?: string): ListenSettings => ({ mode: "dab", bandwidthHz: 1_536_000, squelch: "off", squelchDb: -50, dabSid: sid });

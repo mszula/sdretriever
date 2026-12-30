@@ -20,6 +20,9 @@ import { PULSES } from "./pulses.ts";
 import { CALM_MS, foundInWhole, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, unseen, urges, wholeOf, type Candidate, type Look } from "./recognition.ts";
 import { PortaPack, type PortaPackState } from "./portapack.ts";
 import { openRecording as readRecording } from "./recordings.ts";
+import { firstBytes, KeptRecordings, type Kept } from "./kept.ts";
+import { readNow, readPicked, type Picked } from "./announce.ts";
+import { kindIn, kindLabel, kindsHeard, kindsIn, personal } from "./kinds.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { SoundTape } from "./sound.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
@@ -28,6 +31,8 @@ import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./scree
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
+import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
+import { modeInfo } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
@@ -317,6 +322,16 @@ export type Recording = {
   error?: string;
 };
 
+/** A recording kept in the browser, with a link to download it. `stored`: it survives a reload; without it there was no room. */
+export type KeptFile = Kept & { url: string; stored: boolean };
+
+/** A recording of IQ on its way from a radio, and what is to become of it: the signal's card waits for it (`key`), or it is
+ *  the last seconds of a session, asked for (`last`) or kept for its `kind`. */
+type Awaited = Omit<RecordingInfo, "start" | "name"> & { radio: RadioId } & ({ key: string; seconds: number } | { last: true } | { kind: string });
+
+/** Where a capture was made, when it ended, and the signals looked for in it. */
+type Captured = { sampleRate: number; centerHz: number; end: number; targets: CaptureTarget[] };
+
 export type Listening = {
   radio: RadioId;
   freqHz: number;
@@ -330,12 +345,16 @@ export type Listening = {
   live: boolean;
   /** DAB: the ensemble and what plays, from the radio twice a second. */
   dab?: DabStatus | null;
+  /** The latest picture the station `sid` sent with its sound. */
+  slide?: { sid: string; file: Blob };
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
   /** The last picture sent as sound (SSTV), `open` while it is coming in. */
   picture?: Rgba & { mode: string; open: boolean };
   /** The last warning whose data came with the sound, and until when it holds (ms). */
   warning?: { text: string; until: number };
+  /** The whole airband: the channel that plays, Hz. */
+  air?: number | null;
 };
 
 /** A finished recording of what the receiver played, to download. */
@@ -666,6 +685,15 @@ export type Snapshot = {
   taping: number | null;
   /** The recordings of sound made since the page opened, oldest first, until the user removes them. */
   sounds: SoundFile[];
+  /** The recordings of IQ in this browser, the newest first; `justKept`: the last seconds that the user has asked for since
+   *  the page opened, shown where they were asked for until closed. */
+  kept: KeptFile[];
+  justKept: number[];
+  /** Keep a recording of each kind of signal from when it is first read. `keptFull`: there is no more room for them. */
+  keepFirst: boolean;
+  keptFull: boolean;
+  /** The kinds of signals to notify the user of (announce.ts). */
+  announced: string[];
   /** Speaker volume, 0–1. */
   volume: number;
   tracking: Tracking | null;
@@ -702,6 +730,8 @@ const REGION_KEY = "sdretriever.region";
 const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const TELL_ME_KEY = "sdretriever.tellMe";
+const KEEP_FIRST_KEY = "sdretriever.keepFirst";
+const ANNOUNCED_KEY = "sdretriever.announced";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
 /** Set once a radio has been used here: it may open again by itself, so index.html waits before it shows the landing page. */
@@ -752,11 +782,17 @@ class Store {
    *  over and over. */
   private lteTried = new Map<number, number>();
   /** IQ recordings asked for, by capture id (their own range, apart from recognition jobs). */
-  private iqRecordings = new Map<number, RecordingInfo & { key: string; seconds: number; radio: RadioId }>();
+  private iqRecordings = new Map<number, Awaited>();
+  private readonly keptFiles = new KeptRecordings();
+  /** The kinds of signals that have a recording, or are about to. */
+  private readonly keptKinds = new Set<string>();
+  /** The kinds in `announced`, with when each was last read, and when that was last stored. */
+  private picked: Picked = readPicked(typeof localStorage !== "undefined" ? localStorage.getItem(ANNOUNCED_KEY) : null);
+  private pickedSavedAt = 0;
   private nextRecordingId = 1_000_000;
   /** Captures handed to a radio's recognition worker and not answered yet: their target keys, since when, and the clock
    *  correction they were tuned with, ppm. */
-  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number; visit?: number; ppm: number }>();
+  private analyzing = new Map<number, { radio: RadioId; keys: string[]; at: number; visit?: number; ppm: number; capture: Captured }>();
   /** Analyses come back and are being written down. */
   private applying = 0;
   private nextJobId = 1;
@@ -804,6 +840,11 @@ class Store {
     recording: null,
     taping: null,
     sounds: [],
+    kept: [],
+    justKept: [],
+    keepFirst: typeof localStorage !== "undefined" && localStorage.getItem(KEEP_FIRST_KEY) === "on",
+    keptFull: false,
+    announced: [],
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
     sensing: null,
@@ -833,6 +874,7 @@ class Store {
 
   async init() {
     this.audio.setVolume(this.snap.volume);
+    this.set({ announced: Object.keys(this.picked) });
     await this.inventory.open();
     this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
     this.updateRegion();
@@ -854,6 +896,8 @@ class Store {
     });
     void this.gps.resume();
     this.bump({ inventoryVersion: 1 });
+    // what the demo makes is not worth the room
+    if (!isDemo()) void this.openKept();
     // the demo stands in for the HackRF: leave real radios alone (another tab or tool may be using them)
     if (isDemo()) this.attachDemo();
     if (!this.snap.usbSupported) return;
@@ -1055,7 +1099,8 @@ class Store {
       if (rec.radio !== id) continue;
       this.iqRecordings.delete(n);
       const r = this.snap.recording;
-      if (r?.state === "recording" && r.key === rec.key) this.set({ recording: { ...r, state: "failed", error: tr("the radio was disconnected") } });
+      if ("kind" in rec) this.keptKinds.delete(rec.kind);
+      if ("key" in rec && r?.state === "recording" && r.key === rec.key) this.set({ recording: { ...r, state: "failed", error: tr("the radio was disconnected") } });
     }
     this.looks.delete(id);
     this.dropJobs(id);
@@ -1309,7 +1354,7 @@ class Store {
     if (!id) return null;
     this.settleVisit();
     this.dropJobs(id);
-    if (this.snap.listening?.radio === id && f !== "listen") void this.endListening();
+    if (this.snap.listening?.radio === id && f !== "listen" && f !== "airband") void this.endListening();
     if (this.snap.watching?.radio === id && f !== "tv" && f !== "dvbt") this.endWatching();
     if (this.snap.picturing?.radio === id && f !== "picture" && f !== "camera") this.endPicture();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
@@ -1341,6 +1386,9 @@ class Store {
     // an error stays on the radio's line until it works again, not for good: a stall it recovered from or a
     // failed capture would otherwise hide that it plays or decodes now
     if (r.status === "error" && alive(m)) this.setRadio(id, { status: "ready", error: undefined });
+    const kinds = kindsHeard(m);
+    if (this.keepsFirst(id)) for (const kind of kinds) this.keepLastFor(id, kind);
+    this.announce(kinds, this.sessionHz(id));
     switch (m.type) {
       case "opened":
         this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz, gap: m.gap, lna: m.lna });
@@ -1422,10 +1470,7 @@ class Store {
         const rec = this.iqRecordings.get(m.id);
         if (rec) {
           this.iqRecordings.delete(m.id);
-          // where the radio really was: some tune only near what they are asked for
-          const { file, blob } = sigmfArchive({ ...rec, centerHz: m.centerHz }, m.cs8);
-          if (this.snap.recording?.url) URL.revokeObjectURL(this.snap.recording.url);
-          this.set({ recording: { key: rec.key, state: "ready", seconds: rec.seconds, sampleRate: rec.sampleRate, file, url: URL.createObjectURL(blob), bytes: blob.size } });
+          this.recorded(rec, m);
           break;
         }
         const job = this.sent.get(m.id);
@@ -1442,23 +1487,29 @@ class Store {
           if (this.dumps.length > 6) this.dumps.shift();
         }
         if (job) {
-          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id, ppm: m.ppm ?? 0 });
+          // what it is made of is of use again if a decoder reads something new in it
+          const back = this.keepsFirst(id) && !job.pulses && !m.dvbt;
+          this.analyzing.set(m.id, { radio: id, keys: job.targets.flatMap(keysOf), at: Date.now(), visit: this.inventory.visit?.id, ppm: m.ppm ?? 0, capture: { sampleRate: m.sampleRate, centerHz: m.centerHz, end: Date.now(), targets: job.targets } });
           this.identifierOf(id)?.postMessage(
-            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses, warningsHz: job.warningsHz, dvbt: m.dvbt } satisfies ToAnalysis,
+            { type: "identify", id: m.id, cs8: m.cs8, sampleRate: m.sampleRate, centerHz: m.centerHz, targets: job.targets, pulses: job.pulses, warningsHz: job.warningsHz, dvbt: m.dvbt, back } satisfies ToAnalysis,
             [m.cs8],
           );
         }
         this.captureDone(id, m.id);
         break;
       }
-      case "captureFailed":
-        if (this.iqRecordings.delete(m.id) && this.snap.recording) {
-          this.set({ recording: { ...this.snap.recording, state: "failed", error: m.message } });
+      case "captureFailed": {
+        const rec = this.iqRecordings.get(m.id);
+        if (rec) {
+          this.iqRecordings.delete(m.id);
+          if ("kind" in rec) this.keptKinds.delete(rec.kind);
+          else if ("key" in rec && this.snap.recording) this.set({ recording: { ...this.snap.recording, state: "failed", error: m.message } });
           break;
         }
         this.sent.delete(m.id);
         this.captureDone(id, m.id);
         break;
+      }
       case "listening":
         // only this radio's listening (another radio may have taken it over meanwhile)
         if (this.snap.listening?.radio !== id) break;
@@ -1872,6 +1923,21 @@ class Store {
         if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, picture: { ...image, mode: m.picture.mode, open: m.picture.open } } });
         // one that ends comes also after the listening; one that is coming is saved now and then
         if (!m.picture.open || Date.now() - this.pictureSavedAt > 30_000) this.keepPicture(sentAsSound(m.picture, m.freqHz, m.at), image);
+          break;
+        }
+      case "dabSlide": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.settings.dabSid !== m.sid) break;
+        this.set({ listening: { ...l, slide: { sid: m.sid, file: new Blob([m.image], { type: m.mime }) } } });
+        break;
+      }
+      case "airStatus": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.settings.mode !== "air") break;
+        this.set({ listening: { ...l, air: m.hz, open: m.open, powerDb: m.powerDb } });
+        if (!m.heard.length) break;
+        void this.inventory.saveAir(addAir(this.airHeard(), m.heard, Date.now()));
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         break;
       }
       case "listenRds": {
@@ -1896,6 +1962,8 @@ class Store {
       const elsewhere = a !== undefined && a.visit !== this.inventory.visit?.id;
       if (m.failed) this.restartIdentifier(id, m.id);
       else this.analyzing.delete(m.id);
+      if (m.cs8 && a) this.keepRead(id, m.results, a.capture, m.cs8);
+      if (a) for (const r of m.results) this.announce(kindsIn(r), r.channel_hz ?? r.freq_hz ?? a.capture.targets.find((t) => t.key === r.key)?.freqHz ?? a.capture.centerHz);
       if (!elsewhere) {
         this.applying++;
         void this.applyIdentified(m.results, id, a?.ppm ?? null).finally(() => this.applying--);
@@ -2653,13 +2721,40 @@ class Store {
    *  goes first, and of those the one the scan misses least (an RTL stick before a HackRF). */
   listen(freqHz: number, settings: ListenSettings, emitterId?: number) {
     const cur = this.snap.listening;
-    const id = this.takeRadio("listen", freqHz, cur?.radio, settings.mode === "dab" ? DAB_WIDTH_HZ : 0);
+    const air = settings.mode === "air";
+    const id = this.takeRadio(air ? "airband" : "listen", freqHz, cur?.radio, settings.mode === "dab" ? DAB_WIDTH_HZ : air ? AIRBAND.widthHz : 0);
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopListen" });
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
     this.set({ listening: { radio: id, freqHz, emitterId, settings, station: e?.rds ?? null, powerDb: null, open: false, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
     this.toRadio(id, { type: "listen", freqHz, settings, deemphasisUs: 50 });
+  }
+
+  /** Every channel of the airband at once: plays the one somebody speaks on. */
+  listenAirband() {
+    this.listen(AIRBAND.hz, airSettings(this.airHeard()));
+  }
+
+  /** Channels of the airband heard in this visit, by frequency. */
+  airHeard(): AirChannel[] {
+    return this.inventory.visit?.air ?? [];
+  }
+
+  /** Keeps the channel at `hz` out of the speaker while the whole airband plays, in this visit. */
+  async skipAirChannel(hz: number) {
+    await this.changeAir(skipAir(this.airHeard(), hz, Date.now()));
+  }
+
+  async playSkippedAir() {
+    await this.changeAir(this.airHeard().map(({ skip: _, ...c }) => c));
+  }
+
+  private async changeAir(channels: AirChannel[]) {
+    const l = this.snap.listening;
+    if (l?.settings.mode === "air") this.tune({ settings: airSettings(channels) });
+    await this.inventory.saveAir(channels);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
   /** Some radio can play `freqHz`. */
@@ -2696,8 +2791,6 @@ class Store {
     return this.dumps.map((d) => d.name);
   }
 
-  /** Records `seconds` of IQ around a signal (HackRF) and keeps it as a SigMF archive to download; the sweep
-   *  pauses meanwhile. The rate follows the signal's width; at most 100 MB. */
   /** A radio that records this signal's IQ: one reaching it that samples as fast as its width needs. */
   private recorder(e: Entry): RadioId | undefined {
     const all = this.radiosFor("record", e.s.freq).filter((id) => {
@@ -2729,13 +2822,14 @@ class Store {
     return tr("The radio that would record it is busy with something else. Stop that first.");
   }
 
+  /** Records `seconds` of IQ around a signal and keeps it as a SigMF archive to download; the sweep pauses meanwhile. The
+   *  rate follows the signal's width; at most 100 MB. */
   recordIq(e: Entry, seconds: number) {
     const radio = this.recorder(e);
     if (!radio || !this.recordsNow(radio) || this.snap.recording?.state === "recording") return;
     const { sampleRate, centerHz, signalHz, maxSeconds } = recordingPlan(e, this.snap.radios[radio]);
     const secs = Math.min(seconds, maxSeconds);
     const id = this.nextRecordingId++;
-    const start = new Date();
     const id_ = e.identity;
     const evidence = id_?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
     const geo = this.snap.geo.status === "ok" ? { lat: this.snap.geo.position.lat, lon: this.snap.geo.position.lon } : undefined;
@@ -2743,11 +2837,9 @@ class Store {
       key: e.key,
       seconds: secs,
       radio,
-      name: recordingName(signalHz, start),
       sampleRate,
       centerHz,
       signalHz,
-      start,
       hw: this.snap.radios[radio].name,
       lowerHz: e.s.freq_lo,
       upperHz: e.s.freq_hi,
@@ -2755,9 +2847,129 @@ class Store {
       comment: evidence.length ? evidence.join("; ") : undefined,
       geo,
     });
-    if (this.snap.recording?.url) URL.revokeObjectURL(this.snap.recording.url);
     this.set({ recording: { key: e.key, state: "recording", seconds: secs, sampleRate } });
     this.toRadio(radio, { type: "capture", id, centerHz, sampleRate, seconds: secs });
+  }
+
+  // ---------- kept recordings ----------
+
+  private async openKept() {
+    try {
+      const all = await this.keptFiles.open();
+      for (const k of all) if (k.kind) this.keptKinds.add(k.kind);
+      this.set({ kept: [...this.snap.kept, ...all.map((k) => ({ ...k, url: URL.createObjectURL(k.blob), stored: true }))] });
+    } catch (err) {
+      console.error("the kept recordings could not be opened", err);
+    }
+  }
+
+  /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
+  private sessionHz(id: RadioId): number | null {
+    const s = this.snap;
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.ais].find((x) => x?.radio === id);
+    if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
+    return on?.live ? on.freqHz : null;
+  }
+
+  /** A radio has the last seconds of a session to keep. Not where its own demodulator receives: no samples come then. */
+  hasLast(id: RadioId): boolean {
+    const own = this.snap.watching?.radio === id && !RADIOS[this.snap.radios[id].kind].features.has("tv");
+    return this.sessionHz(id) !== null && !own;
+  }
+
+  /** Keeps the last seconds that a radio received in its session. */
+  keepLast(id: RadioId) {
+    if (!this.hasLast(id) || [...this.iqRecordings.values()].some((r) => r.radio === id && "last" in r)) return;
+    const l = this.snap.listening;
+    this.askLast(id, Infinity, { last: true }, l?.radio === id ? playingName(l) ?? undefined : undefined);
+  }
+
+  private askLast(radio: RadioId, bytes: number, what: { last: true } | { kind: string }, label?: string) {
+    const l = this.snap.listening;
+    const signalHz = (l?.radio === radio && l.air) || this.sessionHz(radio);
+    if (signalHz === null) return;
+    const half = l?.radio === radio ? l.settings.bandwidthHz / 2 : 0;
+    const id = this.nextRecordingId++;
+    // the rate and the centre come with the samples
+    this.iqRecordings.set(id, { ...what, radio, sampleRate: 0, centerHz: 0, signalHz, hw: this.snap.radios[radio].name, lowerHz: signalHz - half, upperHz: signalHz + half, label });
+    this.toRadio(radio, { type: "keepLast", id, bytes });
+  }
+
+  /** Kinds of signals get their recording from this radio: a real one, and not a recording that plays. */
+  private keepsFirst(id: RadioId): boolean {
+    return this.snap.keepFirst && !this.snap.keptFull && !this.snap.playback && !isDemo() && !RADIOS[this.snap.radios[id].kind].file;
+  }
+
+  /** The last seconds of a session that has just read a kind of signal for the first time. */
+  private keepLastFor(id: RadioId, kind: string) {
+    if (this.keptKinds.has(kind) || personal(kind) || !firstBytes(kind) || !this.hasLast(id)) return;
+    this.keptKinds.add(kind);
+    this.askLast(id, firstBytes(kind), { kind }, kindLabel(kind));
+  }
+
+  /** A capture in which recognition has read a kind of signal for the first time. */
+  private keepRead(radio: RadioId, results: Identified[], c: Captured, cs8: ArrayBuffer) {
+    for (const r of results) {
+      const kind = kindIn(r);
+      const target = c.targets.find((t) => t.key === r.key);
+      if (!kind || personal(kind) || !target || this.keptKinds.has(kind) || !this.snap.radios[radio]) continue;
+      this.keptKinds.add(kind);
+      const signalHz = r.channel_hz ?? r.freq_hz ?? target.freqHz;
+      const half = (r.width_hz ?? target.widthHz) / 2;
+      const comment = r.classification.evidence.map(evidenceText).filter(Boolean).join("; ") || undefined;
+      const info = { sampleRate: c.sampleRate, centerHz: c.centerHz, signalHz, hw: this.snap.radios[radio].name, lowerHz: signalHz - half, upperHz: signalHz + half, label: kindLabel(kind), comment };
+      // the other kinds in it get theirs from another capture
+      return void this.keep(info, cs8, c.end, kind);
+    }
+  }
+
+  /** A recording that was asked for has come. */
+  private recorded(rec: Awaited, m: { cs8: ArrayBuffer; sampleRate: number; centerHz: number }) {
+    // where the radio really was: some tune only near what they are asked for
+    const info = { ...rec, sampleRate: m.sampleRate, centerHz: m.centerHz };
+    void this.keep(info, m.cs8, Date.now(), "kind" in rec ? rec.kind : undefined).then((k) => {
+      if (!k) return;
+      if ("last" in rec) this.set({ justKept: [...this.snap.justKept, k.id] });
+      if ("key" in rec) this.set({ recording: { key: rec.key, state: "ready", seconds: rec.seconds, sampleRate: rec.sampleRate, file: k.file, url: k.url, bytes: k.blob.size } });
+    });
+  }
+
+  /** Puts samples received until `end` among the kept recordings. Null: there was no room for one that nobody asked for. */
+  private async keep(info: Omit<RecordingInfo, "start" | "name">, cs8: ArrayBuffer, end: number, kind?: string): Promise<KeptFile | null> {
+    const seconds = cs8.byteLength / 2 / info.sampleRate;
+    const start = new Date(end - seconds * 1000);
+    const { file, blob } = sigmfArchive({ ...info, name: recordingName(info.signalHz, start), start }, cs8);
+    const k: Kept = { id: Math.max(Date.now(), (this.snap.kept[0]?.id ?? 0) + 1), name: info.label ?? "", kind, hz: info.signalHz, at: +start, seconds, file, blob };
+    const stored = await this.keptFiles.add(k);
+    if (kind && !stored) {
+      this.keptKinds.delete(kind);
+      this.set({ keptFull: true });
+      return null;
+    }
+    const f = { ...k, url: URL.createObjectURL(blob), stored };
+    this.set({ kept: [f, ...this.snap.kept] });
+    return f;
+  }
+
+  /** Takes a recording of the last seconds off the receiver; it stays in the settings. */
+  closeKept(k: KeptFile) {
+    this.set({ justKept: this.snap.justKept.filter((id) => id !== k.id) });
+  }
+
+  async removeKept(...files: KeptFile[]) {
+    const gone = new Set(files);
+    for (const k of files) {
+      URL.revokeObjectURL(k.url);
+      if (k.kind) this.keptKinds.delete(k.kind);
+      if (this.snap.recording?.url === k.url) this.set({ recording: null });
+    }
+    this.set({ kept: this.snap.kept.filter((k) => !gone.has(k)), justKept: this.snap.justKept.filter((id) => !files.some((k) => k.id === id)), keptFull: false });
+    for (const k of files) await this.keptFiles.remove(k.id);
+  }
+
+  setKeepFirst(on: boolean) {
+    localStorage.setItem(KEEP_FIRST_KEY, on ? "on" : "off");
+    this.set({ keepFirst: on, keptFull: false });
   }
 
   setVolume(v: number) {
@@ -3684,11 +3896,37 @@ class Store {
     const tellMe = ALERT_KINDS.map((a) => a.kind).filter((k) => (k === kind ? on : this.snap.tellMe.includes(k)));
     localStorage.setItem(TELL_ME_KEY, tellMe.join(","));
     this.set({ tellMe });
-    if (on && typeof Notification !== "undefined" && Notification.permission === "default") {
+    if (on && whyNoNotice() === null && Notification.permission === "default") {
       await Notification.requestPermission();
       // the settings say it when the answer was no
       this.set({ tellMe: [...tellMe] });
     }
+  }
+
+  // ---------- notifications by kind ----------
+
+  setAnnounced(kind: string, on: boolean) {
+    const { [kind]: _gone, ...rest } = this.picked;
+    this.picked = on ? { ...rest, [kind]: 0 } : rest;
+    localStorage.setItem(ANNOUNCED_KEY, JSON.stringify(this.picked));
+    this.set({ announced: Object.keys(this.picked) });
+    // the settings say when the answer is no
+    if (on && whyNoNotice() === null && Notification.permission === "default") void Notification.requestPermission().then(() => this.set({ announced: Object.keys(this.picked) }));
+  }
+
+  /** Kinds of signals that a decoder has just read at `hz`: the picked ones that were silent for long are news. */
+  private announce(kinds: string[], hz: number | null) {
+    // a recording is not on the air
+    if (!kinds.length || this.snap.playback) return;
+    const now = Date.now();
+    const { news, picked } = readNow(this.picked, kinds, now);
+    if (picked === this.picked) return;
+    this.picked = picked;
+    for (const kind of news) notify(tr("Heard: {name}", { name: kindLabel(kind) }), hz === null ? "" : freqText(hz), `sdretriever-${kind}`);
+    // nor does the demo silence what is
+    if (isDemo() || (!news.length && now - this.pickedSavedAt < 60_000)) return;
+    this.pickedSavedAt = now;
+    localStorage.setItem(ANNOUNCED_KEY, JSON.stringify(picked));
   }
 
   /** Sets one of the user's flags on a signal; asking to watch one also asks for notifications. */
@@ -4079,10 +4317,22 @@ function freqText(hz: number): string {
   return hz >= 1e9 ? `${num(hz / 1e9, 4)} GHz` : `${num(hz / 1e6, 3)} MHz`;
 }
 
-/** A system notification, when the user allowed them (asked for when they first watch a signal). */
+/** Why there can be no notifications, in words; null: there can. */
+export function whyNoNotice(): string | null {
+  if (typeof Notification === "undefined") return tr("This browser doesn't show notifications.");
+  return Notification.permission === "denied" ? tr("Notifications are blocked in the browser.") : null;
+}
+
+/** A system notification, when the user allowed them (asked for when they first watch a signal or pick a kind). */
 function notify(title: string, body: string, tag: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  new Notification(title, { body, tag, icon: "/icon.svg" });
+  const options = { body, tag, icon: "/icon.svg" };
+  try {
+    new Notification(title, options);
+  } catch {
+    // on Android only a service worker may show one
+    void navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, options));
+  }
 }
 
 /** A narrow carrier where base stations transmit (850, 900, 1800, 1900 MHz): possibly a GSM broadcast carrier
@@ -4124,6 +4374,7 @@ const shiftOf = (spec: RadioSpec): number => spec.capture.shiftHz ?? 250e3;
 
 /** The station that plays, where it says its name (RDS, DAB). */
 function playingName(l: Listening): string | null {
+  if (l.settings.mode === "air") return modeInfo("air").label;
   const sid = l.settings.dabSid ?? l.dab?.sid;
   const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? l.station?.ps : null;
   return name?.trim() || null;

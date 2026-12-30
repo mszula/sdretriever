@@ -1,20 +1,18 @@
-// What is worth telling at once, whichever signal it came from: somebody calls for help, a warning went to the public, a
-// radiosonde or a drone is in the air. The first two always go to the journal, and the system notifies of what the user
-// chose in the settings.
+// What is worth telling at once by what it says, not by its kind (announce.ts): somebody calls for help, a warning went to
+// the public, a drone is in the air. The first two always go to the journal, and the system notifies of what the user chose
+// in the settings.
 import { cellMessages, mergePages } from "./bulletins.ts";
 import { dscFacts } from "./dsc.ts";
 import { droneFacts, droneName } from "./drones.ts";
 import { tr } from "./i18n.ts";
 import type { Drone, Identified } from "./radio/protocol.ts";
 import { beaconFacts, beaconName, inDistress } from "./sarsat.ts";
-import { sondeName } from "./sonde.ts";
 
-export type AlertKind = "distress" | "warning" | "sonde" | "drone";
+export type AlertKind = "distress" | "warning" | "drone";
 
 export const ALERT_KINDS: { kind: AlertKind; label: () => string; hint?: () => string }[] = [
   { kind: "distress", label: () => tr("Calls for help"), hint: () => tr("Distress beacons and ships' distress calls, without tests.") },
   { kind: "warning", label: () => tr("Public warnings"), hint: () => tr("From mobile networks, and from North American radio while you listen to it. Without tests.") },
-  { kind: "sonde", label: () => tr("Radiosondes") },
   { kind: "drone", label: () => tr("Drones") },
 ];
 
@@ -27,7 +25,7 @@ export type Alert = { kind: AlertKind; key: string; title: string; text: string 
 export const inJournal = (a: Alert) => a.kind === "distress" || a.kind === "warning";
 
 /** What one capture's reading has to tell. */
-export function alertsIn(r: Partial<Pick<Identified, "sarsat" | "dsc" | "broadcasts" | "sonde" | "ble" | "wifi">>, now: number): Alert[] {
+export function alertsIn(r: Partial<Pick<Identified, "sarsat" | "dsc" | "broadcasts" | "ble" | "wifi">>, now: number): Alert[] {
   const drone = (d: Drone | null | undefined, address: string): Alert[] =>
     d ? [{ kind: "drone", key: `drone ${d.id ?? address}`, title: droneName(d), text: droneFacts(d, null).join(", ") }] : [];
   const beacons = (r.sarsat?.beacons ?? []).filter(inDistress);
@@ -38,7 +36,6 @@ export function alertsIn(r: Partial<Pick<Identified, "sarsat" | "dsc" | "broadca
     ...beacons.map((b): Alert => ({ kind: "distress", key: `sarsat ${beaconName(b)} ${b.country}`, title: tr("Call for help"), text: [beaconName(b), ...beaconFacts(b)].join(", ") })),
     ...calls.map((c): Alert => ({ kind: "distress", key: `dsc ${c.distress_of ?? c.from}`, title: tr("Call for help"), text: [c.from, ...dscFacts(c)].join(", ") })),
     ...warnings.map((m): Alert => ({ kind: "warning", key: `cell ${m.key}`, title: tr("Public warning"), text: m.text })),
-    ...(r.sonde ? [{ kind: "sonde", key: `sonde ${sondeName(r.sonde)}`, title: tr("Radiosonde {name}", { name: sondeName(r.sonde) }), text: "" } satisfies Alert] : []),
     ...(r.wifi?.networks ?? []).flatMap((n) => drone(n.drone, n.bssid)),
     ...(r.ble?.devices ?? []).flatMap((d) => drone(d.drone, d.address)),
   ];

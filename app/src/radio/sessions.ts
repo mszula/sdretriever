@@ -3,9 +3,11 @@
 // charts and radio amateurs. A radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder
 // is added here, for all radios.
 import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
+import { AirChain } from "./air-chain.ts";
 import { DabChain } from "./dab-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -189,7 +191,7 @@ const DAB_FS = 2_048_000; // DAB's own rate: 2048 samples a symbol
 
 function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post, rds }: Kit): Session {
   const on: Channel = { freqHz: m.freqHz, settings: m.settings };
-  let chain: ListenChain | DabChain | null = null;
+  let chain: ListenChain | DabChain | AirChain | null = null;
   const stop = () => {
     chain?.free();
     chain = null;
@@ -201,13 +203,16 @@ function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post
       const { mode } = on.settings;
       // tuned to the block centre: its middle carrier is empty, so the DC spike costs nothing
       if (mode === "dab") return { fs: DAB_FS, centerHz: on.freqHz, rms: TARGET_RMS, bursts: false };
+      if (mode === "air") return { ...AIRBAND_STREAM, rms: TARGET_RMS, bursts: true };
       // a broadcast is always there, a voice comes and goes
       const fm = mode === "wfm";
       return { ...place(on.freqHz, fm ? rates.fm : rates.voice), rms: TARGET_RMS, bursts: !fm };
     },
     begin({ fs, centerHz }) {
       const { freqHz, settings } = on;
-      chain = settings.mode === "dab" ? new DabChain(fs, centerHz, freqHz, settings, post) : new ListenChain(fs, centerHz, freqHz, settings, m.deemphasisUs, rds, post);
+      if (settings.mode === "dab") chain = new DabChain(fs, centerHz, freqHz, settings, post);
+      else if (settings.mode === "air") chain = new AirChain(fs, centerHz, settings, post);
+      else chain = new ListenChain(fs, centerHz, freqHz, settings, m.deemphasisUs, rds, post);
       post(STATE.listen(freqHz));
     },
     push: (b) => chain?.push(b),
