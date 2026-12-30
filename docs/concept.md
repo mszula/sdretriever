@@ -228,10 +228,10 @@ or hardware limits. Radio: H = HackRF, R = RTL-SDR.
 | ExpressLRS | 423-438, 863-870, 902-928 | links between a remote control and a drone: version, rate, telemetry; never the number that pairs the two | our own (`elrs.rs`), after ExpressLRS's source | R H | exists, checked on synthetic signals; nothing on 2.4 GHz |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | our own (`btc.rs`) | H | exists |
 | Zigbee, Thread | 2405-2480 | networks (PAN ID, name), channel, number of devices | our own (`wpan.rs`) | H | exists, checked on synthetic signals |
-| Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth still to come | our own (`meteor.rs`, `psk.rs`, `rs.rs`); pictures as SatDump makes them, and pass prediction | R H | frames exist, checked on synthetic signals; pictures hard, QFH antenna |
+| Meteor-M LRPT | 137.1, 137.9 | frames and instrument channels; pictures of the Earth; when the next pass comes | our own (`meteor.rs`, `msumr.rs`, `psk.rs`, `rs.rs`), passes by `orbits.ts` from CelesTrak's elements | R H | exists, checked on synthetic signals; needs an antenna for 137 MHz, best a QFH |
 | Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | our own (`trails.rs`) | R H, Airspy HF+ | exists, checked on synthetic signals only |
 | NOAA APT | 137 | nothing: the last one, NOAA-15, was switched off on 19.08.2025 | - | - | - |
-| ISS, cubesats | 145.8, 435-438 | SSTV, APRS, telemetry | SatNOGS DB | R H | medium |
+| ISS, cubesats | 145.8, 435-438 | SSTV, APRS, FM voice with the Doppler shift taken out; telemetry still to come | our own (`passes.ts`) | R H | passes, APRS and voice exist |
 | Iridium | 1616-1626.5 | ring alerts: satellite, beams, height; pages counted (no phone identities or beam positions) | our own (`iridium.rs`), modelled on gr-iridium and iridium-toolkit | H R | exists, checked on synthetic signals; patch antenna |
 | Inmarsat | 1525-1559 | EGC maritime messages | JAERO | H | medium, patch antenna |
 | GPS, Galileo, BeiDou, GLONASS, QZSS, SBAS | 1575.42, 1561.098, 1598-1605.4 | the satellites in view and how well each is heard (never a position) | our own (`gnss.rs`), after IS-GPS-200, Galileo's OS SIS ICD and the other systems' specifications | H R | exists, checked on synthetic signals; an active antenna needs power |

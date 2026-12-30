@@ -32,16 +32,18 @@ import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
 import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
-import { modeInfo } from "./listen.ts";
+import { modeInfo, settingsFor } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
+import { doppler } from "./orbits.ts";
+import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
 import { addHams, HAMS_HZ, hadItsTurn, hamsStops, type HamStation } from "./hams.ts";
 import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
-import { GNSS_BANDS, gnssCaptures, type GnssBand } from "./satellites.ts";
+import { GNSS_BANDS, gnssCaptures, LRPT_WIDTH_HZ, type GnssBand } from "./satellites.ts";
 import { readSignature, signedName } from "./atis.ts";
 import { BESIDE_HZ, joinSstv, MIN_ROWS, received, SSTV_HZ, SSTV_QUIET_S, sstvStops, type SstvPicture } from "./sstv.ts";
 import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
@@ -576,7 +578,12 @@ export type MeteorSession = {
   picture: Drawn | null;
   live: boolean;
   startedAt: number;
+  /** Which satellite passes, where that is known. */
+  from?: string;
 };
+
+/** A pass being received: the session it opened (meteor, aprs or listening) runs on `radio` at `hz` until `set`. */
+export type Passing = { id: number; radio: RadioId; hz: number; set: number; since: number };
 
 /** Reading distress beacons; they go on the visit's list (inventory.visit.sarsat). */
 export type SarsatSession = {
@@ -782,6 +789,10 @@ export type Snapshot = {
   trails: TrailsSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
+  /** The passes of satellites, once asked for (passes.ts), and how fetching their orbits goes. */
+  passes: PassPlan & { fetching: boolean; /** When it failed, and whether CelesTrak refused. */ failed: { at: number; refused: boolean } | null };
+  /** The satellite a radio follows while it passes. */
+  passing: Passing | null;
   /** The sky when aircraft tracking last ended (ms since the epoch): it stays after stopping, also when no ADS-B
    *  signal's card took it. */
   skyHeard: { aircraft: Aircraft[]; at: number } | null;
@@ -800,6 +811,7 @@ const REGION_KEY = "sdretriever.region";
 const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const TELL_ME_KEY = "sdretriever.tellMe";
+const PASSES_KEY = "sdretriever.passes";
 const KEEP_FIRST_KEY = "sdretriever.keepFirst";
 const ANNOUNCED_KEY = "sdretriever.announced";
 const VOLUME_KEY = "sdretriever.volume";
@@ -936,6 +948,8 @@ class Store {
     trails: null,
     ais: null,
     meteor: null,
+    passes: { ...readPlan(typeof localStorage === "undefined" || isDemo() ? null : localStorage.getItem(PASSES_KEY)), fetching: false, failed: null },
+    passing: null,
     skyHeard: null,
     journalVersion: 0,
     skipKnown: typeof localStorage !== "undefined" && localStorage.getItem(SKIP_KNOWN_KEY) === "on",
@@ -961,6 +975,7 @@ class Store {
       if (g.status === "ok" && !had) this.settleVisit();
     });
     this.geo.resume();
+    this.watchPasses();
     // a page left open overnight, or carried somewhere
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) this.settleVisit();
@@ -3998,7 +4013,7 @@ class Store {
   // ---------- Meteor-M pictures ----------
 
   /** Follows a Meteor-M pass on `freqHz` for its pictures; the sweep pauses meanwhile. */
-  followMeteor(freqHz: number, emitterId?: number) {
+  followMeteor(freqHz: number, emitterId?: number, from?: string) {
     const cur = this.snap.meteor;
     const id = this.takeRadio("meteor", freqHz, cur?.radio);
     if (!id) return;
@@ -4007,7 +4022,7 @@ class Store {
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopMeteor" });
     }
     this.meteorSavedAt = Date.now();
-    this.set({ meteor: { radio: id, freqHz, emitterId, summary: null, picture: null, live: false, startedAt: Date.now() } });
+    this.set({ meteor: { radio: id, freqHz, emitterId, summary: null, picture: null, live: false, startedAt: Date.now(), from } });
     this.toRadio(id, { type: "meteor", freqHz });
   }
 
@@ -4022,16 +4037,185 @@ class Store {
 
   private meteorSavedAt = 0;
 
-  private async keepMeteor(s: MeteorSession) {
-    const card = this.cardFor(s.emitterId, s.freqHz);
-    if (card === undefined || !s.picture || !s.summary) return;
+  /** One at a time, or a pass without a card would get two. */
+  private keepMeteor(s: MeteorSession): Promise<void> {
+    return (this.pictureSaves = this.pictureSaves.then(() => this.saveMeteor(s)).catch((e) => console.error("the picture of a pass was not saved", e)));
+  }
+
+  private async saveMeteor(s: MeteorSession) {
+    if (!s.picture || !s.summary?.lines) return;
+    // a pass followed without a scan before: the satellite gets a card now
+    const card = this.cardFor(s.emitterId, s.freqHz) ?? (await this.inventory.found(s.radio, unseen(s.freqHz, LRPT_WIDTH_HZ), this.here)).id;
     // a tenth of a PNG of its noise
     const image = await encoded(s.picture, "image/jpeg", 0.9);
     if (!image) return;
     const { width, height } = s.picture;
     const { lines, drawn, spacecraft, frames } = s.summary;
-    await this.inventory.setLrpt(card, { image, width, height, lines, drawn, spacecraft, frames, startedAt: s.startedAt });
+    if (card !== undefined) await this.inventory.setLrpt(card, { image, width, height, lines, drawn, spacecraft, frames, startedAt: s.startedAt });
+    await this.inventory.savePicture({ kind: "lrpt", from: s.from, hz: s.freqHz, at: s.startedAt, last: Date.now(), width, height, whole: true, image });
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  /** Pictures of the passes received in the visit, the latest first, without the one that is coming. */
+  meteorPictures(): HeardPicture[] {
+    return this.inventory.pictures.filter((p) => p.kind === "lrpt" && p.at !== this.snap.meteor?.startedAt);
+  }
+
+  // ---------- passes of satellites ----------
+
+  /** Where the listener is, for the passes: the browser's location, else what was typed. */
+  passPlace(): { lat: number; lon: number } | null {
+    return listenerAt(this.snap) ?? (this.snap.playback ? null : readPlace(this.snap.passes.place));
+  }
+
+  /** The passes of the next day, those that are on now among them. */
+  passesAhead(now = Date.now()): SatellitePass[] {
+    const { on, elements, at } = this.snap.passes;
+    const place = this.passPlace();
+    return on && place && now - at < STALE_MS ? nextPasses(elements, place, now) : [];
+  }
+
+  private planPasses(patch: Partial<Snapshot["passes"]>) {
+    const passes = { ...this.snap.passes, ...patch };
+    this.set({ passes });
+    const { on, auto, place, elements, at } = passes;
+    // the demo's orbits are made up
+    if (isDemo()) return;
+    localStorage.setItem(PASSES_KEY, JSON.stringify({ on, auto, place, elements, at } satisfies PassPlan));
+  }
+
+  /** The user wants to see the passes: from now on their orbits are fetched. */
+  showPasses() {
+    this.planPasses({ on: true });
+    void this.freshOrbits(true);
+  }
+
+  setPassPlace(place: string) {
+    this.planPasses({ place });
+  }
+
+  setPassAuto(auto: boolean) {
+    this.planPasses({ auto });
+    this.watchPasses();
+  }
+
+  /** Fetches the orbits when they are a day old. After a failure only when the user asks (`asked`), or a while later. */
+  async freshOrbits(asked = false) {
+    const { on, at, fetching, failed } = this.snap.passes;
+    const now = Date.now();
+    if (!on || fetching || now - at < FRESH_MS) return;
+    if (isDemo()) {
+      const place = this.passPlace() ?? { lat: 51.5, lon: 0 };
+      this.planPasses({ place: this.snap.passes.place || `${place.lat} ${place.lon}`, elements: madeUpSky(place, now), at: now });
+      return;
+    }
+    if (failed && now - failed.at < (asked ? (failed.refused ? REST_MS : 0) : FRESH_MS / 12)) return;
+    this.planPasses({ fetching: true });
+    let answered = false;
+    try {
+      const elements = await loadElements(async (url) => {
+        const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" });
+        answered = true;
+        return r;
+      });
+      this.planPasses({ elements, at: Date.now(), fetching: false, failed: null });
+    } catch (e) {
+      console.warn("the orbits were not fetched", e);
+      this.planPasses({ fetching: false, failed: { at: Date.now(), refused: answered } });
+    }
+  }
+
+  private passTimer: ReturnType<typeof setInterval> | null = null;
+  /** Passes the user has ended: not begun again by themselves. */
+  private passesEnded: Pick<Passing, "id" | "set">[] = [];
+
+  /** Looks after the passes while one is received or may have to be. */
+  private watchPasses() {
+    const needed = this.snap.passing !== null || this.snap.passes.auto;
+    if (needed && this.passTimer === null) this.passTimer = setInterval(() => this.passTick(Date.now()), 5000);
+    else if (!needed && this.passTimer !== null) {
+      clearInterval(this.passTimer);
+      this.passTimer = null;
+    }
+  }
+
+  /** The satellite followed, if the session it opened is still on. */
+  passingNow(): Passing | null {
+    const { passing: p, meteor, aprs, listening } = this.snap;
+    const on = p && [meteor, aprs, listening].some((x) => x?.radio === p.radio && x.freqHz === p.hz);
+    return on ? p : null;
+  }
+
+  /** Receives the satellite of a pass until it sets; the sweep pauses meanwhile. */
+  followPass(pass: Pick<SatellitePass, "satellite" | "set">, hz = pass.satellite.hz) {
+    const s = pass.satellite;
+    if (s.use === "pictures") this.followMeteor(hz, undefined, s.name);
+    else if (s.use === "packets") this.listenAprs(hz);
+    else this.listen(this.shifted(s, Date.now()), { ...settingsFor("nfm"), squelch: "off" });
+    const { meteor, aprs, listening } = this.snap;
+    const session = s.use === "pictures" ? meteor : s.use === "packets" ? aprs : listening;
+    if (!session) return;
+    this.set({ passing: { id: s.id, radio: session.radio, hz: session.freqHz, set: pass.set, since: Date.now() } });
+    this.watchPasses();
+  }
+
+  /** Ends the reception of a pass. `byUser`: it isn't to begin again by itself. */
+  endPass(byUser = true) {
+    const p = this.passingNow();
+    this.set({ passing: null });
+    if (p) {
+      if (byUser) this.passesEnded.push({ id: p.id, set: p.set });
+      if (this.snap.meteor?.radio === p.radio) this.endMeteor();
+      else if (this.snap.aprs?.radio === p.radio) this.endAprs();
+      else void this.endListening();
+    }
+    this.watchPasses();
+  }
+
+  /** Where a satellite's voice channel is now, moved by its speed, in steps of half a kilohertz. */
+  private shifted(s: Satellite, now: number): number {
+    const place = this.passPlace();
+    const look = place && lookNow(this.snap.passes.elements, s.id, place, now);
+    return s.hz + (look ? Math.round(doppler(s.hz, look.away) / 500) * 500 : 0);
+  }
+
+  private passTick(now: number) {
+    const place = this.passPlace();
+    const p = this.passingNow();
+    const was = this.snap.passing;
+    if (!p && was) {
+      // the user has ended it elsewhere or put the radio to something else; or the radio is gone, and may come back
+      if (this.snap.radios[was.radio]) this.passesEnded.push({ id: was.id, set: was.set });
+      this.endPass();
+    }
+    if (p) {
+      const s = satellite(p.id)!;
+      if (now > p.set) this.endPass(false);
+      else if (s.use === "voice") {
+        const hz = this.shifted(s, now);
+        if (hz !== p.hz) {
+          this.tune({ freqHz: hz });
+          this.set({ passing: { ...p, hz } });
+        }
+      } else if (s.otherHz && place) {
+        // nothing at all from high in the sky: it may be on its other frequency
+        const me = this.snap.meteor;
+        const high = (lookNow(this.snap.passes.elements, s.id, place, now)?.el ?? 0) > 2 * HEARD_DEG;
+        if (me && high && !me.summary?.frames && now - Math.max(p.since, me.startedAt) > 60_000) this.followPass({ satellite: s, set: p.set }, me.freqHz === s.hz ? s.otherHz : s.hz);
+      }
+      return;
+    }
+    if (!this.snap.passes.auto || !place) return;
+    void this.freshOrbits();
+    if (this.snap.recording?.state === "recording" || this.snap.taping !== null) return;
+    this.passesEnded = this.passesEnded.filter((e) => e.set > now - 60_000);
+    // the times of a pass move by a little with newer orbits
+    const ended = (x: SatellitePass) => this.passesEnded.some((e) => e.id === x.satellite.id && Math.abs(e.set - x.set) < 600_000);
+    const due = this.passesAhead(now).filter((x) => x.satellite.use === "pictures" && x.rise < now && !ended(x) && (lookNow(this.snap.passes.elements, x.satellite.id, place, now)?.el ?? 0) > HEARD_DEG);
+    const best = due.sort((a, b) => b.el - a.el)[0];
+    // what the user has a radio do goes on: only a free one, or one that sweeps
+    const id = best && this.radiosFor("meteor", best.satellite.hz)[0];
+    if (id && this.busyWith(id) === null) this.followPass(best);
   }
 
   // ---------- radiosondes ----------

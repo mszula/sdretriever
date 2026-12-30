@@ -6,7 +6,8 @@ import { num, tr } from "../i18n.ts";
 import type { Ink, SignatureKind } from "../inks.ts";
 import { settingsFor } from "../listen.ts";
 import type { ListenMode } from "../radio/protocol.ts";
-import { select } from "../router.ts";
+import { href, linkTo, select } from "../router.ts";
+import { SCREENS, type ScreenId } from "../screens.ts";
 import type { Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 import { Signature } from "./Signature.tsx";
@@ -149,5 +150,14 @@ export function Reads({ title, children }: { title: ReactNode; children?: ReactN
       <h3 className="t-heading">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** The way to another page, by its name. */
+export function PageLink({ id }: { id: Exclude<ScreenId, "unknown"> }) {
+  return (
+    <a className="link" href={href(id)} onClick={linkTo(id)}>
+      {tr(SCREENS.find((s) => s.id === id)!.label)}
+    </a>
   );
 }

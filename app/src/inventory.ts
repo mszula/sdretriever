@@ -260,7 +260,7 @@ export type Shelf = {
   aprs: Map<string, AprsSaved>;
   /** Devices heard while monitoring, by IsmDevice.key. */
   devices: Map<string, SavedDevice>;
-  /** Weather charts, by pictureKey. */
+  /** Weather charts and pictures from satellites, by pictureKey. */
   pictures: Map<string, HeardPicture>;
 };
 
@@ -921,13 +921,13 @@ export class Inventory {
     await tx.done;
   }
 
-  /** A picture as it stands; the oldest of the visit gives way when there are too many. */
+  /** A picture as it stands; the oldest of its kind in the visit gives way when there are too many. */
   async savePicture(p: HeardPicture) {
     const visit = this.visit!.id;
     const { pictures } = this.shelf;
     this.touch();
     pictures.set(pictureKey(p), p);
-    const extra = [...pictures.values()].sort((a, b) => b.last - a.last).slice(KEEP_PICTURES);
+    const extra = [...pictures.values()].filter((x) => x.kind === p.kind).sort((a, b) => b.last - a.last).slice(KEEP_PICTURES);
     const tx = this.db.transaction("pictures", "readwrite");
     void tx.store.put({ ...p, visit });
     for (const old of extra) {

@@ -94,6 +94,10 @@ and show the level large, with its peak, the last minute and a beep that rises w
 What has just been received, up to 20 seconds of it, can be kept as a recording too, and if you want, the app keeps one by
 itself of each kind of signal it reads for the first time, except pagers and private conversations.
 
+The Aviation page lists when the Meteor weather satellites, the space station and two of the radio amateurs' satellites
+pass over you in the next 24 hours. The app receives one while it passes, and if you want, it takes the pictures of every
+Meteor by itself, between its scans.
+
 The app can notify you when a kind of signal you picked, such as a weather balloon or a paraglider, comes on the air, and
 of calls for help, aircraft in an emergency, public warnings and drones, whichever signal they come from.
 
@@ -119,8 +123,10 @@ hides its address stays hidden.
 
 What you may receive, record and share depends on where you live, so check the rules in your country.
 
-Results, settings and recordings stay in your browser's storage. The app contacts one outside service: OpenStreetMap,
-for the background of the maps. <https://sdretriever.dx9.eu> also counts visits with [Umami](https://umami.is) on the
+Results, settings and recordings stay in your browser's storage. The app contacts two outside services: OpenStreetMap,
+for the background of the maps, and, once you ask when satellites pass over you, [CelesTrak](https://celestrak.org) for
+their orbits, about once a day. CelesTrak isn't told where you are: the passes are worked out in your browser.
+<https://sdretriever.dx9.eu> also counts visits with [Umami](https://umami.is) on the
 author's own server, without cookies. It learns which page was opened, from which site, the browser, language and screen
 size, and the rough location of the IP address, but nothing about signals. A copy you build yourself counts nothing.
 Keep in mind that exported files and recordings can show where they were made.

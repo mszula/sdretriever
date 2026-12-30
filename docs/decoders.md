@@ -771,7 +771,24 @@ packet counter is a strip in every channel sent and a telemetry packet (14 × 3 
 strip, and a strip that did not come stays black. `msumr.rs` decodes the blocks as libjpeg decodes the same scan, to a
 level, which a test checks against libjpeg's own output. The card shows channels 2, 2 and 1 as red, green and blue
 (land green, sea dark, clouds white), or one channel in grey, at a quarter of its size; the latest pass's picture stays
-on the signal's card as a JPEG. Checked on synthetic passes only, like the rest of `meteor.rs`.
+on the signal's card as a JPEG, and those of all passes are on the Aviation page. Checked on synthetic passes only, like
+the rest of `meteor.rs`.
+
+When the passes come is worked out in the app, not in Rust. `orbits.ts` is SGP4 for orbits shorter than 225 minutes,
+from Spacetrack Report No. 3 with the later corrections, and finds when a satellite rises and sets over a place. Against
+python-sgp4 it stayed within a millimetre on 162 satellites, and against Skyfield within 0.4 s and 0.005° on 207
+risings, tops and settings. `passes.ts` holds the satellites worth waiting for: Meteor-M N2-3 and N2-4 with their
+pictures, the space station's APRS on 145.825 MHz, and SO-50 and AO-91, through which radio amateurs talk in FM. Their
+elements come from CelesTrak after the user has asked for the passes, five small files, and again when they are a day
+old. After an answer that is no file it asks nothing more for a quarter of an hour, as CelesTrak wants. The request
+names the satellites, and the listener's place (the browser's location, or coordinates or a locator typed in) stays in
+the browser.
+
+A satellite chosen from the list is received until it sets. FM voice is retuned for the Doppler shift in steps of 500 Hz
+(up to 10 kHz at 437 MHz); LRPT and APRS find their own carrier. A Meteor from which no frame has come in a minute while
+it is over 10° high is looked for on its other channel. With "Receive Meteor's pictures by itself" on, the app does this
+at every pass that gets 15° high, on a radio that is free or only scans, as long as the page is open. The passes and the
+reception have been tried on the demo only.
 
 Orbcomm sends SDPSK at 4800 symbols/s. `orbcomm.rs` finds its
 synchronisation packet, with the satellite's number, and counts the packets behind it whose Fletcher check holds. Both

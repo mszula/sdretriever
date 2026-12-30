@@ -207,6 +207,12 @@ licence is in `LICENSES/`. The Rust crates are pinned in `dsp/Cargo.lock`, and e
 The map background comes from [OpenStreetMap](https://www.openstreetmap.org/copyright), (c) OpenStreetMap
 contributors, under the ODbL. It is loaded while the app runs and is not stored here.
 
+### Orbits
+
+The orbits of satellites come from [CelesTrak](https://celestrak.org), which takes them from the US Space Force's
+catalogue. They are fetched while the app runs, once the user asks for the passes, and are not stored here. The satellites'
+frequencies were checked in the [SatNOGS database](https://db.satnogs.org) of transmitters.
+
 ### Galileo's codes
 
 `dsp/src/galileo_e1.bin` holds the E1-B and E1-C primary codes of the European GNSS (Galileo) Open Service, from annex C
@@ -234,5 +240,7 @@ protocols work in practice, and constants, bit orders and code tables were check
 - ExpressLRS: [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS), GPL-3.0. The packets, the rates and the channels
   come from its source.
 - RS41: [rs1729's decoders](https://github.com/rs1729/RS)
+- The orbits of satellites: [python-sgp4](https://github.com/brandon-rhodes/python-sgp4) and
+  [Skyfield](https://github.com/skyfielders/python-skyfield). The app's results were compared with theirs.
 
 The names of radios, services and networks belong to their owners. This project is not affiliated with any of them.

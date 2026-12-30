@@ -6,6 +6,7 @@ import type { GnssSatellite, GnssSky, GnssSystem, IridiumReport, IridiumSatellit
 export type MeteorHeard = MeteorReport & { at: number };
 /** Where the weather satellites send their pictures, the world over. */
 export const lrptRange = (hz: number) => hz >= 137e6 && hz <= 138e6;
+export const LRPT_WIDTH_HZ = 120e3;
 /** The picture of the latest Meteor pass followed here, as a JPEG data URL (so that an exported inventory keeps it):
  *  `drawn`, the scanner's channels it shows as red, green and blue; `startedAt`, when the pass's session began. */
 export type LrptHeard = { image: string; width: number; height: number; lines: number; drawn: number[]; spacecraft: number | null; frames: number; startedAt: number; at: number };

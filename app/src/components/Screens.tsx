@@ -28,7 +28,6 @@ import { entryFacts, entryInk, entrySignature, freqText, tvName } from "../names
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import type { Aircraft, IsmEvent } from "../radio/protocol.ts";
 import { region } from "../region.ts";
-import { href, linkTo } from "../router.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
 import { DAB_WIDTH_HZ, listenerAt, skyOf, store, useStore, type Picturing, type Watching } from "../store.ts";
@@ -55,11 +54,12 @@ import { NavtexSection } from "./Navtex.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
+import { PassesSection } from "./Passes.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
 import { AisSection } from "./Ais.tsx";
 import { AprsSection } from "./Aprs.tsx";
-import { openCard, PlayKey, Rows, Tool, type Row } from "./parts.tsx";
+import { openCard, PageLink, PlayKey, type Row, Rows, Tool } from "./parts.tsx";
 import { ReachBlock } from "./Reach.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
 import { sondeFacts } from "./Sonde.tsx";
@@ -87,15 +87,6 @@ export function ScreenHeader({ id }: { id: ScreenId }) {
 }
 
 type Props = { entries: Entry[]; selected?: Entry };
-
-/** The way to another page, by its name. */
-function PageLink({ id }: { id: Exclude<ScreenId, "unknown"> }) {
-  return (
-    <a className="link" href={href(id)} onClick={linkTo(id)}>
-      {tr(SCREENS.find((s) => s.id === id)!.label)}
-    </a>
-  );
-}
 
 /** "14:05" today, "2 days ago" before. */
 const when = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? clock(at) : ago(at));
@@ -683,7 +674,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort(byFreq);
   const navaids = entries.filter((e) => e.identity?.vor || e.identity?.dme).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
-  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
+  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.lrpt || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
   const uat = entries.find((e) => e.identity?.uat?.aircraft.length || e.identity?.uat?.weather?.length);
   const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
@@ -805,7 +796,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           <Rows
             selected={selected}
             items={satellites.map((e) => {
-              const { meteor, orbcomm, iridium, gnss } = e.identity!;
+              const { meteor, lrpt, orbcomm, iridium, gnss } = e.identity!;
               if (gnss) return { ...rowOf(e), name: gnssSystems(gnss.satellites), sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
               if (iridium) {
                 const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
@@ -817,10 +808,12 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
               }
               return {
                 ...rowOf(e),
-                name: meteor ? "Meteor-M LRPT" : orbcomm!.satellites.length ? `Orbcomm ${orbcomm!.satellites.join(", ")}` : "Orbcomm",
+                name: !orbcomm ? "Meteor-M LRPT" : orbcomm.satellites.length ? `Orbcomm ${orbcomm.satellites.join(", ")}` : "Orbcomm",
                 sub: meteor
                   ? `${trn(meteor.apids.length, "{n} instrument channel", "{n} instrument channels")}, ${when(meteor.at)}`
-                  : `${trn(orbcomm!.packets, "{n} packet", "{n} packets")}, ${when(orbcomm!.at)}`,
+                  : orbcomm
+                    ? `${trn(orbcomm.packets, "{n} packet", "{n} packets")}, ${when(orbcomm.at)}`
+                    : `${trn(lrpt!.lines, "{n} line of a picture", "{n} lines of a picture")}, ${when(lrpt!.at)}`,
               };
             })}
           />
@@ -845,6 +838,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      <PassesSection />
       <MeteorsSection />
     </>
   );
@@ -862,7 +856,7 @@ function VoiceSummary({ entries, selected }: Props) {
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   // what the monitors below heard is something, too
-  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || !!store.inventory.visit?.teletype || store.inventory.pictures.length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.beaconsHeard().length > 0;
+  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || !!store.inventory.visit?.teletype || store.charts().saved.length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.beaconsHeard().length > 0;
   const other = entries.filter(
     (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
   );
