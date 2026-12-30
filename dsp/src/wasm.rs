@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rustfft::num_complex::Complex32;
+use rustfft::num_complex::{Complex32, Complex64};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -1913,6 +1913,60 @@ impl MorseTransmitter {
                 Complex32::from_polar(0.3 * v, self.phase as f32)
             })
             .collect();
+        to_cs8(&x)
+    }
+}
+
+/// One who types in PSK31, for `PskTransmitter`.
+struct Typist {
+    sender: crate::psk31::Sender,
+    /// How strong the tone is now and at the next step of the sender, and how far it is between them.
+    strength: [f32; 2],
+    part: f64,
+    phase: Complex64,
+    turn: Complex64,
+}
+
+/// People who type in PSK31 (or, at 62.5 Bd, in PSK63), each `texts` of theirs again and again and `offsets_hz` from the
+/// centre, as cs8.
+#[wasm_bindgen]
+pub struct PskTransmitter {
+    typists: Vec<Typist>,
+    /// Steps of the senders in a sample.
+    step: f64,
+}
+
+#[wasm_bindgen]
+impl PskTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(texts: Vec<String>, baud: f64, fs: f64, offsets_hz: &[f64]) -> PskTransmitter {
+        // a line between so many steps of a symbol is as good as the curve
+        let rate = 64.0 * baud;
+        let one = |(text, hz): (&String, &f64)| {
+            let mut sender = crate::psk31::Sender::new(text, baud, rate);
+            let first = sender.next(2);
+            let turn = Complex64::from_polar(1.0, std::f64::consts::TAU * hz / fs);
+            Typist { sender, strength: [first[0], first[1]], part: 0.0, phase: Complex64::new(1.0, 0.0), turn }
+        };
+        PskTransmitter { typists: texts.iter().zip(offsets_hz).map(one).collect(), step: rate / fs }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        let mut x = vec![Complex32::default(); samples];
+        let loud = 0.5 / self.typists.len().max(1) as f32;
+        for t in &mut self.typists {
+            for v in &mut x {
+                t.phase *= t.turn;
+                t.part += self.step;
+                if t.part >= 1.0 {
+                    t.part -= 1.0;
+                    t.strength = [t.strength[1], t.sender.next(1)[0]];
+                }
+                let strength = loud * (t.strength[0] + (t.strength[1] - t.strength[0]) * t.part as f32);
+                *v += Complex32::new(t.phase.re as f32, t.phase.im as f32) * strength;
+            }
+            t.phase /= t.phase.norm();
+        }
         to_cs8(&x)
     }
 }

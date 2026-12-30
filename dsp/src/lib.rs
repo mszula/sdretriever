@@ -94,6 +94,7 @@ pub mod picture;
 pub mod pocsag;
 pub mod polar;
 pub mod psk;
+pub mod psk31;
 pub mod rds;
 pub mod rds_synth;
 pub mod reading;

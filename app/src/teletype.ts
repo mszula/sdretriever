@@ -1,5 +1,5 @@
 // Texts read while they are listened to (dsp/src/written.rs): radioteletype (RTTY) of weather services and radio amateurs,
-// and Morse.
+// Morse and PSK31.
 import type { WrittenKind, WrittenText } from "./radio/protocol.ts";
 
 /** Where the German weather service sends text for ships on long and short waves, the middle between its two tones. */
@@ -8,6 +8,8 @@ export const TELETYPE_HZ = [147.3e3, 4583e3, 7646e3, 10_100.8e3, 11_039e3, 14_46
 export const TELETYPE_DIAL_HZ = -1500;
 /** Where radio amateurs' beacons around the world take turns, ten seconds each (NCDXF/IARU International Beacon Project). */
 export const BEACONS_HZ = [14.1e6, 18.11e6, 21.15e6, 24.93e6, 28.2e6];
+/** Where radio amateurs type to each other in PSK31, dials in the upper sideband. On 40 m and 15 m two places are in use. */
+export const PSK_DIAL_HZ = [3580e3, 7040e3, 7070e3, 10_142e3, 14_070e3, 18_097e3, 21_070e3, 21_080e3, 24_920e3, 28_120e3];
 
 /** Times in ms since the epoch. */
 export type TeletypeText = {
@@ -31,7 +33,8 @@ const SHORT = 10;
 const APART_HZ = 20;
 
 /** What a text was sent in, by its name. */
-export const kindOf = (t: Pick<TeletypeText, "kind">) => ({ rtty: "RTTY", morse: "Morse" })[t.kind ?? "rtty"];
+export const kindOf = (t: Pick<TeletypeText, "kind" | "baud">) =>
+  ({ rtty: "RTTY", morse: "Morse", psk: t.baud > 40 ? "PSK63" : "PSK31" })[t.kind ?? "rtty"];
 
 /** How many words a minute that many dots a second are. */
 export const wordsAMinute = (baud: number) => Math.round(1.2 * baud);

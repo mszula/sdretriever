@@ -1,8 +1,8 @@
-// Texts on the Radio comms screen: where a weather service sends teletype and amateurs' beacons Morse, and what was read
+// Texts on the Radio comms screen: where a weather service sends teletype and amateurs Morse and PSK31, and what was read
 // while listening.
 import { clock, num, tr, trn } from "../i18n.ts";
 import { store, useStore } from "../store.ts";
-import { BEACONS_HZ, TELETYPE_DIAL_HZ, TELETYPE_HZ, type TeletypeText, kindOf, wordsAMinute } from "../teletype.ts";
+import { BEACONS_HZ, PSK_DIAL_HZ, TELETYPE_DIAL_HZ, TELETYPE_HZ, type TeletypeText, kindOf, wordsAMinute } from "../teletype.ts";
 import { khz } from "./HeardPictures.tsx";
 import { Channels } from "./parts.tsx";
 import { More, Part } from "./ui.tsx";
@@ -10,8 +10,10 @@ import { More, Part } from "./ui.tsx";
 /** As many are shown at once, the rest on request. */
 const LISTED = 3;
 
-const speed = (t: TeletypeText) =>
-  t.kind === "morse" ? [tr("{n} words a minute", { n: num(wordsAMinute(t.baud), 0) })] : [`${num(t.baud, t.baud % 1 ? 2 : 0)} Bd`, `${num(t.shift, 0)} Hz`];
+const speed = (t: TeletypeText) => {
+  if (t.kind === "psk") return [];
+  return t.kind === "morse" ? [tr("{n} words a minute", { n: num(wordsAMinute(t.baud), 0) })] : [`${num(t.baud, t.baud % 1 ? 2 : 0)} Bd`, `${num(t.shift, 0)} Hz`];
+};
 
 function Texts({ texts }: { texts: TeletypeText[] }) {
   return (
@@ -35,16 +37,20 @@ export function TeletypeSection() {
   const texts = store.inventory.visit?.teletype ?? [];
   const channels = TELETYPE_HZ.filter((hz) => store.canListen(hz));
   const beacons = BEACONS_HZ.filter((hz) => store.canListen(hz));
-  if (!texts.length && !channels.length && !beacons.length) return null;
+  const typed = PSK_DIAL_HZ.filter((hz) => store.canListen(hz));
+  if (![texts, channels, beacons, typed].some((list) => list.length)) return null;
   const more = texts.slice(LISTED);
   return (
-    <Part title={tr("Teletype and Morse")}>
+    <Part title={tr("Teletype, Morse and PSK31")}>
       <p>{tr("What you listen to in USB, LSB or CW is written down here.")}</p>
       {channels.length > 0 && (
         <Channels text={tr("The German weather service sends forecasts for ships as teletype (RTTY):")} channels={channels.map((hz) => ({ hz: hz + TELETYPE_DIAL_HZ, mode: "usb", name: khz(hz) }))} />
       )}
       {beacons.length > 0 && (
         <Channels text={tr("Radio amateurs’ beacons around the world take turns in Morse, ten seconds each:")} channels={beacons.map((hz) => ({ hz, mode: "cw", name: khz(hz) }))} />
+      )}
+      {typed.length > 0 && (
+        <Channels text={tr("Radio amateurs type to each other in PSK31, many next to each other:")} channels={typed.map((hz) => ({ hz, mode: "usb", name: khz(hz) }))} />
       )}
       {texts.length > 0 && <Texts texts={texts.slice(0, LISTED)} />}
       {more.length > 0 && (

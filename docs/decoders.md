@@ -855,6 +855,7 @@ real one.
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
 | Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | Morse: what radio amateurs, their beacons and other stations send with one tone, up to six at once | `morse.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
+| PSK31 and PSK63: what radio amateurs type to each other, up to eight at once | `psk31.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
@@ -1021,15 +1022,37 @@ comes from the moments around, so a fade to a quarter in five seconds costs noth
 The code has no parity, and any tone that comes and goes can be cut into letters: T, E, M and O above all. So a station has
 to prove itself before anything is written: ten letters whose dots and dashes keep to their lengths, or four from a
 machine, which keeps to them exactly, silence between them, and hardly any tone two units long, which other data has as
-often as one. On synthetic signals sent by a steady hand at 12 to 20 words a minute, 96 letters in a hundred are right with
+often as one. A hand's text also has to be two fifths dots: the notes of something that sounded like music on long waves
+were nearly all dashes. On synthetic signals sent by a steady hand at 12 to 20 words a minute, 96 letters in a hundred are right with
 the station 6 dB under the noise in 3 kHz, and about 90 at 10 dB under it. A machine at 40 words a minute is read as well at
 6 dB under the noise and not at all at 10 dB under it. An uneven hand costs more: at 28 words a minute the first seconds are
-lost already at 0 dB. Noise, a voice, a carrier, and tones and pairs of tones keyed at random gave no letters.
+lost already at 0 dB. Noise, a voice, a carrier, and tones and pairs of tones keyed at random gave no letters. Public
+recordings of short waves had two stations: five seconds of a general call at about 46 words a minute, and a weak one at
+about 15, whose letters can't all be right.
 
 The International Beacon Project (NCDXF and IARU) has eighteen beacons around the world that take turns on five
 frequencies, ten seconds each: a call sign at 22 words a minute, then four tones of a second, at 100 W, 10 W, 1 W and
 0.1 W. A tone longer than a dash is written as —. The text is that of one frequency, so the beacons stand in it one under
 another.
+
+PSK31 is how radio amateurs type to each other: 31.25 symbols a second, where a 0 turns the phase round and a 1 leaves it.
+The tone gets weaker before each turn and stronger after it, so a station takes no more than 60 Hz, and many fit in the
+sideband of one dial. The letters have codes of 1 to 10 bits, the common ones the short ones (Varicode), and two zeros
+between them. PSK63 is the same at twice the speed. The code is by Peter Martinez, G3PLX; the ARRL has it on its pages,
+where I and p share one code, a slip: p is 111111. QPSK31, which corrects errors, isn't read.
+
+`psk31.rs` listens to the same sound. The square of a station's signal has a steady tone, which gives its place to a
+hundredth of a hertz. The phase comes from sixteen symbols on both sides of the one that is read, the time from how strong
+the signal is a quarter, half and three quarters of the way to the next, and the filter takes out what a symbol shares with
+its neighbours. Like the others, a station has to prove itself: its symbols lie on two points, it is weaker between them,
+and some turn round. That the letters exist proves little, because nearly every code is one: where the phase turns by
+chance, one letter in four is a space and one in eight an e. So each letter counts for how much likelier it is in text than
+by chance, and together they have to be a million times likelier, which takes ten to twenty letters; they aren't lost. A
+naval station on 45.9 kHz, whose data turned into e and spaces, showed that this is needed. A letter that isn't clear is
+written as \*. On synthetic signals every letter of PSK31 is right with the station 11 dB under the noise in 3 kHz, 96 in a
+hundred at 13 dB and 81 at 15 dB; PSK63 has every letter at 6 dB and 97 in a hundred at 10 dB. A station is read beside
+one 25 dB stronger and 80 Hz away, and while it drifts by two hertz in ten seconds or fades. No real station has been heard
+yet.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

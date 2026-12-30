@@ -2035,7 +2035,7 @@ export type GsmReport = {
 };
 
 /** What a text may be sent in. */
-export type WrittenKind = "rtty" | "morse";
+export type WrittenKind = "rtty" | "morse" | "psk";
 
 /** dsp/src/written.rs: Text. `middle_hz` is in the sound; `text` has `*` for each of the `lost` letters, `open` while more may come. */
 export type WrittenText = { id: number; kind: WrittenKind; baud: number; shift_hz: number; middle_hz: number; text: string; lost: number; age_s: number; open: boolean };

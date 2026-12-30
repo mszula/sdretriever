@@ -14,7 +14,7 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::{Complex32, Complex64};
 
 use crate::filter::{ComplexDecimator, RealDecimator, lowpass};
-use crate::written::Text;
+use crate::written::{Pages, Text};
 
 /// The sound is brought down to about this, and has its tones between these.
 const RATE: f64 = 8_000.0;
@@ -46,10 +46,8 @@ const EDGE_S: f64 = 0.008;
 /// So many steps are kept at least, and so many letters to judge a station by.
 const MANY: usize = 250 * STEPS;
 const LAST: usize = 16;
-/// A station is lost after so long without a letter. A little later the text is over; at this length another one begins.
+/// A station is lost after so long without a letter.
 const IDLE_S: f64 = 8.0;
-const OVER_S: f64 = 20.0;
-const LONGEST: usize = 6_000;
 /// A pause this long begins a new line.
 const LINE_S: f64 = 3.0;
 
@@ -519,6 +517,8 @@ const ENOUGH: (usize, usize) = (10, 24);
 /// good hand by 0.1 and a bad one by 0.15. And most of theirs are dashes.
 const DIFFER: f64 = 0.165;
 const DOTS: (f64, f64) = (0.15, 0.9);
+/// Text is half dots. The notes of music, when they are taken for a hand's, are mostly dashes.
+const BY_HAND: f64 = 0.4;
 /// Other data has as many tones of two units as of one and three together, or nearly.
 const NEITHER: std::ops::Range<f64> = 1.6..2.3;
 const FEW: f64 = 0.08;
@@ -533,7 +533,7 @@ impl Look {
 
     fn certain(&self) -> bool {
         let machine = self.differ < MACHINE && self.apart < MACHINE;
-        self.neither < FEW && self.believable(if machine { FIRST } else { ENOUGH })
+        self.neither < FEW && self.believable(if machine { FIRST } else { ENOUGH }) && (machine || self.dots > BY_HAND)
     }
 
     /// The tone is there in the dots and dashes, and nothing takes its place between them.
@@ -731,14 +731,6 @@ struct Station {
     held: Option<Vec<Letter>>,
 }
 
-struct Open {
-    text: Text,
-    began: u64,
-    last: u64,
-    /// The sound up to here is written: a station that is found again was partly read before.
-    written: u64,
-}
-
 pub struct Decoder {
     low: RealDecimator,
     rate: f64,
@@ -750,18 +742,16 @@ pub struct Decoder {
     /// Tones that were no Morse, when that was, and how many times in a row.
     tried: Vec<(f64, u64, u32)>,
     stations: Vec<Station>,
-    open: Vec<Open>,
-    done: Vec<Text>,
-    next_id: u32,
+    pages: Pages,
 }
 
 impl Decoder {
     pub fn new(fs: f64) -> Decoder {
         let step = ((fs / RATE).round() as usize).max(1);
+        let rate = fs / step as f64;
         Decoder {
-            low: RealDecimator::new(lowpass(12 * step + 1, HIGHEST_HZ + 300.0, fs), step), rate: fs / step as f64,
-            tree: Tree::new(), sound: Vec::new(), gone: 0, looked: 0, tried: Vec::new(), stations: Vec::new(),
-            open: Vec::new(), done: Vec::new(), next_id: 0,
+            low: RealDecimator::new(lowpass(12 * step + 1, HIGHEST_HZ + 300.0, fs), step), rate, tree: Tree::new(),
+            sound: Vec::new(), gone: 0, looked: 0, tried: Vec::new(), stations: Vec::new(), pages: Pages::new("morse", rate, APART_HZ),
         }
     }
 
@@ -824,9 +814,7 @@ impl Decoder {
             self.looked = now;
             self.look();
         }
-        while let Some(i) = self.open.iter().position(|o| (now - o.last) as f64 > OVER_S * self.rate) {
-            self.over(i);
-        }
+        self.pages.tidy(now);
         let extra = self.sound.len().saturating_sub((KEPT_S * self.rate) as usize);
         self.sound.drain(..extra);
         self.gone += extra as u64;
@@ -866,7 +854,7 @@ impl Decoder {
 
     /// New letters of a station: held back until it is certain that it is one.
     fn told(&mut self, s: &mut Station, letters: Vec<Letter>) {
-        let known = self.open.iter().any(|o| (o.text.middle_hz - s.reader.hz).abs() < APART_HZ);
+        let known = self.pages.knows(s.reader.hz);
         let Some(mut held) = s.held.take() else { return self.write(&s.reader, letters) };
         held.extend(letters);
         if known || s.reader.look(s.reader.last.iter()).certain() {
@@ -878,16 +866,7 @@ impl Decoder {
 
     fn write(&mut self, r: &Reader, letters: Vec<Letter>) {
         let now = self.now();
-        let i = self.open.iter().position(|o| (o.text.middle_hz - r.hz).abs() < APART_HZ).unwrap_or_else(|| {
-            self.next_id += 1;
-            let baud = r.rate / r.dot;
-            let (id, text) = (self.next_id, String::new());
-            let text = Text { id, kind: "morse", baud, shift_hz: 0.0, middle_hz: r.hz, text, lost: 0, age_s: 0.0, open: true };
-            self.open.push(Open { text, began: now, last: now, written: 0 });
-            self.open.len() - 1
-        });
-        let o = &mut self.open[i];
-        (o.last, o.text.baud) = (now, r.rate / r.dot);
+        let o = self.pages.of(r.hz, r.rate / r.dot, now);
         let mut word = false;
         for l in letters {
             // in a fade a dot is easily made of noise
@@ -911,29 +890,16 @@ impl Decoder {
                 c => o.text.text.push(c),
             }
         }
-        if o.text.text.len() > LONGEST {
-            self.over(i);
-        }
-    }
-
-    /// A text as it stands.
-    fn stands(&self, o: &Open) -> Text {
-        Text { age_s: (self.now() - o.began) as f64 / self.rate, ..o.text.clone() }
-    }
-
-    fn over(&mut self, i: usize) {
-        let o = self.open.remove(i);
-        self.done.push(Text { open: false, ..self.stands(&o) });
     }
 
     /// The texts that have ended.
     pub fn take(&mut self) -> Vec<Text> {
-        std::mem::take(&mut self.done)
+        self.pages.take()
     }
 
     /// Those that are coming in, as they stand.
     pub fn texts(&self) -> Vec<Text> {
-        self.open.iter().map(|o| self.stands(o)).collect()
+        self.pages.texts(self.now())
     }
 
     /// The listening is over: so are the texts, with what was not certain yet.
@@ -943,9 +909,7 @@ impl Decoder {
             s.reader.last.extend(rest.iter().cloned());
             self.told(&mut s, rest);
         }
-        while !self.open.is_empty() {
-            self.over(0);
-        }
+        self.pages.end(self.now());
     }
 }
 
@@ -1176,33 +1140,9 @@ mod tests {
     /// Nothing is made of what isn't Morse.
     #[test]
     fn hears_no_letters_in_other_sounds() {
-        let mut g = Rng(9);
-        let n = (40.0 * FS) as usize;
-        let silent = |name: &str, x: Vec<f32>| {
+        for (name, x) in crate::written::sounds::others(FS) {
             let got = heard(&x, 2_400);
             assert!(got.is_empty(), "{name}: {got:?}");
-        };
-        silent("noise", (0..n).map(|_| 0.2 * g.gauss()).collect());
-        silent("a carrier", (0..n).map(|i| 0.2 * sine(800.0, i) as f32 + 0.02 * g.gauss()).collect());
-        let voice = |t: f64| {
-            let (pitch, mouth) = (130.0 + 25.0 * (TAU * 0.7 * t).sin(), 700.0 + 400.0 * (TAU * 1.9 * t).sin());
-            let tone: f64 = (1..20).map(|k| (TAU * pitch * k as f64 * t).sin() / (1.0 + ((k as f64 * pitch - mouth) / 200.0).powi(2))).sum();
-            tone * (TAU * 2.6 * t).sin().max(0.0)
-        };
-        silent("a voice", (0..n).map(|i| 0.2 * voice(i as f64 / FS) as f32 + 0.01 * g.gauss()).collect());
-        for each_s in [0.02, 0.06, 0.15] {
-            let keys: Vec<bool> = (0..(40.0 / each_s) as usize + 1).map(|_| g.gauss() > 0.0).collect();
-            let on = |i: usize| keys[(i as f64 / FS / each_s) as usize];
-            let one = (0..n).map(|i| if on(i) { 0.3 * sine(700.0, i) as f32 } else { 0.0 } + 0.01 * g.gauss()).collect();
-            silent("a tone that comes and goes", one);
-            let mut turned = 0.0;
-            let two: Vec<f32> = (0..n)
-                .map(|i| {
-                    turned += TAU * if on(i) { 1_585.0 } else { 1_415.0 } / FS;
-                    0.3 * turned.sin() as f32 + 0.02 * g.gauss()
-                })
-                .collect();
-            silent("two tones", two);
         }
     }
 

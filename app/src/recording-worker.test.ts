@@ -302,6 +302,21 @@ test("Morse, while listening to it", { skip }, async () => {
   }
 });
 
+test("PSK31, everybody in the sideband at once", { skip }, async () => {
+  const texts = ["CQ CQ CQ de Q0TEST Q0TEST pse k\r\n", "Hello Max, my name is Eva. Q1TEST k\r\n"];
+  const stations = new dsp.PskTransmitter(texts, 31.25, 48_000, Float64Array.from([11_000, 11_900]));
+  await play({ centerHz: 14.06e6, sampleRate: 48_000, format: "ci8", samples: stations.next(25 * 48_000) });
+  stations.free();
+  host.send({ type: "listen", freqHz: 14_070e3, settings: { mode: "usb", bandwidthHz: 2_700, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  for (;;) {
+    const read = (await host.post("written", 60_000)).texts.sort((a, b) => a.stationHz - b.stationHz);
+    if (read.length < 2 || !read[0].text.text.includes("pse k") || !read[1].text.text.includes("Q1TEST k")) continue;
+    assert.deepEqual(read.map((t) => [t.text.kind, t.text.baud, Math.round(t.stationHz / 10) * 10]), [["psk", 31.25, 14_071e3], ["psk", 31.25, 14_071.9e3]]);
+    assert.deepEqual([read[0].text.text.startsWith("CQ CQ CQ de Q0TEST"), read[1].text.text.startsWith("Hello Max, my name")], [true, true]);
+    break;
+  }
+});
+
 test("a weather chart in a narrow recording", { skip }, async () => {
   const station = new dsp.FaxTransmitter(48_000);
   const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });
