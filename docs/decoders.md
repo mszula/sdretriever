@@ -815,6 +815,7 @@ real one.
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
+| The signal of distress beacons that rescuers home in on, 121.5 and 243 MHz: that there is one | `homing.rs` | |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
 | Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `rtty -- FILE.cs8 2.4 298.5e3 usb` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
@@ -907,6 +908,14 @@ aircraft by its registration or ICAO address, as in AIS and ADS-B, with the posi
 shown with its country and with whether it sends a position, but neither the position nor its serial number. The second
 generation (spread spectrum, C/S T.018) is not read. Checked on the specification's own examples and on synthetic
 bursts, 12 dB for a bit, a hundredth off the bit rate and off the frequency; no real one has been heard yet.
+
+The same beacons have a second transmitter for rescuers who are near: on 121.5 MHz, some on 243 MHz, a carrier in AM with
+a tone that slides one way by 700 Hz or more between 300 and 1600 Hz, two to four times a second (Rec. ITU-R M.690-3).
+`homing.rs` looks for it wherever recognition looks for AM voice in the airbands: the tone has to come back to the same
+pitch after one slide, and to go one way all along it, so a voice, music, two tones or a siren that goes up and down don't
+pass. It says nothing about whose it is. On the two channels it counts as a call for help, on others, which people train
+on, only as a signal. Checked on synthetic signals of 1.5 s, from 5 dB over the noise in 8 kHz. Listening to the whole
+airband at once doesn't look for it.
 
 Weather radio in North America (seven channels from 162.4 to 162.55 MHz) and the broadcast stations of the Emergency
 Alert System send a line of data before they speak a warning: SAME (47 CFR 11.31). Two tones at 520.83 bit/s, the whole

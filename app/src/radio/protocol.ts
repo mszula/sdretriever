@@ -1428,6 +1428,9 @@ export type SarsatBeacon = {
   acknowledged: boolean;
 };
 
+/** dsp/src/homing.rs: Beacon. The tone that rescuers home in on; `distress`: on 121.5 or 243 MHz, not for training. */
+export type HomingBeacon = { rate: number; from_hz: number; to_hz: number; distress: boolean };
+
 export type SarsatReport = { beacons: SarsatBeacon[]; bursts: number; seconds: number };
 
 /** dsp/src/g3ruh.rs: Packet, an AX.25 frame at 9600 bit/s: who to whom, and what a frame to everybody (UI)
@@ -1631,6 +1634,7 @@ export type Identified = {
   dsc: DscReport | null;
   mpt1327: MptReport | null;
   sarsat: SarsatReport | null;
+  homing: HomingBeacon | null;
   packet: PacketReport | null;
   drm: DrmReport | null;
   cdr: CdrReport | null;

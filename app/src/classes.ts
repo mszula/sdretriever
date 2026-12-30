@@ -93,6 +93,7 @@ const CLASS_LABELS: Record<string, string> = {
   get dsc() { return tr("Ship calls (DSC)"); },
   get mpt1327() { return tr("Trunked radio network (MPT 1327)"); },
   get sarsat() { return tr("Distress beacon (406 MHz)"); },
+  get homing() { return tr("Homing signal of a distress beacon"); },
   get packet() { return tr("Packet radio (9600 bit/s)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
@@ -380,6 +381,10 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} MPT 1327 slot, system {system}", "{n} MPT 1327 slots, system {system}", { system: e.detail ?? "" });
     case "dsc_calls":
       return `${trn(e.value, "{n} DSC call", "{n} DSC calls")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
+    case "homing_slides": {
+      const [from, to] = (e.detail ?? "").split(" ");
+      return tr("tone sliding from {from} to {to} Hz, {rate} times a second", { from: num(Number(from)), to: num(Number(to)), rate: num(e.value, 1) });
+    }
     case "sarsat_bursts":
       return burstsText(e.value, Number(e.detail));
     case "packet_frames": {

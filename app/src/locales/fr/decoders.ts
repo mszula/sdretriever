@@ -642,6 +642,8 @@ export const decoders: Dict = {
   "{n} reply": { one: "{n} réponse", other: "{n} réponses" },
   "Ship calls (DSC)": "Appels de navires (ASN)",
   "Distress beacon (406 MHz)": "Balise de détresse (406 MHz)",
+  "Homing signal of a distress beacon": "Signal de radioralliement d’une balise de détresse",
+  "tone sliding from {from} to {to} Hz, {rate} times a second": "tonalité glissant de {from} à {to} Hz, {rate} fois par seconde",
   "Distress beacons": "Balises de détresse",
   "The satellites of COSPAS-SARSAT listen for these and tell the rescuers.": "Les satellites de COSPAS-SARSAT les écoutent et préviennent les secours.",
   "Beacon": "Balise",

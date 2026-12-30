@@ -61,6 +61,7 @@ pub mod gsm;
 pub mod hams;
 pub mod hfdl;
 pub mod ism;
+pub mod homing;
 pub mod iridium;
 pub mod isdbt;
 pub mod ldpc;

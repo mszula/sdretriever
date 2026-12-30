@@ -32,3 +32,9 @@ test("a warning is told once however many cells send it, a test and a plain mess
   assert.deepEqual(alertsIn({ broadcasts: pages }, NOW).map((a) => [a.title, a.text]), [["Public warning", "Storm"]]);
   assert.deepEqual(alertsIn({}, NOW), []);
 });
+
+test("the homing signal of a beacon is a call for help on a channel for distress, not where people train", () => {
+  const homing = { rate: 3, from_hz: 1500, to_hz: 420, distress: true };
+  assert.deepEqual(alertsIn({ homing, channel_hz: 121.5e6 }, NOW).map((a) => [a.kind, a.text]), [["distress", "Homing signal of a distress beacon, 121.5 MHz"]]);
+  assert.deepEqual(alertsIn({ homing: { ...homing, distress: false }, channel_hz: 121.775e6 }, NOW), []);
+});

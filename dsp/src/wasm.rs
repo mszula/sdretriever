@@ -496,6 +496,8 @@ struct Identified {
     dsc: Option<crate::dsc::Report>,
     mpt1327: Option<crate::mpt1327::Report>,
     sarsat: Option<crate::sarsat::Report>,
+    /// The tone that rescuers home in on, on 121.5 and 243 MHz.
+    homing: Option<crate::homing::Beacon>,
     /// Packet radio at 9600 bit/s (G3RUH): who sends AX.25 frames to whom, not what.
     packet: Option<crate::g3ruh::Report>,
     /// DRM on the long, medium and short waves: the multiplex and its services' labels.
@@ -567,6 +569,7 @@ impl Identified {
             dsc: None,
             mpt1327: None,
             sarsat: None,
+            homing: None,
             packet: None,
             drm: None,
             cdr: None,
@@ -876,6 +879,10 @@ impl Identifier {
             if let Some(r) = &am {
                 classify::confirm_am(&mut classification, r, center_hz + am_at.unwrap_or(*off));
             }
+            let homing = am_at.filter(|_| classify::exists("homing", center_hz + off)).and_then(|at| crate::homing::report(&iq, fs, at, center_hz + at));
+            if let Some(b) = &homing {
+                classify::confirm_homing(&mut classification, b);
+            }
             // A stronger station in the same target hides the DRM one from the features. It is this target's when no other
             // target is nearer, and an AM broadcaster stays what it is
             if short_wave && drm.is_none() && classification.class != "am_broadcast" {
@@ -1136,7 +1143,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || sarsat.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || sarsat.is_some() || homing.is_some() || packet.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -1303,6 +1310,11 @@ impl Identifier {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
+                // a beacon may be some kilohertz off its channel
+                "homing" => {
+                    let f0 = am_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 25e3, 10e3)))
+                }
                 // broadcasters sit on whole kilohertz: 9 or 10 kHz apart on the medium waves, 5 on the short
                 "am_broadcast" => {
                     let f0 = am_at.map(|a| center_hz + a);
@@ -1322,7 +1334,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, sarsat, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, sarsat, homing, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -4158,6 +4170,16 @@ mod demo_tests {
         let keyed = crate::am::synth_capture(fs, 0.1e6, 1.5, 0.8, 0.4, 3.0, 3);
         let out = Identifier::new().identified(&keyed, fs, centre, &[0.1e6], &[20e3], vec!["am".into()]);
         assert_eq!(out[0].classification.class, "am_voice", "{:?}", out[0].am);
+    }
+
+    #[test]
+    fn what_rescuers_home_in_on() {
+        let (fs, centre) = (2.28e6, 121.2e6);
+        let cs8 = to_cs8(&crate::homing::synth(fs, 303e3, 1.5, 3.0, 1_500.0, 420.0));
+        let out = Identifier::new().identified(&cs8, fs, centre, &[310e3], &[20e3], vec!["a".into()]);
+        let c = &out[0].classification;
+        assert_eq!((c.class, c.family, out[0].channel_hz), ("homing", "voice", Some(121.5e6)), "{c:?}");
+        assert!(out[0].homing.is_some_and(|b| b.distress));
     }
 
     /// A gas meter in mode N and a POCSAG pager 180 kHz from it, in one capture: each target keeps its own name. The
