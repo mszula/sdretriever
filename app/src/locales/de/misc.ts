@@ -2,8 +2,14 @@ import type { Dict } from "../../i18n.ts";
 
 export const misc: Dict = {
   // Journal
+  "Delete all recordings? This can't be undone.": "Alle Aufnahmen löschen? Das lässt sich nicht rückgängig machen.",
+  "From when it is first read. They stay in this browser.": "Vom ersten Mal, wenn es gelesen wird. Sie bleiben in diesem Browser.",
+  "Keep a recording of each kind of signal": "Von jeder Signalart eine Aufnahme behalten",
+  "Keep the last seconds": "Letzte Sekunden behalten",
+  "Recordings": "Aufnahmen",
   "signal": "Signal",
   "Interesting: {name}": "Interessant: {name}",
+  "There is no more room for recordings. Remove some first.": "Für Aufnahmen ist kein Platz mehr. Entferne erst einige.",
   "Watching: {name}": "Wird beobachtet: {name}",
   "Hidden: {name}": "Ausgeblendet: {name}",
   "No longer interesting: {name}": "Nicht mehr interessant: {name}",

@@ -41,6 +41,8 @@ export type ToRadio =
   /** Pause the sweep, record IQ around `centerHz` (gain set automatically), resume. `dvbtHz`: no IQ, but the DVB-T channel
    *  of that width as the radio's own demodulator receives it. */
   | { type: "capture"; id: number; centerHz: number; sampleRate: number; seconds: number; narrow?: boolean; filterHz?: number; pulses?: boolean; dvbtHz?: number }
+  /** The last seconds of what the running session receives, `bytes` of it at most: answered like a capture. */
+  | { type: "keepLast"; id: number; bytes: number }
   /** Pause the sweep and play a channel (`deemphasisUs` for broadcast FM: 50 or 75 depending on the region). A new
    *  frequency within the band already tuned only swaps the demodulator; the radio keeps streaming. DAB: `freqHz`
    *  is the ensemble's block centre, another station of it (`settings.dabSid`) needs no retuning. */
@@ -1892,7 +1894,8 @@ export type ToAnalysis =
   /** The radio's own fingerprint for the current grid and gains (null: none). */
   | { type: "baseline"; mean: Float32Array | null }
   | { type: "clear" }
-  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean; dvbt?: DvbtStream };
+  /** `back`: the samples are wanted back with the answer. */
+  | { type: "identify"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; targets: CaptureTarget[]; pulses?: boolean; dvbt?: DvbtStream; back?: boolean };
 
 export type FromAnalysis =
   | {
@@ -1903,8 +1906,8 @@ export type FromAnalysis =
       signals: DetectedSignal[];
       sweeps: number;
     }
-  /** `failed`: the recogniser broke down; its worker is of no more use. */
-  | { type: "identified"; id: number; results: Identified[]; ms: number; failed?: boolean };
+  /** `failed`: the recogniser broke down; its worker is of no more use. `cs8`: the samples, if they were wanted back. */
+  | { type: "identified"; id: number; results: Identified[]; ms: number; failed?: boolean; cs8?: ArrayBuffer };
 
 /** Finds a device this origin already has permission for (workers cannot show the chooser). */
 export async function findDevice(vendorId: number, productId: number, serial: string, nth = 0): Promise<USBDevice> {

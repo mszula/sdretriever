@@ -1,6 +1,7 @@
 // The receiver while something plays: digits to tune by (the wheel, the arrows, or typed in), mode, channel width,
 // squelch with the level of the channel, volume, recording, and the level writ large to find a transmitter by. It stays
-// at the bottom whatever page is open, and the recordings stay there when nothing plays any more.
+// at the bottom whatever page is open, and the recordings stay there when nothing plays any more, with the last seconds of
+// other sessions that were kept.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
@@ -10,7 +11,7 @@ import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
 import { dabBlock } from "../screens.ts";
 import { lasting } from "../sound.ts";
-import { store, useStore, type Listening } from "../store.ts";
+import { store, useStore, type KeptFile, type Listening } from "../store.ts";
 import { IconButton, Key, KeyGroup, LinkButton, Select, Slider } from "./ui.tsx";
 
 const MIN_HZ = 1e6;
@@ -29,12 +30,14 @@ const PLACES = [1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1e3, 1e2, 1e1, 1];
 const within = (hz: number) => Math.min(MAX_HZ, Math.max(MIN_HZ, hz));
 
 export function Receiver() {
-  const { listening: l, sounds } = useStore();
-  if (!l && !sounds.length) return null;
+  const { listening: l, sounds, kept, justKept } = useStore();
+  const last = kept.filter((k) => justKept.includes(k.id)).reverse();
+  if (!l && !sounds.length && !last.length) return null;
   return (
     <Chassis>
       {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : l.settings.mode === "air" ? <AirReceiver l={l} /> : <Tuner l={l} />)}
       {sounds.length > 0 && <Sounds />}
+      {last.length > 0 && <Kept files={last} />}
     </Chassis>
   );
 }
@@ -90,6 +93,39 @@ function RecordKey() {
     </Key>
   );
 }
+
+/** Keeps what the radio received a moment ago: samples, which can be opened, played and decoded again. */
+function KeepLastKey({ l }: { l: Listening }) {
+  return (
+    <Key light icon="record" disabled={!store.hasLast(l.radio)} onClick={() => store.keepLast(l.radio)}>
+      {tr("Keep the last seconds")}
+    </Key>
+  );
+}
+
+/** The last seconds of sessions, to download. They are in the settings too, and stay there. */
+function Kept({ files }: { files: KeptFile[] }) {
+  return (
+    <ul className="sounds">
+      {files.map((k) => (
+        <li key={k.id}>
+          <KeptText k={k} />
+          <a className="btn" href={k.url} download={k.file}>
+            {tr("Download recording")}
+          </a>
+          <IconButton icon="close" label={tr("Close")} onClick={() => store.closeKept(k)} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export const KeptText = ({ k, when }: { k: KeptFile; when?: string }) => (
+  <span>
+    {k.name && <b>{k.name} </b>}
+    {[formatFreq(k.hz), k.seconds < 10 ? `${num(k.seconds, 1)} s` : lasting(k.seconds), megabytes(k.blob.size), when].filter(Boolean).join(", ")}
+  </span>
+);
 
 /** What was recorded, to download. */
 function Sounds() {
@@ -199,6 +235,7 @@ function Tuner({ l }: { l: Listening }) {
           {tr("Find the transmitter")}
         </Key>
         <RecordKey />
+        <KeepLastKey l={l} />
       </div>
       {/* another frequency, mode or width is another level: the finder starts over */}
       {finding && <Finder key={`${l.freqHz}|${s.mode}|${s.bandwidthHz}`} level={l.live ? level : null} />}
@@ -323,6 +360,7 @@ function DabReceiver({ l }: { l: Listening }) {
         )}
         <Volume />
         <RecordKey />
+        <KeepLastKey l={l} />
       </div>
     </>
   );
@@ -355,6 +393,7 @@ function AirReceiver({ l }: { l: Listening }) {
         </Key>
         <Volume />
         <RecordKey />
+        <KeepLastKey l={l} />
       </div>
     </>
   );

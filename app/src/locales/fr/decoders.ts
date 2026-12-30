@@ -16,7 +16,7 @@ export const decoders: Dict = {
   "status": "statut",
   "message": "message",
   "The whole airband": "Toute la bande aéronautique",
-  "Waiting for somebody to speak.": "En attente que quelqu'un parle.",
+  "Waiting for somebody to speak.": "En attente que quelqu’un parle.",
   "weather station": "station météo",
   "telemetry": "télémétrie",
   "other packet": "autre paquet",

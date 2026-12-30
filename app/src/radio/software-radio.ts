@@ -564,7 +564,7 @@ class SoftwareWorker extends RadioWorker<At> {
       const at = await this.tune(s.tuning());
       if (this.session !== s) return;
       s.begin(at);
-      const feed = this.feed(s);
+      const feed = this.feed(s, at);
       await this.read(at.tuner, (b) => {
         if (this.session !== s || !this.usb) return false;
         feed(this.heard(at, b));
@@ -581,6 +581,7 @@ class SoftwareWorker extends RadioWorker<At> {
    *  it, which the app already shows). */
   private ended(s: Session) {
     const replaced = this.session?.kind === s.kind;
+    this.recent = null;
     s.free(replaced);
     if (!replaced && !s.stopped) post(STATE[s.kind](null));
   }

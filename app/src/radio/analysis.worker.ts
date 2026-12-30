@@ -100,8 +100,8 @@ onmessage = async (e: MessageEvent<ToAnalysis>) => {
       console.error("recognition failed", err);
       failed = true;
     }
-    const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0, failed };
-    scope.postMessage(msg);
+    const msg: FromAnalysis = { type: "identified", id: m.id, results, ms: performance.now() - t0, failed, cs8: m.back ? m.cs8 : undefined };
+    scope.postMessage(msg, m.back ? [m.cs8] : []);
   }
 };
 

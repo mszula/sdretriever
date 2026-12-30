@@ -2677,3 +2677,106 @@
 349085.938 send {"type":"close"}
 349085.938 usb: 1 commands, 0 reads, da38860cb8
 349086.938 post type=closed
+== the last seconds of a session, and none without one
+349086.938 send {"type":"open","vendorId":7504,"productId":24713,"serial":"fake"}
+349086.938 usb: 1 commands, 0 reads, 5fc7e38bff
+349087.938 configuration 1
+349087.938 usb: 5 commands, 0 reads, 95a43d6054
+349088.688 post type=opened name=HackRF One detail=made up 1.0 minHz=1000000 maxHz=6000000000
+349088.688 send {"type":"keepLast","id":90,"bytes":1000000}
+349088.688 post type=captureFailed id=90 message=nothing received yet
+349088.688 send {"type":"listen","freqHz":98300000,"settings":{"mode":"wfm","bandwidthHz":200000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
+349088.688 usb: 7 commands, 6 reads, 5a8462c820
+349147.926 post type=live start=174 values=[Float32Array 76]
+349147.926 usb: 3 commands, 1 reads, ed226b7d36
+349148.176 rds.worker type=start rate=228000
+349148.176 post type=listening freqHz=98300000
+349148.176 usb: 7 commands, 6 reads, 5a8462c820
+349207.414 rds.worker type=mpx samples=[Float32Array 52432]
+349207.414 post type=listenRds station=null powerDb=-21.63 open=true
+349207.414 usb: 0 commands, 1 reads, bc8778db6a
+349264.901 rds.worker type=mpx samples=[Float32Array 52428]
+349264.901 post type=audio samples=[Float32Array 20972] rate=45600
+349264.901 usb: 0 commands, 1 reads, bc8778db6a
+349322.389 rds.worker type=mpx samples=[Float32Array 52428]
+349322.389 usb: 0 commands, 1 reads, bc8778db6a
+349379.877 rds.worker type=mpx samples=[Float32Array 52428]
+349379.877 post type=audio samples=[Float32Array 20972] rate=45600
+349379.877 usb: 0 commands, 1 reads, bc8778db6a
+349437.365 post type=live start=174 values=[Float32Array 76]
+349437.365 rds.worker type=mpx samples=[Float32Array 52428]
+349437.365 usb: 0 commands, 1 reads, bc8778db6a
+349494.852 rds.worker type=mpx samples=[Float32Array 52432]
+349494.852 post type=audio samples=[Float32Array 20972] rate=45600
+349494.852 post type=listenRds station=null powerDb=-21.63 open=true
+349494.852 usb: 0 commands, 1 reads, bc8778db6a
+349552.340 rds.worker type=mpx samples=[Float32Array 52428]
+349552.340 usb: 0 commands, 1 reads, bc8778db6a
+349609.828 rds.worker type=mpx samples=[Float32Array 52428]
+349609.828 post type=audio samples=[Float32Array 20972] rate=45600
+349609.828 usb: 0 commands, 1 reads, bc8778db6a
+349667.316 rds.worker type=mpx samples=[Float32Array 52428]
+349667.316 usb: 0 commands, 1 reads, bc8778db6a
+349724.803 post type=live start=174 values=[Float32Array 76]
+349724.803 rds.worker type=mpx samples=[Float32Array 52428]
+349724.803 post type=audio samples=[Float32Array 20972] rate=45600
+349724.803 usb: 0 commands, 1 reads, bc8778db6a
+349782.291 rds.worker type=mpx samples=[Float32Array 52432]
+349782.291 post type=listenRds station=null powerDb=-21.62 open=true
+349782.291 usb: 0 commands, 1 reads, bc8778db6a
+349839.779 rds.worker type=mpx samples=[Float32Array 52428]
+349839.779 post type=audio samples=[Float32Array 20972] rate=45600
+349839.779 usb: 0 commands, 1 reads, bc8778db6a
+349897.266 rds.worker type=mpx samples=[Float32Array 52428]
+349897.266 usb: 0 commands, 1 reads, bc8778db6a
+349954.754 rds.worker type=mpx samples=[Float32Array 52428]
+349954.754 post type=audio samples=[Float32Array 20972] rate=45600
+349954.754 usb: 0 commands, 1 reads, bc8778db6a
+350012.242 post type=live start=174 values=[Float32Array 76]
+350012.242 rds.worker type=mpx samples=[Float32Array 52428]
+350012.242 usb: 0 commands, 1 reads, bc8778db6a
+350069.730 rds.worker type=mpx samples=[Float32Array 52432]
+350069.730 post type=audio samples=[Float32Array 20972] rate=45600
+350069.730 post type=listenRds station=null powerDb=-21.62 open=true
+350069.730 usb: 0 commands, 1 reads, bc8778db6a
+350127.217 rds.worker type=mpx samples=[Float32Array 52428]
+350127.217 usb: 0 commands, 1 reads, bc8778db6a
+350184.705 rds.worker type=mpx samples=[Float32Array 52428]
+350184.705 post type=audio samples=[Float32Array 20968] rate=45600
+350184.705 usb: 0 commands, 1 reads, bc8778db6a
+350242.193 rds.worker type=mpx samples=[Float32Array 52428]
+350242.193 usb: 0 commands, 1 reads, bc8778db6a
+350299.680 post type=live start=174 values=[Float32Array 76]
+350299.680 rds.worker type=mpx samples=[Float32Array 52428]
+350299.680 post type=audio samples=[Float32Array 20972] rate=45600
+350299.680 usb: 0 commands, 1 reads, bc8778db6a
+350357.168 rds.worker type=mpx samples=[Float32Array 52432]
+350357.168 post type=listenRds station=null powerDb=-21.62 open=true
+350357.168 usb: 0 commands, 1 reads, bc8778db6a
+350414.656 rds.worker type=mpx samples=[Float32Array 52428]
+350414.656 post type=audio samples=[Float32Array 20972] rate=45600
+350414.656 usb: 0 commands, 1 reads, bc8778db6a
+350472.144 rds.worker type=mpx samples=[Float32Array 52428]
+350472.144 usb: 0 commands, 1 reads, bc8778db6a
+350529.631 rds.worker type=mpx samples=[Float32Array 52428]
+350529.631 post type=audio samples=[Float32Array 20972] rate=45600
+350529.631 usb: 0 commands, 1 reads, bc8778db6a
+350587.119 post type=live start=174 values=[Float32Array 76]
+350587.119 rds.worker type=mpx samples=[Float32Array 52428]
+350587.119 usb: 0 commands, 1 reads, bc8778db6a
+350644.607 rds.worker type=mpx samples=[Float32Array 52432]
+350644.607 post type=audio samples=[Float32Array 20972] rate=45600
+350644.607 post type=listenRds station=null powerDb=-21.62 open=true
+350644.607 usb: 0 commands, 1 reads, bc8778db6a
+350648.176 send {"type":"keepLast","id":91,"bytes":1000000}
+350648.176 post type=capture id=91 cs8=[ArrayBuffer 1000000] sampleRate=2280000 centerHz=98000000 vga=0 rms=0
+350648.176 send {"type":"keepLast","id":92,"bytes":null}
+350648.176 post type=capture id=92 cs8=[ArrayBuffer 6815744] sampleRate=2280000 centerHz=98000000 vga=0 rms=0
+350648.176 send {"type":"stopListen"}
+350648.176 usb: 3 commands, 0 reads, d75b5555c7
+350648.426 rds.worker type=stop
+350848.176 send {"type":"keepLast","id":93,"bytes":1000000}
+350848.176 post type=captureFailed id=93 message=nothing received yet
+350848.176 send {"type":"close"}
+350848.176 usb: 1 commands, 0 reads, da38860cb8
+350849.176 post type=closed

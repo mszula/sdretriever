@@ -91,6 +91,8 @@ never decides, because band plans differ between countries. Anything can also be
 USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). A HackRF also listens to the whole airband at once and plays
 whichever channel somebody speaks on. While you listen, the receiver can record the sound to WAV,
 and show the level large, with its peak, the last minute and a beep that rises with it, to walk towards the transmitter.
+What has just been received, up to 20 seconds of it, can be kept as a recording too, and if you want, the app keeps one by
+itself of each kind of signal it reads for the first time, except pagers and private conversations.
 
 Recordings from SDRetriever or another program open in the app and are recognised, played and decoded like the air:
 SigMF, WAV with I and Q in its two channels, and raw samples (`.cs8`, `.cu8`, `.cs16`, `.cf32` and the like) named after

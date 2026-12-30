@@ -640,4 +640,28 @@ export async function hackRfScript(h: WorkerHost, onAir: OnAir[], part: (name: s
   await clock.run(200);
   h.send({ type: "close" });
   await h.post("closed");
+
+  part("the last seconds of a session, and none without one");
+  const kept = new FakeHackRf(clock);
+  kept.loudness = loudness;
+  h.plug(kept);
+  h.send(open);
+  await h.post("opened");
+  h.send({ type: "keepLast", id: 90, bytes: 1e6 });
+  assert.equal((await h.post("captureFailed")).id, 90);
+  listen(98.3e6, { mode: "wfm" });
+  await h.post("listening");
+  await clock.run(1500);
+  h.send({ type: "keepLast", id: 91, bytes: 1e6 });
+  const got = await h.post("capture");
+  assert.deepEqual([got.id, got.cs8.byteLength], [91, 1e6]);
+  h.send({ type: "keepLast", id: 92, bytes: Infinity });
+  const all = await h.post("capture");
+  assert.ok(all.cs8.byteLength > 2 * all.sampleRate && all.cs8.byteLength < 4 * all.sampleRate, `${all.cs8.byteLength}`);
+  h.send({ type: "stopListen" });
+  await clock.run(200);
+  h.send({ type: "keepLast", id: 93, bytes: 1e6 });
+  assert.equal((await h.post("captureFailed")).id, 93);
+  h.send({ type: "close" });
+  await h.post("closed");
 }

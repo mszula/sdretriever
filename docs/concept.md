@@ -270,6 +270,10 @@ Chrome, localhost (Vite)
 8. **Export.** The database to JSON and recordings in SigMF, so that nothing is kept only in the browser. The JSON can
    be read back (`copy.ts`), in this browser or another. It only adds: of a signal known on both sides the state heard
    later stays, with what only the other knows. It may be somebody else's file, so what it holds is not trusted.
+   A radio's worker keeps the last 20 seconds of a session's stream, 96 MB at most (`recent.ts`), so what was just heard
+   can still become a recording. Recordings have a database of their own (`kept.ts`) and leave half of the browser's
+   storage to the signals. On request the app also keeps one of each kind of signal from when it is first read
+   (`kinds.ts`): without a position, and none of what carries words to a person.
 9. **Playing recordings.** A file takes the place of all radios while it is open, so that what comes from it never mixes
    with the air: it has a visit of its own, no position, and says nothing about what went silent. It plays over and over
    at the speed it was recorded. The detector looks for what stands out of the noise, and a carrier that fills the
