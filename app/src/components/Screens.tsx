@@ -51,6 +51,7 @@ import { SstvSection } from "./Sstv.tsx";
 import { HfdlSection } from "./Hfdl.tsx";
 import { FaxSection } from "./Fax.tsx";
 import { NavtexSection } from "./Navtex.tsx";
+import { SafetyNetSection } from "./SafetyNet.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
@@ -856,7 +857,7 @@ function VoiceSummary({ entries, selected }: Props) {
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   // what the monitors below heard is something, too
-  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || !!store.inventory.visit?.teletype || store.charts().saved.length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.beaconsHeard().length > 0;
+  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.safetynetHeard().length > 0 || !!store.inventory.visit?.teletype || store.charts().saved.length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.beaconsHeard().length > 0;
   const other = entries.filter(
     (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
   );
@@ -931,6 +932,7 @@ function VoiceSummary({ entries, selected }: Props) {
       <SstvSection />
       <AisSection />
       <NavtexSection />
+      <SafetyNetSection />
       <SarsatSection />
       <FaxSection />
       <TeletypeSection />

@@ -917,6 +917,7 @@ only partly listened to.
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
+| SafetyNET over Inmarsat-C on 1537.1, 1537.7 and 1541.45 MHz: what satellites broadcast to ships on the open sea | `inmarsat.rs` | `inmarsat -- FILE.cs8 1541.3 2e6` |
 | Weather charts that coast stations send to ships on short waves (radiofax), 2-22.6 MHz: the pictures, line by line | `fax.rs` | `fax -- FILE.cs8 7.88 48e3 7880` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
@@ -1038,17 +1039,31 @@ first letter of a message's name is its station, and says when it sends again: o
 minutes, every four hours. It has been checked on synthetic signals only, with noise, crackles, fading and a radio that is
 off, and on the recordings of short and long waves here for false finds: none of them has a NAVTEX station in it.
 
-They also draw: weather charts for ships come as pictures on short waves, a line at a time, ten minutes each (WMO-No.
-386). The frequency is the shade, 400 Hz up from the middle of the channel for white and 400 Hz down for black, mostly
-two lines a second. A tone of 300 Hz and half a minute of black lines with a white pulse come before a chart, and a tone
-of 450 Hz after it. `fax.rs` finds where lines begin by the pulse. A chart whose beginning was missed is known by its
-lines, each like the one before it, and is cut where the picture is calmest from top to bottom, which is its margin.
+Beyond the reach of coast stations, the same kind of messages come from Inmarsat's satellites over the equator:
+SafetyNET, the enhanced group calls of Inmarsat-C, on the common channel of each ocean region (1541.45 MHz for the
+Atlantic's east and the Pacific, 1537.1 MHz for the Indian Ocean, 1537.7 MHz for the Atlantic's west). It is BPSK at
+1200 symbols/s with a convolutional code of rate 1/2, in frames of 8.64 s that are interleaved and scrambled, and every
+packet in them has a checksum. `inmarsat.rs` finds the carrier by the line that its square gives, follows its frequency
+and clock, and puts the unique word together from eight parts, so that a slip of the phase costs an eighth of a frame.
+The address says which ships a message is for: one of the 21 areas of the seas, a stretch of coast, a circle or a
+rectangle (IMO, MSC.1/Circ.1364). A message is sent again six minutes later, and what was missing the first time is
+filled in; until then the text has `[…]` there. Messages and calls to one ship, which share the channel, and FleetNET,
+which is for subscribers, are passed over. No public standard describes the frame, so that part follows three open
+decoders that agree (inmarsatc, inmarsat-sniffer, xng). On synthetic signals it holds an offset of 31 kHz, drift and a
+clock 25 ppm off, and in noise a whole message comes through down to 0.2 dB of Es/N0; at -0.7 dB pieces are missing. It
+hasn't been checked on a real signal yet. It takes an antenna for 1.5 GHz with an amplifier, pointed at the satellite.
+
+Coast stations also draw: weather charts for ships come as pictures on short waves, a line at a time, ten minutes each
+(WMO-No. 386). The frequency is the shade, 400 Hz up from the middle of the channel for white and 400 Hz down for black,
+mostly two lines a second. A tone of 300 Hz and half a minute of black lines with a white pulse come before a chart, and
+a tone of 450 Hz after it. `fax.rs` finds where lines begin by the pulse. A chart whose beginning was missed is known by
+its lines, each like the one before it, and is cut where the picture is calmest from top to bottom, which is its margin.
 Black and white are measured, so a radio a few hundred hertz off doesn't matter, and the slant that two clocks leave is
 taken out. On synthetic signals, a chart is clean with the carrier 14 dB over the noise in 3 kHz, has grain at 8 dB, may
 miss its end at 5 dB, and isn't found at 2 dB. The recordings of short waves here have no chart in them and gave none.
-On long waves, a station that sends data was once taken for one, but none of the channels is there. The list
-of channels in `fax.ts` is NOAA's, and a chart comes a few times a day at set hours, so the monitor goes round them. It
-has not been tried on the air.
+On long waves, a station that sends data was once taken for one, but none of the channels is there. The list of channels
+in `fax.ts` is NOAA's, and a chart comes a few times a day at set hours, so the monitor goes round them. It has not been
+tried on the air.
 
 WWV in Colorado and WWVH in Hawaii tell the time on 2.5, 5, 10, 15 and 20 MHz (WWV on 25 too), in AM: ticks, a voice, and a
 tone of 100 Hz under them that spells the minute, the hour, the day of the year and the year, a digit of two a second (NIST

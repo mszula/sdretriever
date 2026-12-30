@@ -47,6 +47,7 @@ import { endsAt, isDrill, sameKey, sameText } from "./same.ts";
 import { GNSS_BANDS, gnssCaptures, LRPT_WIDTH_HZ, type GnssBand } from "./satellites.ts";
 import { readSignature, signedName } from "./atis.ts";
 import { BESIDE_HZ, joinSstv, MIN_ROWS, received, SSTV_HZ, SSTV_QUIET_S, sstvStops, type SstvPicture } from "./sstv.ts";
+import { addSafetynet, SAFETYNET_HZ, SAFETYNET_QUIET_S, safetynetStops, type SafetyMessage } from "./safetynet.ts";
 import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
 import { addTrails, longer, type TrailsHeard } from "./trails.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
@@ -87,6 +88,7 @@ import type {
   FaxImage,
   FaxSummary,
   NavtexSummary,
+  SafetynetSummary,
   HamsSummary,
   SstvSummary,
   SarsatSummary,
@@ -210,6 +212,7 @@ function alive(m: FromRadio): boolean {
     case "hfdl":
     case "timecode":
     case "navtex":
+    case "safetynet":
     case "fax":
     case "hams":
     case "sstv":
@@ -236,6 +239,7 @@ function alive(m: FromRadio): boolean {
     case "hfdlListening":
     case "timecodeListening":
     case "navtexListening":
+    case "safetynetListening":
     case "faxListening":
     case "hamsListening":
     case "sstvListening":
@@ -499,6 +503,21 @@ export type TimecodeSession = {
   seconds: number;
   live: boolean;
   /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
+/** Reading SafetyNET, one stop after another; the messages go on the visit's list (inventory.visit.safetynet). */
+export type SafetynetSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  summary: SafetynetSummary;
+  /** Seconds at this stop, when a satellite was last heard there, and seconds since any was. */
+  seconds: number;
+  heardS: number;
+  totalS: number;
+  live: boolean;
   startedAt: number;
 };
 
@@ -787,6 +806,7 @@ export type Snapshot = {
   hfdl: HfdlSession | null;
   timecode: TimecodeSession | null;
   navtex: NavtexSession | null;
+  safetynet: SafetynetSession | null;
   fax: FaxSession | null;
   hams: HamsSession | null;
   sstv: SstvSession | null;
@@ -950,6 +970,7 @@ class Store {
     hfdl: null,
     timecode: null,
     navtex: null,
+    safetynet: null,
     fax: null,
     hams: null,
     sstv: null,
@@ -1248,6 +1269,10 @@ class Store {
       void this.keepNavtex(s.navtex);
       this.set({ navtex: null });
     }
+    if (s.safetynet?.radio === id) {
+      void this.keepSafetynet(s.safetynet);
+      this.set({ safetynet: null });
+    }
     if (s.fax?.radio === id) {
       this.keepFax(s.fax);
       this.set({ fax: null });
@@ -1418,6 +1443,7 @@ class Store {
     if (s.hfdl?.radio === id) return "hfdl";
     if (s.timecode?.radio === id) return "timecode";
     if (s.navtex?.radio === id) return "navtex";
+    if (s.safetynet?.radio === id) return "safetynet";
     if (s.fax?.radio === id) return "fax";
     if (s.hams?.radio === id) return "hams";
     if (s.sstv?.radio === id) return "sstv";
@@ -1485,6 +1511,7 @@ class Store {
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
     if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
     if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
+    if (this.snap.safetynet?.radio === id && f !== "safetynet") this.endSafetynet();
     if (this.snap.fax?.radio === id && f !== "fax") this.endFax();
     if (this.snap.hams?.radio === id && f !== "hams") this.endHams();
     if (this.snap.sstv?.radio === id && f !== "sstv") this.endSstv();
@@ -1804,6 +1831,29 @@ class Store {
         // each message as it ends, and one that is still coming now and then
         if (ended(m.summary) !== ended(n.summary) || Date.now() - this.navtexSavedAt > 15_000) void this.keepNavtex(next);
         if (n.stops.length > 1 && next.seconds - next.heardS > NAVTEX_QUIET_S) this.nextNavtexStop(next);
+        break;
+      }
+      case "safetynetListening":
+        if (this.snap.safetynet?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepSafetynet(this.snap.safetynet);
+          this.set({ safetynet: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.safetynet.freqHz) {
+          this.set({ safetynet: { ...this.snap.safetynet, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "safetynet": {
+        const n = this.snap.safetynet;
+        // a last word from the stop before may still come
+        if (n?.radio !== id || !n.live || m.freqHz !== n.freqHz) break;
+        const on = m.summary.on_air.length > 0;
+        const next = { ...n, summary: m.summary, seconds: m.seconds, heardS: on ? m.seconds : n.heardS, totalS: on ? 0 : n.totalS + Math.max(0, m.seconds - n.seconds) };
+        this.set({ safetynet: next });
+        // each message as it is complete, and what is still coming now and then
+        const whole = (s: SafetynetSummary) => s.messages.filter((x) => x.whole).length;
+        if (whole(m.summary) !== whole(n.summary) || Date.now() - this.safetynetSavedAt > 15_000) void this.keepSafetynet(next);
+        if (n.stops.length > 1 && next.seconds - next.heardS > SAFETYNET_QUIET_S) this.nextSafetynetStop(next);
         break;
       }
       case "faxListening":
@@ -3091,7 +3141,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.hams, s.sstv, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -3657,6 +3707,62 @@ class Store {
     if (!n.summary.messages.length) return;
     this.navtexSavedAt = Date.now();
     await this.inventory.saveNavtex(this.navtexHeard(n));
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
+  // ---------- SafetyNET ----------
+
+  /** A frequency of SafetyNET to ask about (canDo, whyNot): the first one within reach. */
+  get safetynetHz(): number {
+    return SAFETYNET_HZ.find((hz) => this.canDo("safetynet", hz)) ?? SAFETYNET_HZ[0];
+  }
+
+  private safetynetSavedAt = 0;
+
+  /** Reads SafetyNET from the satellite in reach, looking at the channels in turn; the sweep pauses meanwhile. */
+  listenSafetynet() {
+    const cur = this.snap.safetynet;
+    const id = this.takeRadio("safetynet", this.safetynetHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      void this.keepSafetynet(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSafetynet" });
+    }
+    const stops = safetynetStops(this.snap.radios[id]);
+    this.tuneSafetynet({ radio: id, stops, freqHz: stops[0], totalS: 0 });
+  }
+
+  private tuneSafetynet(at: Pick<SafetynetSession, "radio" | "stops" | "freqHz" | "totalS">) {
+    this.safetynetSavedAt = Date.now();
+    this.set({ safetynet: { ...at, summary: { on_air: [], messages: [] }, seconds: 0, heardS: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "safetynet", freqHz: at.freqHz });
+  }
+
+  /** No satellite here: on to the next channels. */
+  private nextSafetynetStop(n: SafetynetSession) {
+    void this.keepSafetynet(n);
+    this.tuneSafetynet({ radio: n.radio, stops: n.stops, freqHz: n.stops[(n.stops.indexOf(n.freqHz) + 1) % n.stops.length], totalS: n.totalS });
+  }
+
+  endSafetynet() {
+    const n = this.snap.safetynet;
+    if (!n) return;
+    this.toRadio(n.radio, { type: "stopSafetynet" });
+    void this.keepSafetynet(n);
+    this.set({ safetynet: null });
+    this.freed(n.radio);
+  }
+
+  /** The messages of the visit, with this session's among them. */
+  safetynetHeard(n = this.snap.safetynet): SafetyMessage[] {
+    const kept = this.inventory.visit?.safetynet;
+    return n?.summary.messages.length ? addSafetynet(kept, n.summary, n.startedAt) : (kept ?? []);
+  }
+
+  private async keepSafetynet(n: SafetynetSession) {
+    if (!n.summary.messages.length) return;
+    this.safetynetSavedAt = Date.now();
+    await this.inventory.saveSafetynet(this.safetynetHeard(n));
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
@@ -4424,7 +4530,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -4730,6 +4836,7 @@ class Store {
     if (this.snap.hfdl) this.endHfdl();
     if (this.snap.timecode) this.endTimecode();
     if (this.snap.navtex) this.endNavtex();
+    if (this.snap.safetynet) this.endSafetynet();
     if (this.snap.fax) this.endFax();
     if (this.snap.hams) this.endHams();
     if (this.snap.sstv) this.endSstv();

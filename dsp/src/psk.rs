@@ -1,5 +1,5 @@
-//! Pieces the phase-shift keyed satellites share (orbcomm.rs, meteor.rs): bringing a channel to a few samples a symbol,
-//! where its carrier is, the symbol clock, and a carrier loop.
+//! Pieces the phase-shift keyed satellites share (orbcomm.rs, meteor.rs, inmarsat.rs): bringing a channel to a few
+//! samples a symbol, where its carrier is, the symbol clock, and a carrier loop.
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
@@ -62,7 +62,7 @@ pub(crate) fn normalise(y: &mut [Complex32]) {
 }
 
 /// The power spectrum of `x` in `n` bins, averaged over the whole of it, zero frequency in the middle.
-fn spectrum(x: &[Complex32], n: usize) -> Vec<f32> {
+pub(crate) fn spectrum(x: &[Complex32], n: usize) -> Vec<f32> {
     let fft = FftPlanner::<f32>::new().plan_fft_forward(n);
     let win = crate::sweep::hann(n);
     let mut psd = vec![0f32; n];

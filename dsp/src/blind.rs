@@ -353,7 +353,7 @@ fn rate_line(series: &[Vec<f32>], fs: f64, lo: f64, hi: f64) -> Option<(f64, f32
 }
 
 /// A root raised cosine at `sps` samples a symbol (any number), `span` symbols either side, unit gain at zero frequency.
-fn rrc(alpha: f64, sps: f64, span: usize) -> Vec<f32> {
+pub(crate) fn rrc(alpha: f64, sps: f64, span: usize) -> Vec<f32> {
     let pi = std::f64::consts::PI;
     let half = (span as f64 * sps).round() as i64;
     let h: Vec<f64> = (-half..=half)

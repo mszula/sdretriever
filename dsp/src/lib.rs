@@ -63,6 +63,7 @@ pub mod gsm;
 pub mod hams;
 pub mod hdradio;
 pub mod hfdl;
+pub mod inmarsat;
 pub mod ism;
 pub mod homing;
 pub mod iridium;

@@ -40,7 +40,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; teletype: number; charts: number; passes: number; hams: number; sstv: number; sarsat: number; meteors: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; safetynet: number; teletype: number; charts: number; passes: number; hams: number; sstv: number; sarsat: number; meteors: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -65,6 +65,7 @@ export function Home({ entries }: { entries: Entry[] }) {
     hfdl: store.inventory.visit?.hfdl?.aircraft.length ?? 0,
     timecode: (store.inventory.visit?.timecode ?? []).map((s) => s.id),
     navtex: store.navtexHeard().length,
+    safetynet: store.safetynetHeard().length,
     teletype: store.inventory.visit?.teletype?.length ?? 0,
     charts: store.inventory.pictures.filter((p) => p.kind === "fax").length,
     passes: store.inventory.pictures.filter((p) => p.kind === "lrpt").length,
@@ -256,7 +257,7 @@ function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; na
   const [renaming, setRenaming] = useState(false);
   const [comparing, setComparing] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: [...shelf.pictures.values()].filter((p) => p.kind === "fax").length, passes: [...shelf.pictures.values()].filter((p) => p.kind === "lrpt").length, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, meteors: echoesIn(visit.trails), ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, safetynet: visit.safetynet?.length ?? 0, teletype: visit.teletype?.length ?? 0, charts: [...shelf.pictures.values()].filter((p) => p.kind === "fax").length, passes: [...shelf.pictures.values()].filter((p) => p.kind === "lrpt").length, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, meteors: echoesIn(visit.trails), ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -515,11 +516,12 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.tetra)) one(e, `TETRA ${e.identity!.tetra!.mcc}/${e.identity!.tetra!.mnc}`, freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dmr || x.identity?.voice)) one(e, modesHeard(e.identity!.dmr, e.identity!.voice).join(", "), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.dect)) one(e, tr("DECT base"), freqText(shownFreq(e)));
-      const { aprs, ships, navtex, teletype, charts, hams, sstv, sarsat } = beside;
+      const { aprs, ships, navtex, safetynet, teletype, charts, hams, sstv, sarsat } = beside;
       if (sarsat) items.push({ key: "sarsat", label: tr("Distress beacons"), sub: trn(sarsat, "{n} station", "{n} stations") });
       if (aprs) items.push({ key: "aprs", label: "APRS", sub: trn(aprs, "{n} station", "{n} stations") });
       if (ships) items.push({ key: "ais", label: "AIS", sub: trn(ships, "{n} station", "{n} stations") });
       if (navtex) items.push({ key: "navtex", label: "NAVTEX", sub: trn(navtex, "{n} message", "{n} messages") });
+      if (safetynet) items.push({ key: "safetynet", label: "SafetyNET", sub: trn(safetynet, "{n} message", "{n} messages") });
       if (teletype) items.push({ key: "teletype", label: "RTTY", sub: trn(teletype, "{n} message", "{n} messages") });
       if (charts) items.push({ key: "charts", label: tr("Weather charts"), sub: trn(charts, "{n} chart", "{n} charts") });
       if (hams) items.push({ key: "hams", label: "FT8, WSPR", sub: trn(hams, "{n} station", "{n} stations") });

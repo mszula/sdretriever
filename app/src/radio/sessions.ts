@@ -1,8 +1,8 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals, NAVTEX, weather
-// charts, distress beacons, meteors, radio amateurs and their pictures. A radio runs one at a time (radio-worker.ts), and a new one ends
-// the one before. A new decoder is added here, for all radios.
-import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, AIS, Meteor's pictures, analogue video, time signals,
+// NAVTEX, SafetyNET, weather charts, distress beacons, meteors, radio amateurs and their pictures. A radio runs one at a time
+// (radio-worker.ts), and a new one ends the one before. A new decoder is added here, for all radios.
+import { AcarsListener, AdsbTracker, AisListener, AprsListener, DmrListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
@@ -31,6 +31,7 @@ import type {
   Drawn,
   MeteorSummary,
   NavtexSummary,
+  SafetynetSummary,
   SarsatSummary,
   Sonde,
   TimecodeSummary,
@@ -57,6 +58,7 @@ export const STATE = {
   hfdl: (freqHz: number | null): FromRadio => ({ type: "hfdlListening", freqHz }),
   timecode: (freqHz: number | null): FromRadio => ({ type: "timecodeListening", freqHz }),
   navtex: (freqHz: number | null): FromRadio => ({ type: "navtexListening", freqHz }),
+  safetynet: (freqHz: number | null): FromRadio => ({ type: "safetynetListening", freqHz }),
   fax: (freqHz: number | null): FromRadio => ({ type: "faxListening", freqHz }),
   hams: (freqHz: number | null): FromRadio => ({ type: "hamsListening", freqHz }),
   sstv: (freqHz: number | null): FromRadio => ({ type: "sstvListening", freqHz }),
@@ -84,6 +86,7 @@ export const STOPS = {
   stopHfdl: "hfdl",
   stopTimecode: "timecode",
   stopNavtex: "navtex",
+  stopSafetynet: "safetynet",
   stopFax: "fax",
   stopHams: "hams",
   stopSstv: "sstv",
@@ -428,6 +431,13 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
         make: ({ fs, centerHz }) => new NavtexListener(fs, centerHz),
         heard: (n) => ({ type: "navtex", freqHz: m.freqHz, summary: n.summary() as NavtexSummary, seconds: n.seconds() }),
+      });
+    // every channel in the stream
+    case "safetynet":
+      return decoding(kit, "safetynet", m.freqHz, {
+        tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new SafetynetListener(fs, centerHz),
+        heard: (s) => ({ type: "safetynet", freqHz: m.freqHz, summary: s.summary() as SafetynetSummary, seconds: s.seconds() }),
       });
     // every channel in the stream
     case "fax": {

@@ -168,6 +168,17 @@ test("NAVTEX in both: a message once, its better copy", () => {
   assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
+test("SafetyNET in both: a message once, its whole copy", () => {
+  const m = (id: number, text: string, last: number, whole = true) => ({ hz: 1541.45e6, region: 1, id, kind: "warning", priority: 1, area: { shape: "circle", lat: 10, lon: -20, nm: 100 }, text, at: last - 1000, last, whole });
+  const visit = (...safetynet: object[]) => ({ id: T, start: T, last: T, safetynet }) as unknown as Visit;
+  const here = visit(m(7, "GALE", T));
+  const copy = visit(m(7, "GALE […]", T + MIN, false), m(8, "ALSO", T + 2 * MIN));
+  assert.deepEqual(joinVisits(here, copy).safetynet!.map((x) => [x.id, x.text, x.last]), [[8, "ALSO", T + 2 * MIN], [7, "GALE", T + MIN]]);
+  // an area that no page could draw
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ ...m(9, "BAD", T), area: { shape: "circle", lat: 10 } })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
+});
+
 test("radio amateurs in both: a station once, with what the later one lacks", () => {
   const s = (call: string, last: number, locator: string | null) => ({ call, mode: "ft8", hz: 14_074e3, db: -10, locator, power: null, text: null, first: last - 1000, last });
   const visit = (...hams: object[]) => ({ id: T, start: T, last: T, hams }) as unknown as Visit;

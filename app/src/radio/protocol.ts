@@ -90,6 +90,9 @@ export type ToRadio =
   /** Pause the sweep and read NAVTEX on every channel of it in the stream around `freqHz` (navtexStops). */
   | { type: "navtex"; freqHz: number }
   | { type: "stopNavtex" }
+  /** Pause the sweep and read SafetyNET on every channel of it in the stream around `freqHz` (safetynetStops). */
+  | { type: "safetynet"; freqHz: number }
+  | { type: "stopSafetynet" }
   /** Pause the sweep and receive weather charts on every channel of theirs in the stream around `freqHz` (faxStops). */
   | { type: "fax"; freqHz: number }
   | { type: "stopFax" }
@@ -217,6 +220,9 @@ export type FromRadio =
   | { type: "navtexListening"; freqHz: number | null }
   /** Once a second while reading NAVTEX around `freqHz`. */
   | { type: "navtex"; freqHz: number; summary: NavtexSummary; seconds: number }
+  | { type: "safetynetListening"; freqHz: number | null }
+  /** Once a second while reading SafetyNET around `freqHz`. */
+  | { type: "safetynet"; freqHz: number; summary: SafetynetSummary; seconds: number }
   | { type: "faxListening"; freqHz: number | null }
   /** Once a second while receiving weather charts around `freqHz`; `images`: those that have grown, every few seconds, and
    *  each once more when it is over. */
@@ -1817,6 +1823,21 @@ export type TimecodeSummary = {
 export type NavtexSummary = {
   on_air: { hz: number; off_hz: number; phasing: boolean }[];
   messages: { hz: number; id: string | null; text: string; at_s: number; last_s: number; chars: number; lost: number; open: boolean; whole: boolean }[];
+};
+
+/** dsp/src/inmarsat.rs: Area. Which ships a message is for: those in one of the 21 areas of the seas or on a stretch of
+ *  coast in it, `nm` nautical miles around a place, or from a south-west corner so many degrees north and east. */
+export type SafetyArea =
+  | { shape: "navarea"; number: number }
+  | { shape: "coast"; number: number; coast: string; subject: string }
+  | { shape: "circle"; lat: number; lon: number; nm: number }
+  | { shape: "rectangle"; lat: number; lon: number; north: number; east: number };
+
+/** dsp/src/inmarsat.rs: Summary. The satellites on the air, each with the frames read and lost and how strong the last one
+ *  was, and the last messages; `[…]` in the text for a piece missing, `whole` when none is. */
+export type SafetynetSummary = {
+  on_air: { hz: number; off_hz: number; region: number | null; frames: number; lost: number; db: number }[];
+  messages: { hz: number; region: number | null; id: number; kind: "warning" | "distress" | "rescue" | "general"; priority: number; area: SafetyArea | null; text: string; at_s: number; last_s: number; whole: boolean }[];
 };
 
 /** dsp/src/fax.rs: Summary. The channels with a station on, and the charts, the latest at the end: `width` in points, `open`

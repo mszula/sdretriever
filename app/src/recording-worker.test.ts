@@ -10,6 +10,7 @@ import { hamsStops } from "./hams.ts";
 import { faxStops } from "./fax.ts";
 import { navtexStops } from "./navtex.ts";
 import { regionById } from "./region.ts";
+import { safetynetStops } from "./safetynet.ts";
 import { SARSAT_HZ } from "./sarsat.ts";
 import { TRAILS_ROWS } from "./trails.ts";
 import { timecodeTuning } from "./timecode.ts";
@@ -258,6 +259,19 @@ test("NAVTEX in a narrow recording", { skip }, async () => {
   const { summary } = await host.post("navtex", 30_000, (m) => m.summary.messages.some((x) => x.whole));
   const [m] = summary.messages.filter((x) => x.whole);
   assert.deepEqual([m.hz, m.id, m.text], [490e3, "LA07", "DEMO HARBOUR\nDREDGING IN THE NORTH CHANNEL.\nPASS AT LOW SPEED."]);
+});
+
+test("SafetyNET in a recording of the satellite's channel", { skip }, async () => {
+  const opened = await play({ centerHz: 1541.45e6, sampleRate: 96_000, format: "ci8", samples: dsp.synth_safetynet(96_000, 0, 60) });
+  const [freqHz, ...more] = safetynetStops(opened);
+  assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz && !more.length, String(freqHz));
+  host.send({ type: "safetynet", freqHz });
+  const { summary } = await host.post("safetynet", 60_000, (m) => m.summary.messages.some((x) => x.whole));
+  const [m] = summary.messages.filter((x) => x.whole);
+  assert.deepEqual([m.region, m.id, m.kind, m.priority, m.area], [1, 2102, "warning", 2, { shape: "circle", lat: 48, lon: -20, nm: 300 }]);
+  assert.match(m.text, /^GALE WARNING\n/);
+  const [on] = summary.on_air;
+  assert.ok(on.hz === 1541.45e6 && Math.abs(on.off_hz - 1150) < 10 && on.db > 10, JSON.stringify(on));
 });
 
 test("who spoke on an inland waterway, by the signature after it", { skip }, async () => {
