@@ -622,4 +622,22 @@ export async function hackRfScript(h: WorkerHost, onAir: OnAir[], part: (name: s
   h.send({ type: "stop" });
   h.send({ type: "close" });
   await h.post("closed");
+
+  part("listening: the whole airband, a channel of it skipped, then one alone");
+  const last = new FakeHackRf(clock);
+  last.loudness = loudness;
+  h.plug(last);
+  h.send(open);
+  await h.post("opened");
+  listen(127.5e6, { mode: "air", skip: [] });
+  assert.equal((await h.post("listening")).freqHz, 127.5e6);
+  await h.post("airStatus");
+  listen(127.5e6, { mode: "air", skip: [121.5e6] });
+  await clock.run(300);
+  listen(121.7e6, { mode: "am", bandwidthHz: 8000 });
+  await clock.run(700);
+  h.send({ type: "stopListen" });
+  await clock.run(200);
+  h.send({ type: "close" });
+  await h.post("closed");
 }

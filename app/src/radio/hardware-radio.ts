@@ -405,11 +405,11 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     return this.radio.vga(at.gainDb);
   }
 
-  protected async tune({ fs, centerHz, rms }: Tuning): Promise<Tuned> {
+  protected async tune({ fs, centerHz, rms, filterHz }: Tuning): Promise<Tuned> {
     const bytes = Math.round(fs * PROBE_S) * 2 - settlingBytes(fs);
     const ppm = this.clock;
-    const gainDb = await this.radio.findGain(centerHz, rms, (g) => this.record({ fs, centerHz, gainDb: g, ppm }, bytes));
-    return { fs, centerHz, gainDb, ppm };
+    const gainDb = await this.radio.findGain(centerHz, rms, (g) => this.record({ fs, centerHz, gainDb: g, ppm }, bytes, filterHz));
+    return { fs, centerHz, gainDb, ppm, filterHz };
   }
 
   protected setClock(ppm: number) {
@@ -569,7 +569,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
       await this.start(r, at, (b) => {
         w.at = performance.now();
         if (this.session === s) feed(b);
-      });
+      }, at.filterHz);
       // a transfer that fails is a stream that stalls
       r.done().catch(() => {});
       w.token = r.streaming;

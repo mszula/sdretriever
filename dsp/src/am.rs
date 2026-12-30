@@ -410,7 +410,7 @@ fn modulate(fs: f64, offset_hz: f64, seconds: f64, voice: &[f32], on_s: f64, off
             let m = voice[k.min(voice.len() - 2)] * (1.0 - fr) + voice[(k + 1).min(voice.len() - 1)] * fr;
             let on = off_s == 0.0 || t % cycle < on_s;
             let a = if on { 40.0 * (1.0 + 0.8 * m) } else { 0.0 };
-            let ph = (step * i as f64) as f32;
+            let ph = (step * i as f64 % (2.0 * std::f64::consts::PI)) as f32;
             let v = Complex32::from_polar(a, ph) + Complex32::new(noise * rng.gauss(), noise * rng.gauss());
             [v.re.round().clamp(-127.0, 127.0) as i8 as u8, v.im.round().clamp(-127.0, 127.0) as i8 as u8]
         })

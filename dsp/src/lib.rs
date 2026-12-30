@@ -4,6 +4,7 @@
 pub mod acars;
 pub mod adsb;
 pub mod adsl;
+pub mod airband;
 pub mod ais;
 pub mod am;
 pub mod aprs;

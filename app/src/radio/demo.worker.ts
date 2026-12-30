@@ -1,10 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AirbandDemo, AisListener, AprsListener, DabDemo, DmrListener, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, NavtexListener, PictureTransmitter, SondeListener, TimecodeListener, Vdl2Listener, VoiceListener, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_dme, synth_iridium, synth_gps, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_hams, add_btc, add_gliders, add_lora, add_meter, add_meter_n, add_wpan, add_zwave, synth_dsc, synth_packet, synth_drm, synth_am_station, synth_fm_video, TvDemo } from "../dsp/pkg/sdretriever_dsp.js";
 import { trueHz } from "../clock.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
 import { SWEEP } from "./hackrf.ts";
+import { AIRBAND, AIRBAND_STREAM } from "../airband.ts";
+import { AirChain } from "./air-chain.ts";
 import { DabChain } from "./dab-chain.ts";
 import { TvChain } from "./tv-chain.ts";
 import { IsmClient } from "./ism-client.ts";
@@ -564,7 +566,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   captured(id, cs8, fs, centerHz, 20);
 }
 
-let chain: ListenChain | DabChain | null = null;
+let chain: ListenChain | DabChain | AirChain | null = null;
 const rds = () => (rdsClient ??= new RdsClient());
 
 /** The demo's DAB clips (public/demo): AAC for the DAB+ stations, Layer II for the MP2 one. */
@@ -594,6 +596,20 @@ async function listenDab(freqHz: number, settings: ListenSettings) {
   }, (chunk / fs) * 1000);
   dabTx = tx;
 }
+/** A part of the airband, with somebody on two channels in turn: all of it would take the page's time for noise. */
+function listenAir(settings: ListenSettings) {
+  const [fs, centerHz] = [2_500_000, 121.004e6];
+  const tx = new AirbandDemo(fs, centerHz);
+  const c = new AirChain(fs, centerHz, settings, post);
+  chain = c;
+  airTx = tx;
+  const chunk = 125_000;
+  post({ type: "listening", freqHz: AIRBAND.hz });
+  listenTimer = setInterval(() => {
+    if (chain === c) c.push(tx.next(chunk));
+  }, (chunk / fs) * 1000);
+}
+let airTx: AirbandDemo | null = null;
 let dabTx: DabDemo | null = null;
 let dabToken = 0;
 
@@ -618,6 +634,11 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopWatch(false);
   stopMeteor(false);
   stopPicture(false);
+  if (settings.mode === "air") {
+    tuneTo(AIRBAND_STREAM.centerHz, AIRBAND_STREAM.fs);
+    listenAir(settings);
+    return;
+  }
   // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
   const dab = settings.mode === "dab";
   tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
@@ -1345,6 +1366,8 @@ function stopListen(resume = true, announce = true) {
   chain = null;
   dabTx?.free();
   dabTx = null;
+  airTx?.free();
+  airTx = null;
   if (announce) post({ type: "listening", freqHz: null });
   untune(resume);
 }

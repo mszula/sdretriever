@@ -16,7 +16,7 @@ export type Capture = Extract<ToRadio, { type: "capture" }>;
 
 /** Where the radio is tuned for a stream (on the true scale), at what gain, dB as the app counts it, and with what
  *  clock correction, ppm (clock.ts). */
-export type Tuned = Place & { gainDb: number; ppm: number };
+export type Tuned = Place & { gainDb: number; ppm: number; filterHz?: number };
 
 /** A sweep that keeps failing is tried again after these pauses, with the radio reopened, before it gives up: a radio
  *  that a hub or the computer's power saving cut off for a while comes back. */

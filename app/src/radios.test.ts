@@ -23,8 +23,8 @@ const EXPECTED = {
   hackrf: {
     name: "HackRF",
     usb: "1d50:6089 1d50:604b 1d50:cc15",
-    // the only one wide enough for a whole TV channel, and for a camera's FM
-    features: [...EVERYTHING, ...SHORT_WAVES, ...LONG_WAVES, "tv", "picture", "camera"],
+    // the only one wide enough for a whole TV channel, for a camera's FM and for all of the airband
+    features: [...EVERYTHING, ...SHORT_WAVES, ...LONG_WAVES, "tv", "picture", "camera", "airband"],
     sweep: { software: false, minSweeps: 20, lookMs: 30_000, checkDb: 10, detectorSweeps: 120, fingerprintSweeps: 20, spareOrder: 1 },
     capture: { narrow: { sampleRate: 4_560_000, seconds: 1.5, span: 2_000_000 }, gsmSpan: 1_400_000, wide: true, inSession: false },
     maxRecordFs: 20_000_000,

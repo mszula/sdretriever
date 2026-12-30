@@ -88,7 +88,8 @@ station while the HackRF keeps scanning.
 
 A signal is identified by its features (width, envelope, symbol timing) and confirmed by a decoder. Frequency alone
 never decides, because band plans differ between countries. Anything can also be listened to by hand as WFM, NFM, AM,
-USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). While you listen, the receiver can record the sound to WAV,
+USB, LSB or CW, or recorded to [SigMF](https://sigmf.org). A HackRF also listens to the whole airband at once and plays
+whichever channel somebody speaks on. While you listen, the receiver can record the sound to WAV,
 and show the level large, with its peak, the last minute and a beep that rises with it, to walk towards the transmitter.
 
 Recordings from SDRetriever or another program open in the app and are recognised, played and decoded like the air:

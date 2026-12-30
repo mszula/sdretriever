@@ -2,6 +2,7 @@
 // here. The copy may come from this browser, from another one or from somebody else, and be older or newer than what
 // is here, so it only ever adds: of two states of one thing the one heard later stays, with what only the other knows.
 import type { AcarsHeard } from "./acars.ts";
+import { joinAir } from "./airband.ts";
 import { samePlane, type HfdlHeard } from "./hfdl.ts";
 import type { AisHeard } from "./ais.ts";
 import { carried } from "./confirmed.ts";
@@ -52,7 +53,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.hams, listOf(isHam)) && maybe(r.ais, isAis),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.hams, listOf(isHam)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -77,6 +78,7 @@ const isHfdl = (x: unknown) =>
   listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isNavtex = (x: unknown) => isRow(x) && (x.id === null || isText(x.id)) && isText(x.text) && [x.hz, x.chars, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
+const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every(isNumber) && [x.first, x.last].every(isTime);
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
@@ -174,6 +176,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
   const ais = joinAis(here.ais, copy.ais);
+  const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
   return {
     ...joined(here, copy),
     // the user's word was given here
@@ -185,6 +188,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(navtex && { navtex }),
     ...(hams && { hams }),
     ...(ais && { ais }),
+    ...(air && { air }),
   };
 }
 

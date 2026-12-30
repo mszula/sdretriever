@@ -5,7 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 
 import { formatFreq } from "../bands.ts";
 import { audioServices, codecText } from "../dab.ts";
-import { locale, num, tr } from "../i18n.ts";
+import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
 import { dabBlock } from "../screens.ts";
@@ -33,7 +33,7 @@ export function Receiver() {
   if (!l && !sounds.length) return null;
   return (
     <Chassis>
-      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : <Tuner l={l} />)}
+      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : l.settings.mode === "air" ? <AirReceiver l={l} /> : <Tuner l={l} />)}
       {sounds.length > 0 && <Sounds />}
     </Chassis>
   );
@@ -321,6 +321,38 @@ function DabReceiver({ l }: { l: Listening }) {
             onChange={(e) => store.tune({ settings: { ...l.settings, dabSid: e.target.value } })}
           />
         )}
+        <Volume />
+        <RecordKey />
+      </div>
+    </>
+  );
+}
+
+/** The whole airband: the channel somebody speaks on, and keys to stay on it or never to hear it again. */
+function AirReceiver({ l }: { l: Listening }) {
+  const air = l.air ?? null;
+  const skipped = l.settings.skip?.length ?? 0;
+  const state = !l.live ? tr("Tuning…") : l.open ? tr("Hearing a signal") : tr("Silence");
+  return (
+    <>
+      <div className="freq">
+        <span className="tuning still">{air ? num(air / 1e6, 3, true) : "118–137"}<span className="unit">MHz</span></span>
+        <div className="under">
+          <span>{modeInfo("air").label}</span>
+          {skipped > 0 && <LinkButton onClick={() => void store.playSkippedAir()}>{trn(skipped, "Play {n} skipped channel again", "Play {n} skipped channels again")}</LinkButton>}
+        </div>
+      </div>
+      <div className="now" aria-live="polite">
+        <b>{state}</b>
+      </div>
+      <StopKey />
+      <div className="panel">
+        <Key light disabled={!air} onClick={() => air && void store.skipAirChannel(air)}>
+          {tr("Skip this channel")}
+        </Key>
+        <Key light disabled={!air} onClick={() => air && store.listen(air, settingsFor("am"))}>
+          {tr("Only this channel")}
+        </Key>
         <Volume />
         <RecordKey />
       </div>

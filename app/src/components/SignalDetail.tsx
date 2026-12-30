@@ -355,7 +355,7 @@ function ListenKey({ entry }: { entry: Entry }) {
   const freq = shownFreq(entry);
   const width = shownWidth(entry);
   const l = snap.listening;
-  const here = l && Math.abs(l.freqHz - freq) <= Math.max(width / 2, 10e3) ? l : null;
+  const here = l && l.settings.mode !== "air" && Math.abs(l.freqHz - freq) <= Math.max(width / 2, 10e3) ? l : null;
   // wide digital signals (LTE, Wi-Fi, DVB-T2…) sound like noise through any demodulator: no point offering it;
   // a signal nobody has named yet can always be listened to, it may say what it is
   const unknown = !identity || identity.family === "unknown";

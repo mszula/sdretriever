@@ -27,6 +27,8 @@ import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./scree
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
+import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
+import { modeInfo } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
 import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
@@ -334,6 +336,8 @@ export type Listening = {
   dab?: DabStatus | null;
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
+  /** The whole airband: the channel that plays, Hz. */
+  air?: number | null;
 };
 
 /** A finished recording of what the receiver played, to download. */
@@ -1276,7 +1280,7 @@ class Store {
     if (!id) return null;
     this.settleVisit();
     this.dropJobs(id);
-    if (this.snap.listening?.radio === id && f !== "listen") void this.endListening();
+    if (this.snap.listening?.radio === id && f !== "listen" && f !== "airband") void this.endListening();
     if (this.snap.watching?.radio === id && f !== "tv" && f !== "dvbt") this.endWatching();
     if (this.snap.picturing?.radio === id && f !== "picture" && f !== "camera") this.endPicture();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
@@ -1793,6 +1797,15 @@ class Store {
         // started without a station (the ensemble's names were not read yet): the first with audio, once known
         const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
+        break;
+      }
+      case "airStatus": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.settings.mode !== "air") break;
+        this.set({ listening: { ...l, air: m.hz, open: m.open, powerDb: m.powerDb } });
+        if (!m.heard.length) break;
+        void this.inventory.saveAir(addAir(this.airHeard(), m.heard, Date.now()));
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         break;
       }
       case "listenRds": {
@@ -2543,13 +2556,40 @@ class Store {
    *  goes first, and of those the one the scan misses least (an RTL stick before a HackRF). */
   listen(freqHz: number, settings: ListenSettings, emitterId?: number) {
     const cur = this.snap.listening;
-    const id = this.takeRadio("listen", freqHz, cur?.radio, settings.mode === "dab" ? DAB_WIDTH_HZ : 0);
+    const air = settings.mode === "air";
+    const id = this.takeRadio(air ? "airband" : "listen", freqHz, cur?.radio, settings.mode === "dab" ? DAB_WIDTH_HZ : air ? AIRBAND.widthHz : 0);
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopListen" });
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
     this.set({ listening: { radio: id, freqHz, emitterId, settings, station: e?.rds ?? null, powerDb: null, open: false, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
     this.toRadio(id, { type: "listen", freqHz, settings, deemphasisUs: 50 });
+  }
+
+  /** Every channel of the airband at once: plays the one somebody speaks on. */
+  listenAirband() {
+    this.listen(AIRBAND.hz, airSettings(this.airHeard()));
+  }
+
+  /** Channels of the airband heard in this visit, by frequency. */
+  airHeard(): AirChannel[] {
+    return this.inventory.visit?.air ?? [];
+  }
+
+  /** Keeps the channel at `hz` out of the speaker while the whole airband plays, in this visit. */
+  async skipAirChannel(hz: number) {
+    await this.changeAir(skipAir(this.airHeard(), hz, Date.now()));
+  }
+
+  async playSkippedAir() {
+    await this.changeAir(this.airHeard().map(({ skip: _, ...c }) => c));
+  }
+
+  private async changeAir(channels: AirChannel[]) {
+    const l = this.snap.listening;
+    if (l?.settings.mode === "air") this.tune({ settings: airSettings(channels) });
+    await this.inventory.saveAir(channels);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
   /** Some radio can play `freqHz`. */
@@ -3892,6 +3932,7 @@ const shiftOf = (spec: RadioSpec): number => spec.capture.shiftHz ?? 250e3;
 
 /** The station that plays, where it says its name (RDS, DAB). */
 function playingName(l: Listening): string | null {
+  if (l.settings.mode === "air") return modeInfo("air").label;
   const sid = l.settings.dabSid ?? l.dab?.sid;
   const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? l.station?.ps : null;
   return name?.trim() || null;

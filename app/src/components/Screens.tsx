@@ -42,6 +42,7 @@ import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
+import { AirbandSection } from "./Airband.tsx";
 import { HamsSection } from "./Hams.tsx";
 import { HfdlSection } from "./Hfdl.tsx";
 import { NavtexSection } from "./Navtex.tsx";
@@ -140,7 +141,7 @@ function useChannelRow() {
     name,
     lead: (
       <PlayKey
-        playing={!!listening && listening.settings.mode !== "dab" && plays(listening.freqHz, e, mode === "wfm" ? 150e3 : 5e3)}
+        playing={!!listening && !["dab", "air"].includes(listening.settings.mode) && plays(listening.freqHz, e, mode === "wfm" ? 150e3 : 5e3)}
         name={name}
         disabled={!store.canListen(shownFreq(e))}
         onPlay={() => store.listen(shownFreq(e), settingsFor(mode), e.emitter?.id)}
@@ -747,6 +748,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      <AirbandSection voice={voice} selected={selected} row={(e) => ({ ...channel(e, guessMode(e), e.emitter?.label || freqText(shownFreq(e))), side: e.emitter?.label ? freqText(shownFreq(e)) : undefined })} />
       <Vdl2Section />
       <AcarsSection />
       <HfdlSection />
@@ -820,12 +822,6 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
               ...saved.map((e) => ({ ...rowOf(e), name: tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), sub: sondeFacts(e.identity!.sonde!, home).join(", ") })),
             ]}
           />
-        </Part>
-      )}
-      {voice.length > 0 && (
-        <Part title={tr("Voice channels")}>
-          <CannotPlay entries={voice} />
-          <Rows selected={selected} items={voice.map((e) => ({ ...channel(e, guessMode(e), e.emitter?.label || freqText(shownFreq(e))), side: e.emitter?.label ? freqText(shownFreq(e)) : undefined }))} />
         </Part>
       )}
     </>

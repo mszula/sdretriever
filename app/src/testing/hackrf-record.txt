@@ -2624,3 +2624,56 @@
 347805.349 post type=stopped
 347805.349 usb: 1 commands, 0 reads, da38860cb8
 347806.349 post type=closed
+== listening: the whole airband, a channel of it skipped, then one alone
+347806.349 send {"type":"open","vendorId":7504,"productId":24713,"serial":"fake"}
+347806.349 usb: 1 commands, 0 reads, 5fc7e38bff
+347807.349 configuration 1
+347807.349 usb: 5 commands, 0 reads, 95a43d6054
+347808.099 post type=opened name=HackRF One detail=made up 1.0 minHz=1000000 maxHz=6000000000
+347808.099 send {"type":"listen","freqHz":127500000,"settings":{"mode":"air","bandwidthHz":200000,"squelch":"off","squelchDb":-60,"skip":[]},"deemphasisUs":50}
+347808.099 usb: 7 commands, 6 reads, 2ea943d08a
+347816.402 post type=live start=402 values=[Float32Array 660]
+347816.402 usb: 13 commands, 16 reads, ad87cda2ff
+347877.635 post type=listening freqHz=127500000
+347877.635 usb: 7 commands, 6 reads, 7d92540788
+347885.938 post type=airStatus hz=null open=false powerDb=null heard=…
+347885.938 usb: 0 commands, 1 reads, bc8778db6a
+347885.938 send {"type":"listen","freqHz":127500000,"settings":{"mode":"air","bandwidthHz":200000,"squelch":"off","squelchDb":-60,"skip":[121500000]},"deemphasisUs":50}
+347885.938 post type=airStatus hz=null open=false powerDb=null heard=…
+347885.938 post type=listening freqHz=127500000
+347892.492 usb: 0 commands, 14 reads, 1f3cc8493f
+347984.242 post type=audio samples=[Float32Array 8000] rate=1.953e+4
+347984.242 usb: 0 commands, 13 reads, bf98164dd8
+348069.439 post type=live start=402 values=[Float32Array 660]
+348069.439 usb: 0 commands, 3 reads, f56eae6cd0
+348089.100 post type=audio samples=[Float32Array 8000] rate=1.953e+4
+348089.100 usb: 0 commands, 8 reads, bfc08ca401
+348141.529 post type=airStatus hz=null open=false powerDb=null heard=…
+348141.529 usb: 0 commands, 7 reads, b7509c728d
+348185.938 send {"type":"listen","freqHz":121700000,"settings":{"mode":"am","bandwidthHz":8000,"squelch":"off","squelchDb":-60},"deemphasisUs":50}
+348185.938 usb: 13 commands, 7 reads, e3a6552359
+348245.676 post type=listening freqHz=121700000
+348245.676 usb: 7 commands, 6 reads, 79ab21f235
+348304.914 post type=listenRds station=null powerDb=-37.97 open=false
+348304.914 usb: 0 commands, 1 reads, bc8778db6a
+348362.401 post type=live start=412 values=[Float32Array 80]
+348362.401 post type=audio samples=[Float32Array 10924] rate=23750
+348362.401 usb: 0 commands, 2 reads, 7aeb9a811a
+348477.377 post type=audio samples=[Float32Array 10924] rate=23750
+348477.377 usb: 0 commands, 2 reads, 7aeb9a811a
+348592.352 post type=audio samples=[Float32Array 10920] rate=23750
+348592.352 post type=listenRds station=null powerDb=-37.64 open=true
+348592.352 usb: 0 commands, 1 reads, bc8778db6a
+348649.840 post type=live start=412 values=[Float32Array 80]
+348649.840 usb: 0 commands, 1 reads, bc8778db6a
+348707.328 post type=audio samples=[Float32Array 10924] rate=23750
+348707.328 usb: 0 commands, 2 reads, 7aeb9a811a
+348822.303 post type=audio samples=[Float32Array 10924] rate=23750
+348822.303 usb: 0 commands, 1 reads, bc8778db6a
+348879.791 post type=listenRds station=null powerDb=-37.46 open=true
+348879.791 usb: 0 commands, 1 reads, bc8778db6a
+348885.938 send {"type":"stopListen"}
+348885.938 usb: 3 commands, 0 reads, d75b5555c7
+349085.938 send {"type":"close"}
+349085.938 usb: 1 commands, 0 reads, da38860cb8
+349086.938 post type=closed

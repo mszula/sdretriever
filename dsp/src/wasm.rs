@@ -1589,6 +1589,68 @@ impl NarrowListener {
     }
 }
 
+/// Listening to every channel of the airband at once (radio/air-chain.ts).
+#[wasm_bindgen]
+pub struct AirbandListener {
+    inner: crate::airband::Airband,
+}
+
+#[wasm_bindgen]
+impl AirbandListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64, lo_hz: f64, hi_hz: f64) -> Self {
+        Self { inner: crate::airband::Airband::new(fs, center_hz, lo_hz, hi_hz) }
+    }
+
+    pub fn audio_rate(&self) -> f64 {
+        crate::airband::AUDIO_RATE
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
+        self.inner.push(cs8)
+    }
+
+    pub fn skip(&mut self, hz: &[f64]) {
+        self.inner.skip(hz);
+    }
+
+    pub fn playing(&self) -> Option<f64> {
+        self.inner.playing()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.inner.is_open()
+    }
+
+    pub fn power_db(&self) -> Option<f32> {
+        self.inner.power_db()
+    }
+
+    pub fn take_heard(&mut self) -> Result<JsValue, JsValue> {
+        self.inner.take_heard().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's airband: a tower and a crew, an approach on another channel, a weather broadcast that never stops, and
+/// ACARS.
+#[wasm_bindgen]
+pub struct AirbandDemo {
+    band: crate::airband::synth::Band,
+}
+
+#[wasm_bindgen]
+impl AirbandDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { band: crate::airband::synth::demo(fs, center_hz) }
+    }
+
+    /// The next `n` samples, cs8.
+    pub fn next(&mut self, n: usize) -> Vec<u8> {
+        self.band.next(n)
+    }
+}
+
 /// A synthetic keyed AM voice channel as a cs8 capture at `fs`, `offset_hz` from the centre (the demo).
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
