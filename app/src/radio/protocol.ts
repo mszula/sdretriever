@@ -176,6 +176,8 @@ export type FromRadio =
   | { type: "same"; alerts: SameAlert[] }
   /** A picture in what is being listened to, as it stands: it began `at` (ms since the epoch). */
   | { type: "sstv"; freqHz: number; at: number; picture: SstvPicture; rgba: Uint8ClampedArray<ArrayBuffer> }
+  /** The time that WWV or WWVH gave on the channel listened to, `age_s` ago; `id` null when its beep was not clear. */
+  | { type: "timeHeard"; freqHz: number; time: WwvTime }
   /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
   | { type: "signed"; ids: string[] }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS (FM). */
@@ -1687,7 +1689,7 @@ export type HfdlSummary = {
 
 /** dsp/src/timecode.rs: Reading. The time a station gave last. */
 export type TimecodeReading = {
-  id: "DCF77" | "MSF" | "JJY" | "WWVB" | "ALS162" | "e-CzasPL" | "DCF49" | "DCF39" | "HGA22";
+  id: "DCF77" | "MSF" | "JJY" | "WWVB" | "ALS162" | "e-CzasPL" | "DCF49" | "DCF39" | "HGA22" | "WWV" | "WWVH" | "WWV/WWVH";
   hz: number;
   /** The time, s since 1970 UTC, and how far ahead of it the station's local time is. */
   unix_s: number;
@@ -1700,6 +1702,9 @@ export type TimecodeReading = {
   leap: boolean;
   dut1_ms: number | null;
 };
+
+/** dsp/src/wwv.rs: Reading. */
+export type WwvTime = { id: "WWV" | "WWVH" | null; unix_s: number; age_s: number; summer: boolean; change: boolean; leap: boolean; dut1_ms: number };
 
 /** dsp/src/timecode.rs: Summary. `at_s`: when that time was, s of the stream. `beats`: carriers keyed like a station's,
  *  with the seconds of the minute being heard (if `marked`, from its first), and how many minutes could not be read. */

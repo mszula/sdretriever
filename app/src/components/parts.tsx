@@ -4,8 +4,11 @@ import type { ReactNode } from "react";
 
 import { num, tr } from "../i18n.ts";
 import type { Ink, SignatureKind } from "../inks.ts";
+import { settingsFor } from "../listen.ts";
+import type { ListenMode } from "../radio/protocol.ts";
 import { select } from "../router.ts";
 import type { Entry } from "../signals.ts";
+import { store, useStore } from "../store.ts";
 import { Signature } from "./Signature.tsx";
 import { JobKey, Key, Meter, Why } from "./ui.tsx";
 
@@ -103,6 +106,36 @@ export function Tool({ text, running, start, end, blocked, onStart, onEnd, child
         <div className="line">
           {children}
           <JobKey running={running} start={start} end={end} disabled={!!blocked} onStart={onStart} onEnd={onEnd} />
+        </div>
+      </Why>
+    </div>
+  );
+}
+
+/** Known channels to listen to, a key for each: it starts the listening and ends it. */
+export function Channels({ text, channels }: { text: ReactNode; channels: { hz: number; mode: ListenMode; name: string }[] }) {
+  const { listening: l } = useStore();
+  const blocked = channels.length ? store.whyNot("listen", channels[0].hz) : null;
+  return (
+    <div className="stack">
+      <p>{text}</p>
+      <Why reason={blocked}>
+        <div className="line">
+          {channels.map((c) => {
+            const on = l?.freqHz === c.hz && l.settings.mode === c.mode;
+            return (
+              <Key
+                key={c.hz}
+                light
+                on={on}
+                icon={on ? "stop" : "play"}
+                disabled={!!blocked}
+                onClick={() => (on ? void store.endListening() : store.listen(c.hz, { ...settingsFor(c.mode), squelch: "off" }))}
+              >
+                {c.name}
+              </Key>
+            );
+          })}
         </div>
       </Why>
     </div>

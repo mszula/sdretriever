@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { TimecodeSummary } from "./radio/protocol.ts";
 import { RADIO_KINDS, RADIOS } from "./radio/radios.ts";
 import { reaches } from "./radio/spec.ts";
-import { addTimecode, stationClock, stationKey, TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
+import { addTimecode, stationClock, stationKey, TIMECODE_HZ, timecodeTuning, wwvReading } from "./timecode.ts";
 
 type Station = TimecodeSummary["stations"][number];
 const NOON = 1_796_212_800_000;
@@ -38,6 +38,13 @@ test("a station's latest time takes the place of the one before", () => {
   const then = addTimecode(first, summary(station({ at_s: 3, unix_s: NOON / 1000 + 600, summer: true })), NOON + 600_000);
   assert.equal(then.length, 3);
   assert.deepEqual([then[2].unix_s, then[2].last, then[2].summer], [NOON / 1000 + 600, NOON + 603_000, true]);
+});
+
+test("WWV is on its own frequency, wherever the receiver is within it", () => {
+  const time = { id: "WWVH" as const, unix_s: NOON / 1000, age_s: 0.4, summer: true, change: false, leap: false, dut1_ms: -100 };
+  const { age_s: _, ...said } = time;
+  assert.deepEqual(wwvReading(time, 10_001_000), { ...said, hz: 10e6, offset_min: 0 });
+  assert.deepEqual([wwvReading({ ...time, id: null }, 25e6).id, wwvReading(time, 5.02e6).hz], ["WWV/WWVH", 5.02e6]);
 });
 
 test("the clock is the station's own, wherever the listener is", () => {

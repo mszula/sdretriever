@@ -72,6 +72,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.count > 0, "acars");
     case "hfdl":
       return one(m.summary.bursts > 0, "hfdl");
+    case "timeHeard":
+      return ["timecode"];
     case "timecode":
       return one(m.summary.stations.length > 0, "timecode");
     case "navtex":

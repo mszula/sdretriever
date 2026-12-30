@@ -181,7 +181,7 @@ pub struct Summary {
 // ---------- the codes ----------
 
 /// The number whose binary-coded digits have ones where `one` says so. None when a digit is past nine.
-fn number(one: &impl Fn(usize) -> bool, bits: &[(usize, i64)]) -> Option<i64> {
+pub(crate) fn number(one: &impl Fn(usize) -> bool, bits: &[(usize, i64)]) -> Option<i64> {
     let digit = |unit: i64| bits.iter().filter(|b| b.1 / unit > 0 && b.1 / unit < 10 && one(b.0)).map(|b| b.1).sum::<i64>();
     let digits = [digit(1), digit(10), digit(100)];
     (digits[0] <= 9 && digits[1] <= 90).then(|| digits.iter().sum())
@@ -257,7 +257,7 @@ fn ten_by_ten(s: &[u8], zeros: &[usize]) -> Option<(i64, i64, i64)> {
 }
 
 /// Seconds since 1970 at the start of the `day`th day of a year.
-fn day_of_year(year: i64, day: i64) -> Option<i64> {
+pub(crate) fn day_of_year(year: i64, day: i64) -> Option<i64> {
     let first = (date_ms(2000 + year, 1, 1)? / 1000.0) as i64;
     let next = (date_ms(2001 + year, 1, 1)? / 1000.0) as i64;
     Some(first + (day - 1) * DAY_S).filter(|&t| t < next)

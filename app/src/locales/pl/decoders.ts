@@ -287,6 +287,7 @@ export const decoders: Dict = {
   "Listening. Most stations spell the time over a whole minute.": "Słucham. Większość stacji nadaje czas przez całą minutę.",
   "Long waves need a loop or a ferrite rod for an antenna.": "Fale długie wymagają pętli albo pręta ferrytowego jako anteny.",
   "Listen to time signals": "Słuchaj sygnałów czasu",
+  "WWV and WWVH in the USA say the time on short waves. While you listen to them, their clock is read.": "WWV i WWVH w USA podają czas na falach krótkich. Podczas słuchania odczytywany jest ich zegar.",
   "listening to time signals": "słucha sygnałów czasu",
   "time signal": "sygnał czasu",
   "summer time": "czas letni",

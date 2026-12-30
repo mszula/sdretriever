@@ -815,6 +815,7 @@ real one.
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz): who calls whom, how urgent, which channel to talk on, where a ship in distress is | `dsc.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
+| WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
@@ -945,8 +946,19 @@ modes are read: Martin 1 and 2, Scottie 1, 2 and DX, Robot 36 and 72, and PD 50 
 Robot are those of an open source decoder (colaclanth/sstv). Those of PD add up to the lengths that Wikipedia gives, but
 the order of its colours, the pitch that tells Robot 36's two colour differences apart, and the header's codes of PD 50 and
 290 were written from memory. On synthetic signals a picture is whole from 8 dB over the noise in 3 kHz, with grain that
-grows below 15 dB, and at 2 dB one can still tell what is on it. Fifty seconds of voices in FM and of an amateur band in
-SSB gave no false picture. No real picture has been received yet.
+grows below 15 dB, and at 2 dB one can still tell what is on it. What is below 650 Hz counts against a pulse, or the
+weak copies of a time station's tone would pass for pulses. Fifty seconds of voices in FM and of an amateur band in SSB,
+and a minute of WWV, gave no false picture. No real picture has been received yet.
+
+WWV in Colorado and WWVH in Hawaii tell the time on 2.5, 5, 10, 15 and 20 MHz (WWV on 25 too), in AM: ticks, a voice, and a
+tone of 100 Hz under them that spells the minute, the hour, the day of the year and the year, a digit of two a second (NIST
+SP 432, chapter 3). `wwv.rs` listens to the sound of whatever is played in AM. The tone's phase is taken from the ten
+seconds around, its size from the seconds beside, so fading doesn't matter much. The code has no parity: a minute counts
+when all its seconds are clear and those that never change are right, or when the next minute agrees with it. The beep at
+the start of a minute says which of the two it is. On synthetic signals every minute is read with the carrier 6 dB over
+the noise in 3 kHz, three in five at 4 dB, and none was wrong. How deep the tone goes between its pulses isn't in that
+document and is taken as a sixth. Canada's CHU is left out: Wikipedia says it closed in June 2026. No real station has
+been heard yet.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

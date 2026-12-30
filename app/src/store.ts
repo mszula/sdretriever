@@ -34,7 +34,7 @@ import { ACARS_HZ } from "./acars.ts";
 import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
 import { modeInfo } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
-import { TIMECODE_HZ, timecodeTuning } from "./timecode.ts";
+import { TIMECODE_HZ, timecodeTuning, wwvReading, type TimecodeHeard } from "./timecode.ts";
 import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, sentAsSound, type HeardPicture, type Rgba } from "./pictures.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
@@ -356,6 +356,8 @@ export type Listening = {
   warning?: { text: string; until: number };
   /** The ship that spoke last, by the signature after its words, and when (ms). */
   signed?: { ship: string; country: string | null; at: number };
+  /** The clock of WWV or WWVH, as it was read last. */
+  clock?: TimecodeHeard;
   /** The whole airband: the channel that plays, Hz. */
   air?: number | null;
 };
@@ -1921,6 +1923,15 @@ class Store {
         }
         break;
       }
+      case "timeHeard": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.freqHz !== m.freqHz) break;
+        const clock = { ...wwvReading(m.time, m.freqHz), last: Math.round(Date.now() - m.time.age_s * 1000) };
+        this.set({ listening: { ...l, clock } });
+        const { last, ...station } = clock;
+        void this.keepTimecode({ stations: [{ ...station, count: 1, at_s: 0 }], beats: [] }, last);
+        break;
+      }
       case "signed": {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
@@ -2790,7 +2801,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, picture: freqHz === l.freqHz ? l.picture : undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);

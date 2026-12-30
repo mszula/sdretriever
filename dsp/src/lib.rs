@@ -124,6 +124,7 @@ pub mod wmbus;
 pub mod wpan;
 pub mod wspr;
 pub mod wspr_message;
+pub mod wwv;
 pub mod ysf;
 pub mod yuv;
 pub mod zwave;

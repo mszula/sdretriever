@@ -3,7 +3,7 @@
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
 import { FmListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { RdsClient } from "./rds-client.ts";
-import type { FromRadio, ListenSettings, SameAlert, SstvPicture } from "./protocol.ts";
+import type { FromRadio, ListenSettings, SameAlert, SstvPicture, WwvTime } from "./protocol.ts";
 
 const CHUNK_S = 0.1;
 const STATUS_MS = 250;
@@ -94,6 +94,8 @@ export class ListenChain {
       this.pictures(l);
       const ids = l.take_signed();
       if (ids.length) this.post({ type: "signed", ids });
+      const time = l.take_time() as WwvTime | undefined;
+      if (time) this.post({ type: "timeHeard", freqHz: this.freqHz, time });
     }
     this.pending.push(a);
     this.pendingLen += a.length;

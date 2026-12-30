@@ -281,6 +281,15 @@ test("who spoke on an inland waterway, by the signature after it", { skip }, asy
   assert.deepEqual((await host.post("signed", 20_000)).ids, ["9244038075"]);
 });
 
+test("the clock of WWV, while listening to it", { skip }, async () => {
+  const station = new dsp.WwvTransmitter("WWV", 48_000, 14.5e3, 1_796_212_770);
+  await play({ centerHz: 10e6 - 14.5e3, sampleRate: 48_000, format: "ci8", samples: station.next(95 * 48_000) });
+  station.free();
+  host.send({ type: "listen", freqHz: 10e6, settings: { mode: "am", bandwidthHz: 8_000, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  const { freqHz, time } = await host.post("timeHeard", 120_000);
+  assert.deepEqual([freqHz, time.id, time.unix_s, time.summer, time.dut1_ms], [10e6, "WWV", 1_796_212_860, false, 300]);
+});
+
 test("a weather chart in a narrow recording", { skip }, async () => {
   const station = new dsp.FaxTransmitter(48_000);
   const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });

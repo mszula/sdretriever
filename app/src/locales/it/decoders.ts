@@ -260,6 +260,7 @@ export const decoders: Dict = {
   "Listening. Most stations spell the time over a whole minute.": "In ascolto. La maggior parte delle stazioni impiega un minuto intero per dare l’ora.",
   "Long waves need a loop or a ferrite rod for an antenna.": "Le onde lunghe richiedono un’antenna a telaio o in ferrite.",
   "Listen to time signals": "Ascolta i segnali orari",
+  "WWV and WWVH in the USA say the time on short waves. While you listen to them, their clock is read.": "WWV e WWVH, negli Stati Uniti, danno l'ora in onde corte. Mentre le ascolti, il loro orologio viene letto.",
   "listening to time signals": "ascolta i segnali orari",
   "time signal": "segnale orario",
   "summer time": "ora legale",

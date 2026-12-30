@@ -1,8 +1,8 @@
-// The time signals of long waves heard in a visit: the stations that set radio-controlled clocks
-// (dsp/src/timecode.rs, efr.rs). Only from the monitor: most of them spell the time over a whole minute, far longer
-// than the captures of recognition.
+// The time signals heard in a visit: the stations on long waves that set radio-controlled clocks (dsp/src/timecode.rs,
+// efr.rs), and WWV and WWVH on short waves (dsp/src/wwv.rs). Only from the monitor, or while listening to the latter: most
+// of them spell the time over a whole minute, far longer than the captures of recognition.
 import { locale } from "./i18n.ts";
-import type { TimecodeReading, TimecodeSummary } from "./radio/protocol.ts";
+import type { TimecodeReading, TimecodeSummary, WwvTime } from "./radio/protocol.ts";
 import { nearest, type Range } from "./radio/spec.ts";
 
 /** Where they transmit, Hz (CHANNELS in timecode.rs, STATIONS in efr.rs). */
@@ -15,10 +15,21 @@ const TUNE_HZ = 187.75e3;
 
 export const timecodeTuning = (r: Range): number => nearest(r, TUNE_HZ);
 
-const COUNTRY: Record<TimecodeReading["id"], string> = { DCF77: "DE", MSF: "GB", JJY: "JP", WWVB: "US", ALS162: "FR", "e-CzasPL": "PL", DCF49: "DE", DCF39: "DE", HGA22: "HU" };
+const COUNTRY: Record<TimecodeReading["id"], string> = { DCF77: "DE", MSF: "GB", JJY: "JP", WWVB: "US", ALS162: "FR", "e-CzasPL": "PL", DCF49: "DE", DCF39: "DE", HGA22: "HU", WWV: "US", WWVH: "US", "WWV/WWVH": "US" };
 
 /** Where a station is, in the interface language. */
 export const stationCountry = (id: TimecodeReading["id"]): string => new Intl.DisplayNames([locale()], { type: "region" }).of(COUNTRY[id]) ?? COUNTRY[id];
+
+/** Where WWV transmits, Hz, and WWVH on the first four of them; 2.5 and 25 MHz are heard near it only. */
+export const WWV_HZ = [5e6, 10e6, 15e6, 20e6];
+
+/** What WWV or WWVH said on the channel `freqHz`, as the other stations' readings. */
+export const wwvReading = ({ id, age_s: _, ...time }: WwvTime, freqHz: number): TimecodeReading => ({
+  id: id ?? "WWV/WWVH",
+  hz: [2.5e6, ...WWV_HZ, 25e6].find((hz) => Math.abs(hz - freqHz) < 3e3) ?? freqHz,
+  offset_min: 0,
+  ...time,
+});
 
 /** The time a station gave last. `last`: when that was by the computer's clock, ms since the epoch. */
 export type TimecodeHeard = TimecodeReading & { last: number };

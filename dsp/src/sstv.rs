@@ -16,7 +16,7 @@ use std::f64::consts::TAU;
 use rustfft::num_complex::{Complex32, Complex64};
 use serde::Serialize;
 
-use crate::filter::{ComplexDecimator, lowpass};
+use crate::filter::{ComplexDecimator, RealDecimator, lowpass};
 use crate::fm::Mixer;
 
 const BLACK_HZ: f64 = 1500.0;
@@ -32,6 +32,8 @@ const NOUGHT_HZ: f64 = 1300.0;
 const RATE: f64 = 12_000.0;
 const MIDDLE_HZ: f64 = 1750.0;
 const HALF_WIDTH_HZ: f64 = 850.0;
+/// Pictures have nothing below this. What is there counts against a pulse: a tone has a weak copy at twice its pitch.
+const LOW_HZ: f64 = 650.0;
 /// The pitches a pulse is looked for at (a radio a bit off its frequency moves everything), over so long a time, and how
 /// much of the sound has to be in one of them.
 const PULSES_HZ: [f64; 3] = [SYNC_HZ - 60.0, SYNC_HZ, SYNC_HZ + 60.0];
@@ -215,7 +217,8 @@ impl Pulses {
         }
     }
 
-    fn process(&mut self, z: &[Complex32], out: &mut Vec<f32>) {
+    /// `low`: the sound below that of pictures.
+    fn process(&mut self, z: &[Complex32], low: &[f32], out: &mut Vec<f32>) {
         let moved: Vec<Vec<Complex32>> = self
             .mixers
             .iter_mut()
@@ -227,7 +230,7 @@ impl Pulses {
             .collect();
         let wide = |v: Complex32| Complex64::new(v.re as f64, v.im as f64);
         for (i, v) in z.iter().enumerate() {
-            let now = ([moved[0][i], moved[1][i], moved[2][i]], v.norm_sqr());
+            let now = ([moved[0][i], moved[1][i], moved[2][i]], v.norm_sqr() + low[i] * low[i] / 2.0);
             self.held.push_back(now);
             (0..3).for_each(|k| self.sums[k] += wide(now.0[k]));
             self.power += now.1 as f64;
@@ -270,6 +273,7 @@ struct Draft {
 pub struct Decoder {
     mixer: Mixer,
     filter: ComplexDecimator,
+    low: RealDecimator,
     rate: f64,
     before: Complex32,
     pulses: Pulses,
@@ -290,9 +294,11 @@ pub struct Decoder {
 impl Decoder {
     pub fn new(fs: f64) -> Self {
         let step = ((fs / RATE).round() as usize).max(1);
+        let long = (3.3 * fs / 1000.0) as usize;
         Self {
             mixer: Mixer::new(MIDDLE_HZ, fs),
-            filter: ComplexDecimator::new(lowpass((3.3 * fs / 1000.0) as usize, HALF_WIDTH_HZ + 250.0, fs), step),
+            filter: ComplexDecimator::new(lowpass(long, HALF_WIDTH_HZ + 250.0, fs), step),
+            low: RealDecimator::new(lowpass(long, LOW_HZ, fs), step),
             rate: fs / step as f64,
             before: Complex32::default(),
             pulses: Pulses::new(fs / step as f64),
@@ -363,8 +369,10 @@ impl Decoder {
         self.mixer.process(&mut x);
         let mut z = Vec::new();
         self.filter.process(&x, &mut z);
+        let mut low = Vec::new();
+        self.low.process(sound, &mut low);
         let (begun, pulses) = (self.sound.turns.len(), self.sound.pulses.len());
-        self.pulses.process(&z, &mut self.sound.pulses);
+        self.pulses.process(&z, &low, &mut self.sound.pulses);
         for v in z {
             self.sound.turns.push(v * self.before.conj());
             self.before = v;
@@ -1024,6 +1032,22 @@ mod tests {
                 let c = sunset((k % 320) as f64 / 320.0, (k / 320) as f64 / 240.0);
                 assert!((0..3).all(|i| (px[i] as f64 - c[i]).abs() < 25.0), "{} {}: {px:?} {c:?}", k % 320, k / 320);
             }
+        }
+    }
+
+    #[test]
+    fn nothing_from_a_time_station() {
+        // WWV's pause before a minute has only its code of 100 Hz, and the steps of eight bits make a weak copy of it at the
+        // pitch of the pulses
+        let fs = 2.28e6;
+        let mut tx = crate::wwv::Transmitter::new("WWV", fs, 300e3, 1_798_597_900);
+        let mut rx = crate::receiver::Receiver::new(fs, 300e3, crate::receiver::Mode::Am, 8e3, crate::receiver::Squelch::Off);
+        let mut d = Decoder::new(rx.audio_rate);
+        for _ in 0..140 {
+            let step = |v: f32| (v * 128.0).round() / 128.0;
+            let x: Vec<Complex32> = tx.next(228_000).iter().map(|v| Complex32::new(step(v.re), step(v.im))).collect();
+            d.push(&rx.process(&x));
+            assert!(d.draft.is_none());
         }
     }
 

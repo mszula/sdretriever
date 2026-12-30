@@ -1595,6 +1595,9 @@ pub struct NarrowListener {
     /// In FM: who spoke, on Europe's inland waterways.
     atis: Option<crate::atis::Decoder>,
     signed: Vec<String>,
+    /// In AM: the time code of WWV and WWVH.
+    wwv: Option<crate::wwv::Decoder>,
+    time: Option<crate::wwv::Reading>,
     /// The picture that was asked about last (take_picture).
     picture: Vec<u8>,
 }
@@ -1641,7 +1644,8 @@ impl NarrowListener {
         let same = SameEar::new(rx.audio_rate);
         let sstv = crate::sstv::Decoder::new(rx.audio_rate);
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
-        Ok(Self { rx, same, sstv, atis, signed: Vec::new(), picture: Vec::new() })
+        let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
+        Ok(Self { rx, same, sstv, atis, signed: Vec::new(), wwv, time: None, picture: Vec::new() })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1655,7 +1659,16 @@ impl NarrowListener {
         if let Some(d) = &mut self.atis {
             self.signed.extend(d.push(&sound).into_iter().map(|s| s.id));
         }
+        if let Some(d) = &mut self.wwv {
+            self.time = d.push(&sound).or(self.time.take());
+        }
         sound
+    }
+
+    /// The time that a station gave since the last call (`wwv::Reading`), undefined for none.
+    pub fn take_time(&mut self) -> Result<JsValue, JsValue> {
+        let Some(t) = self.time.take() else { return Ok(JsValue::UNDEFINED) };
+        t.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// The signatures of ships (`atis::Signature`) heard since the last call.
@@ -1724,6 +1737,24 @@ impl SstvTransmitter {
     #[wasm_bindgen(constructor)]
     pub fn new(mode: &str, fm: bool, fs: f64, offset_hz: f64) -> SstvTransmitter {
         SstvTransmitter { inner: crate::sstv::Transmitter::new(mode, fm, fs, offset_hz, 6.0) }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        to_cs8(&self.inner.next(samples))
+    }
+}
+
+/// WWV or WWVH (`id`) from `unix_s` on, as cs8.
+#[wasm_bindgen]
+pub struct WwvTransmitter {
+    inner: crate::wwv::Transmitter,
+}
+
+#[wasm_bindgen]
+impl WwvTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(id: &str, fs: f64, offset_hz: f64, unix_s: f64) -> WwvTransmitter {
+        WwvTransmitter { inner: crate::wwv::Transmitter::new(id, fs, offset_hz, unix_s as i64) }
     }
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
