@@ -23,7 +23,7 @@ import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
-import { entryInk, entrySignature, freqText, tvName } from "../names.ts";
+import { entryFacts, entryInk, entrySignature, freqText, tvName } from "../names.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import type { Aircraft, IsmEvent } from "../radio/protocol.ts";
 import { region } from "../region.ts";
@@ -45,6 +45,7 @@ import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
 import { AirbandSection } from "./Airband.tsx";
 import { HamsSection } from "./Hams.tsx";
+import { SstvSection } from "./Sstv.tsx";
 import { HfdlSection } from "./Hfdl.tsx";
 import { NavtexSection } from "./Navtex.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
@@ -840,7 +841,7 @@ function VoiceSummary({ entries, selected }: Props) {
   const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   // what the monitors below heard is something, too
-  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.hamsHeard().length > 0;
+  const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0;
   const other = entries.filter(
     (e) => e.identity && !e.identity.tetra && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.fmVoice && !e.identity.v2x,
   );
@@ -882,7 +883,7 @@ function VoiceSummary({ entries, selected }: Props) {
     ...trains.flatMap((e) =>
       e.identity!.eot!.units.map((u) => ({ ...rowOf(e), key: `${rowOf(e).key}-${u.unit}`, name: tr("End of train {unit}", { unit: u.unit }), sub: [...eotFacts(u), when(u.seen)].join(", ") })),
     ),
-    ...other.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds) })),
+    ...other.map((e) => ({ ...rowOf(e), name: e.emitter?.label || classLabel(e.identity!, e.rds), sub: e.identity!.class === "sstv" ? entryFacts(e) : undefined })),
   ];
   return (
     <>
@@ -911,6 +912,7 @@ function VoiceSummary({ entries, selected }: Props) {
       )}
       <AprsSection />
       <HamsSection />
+      <SstvSection />
       <AisSection />
       <NavtexSection />
       {items.length === 0 && analogue.length === 0 && vehicles.length === 0 && !monitored && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}

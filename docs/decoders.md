@@ -814,6 +814,7 @@ real one.
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
 | Radio amateurs' FT8, 1.8-1296 MHz: call signs, locators and the messages of a contact | `ft8.rs` with `ft8_fec.rs`, `ft8_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
 | Radio amateurs' WSPR beacons, 136 kHz-1296 MHz: call sign, locator, power | `wspr.rs` with `wspr_message.rs`, `narrow.rs`, `osd.rs` | `hams -- FILE.cs8 14.085 48e3` |
+| SSTV, pictures sent as sound in single sideband and FM, the space station's among them: 26 modes | `sstv.rs` | `sstv -- FILE.cs8 145.7 2e6` writes the pictures; add MHz for another FM channel |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
 | Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, where they are and how fast they go | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
 
@@ -899,6 +900,19 @@ on each for one whole transmission of WSPR, two minutes by the computer's clock,
 transmission is longer than the captures of recognition, so only the monitor finds them. FT8 was checked on synthetic
 signals and on one public recording made for DRM, which held 20 messages of 13 stations on 20 m. WSPR was checked on
 synthetic signals only: the recordings here are shorter than one of its transmissions. Nobody has tried either live yet.
+
+SSTV sends a picture as one tone, from 1500 Hz for black to 2300 Hz for white, line by line, with a pulse of 1200 Hz in
+each. `sstv.rs` has the modes of the Dayton Paper by J. L. Barber (N7CXI) and of the SSTV Handbook by M. Bruchanov
+(OK2MNM): Martin, Scottie, Robot 36 and 72, Wraase SC2-180, Pasokon, PD and MMSSTV's MP. A picture is found by its header,
+which names the mode, or by its pulses when the radio came late: no two modes have the same interval and length of them. The
+pulses keep the time, so that a sender's clock may be 0.1 % off, and in single sideband they give the dial, to 10 Hz. A
+pixel is the pitch around it, over the longer a time the more noise there is.
+
+On synthetic signals a whole picture is received down to -3 dB against the noise in 2500 Hz in single sideband, and down to
+3 dB in the 12.5 kHz of an FM channel. Forty minutes of noise gave no picture, nor did 254 channels of the voice and data
+recordings here. The monitor goes from band to band, 2 m first, 15 s on each, and stays while a picture is coming. In
+recognition, a second and a half of an FM channel is enough for the modes with a line in less than 0.38 s, and for some of
+the slower ones; single sideband is left to the monitor. Nobody has tried it on a picture from the air yet.
 
 Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
 frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the

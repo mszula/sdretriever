@@ -77,6 +77,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.messages.some((x) => x.whole), "navtex");
     case "hams":
       return [...new Set(m.summary.stations.map((s) => s.mode))];
+    case "sstv":
+      return one(m.summary.pictures.length > 0, "sstv");
     case "ais":
       return one(m.summary.messages > 0, "ais");
     case "meteorPass":

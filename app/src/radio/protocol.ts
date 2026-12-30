@@ -94,6 +94,10 @@ export type ToRadio =
    *  (hamsStops). */
   | { type: "hams"; freqHz: number }
   | { type: "stopHams" }
+  /** Pause the sweep and receive SSTV pictures on every channel for them in the stream around `freqHz` (sstvStops), and on
+   *  `moreHz` in FM. */
+  | { type: "sstv"; freqHz: number; moreHz?: number }
+  | { type: "stopSstv" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -198,6 +202,9 @@ export type FromRadio =
   | { type: "hamsListening"; freqHz: number | null }
   /** Once a second while reading FT8 and WSPR around `freqHz`. */
   | { type: "hams"; freqHz: number; summary: HamsSummary; seconds: number }
+  | { type: "sstvListening"; freqHz: number | null }
+  /** Once a second while receiving SSTV around `freqHz`; `drawn`: the pictures that have grown, every few seconds. */
+  | { type: "sstv"; freqHz: number; summary: SstvSummary; drawn: { id: number; picture: Drawn }[]; seconds: number }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -207,7 +214,7 @@ export type FromRadio =
   /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. */
   | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
-  | { type: "meteorPass"; summary: MeteorSummary; picture: MeteorPicture | null }
+  | { type: "meteorPass"; summary: MeteorSummary; picture: Drawn | null }
   /** Analogue video as it comes: a picture for every field, RGBA, to be shown as 4:3, `atS` seconds into the stream. */
   | { type: "pictureFrame"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; atS: number }
   /** Its sound, one channel, by the same clock. */
@@ -1569,6 +1576,8 @@ export type Identified = {
   meteor: MeteorReport | null;
   orbcomm: OrbcommReport | null;
   nfm: FmVoiceReport | null;
+  /** A picture sent as sound was on the air (dsp/src/sstv.rs: Report). */
+  sstv: { mode: string; pulses: number } | null;
   dme: DmeReport | null;
   iridium: IridiumReport | null;
   gnss: GnssSky | null;
@@ -1671,6 +1680,12 @@ export type HamsSummary = {
   read: number;
 };
 
+/** dsp/src/sstv.rs: Shown. A picture of this stream: its `rows` of `height` so far, on the dial `hz`; `header`: it was heard
+ *  from its beginning; `at_s` when that was, or would have been. */
+export type SstvShown = { id: number; hz: number; mode: string; width: number; rows: number; height: number; header: boolean; over: boolean; db: number; at_s: number };
+/** The ones coming and the last few that ended. */
+export type SstvSummary = { pictures: SstvShown[] };
+
 /** dsp/src/ais.rs: Message. What one message says, or all of a station's so far. `kind`: "A" big ships, "B" small ones,
  *  "base" a shore station, "aton" a buoy or a lighthouse, "sar" a rescue aircraft. */
 export type AisMessage = {
@@ -1721,8 +1736,8 @@ export type MeteorSummary = {
   seconds: number;
 };
 
-/** The picture of a pass so far, RGBA at a quarter of the scanner's 1568 pixels across. */
-export type MeteorPicture = { width: number; height: number; rgba: Uint8ClampedArray };
+/** A picture as it is so far, RGBA. */
+export type Drawn = { width: number; height: number; rgba: Uint8ClampedArray };
 
 /** dsp/src/sonde.rs: Frame. */
 export type SondeFrame = {

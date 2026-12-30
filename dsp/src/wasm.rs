@@ -482,6 +482,8 @@ struct Identified {
     orbcomm: Option<crate::orbcomm::Report>,
     /// Analogue FM voice: speech, and the CTCSS tone or DCS code under it.
     nfm: Option<crate::nfm::Report>,
+    /// A picture sent as sound: its mode. The picture is `SstvListener`'s.
+    sstv: Option<crate::sstv::Report>,
     /// DME or TACAN pulse pairs: a beacon's replies or an aircraft's interrogations.
     dme: Option<crate::dme::Report>,
     /// Iridium's ring alerts: satellites and beams, the pages only counted.
@@ -557,6 +559,7 @@ impl Identified {
             meteor: None,
             orbcomm: None,
             nfm: None,
+            sstv: None,
             dme: None,
             iridium: None,
             gnss: None,
@@ -1007,11 +1010,13 @@ impl Identifier {
             // speech
             let fm_bands = [(25e6, 88e6), (136e6, 174e6), (216e6, 225e6), (380e6, 512e6), (806e6, 960e6), (1240e6, 1300e6)];
             let analogue = quiet && meters.is_none() && pager.is_none() && packet.is_none() && sonde.is_none() && unnamed_sonde.is_none() && tetra.is_none() && !am.as_ref().is_some_and(|a| a.speech);
-            let nfm = if analogue && f.width_hz < 40e3 && long && fm_bands.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) {
-                crate::nfm::report(&iq, fs, pager_at.unwrap_or_else(narrow_centre))
-            } else {
-                None
-            };
+            let fm_at = (analogue && f.width_hz < 40e3 && long && fm_bands.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz))).then(|| pager_at.unwrap_or_else(narrow_centre));
+            // a picture in the place of the speech
+            let sstv = fm_at.and_then(|at| crate::sstv::report(&iq, fs, at));
+            if let Some(r) = &sstv {
+                classify::confirm_sstv(&mut classification, r);
+            }
+            let nfm = fm_at.filter(|_| sstv.is_none()).and_then(|at| crate::nfm::report(&iq, fs, at));
             if let Some(r) = &nfm {
                 classify::confirm_fm_voice(&mut classification, r);
             }
@@ -1098,7 +1103,7 @@ impl Identifier {
                 classify::confirm_gsm(&mut classification, r);
             }
             // NB-IoT: a cellular carrier one resource block wide, on its own or beside an LTE carrier
-            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && nfm.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
+            let nbiot = if gsm.is_none() && tetra.is_none() && dmr.is_none() && voice.is_none() && pager.is_none() && uat.is_none() && nfm.is_none() && sstv.is_none() && *w < 600e3 && crate::nbiot::in_bands(hz) && iq.len() as f64 / fs >= 0.3 {
                 let half = w.max(180e3) / 2.0 + 60e3;
                 crate::nbiot::carrier(&iq, fs, center_hz, off - half, off + half)
             } else {
@@ -1117,7 +1122,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || pager.is_some() || eot.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || packet.is_some();
             let lora = if !claimed && *w < 700e3 && crate::lora::in_bands(hz) {
                 let (half, lim) = (w / 2.0 + 150e3, fs * 0.45);
                 crate::lora::report(&iq, fs, (off - half).max(-lim), (off + half).min(lim))
@@ -1270,6 +1275,10 @@ impl Identifier {
                     let f0 = nfm.as_ref().map(|r| center_hz + r.carrier_hz);
                     (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0).or_else(|| snap(v, 0.0, 5e3, 1000.0))))
                 }
+                "sstv" => {
+                    let f0 = fm_at.map(|a| center_hz + a);
+                    (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0).or_else(|| snap(v, 0.0, 5e3, 1000.0))))
+                }
                 "dme" | "tacan" => (None, Some((hz / 1e6).round() * 1e6)),
                 "iridium" => (None, iridium.as_ref().filter(|r| r.frames > 0).map(|_| crate::iridium::CHANNEL_HZ)),
                 "v2x" => (None, v2x.as_ref().map(|r| 5000e6 + 5e6 * r.channel as f64)),
@@ -1291,12 +1300,14 @@ impl Identifier {
             let width_hz = measured
                 .filter(|m| freq_hz.is_some_and(|f0| (f0 - m).abs() <= (f.width_hz as f64 / 2.0).max(2e3)))
                 .map(|_| f.width_hz as f64);
+            // a tone in FM is lines with gaps between, of which the features take the strongest
+            let width_hz = sstv.as_ref().map(|r| r.width_hz).or(width_hz);
             let stands_db = steady.as_ref().filter(|_| narrow(*w)).and_then(|s| s.stands_db(*off, *w));
             // the modulation read blind gives way to a decoder's name
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, acars, hfdl, ais, wpan, zwave, nbiot, btc, adsl, pager, eot, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, packet, drm, cdr: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -3410,6 +3421,62 @@ pub fn synth_hams(fs: f64, start_s: f64, seconds: f64) -> Vec<u8> {
     to_cs8(&crate::hams::demo(start_s, seconds, fs))
 }
 
+/// Pictures sent as sound (SSTV), on every channel for them that a stream has and on one more in FM.
+#[wasm_bindgen]
+pub struct SstvListener {
+    inner: crate::sstv::Listener,
+}
+
+#[wasm_bindgen]
+impl SstvListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64, more_hz: Option<f64>) -> Self {
+        Self { inner: crate::sstv::Listener::new(fs, center_hz, more_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The rows of a picture received so far, RGBA; empty when it is gone.
+    pub fn picture(&self, id: u32) -> Vec<u8> {
+        self.inner.picture(id).unwrap_or_default()
+    }
+}
+
+/// The demo's sender of a picture in FM: `mode`, which says how large `rgb` is, again every `every_s`.
+#[wasm_bindgen]
+pub struct SstvDemo {
+    inner: crate::sstv::Transmitter,
+    seed: u64,
+}
+
+#[wasm_bindgen]
+impl SstvDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(mode: &str, rgb: Vec<u8>, fs: f64, offset_hz: f64, wait_s: f64, every_s: f64) -> Self {
+        let sender = crate::sstv::Sender::new(crate::sstv::mode_of(mode).unwrap(), rgb, 1.0002);
+        Self { inner: crate::sstv::Transmitter::new(sender, crate::sstv::Way::Fm, fs, offset_hz, wait_s, every_s), seed: 1 }
+    }
+
+    /// The next samples, cs8.
+    pub fn next(&mut self, n: usize) -> Vec<u8> {
+        let mut x = self.inner.next(n);
+        self.seed += 1;
+        let mut g = crate::voice::Lcg(self.seed);
+        x.iter_mut().for_each(|v| *v = *v * 0.5 + Complex32::new(0.15 * g.next(), 0.15 * g.next()));
+        to_cs8(&x)
+    }
+}
+
 /// AIS on both its channels, from a stream tuned to `center_hz`: ships, shore stations and buoys.
 #[wasm_bindgen]
 pub struct AisListener {
@@ -3677,6 +3744,21 @@ mod demo_tests {
         let r = crate::adsb::report(&iq, 4.56e6, 1090e6, 0.0).expect("ADS-B");
         let codes: Vec<&str> = r.mode_ac.iter().map(|m| m.code.as_str()).collect();
         assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
+    }
+
+    /// A second and a half of a picture is told from speech, and keeps the frequency of its channel.
+    #[test]
+    fn a_picture_sent_as_sound_is_no_speech() {
+        for (mode, pixels) in [("Martin M2", 320 * 256), ("Robot 36", 320 * 240)] {
+            let (fs, centre) = (2.28e6, 145.7e6);
+            let rgb = (0..pixels * 3).map(|i| (i / 7) as u8).collect();
+            let mut demo = SstvDemo::new(mode, rgb, fs, 100e3, 0.0, 200.0);
+            demo.next((fs * 4.0) as usize);
+            let out = Identifier::new().identified(&demo.next((fs * 1.5) as usize), fs, centre, &[101e3], &[14e3], vec!["a".into()]);
+            let o = &out[0];
+            assert_eq!((o.classification.class, o.channel_hz, o.sstv.as_ref().map(|r| r.mode)), ("sstv", Some(145.8e6), Some(mode)), "{:?}", o.classification);
+            assert!(o.nfm.is_none());
+        }
     }
 
     /// The demo's DRM station on short wave at the rates the radios that reach it capture narrow signals with

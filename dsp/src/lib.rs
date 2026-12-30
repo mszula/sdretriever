@@ -99,6 +99,7 @@ pub mod rs;
 pub mod rs41;
 pub mod rtl_sweep;
 pub mod sonde;
+pub mod sstv;
 pub mod sweep;
 pub mod tetra;
 pub mod timecode;

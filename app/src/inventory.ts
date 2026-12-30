@@ -34,6 +34,7 @@ import type { AcarsMessage, HfdlSummary, TimecodeSummary, AdsbReport, AprsStatio
 import type { Constellation, Eye } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { HamStation } from "./hams.ts";
+import type { SstvPicture } from "./sstv.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -41,7 +42,7 @@ export type Sighting = { lat: number; lon: number; accuracy: number; time: numbe
 /** What the signal turned out to be after an IQ capture. */
 /** Raised whenever the recognition (dsp/src/features.rs, classify.rs) changes what it would say: identities
  *  from an older version count as unchecked and get a fresh capture. */
-export const RECOGNITION_VERSION = 57;
+export const RECOGNITION_VERSION = 58;
 
 /** A measurement of how clearly a capture heard something, dB. */
 export type Level = { at: number; db: number };
@@ -429,7 +430,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.timecode || !!v?.navtex || !!v?.hams || !!v?.sstv || !!v?.ais || !!v?.air;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -453,6 +454,7 @@ export class Inventory {
     this.visits.set(v.id, v);
     this.visit = v;
     this.shelf = this.shelfOf(v.id);
+    this.touchedAt = 0;
     this.lastSave.clear();
     localStorage.setItem(VISIT_KEY, String(v.id));
   }
@@ -463,9 +465,15 @@ export class Inventory {
     await this.db.put("visits", v);
   }
 
-  /** Something was heard in the current visit just now. */
+  private touchedAt = 0;
+
+  /** Something was heard in the current visit just now. Written down now and then: pictures make a visit a megabyte large. */
   private touch() {
-    if (this.visit) void this.updateVisit(this.visit, { last: Date.now() });
+    if (!this.visit) return;
+    this.visit.last = Date.now();
+    if (Math.abs(Date.now() - this.touchedAt) < 10_000) return;
+    this.touchedAt = Date.now();
+    void this.updateVisit(this.visit, {});
   }
 
   /** Deletes a visit other than the current one, with everything heard in it. */
@@ -918,6 +926,11 @@ export class Inventory {
   /** Radio amateurs heard in the visit, as they stand. */
   async saveHams(hams: HamStation[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), hams });
+  }
+
+  /** The SSTV pictures of a visit: they take a moment to pack, and another one may have begun meanwhile. */
+  async saveSstv(v: Visit, sstv: SstvPicture[]) {
+    await this.updateVisit(v, { last: Math.max(v.last, sstv[0].last), sstv });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */

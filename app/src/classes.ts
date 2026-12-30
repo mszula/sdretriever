@@ -81,6 +81,7 @@ const CLASS_LABELS: Record<string, string> = {
   get radar() { return tr("Pulse radar"); },
   get v2x() { return tr("Vehicles (V2X)"); },
   get fm_voice() { return tr("FM voice"); },
+  sstv: "SSTV",
   dme: "DME",
   tacan: "TACAN",
   vdl2: "VDL2 (ACARS)",
@@ -419,6 +420,8 @@ export function evidenceText(e: Evidence): string | null {
       const code = `DCS ${(e.detail ?? "").replace(/I$/, "")}`;
       return e.detail?.endsWith("I") ? tr("{code} inverted", { code }) : code;
     }
+    case "sstv_pulses":
+      return tr("a picture in {mode}", { mode: e.detail ?? "" });
     case "fm_speech":
       return tr("speech");
     case "deviation_khz":

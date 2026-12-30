@@ -106,6 +106,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   radar: "adsb",
   v2x: "wifi",
   fm_voice: "am",
+  sstv: "am",
   dme: "vor",
   tacan: "vor",
   vdl2: "vdl2",

@@ -8,6 +8,7 @@ import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { HamStation } from "./hams.ts";
+import type { SstvPicture } from "./sstv.ts";
 import { distanceM, type Position } from "./geo.ts";
 import { locale } from "./i18n.ts";
 
@@ -35,6 +36,8 @@ export type Visit = {
   navtex?: NavtexMessage[];
   /** Radio amateurs heard in FT8 and WSPR, the latest first. */
   hams?: HamStation[];
+  /** Pictures sent as sound (SSTV), the latest first. */
+  sstv?: SstvPicture[];
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */

@@ -8,7 +8,7 @@ import type { ScanSettings } from "./radio/protocol.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, lnaSteps, RADIO_KINDS, RADIOS, sweepsFrom } from "./radio/radios.ts";
 import { aside, nearest, nearestStep, reaches, unreached, type Range } from "./radio/spec.ts";
 
-const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor"];
+const EVERYTHING = ["listen", "capture", "record", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "meteor", "sstv"];
 /** What reaches short waves. */
 const SHORT_WAVES = ["hfdl", "navtex", "hams"];
 /** What only a radio that reaches long waves may offer. */
@@ -59,7 +59,7 @@ const EXPECTED = {
   airspyhf: {
     name: "Airspy HF+",
     usb: "03eb:800c",
-    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", ...SHORT_WAVES, "ais", "meteor", ...LONG_WAVES],
+    features: ["listen", "capture", "record", "aprs", "dmr", "vdl2", ...SHORT_WAVES, "ais", "meteor", "sstv", ...LONG_WAVES],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
     capture: { narrow: { sampleRate: 912_000, seconds: 1.5, span: 140_000 }, shiftHz: 150_000, gsmSpan: 0, wide: false, inSession: true },
     maxWidthHz: 400_000,

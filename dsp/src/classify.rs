@@ -293,7 +293,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // the satellites' band of 137-138 MHz
         "meteor_lrpt" | "orbcomm" => &[(137.0, 138.0)],
         // analogue two-way radio: CB and low VHF, VHF with marine, 1.25 m, UHF with PMR and FRS, 800/900 MHz, 23 cm
-        "fm_voice" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
+        "fm_voice" | "sstv" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
         // ICAO's DME band
         "dme" | "tacan" => &[(960.0, 1215.0)],
         "iridium" => &[(1616.0, 1626.5)],
@@ -313,7 +313,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "acars", "hfdl", "wpan", "ais", "zwave", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "dsc", "packet", "gps", "drm", "cdr", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -607,6 +607,14 @@ pub fn confirm_fm_voice(c: &mut Classification, r: &crate::nfm::Report) {
         c.evidence.push(ev("fm_speech", r.rhythm));
     }
     c.evidence.push(ev("deviation_khz", r.deviation_khz));
+}
+
+/// SSTV: a sound that is a single tone, with the pulses of one of its modes.
+pub fn confirm_sstv(c: &mut Classification, r: &crate::sstv::Report) {
+    c.class = "sstv";
+    c.family = "voice";
+    c.confidence = 0.97;
+    c.evidence.push(ev_d("sstv_pulses", r.pulses as f32, r.mode.to_string()));
 }
 
 /// DME or TACAN: pulse pairs of the width and spacing ICAO gives, on a channel of the DME band.
