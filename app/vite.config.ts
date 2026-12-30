@@ -151,8 +151,9 @@ export default defineConfig({
             ),
           }),
         ],
-        // the service worker answers every other address with the app
-        navigateFallbackDenylist: [/\/licences\.txt$/, /\/version\.json$/],
+        // the service worker answers every address with the app, except a file's (the sitemap, the licences, a picture):
+        // those have a dot in the last part of the path. The query, which the expression is given too, doesn't count
+        navigateFallbackDenylist: [/^[^?]*\.[^/?]+(\?|$)/],
       },
     }),
   ],
