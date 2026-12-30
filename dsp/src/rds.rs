@@ -275,6 +275,8 @@ pub struct Station {
     pub group_types: Vec<(String, u32)>,
     /// Name complete (all four segments heard).
     pub ps_complete: bool,
+    /// RadioText complete, to its end. Until then `rt` has gaps.
+    pub rt_complete: bool,
     /// What RadioText+ marks in the RadioText, while the station says an item is running and once the marked
     /// characters came whole.
     pub artist: Option<String>,
@@ -295,10 +297,11 @@ pub struct Accumulator {
     pi_votes: HashMap<u16, u32>,
     ps: [char; 8],
     ps_seen: u8,
+    /// The RadioText, with '\r' where it ends; how many times each of its 16 parts came, and how long one is.
     rt: Vec<char>,
-    rt_seen: u32,
+    rt_times: [u8; 16],
+    rt_part: usize,
     rt_ab: Option<bool>,
-    rt_end: Option<usize>,
     pty: HashMap<u8, u32>,
     /// Of the latest groups.
     ptys: VecDeque<u8>,
@@ -383,10 +386,7 @@ impl Accumulator {
                     // the A/B flag flips when the station starts a new text
                     let ab = g.b >> 4 & 1 == 1;
                     if self.rt_ab.is_some_and(|x| x != ab) {
-                        self.rt = vec!['\0'; 64];
-                        self.rt_seen = 0;
-                        self.rt_end = None;
-                        self.tags.clear();
+                        self.new_text();
                     }
                     self.rt_ab = Some(ab);
                     let seg = (g.b & 0xF) as usize;
@@ -395,15 +395,22 @@ impl Accumulator {
                         (1, _, Some(d)) => vec![d >> 8, d & 0xFF],
                         _ => continue,
                     };
-                    let base = seg * chars.len();
-                    for (j, &ch) in chars.iter().enumerate() {
-                        if ch == 0x0D {
-                            self.rt_end = Some(self.rt_end.map_or(base + j, |e| e.min(base + j)));
-                        } else if base + j < 64 {
-                            self.rt[base + j] = char_of(ch);
-                        }
+                    let at = seg * chars.len();
+                    // what comes after the end is filling
+                    if self.rt_end().is_some_and(|end| at > end) {
+                        continue;
                     }
-                    self.rt_seen |= 1 << seg;
+                    let mut part: Vec<char> = chars.iter().map(|&ch| if ch == 0x0D { '\r' } else { char_of(ch) }).collect();
+                    if let Some(end) = part.iter().position(|&c| c == '\r') {
+                        part[end + 1..].fill(' ');
+                    }
+                    // some stations change the text and leave the flag
+                    if self.rt_times[seg] > 0 && self.rt[at..at + part.len()] != part[..] {
+                        self.new_text();
+                    }
+                    self.rt[at..at + part.len()].copy_from_slice(&part);
+                    self.rt_times[seg] = self.rt_times[seg].saturating_add(1);
+                    self.rt_part = part.len();
                 }
                 (4, 0) => {
                     if let (Some(c), Some(d)) = (g.c, g.d) {
@@ -487,10 +494,31 @@ impl Accumulator {
         self.pi_votes.iter().max_by_key(|(_, n)| **n).map(|(pi, _)| *pi)
     }
 
+    fn new_text(&mut self) {
+        self.rt = vec!['\0'; 64];
+        self.rt_times = [0; 16];
+        self.tags.clear();
+    }
+
+    fn rt_end(&self) -> Option<usize> {
+        self.rt.iter().position(|&c| c == '\r')
+    }
+
+    /// Whether every part of the RadioText came, up to its end. A station whose text is short should mark the end, and
+    /// one that doesn't just starts over: its text is whole when the first part came `NO_MORE` times and none came past
+    /// the last.
+    fn rt_complete(&self) -> bool {
+        // a listener decodes the same seconds about twice, so these are some three rounds of the text
+        const NO_MORE: u8 = 6;
+        let came = self.rt_times.iter().take_while(|&&n| n > 0).count();
+        let needed = self.rt_end().map_or(16, |end| end / self.rt_part + 1);
+        came >= needed || self.rt_times[0] >= NO_MORE && self.rt_times[came..].iter().all(|&n| n == 0)
+    }
+
     pub fn station(&self) -> Option<Station> {
         let pi = self.pi()?;
         let ps: String = self.ps.iter().map(|&c| if c == '\0' { ' ' } else { c }).collect();
-        let end = self.rt_end.unwrap_or(64);
+        let end = self.rt_end().unwrap_or(64);
         let rt: String = self.rt[..end].iter().map(|&c| if c == '\0' { ' ' } else { c }).collect();
         let mut group_types: Vec<(String, u32)> = self.types.iter().map(|(k, v)| (k.clone(), *v)).collect();
         group_types.sort();
@@ -512,6 +540,7 @@ impl Accumulator {
             groups: self.groups,
             group_types,
             ps_complete: self.ps_seen == 0xF,
+            rt_complete: self.rt_complete(),
             artist: self.tagged(ARTIST, end).or_else(|| self.tagged(BAND, end)),
             title: self.tagged(TITLE, end),
             others: self
@@ -579,7 +608,7 @@ mod tests {
         assert_eq!(s.pi, st.pi);
         assert_eq!(s.ps, st.ps);
         assert!(s.ps_complete);
-        assert_eq!(s.rt, st.rt);
+        assert_eq!((&s.rt, s.rt_complete), (&st.rt, true));
         assert_eq!(s.pty, Some(st.pty));
         let c = s.clock.expect("clock");
         assert_eq!(c.offset_min, 60);
@@ -666,6 +695,64 @@ mod tests {
         acc.add(&[tags(0, 1), Group { b: 2 << 12 | 1 << 4, ..text(0, b"NEWS") }]);
         let s = acc.station().unwrap();
         assert_eq!((s.artist, s.title), (None, None));
+    }
+
+    /// Groups 2A of a text cut into parts of four, those of `parts`.
+    fn text_groups(text: &str, flag: u16, parts: impl IntoIterator<Item = usize>) -> Vec<Group> {
+        let t: Vec<u8> = text.bytes().chain(std::iter::repeat(b' ')).take(64).collect();
+        let two = |i: usize| Some(u16::from_be_bytes([t[i], t[i + 1]]));
+        parts.into_iter().map(|p| Group { a: 0x3A01, b: 2 << 12 | flag << 4 | p as u16, c: two(4 * p), d: two(4 * p + 2) }).collect()
+    }
+
+    #[test]
+    fn a_text_is_whole_once_every_part_came_up_to_its_end() {
+        let text = |acc: &Accumulator| acc.station().map(|s| (s.rt, s.rt_complete)).unwrap();
+        let mut acc = Accumulator::new();
+        // "News every hour" and its end are parts 0 to 3
+        acc.add(&text_groups("News every hour\r", 0, [2, 3]));
+        assert_eq!(text(&acc), ("        ry hour".into(), false));
+        acc.add(&text_groups("News every hour\r", 0, [0]));
+        assert!(!text(&acc).1);
+        acc.add(&text_groups("News every hour\r", 0, [1]));
+        assert_eq!(text(&acc), ("News every hour".into(), true));
+        // the next one, announced by the flag
+        acc.add(&text_groups("Jazz\r", 1, [0]));
+        assert_eq!(text(&acc), ("Jazz".into(), false));
+        acc.add(&text_groups("Jazz\r", 1, [1]));
+        assert_eq!(text(&acc), ("Jazz".into(), true));
+        // one that fills all the room has no end to mark
+        let long = "A text that takes all of the sixty-four characters there are...!";
+        acc.add(&text_groups(long, 0, 0..15));
+        assert!(!text(&acc).1);
+        acc.add(&text_groups(long, 0, [15]));
+        assert_eq!(text(&acc), (long.into(), true));
+    }
+
+    #[test]
+    fn a_text_changed_without_the_flag_is_not_mixed_with_the_one_before() {
+        let mut acc = Accumulator::new();
+        acc.add(&text_groups("Now: one song\r", 0, 0..4));
+        assert!(acc.station().unwrap().rt_complete);
+        // the beginning is the same, so the third part is the first to tell
+        acc.add(&text_groups("Now: another song, longer\r", 0, 0..3));
+        let s = acc.station().unwrap();
+        assert!(!s.rt_complete && !s.rt.contains("one"), "{:?}", s.rt);
+        acc.add(&text_groups("Now: another song, longer\r", 0, 0..7));
+        let s = acc.station().unwrap();
+        assert_eq!((s.rt.as_str(), s.rt_complete), ("Now: another song, longer", true));
+    }
+
+    #[test]
+    fn a_short_text_without_an_end_is_whole_after_a_few_rounds() {
+        let mut acc = Accumulator::new();
+        // the third part is missed twice, and nothing says that there are only four
+        for parts in [vec![0, 1, 3], vec![0, 1, 3], vec![0, 1, 2, 3], vec![0, 1, 2, 3], vec![0, 2, 3]] {
+            acc.add(&text_groups("Twelve and four.", 0, parts));
+            assert!(!acc.station().unwrap().rt_complete);
+        }
+        acc.add(&text_groups("Twelve and four.", 0, 0..4));
+        let s = acc.station().unwrap();
+        assert_eq!((s.rt.as_str(), s.rt_complete), ("Twelve and four.", true));
     }
 
     #[test]

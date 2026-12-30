@@ -5,7 +5,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatFreq } from "../bands.ts";
-import { stationName } from "../bulletins.ts";
+import { radioText, stationName } from "../bulletins.ts";
 import { audioServices, codecText, warningStation, warningText } from "../dab.ts";
 import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
@@ -189,7 +189,7 @@ function Tuner({ l }: { l: Listening }) {
       </div>
       <div className="now" aria-live="polite">
         <b>{state}</b>
-        {wide && l.station?.rt && <span>{l.station.rt.trim()}</span>}
+        {wide && radioText(l.station) && <span>{radioText(l.station)}</span>}
         {!wide && <span>{modeInfo(s.mode).label}</span>}
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
         {l.typed && <span aria-live="off">{l.typed}</span>}

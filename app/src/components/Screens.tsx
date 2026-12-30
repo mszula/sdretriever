@@ -3,7 +3,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { categoryLabel } from "../ble.ts";
-import { cellMessageKind, cellMessages, stationName } from "../bulletins.ts";
+import { cellMessageKind, cellMessages, radioText, stationName } from "../bulletins.ts";
 import { nrBand, umtsBand, umtsCellName } from "../carriers.ts";
 import { channelNumber, programmeName } from "../tv.ts";
 import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
@@ -169,7 +169,7 @@ function RadioSummary({ entries, selected }: Props) {
       {fm.length > 0 && (
         <Part title={tr("FM stations")} note={trn(fm.length, "{n} station", "{n} stations")}>
           <CannotPlay entries={fm} />
-          <Rows selected={selected} items={fm.map((e) => ({ ...channel(e, "wfm", e.emitter?.label || stationName(e.rds) || e.identity!.hd?.name || tr("Unnamed station")), sub: e.rds?.rt }))} />
+          <Rows selected={selected} items={fm.map((e) => ({ ...channel(e, "wfm", e.emitter?.label || stationName(e.rds) || e.identity!.hd?.name || tr("Unnamed station")), sub: radioText(e.rds) || undefined }))} />
         </Part>
       )}
       {hd.length > 0 && (

@@ -7,7 +7,7 @@ import { argosFacts, type ArgosHeard } from "../argos.ts";
 import { formatFreq, formatWidth } from "../bands.ts";
 import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
-import { cellMessageKind, cellMessages, stationName, trafficText, type HeardPage } from "../bulletins.ts";
+import { cellMessageKind, cellMessages, radioText, stationName, trafficText, type HeardPage } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
 import { audioServices, dabKind, warningText } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
@@ -470,7 +470,7 @@ function RdsBlock({ rds, named }: { rds: RdsStation; named: boolean }) {
   return (
     <Reads title={(named && stationName(rds)) || "RDS"}>
       {rds.alarm && <p className="big">{tr("Public warning")}</p>}
-      {rds.rt && <p className="big">{rds.rt}</p>}
+      {radioText(rds) && <p className="big">{radioText(rds)}</p>}
       <Facts
         rows={[
           rds.artist || rds.title ? [tr("Song"), [rds.artist, rds.title].filter(Boolean).join(" – ")] : null,

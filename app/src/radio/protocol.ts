@@ -377,6 +377,8 @@ export type RdsStation = {
   groups: number;
   group_types: [string, number][];
   ps_complete: boolean;
+  /** Whether `rt` came whole, to its end; absent in stations stored before it was known. */
+  rt_complete?: boolean;
   /** RadioText+; absent in stations stored before it was read. */
   artist?: string | null;
   title?: string | null;

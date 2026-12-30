@@ -3,7 +3,7 @@
 // in the settings.
 import { aircraftAlarm, aircraftCategory, inEmergency } from "./aircraft.ts";
 import { flagName, isBeacon, mmsiText, shipKind } from "./ais.ts";
-import { cellMessages, mergePages, stationName } from "./bulletins.ts";
+import { cellMessages, mergePages, radioText, stationName } from "./bulletins.ts";
 import { warningText, warnsHere } from "./dab.ts";
 import { dscFacts, isDistress, position } from "./dsc.ts";
 import { droneFacts, droneName } from "./drones.ts";
@@ -62,9 +62,9 @@ export const aircraftAlerts = (aircraft: Aircraft[], home: Point | null): Alert[
     text: [a.callsign || a.icao, aircraftAlarm(a), a.squawk && tr("squawk {code}", { code: a.squawk }), aircraftCategory(a), placeOf(a, home)].filter(Boolean).join(", "),
   }));
 
-/** An FM station that warns the public. */
+/** An FM station that warns the public: at once, and again when the text of the warning came whole. */
 export const stationAlerts = (s: RdsStation | null | undefined): Alert[] =>
-  s?.alarm ? [{ kind: "warning", key: `rds ${s.pi}`, title: tr("Public warning"), text: [stationName(s), s.rt.trim()].filter(Boolean).join(": ") }] : [];
+  s?.alarm ? [{ kind: "warning", key: `rds ${s.pi}${radioText(s) && " text"}`, title: tr("Public warning"), text: [stationName(s), radioText(s)].filter(Boolean).join(": ") }] : [];
 
 /** What a DAB ensemble warns of. */
 export const dabAlerts = (d: { ensemble_id: string | null; services: DabService[]; warnings?: DabWarning[] } | null | undefined, home: Point | null): Alert[] =>
