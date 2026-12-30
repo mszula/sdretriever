@@ -1794,7 +1794,6 @@ pub fn synth_dab(which: u8, offset_hz: f64, t0: f64, seconds: f64, seed: u32) ->
 pub struct DabListener {
     rx: crate::dab_audio::Receiver,
     lengths: Vec<u32>,
-    slide_type: &'static str,
 }
 
 #[wasm_bindgen]
@@ -1802,7 +1801,7 @@ impl DabListener {
     /// `fs`: 2.048 MS/s; `offset_hz`: the ensemble's centre minus the tuned frequency.
     #[wasm_bindgen(constructor)]
     pub fn new(fs: f64, offset_hz: f64) -> Self {
-        Self { rx: crate::dab_audio::Receiver::new(fs, offset_hz), lengths: Vec::new(), slide_type: "" }
+        Self { rx: crate::dab_audio::Receiver::new(fs, offset_hz), lengths: Vec::new() }
     }
 
     /// The station to play by SId (hex), or none.
@@ -1826,17 +1825,6 @@ impl DabListener {
         self.lengths.clone()
     }
 
-    /// A picture that the station has finished sending since the last call; `slide_type` says what it is.
-    pub fn take_slide(&mut self) -> Option<Vec<u8>> {
-        let s = self.rx.take_slide()?;
-        self.slide_type = s.mime;
-        Some(s.bytes)
-    }
-
-    pub fn slide_type(&self) -> String {
-        self.slide_type.to_string()
-    }
-
     /// `dab_audio::Status`: the ensemble, its stations, what is playing and how well.
     pub fn status(&self) -> Result<JsValue, JsValue> {
         self.rx.status().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -1844,17 +1832,16 @@ impl DabListener {
 }
 
 /// The demo's DAB ensemble (`which` 0 or 1) as an endless 2.048 MS/s cs8 stream with its stations playing the
-/// demo clips (`aac`: AUs each after a u16 length; `mp2`: 96 kb/s Layer II frames), `offset_hz` from the centre, and
-/// the picture `slide` (a JPEG or a PNG) with them.
+/// demo clips (`aac`: AUs each after a u16 length; `mp2`: 96 kb/s Layer II frames), `offset_hz` from the centre.
 #[wasm_bindgen]
 pub struct DabDemo(crate::dab_audio::DemoStream);
 
 #[wasm_bindgen]
 impl DabDemo {
     #[wasm_bindgen(constructor)]
-    pub fn new(which: u8, offset_hz: f64, aac: &[u8], mp2: &[u8], slide: &[u8], seed: u32) -> Self {
+    pub fn new(which: u8, offset_hz: f64, aac: &[u8], mp2: &[u8], seed: u32) -> Self {
         let e = if which == 0 { crate::dab::demo_ensemble() } else { crate::dab::demo_second() };
-        Self(crate::dab_audio::DemoStream::new(&e, offset_hz, 2_700.0, aac, mp2, slide, seed as u64))
+        Self(crate::dab_audio::DemoStream::new(&e, offset_hz, 2_700.0, aac, mp2, seed as u64))
     }
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {

@@ -309,7 +309,6 @@ function DabReceiver({ l }: { l: Listening }) {
         </div>
       </div>
       <div className="now" aria-live="polite">
-        {l.slide?.sid === sid && <Slide image={l.slide.image} />}
         <b>{station?.label ?? (sid ? `SId ${sid}` : tr("DAB radio"))}</b>
         <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
       </div>
@@ -332,28 +331,11 @@ function DabReceiver({ l }: { l: Listening }) {
   );
 }
 
-/** The picture that the station sends along; a click shows it in full. */
-function Slide({ image }: { image: Blob }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [full, setFull] = useState(false);
-  useEffect(() => {
-    const u = URL.createObjectURL(image);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [image]);
-  if (!url) return null;
-  return (
-    <button type="button" className="slide" aria-expanded={full} onClick={() => setFull(!full)}>
-      <img src={url} alt={tr("Picture from the station")} />
-    </button>
-  );
-}
-
 /** One that somebody sends as sound, line by line; a click shows it in full. */
 function Sent({ picture }: { picture: NonNullable<Listening["picture"]> }) {
   const [full, setFull] = useState(false);
   return (
-    <button type="button" className="slide" aria-expanded={full} aria-label={tr("Picture sent as sound")} onClick={() => setFull(!full)}>
+    <button type="button" className="sent" aria-expanded={full} aria-label={tr("Picture sent as sound")} onClick={() => setFull(!full)}>
       <Canvas image={picture} />
     </button>
   );

@@ -20,7 +20,6 @@ use crate::dab::{
     fib_crc, fic_codeword, fic_puncturing, fibs, fine_timing, integer_offset, interleaving, label_text, prbs, prs,
     viterbi,
 };
-use crate::dab_mot::{self, Slide, Slideshow, synth::Carousel};
 use crate::fm::Mixer;
 
 /// One CIF: 864 capacity units of 64 bits (mode I: 18 symbols of 3072 bits).
@@ -742,7 +741,7 @@ pub fn aac_pad(au: &[u8]) -> Option<(&[u8], [u8; 2])> {
     (len >= 2 && at + len <= au.len()).then(|| (&au[at..at + len - 2], [au[at + len - 2], au[at + len - 1]]))
 }
 
-// ---------- PAD: the dynamic label and the slideshow ----------
+// ---------- PAD: the dynamic label ----------
 
 /// Sizes of a variable X-PAD sub-field by its contents indicator's length code.
 const XPAD_LENS: [usize; 8] = [4, 6, 8, 12, 16, 24, 32, 48];
@@ -759,7 +758,6 @@ pub struct PadDecoder {
     last_segment: Option<usize>,
     /// The complete dynamic label, once one came.
     pub label: Option<String>,
-    pub slides: Slideshow,
 }
 
 impl PadDecoder {
@@ -771,8 +769,7 @@ impl PadDecoder {
             return;
         }
         let ci_flag = fpad[1] & 0x02 != 0;
-        // the application, the size, and whether the sub-field goes on where the last frame's stopped
-        let mut fields: Vec<(u8, usize, bool)> = Vec::new();
+        let mut fields: Vec<(u8, usize)> = Vec::new();
         let mut at = 0;
         match (fpad[0] >> 4 & 3, ci_flag) {
             (1, true) => {
@@ -782,10 +779,10 @@ impl PadDecoder {
                 }
                 at = 1;
                 if x[0] & 0x1F != 0 {
-                    fields.push((x[0] & 0x1F, 3, false));
+                    fields.push((x[0] & 0x1F, 3));
                 }
             }
-            (1, false) => fields.extend(self.last.map(|(app, _)| (app, 4, true))),
+            (1, false) => fields.extend(self.last.map(|(app, _)| (app, 4))),
             (2, true) => {
                 for i in 0..4 {
                     let Some(&c) = x.get(i) else { return };
@@ -793,13 +790,13 @@ impl PadDecoder {
                     if c & 0x1F == 0 {
                         break; // end marker
                     }
-                    fields.push((c & 0x1F, XPAD_LENS[(c >> 5) as usize], false));
+                    fields.push((c & 0x1F, XPAD_LENS[(c >> 5) as usize]));
                 }
             }
             (2, false) => {
                 // continuation of the last application: all of it when the length is known, else its sub-field size
                 if let Some((app, len)) = self.last {
-                    fields.push((app, if exact { x.len() } else { len }, true));
+                    fields.push((app, if exact { x.len() } else { len }));
                 }
             }
             _ => {
@@ -807,15 +804,15 @@ impl PadDecoder {
                 return;
             }
         }
-        for (app, len, goes_on) in fields {
+        for (app, len) in fields {
             let end = (at + len).min(x.len());
             if at >= end {
                 break;
             }
             let data = x[at..end].to_vec();
             at = end;
-            // X-PAD without indicators continues the last application: after a label's or an object's start, more of it
-            self.last = Some((if matches!(app, 2 | 12) { app + 1 } else { app }, len));
+            // X-PAD without indicators continues the last application: after a label's start, its continuation
+            self.last = Some((if app == 2 { 3 } else { app }, len));
             match app {
                 2 => {
                     self.group = Some(data);
@@ -827,8 +824,6 @@ impl PadDecoder {
                         self.group_done();
                     }
                 }
-                1 => self.slides.length(&data, !goes_on),
-                12 | 13 => self.slides.piece(&data, app == 12),
                 _ => {}
             }
         }
@@ -1032,11 +1027,6 @@ impl Receiver {
     /// Encoded audio frames since the last call (an empty one: lost, play silence for it).
     pub fn take_frames(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.out)
-    }
-
-    /// A picture of the station's that came whole since the last call.
-    pub fn take_slide(&mut self) -> Option<Slide> {
-        self.pad.slides.slide.take()
     }
 
     pub fn status(&self) -> Status {
@@ -1555,12 +1545,10 @@ pub fn dls_groups(text: &str, toggle: bool) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The dynamic label, a variable X-PAD sub-field of 16 bytes at a time, as a DAB+ AU's data stream element, and a
-/// picture where there is room.
+/// The dynamic label, a variable X-PAD sub-field of 16 bytes at a time, as a DAB+ AU's data stream element.
 pub struct LabelPad {
     chunks: Vec<(u8, [u8; 16])>,
     at: usize,
-    slides: Option<Carousel>,
 }
 
 impl LabelPad {
@@ -1573,12 +1561,7 @@ impl LabelPad {
                 chunks.push((if i == 0 { 2 } else { 3 }, b));
             }
         }
-        LabelPad { chunks, at: 0, slides: None }
-    }
-
-    pub fn with_slide(mut self, picture: &[u8]) -> LabelPad {
-        self.slides = (!picture.is_empty()).then(|| Carousel::new(dab_mot::synth::groups(1, "demo", picture, 512)));
-        self
+        LabelPad { chunks, at: 0 }
     }
 
     /// The next DSE: X-PAD (contents indicator, end marker, 16 bytes) in reverse order, then the F-PAD; `extra`
@@ -1586,17 +1569,9 @@ impl LabelPad {
     pub fn dse(&mut self, extra: usize) -> Vec<u8> {
         let (app, data) = self.chunks[self.at % self.chunks.len().max(1)];
         self.at += 1;
-        // the label's sub-field, then the picture's as far as the filler goes; an end marker where there are fewer than four
-        let more = self.slides.as_mut().map_or(Vec::new(), |c| c.fields(3, extra));
-        let mut xpad = vec![4 << 5 | app];
-        xpad.extend(more.iter().map(|f| f.0));
-        if more.len() < 3 {
-            xpad.push(0);
-        }
+        let mut xpad = vec![4 << 5 | app, 0];
         xpad.extend_from_slice(&data);
-        xpad.extend(more.iter().flat_map(|f| &f.1));
-        // the contents indicators are paid for out of the room for the pieces, so filler makes up the rest
-        let count = (extra + 20).min(510);
+        let count = (extra + xpad.len() + 2).min(510);
         let mut d = vec![0x80];
         if count >= 255 {
             d.extend([255, (count - 255) as u8]);
@@ -1642,7 +1617,7 @@ pub struct ClipAus {
 }
 
 impl ClipAus {
-    pub fn new(clip: &[u8], label: &str, slide: &[u8]) -> ClipAus {
+    pub fn new(clip: &[u8], label: &str) -> ClipAus {
         let mut aus = Vec::new();
         let mut i = 0;
         while i + 2 <= clip.len() {
@@ -1656,7 +1631,7 @@ impl ClipAus {
         if aus.is_empty() {
             aus.push(SILENT_AU.to_vec());
         }
-        ClipAus { aus, at: 0, pad: LabelPad::new(label).with_slide(slide), silent: 0 }
+        ClipAus { aus, at: 0, pad: LabelPad::new(label), silent: 0 }
     }
 }
 
@@ -1698,8 +1673,8 @@ impl AuSource for ClipAus {
 }
 
 /// The sources that make a demo ensemble play: DAB+ stations the AAC clip (AAC-LC, 32 kHz mono) with their own
-/// label and the picture `slide`, MP2 stations the Layer II clip (96 kb/s frames, F-PAD cleared) when their bit rate matches.
-pub fn demo_sources(e: &SynthEnsemble, aac: &[u8], mp2: &[u8], slide: &[u8]) -> Vec<Box<dyn CifSource>> {
+/// label, MP2 stations the Layer II clip (96 kb/s frames, F-PAD cleared) when their bit rate matches.
+pub fn demo_sources(e: &SynthEnsemble, aac: &[u8], mp2: &[u8]) -> Vec<Box<dyn CifSource>> {
     let lc = AacFormat { rate_48k: false, sbr: false, stereo: false, ps: false };
     e.services
         .iter()
@@ -1708,7 +1683,7 @@ pub fn demo_sources(e: &SynthEnsemble, aac: &[u8], mp2: &[u8], slide: &[u8]) -> 
             let bytes = s.bitrate_kbps as usize * 3;
             if s.dab_plus {
                 let label = format!("{}: Demo – Melodia testowa", s.label);
-                Box::new(SuperframeSource::new(s.bitrate_kbps, lc, Box::new(ClipAus::new(aac, &label, slide))))
+                Box::new(SuperframeSource::new(s.bitrate_kbps, lc, Box::new(ClipAus::new(aac, &label))))
             } else if !mp2.is_empty() && mp2.len() % bytes == 0 && mp2_header(mp2).is_some_and(|h| h.0 == bytes) {
                 let frames = mp2
                     .chunks(bytes)
@@ -1737,9 +1712,9 @@ pub struct DemoStream {
 }
 
 impl DemoStream {
-    pub fn new(e: &SynthEnsemble, offset_hz: f64, freq_err_hz: f64, aac: &[u8], mp2: &[u8], slide: &[u8], seed: u64) -> DemoStream {
+    pub fn new(e: &SynthEnsemble, offset_hz: f64, freq_err_hz: f64, aac: &[u8], mp2: &[u8], seed: u64) -> DemoStream {
         DemoStream {
-            tx: Transmitter::new(e, demo_sources(e, aac, mp2, slide), seed),
+            tx: Transmitter::new(e, demo_sources(e, aac, mp2), seed),
             pending: VecDeque::new(),
             step: 2.0 * std::f64::consts::PI * (offset_hz + freq_err_hz) / dab::FS,
             phase: 0.0,
@@ -1917,27 +1892,11 @@ mod tests {
     }
 
     #[test]
-    fn a_station_shows_its_picture_and_keeps_its_label() {
-        let aac = include_bytes!("../tests/data/dab-aac.bin");
-        let picture: Vec<u8> = [&[0xFF, 0xD8, 0xFF][..], &(0..2500).map(|i| (i * 7 % 253) as u8).collect::<Vec<_>>()].concat();
-        let mut demo = DemoStream::new(&dab::demo_ensemble(), 0.0, 1_300.0, aac, &[], &picture, 4);
-        let mut rx = Receiver::new(dab::FS, 0.0);
-        rx.select(Some("3211"));
-        let slide = (0..120).find_map(|_| {
-            rx.push(&crate::filter::cs8_to_complex(&demo.next(FRAME)));
-            rx.take_slide()
-        });
-        assert_eq!(slide.map(|s| (s.mime, s.bytes == picture)), Some(("image/jpeg", true)));
-        assert!(rx.status().label.is_some_and(|l| l.ends_with("Melodia testowa")));
-        assert_eq!(rx.status().audio.lost, 0);
-    }
-
-    #[test]
     fn the_demo_ensemble_plays_its_clips_with_labels() {
         let aac = include_bytes!("../tests/data/dab-aac.bin");
         let mp2 = include_bytes!("../tests/data/dab-mp2.bin");
         let e = dab::demo_ensemble();
-        let mut demo = DemoStream::new(&e, 0.0, 2_700.0, aac, mp2, &[], 3);
+        let mut demo = DemoStream::new(&e, 0.0, 2_700.0, aac, mp2, 3);
         let x = crate::filter::cs8_to_complex(&demo.next(36 * FRAME));
         for (sid, kind, min) in [("3211", "aac", 60), ("3212", "aac", 60), ("3214", "mp2", 60)] {
             let mut rx = Receiver::new(dab::FS, 0.0);

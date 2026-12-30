@@ -7,7 +7,6 @@ import { useSyncExternalStore } from "react";
 import { ALERT_KINDS, alertsIn, inJournal, isAlertKind, type Alert, type AlertKind } from "./alerts.ts";
 import { recent, type AdsbHeard } from "./aircraft.ts";
 import { AudioPlayer } from "./audio.ts";
-import { keepFirst, kindsIn } from "./firsts.ts";
 import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
@@ -333,8 +332,6 @@ export type Listening = {
   dab?: DabStatus | null;
   /** DAB: why the browser's decoder refused the station's audio. */
   dabError?: string | null;
-  /** DAB: the last picture that a station sent, and which one. */
-  slide?: { sid: string | null; image: Blob };
   /** The last picture sent as sound (SSTV), `open` while it is coming in. */
   picture?: Rgba & { mode: string; open: boolean };
   /** The last warning whose data came with the sound, and until when it holds (ms). */
@@ -720,7 +717,7 @@ class Store {
   /** When each alert was last heard, by its key. */
   private told = new Map<string, number>();
   /** Dev only: the last few captures, for dumpCaptures(). */
-  private dumps: { name: string; cs8: ArrayBuffer; id: number; centerHz: number; fs: number }[] = [];
+  private dumps: { name: string; cs8: ArrayBuffer }[] = [];
   /** Each radio's workers. Recognition (`identifier`) has one of its own, from the first capture on: it can take
    *  seconds, and one that fails can start over without the detector losing its sweeps. `owner`: whose clock readings
    *  the radio gets and adds to (clockOwner). */
@@ -1441,7 +1438,7 @@ class Store {
         }
         // a pulse capture is a list of pulses, not IQ, and this one a transport stream
         if (import.meta.env.DEV && !job?.pulses && !m.dvbt) {
-          this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0), id: m.id, centerHz: m.centerHz, fs: m.sampleRate });
+          this.dumps.push({ name: `${Math.round(m.centerHz / 1e3)}kHz_${m.sampleRate}sps_${m.id}.cs8`, cs8: m.cs8.slice(0) });
           if (this.dumps.length > 6) this.dumps.shift();
         }
         if (job) {
@@ -1857,11 +1854,6 @@ class Store {
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
         break;
       }
-      case "dabSlide": {
-        const l = this.snap.listening;
-        if (l?.radio === id && l.settings.mode === "dab") this.set({ listening: { ...l, slide: { sid: m.sid, image: m.image } } });
-        break;
-      }
       case "same": {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
@@ -1902,8 +1894,6 @@ class Store {
       // a capture from the visit before would put another place's stations on this one's cards
       const a = this.analyzing.get(m.id);
       const elsewhere = a !== undefined && a.visit !== this.inventory.visit?.id;
-      const dump = isDemo() || this.snap.playback ? undefined : this.dumps.find((d) => d.id === m.id);
-      if (dump) void keepFirst(kindsIn(m.results), dump, () => [dump.cs8]);
       if (m.failed) this.restartIdentifier(id, m.id);
       else this.analyzing.delete(m.id);
       if (!elsewhere) {

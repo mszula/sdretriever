@@ -561,7 +561,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
   /** The session's stream. One that stalls starts again; one that stalls again within a minute ends the session, and
    *  the sweep goes on. */
   private async follow(s: Session, r: D, at: Tuned) {
-    const feed = this.feed(s, at);
+    const feed = this.feed(s);
     // a session that moves on (another band, another channel) keeps its count
     const restarted = this.watched?.kind === s.kind ? this.watched.restarted : Number.NEGATIVE_INFINITY;
     const w: Watched = { kind: s.kind, token: null, at: performance.now(), restarted, start: async () => {} };

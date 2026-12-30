@@ -2,7 +2,6 @@
 // (sessions.ts). How the radio sweeps, and how it takes turns between the sweep and the rest, is left to the two kinds
 // of worker built on this: software-radio.ts (the sweep retunes step by step) and hardware-radio.ts (the radio sweeps on
 // its own); recording-radio.ts plays a file. A new message is handled here.
-import { keepFirst, KEEPS_FIRSTS, kindsHeard, lasts, Tail } from "../firsts.ts";
 import init, { NarrowCapture, PulseCapture } from "../dsp/pkg/sdretriever_dsp.js";
 import { LiveSpectrum } from "./live.ts";
 import { findDevice, type FromRadio, type Grid, type ScanSettings, type ToRadio } from "./protocol.ts";
@@ -179,21 +178,15 @@ export abstract class RadioWorker<T extends Tuned> {
 
   // ---------- sessions ----------
 
-  /** Whether what it receives comes off the air: a file has been recorded already. */
-  protected readonly offAir: boolean = true;
-
-  /** Takes a session's samples, received at `at`: they go to its decoder, and what it heard to the app every second. */
-  protected feed(s: Session, at: Place): (cs8: Uint8Array) => void {
+  /** Takes a session's samples: they go to its decoder, and what it heard to the app every second. */
+  protected feed(s: Session): (cs8: Uint8Array) => void {
     let last = performance.now();
-    const tail = KEEPS_FIRSTS && this.offAir && s.report ? new Tail(Math.round(at.fs * lasts(s.kind)) * 2) : null;
     return (b) => {
       s.push(b);
-      tail?.push(b);
       const now = performance.now();
       if (now - last < 1000) return;
       last = now;
-      const heard = s.report?.();
-      if (tail && heard) void keepFirst(kindsHeard(heard), at, () => tail.all());
+      s.report?.();
     };
   }
 }

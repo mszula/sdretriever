@@ -46,7 +46,7 @@ fn main() {
         let aac = std::fs::read("tests/data/dab-aac.bin").unwrap();
         let mp2 = std::fs::read("tests/data/dab-mp2.bin").unwrap();
         let t = std::time::Instant::now();
-        let mut d = DemoStream::new(&demo_ensemble(), 0.0, 2_700.0, &aac, &mp2, &[], 1);
+        let mut d = DemoStream::new(&demo_ensemble(), 0.0, 2_700.0, &aac, &mp2, 1);
         let x = d.next((secs * FS) as usize);
         println!("synthesised {secs} s in {} ms", t.elapsed().as_millis());
         (x, a[2].clone(), a[3].clone())

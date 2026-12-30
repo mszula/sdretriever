@@ -258,7 +258,6 @@ export const detail: Dict = {
   // ---------- listening to DAB (ListenBar, listen.ts, dab.ts) ----------
   "DAB and DAB+ digital radio": "Radio digital DAB y DAB+",
   "DAB radio": "Radio DAB",
-  "Picture from the station": "Imagen de la emisora",
   "stereo": "estéreo",
   "mono": "mono",
   "Looking for the DAB signal…": "Buscando la señal DAB…",

@@ -147,8 +147,6 @@ export type FromRadio =
   /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
    *  when the browser's decoder refused the stream. */
   | { type: "dabStatus"; status: DabStatus; audioError: string | null }
-  /** A picture that the station `sid` sends with its sound: a cover, a logo, the weather (JPEG or PNG). */
-  | { type: "dabSlide"; sid: string | null; image: Blob }
   | { type: "watching"; freqHz: number | null }
   /** Twice a second while watching: the multiplex and the programme (`decodeMs`: a frame's decoding on average,
    *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
