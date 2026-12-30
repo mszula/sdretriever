@@ -11,9 +11,9 @@ use std::f64::consts::TAU;
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::{Complex32, Complex64};
-use serde::Serialize;
 
 use crate::filter::{RealDecimator, lowpass};
+use crate::written::Text;
 
 /// Radio amateurs, weather and press services, and the faster of the latter.
 const BAUDS: [f64; 3] = [45.45, 50.0, 75.0];
@@ -60,22 +60,6 @@ const FIGURE: [char; 32] = [
 ];
 const TO_FIGURES: u8 = 27;
 const TO_LETTERS: u8 = 31;
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Text {
-    pub id: u32,
-    pub baud: f64,
-    /// How far apart its tones are, by the usual number, and the middle between them in the sound.
-    pub shift_hz: f64,
-    pub middle_hz: f64,
-    /// `*` for a letter that was not clear.
-    pub text: String,
-    pub lost: u32,
-    /// How long ago it began.
-    pub age_s: f64,
-    /// More may come.
-    pub open: bool,
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Keying {
@@ -301,7 +285,7 @@ impl Decoder {
                 let Keying { mark_hz, space_hz, baud } = r.keying;
                 let apart = (mark_hz - space_hz).abs();
                 let shift_hz = SHIFTS_HZ.into_iter().min_by(|a, b| (a - apart).abs().total_cmp(&(b - apart).abs())).unwrap_or(apart);
-                let t = Text { id: self.next_id, baud, shift_hz, middle_hz: (mark_hz + space_hz) / 2.0, text: String::new(), lost: 0, age_s: 0.0, open: true };
+                let t = Text { id: self.next_id, kind: "rtty", baud, shift_hz, middle_hz: (mark_hz + space_hz) / 2.0, text: String::new(), lost: 0, age_s: 0.0, open: true };
                 self.text = Some((t, self.now()));
             }
             let Some((t, _)) = &mut self.text else { return };
@@ -458,6 +442,23 @@ impl Sender {
     }
 }
 
+/// The share of the letters of `text` that `got` has right, going along both.
+#[cfg(test)]
+pub(crate) fn right(text: &str, got: &str) -> f64 {
+    // the longest common part, letter by letter
+    let (a, b): (Vec<char>, Vec<char>) = (text.trim().chars().collect(), got.chars().collect());
+    let mut row = vec![0; b.len() + 1];
+    for x in &a {
+        let mut corner = 0;
+        for j in 0..b.len() {
+            let above = row[j + 1];
+            row[j + 1] = if *x == b[j] { corner + 1 } else { above.max(row[j]) };
+            corner = above;
+        }
+    }
+    row[b.len()] as f64 / a.len() as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,22 +481,6 @@ mod tests {
         }
         d.end();
         std::iter::from_fn(|| d.take()).collect()
-    }
-
-    /// The share of the letters of `text` that `got` has right, going along both.
-    fn right(text: &str, got: &str) -> f64 {
-        // the longest common part, letter by letter
-        let (a, b): (Vec<char>, Vec<char>) = (text.trim().chars().collect(), got.chars().collect());
-        let mut row = vec![0; b.len() + 1];
-        for x in &a {
-            let mut corner = 0;
-            for j in 0..b.len() {
-                let above = row[j + 1];
-                row[j + 1] = if *x == b[j] { corner + 1 } else { above.max(row[j]) };
-                corner = above;
-            }
-        }
-        row[b.len()] as f64 / a.len() as f64
     }
 
     #[test]
@@ -532,9 +517,9 @@ mod tests {
 
     #[test]
     fn an_amateur_through_the_receiver() {
-        // 170 Hz, 45.45 bit/s; in the lower sideband the mark is above; Morse is heard 700 Hz above the dial
+        // 170 Hz, 45.45 bit/s; in the lower sideband the mark is above; in CW what is on the dial is heard at 700 Hz
         let fs = 240e3;
-        for (mode, mark, space) in [(Mode::Usb, 1_600.0, 1_430.0), (Mode::Lsb, -1_600.0, -1_430.0), (Mode::Cw, 760.0, 590.0)] {
+        for (mode, mark, space) in [(Mode::Usb, 1_600.0, 1_430.0), (Mode::Lsb, -1_600.0, -1_430.0), (Mode::Cw, 60.0, -110.0)] {
             let mut tx = Sender::new(AMATEUR, 45.45, 30e3 + mark, 30e3 + space, fs);
             let x: Vec<Complex32> = tx.next((26.0 * fs) as usize).iter().map(|&p| Complex32::from_polar(0.2, p as f32)).collect();
             let mut x = drift(&x, 15.0);

@@ -42,7 +42,7 @@ impl Mode {
     }
 }
 
-/// Pitch of a CW tone in the speaker, Hz.
+/// Pitch in the speaker of a CW station on the dial's frequency, Hz.
 const CW_PITCH: f64 = 700.0;
 
 pub struct Receiver {
@@ -102,6 +102,8 @@ impl Receiver {
             Mode::Cw => CW_PITCH,
             _ => 0.0,
         };
+        // the dial shows where the station is, so what is mixed down to zero is a tone's pitch below it
+        let offset_hz = if mode == Mode::Cw { offset_hz - CW_PITCH } else { offset_hz };
         Self {
             mode,
             mixer: Mixer::new(offset_hz, fs),

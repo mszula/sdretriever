@@ -964,7 +964,7 @@ export class Inventory {
     await this.updateVisit(this.visit!, { last: Date.now(), navtex });
   }
 
-  /** Texts of radioteletype of the visit, as they stand. */
+  /** Texts of the visit that were read while listening, as they stand. */
   async saveTeletype(teletype: TeletypeText[]) {
     await this.updateVisit(this.visit!, { last: Date.now(), teletype });
   }

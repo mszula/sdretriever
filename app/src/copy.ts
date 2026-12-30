@@ -85,7 +85,7 @@ const isHfdl = (x: unknown) =>
   listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
 const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isNavtex = (x: unknown) => isRow(x) && (x.id === null || isText(x.id)) && isText(x.text) && [x.hz, x.chars, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
-const isTeletype = (x: unknown) => isRow(x) && isText(x.text) && [x.hz, x.baud, x.shift, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
+const isTeletype = (x: unknown) => isRow(x) && isText(x.text) && maybe(x.kind, isText) && [x.hz, x.baud, x.shift, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
 const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every(isNumber) && [x.first, x.last].every(isTime);
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));

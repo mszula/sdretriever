@@ -36,7 +36,7 @@ export type Visit = {
   timecode?: TimecodeHeard[];
   /** What coast stations broadcast to ships (NAVTEX), the latest first. */
   navtex?: NavtexMessage[];
-  /** Radioteletype read while it was listened to, the latest first. */
+  /** Radioteletype and Morse read while it was listened to, the latest first. */
   teletype?: TeletypeText[];
   /** Radio amateurs heard in FT8, FT4 and WSPR, the latest first. */
   hams?: HamStation[];

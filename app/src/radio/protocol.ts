@@ -181,9 +181,9 @@ export type FromRadio =
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
-  /** Radioteletype on the channel listened to, as it stands: the text began `at` (ms since the epoch), and the middle
-   *  between its tones is at `stationHz`. */
-  | { type: "teletype"; freqHz: number; stationHz: number; at: number; text: RttyText }
+  /** Texts on the channel listened to, as they stand: each began `at` (ms since the epoch), and its tone, or the middle
+   *  between its tones, is at `stationHz`. */
+  | { type: "written"; freqHz: number; texts: { stationHz: number; at: number; text: WrittenText }[] }
   /** The time that WWV or WWVH gave on the channel listened to, `age_s` ago; `id` null when its beep was not clear. */
   | { type: "timeHeard"; freqHz: number; time: WwvTime }
   /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
@@ -2034,8 +2034,11 @@ export type GsmReport = {
   seconds: number;
 };
 
-/** dsp/src/rtty.rs: Text. `middle_hz` is in the sound; `text` has `*` for each of the `lost` letters, `open` while more may come. */
-export type RttyText = { id: number; baud: number; shift_hz: number; middle_hz: number; text: string; lost: number; age_s: number; open: boolean };
+/** What a text may be sent in. */
+export type WrittenKind = "rtty" | "morse";
+
+/** dsp/src/written.rs: Text. `middle_hz` is in the sound; `text` has `*` for each of the `lost` letters, `open` while more may come. */
+export type WrittenText = { id: number; kind: WrittenKind; baud: number; shift_hz: number; middle_hz: number; text: string; lost: number; age_s: number; open: boolean };
 
 /** dsp/src/same.rs: Alert. The header of a warning on North America's weather radio or a broadcast station. */
 export type SameAlert = {

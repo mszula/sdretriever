@@ -1727,8 +1727,8 @@ pub struct NarrowListener {
     /// In AM: the time code of WWV and WWVH.
     wwv: Option<crate::wwv::Decoder>,
     time: Option<crate::wwv::Reading>,
-    /// In SSB and CW: radioteletype.
-    rtty: Option<crate::rtty::Decoder>,
+    /// In SSB and CW: radioteletype and Morse.
+    writer: Option<crate::written::Writer>,
 }
 
 /// Listens for the data before a warning (SAME) in what is being listened to.
@@ -1774,8 +1774,8 @@ impl NarrowListener {
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
         let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
         let sideband = matches!(m, crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw);
-        let rtty = sideband.then(|| crate::rtty::Decoder::new(rx.audio_rate));
-        Ok(Self { rx, same, atis, signed: Vec::new(), wwv, time: None, rtty })
+        let writer = sideband.then(|| crate::written::Writer::new(rx.audio_rate));
+        Ok(Self { rx, same, atis, signed: Vec::new(), wwv, time: None, writer })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1791,18 +1791,20 @@ impl NarrowListener {
         if let Some(d) = &mut self.wwv {
             self.time = d.push(&sound).or(self.time.take());
         }
-        if let Some(d) = &mut self.rtty {
+        if let Some(d) = &mut self.writer {
             d.push(&sound);
         }
         sound
     }
 
-    /// The next text of radioteletype that has ended (`rtty::Text`), or with `coming` the one that is coming in; undefined
+    /// The texts (`written::Text`) that have ended since the last call, and with `coming` those that are coming in; undefined
     /// for none.
-    pub fn take_text(&mut self, coming: bool) -> Result<JsValue, JsValue> {
-        let Some(d) = &mut self.rtty else { return Ok(JsValue::UNDEFINED) };
-        let Some(t) = d.take().or_else(|| d.text().filter(|_| coming)) else { return Ok(JsValue::UNDEFINED) };
-        t.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    pub fn take_texts(&mut self, coming: bool) -> Result<JsValue, JsValue> {
+        let texts = self.writer.as_mut().map(|d| d.take(coming)).unwrap_or_default();
+        if texts.is_empty() {
+            return Ok(JsValue::UNDEFINED);
+        }
+        texts.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// The time that a station gave since the last call (`wwv::Reading`), undefined for none.
@@ -1821,9 +1823,9 @@ impl NarrowListener {
         self.same.take()
     }
 
-    /// The listening is over: a text that is coming in ends here.
+    /// The listening is over: the texts that are coming in end here.
     pub fn end(&mut self) {
-        if let Some(d) = &mut self.rtty {
+        if let Some(d) = &mut self.writer {
             d.end();
         }
     }
@@ -1881,6 +1883,36 @@ impl RttyTransmitter {
 
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
         let x: Vec<Complex32> = self.inner.next(samples).iter().map(|&p| Complex32::from_polar(0.3, p as f32)).collect();
+        to_cs8(&x)
+    }
+}
+
+/// A machine that sends `text` in Morse again and again, as cs8: `words` a minute, its tone `offset_hz` from the centre.
+#[wasm_bindgen]
+pub struct MorseTransmitter {
+    inner: crate::morse::Sender,
+    /// The tone's phase, and how far it goes in a sample.
+    phase: f64,
+    step: f64,
+}
+
+#[wasm_bindgen]
+impl MorseTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(text: &str, words: f64, fs: f64, offset_hz: f64) -> MorseTransmitter {
+        MorseTransmitter { inner: crate::morse::Sender::new(text, words, fs, 0.0, || 0.0), phase: 0.0, step: std::f64::consts::TAU * offset_hz / fs }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        let x: Vec<Complex32> = self
+            .inner
+            .next(samples)
+            .iter()
+            .map(|&v| {
+                self.phase = (self.phase + self.step) % std::f64::consts::TAU;
+                Complex32::from_polar(0.3 * v, self.phase as f32)
+            })
+            .collect();
         to_cs8(&x)
     }
 }

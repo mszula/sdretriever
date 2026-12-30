@@ -1,14 +1,19 @@
-// Radioteletype (RTTY) read while it is listened to (dsp/src/rtty.rs): weather services and radio amateurs.
-import type { RttyText } from "./radio/protocol.ts";
+// Texts read while they are listened to (dsp/src/written.rs): radioteletype (RTTY) of weather services and radio amateurs,
+// and Morse.
+import type { WrittenKind, WrittenText } from "./radio/protocol.ts";
 
 /** Where the German weather service sends text for ships on long and short waves, the middle between its two tones. */
 export const TELETYPE_HZ = [147.3e3, 4583e3, 7646e3, 10_100.8e3, 11_039e3, 14_467.3e3];
 /** The dial is this far below, so that both tones are in the middle of the upper sideband. */
 export const TELETYPE_DIAL_HZ = -1500;
+/** Where radio amateurs' beacons around the world take turns, ten seconds each (NCDXF/IARU International Beacon Project). */
+export const BEACONS_HZ = [14.1e6, 18.11e6, 21.15e6, 24.93e6, 28.2e6];
 
 /** Times in ms since the epoch. */
 export type TeletypeText = {
-  /** The middle between the station's tones, to 100 Hz. */
+  /** What it was sent in; radioteletype when it isn't there. */
+  kind?: WrittenKind;
+  /** The middle between the station's tones to 100 Hz, or its only tone to 10 Hz. */
   hz: number;
   text: string;
   at: number;
@@ -22,6 +27,14 @@ export type TeletypeText = {
 const KEEP = 100;
 /** A text shorter than this says nothing: the first letters of one to come, or what is left of one that ended. */
 const SHORT = 10;
+/** A station drifts, and others are at least so far from it. */
+const APART_HZ = 20;
+
+/** What a text was sent in, by its name. */
+export const kindOf = (t: Pick<TeletypeText, "kind">) => ({ rtty: "RTTY", morse: "Morse" })[t.kind ?? "rtty"];
+
+/** How many words a minute that many dots a second are. */
+export const wordsAMinute = (baud: number) => Math.round(1.2 * baud);
 
 /** Two lists as one, the latest first. */
 export function joinTeletype(old: TeletypeText[], now: TeletypeText[]): TeletypeText[] {
@@ -33,10 +46,13 @@ export function joinTeletype(old: TeletypeText[], now: TeletypeText[]): Teletype
   return [...all.values()].sort((a, b) => b.at - a.at || a.hz - b.hz).slice(0, KEEP);
 }
 
-/** Adds a text as it stands, begun `at`; null: there is nothing to add yet. */
-export function addTeletype(old: TeletypeText[] | undefined, t: RttyText, hz: number, at: number, now: number): TeletypeText[] | null {
-  if (t.text.length < SHORT) return null;
-  return joinTeletype(old ?? [], [{ hz: Math.round(hz / 100) * 100, text: t.text, at, last: now, baud: t.baud, shift: t.shift_hz, lost: t.lost }]);
+/** Adds a text as it stands, begun `at`; the list as it was when there is nothing to add yet. */
+export function addTeletype<T extends TeletypeText[] | undefined>(old: T, t: WrittenText, hz: number, at: number, now: number): TeletypeText[] | T {
+  if (t.text.length < SHORT) return old;
+  const step = t.kind === "rtty" ? 100 : 10;
+  const place = old?.find((o) => o.at === at && Math.abs(o.hz - hz) < Math.max(step, APART_HZ))?.hz ?? Math.round(hz / step) * step;
+  const kind = t.kind === "rtty" ? {} : { kind: t.kind };
+  return joinTeletype(old ?? [], [{ ...kind, hz: place, text: t.text, at, last: now, baud: t.baud, shift: t.shift_hz, lost: t.lost }]);
 }
 
 /** The end of a text, for one line. */

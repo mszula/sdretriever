@@ -279,10 +279,25 @@ test("teletype, while listening to it", { skip }, async () => {
   station.free();
   host.send({ type: "listen", freqHz: 7644.5e3, settings: { mode: "usb", bandwidthHz: 2_700, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
   for (;;) {
-    const { freqHz, stationHz, text } = await host.post("teletype", 60_000);
+    const { freqHz, texts } = await host.post("written", 60_000);
+    const [{ stationHz, text }] = texts;
     if (text.open) continue;
     assert.deepEqual([freqHz, Math.round(stationHz / 100) * 100, text.shift_hz, text.baud], [7644.5e3, 7646e3, 450, 50]);
     assert.match(text.text, /FORECAST: WEST 5 TO 6\nNNNN$/);
+    break;
+  }
+});
+
+test("Morse, while listening to it", { skip }, async () => {
+  const station = new dsp.MorseTransmitter("CQ CQ DE Q0TEST Q0TEST K\n", 22, 48_000, 11e3);
+  await play({ centerHz: 14.01e6, sampleRate: 48_000, format: "ci8", samples: station.next(25 * 48_000) });
+  station.free();
+  host.send({ type: "listen", freqHz: 14_020.9e3, settings: { mode: "cw", bandwidthHz: 500, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  for (;;) {
+    const { texts } = await host.post("written", 60_000);
+    const { stationHz, text } = texts[0];
+    if (!text.text.includes("DE Q0TEST Q0TEST K")) continue;
+    assert.deepEqual([texts.length, text.kind, Math.round(stationHz / 10) * 10, Math.round(1.2 * text.baud)], [1, "morse", 14_021e3, 22]);
     break;
   }
 });
@@ -317,8 +332,8 @@ test("radio amateurs in a narrow recording", { skip }, async () => {
   const [freqHz] = hamsStops(opened);
   assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz);
   host.send({ type: "hams", freqHz });
-  const { summary } = await host.post("hams", 60_000, (m) => m.summary.read >= 3);
-  assert.ok(summary.stations.every((s) => s.mode === "ft8" && s.dial_hz === 14_074e3), JSON.stringify(summary));
+  const { summary } = await host.post("hams", 60_000, (m) => new Set(m.summary.stations.map((s) => s.mode)).size > 1);
+  assert.ok(summary.stations.every((s) => s.dial_hz === (s.mode === "ft4" ? 14_080e3 : 14_074e3)), JSON.stringify(summary));
 });
 
 test("once its clock is known, its frequencies are on the true scale", { skip }, async () => {

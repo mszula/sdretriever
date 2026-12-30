@@ -367,7 +367,7 @@ export type Listening = {
   signed?: { ship: string; country: string | null; at: number };
   /** The clock of WWV or WWVH, as it was read last. */
   clock?: TimecodeHeard;
-  /** The end of the teletype that is coming in. */
+  /** The end of the text that is coming in. */
   typed?: string;
   /** The whole airband: the channel that plays, Hz. */
   air?: number | null;
@@ -2053,12 +2053,17 @@ class Store {
         }
         break;
       }
-      case "teletype": {
+      case "written": {
         const l = this.snap.listening;
-        if (l?.radio === id && l.freqHz === m.freqHz) this.set({ listening: { ...l, typed: m.text.open ? lastWords(m.text.text) : undefined } });
-        // the last one comes after the listening
-        const teletype = addTeletype(this.inventory.visit?.teletype, m.text, m.stationHz, m.at, Date.now());
-        if (!teletype) break;
+        if (l?.radio === id && l.freqHz === m.freqHz) {
+          // of several stations the one nearest to the dial
+          const [nearest] = m.texts.filter((t) => t.text.open).sort((a, b) => Math.abs(a.stationHz - l.freqHz) - Math.abs(b.stationHz - l.freqHz));
+          this.set({ listening: { ...l, typed: nearest && lastWords(nearest.text.text) } });
+        }
+        // the last ones come after the listening
+        const before = this.inventory.visit?.teletype;
+        const teletype = m.texts.reduce((all, t) => addTeletype(all, t.text, t.stationHz, t.at, Date.now()), before);
+        if (!teletype || teletype === before) break;
         void this.inventory.saveTeletype(teletype);
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         break;

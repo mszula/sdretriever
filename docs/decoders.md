@@ -853,7 +853,8 @@ real one.
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
 | The signal of distress beacons that rescuers home in on, 121.5 and 243 MHz: that there is one | `homing.rs` | |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
-| Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `rtty -- FILE.cs8 2.4 298.5e3 usb` |
+| Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
+| Morse: what radio amateurs, their beacons and other stations send with one tone, up to six at once | `morse.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
 | NAVTEX on 490, 518 and 4209.5 kHz, and safety information in the same form on eight channels from 4210 kHz to 26.1 MHz: the messages of coast stations to all ships | `navtex.rs` | `navtex -- FILE.cs8 0.504 96e3` |
@@ -1009,6 +1010,26 @@ kept, so the text begins before the station was recognised. On synthetic signals
 2 dB under the noise in 3 kHz, and 4 dB under it none is read. In a public recording of long waves the service's 147.3 kHz
 gave a minute and a half of weather reports without a letter lost, and three other places of it and eight of a recording
 of short waves gave nothing. Codes that correct errors (SITOR, except for NAVTEX) and faster ones aren't read.
+
+Morse is a tone that comes and goes, and most of it is sent by hand. `morse.rs` listens to the same sound as `rtty.rs`, to
+up to six stations in it, each with its own tone and speed (6 to 46 words a minute). It doesn't cut the tone into pieces
+and look them up: it looks for the text that explains all of it best, a path through the letters of the code (ITU-R
+M.1677-1) in steps of a sixth of a dot, where every dot, dash and silence may be somewhat longer or shorter than it should
+be. A dash is measured whole, with its phase, so a station may be weaker than an ear can follow. How strong a station is
+comes from the moments around, so a fade to a quarter in five seconds costs nothing.
+
+The code has no parity, and any tone that comes and goes can be cut into letters: T, E, M and O above all. So a station has
+to prove itself before anything is written: ten letters whose dots and dashes keep to their lengths, or four from a
+machine, which keeps to them exactly, silence between them, and hardly any tone two units long, which other data has as
+often as one. On synthetic signals sent by a steady hand at 12 to 20 words a minute, 96 letters in a hundred are right with
+the station 6 dB under the noise in 3 kHz, and about 90 at 10 dB under it. A machine at 40 words a minute is read as well at
+6 dB under the noise and not at all at 10 dB under it. An uneven hand costs more: at 28 words a minute the first seconds are
+lost already at 0 dB. Noise, a voice, a carrier, and tones and pairs of tones keyed at random gave no letters.
+
+The International Beacon Project (NCDXF and IARU) has eighteen beacons around the world that take turns on five
+frequencies, ten seconds each: a call sign at 22 words a minute, then four tones of a second, at 100 W, 10 W, 1 W and
+0.1 W. A tone longer than a dash is written as —. The text is that of one frequency, so the beacons stand in it one under
+another.
 
 Radio amateurs reach other continents with a few watts by sending slowly and with a strong code. FT8 is a message of 77
 bits in 13 s, eight tones 6.25 Hz apart, an LDPC code and a CRC of 14 bits; everybody on a band is within 3 kHz, one

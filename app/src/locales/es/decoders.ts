@@ -356,8 +356,11 @@ export const decoders: Dict = {
 
   // components/Teletype.tsx, Receiver.tsx
   "Ship {name}": "Barco {name}",
-  "Teletype (RTTY)": "Teletipo (RTTY)",
-  "The German weather service sends forecasts for ships this way, and radio amateurs talk. What you listen to in USB, LSB or CW is written down here.": "Así envía el servicio meteorológico alemán los pronósticos para barcos y conversan los radioaficionados. Lo que escuchas en USB, LSB o CW se escribe aquí.",
+  "Teletype and Morse": "Teletipo y morse",
+  "What you listen to in USB, LSB or CW is written down here.": "Lo que escuchas en USB, LSB o CW se escribe aquí.",
+  "The German weather service sends forecasts for ships as teletype (RTTY):": "El servicio meteorológico alemán envía los pronósticos para barcos por teletipo (RTTY):",
+  "Radio amateurs’ beacons around the world take turns in Morse, ten seconds each:": "Las balizas de radioaficionados de todo el mundo se turnan en morse, diez segundos cada una:",
+  "{n} words a minute": "{n} palabras por minuto",
   "{n} earlier text": { one: "{n} texto anterior", many: "{n} de textos anteriores", other: "{n} textos anteriores" },
   "{n} character lost": { one: "{n} carácter perdido", many: "{n} de caracteres perdidos", other: "{n} caracteres perdidos" },
 

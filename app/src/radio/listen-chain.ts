@@ -3,7 +3,7 @@
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
 import { FmListener, HdRadioListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { RdsClient } from "./rds-client.ts";
-import type { FromRadio, ListenSettings, RttyText, SameAlert, WwvTime } from "./protocol.ts";
+import type { FromRadio, ListenSettings, SameAlert, WrittenText, WwvTime } from "./protocol.ts";
 
 const CHUNK_S = 0.1;
 const STATUS_MS = 250;
@@ -12,17 +12,15 @@ const CW_TONE_HZ = 700;
 /** How often a text that is coming in is passed on. */
 const TEXT_MS = 1000;
 
-/** When something of a decoder's began, by its id: the same each time it is told of. */
-class Beginning {
-  private id = 0;
-  private at = 0;
+/** When the texts of a decoder began, by their ids: the same each time one is told of. */
+class Beginnings {
+  private readonly at = new Map<number, number>();
 
-  of(x: { id: number; age_s: number }): number {
-    if (x.id !== this.id) {
-      this.id = x.id;
-      this.at = Math.round(Date.now() - x.age_s * 1000);
-    }
-    return this.at;
+  of(x: { id: number; age_s: number; open: boolean }): number {
+    const at = this.at.get(x.id) ?? Math.round(Date.now() - x.age_s * 1000);
+    if (x.open) this.at.set(x.id, at);
+    else this.at.delete(x.id);
+    return at;
   }
 }
 
@@ -32,7 +30,7 @@ export class ListenChain {
   private pendingLen = 0;
   private lastStatus = 0;
   private lastText = 0;
-  private textBegan = new Beginning();
+  private textsBegan = new Beginnings();
   /** The stream holds the station's HD Radio sidebands, if it has any. */
   private hd = false;
   private readonly fs: number;
@@ -99,7 +97,7 @@ export class ListenChain {
       return true;
     }
     this.l = this.make();
-    this.textBegan = new Beginning();
+    this.textsBegan = new Beginnings();
     return true;
   }
 
@@ -134,19 +132,16 @@ export class ListenChain {
     }
   }
 
-  /** Passes on the texts of radioteletype that have ended, and now and then the one that is coming in. */
+  /** Passes on the texts that have ended, and now and then those that are coming in. */
   private texts(l: NarrowListener) {
     const now = performance.now();
     const due = now - this.lastText > TEXT_MS;
     if (due) this.lastText = now;
-    for (;;) {
-      const text = l.take_text(due) as RttyText | undefined;
-      if (!text) return;
-      const { mode } = this.settings;
-      const stationHz = this.freqHz + (mode === "lsb" ? -text.middle_hz : mode === "cw" ? text.middle_hz - CW_TONE_HZ : text.middle_hz);
-      this.post({ type: "teletype", freqHz: this.freqHz, stationHz, at: this.textBegan.of(text), text });
-      if (text.open) return;
-    }
+    const texts = l.take_texts(due) as WrittenText[] | undefined;
+    if (!texts) return;
+    const { mode } = this.settings;
+    const place = (tone: number) => this.freqHz + (mode === "lsb" ? -tone : mode === "cw" ? tone - CW_TONE_HZ : tone);
+    this.post({ type: "written", freqHz: this.freqHz, texts: texts.map((text) => ({ stationHz: place(text.middle_hz), at: this.textsBegan.of(text), text })) });
   }
 
   private flush() {
