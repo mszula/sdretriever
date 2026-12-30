@@ -23,7 +23,7 @@ import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { faxCharts, meteorPass, sstvPictures } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, NavtexSummary, SarsatSummary, Sonde, TimecodeSummary, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio } from "./protocol.ts";
+import type { AcarsSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, NavtexSummary, SarsatSummary, Sonde, TimecodeSummary, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -689,8 +689,35 @@ const CALLS = ["Q0AA!", "Q1BBB>Q2CC", "Q2CC>Q1BBB", "Q5EE>@?@:NET AT 18 UTC"];
 /** VHF channel 10, where a barge talks and signs what it says (ATIS). */
 const INLAND_HZ = 156.5e6;
 
+/** What the demo's short waves have at a frequency, and where: WWV, a weather service's teletype, beacons, amateurs who
+ *  type, and stations that link themselves. */
+function onShortWaves(freqHz: number, mode: ListenSettings["mode"]): { kind: "wwv" | WrittenKind; hz: number } | undefined {
+  const near = (kind: "wwv" | WrittenKind, all: readonly number[], withinHz = 1e3, dialHz = 0) => {
+    const hz = all.find((hz) => Math.abs(hz + dialHz - freqHz) < withinHz);
+    return hz === undefined ? undefined : { kind, hz };
+  };
+  if (mode === "am") return near("wwv", WWV_HZ, 5e3);
+  if (mode === "cw") return near("morse", BEACONS_HZ);
+  if (mode !== "usb") return undefined;
+  return near("psk", PSK_DIAL_HZ) ?? near("ale", ALE_DIAL_HZ) ?? near("rtty", TELETYPE_HZ, 1e3, TELETYPE_DIAL_HZ);
+}
+
+/** Those stations on the air, `at` so many Hz from the centre. */
+function transmitter(kind: "wwv" | WrittenKind, fs: number, at: number) {
+  if (kind === "wwv") return new WwvTransmitter("WWV", fs, at, Date.now() / 1000);
+  if (kind === "morse") return new MorseTransmitter(BEACONS, 22, fs, at);
+  if (kind === "psk") return new PskTransmitter(TYPED.map(([text]) => text), 31.25, fs, Float64Array.from(TYPED, ([, hz]) => at + hz));
+  if (kind === "ale") return new AleTransmitter(CALLS, 3, fs, at);
+  return new RttyTransmitter(FORECAST, 50, 450, fs, at);
+}
+/** Which of them is on the air. */
+let onAir: ReturnType<typeof onShortWaves>;
+
 function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) {
-  if (chain?.retune(freqHz, settings)) {
+  // the demo has one station on the air, so another one in the same band has to come on first
+  const next = onShortWaves(freqHz, settings.mode);
+  const another = next && (next.kind !== onAir?.kind || next.hz !== onAir.hz);
+  if (!another && chain?.retune(freqHz, settings)) {
     post({ type: "listening", freqHz });
     return;
   }
@@ -730,21 +757,8 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   const nearest = fmStations().sort((a, b) => Math.abs(a.e.mhz * 1e6 - freqHz) - Math.abs(b.e.mhz * 1e6 - freqHz))[0];
   // a few seconds at +300 kHz, played in a loop at real-time pace: the nearest FM station for wide FM, keyed AM
   // voice for the rest (the demo has nothing else to synthesise)
-  // WWV, a weather service's teletype, beacons, amateurs who type, and stations that link themselves
-  const wwv = settings.mode === "am" ? WWV_HZ.find((hz) => Math.abs(hz - freqHz) < 5e3) : undefined;
-  const teletype = settings.mode === "usb" ? TELETYPE_HZ.find((hz) => Math.abs(hz + TELETYPE_DIAL_HZ - freqHz) < 1e3) : undefined;
-  const beacons = settings.mode === "cw" ? BEACONS_HZ.find((hz) => Math.abs(hz - freqHz) < 1e3) : undefined;
-  const typed = settings.mode === "usb" ? PSK_DIAL_HZ.find((hz) => Math.abs(hz - freqHz) < 1e3) : undefined;
-  const calls = settings.mode === "usb" ? ALE_DIAL_HZ.find((hz) => Math.abs(hz - freqHz) < 1e3) : undefined;
-  const tx = wwv
-    ? new WwvTransmitter("WWV", fs, 300e3 + wwv - freqHz, Date.now() / 1000)
-    : beacons
-      ? new MorseTransmitter(BEACONS, 22, fs, 300e3 + beacons - freqHz)
-      : typed
-        ? new PskTransmitter(TYPED.map(([text]) => text), 31.25, fs, Float64Array.from(TYPED, ([, hz]) => 300e3 + typed + hz - freqHz))
-        : calls
-          ? new AleTransmitter(CALLS, 3, fs, 300e3 + calls - freqHz)
-          : teletype && new RttyTransmitter(FORECAST, 50, 450, fs, 300e3 + teletype - freqHz);
+  onAir = next;
+  const tx = next && transmitter(next.kind, fs, 300e3 + next.hz - freqHz);
   const buf =
     settings.mode === "wfm"
       ? synth_fm(fs, 4, Float64Array.from([300e3]), Uint32Array.from([nearest.i]), 7)
