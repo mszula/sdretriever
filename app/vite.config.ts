@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -83,6 +84,15 @@ function visits(site?: string): Plugin {
   };
 }
 
+// Where the build goes, for the hashes of the files kept offline
+let dist = "";
+const outDir: Plugin = {
+  name: "sdretriever-out-dir",
+  configResolved({ root, build }) {
+    dist = resolve(root, build.outDir);
+  },
+};
+
 const site = process.env.SITE_URL?.replace(/\/+$/, "");
 
 export default defineConfig({
@@ -93,6 +103,7 @@ export default defineConfig({
     licences,
     visits(site),
     staticLanding(site),
+    outDir,
     VitePWA({
       // a new version waits for the right moment, and src/updates.ts registers the service worker
       registerType: "prompt",
@@ -122,6 +133,16 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 8_000_000,
         // from the first visit on, so that a version published meanwhile takes no files away from it
         clientsClaim: true,
+        // for a file that isn't there, as in the middle of publishing, the server sends index.html and says it is fine.
+        // Kept in place of a translation, it would leave the interface in English at every visit until the next version.
+        // With its hash known, the service worker refuses it, and the next visit tries again
+        manifestTransforms: [
+          (files) => ({
+            manifest: files.map((f) =>
+              f.url.startsWith("assets/") ? { ...f, integrity: `sha256-${createHash("sha256").update(readFileSync(join(dist, f.url))).digest("base64")}` } : f,
+            ),
+          }),
+        ],
         // the service worker answers every other address with the app
         navigateFallbackDenylist: [/\/licences\.txt$/, /\/version\.json$/],
       },
