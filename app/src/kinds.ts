@@ -35,6 +35,11 @@ export function kindIn(r: Pick<Identified, "classification" | "ism">): string | 
   return confirmedAt({ ...r.classification, at: 1, ism: { devices } }) === null ? null : r.classification.class;
 }
 
+/** All that decoders read in a capture: the signal, and the devices heard beside it. */
+export function kindsIn(r: Pick<Identified, "classification" | "ism">): string[] {
+  return [...new Set([kindIn(r), ...(r.ism ?? []).map(deviceKind)].filter((k) => k !== null))];
+}
+
 function deviceKind(ev: IsmEvent): string | null {
   if (ev.model === PULSES) return null;
   if (ev.model === FANET) return "fanet";

@@ -20,7 +20,8 @@ import { CALM_MS, foundInWhole, keysOf, lookProgress, needsCapture, nextCaptures
 import { PortaPack, type PortaPackState } from "./portapack.ts";
 import { openRecording as readRecording } from "./recordings.ts";
 import { firstBytes, KeptRecordings, type Kept } from "./kept.ts";
-import { kindIn, kindLabel, kindsHeard, personal } from "./kinds.ts";
+import { readNow, readPicked, type Picked } from "./announce.ts";
+import { kindIn, kindLabel, kindsHeard, kindsIn, personal } from "./kinds.ts";
 import { recordingName, sigmfArchive, type RecordingInfo } from "./sigmf.ts";
 import { SoundTape } from "./sound.ts";
 import { overlay, regrid, sameGrid } from "./spectrum.ts";
@@ -669,6 +670,8 @@ export type Snapshot = {
   /** Keep a recording of each kind of signal from when it is first read. `keptFull`: there is no more room for them. */
   keepFirst: boolean;
   keptFull: boolean;
+  /** The kinds of signals to notify the user of (announce.ts). */
+  announced: string[];
   /** Speaker volume, 0–1. */
   volume: number;
   tracking: Tracking | null;
@@ -702,6 +705,7 @@ const REGION_KEY = "sdretriever.region";
 const RECOGNITION_KEY = "sdretriever.recognition";
 const SKIP_KNOWN_KEY = "sdretriever.skipKnown";
 const KEEP_FIRST_KEY = "sdretriever.keepFirst";
+const ANNOUNCED_KEY = "sdretriever.announced";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
 /** Set once a radio has been used here: it may open again by itself, so index.html waits before it shows the landing page. */
@@ -754,6 +758,9 @@ class Store {
   private readonly keptFiles = new KeptRecordings();
   /** The kinds of signals that have a recording, or are about to. */
   private readonly keptKinds = new Set<string>();
+  /** The kinds in `announced`, with when each was last read, and when that was last stored. */
+  private picked: Picked = readPicked(typeof localStorage !== "undefined" ? localStorage.getItem(ANNOUNCED_KEY) : null);
+  private pickedSavedAt = 0;
   private nextRecordingId = 1_000_000;
   /** Captures handed to a radio's recognition worker and not answered yet: their target keys, since when, and the clock
    *  correction they were tuned with, ppm. */
@@ -809,6 +816,7 @@ class Store {
     justKept: [],
     keepFirst: typeof localStorage !== "undefined" && localStorage.getItem(KEEP_FIRST_KEY) === "on",
     keptFull: false,
+    announced: [],
     volume: Number(localStorage.getItem(VOLUME_KEY) ?? 0.8),
     tracking: null,
     sensing: null,
@@ -836,6 +844,7 @@ class Store {
 
   async init() {
     this.audio.setVolume(this.snap.volume);
+    this.set({ announced: Object.keys(this.picked) });
     await this.inventory.open();
     this.journal = await this.inventory.recentEvents(JOURNAL_KEEP);
     this.updateRegion();
@@ -1341,7 +1350,9 @@ class Store {
     // an error stays on the radio's line until it works again, not for good: a stall it recovered from or a
     // failed capture would otherwise hide that it plays or decodes now
     if (r.status === "error" && alive(m)) this.setRadio(id, { status: "ready", error: undefined });
-    if (this.keepsFirst(id)) for (const kind of kindsHeard(m)) this.keepLastFor(id, kind);
+    const kinds = kindsHeard(m);
+    if (this.keepsFirst(id)) for (const kind of kinds) this.keepLastFor(id, kind);
+    this.announce(kinds, this.sessionHz(id));
     switch (m.type) {
       case "opened":
         this.setRadio(id, { status: "ready", name: radioName(id, m.name), detail: m.detail, minHz: m.minHz, maxHz: m.maxHz, gap: m.gap, lna: m.lna });
@@ -1865,6 +1876,7 @@ class Store {
       if (m.failed) this.restartIdentifier(id, m.id);
       else this.analyzing.delete(m.id);
       if (m.cs8 && a) this.keepRead(id, m.results, a.capture, m.cs8);
+      if (a) for (const r of m.results) this.announce(kindsIn(r), r.channel_hz ?? r.freq_hz ?? a.capture.targets.find((t) => t.key === r.key)?.freqHz ?? a.capture.centerHz);
       if (!elsewhere) {
         this.applying++;
         void this.applyIdentified(m.results, id, a?.ppm ?? null).finally(() => this.applying--);
@@ -3654,6 +3666,32 @@ class Store {
     }
   }
 
+  // ---------- notifications by kind ----------
+
+  setAnnounced(kind: string, on: boolean) {
+    const { [kind]: _gone, ...rest } = this.picked;
+    this.picked = on ? { ...rest, [kind]: 0 } : rest;
+    localStorage.setItem(ANNOUNCED_KEY, JSON.stringify(this.picked));
+    this.set({ announced: Object.keys(this.picked) });
+    // the settings say when the answer is no
+    if (on && whyNoNotice() === null && Notification.permission === "default") void Notification.requestPermission().then(() => this.set({ announced: Object.keys(this.picked) }));
+  }
+
+  /** Kinds of signals that a decoder has just read at `hz`: the picked ones that were silent for long are news. */
+  private announce(kinds: string[], hz: number | null) {
+    // a recording is not on the air
+    if (!kinds.length || this.snap.playback) return;
+    const now = Date.now();
+    const { news, picked } = readNow(this.picked, kinds, now);
+    if (picked === this.picked) return;
+    this.picked = picked;
+    for (const kind of news) notify(tr("Heard: {name}", { name: kindLabel(kind) }), hz === null ? "" : freqText(hz), `sdretriever-${kind}`);
+    // nor does the demo silence what is
+    if (isDemo() || (!news.length && now - this.pickedSavedAt < 60_000)) return;
+    this.pickedSavedAt = now;
+    localStorage.setItem(ANNOUNCED_KEY, JSON.stringify(picked));
+  }
+
   /** Sets one of the user's flags on a signal; asking to watch one also asks for notifications. */
   async setFlag(id: number, flag: Flag, on: boolean) {
     if (flag === "watch" && on && typeof Notification !== "undefined" && Notification.permission === "default") {
@@ -4039,10 +4077,22 @@ function freqText(hz: number): string {
   return hz >= 1e9 ? `${num(hz / 1e9, 4)} GHz` : `${num(hz / 1e6, 3)} MHz`;
 }
 
-/** A system notification, when the user allowed them (asked for when they first watch a signal). */
+/** Why there can be no notifications, in words; null: there can. */
+export function whyNoNotice(): string | null {
+  if (typeof Notification === "undefined") return tr("This browser doesn't show notifications.");
+  return Notification.permission === "denied" ? tr("Notifications are blocked in the browser.") : null;
+}
+
+/** A system notification, when the user allowed them (asked for when they first watch a signal or pick a kind). */
 function notify(title: string, body: string, tag: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  new Notification(title, { body, tag, icon: "/icon.svg" });
+  const options = { body, tag, icon: "/icon.svg" };
+  try {
+    new Notification(title, options);
+  } catch {
+    // on Android only a service worker may show one
+    void navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, options));
+  }
 }
 
 /** A narrow carrier where base stations transmit (850, 900, 1800, 1900 MHz): possibly a GSM broadcast carrier

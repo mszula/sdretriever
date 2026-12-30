@@ -10,7 +10,9 @@ import type { RadioId, ScanSettings } from "../radio/protocol.ts";
 import { lnaSteps, RADIOS, sweepsFrom } from "../radio/radios.ts";
 import { nearestStep } from "../radio/spec.ts";
 import { aprsHz, regionById, REGIONS, type RegionId } from "../region.ts";
-import { store, useStore, type RadioState } from "../store.ts";
+import { COMING } from "../announce.ts";
+import { kindLabel } from "../kinds.ts";
+import { store, useStore, whyNoNotice, type RadioState } from "../store.ts";
 import { KeptText } from "./Receiver.tsx";
 import { setTheme, themeChoice, type Theme } from "../theme.ts";
 import { Button, Checkbox, Field, IconButton, Key, KeyGroup, Part, Select, SliderField, Switch, Why } from "./ui.tsx";
@@ -55,6 +57,7 @@ export function SettingsPanel() {
       <Clocks radios={radios} />
       <LocationSettings />
       <GpsSettings gps={snap.gps} />
+      <Notices />
       <Recordings />
       <SavedSignals />
     </>
@@ -375,6 +378,25 @@ function SkippedBands() {
     <p className="muted">
       {bands.length ? tr("Skipping {bands} MHz.", { bands: bands.map(([a, b]) => `${Math.round(a)}–${Math.round(b)}`).join(", ") }) : tr("Nothing to skip yet.")}
     </p>
+  );
+}
+
+/** Notifications of the kinds of signals that come and go. */
+function Notices() {
+  const { announced } = useStore();
+  const why = whyNoNotice();
+  return (
+    <Part title={tr("Notifications")} note={tr("When one is heard after an hour of silence.")}>
+      <Why reason={why}>
+        <div className="kinds">
+          {COMING.map((k) => (
+            <Checkbox key={k} checked={announced.includes(k)} disabled={!!why} onChange={(e) => store.setAnnounced(k, e.target.checked)}>
+              {kindLabel(k)}
+            </Checkbox>
+          ))}
+        </div>
+      </Why>
+    </Part>
   );
 }
 

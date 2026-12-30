@@ -250,3 +250,6 @@
 .files { display: grid; gap: 10px; max-height: 60dvh; overflow-y: auto; }
 .files li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .files li > span { flex: 1 1 260px; }
+
+/* the kinds of signals to notify of */
+.kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 24px; width: 100%; }
