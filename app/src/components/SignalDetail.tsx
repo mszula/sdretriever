@@ -189,7 +189,11 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {emitter?.watched && typeof Notification !== "undefined" && Notification.permission === "denied" && (
         <p className="muted">{tr("Notifications are blocked. The journal still logs it.")}</p>
       )}
-      {entry.spur && <p className="muted">{tr("Probably the radio's own interference, not a transmitter.")}</p>}
+      {entry.comb ? (
+        <p className="muted">{tr("Not a transmitter. A power supply in the radio or near it makes this every {step}.", { step: formatFreq(entry.comb.hz) })}</p>
+      ) : (
+        entry.spur && <p className="muted">{tr("Probably the radio's own interference, not a transmitter.")}</p>
+      )}
       {!identity && !snap.recognition.enabled && <p className="muted">{tr("Recognition is turned off in Settings.")}</p>}
 
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}

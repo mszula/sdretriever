@@ -93,6 +93,7 @@ export function flagName(e: Entry): string | null {
 /** The full name of an entry, or null when nobody recognised or named it. The dial's name where it says as much. */
 export function entryName(e: Entry): string | null {
   const i = e.identity;
+  if (e.comb) return tr("Power supply interference");
   if (e.emitter?.label || e.rds?.ps.trim() || (i && (i.gsm || i.vor || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
   return i ? classLabel(i, e.rds) : null;
 }

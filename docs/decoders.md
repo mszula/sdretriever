@@ -59,8 +59,8 @@ And analysis starts after 20 HackRF sweeps: with 8, about 130 of 61,000 bins of 
 
 ### Lines of the radio's own
 
-A radio also hears itself: narrow steady lines that no transmitter sends. The list hides them behind a switch. There
-are two kinds:
+A radio also hears itself: narrow steady lines that no transmitter sends, and the noise of its power supply. The list
+hides both behind a switch. There are two kinds of lines:
 
 - Lines of the clock stay where they are however the radio is tuned. The HackRF has them on multiples of 10 MHz, and
   the detector marks them there (`Signal::clock_spur`, `clockSpurs` in `spec.ts`).
@@ -73,6 +73,16 @@ are two kinds:
 A line that a capture does find is a bare carrier, and must not pass for AM. Noise 15 dB below a carrier moves its
 envelope by 13%, as shallow AM does, but it moves the phase as much. `am_depth` in `features.rs` therefore takes what is
 in quadrature with the carrier away from what is in phase with it, and only the rest counts as modulation.
+
+A switching power supply leaves noise 50 to 300 kHz wide on every multiple of the frequency it switches at. One such
+piece alone looks like OFDM, a run of packets or a strange FM station, in the middle of the airband too. Together they
+make a comb, which nothing that transmits does. `combs.ts` in the app looks for one between 1 and 3.5 MHz among the
+signals below 250 MHz that a capture has shown and no decoder has read. It takes at least ten teeth, and a chance below
+one in a billion that signals strewn at random would fit that frequency as well: 300 scrambled scans gave no comb. The
+recordings from a HackRF One have a comb of 2.321 MHz with 21 of the 24 teeth from 107 to 160 MHz. Its converter
+(TPS62410) switches at 2.0 to 2.5 MHz by the data sheet, so that is the likely source, though nobody has measured it on
+the board. A charger near any radio would do the same, so the search does not ask which radio it is. The frequency found
+also says which of the later signals belong to the comb. A signal that a decoder read or the user named never does.
 
 ## Constellation and MER
 
