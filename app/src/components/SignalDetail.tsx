@@ -29,8 +29,10 @@ import { oddCells, oddityText } from "../odd-cells.ts";
 import { arfcnOf, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell, umtsBand, umtsCellName } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
+import { isAt } from "../channels.ts";
+import { isDvbs } from "../dvbs.ts";
 import { audible, channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
-import type { Atsc3Report, AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, UmtsCell, VorReport } from "../radio/protocol.ts";
+import type { Atsc3Report, AtscReport, DtmbReport, DvbsReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, UmtsCell, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
@@ -88,10 +90,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ism_device", "vor", "ils_loc", "ils_gs", "marker", "ndb", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
+const DATA_ONLY = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "dvbs", "dvbs2", "ism_device", "vor", "ils_loc", "ils_gs", "marker", "ndb", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "dvbs", "dvbs2", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -237,6 +239,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.atsc && <AtscBlock r={identity.atsc} freq={freq} tv={tv} />}
       {identity?.atsc3 && <Atsc3Block r={identity.atsc3} freq={freq} />}
       {identity?.dtmb && <DtmbBlock r={identity.dtmb} freq={freq} tv={tv} />}
+      {identity?.dvbs && <DvbsBlock r={identity.dvbs} tv={tv} />}
       {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
       {picture?.here && page !== (picture.fm ? "devices" : "tv") && <AnaloguePlayer p={picture.here} />}
       {identity?.vor && <VorBlock vor={identity.vor} hz={shownFreq(entry)} />}
@@ -465,10 +468,10 @@ function DrmKey({ entry }: { entry: Entry }) {
 function useTv(mux: Multiplex | null, freq: number, emitterId?: number) {
   const w = useStore().watching;
   if (!mux) return null;
-  const hz = store.tvCentre(freq);
   const { system, widthHz } = mux;
+  const hz = isDvbs(system) ? freq : store.tvCentre(freq);
   return {
-    here: w && Math.abs(w.freqHz - hz) < 1e6 ? w : null,
+    here: w && isAt({ hz, widthHz }, w.freqHz) ? w : null,
     whyNot: store.whyNotWatch(system, hz, widthHz),
     first: (mux.ts?.services ?? []).find(watchable)?.id ?? null,
     play: (service: number | null) => store.watch(system, hz, widthHz, service, emitterId),
@@ -1184,6 +1187,25 @@ function DtmbBlock({ r, freq, tv }: { r: DtmbReport; freq: number; tv: TvWatch }
         />
       )}
       <TvFooter bw={r.bandwidth_mhz} frames={joined(trn(r.frames, "{n} frame header", "{n} frame headers"), `PN${r.header}`)} names={!!d} />
+    </Reads>
+  );
+}
+
+/** DVB-S and DVB-S2: amateurs' television, or what a satellite dish's converter puts out. */
+function DvbsBlock({ r, tv }: { r: DvbsReport; tv: TvWatch }) {
+  return (
+    <Reads title={r.system}>
+      {r.generic ? <p className="muted">{tr("It carries other data than television.")}</p> : <TvServices ts={r.ts} tv={tv} />}
+      <Facts
+        rows={[
+          [tr("Network"), r.ts?.network_name],
+          [tr("Modulation"), r.modulation],
+          [tr("Code rate"), r.code_rate],
+          [tr("Symbol rate"), r.symbol_rate < 1e6 ? `${num(r.symbol_rate / 1e3, 0)} kBd` : `${num(r.symbol_rate / 1e6, 3)} MBd`],
+          [tr("Roll-off"), r.roll_off !== undefined && num(r.roll_off, 2)],
+          r.bitrate_mbps !== undefined && [tr("Bit rate"), `${num(r.bitrate_mbps, 1)} Mbit/s`],
+        ]}
+      />
     </Reads>
   );
 }

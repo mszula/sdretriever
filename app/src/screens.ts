@@ -33,7 +33,7 @@ export const SCREENS: Screen[] = [
   {
     id: "tv",
     label: msg("TV"),
-    about: msg("Terrestrial TV multiplexes with their channel numbers."),
+    about: msg("TV multiplexes: terrestrial, by satellite and of radio amateurs."),
     bands: [
       [174, 230],
       [470, 862],

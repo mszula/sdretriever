@@ -19,6 +19,8 @@ const NAMES: Record<Constellation["modulation"], string> = {
   d8psk: "D8PSK",
   sdpsk: "SDPSK",
   psk8: "8PSK",
+  apsk16: "16APSK",
+  apsk32: "32APSK",
   qam16: "16-QAM",
   qam64: "64-QAM",
   qam256: "256-QAM",

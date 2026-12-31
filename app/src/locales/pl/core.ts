@@ -312,7 +312,7 @@ export const core: Dict = {
   "TDD 2300": "TDD 2300",
   "TDWR weather radars": "radary meteo TDWR",
   "terrestrial TV DVB-T/T2": "telewizja naziemna DVB-T/T2",
-  "Terrestrial TV multiplexes with their channel numbers.": "Multipleksy telewizji naziemnej z numerem kanału.",
+  "TV multiplexes: terrestrial, by satellite and of radio amateurs.": "Multipleksy telewizji: naziemne, satelitarne i krótkofalowców.",
   "TETRA emergency services (DL)": "TETRA służby (DL)",
   "TETRA emergency services (UL)": "TETRA służby (UL)",
   "TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.": "Tu pojawią się TETRA, DMR, D-STAR, P25, DECT, pagery i statki. Włącz skan.",
@@ -504,4 +504,5 @@ export const core: Dict = {
   "Not received": "Nie odbiera",
   "It is a Blog V3": "To jest Blog V3",
   "Converter, {mhz} MHz": "Konwerter, {mhz} MHz",
+  "13 cm amateur radio": "13 cm krótkofalowcy",
 };

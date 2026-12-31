@@ -100,7 +100,7 @@ export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the
     lost >= 0.01 && tr("{pct}% of frames lost", { pct: Math.round(lost * 100) }),
     behind && tr("The computer doesn't keep up."),
     // the radio demodulates by itself and gives no samples (radio/rtl2832-dvbt.ts)
-    w.live && !RADIOS[kindOfId(w.radio) ?? DEFAULT_RADIO].features.has("tv") && tr("The spectrum waits until you finish."),
+    w.live && w.system === "dvbt" && !RADIOS[kindOfId(w.radio) ?? DEFAULT_RADIO].features.has("tv") && tr("The spectrum waits until you finish."),
     // a sound that neither the radio nor the browser decodes, or none
     !radio && st && st.streams.length > 0 && !st.scrambled && !heard && tr("Picture only, without sound."),
   ].filter(Boolean);

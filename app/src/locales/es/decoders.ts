@@ -1100,4 +1100,8 @@ export const decoders: Dict = {
   "{n} earlier": { one: "{n} anterior", other: "{n} anteriores" },
   "SSB voice": "Voz en SSB",
   "speech, {side}, pitch {hz} Hz": "voz, {side}, tono {hz} Hz",
+  "{ok} of {total} frames error-free": "{ok} de {total} tramas sin errores",
+  "It carries other data than television.": "Transporta otros datos, no televisión.",
+  "Symbol rate": "Tasa de símbolos",
+  "Roll-off": "Roll-off",
 };

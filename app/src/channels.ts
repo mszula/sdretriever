@@ -1,5 +1,6 @@
 // The TV channels and radio stations heard, across every multiplex: a list to watch or listen from and to step through,
 // as a set's channel keys do.
+import { isDvbs } from "./dvbs.ts";
 import type { TsService, TvSystem } from "./radio/protocol.ts";
 import { tvChannelAt } from "./region.ts";
 import type { Entry } from "./signals.ts";
@@ -11,7 +12,7 @@ export type Channel = {
   service: TsService;
   /** The multiplex it comes in. */
   entry: Entry;
-  /** Where to tune for it: its channel's centre. */
+  /** Where to tune for it: its channel's centre, or the carrier's own where the system has no channels. */
   hz: number;
   widthHz: number;
   system: TvSystem;
@@ -39,7 +40,8 @@ export function channelsOf(entries: Entry[], centreOf: (hz: number) => number = 
     const mux = multiplexOf(entry.identity);
     if (!mux?.ts) continue;
     const { ts, system, widthHz } = mux;
-    const hz = centreOf((entry.s.freq_lo + entry.s.freq_hi) / 2);
+    const mid = (entry.s.freq_lo + entry.s.freq_hi) / 2;
+    const hz = isDvbs(system) ? (entry.identity?.freqHz ?? mid) : centreOf(mid);
     for (const service of programmesOf(ts)) {
       // a programme is known by its network, its transport stream and its service id; without the stream's id, by
       // its multiplex
@@ -52,9 +54,12 @@ export function channelsOf(entries: Entry[], centreOf: (hz: number) => number = 
   return [...by.values()].sort(inOrder);
 }
 
+/** Whether a multiplex tuned to on `hz` is the channel's own. Amateurs' carriers stand much closer than TV channels. */
+export const isAt = (c: Pick<Channel, "hz" | "widthHz">, hz: number): boolean => Math.abs(c.hz - hz) < Math.min(1e6, c.widthHz / 2);
+
 /** The channel being watched: the programme `service` of the multiplex on `hz`. */
 export function channelAt(list: Channel[], hz: number, service: number | null): Channel | undefined {
-  return list.find((c) => c.service.id === service && Math.abs(c.hz - hz) < 1e6);
+  return list.find((c) => c.service.id === service && isAt(c, hz));
 }
 
 /** The channel `step` places from the one watched, among those that can be watched, round the end of the list. From a
@@ -63,7 +68,7 @@ export function stepChannel(list: Channel[], hz: number, service: number | null,
   const radio = !!channelAt(list, hz, service)?.radio;
   const live = list.filter((c) => c.live && c.radio === radio);
   if (!live.length) return null;
-  const at = live.findIndex((c) => c.service.id === service && Math.abs(c.hz - hz) < 1e6);
+  const at = live.findIndex((c) => c.service.id === service && isAt(c, hz));
   if (at < 0) return live[step > 0 ? 0 : live.length - 1];
   return live[(((at + step) % live.length) + live.length) % live.length];
 }

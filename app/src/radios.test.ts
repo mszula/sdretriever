@@ -24,7 +24,7 @@ const EXPECTED = {
     name: "HackRF",
     usb: "1d50:6089 1d50:604b 1d50:cc15",
     // the only one wide enough for a whole TV channel, for a camera's FM and for all of the airband
-    features: [...EVERYTHING, ...SHORT_WAVES, ...LONG_WAVES, "tv", "picture", "camera", "airband"],
+    features: [...EVERYTHING, ...SHORT_WAVES, ...LONG_WAVES, "tv", "dvbs", "picture", "camera", "airband"],
     sweep: { software: false, minSweeps: 20, lookMs: 30_000, checkDb: 10, detectorSweeps: 120, fingerprintSweeps: 20, spareOrder: 1 },
     capture: { narrow: { sampleRate: 4_560_000, seconds: 1.5, span: 2_000_000 }, gsmSpan: 1_400_000, wide: true, inSession: false },
     maxRecordFs: 20_000_000,
@@ -37,7 +37,7 @@ const EXPECTED = {
     name: "RTL-SDR",
     usb: RTL_IDS,
     // television by the demodulator in the stick, which knows DVB-T only
-    features: [...EVERYTHING, ...SHORT_WAVES, "picture", "dvbt"],
+    features: [...EVERYTHING, ...SHORT_WAVES, "picture", "dvbt", "dvbs"],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, dvbt: true, inSession: true },
     maxRecordFs: 2_560_000,
@@ -49,7 +49,7 @@ const EXPECTED = {
   airspy: {
     name: "Airspy",
     usb: "1d50:60a1",
-    features: [...EVERYTHING, "picture"],
+    features: [...EVERYTHING, "picture", "dvbs"],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_500_000,
@@ -74,7 +74,7 @@ const EXPECTED = {
     name: "HydraSDR",
     usb: "38af:0001 1d50:60a1",
     product: /hydrasdr/i,
-    features: [...EVERYTHING, "picture"],
+    features: [...EVERYTHING, "picture", "dvbs"],
     sweep: { software: true, minSweeps: 1, lookMs: 0, checkDb: 6, detectorSweeps: 20, fingerprintSweeps: 3, spareOrder: 0 },
     capture: { narrow: { sampleRate: 2_280_000, seconds: 1.5, span: 1_200_000 }, gsmSpan: 1_000_000, wide: false, inSession: true },
     maxRecordFs: 2_500_000,

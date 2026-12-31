@@ -480,36 +480,35 @@ fn demap_rotated(re: (f32, f32), im: (f32, f32), points: &[Complex32], eta: usiz
 
 // ---------- base-band frames to packets ----------
 
-/// Joins the data fields of base-band frames into transport stream packets (clause 5.1.8).
+/// Joins the data fields of base-band frames into transport stream packets (clause 5.1.8). DVB-S2 has the same frames.
 #[derive(Default)]
-struct Packets {
+pub(crate) struct Packets {
     carry: Vec<u8>,
     synced: bool,
-    /// The last packet, kept until the next one brings its CRC-8.
+    /// The last packet's unit after its sync byte, kept until the next one brings its CRC-8.
     pending: Option<Vec<u8>>,
-    out: u32,
-    bad: u32,
+    pub out: u32,
+    pub bad: u32,
 }
 
 impl Packets {
-    fn lost(&mut self, demux: &mut Demux) {
-        if let Some(p) = self.pending.take() {
-            demux.push(&p);
-            self.out += 1;
+    pub fn lost(&mut self, sink: &mut dyn FnMut(&[u8])) {
+        if let Some(u) = self.pending.take() {
+            self.packet(&u, false, sink);
         }
         self.carry.clear();
         self.synced = false;
     }
 
     /// One base-band frame, descrambled; false when its header fails its CRC.
-    fn frame(&mut self, bb: &[u8], demux: &mut Demux) -> bool {
+    pub fn frame(&mut self, bb: &[u8], sink: &mut dyn FnMut(&[u8])) -> bool {
         if bb.len() < 10 {
             return false;
         }
         let h = &bb[..10];
         let mode = dvb_fec::crc8(&h[..9]) ^ h[9];
         if mode > 1 || h[0] >> 6 != 3 {
-            self.lost(demux);
+            self.lost(sink);
             return mode <= 1;
         }
         let npd = (h[0] >> 2 & 1) as usize;
@@ -517,8 +516,8 @@ impl Packets {
         let dfl = u16::from_be_bytes([h[4], h[5]]) as usize;
         let syncd = u16::from_be_bytes([h[7], h[8]]) as usize;
         let unit = if mode == 0 { upl / 8 } else { 187 + npd };
-        if unit < 187 || 80 + dfl > 8 * bb.len() {
-            self.lost(demux);
+        if unit < 187 + (mode == 0) as usize || 80 + dfl > 8 * bb.len() {
+            self.lost(sink);
             return true;
         }
         let data = &bb[10..10 + dfl / 8];
@@ -530,19 +529,19 @@ impl Packets {
         }
         let off = syncd / 8;
         if off > data.len() {
-            self.lost(demux);
+            self.lost(sink);
             return true;
         }
         if self.synced && self.carry.len() + off == unit {
             let mut u = std::mem::take(&mut self.carry);
             u.extend_from_slice(&data[..off]);
-            self.unit(&u, mode, demux);
+            self.unit(&u, mode, sink);
         } else if self.synced && self.carry.len() + off != unit && !(self.carry.is_empty() && off == 0) {
-            self.lost(demux);
+            self.lost(sink);
         }
         let mut pos = off;
         while pos + unit <= data.len() {
-            self.unit(&data[pos..pos + unit], mode, demux);
+            self.unit(&data[pos..pos + unit], mode, sink);
             pos += unit;
         }
         self.carry = data[pos..].to_vec();
@@ -550,26 +549,30 @@ impl Packets {
         true
     }
 
-    fn unit(&mut self, u: &[u8], mode: u8, demux: &mut Demux) {
-        let mut p = Vec::with_capacity(mpeg_ts::PACKET);
-        p.push(0x47);
+    fn unit(&mut self, u: &[u8], mode: u8, sink: &mut dyn FnMut(&[u8])) {
         if mode == 1 {
-            p.extend_from_slice(&u[..187]);
-            demux.push(&p);
-            self.out += 1;
+            self.packet(u, false, sink);
             return;
         }
         // in normal mode the sync byte of each packet carries the CRC-8 of the one before
-        if let Some(mut prev) = self.pending.take() {
-            if dvb_fec::crc8(&prev[1..]) != u[0] {
-                prev[1] |= 0x80;
-                self.bad += 1;
-            }
-            demux.push(&prev);
-            self.out += 1;
+        if let Some(prev) = self.pending.take() {
+            let bad = dvb_fec::crc8(&prev) != u[0];
+            self.bad += bad as u32;
+            self.packet(&prev, bad, sink);
         }
-        p.extend_from_slice(&u[1..188]);
-        self.pending = Some(p);
+        self.pending = Some(u[1..].to_vec());
+    }
+
+    /// One transport packet out: its 187 bytes after the sync byte, and what the unit adds behind them left out.
+    fn packet(&mut self, body: &[u8], bad: bool, sink: &mut dyn FnMut(&[u8])) {
+        let mut p = Vec::with_capacity(mpeg_ts::PACKET);
+        p.push(0x47);
+        p.extend_from_slice(&body[..187]);
+        if bad {
+            p[1] |= 0x80;
+        }
+        sink(&p);
+        self.out += 1;
     }
 }
 
@@ -776,9 +779,9 @@ impl PlpStream {
         match bb {
             Some(bb) => {
                 self.read.good += 1;
-                self.packets.frame(bb, &mut self.demux);
+                self.packets.frame(bb, &mut |p| self.demux.push(p));
             }
-            None => self.packets.lost(&mut self.demux),
+            None => self.packets.lost(&mut |p| self.demux.push(p)),
         }
     }
 
@@ -938,7 +941,7 @@ impl Streams {
     pub fn push(&mut self, f: Option<&Frame>) {
         let Some(f) = f else {
             for s in &mut self.plps {
-                s.packets.lost(&mut s.demux);
+                s.packets.lost(&mut |p| s.demux.push(p));
             }
             return;
         };

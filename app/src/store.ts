@@ -48,6 +48,7 @@ import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
 import { doppler } from "./orbits.ts";
 import { Awake } from "./awake.ts";
 import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
+import { dvbsCapture, dvbsFeature, isDvbs, mayBeDvbs, SLOW_MAX_HZ } from "./dvbs.ts";
 import { GEOSAT_WIDTH_HZ, isGeosat, pictureOfGeosat } from "./geosat.ts";
 import { chartOf, encoded, pictureKey, pictureOfBalloon, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addWeather } from "./synop.ts";
@@ -70,9 +71,10 @@ import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { hdProgramName, mergeHd, type HdHeard } from "./hdradio.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
+import { dvbsWidth } from "./tv.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId, deemphasisUs } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
-import { aside, nearest, reaches, type CaptureSpec, type Feature, type RadioSpec, type ShortWaves } from "./radio/spec.ts";
+import { aside, NARROW, nearest, reaches, type CaptureSpec, type Feature, type RadioSpec, type ShortWaves } from "./radio/spec.ts";
 import { isDemo } from "./router.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
@@ -1652,7 +1654,7 @@ class Store {
     this.settleVisit();
     this.dropJobs(id);
     if (this.snap.listening?.radio === id && f !== "listen" && f !== "airband") void this.endListening();
-    if (this.snap.watching?.radio === id && f !== "tv" && f !== "dvbt") this.endWatching();
+    if (this.snap.watching?.radio === id && f !== "tv" && f !== "dvbt" && f !== "dvbs") this.endWatching();
     if (this.snap.picturing?.radio === id && f !== "picture" && f !== "camera") this.endPicture();
     if (this.snap.tracking?.radio === id && f !== "track") this.endTracking();
     if (this.snap.sensing?.radio === id && f !== "sense") this.endSensing();
@@ -2846,6 +2848,10 @@ class Store {
         })),
       );
     candidates = candidates.filter((c) => !c.probe && !isModeS(c.s));
+    // DVB-S and DVB-S2 known already, for what their programmes are called; a radio that takes in only 2 MHz looks for
+    // them this way too
+    const dvbs = candidates.filter((c) => dvbsOwn(c.e) || (!p.wide && c.s.freq_hi - c.s.freq_lo > NARROW_MAX_HZ && mayBeDvbs(c.s)));
+    candidates = candidates.filter((c) => !dvbs.includes(c));
     const all = Object.values(this.snap.radios).flatMap((r) => r.signals);
     // the sweep breaks a Wi-Fi channel into narrow pieces: off the BLE advertising channels they go with Wi-Fi
     // DAB ensembles (or pieces of them) in Band III get a capture of their own: whole frames at DAB's rate
@@ -2900,6 +2906,7 @@ class Store {
       ...lte.values(),
       ...nr.values(),
       ...umts.values(),
+      ...dvbs.map((c) => dvbsJob(targetOf(c.s, c.e), c.e?.identity?.freqHz ?? (c.s.freq_lo + c.s.freq_hi) / 2, dvbsHz(c), p.narrow)),
       ...this.tvJobs(id, tv),
       ...this.wifiJobs([...wide.filter(isWifi), ...narrowAll.filter(wifiPiece)]),
       ...wide.flatMap((t) => this.nrBlockJobs(t)),
@@ -3191,6 +3198,7 @@ class Store {
           atsc: r.atsc,
           atsc3: r.atsc3,
           dtmb: r.dtmb,
+          dvbs: r.dvbs,
           constellation: constellationAt(r, at),
           eye: r.eye,
           broadcasts: r.broadcasts,
@@ -3230,6 +3238,12 @@ class Store {
     // a 3G one says who it is over a longer time than a wide capture takes
     for (const r of results)
       for (const c of r.umts) if (c.cell_id === null || c.lac === null) this.captureCell(r, c.freq_hz, (t) => this.umtsJob(t, c.freq_hz));
+    // a wide DVB-S carrier's programmes are not named in the moment that a wide capture takes
+    for (const r of results) {
+      const [d, hz] = [r.dvbs, r.freq_hz];
+      if (!d || hz === null || d.generic || d.ts?.services.some((s) => s.name) || dvbsWidth(d) <= NARROW_MAX_HZ) continue;
+      this.captureCell(r, hz, (t) => dvbsJob(t, hz, dvbsWidth(d), NARROW));
+    }
     // an LTE carrier whose SIB1 did not come through (cut off at the capture's edge, most often): once more,
     // centred on it, by a radio that captures wide
     for (const r of results)
@@ -3620,13 +3634,13 @@ class Store {
 
   // ---------- television ----------
 
-  /** Shows a programme of the multiplex on `freqHz` (its channel's centre, `widthHz` wide) live; that radio's
+  /** Shows a programme of the multiplex on `freqHz` (its channel's or carrier's centre, `widthHz` wide) live; that radio's
    *  sweep pauses meanwhile. Another programme of the same channel goes on in the same stream. */
   watch(system: TvSystem, freqHz: number, widthHz: number, service: number | null, emitterId?: number) {
     const cur = this.snap.watching;
     // a radio that records the whole channel first: its spectrum stays live
     const own = system === "dvbt" && !this.canDo("tv", freqHz, widthHz);
-    const id = this.takeRadio(own ? "dvbt" : "tv", freqHz, cur?.radio, widthHz);
+    const id = this.takeRadio(own ? "dvbt" : isDvbs(system) ? dvbsFeature(widthHz) : "tv", freqHz, cur?.radio, widthHz);
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopWatch" });
     const same = cur?.radio === id && cur.freqHz === freqHz && cur.system === system;
@@ -3657,7 +3671,7 @@ class Store {
 
   /** Why no radio can show the multiplex on `freqHz` (null: one can). */
   whyNotWatch(system: TvSystem, freqHz: number, widthHz: number): string | null {
-    return this.whyNot("tv", freqHz, widthHz, system === "dvbt" ? "dvbt" : "tv");
+    return this.whyNot(isDvbs(system) ? dvbsFeature(widthHz) : "tv", freqHz, widthHz, system === "dvbt" ? "dvbt" : undefined);
   }
 
   endWatching() {
@@ -5732,14 +5746,28 @@ const nrOwn = (e?: Emitter) => !!e?.identity?.nr && !e.identity.nr.sib1 && nrNam
 /** A 3G carrier found earlier whose cell is still without its number: a capture of its own. */
 const umtsOwn = (e?: Emitter) => e?.identity?.class === "umts" && e.identity.umts?.cell_id === null;
 
+/** A DVB-S or DVB-S2 carrier found earlier: a capture of its own. */
+const dvbsOwn = (e?: Emitter) => !!e?.identity?.dvbs && (e.identity.class === "dvbs" || e.identity.class === "dvbs2");
+
+/** How wide a DVB-S carrier is: as its symbol rate says, or the sweep. */
+const dvbsHz = ({ s, e }: Pick<Candidate, "s" | "e">) => (e?.identity?.dvbs ? dvbsWidth(e.identity.dvbs) : s.freq_hi - s.freq_lo);
+
+/** One capture of it alone, in the middle. */
+const dvbsJob = (t: CaptureTarget, hz: number, widthHz: number, narrow: CaptureSpec["narrow"]): CapturePlan => ({
+  centerHz: hz,
+  ...dvbsCapture(widthHz, narrow),
+  targets: [{ ...t, freqHz: hz, widthHz }],
+});
+
 /** Whether a radio captures this signal for recognition: a wideband one anything; a stick at 2.4 MS/s narrow
  *  signals (GSM and navaids among them) and DAB ensembles (1.5 MHz, at their own 2.048 MS/s); a slower one what fits
  *  its band. */
 function capturable(s: DetectedSignal, e: Emitter | undefined, { capture, maxWidthHz }: RadioSpec): boolean {
   if (capture.wide) return true;
+  if (dvbsOwn(e)) return dvbsHz({ s, e }) <= Math.min(SLOW_MAX_HZ, maxWidthHz ?? Infinity);
   if (isTv(s, e) || lteOwn(e) || nrOwn(e)) return false;
   if (maxWidthHz !== undefined) return s.freq_hi - s.freq_lo <= maxWidthHz && !isDab(s);
-  return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s) || isRadar(s, e);
+  return s.freq_hi - s.freq_lo <= NARROW_MAX_HZ || isDab(s) || isRadar(s, e) || mayBeDvbs(s);
 }
 
 /** What a pulse radar may be (dsp/src/radar.rs `in_bands`, ITU's allocations anywhere): secondary radar's

@@ -173,7 +173,7 @@ export function knownEntries(emitters = store.inventory.emitters, maxAgeMs = 30 
       return true;
     }
     const at = shownFreq(e);
-    const tv = e.family === "tv" ? tvChannelCentre((e.s.freq_lo + e.s.freq_hi) / 2) : null;
+    const tv = e.family === "tv" && !e.identity!.dvbs ? tvChannelCentre((e.s.freq_lo + e.s.freq_hi) / 2) : null;
     const k = `${e.identity!.class}|${tv ?? Math.round((e.identity!.lte?.freq_hz ?? at) / 2e5)}`;
     if (seen.has(k)) return false;
     seen.add(k);

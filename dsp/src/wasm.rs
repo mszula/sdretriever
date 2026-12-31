@@ -330,6 +330,9 @@ struct Multiplex {
 const T2_BLOCKS: usize = 96;
 /// The same for DVB-T, in bits out of Viterbi: about as many as T2's blocks carry.
 const DVBT_BITS: usize = 4_000_000;
+/// The same for DVB-S and DVB-S2, in bits of the transport stream: half a second of a wide carrier, as their services' names
+/// may come that rarely. It stops as soon as it has them.
+const DVBS_BITS: usize = 12_000_000;
 /// The same for DTMB, in packets of the transport stream.
 const DTMB_PACKETS: usize = 6_000;
 
@@ -528,6 +531,8 @@ struct Identified {
     meteor: Option<crate::meteor::Report>,
     /// A geostationary weather satellite on 1.69 GHz.
     geosat: Option<crate::geosat::Report>,
+    /// DVB-S and DVB-S2: television from satellites and from radio amateurs.
+    dvbs: Option<crate::dvbs::Report>,
     orbcomm: Option<crate::orbcomm::Report>,
     /// Analogue FM voice: speech, and the CTCSS tone or DCS code under it.
     nfm: Option<crate::nfm::Report>,
@@ -621,6 +626,7 @@ impl Identified {
             uat: None,
             meteor: None,
             geosat: None,
+            dvbs: None,
             orbcomm: None,
             nfm: None,
             sstv: None,
@@ -671,6 +677,7 @@ impl Identified {
             .or_else(|| own(self.iridium.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.meteor.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.geosat.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.dvbs.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.orbcomm.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wpan.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -1424,8 +1431,20 @@ impl Identifier {
                 }
             }
             let announced = announcements[i].take();
+            // television from a satellite or a radio amateur: one steady carrier on its own, which only its shape and its
+            // symbol rate tell from others at first
+            let steady_carrier = *w > 60e3 && f.envelope.duty > 0.9 && classify::by_features(classification.class);
+            let dvbs = if steady_carrier && lte.is_empty() && nr.is_empty() && umts.is_empty() {
+                let samples = crate::dvbs::Iq { len: iq.len(), fs, read: &|at, out| out.copy_from_slice(&iq[at..at + out.len()]) };
+                crate::dvbs::report(&samples, *off, *w, DVBS_BITS)
+            } else {
+                None
+            };
+            if let Some(r) = &dvbs {
+                classify::confirm_dvbs(&mut classification, r);
+            }
             // analogue video, AM or FM, in a wide signal nothing else has named
-            let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && umts.is_empty() && wifi.is_none() && dab.is_none() && v2x.is_none();
+            let wide = *w > 1.5e6 && dvbs.is_none() && fs >= 8e6 && lte.is_empty() && nr.is_empty() && umts.is_empty() && wifi.is_none() && dab.is_none() && v2x.is_none();
             // Outside the TV channels, a game console on a TV set's aerial lead for one, a sweep finds only the vision
             // carrier, and what is on it passes for speech: the lines tell
             let carrier = narrow(*w) && fs >= 2e6 && (40e6..900e6).contains(&hz) && unproven(classification.class);
@@ -1580,6 +1599,7 @@ impl Identifier {
                 "meteor_lrpt" => (None, [137.1e6, 137.9e6].into_iter().find(|c| (hz - c).abs() < 40e3)),
                 // they stand still, so the carrier is as true as the radio's clock
                 "geosat" => (geosat.as_ref().map(|r| center_hz + r.offset_hz), None),
+                "dvbs" | "dvbs2" => (dvbs.as_ref().map(|r| center_hz + r.offset_hz), None),
                 "orbcomm" => {
                     let f0 = orbcomm_at.map_or(hz, |a| center_hz + a);
                     (None, crate::orbcomm::CHANNELS.into_iter().find(|c| (f0 - c).abs() < 8e3))
@@ -1622,13 +1642,13 @@ impl Identifier {
                 .filter(|m| freq_hz.is_some_and(|f0| (f0 - m).abs() <= (f.width_hz as f64 / 2.0).max(2e3)))
                 .map(|_| f.width_hz as f64);
             // a tone in FM is lines with gaps between, of which the features take the strongest
-            let width_hz = sstv.as_ref().map(|r| r.width_hz).or(r09.as_ref().map(|r| r.width_hz)).or(width_hz);
+            let width_hz = sstv.as_ref().map(|r| r.width_hz).or(r09.as_ref().map(|r| r.width_hz)).or(dvbs.as_ref().map(|r| r.width_hz())).or(width_hz);
             let stands_db = steady.as_ref().filter(|_| narrow(*w)).and_then(|s| s.stands_db(*off, *w));
             // the modulation read blind gives way to a decoder's name
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, announced, adsl, pager, eot, sarsat, argos, uat, meteor, geosat, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, r09, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, announced, adsl, pager, eot, sarsat, argos, uat, meteor, geosat, dvbs, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, r09, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2393,6 +2413,13 @@ pub fn synth_dvbt(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     to_cs8(&y.iter().map(|v| v * 0.18).collect::<Vec<_>>())
 }
 
+/// The demo's television repeater of radio amateurs (DVB-S2, QPSK 3/4, 1 MBd) as a cs8 capture at `fs`, `offset_hz` from the
+/// centre.
+#[wasm_bindgen]
+pub fn synth_dvbs(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::dvbs::synth::Demo::new(fs, offset_hz, Vec::new(), Vec::new(), seed as u64).next((fs * seconds) as usize)
+}
+
 /// The demo's ATSC 3.0 station on `freq_hz` as a cs8 capture at `fs` centred on `center_hz`, by a radio whose clock is
 /// `slow_ppm` slow, `t0` seconds in.
 #[wasm_bindgen]
@@ -2591,6 +2618,7 @@ fn sound_frames(mut s: &[u8]) -> Vec<Vec<u8>> {
 enum OnAir {
     T2(crate::dvbt2::LiveDemo),
     T(crate::dvbt::synth::Live),
+    S(crate::dvbs::synth::Demo),
 }
 
 /// What the demo's subtitles say.
@@ -2602,20 +2630,23 @@ pub fn tv_demo_said() -> Vec<String> {
 /// The demo's live television, an endless cs8 stream at 64/7 MS/s centred on its channel, whose television services
 /// carry the demo's clips (`clips`: each after its length, u32 big-endian; 25 frames a second, looped) and their sounds
 /// (`sounds`: frames, the same way): a light DVB-T2 multiplex on `channel_hz` with HEVC and E-AC-3, or a DVB-T one with
-/// H.264, MPEG-2 and Layer II.
+/// H.264, MPEG-2 and Layer II. Or radio amateurs' DVB-S2 at 2.4 MS/s, with the first of DVB-T's clips.
 #[wasm_bindgen]
 pub struct TvDemo(OnAir);
 
 #[wasm_bindgen]
 impl TvDemo {
     #[wasm_bindgen(constructor)]
-    /// `system`: "dvbt2" or "dvbt"; `variant`: 0 or 1, as `synth_dvbt2`'s.
+    /// `system`: "dvbt2", "dvbt" or "dvbs:1000000"; `variant`: 0 or 1, as `synth_dvbt2`'s.
     pub fn new(system: &str, channel_hz: f64, variant: u8, clips: &[u8], sounds: &[u8], seed: u32) -> Self {
         let clips = length_prefixed(clips);
         let sounds = length_prefixed(sounds).into_iter().map(sound_frames).collect();
         Self(if system == "dvbt" {
             let videos = ["H.264", "MPEG-2"].into_iter().zip(clips).map(|(k, c)| crate::tv::access_units(k, c)).collect();
             OnAir::T(crate::dvbt::synth::Live::demo(videos, sounds, seed as u64))
+        } else if system.starts_with("dvbs") {
+            let video = clips.first().map(|c| crate::tv::access_units("H.264", c)).unwrap_or_default();
+            OnAir::S(crate::dvbs::synth::Demo::new(2.4e6, 0.0, video, sounds.into_iter().next().unwrap_or_default(), seed as u64))
         } else {
             let list = clips.into_iter().map(|c| crate::tv::access_units("HEVC", c)).collect();
             OnAir::T2(crate::dvbt2::LiveDemo::new(channel_hz as u32, variant, list, 25.0, sounds, seed as u64))
@@ -2640,13 +2671,14 @@ impl TvDemo {
         match &mut self.0 {
             OnAir::T2(tx) => tx.next(samples),
             OnAir::T(tx) => tx.next(samples),
+            OnAir::S(tx) => tx.next(samples),
         }
     }
 }
 
 enum Cutting {
     T2(crate::dvbt2_data::Cutter),
-    /// DVB-T, ATSC and DTMB have no frames of their own that would do.
+    /// The others have no frames of their own that would do.
     Stretches(crate::tv_live::Slicer),
 }
 
@@ -2661,7 +2693,7 @@ pub struct TvCutter {
 
 #[wasm_bindgen]
 impl TvCutter {
-    /// `system`: "dvbt2", "dvbt", "atsc" or "dtmb".
+    /// `system`: "dvbt2", "dvbt", "atsc" or "dtmb", or "dvbs:" and the symbol rate.
     #[wasm_bindgen(constructor)]
     pub fn new(system: &str, fs: f64) -> Self {
         let cutter = match crate::tv_live::System::parse(system) {
@@ -5102,6 +5134,49 @@ mod tv_tests {
         for (a, b) in shown.iter().zip(&shown[1..]) {
             assert_eq!((a[0], a[1], (a[2] * 9.0).round(), b[3] - a[3]), (352.0, 288.0, 16.0, 40_000.0));
         }
+        assert_eq!((watch.lost, watch.audio.as_ref().map(|a| (a.kind, a.dropped))), (0, Some(("MPEG audio", 0))));
+    }
+
+    #[test]
+    fn the_demo_dvbs2_repeater_is_named_and_watched_live() {
+        let fs = 4.56e6;
+        // the sweep's idea of where it is: a peak somewhere inside, a width a little off
+        let out = Identifier::new().identified(&synth_dvbs(fs, 300e3, 1.5, 3), fs, 1280.7e6, &[620e3], &[1.2e6], vec!["e1".into()]);
+        let r = out[0].dvbs.as_ref().unwrap_or_else(|| panic!("{:?}", out[0].classification));
+        assert_eq!((out[0].classification.class, out[0].classification.family), ("dvbs2", "tv"));
+        assert_eq!((r.modulation, r.code_rate, r.roll_off, r.bad), ("QPSK", "3/4", Some(0.25), 0), "{r:?}");
+        let services = &r.ts.as_ref().expect("a transport stream").services;
+        assert_eq!((services.len(), services[0].name.as_deref()), (1, Some("Demo ATV")));
+        assert!((out[0].freq_hz.unwrap() - 1281.0034e6).abs() < 300.0 && (out[0].width_hz.unwrap() - 1.25e6).abs() < 100.0, "{:?}", out[0].freq_hz);
+
+        // a transponder in a capture of 20 MHz, and one in the longer one that follows: no other decoder takes it first
+        for (fs, symbol_rate, seconds, modcod) in [(20e6, 12e6, 0.08, 13u8), (8e6, 4.5e6, 0.3, 6)] {
+            let source = crate::dvbs::synth::Source::dvbs2(crate::mpeg_ts::synth::Mux::example_dvbt(), &[(modcod, false, true)], 0);
+            let air = crate::dvbs::synth::Air { fs, symbol_rate, roll_off: 0.25, offset_hz: 210e3, drift_hz_s: 100.0, ppm: 11.0, snr_db: 14.0, wander: 3.0, inverted: false };
+            let iq: Vec<_> = crate::dvbs::synth::Live::new(source, air, 5).next((seconds * fs) as usize).iter().map(|v| v * 0.2).collect();
+            let out = Identifier::new().identified(&to_cs8(&iq), fs, 1_462e6, &[0.0], &[1.2 * symbol_rate], vec!["e1".into()]);
+            assert_eq!(out[0].classification.class, "dvbs2", "{symbol_rate}: {:?}", out[0].classification);
+        }
+
+        let demo = |name: &str| std::fs::read(format!("{}/../app/public/demo/{name}", env!("CARGO_MANIFEST_DIR"))).expect("the demo's clips");
+        let (system, fs) = ("dvbs:1000000", 2.4e6);
+        let mut air = TvDemo::new(system, 1281e6, 0, &demo("tv-dvbt-video.bin"), &demo("tv-dvbt-mp2.bin"), 3);
+        let (mut cutter, mut frames, mut watch) = (TvCutter::new(system, fs), TvFrames::new(system, fs), TvWatch::new(system));
+        watch.select(1);
+        let (mut units, mut coded) = (0, 0);
+        for _ in 0..150 {
+            cutter.push(&air.next(65_536));
+            while let Some(cut) = cutter.take() {
+                let meta = cutter.meta();
+                let frame = frames.frame(&cut, &meta);
+                assert!(!frame.is_empty());
+                watch.push(&frame, meta[0]);
+                units += watch.take_units().len();
+                coded += watch.take_coded().len();
+            }
+        }
+        // four seconds of the programme
+        assert!(units > 60_000 && coded > 30_000 && watch.codec().is_some_and(|c| c.starts_with("avc1.")), "{units} {coded} {:?}", watch.codec());
         assert_eq!((watch.lost, watch.audio.as_ref().map(|a| (a.kind, a.dropped))), (0, Some(("MPEG audio", 0))));
     }
 

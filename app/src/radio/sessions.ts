@@ -5,6 +5,7 @@
 // for all radios.
 import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, GeosatListener, HamsListener, HfdlListener, HydrogenListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
+import { dvbsRate, isDvbs } from "../dvbs.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
@@ -258,7 +259,7 @@ function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post
 /** A TV channel's elementary rate: 64/7 MS/s for 8 MHz. */
 const TV_RATE_PER_HZ = 8 / 7;
 
-/** A TV multiplex, tuned to its centre at its elementary rate; another programme of it needs no new stream. */
+/** A TV multiplex, tuned to its centre at its elementary rate (DVB-S, which has none, at one that holds it); another programme of it needs no new stream. */
 function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Session {
   const tv = { system: m.system, freqHz: m.freqHz, service: m.service };
   let chain: TvChain | TvPackets | null = null;
@@ -280,7 +281,7 @@ function watching(m: Extract<ToRadio, { type: "watch" }>, { post }: Kit): Sessio
     kind: "watch",
     tv,
     packets: m.system === "dvbt" ? packets : undefined,
-    tuning: () => ({ fs: m.widthHz * TV_RATE_PER_HZ, centerHz: m.freqHz, rms: TARGET_RMS, bursts: false }),
+    tuning: () => ({ fs: isDvbs(m.system) ? dvbsRate(m.widthHz) : m.widthHz * TV_RATE_PER_HZ, centerHz: m.freqHz, rms: TARGET_RMS, bursts: false }),
     begin({ fs }) {
       // a stream that started over goes on into the same chain: it finds its way again
       chain ??= new TvChain(tv.system, fs, tv.freqHz, tv.service, post);

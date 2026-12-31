@@ -26,6 +26,7 @@ import { radioLabel, store, type Unchecked } from "./store.ts";
 import { sondeName } from "./sonde.ts";
 import { country } from "./tetra.ts";
 import { tetrapolFacts } from "./tetrapol.ts";
+import { programmesOf } from "./tv.ts";
 import { mainNetwork, ssidLabel } from "./wifi.ts";
 
 /** 104.500 MHz, 2.4370 GHz. */
@@ -34,12 +35,21 @@ export const freqText = (hz: number) => formatFreq(hz, hz >= 1e9 ? 4 : 3);
 /** An operator without its code: "Demo" of "Demo (999-01)". */
 export const brand = (mcc: string, mnc: string) => operatorName(mcc, mnc).replace(/ \(.*\)$/, "");
 
-/** The channel a multiplex sits on, in the region's numbering. */
+/** The channel a multiplex sits on, in the region's numbering. A satellite system's carrier keeps to no channels: it goes
+ *  by its only programme, its network, or its system. */
 export function tvName(e: Entry): string {
+  const dvbs = e.identity?.dvbs;
+  if (dvbs) {
+    const named = programmesOf(dvbs.ts).filter((s) => s.name);
+    return (named.length === 1 ? named[0].name : dvbs.ts?.network_name) || dvbs.system;
+  }
   const mid = (e.s.freq_lo + e.s.freq_hi) / 2;
   const ch = tvChannel(tvChannelCentre(mid) ?? mid);
   return ch ? tr("Channel {n}", { n: ch }) : tr("Multiplex");
 }
+
+/** Where a programme comes from, beside its name. */
+export const tvPlace = (e: Entry): string => (e.identity?.dvbs ? freqText(shownFreq(e)) : tvName(e));
 
 /** The ink of an entry: only a recognised signal has one. */
 export const entryInk = (e: Entry): Ink | undefined => (e.identity ? inkOf(e.family, e.identity.class, shownFreq(e) / 1e6) : undefined);

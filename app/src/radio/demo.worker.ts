@@ -1,11 +1,12 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_ssb, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbs, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_ssb, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
 import { HYDROGEN_HZ } from "../hydrogen.ts";
 import { evenMinuteIn } from "../hams.ts";
+import { dvbsRate, isDvbs } from "../dvbs.ts";
 import { msg } from "../i18n.ts";
 import { ARGOS } from "../argos.ts";
 import { SARSAT_HZ } from "../sarsat.ts";
@@ -115,6 +116,7 @@ const SCENE: Emitter[] = [
   { mhz: 1045, widthKhz: 300, db: 20, duty: 1 }, // the DME beside VOR "DMO": channel 84Y, paired with 113.75 MHz
   { mhz: 1090, widthKhz: 1200, db: 18, duty: 0.3 },
   { mhz: 1200, widthKhz: 1, db: 20, duty: 1 }, // HackRF clock harmonic
+  { mhz: 1281, widthKhz: 1050, db: 20, duty: 1 }, // a television repeater of radio amateurs, DVB-S2
   { mhz: 1626.27, widthKhz: 40, db: 18, duty: 0.4 }, // Iridium's ring alert channel
   { mhz: 1842.5, widthKhz: 14000, db: 26, duty: 1 },
   { mhz: 1899.4, widthKhz: 1100, db: 24, duty: 0.8 },
@@ -311,6 +313,7 @@ const NBIOT_HZ = 949.4e6;
 const UMTS_HZ = 942.6e6;
 const HORUS_HZ = 437.6e6;
 const WENET_HZ = 444.2e6;
+const ATV_HZ = 1281e6;
 /** The scene's digital voice channels and what they send. */
 const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: number, seed: number) => Uint8Array }[] = [
   { hz: 456.3e6, synth: synth_dmr },
@@ -388,6 +391,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // a radio amateur in the lower sideband
   if (Math.abs(SSB_HZ - centerHz) < fs / 2 - 20e3) {
     captured(id, synth_ssb(fs, SSB_HZ - centerHz, true, seconds, id), fs, centerHz, 20);
+    return;
+  }
+  // the amateurs' television repeater
+  if (Math.abs(ATV_HZ - centerHz) < fs / 2 - 650e3) {
+    captured(id, synth_dvbs(fs, ATV_HZ - centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
   // an AM broadcaster on short wave
@@ -2277,7 +2285,7 @@ function stopListen(resume = true, announce = true) {
 
 // ---------- television ----------
 
-/** The demo's TV clips and their sounds by system (public/demo, scripts/tv_demo_clip.py). */
+/** The demo's TV clips and their sounds, by the clips' file (public/demo, scripts/tv_demo_clip.py). */
 const tvClips = new Map<string, Promise<[Uint8Array, Uint8Array]>>();
 let tvChain: TvChain | null = null;
 let tvTx: TvDemo | null = null;
@@ -2304,7 +2312,7 @@ function writtenOut(lines: string[]): [Uint8Array, Uint32Array] {
   return [new Uint8Array(codes), new Uint32Array(places)];
 }
 
-/** A demo multiplex (DVB-T2 or DVB-T) on air into the TV chain, at the pace of the clock, its programmes playing the demo's
+/** A demo multiplex (DVB-T2, DVB-T or the amateurs' DVB-S2) on air into the TV chain, at the pace of the clock, its programmes playing the demo's
  *  clips; another programme of the same multiplex goes on in the same stream. */
 async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio, { type: "watch" }>) {
   if (tvChain && tvChain.freqHz === freqHz) {
@@ -2337,13 +2345,13 @@ async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio,
   stopMeteor(false);
   stopGeosat(false);
   stopPicture(false);
-  const fs = (widthHz * 8) / 7;
+  const fs = isDvbs(system) ? dvbsRate(widthHz) : (widthHz * 8) / 7;
   tuneTo(freqHz, fs);
   tvOn = true;
   const token = ++tvToken;
-  const files = system === "dvbt" ? ["tv-dvbt-video.bin", "tv-dvbt-mp2.bin"] : ["tv-hevc.bin", "tv-eac3.bin"];
-  if (!tvClips.has(system)) tvClips.set(system, Promise.all([clip(files[0]), clip(files[1])]));
-  const [clips, sounds] = await tvClips.get(system)!;
+  const files = system === "dvbt2" ? ["tv-hevc.bin", "tv-eac3.bin"] : ["tv-dvbt-video.bin", "tv-dvbt-mp2.bin"];
+  if (!tvClips.has(files[0])) tvClips.set(files[0], Promise.all([clip(files[0]), clip(files[1])]));
+  const [clips, sounds] = await tvClips.get(files[0])!;
   // stopped or replaced while the clips loaded
   if (token !== tvToken) return;
   // the multiplex the sweep finds there: the second one has a second PLP

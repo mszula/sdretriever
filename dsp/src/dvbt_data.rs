@@ -34,7 +34,7 @@ pub struct Data {
 
 /// Each code rate's puncturing (table 2): the outputs in the order they are sent, as (bit of the period, Y rather
 /// than X), and the bits in a period.
-const PUNCTURE: [(&[(usize, bool)], usize); 5] = [
+pub(crate) const PUNCTURE: [(&[(usize, bool)], usize); 5] = [
     (&[(0, false), (0, true)], 1),
     (&[(0, false), (0, true), (1, true)], 2),
     (&[(0, false), (0, true), (1, true), (2, false)], 3),
@@ -51,7 +51,7 @@ const N: usize = 204;
 const BRANCHES: usize = 12;
 
 /// Viterbi decisions kept back from each release: the paths have not yet merged there.
-const TRACEBACK: usize = 128;
+pub(crate) const TRACEBACK: usize = 128;
 
 /// The sub-stream that bit `i` of each group of `v` goes to: non-hierarchical demultiplexing (clause 4.3.4.1).
 fn demux(i: usize, v: usize) -> usize {
@@ -157,7 +157,7 @@ fn bit_order(ndata: usize, v: usize) -> Vec<(u32, u8)> {
 // ---------- the inner code ----------
 
 /// The punctured code (clause 4.3.3): `bits` through the encoder whose register is `reg`, the outputs appended.
-fn encode(reg: &mut u32, bits: &[u8], rate: usize, out: &mut Vec<u8>) {
+pub(crate) fn encode(reg: &mut u32, bits: &[u8], rate: usize, out: &mut Vec<u8>) {
     let (pattern, period) = PUNCTURE[rate];
     let mut xy = [[0u8; 2]; 7];
     for chunk in bits.chunks_exact(period) {
@@ -207,7 +207,7 @@ impl Demap {
 }
 
 /// A symbol's coded LLRs into the decoder, the punctured outputs as erasures. Every symbol starts with X1.
-fn depuncture(llr: &[f32], rate: usize, vit: &mut Viterbi) {
+pub(crate) fn depuncture(llr: &[f32], rate: usize, vit: &mut Viterbi) {
     let (pattern, period) = PUNCTURE[rate];
     for chunk in llr.chunks_exact(pattern.len()) {
         let mut pairs = [[0f32; 2]; 7];
@@ -233,7 +233,7 @@ pub(crate) struct Packet {
 
 /// The decoded bits on their way to the transport stream.
 #[derive(Default)]
-struct Stream {
+pub(crate) struct Stream {
     /// Bits not yet made into bytes; before the sync bytes are found, all of them.
     bits: Vec<u8>,
     aligned: bool,
@@ -250,7 +250,7 @@ struct Stream {
 }
 
 impl Stream {
-    fn push(&mut self, bits: &[u8]) {
+    pub fn push(&mut self, bits: &[u8]) {
         self.bits.extend_from_slice(bits);
         if !self.aligned {
             self.align();
@@ -264,7 +264,7 @@ impl Stream {
     }
 
     /// The packets since the last call, once their energy dispersal is known.
-    fn take(&mut self) -> Vec<Packet> {
+    pub fn take(&mut self) -> Vec<Packet> {
         if self.group.is_some() { std::mem::take(&mut self.out) } else { Vec::new() }
     }
 
@@ -472,45 +472,28 @@ pub(crate) fn packets(sym: &[Vec<Complex32>], mode: u8, constellation: u8, rate:
 
 // ---------- the transmitter (the synthesis) ----------
 
-/// A made-up transport stream through every step of clause 4.3, as the data cells of each symbol in carrier order.
-pub struct Source {
+/// A made-up transport stream through the outer code, which DVB-S has too: energy dispersal, RS and the interleaver.
+pub struct Outer {
     mux: mpeg_ts::synth::Mux,
-    lay: Layout,
-    v: usize,
-    rate: usize,
     /// Packets since the start of the group of eight, whose first sync byte is inverted.
     group: usize,
     fifos: Vec<VecDeque<u8>>,
     branch: usize,
     bits: VecDeque<u8>,
-    reg: u32,
-    order: Vec<(u32, u8)>,
-    points: Vec<Complex32>,
 }
 
-impl Source {
-    /// `mode`, `constellation` and `rate` as the TPS number them; none for 4K. It starts at a super-frame.
-    pub fn new(mux: mpeg_ts::synth::Mux, mode: u8, constellation: u8, rate: u8) -> Option<Source> {
-        let lay = Layout::new(mode)?;
-        let v = [2usize, 4, 6].get(constellation as usize).copied()?;
-        let rate = rate as usize;
-        if rate >= PUNCTURE.len() {
-            return None;
+impl Outer {
+    pub fn new(mux: mpeg_ts::synth::Mux) -> Outer {
+        let fifos = (0..BRANCHES).map(|j| VecDeque::from(vec![0u8; j * N / BRANCHES])).collect();
+        Outer { mux, group: 0, fifos, branch: 0, bits: VecDeque::new() }
+    }
+
+    /// The next `n` bits.
+    pub fn bits(&mut self, n: usize) -> Vec<u8> {
+        while self.bits.len() < n {
+            self.packet();
         }
-        let points = (0..1usize << v).map(|p| t2::map_cell(&(0..v).map(|i| (p >> (v - 1 - i) & 1) as u8).collect::<Vec<_>>())).collect();
-        Some(Source {
-            mux,
-            order: bit_order(lay.ndata, v),
-            lay,
-            v,
-            rate,
-            group: 0,
-            fifos: (0..BRANCHES).map(|j| VecDeque::from(vec![0u8; j * N / BRANCHES])).collect(),
-            branch: 0,
-            bits: VecDeque::new(),
-            reg: 0,
-            points,
-        })
+        self.bits.drain(..n).collect()
     }
 
     /// The next packet: dispersed, protected by RS and through the interleaver, as bits.
@@ -532,16 +515,46 @@ impl Source {
             self.bits.extend((0..8).rev().map(|i| out >> i & 1));
         }
     }
+}
+
+/// A made-up transport stream through every step of clause 4.3, as the data cells of each symbol in carrier order.
+pub struct Source {
+    outer: Outer,
+    lay: Layout,
+    v: usize,
+    rate: usize,
+    reg: u32,
+    order: Vec<(u32, u8)>,
+    points: Vec<Complex32>,
+}
+
+impl Source {
+    /// `mode`, `constellation` and `rate` as the TPS number them; none for 4K. It starts at a super-frame.
+    pub fn new(mux: mpeg_ts::synth::Mux, mode: u8, constellation: u8, rate: u8) -> Option<Source> {
+        let lay = Layout::new(mode)?;
+        let v = [2usize, 4, 6].get(constellation as usize).copied()?;
+        let rate = rate as usize;
+        if rate >= PUNCTURE.len() {
+            return None;
+        }
+        let points = (0..1usize << v).map(|p| t2::map_cell(&(0..v).map(|i| (p >> (v - 1 - i) & 1) as u8).collect::<Vec<_>>())).collect();
+        Some(Source {
+            outer: Outer::new(mux),
+            order: bit_order(lay.ndata, v),
+            lay,
+            v,
+            rate,
+            reg: 0,
+            points,
+        })
+    }
 
     /// The data cells of symbol `l` of its frame, in the order of the data carriers.
     pub fn symbol(&mut self, l: usize) -> Vec<Complex32> {
         let (pattern, period) = PUNCTURE[self.rate];
         let ndata = self.lay.ndata;
         let info = ndata * self.v / pattern.len() * period;
-        while self.bits.len() < info {
-            self.packet();
-        }
-        let input: Vec<u8> = self.bits.drain(..info).collect();
+        let input = self.outer.bits(info);
         let mut x = Vec::with_capacity(ndata * self.v);
         encode(&mut self.reg, &input, self.rate, &mut x);
         let mut words = vec![0usize; ndata];
