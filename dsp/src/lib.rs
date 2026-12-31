@@ -33,6 +33,7 @@ mod cdr_fec;
 pub mod chirp;
 pub mod classify;
 pub mod constellation;
+pub mod cv2x;
 pub mod dab;
 pub mod dab_audio;
 pub mod dab_warnings;

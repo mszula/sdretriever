@@ -64,7 +64,7 @@ an estimate.
 | VDL2 | D8PSK where the decoder's carrier loop left it, only bursts whose Reed–Solomon held |
 | HFDL | the data symbols after the equaliser, descrambled, of the latest burst with a good CRC |
 | DMR | the four levels of 4FSK, read between samples at each burst's best instant |
-| Wi-Fi, V2X | the equalised data carriers of frames with a good FCS, the richest modulation heard ten symbols or more |
+| Wi-Fi, V2X | the equalised data carriers of frames with a good FCS, the richest modulation heard ten symbols or more; C-V2X's symbols after the DFT is undone, of blocks with a good CRC |
 | DAB | the change of phase between symbols, each carrier against its own level |
 | 5G NR | the broadcast channel (PBCH) of the block whose MIB was read |
 | LTE | the broadcast channel (PBCH) of the frames whose MIB agreed, transmit diversity combined |

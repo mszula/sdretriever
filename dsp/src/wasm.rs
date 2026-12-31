@@ -876,6 +876,41 @@ fn adsl_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widt
     out
 }
 
+/// The vehicles on 5.9 GHz in a capture. Each channel is read once, however many pieces of it are targets.
+struct Vehicles<'a> {
+    iq: &'a [Complex32],
+    fs: f64,
+    center_hz: f64,
+    /// 802.11p's channels read so far.
+    channels: HashMap<u16, Option<crate::v2x::Report>>,
+    /// C-V2X, anywhere in the capture.
+    sidelink: Option<Option<crate::v2x::Report>>,
+}
+
+impl Vehicles<'_> {
+    /// Those on the channel of a target.
+    fn near(&mut self, off: f64, w: f64) -> Option<crate::v2x::Report> {
+        let (iq, fs, center_hz) = (self.iq, self.fs, self.center_hz);
+        let hz = center_hz + off;
+        if !(5850e6..=5930e6).contains(&hz) || ![1.0, 2.0].iter().any(|k| (fs - k * crate::v2x::FS).abs() < 1.0) {
+            return None;
+        }
+        // 802.11p's channels (10 MHz apart, 5860–5920 MHz) that the capture holds whole, nearest the target first
+        let reach = fs / 2.0 - 5e6 + 1e3;
+        let mut at: Vec<f64> = (0..7).map(|k| 5860e6 + 10e6 * k as f64 - center_hz).filter(|a| a.abs() <= reach && (a - off).abs() <= w / 2.0 + 5e6).collect();
+        at.sort_by(|a, b| (a - off).abs().total_cmp(&(b - off).abs()));
+        let packets = at.into_iter().find_map(|a| {
+            let channel = crate::v2x::channel_of(center_hz + a);
+            self.channels.entry(channel).or_insert_with(|| crate::v2x::report(iq, fs, center_hz, a)).clone()
+        });
+        packets.or_else(|| {
+            let r = self.sidelink.get_or_insert_with(|| crate::cv2x::report(iq, fs, center_hz)).as_ref()?;
+            let half = crate::cv2x::width_hz(r.channel) / 2.0;
+            ((5000e6 + 5e6 * r.channel as f64 - hz).abs() <= half + w / 2.0).then(|| r.clone())
+        })
+    }
+}
+
 /// Recognises signals in IQ captures. Keeps RDS per target key, so a station's name and RadioText fill in
 /// over several captures.
 #[wasm_bindgen]
@@ -928,6 +963,7 @@ impl Identifier {
         let mut adsls = adsl_reports(&iq, fs, center_hz, offsets, widths);
         // as wide as the app has a narrow target at most (NARROW_MAX_HZ in store.ts)
         let narrow = |w: f64| w <= 1.2e6;
+        let mut vehicles = Vehicles { iq: &iq, fs, center_hz, channels: HashMap::new(), sidelink: None };
         let steady = if widths.iter().any(|&w| narrow(w)) { features::Steady::new(&iq, fs) } else { None };
         for (i, ((off, w), key)) in offsets.iter().zip(widths).zip(keys).enumerate() {
             if let Some(m) = tv.as_ref().filter(|_| off.abs() <= fs * 7.0 / 16.0) {
@@ -958,8 +994,10 @@ impl Identifier {
                 acc.add(&fm.groups);
                 acc.station()
             });
+            // vehicles above Wi-Fi's channels first: C-V2X has LTE's symbol, and the search for base stations takes long
+            let on_the_road = center_hz + off >= 5895e6 && vehicles.near(*off, *w).is_some();
             // OFDM with LTE's symbol: confirm with the PSS/SSS and read the cell IDs
-            let mut lte = if classification.class == "ofdm_lte_nr" {
+            let mut lte = if classification.class == "ofdm_lte_nr" && !on_the_road {
                 crate::lte::carriers_in(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0)
             } else {
                 Vec::new()
@@ -977,7 +1015,7 @@ impl Identifier {
                 classify::confirm_lte(&mut classification, &lte);
             }
             // 3G, outside the LTE carriers: both repeat themselves every 10 ms
-            let umts = if *w > 1.2e6 {
+            let umts = if *w > 1.2e6 && !on_the_road {
                 let taken: Vec<(f64, f64)> = lte.iter().filter(|c| !c.cells.is_empty()).map(|c| (c.freq_hz - center_hz, c.occupied_hz.max(1.08e6) / 2.0)).map(|(at, half)| (at - half, at + half)).collect();
                 crate::umts::cells(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0, &taken)
             } else {
@@ -987,7 +1025,7 @@ impl Identifier {
                 classify::confirm_umts(&mut classification, &umts);
             }
             // 5G: its synchronisation block, wherever it sits in the carrier (rarely in the middle)
-            let nr = if !umts.is_empty() && *w < 6e6 {
+            let nr = if on_the_road || !umts.is_empty() && *w < 6e6 {
                 Vec::new()
             } else if *w > 1.2e6 || classification.class == "ofdm_lte_nr" || classification.class == "lte" {
                 crate::nr::cells(&iq, fs, center_hz, *off - *w / 2.0, *off + *w / 2.0)
@@ -1290,17 +1328,8 @@ impl Identifier {
                 .iter()
                 .filter(|b| b.near(hz, *w))
                 .find_map(|&b| b.sky(&iq, fs, center_hz).filter(|s| !s.satellites.is_empty()).inspect(|s| classify::confirm_gnss(&mut classification, b, s)));
-            // 802.11p on 5.9 GHz: the 10 MHz channel the target is in, when the capture holds it whole
-            let v2x = if wifi.is_none() && (5850e6..=5930e6).contains(&hz) && [1.0, 2.0].iter().any(|k| (fs - k * crate::v2x::FS).abs() < 1.0) {
-                // the ITS channels (10 MHz apart, 5860–5920 MHz) that the capture holds whole, nearest the target first
-                let reach = fs / 2.0 - 5e6 + 1e3;
-                let mut at: Vec<f64> =
-                    (0..7).map(|k| 5860e6 + 10e6 * k as f64 - center_hz).filter(|a| a.abs() <= reach && (a - off).abs() <= *w / 2.0 + 5e6).collect();
-                at.sort_by(|a, b| (a - off).abs().total_cmp(&(b - off).abs()));
-                at.into_iter().find_map(|a| crate::v2x::report(&iq, fs, center_hz, a))
-            } else {
-                None
-            };
+            // vehicles on 5.9 GHz, by 802.11p or by C-V2X
+            let v2x = if wifi.is_none() { vehicles.near(*off, *w) } else { None };
             if let Some(r) = &v2x {
                 classify::confirm_v2x(&mut classification, r);
             }
@@ -1371,7 +1400,7 @@ impl Identifier {
             }
             let announced = announcements[i].take();
             // analogue video, AM or FM, in a wide signal nothing else has named
-            let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && umts.is_empty() && wifi.is_none() && dab.is_none();
+            let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && umts.is_empty() && wifi.is_none() && dab.is_none() && v2x.is_none();
             // Outside the TV channels, a game console on a TV set's aerial lead for one, a sweep finds only the vision
             // carrier, and what is on it passes for speech: the lines tell
             let carrier = narrow(*w) && fs >= 2e6 && (40e6..900e6).contains(&hz) && unproven(classification.class);
@@ -3659,7 +3688,7 @@ pub fn synth_radar(kind: &str, fs: f64, seconds: f64, seed: u32) -> Vec<u8> {
 /// light that sends its phases, its crossing's map and a roadworks warning. They are around the demo's home.
 #[wasm_bindgen]
 pub fn synth_v2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
-    use crate::v2x::{Place, SynthStation};
+    use crate::v2x::{Place, Stack, SynthStation};
     // the farther up the street, the faster; a tram the other way
     let place = |last: u8| Place {
         lat: 52.23 + 0.0009 * last as f64,
@@ -3674,7 +3703,7 @@ pub fn synth_v2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
         period_s: period,
         phase_s: 0.011 * last as f64,
         signed: true,
-        dsrc: false,
+        stack: Stack::Etsi,
         cause: (0, 0),
         place: place(last),
         level: 0.45,
@@ -3682,6 +3711,47 @@ pub fn synth_v2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let light = SynthStation { messages: vec![4, 4, 5, 4, 1], signed: false, cause: (3, 0), level: 0.35, ..vehicle(15, 9, 0.1) };
     let st = [vehicle(5, 1, 0.1), vehicle(5, 2, 0.25), vehicle(6, 3, 0.1), vehicle(11, 4, 0.2), light];
     to_cs8(&crate::v2x::synth(&st, offset_hz, seconds, 0.02, seed as u64))
+}
+
+/// The demo's C-V2X as cs8 at 20 MS/s, the channel of 20 MHz `offset_hz` from the centre: two cars and a lorry farther
+/// up the same street, and a roadside unit that warns of a broken-down vehicle.
+#[wasm_bindgen]
+pub fn synth_cv2x(offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    use crate::cv2x::{Air, SynthCar};
+    use crate::v2x::{Place, Stack, SynthStation};
+    let car = |last: u8, kind: u8, first: usize, hz: f64| SynthCar {
+        station: SynthStation {
+            kind,
+            mac: [0x02, 0x5E, 0x00, 0x00, 0x01, last.wrapping_add(seed as u8)],
+            messages: vec![2],
+            period_s: 0.1,
+            phase_s: 0.017 * last as f64,
+            signed: true,
+            stack: Stack::Etsi,
+            cause: (0, 0),
+            place: Place {
+                lat: 52.236 + 0.0009 * last as f64,
+                lon: 21.013 + 0.0004 * last as f64,
+                speed_kmh: Some(if kind == 15 { 0.0 } else { 30.0 + 7.0 * last as f64 }),
+                heading: Some(15.0),
+            },
+            level: 0.8,
+        },
+        from: 0x5E_0100 + (last as u32) + (seed & 0xFF),
+        subchannels: (first, 2),
+        mcs: 7,
+        gap: 0,
+        hz,
+        ciphered: false,
+    };
+    let mut unit = car(4, 15, 8, 0.0);
+    unit.station.messages = vec![1, 2];
+    unit.station.cause = (91, 0);
+    // two of them in the same millisecond, side by side
+    let mut beside = car(2, 5, 5, 300.0);
+    beside.station.phase_s = 0.017;
+    let air = Air { pool: (10, 10), fs: 20e6, offset_hz, seconds, noise: 0.03 };
+    to_cs8(&crate::cv2x::synth(&[car(1, 5, 0, -200.0), beside, car(3, 8, 3, 150.0), unit], &air, seed as u64))
 }
 
 /// A long narrow capture: IQ streamed at `fs`, the band `offset_hz` from the tuned frequency moved to zero and
@@ -5343,6 +5413,31 @@ mod demo_tests {
         add_meter_n(&mut alone, fs, centre, 5.8);
         let out = id.identified(&alone, fs, centre, &[169.3824e6 - centre], &[294e3], vec!["meter".into()]);
         assert_eq!(out[0].classification.class, "wmbus");
+    }
+
+    /// C-V2X's channel, which the sweep breaks into the places its bursts fell on: each piece is the whole of it. What
+    /// is on 802.11p in a capture as wide stays that.
+    #[test]
+    fn vehicles_by_c_v2x_and_by_802_11p() {
+        let keys = || vec!["a".into(), "b".into(), "c".into()];
+        let out = Identifier::new().identified(&synth_cv2x(-31e3, 0.3, 1), 20e6, 5915e6, &[-7.2e6, 0.4e6, 6.5e6], &[3.4e6, 7e6, 3.6e6], keys());
+        for o in &out {
+            assert_eq!((o.classification.class, o.channel_hz), ("v2x", Some(5915e6)), "{:?}", o.classification);
+            assert!(o.classification.evidence.iter().any(|e| e.key == "v2x_packets" && e.detail.as_deref() == Some("C-V2X 4")), "{:?}", o.classification);
+            let r = o.v2x.as_ref().expect("stations");
+            assert_eq!(r.stations.iter().map(|s| s.kind).collect::<Vec<_>>(), [5, 5, 8, 15]);
+            assert_eq!(r.warnings, [crate::v2x::Warning { cause: 91, sub: 0 }]);
+            assert!(o.lte.iter().all(|c| c.cells.is_empty()) && o.nr.is_empty() && o.wifi.is_none());
+        }
+        // at a rate it is not read at, it has LTE's symbol and still is no base station
+        let x = crate::filter::resample_poly(&cs8_to_complex(&synth_cv2x(0.0, 0.3, 1)), 4, 5);
+        let out = Identifier::new().identified(&to_cs8(&x), 16e6, 5915e6, &[0.0], &[14e6], vec!["a".into()]);
+        assert!(!["lte", "ofdm_lte_nr", "nr", "umts", "v2x"].contains(&out[0].classification.class), "{:?}", out[0].classification);
+        // ITS-G5 5 MHz below the middle
+        let mut x = crate::filter::resample_poly(&cs8_to_complex(&synth_v2x(0.0, 0.3, 1)), 2, 1);
+        crate::fm::Mixer::new(5e6, 20e6).process(&mut x);
+        let out = Identifier::new().identified(&to_cs8(&x), 20e6, 5915e6, &[-5e6], &[8e6], vec!["a".into()]);
+        assert_eq!((out[0].v2x.as_ref().map(|r| (r.standard, r.channel)), out[0].channel_hz), (Some(("ITS-G5", 182)), Some(5910e6)));
     }
 
     /// The sweep's bins are tens of kHz wide: a narrow signal's target can lie 40 kHz beside it and be 400 kHz wide.

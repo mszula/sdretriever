@@ -159,7 +159,7 @@ How each works: [decoders/devices.md](decoders/devices.md).
 | Z-Wave | 865-869, 908-926 | networks (home ID), number of devices; what devices say without encryption, shown only locally or for your own network | `zwave.rs`, `zwave_data.rs` | R H | synthetic |
 | Sigfox | 865-869, 902.2, 920.8-923.3 | devices (number), messages, whether they wait for a reply; the bytes shown only locally or for your own device | `sigfox.rs`, after the open specification renard | R H | published frames |
 | ExpressLRS | 423-438, 863-870, 902-928 | links between a remote control and a drone: version, rate, telemetry; never the number that pairs the two | `elrs.rs`, after ExpressLRS's source | R H | synthetic |
-| V2X: ITS-G5, DSRC | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings, latest position and speed; no identities | `v2x.rs`, `wifi_ofdm.rs`, after ETSI EN 302 636, EN 302 637 and SAE J2735 | H | synthetic |
+| V2X: ITS-G5, DSRC, C-V2X | 5855-5925 | station types (car, bus, tram, roadside unit...), messages (CAM, DENM, SPaT, MAP, BSM), warnings, latest position and speed; no identities | `v2x.rs`, `wifi_ofdm.rs`, `cv2x.rs`, after ETSI EN 302 636, EN 302 637, SAE J2735, T/CSAE 53 and 3GPP TS 36.211-213 | H | synthetic |
 | Video in FM: drones, wireless cameras, amateur TV | 900-5900 | the lines, the colour system; picture and sound | `video.rs`, `picture.rs` | H | recording |
 | Unknown OOK and FSK | any | the pulses, their lengths and bits | rtl_433's pulse analyser, `blind.rs` | H R | synthetic |
 

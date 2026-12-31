@@ -8,6 +8,9 @@
 //! WSMP comes an SAE J2735 message frame (BSM, SPaT, MAP...). Both say where a vehicle is and how it moves, for every
 //! other vehicle to hear; a station's latest place is given out. The pseudonyms that keep vehicles apart, their MAC
 //! address and station ID, are not, so that nobody's way can be put together from one capture to the next.
+//!
+//! C-V2X carries the same messages over LTE's sidelink, and in China a set of its own (T/CSAE 53) under a network
+//! header of its own (DSMP). cv2x.rs reads that radio and hands the messages over to this module.
 
 use std::collections::BTreeMap;
 
@@ -43,7 +46,8 @@ impl Place {
 #[derive(Clone, Debug, Serialize)]
 pub struct Station {
     /// ETSI's station type: 1 pedestrian, 2 cyclist, 3 moped, 4 motorcycle, 5 passenger car, 6 bus, 7 light truck,
-    /// 8 heavy truck, 9 trailer, 10 special vehicle, 11 tram, 15 roadside unit; 0 unknown (and DSRC's vehicles).
+    /// 8 heavy truck, 9 trailer, 10 special vehicle, 11 tram, 15 roadside unit; 0 unknown (and the vehicles of J2735
+    /// and of China, whose messages say it farther on than they are read here).
     pub kind: u8,
     /// Its messages: "cam", "denm", "spat", "map", "ivi", "bsm"...
     pub messages: Vec<&'static str>,
@@ -63,12 +67,13 @@ pub struct Warning {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
-    /// "ITS-G5" (GeoNetworking) or "DSRC" (WSMP); the one more packets came in.
+    /// Over 802.11p, "ITS-G5" (GeoNetworking) or "DSRC" (WSMP), the one more packets came in. "C-V2X" over LTE's
+    /// sidelink, whatever it carries.
     pub standard: &'static str,
     pub packets: u32,
     pub stations: Vec<Station>,
     pub warnings: Vec<Warning>,
-    /// The 802.11p channel (5 MHz numbering: 180 at 5.9 GHz).
+    /// The channel (5 MHz numbering: 180 at 5.9 GHz).
     pub channel: u16,
     pub seconds: f32,
     #[serde(skip)]
@@ -113,9 +118,23 @@ fn j2735_message(id: u16) -> Option<&'static str> {
     })
 }
 
+/// The messages of China's vehicles and roadside units (T/CSAE 53-2020), by their place in its MessageFrame.
+const CSAE_MESSAGES: [&str; 5] = ["bsm", "map", "rsm", "spat", "rsi"];
+
 /// Messages only roadside units send.
 fn from_roadside(m: &str) -> bool {
-    matches!(m, "spat" | "map" | "ivi" | "tim" | "rsa" | "ssem" | "saem")
+    matches!(m, "spat" | "map" | "ivi" | "tim" | "rsa" | "ssem" | "saem" | "rsm" | "rsi")
+}
+
+/// Whose network header and messages a packet has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stack {
+    /// GeoNetworking and ETSI's messages.
+    Etsi,
+    /// WSMP and SAE J2735.
+    Wave,
+    /// DSMP and T/CSAE 53.
+    China,
 }
 
 /// Bits of an unaligned PER encoding, most significant first.
@@ -180,7 +199,7 @@ fn unwrap_1609(b: &[u8]) -> Option<(&[u8], bool)> {
 }
 
 /// One packet's sender and message.
-struct Packet {
+pub(crate) struct Packet {
     /// The sender's station type from the network header, if it has one.
     kind: Option<u8>,
     message: &'static str,
@@ -189,7 +208,7 @@ struct Packet {
     warning: Option<Warning>,
     place: Option<Place>,
     signed: bool,
-    dsrc: bool,
+    stack: Stack,
 }
 
 /// GeoNetworking: basic header, perhaps the 1609.2 wrapper, common header, the extended header its type calls for
@@ -237,7 +256,7 @@ fn geonetworking(b: &[u8]) -> Option<Packet> {
         "denm" => denm(&mut bits).map_or((None, None), |(k, w)| (Some(k), w)),
         _ => (None, None),
     };
-    Some(Packet { kind, message, said_kind, warning, place, signed, dsrc: false })
+    Some(Packet { kind, message, said_kind, warning, place, signed, stack: Stack::Etsi })
 }
 
 /// The sender's long position vector: its address and a time, then latitude and longitude in tenths of a millionth
@@ -344,7 +363,60 @@ fn wsmp(b: &[u8]) -> Option<Packet> {
     bits.skip(1)?;
     let message = j2735_message(bits.read(15)? as u16)?;
     let place = if message == "bsm" { bsm(&mut bits) } else { None };
-    Some(Packet { kind: None, message, said_kind: None, warning: None, place, signed, dsrc: true })
+    Some(Packet { kind: None, message, said_kind: None, warning: None, place, signed, stack: Stack::Wave })
+}
+
+/// DSMP (YD/T 3707): version and extension, the application's number, a length, then a message frame of T/CSAE 53, as
+/// a rule inside China's copy of the 1609.2 wrapper.
+fn dsmp(b: &[u8]) -> Option<Packet> {
+    // version 0 without extensions
+    if b.first()? & 0xF0 != 0 {
+        return None;
+    }
+    let at = if b.get(1)? & 0x80 == 0 { 2 } else { 3 };
+    let len = u16::from_be_bytes([*b.get(at)?, *b.get(at + 1)?]) as usize;
+    let data = b.get(at + 2..at + 2 + len)?;
+    let (frame, signed) = unwrap_1609(data).unwrap_or((data, false));
+    // MessageFrame: extension bit, then which of the messages it is
+    let mut bits = Bits { b: frame, at: 0 };
+    if bits.read(1)? == 1 {
+        return None;
+    }
+    let message = *CSAE_MESSAGES.get(bits.read(3)? as usize)?;
+    let place = if message == "bsm" { csae_bsm(&mut bits) } else { None };
+    Some(Packet { kind: None, message, said_kind: None, warning: None, place, signed, stack: Stack::China })
+}
+
+/// The start of a Chinese BSM: like SAE's, but the ID has eight bytes, and most of what is not the place is optional.
+fn csae_bsm(b: &mut Bits) -> Option<Place> {
+    b.skip(1)?;
+    let opt: Vec<bool> = (0..7).map(|_| b.read(1).map(|v| v == 1)).collect::<Option<_>>()?;
+    // count, ID, second and how sure that is
+    b.skip(7 + 64 + 16 + if opt[0] { 6 } else { 0 })?;
+    let height = b.read(1)? == 1;
+    let lat = b.read(31)? as f64 / 1e7 - 90.0;
+    let lon = (b.read(32)? as f64 - 1_799_999_999.0) / 1e7;
+    b.skip(if height { 16 } else { 0 } + if opt[1] { 32 } else { 0 })?;
+    if opt[2] {
+        // how sure the place is, and perhaps the height
+        let and_height = b.read(1)? == 1;
+        b.skip(if and_height { 8 } else { 4 })?;
+    }
+    // the gear
+    b.skip(3)?;
+    let (speed, heading) = (b.read(13)?, b.read(15)?);
+    Place::new(lat, lon, (speed != 8191).then_some(speed as f64 * 0.02), Some(heading as f64 * 0.0125))
+}
+
+/// What C-V2X carries as its "non-IP" kind of data: an octet for the family of messages (TS 24.386, 7.1), then the
+/// network header and message of that family.
+pub(crate) fn non_ip(b: &[u8]) -> Option<Packet> {
+    match b.first()? {
+        1 => wsmp(&b[1..]),
+        3 => geonetworking(&b[1..]),
+        4 => dsmp(&b[1..]),
+        _ => None,
+    }
 }
 
 /// The sender's MAC address (a pseudonym that changes) and the packet, from an 802.11 frame with its FCS.
@@ -396,49 +468,80 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
         return None;
     };
     let (frames, _, points) = crate::wifi_ofdm::decode_with_points(&x, rate, 0.0);
-    // by sender: station type, messages, packets, signed, place
-    let mut by: BTreeMap<[u8; 6], (Option<u8>, Vec<&'static str>, u32, bool, Option<Place>)> = BTreeMap::new();
-    let mut warnings = Vec::new();
-    let (mut etsi, mut dsrc) = (0u32, 0u32);
+    let mut heard = Heard::default();
     for f in &frames {
         let Some((src, p)) = packet(&f.bytes) else { continue };
-        if p.dsrc {
-            dsrc += 1;
-        } else {
-            etsi += 1;
-        }
-        let e = by.entry(src).or_insert((None, Vec::new(), 0, false, None));
-        // what the message says of its sender wins over the network header; a traffic light's messages say enough
-        let roadside = from_roadside(p.message).then_some(15);
-        e.0 = p.said_kind.or(e.0).or(p.kind).or(roadside);
-        if !e.1.contains(&p.message) {
-            e.1.push(p.message);
-        }
-        e.2 += 1;
-        e.3 |= p.signed;
-        e.4 = p.place.or(e.4);
-        if let Some(w) = p.warning {
-            if !warnings.contains(&w) {
-                warnings.push(w);
-            }
-        }
+        heard.add(src.iter().fold(0, |a, &b| a << 8 | b as u64), Some(p));
     }
-    if etsi + dsrc == 0 {
+    let (etsi, wave) = (heard.packets(Stack::Etsi), heard.packets(Stack::Wave));
+    if etsi + wave == 0 {
         return None;
     }
-    warnings.sort();
-    let mut stations: Vec<Station> =
-        by.into_values().map(|(k, messages, packets, signed, place)| Station { kind: k.unwrap_or(0), messages, packets, signed, place }).collect();
-    stations.sort_by_key(|s| (s.kind, std::cmp::Reverse(s.packets)));
+    let (stations, warnings) = heard.said();
     Some(Report {
-        standard: if dsrc > etsi { "DSRC" } else { "ITS-G5" },
-        packets: etsi + dsrc,
+        standard: if wave > etsi { "DSRC" } else { "ITS-G5" },
+        packets: etsi + wave,
         stations,
         warnings,
         channel: channel_of(center_hz + offset_hz),
         seconds: (iq.len() as f64 / fs) as f32,
         constellation: points.constellation(),
     })
+}
+
+/// The packets of a capture put together by sender. The senders' addresses stay here.
+#[derive(Default)]
+pub(crate) struct Heard {
+    by: BTreeMap<u64, Sender>,
+    warnings: Vec<Warning>,
+}
+
+#[derive(Default)]
+struct Sender {
+    kind: Option<u8>,
+    messages: Vec<&'static str>,
+    /// By `Stack`, and those nobody without a key can read.
+    packets: [u32; 3],
+    unread: u32,
+    signed: bool,
+    place: Option<Place>,
+}
+
+impl Heard {
+    /// A packet `from` a sender, or none when what it says could not be read.
+    pub(crate) fn add(&mut self, from: u64, p: Option<Packet>) {
+        let e = self.by.entry(from).or_default();
+        let Some(p) = p else {
+            e.unread += 1;
+            return;
+        };
+        // what the message says of its sender wins over the network header; a traffic light's messages say enough
+        let roadside = from_roadside(p.message).then_some(15);
+        e.kind = p.said_kind.or(e.kind).or(p.kind).or(roadside);
+        if !e.messages.contains(&p.message) {
+            e.messages.push(p.message);
+        }
+        e.packets[p.stack as usize] += 1;
+        e.signed |= p.signed;
+        e.place = p.place.or(e.place);
+        if let Some(w) = p.warning {
+            if !self.warnings.contains(&w) {
+                self.warnings.push(w);
+            }
+        }
+    }
+
+    pub(crate) fn packets(&self, stack: Stack) -> u32 {
+        self.by.values().map(|s| s.packets[stack as usize]).sum()
+    }
+
+    pub(crate) fn said(mut self) -> (Vec<Station>, Vec<Warning>) {
+        self.warnings.sort();
+        let one = |s: Sender| Station { kind: s.kind.unwrap_or(0), messages: s.messages, packets: s.packets.iter().sum::<u32>() + s.unread, signed: s.signed, place: s.place };
+        let mut stations: Vec<Station> = self.by.into_values().map(one).collect();
+        stations.sort_by_key(|s| (s.kind, std::cmp::Reverse(s.packets)));
+        (stations, self.warnings)
+    }
 }
 
 // ---------- synthetic stations (tests and the demo) ----------
@@ -448,13 +551,14 @@ pub fn report(iq: &[Complex32], fs: f64, center_hz: f64, offset_hz: f64) -> Opti
 pub struct SynthStation {
     pub kind: u8,
     pub mac: [u8; 6],
-    /// ETSI message IDs it sends (2 CAM, 1 DENM, 4 SPaT, 5 MAP), or with `dsrc` J2735 ones (20 BSM, 19 SPaT).
+    /// The IDs of the messages it sends: ETSI's (2 CAM, 1 DENM, 4 SPaT, 5 MAP), J2735's (20 BSM, 19 SPaT) or China's (0
+    /// BSM, 1 MAP, 3 SPaT, 4 RSI).
     pub messages: Vec<u8>,
     /// Between two of its packets, s.
     pub period_s: f64,
     pub phase_s: f64,
     pub signed: bool,
-    pub dsrc: bool,
+    pub stack: Stack,
     /// A DENM's cause and sub-cause.
     pub cause: (u8, u8),
     pub place: Place,
@@ -540,6 +644,120 @@ fn signed(payload: &[u8]) -> Vec<u8> {
     b
 }
 
+/// A vehicle's core data as J2735 and T/CSAE 53 both write it: the place, height, accuracy, gear and motion.
+fn core(w: &mut Writer, p: &Place) {
+    w.put(((p.lat + 90.0) * 1e7).round() as u64, 31);
+    w.put((p.lon * 1e7 + 1_799_999_999.0).round() as u64, 32);
+    w.put(5000, 16);
+    w.put(0x1414_FFFF, 32);
+    w.put(2, 3);
+    w.put(p.speed_kmh.map_or(8191, |v| (v / 3.6 / 0.02).round() as u64), 13);
+    w.put(p.heading.map_or(28_800, |v| (v / 0.0125).round() as u64), 15);
+}
+
+/// One message with its network header: what follows the EtherType on 802.11p, and the family's octet on C-V2X.
+pub(crate) fn network_packet(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
+    let mut w = Writer(Vec::new(), 0);
+    let wrapped = |j: Vec<u8>| if st.signed { signed(&j) } else { [vec![3, 0x80, j.len() as u8], j].concat() };
+    let mut f = Vec::new();
+    match st.stack {
+        Stack::Wave => {
+            // J2735: extension bit, message ID, then the message
+            w.put(0, 1);
+            w.put(id as u64, 15);
+            if id == 20 {
+                // the length, nothing beside the core data; count, ID, second; the core
+                w.put(56, 8);
+                w.put(0, 3);
+                w.put(seq as u64 % 128, 7);
+                w.put(0x1234_5678, 32);
+                w.put(30_000, 16);
+                core(&mut w, &st.place);
+            } else {
+                w.put(0x7F00_1234_5678_9ABC, 64);
+            }
+            let mut j = w.0;
+            j.extend((0..30).map(|k| (k as u8).wrapping_mul(13)));
+            let wsm = wrapped(j);
+            f.extend([0x03, 0x00, 0x20]);
+            // the length, count-encoded
+            if wsm.len() < 128 {
+                f.push(wsm.len() as u8);
+            } else {
+                f.extend([0x80 | (wsm.len() >> 8) as u8, wsm.len() as u8]);
+            }
+            f.extend(wsm);
+        }
+        Stack::China => {
+            w.put(0, 1);
+            w.put(id as u64, 3);
+            if id == 0 {
+                // no extension; only the accuracy of the place of what is optional; count, ID, second; a height
+                w.put(0, 1);
+                w.put(0b010_0000, 7);
+                w.put(seq as u64 % 128, 7);
+                w.put(0x3132_3334_3536_3738, 64);
+                w.put(30_000, 16);
+                w.put(1, 1);
+                core(&mut w, &st.place);
+            } else {
+                w.put(0x7F00_1234_5678_9ABC, 64);
+            }
+            let mut j = w.0;
+            j.extend((0..30).map(|k| (k as u8).wrapping_mul(13)));
+            let data = wrapped(j);
+            f.extend([0x00, 0x6F]);
+            f.extend((data.len() as u16).to_be_bytes());
+            f.extend(data);
+        }
+        Stack::Etsi => {
+            let msg = its_message(st, id, seq);
+            // common header: BTP-B; single-hop broadcast (or geo-broadcast for a DENM)
+            let gbc = id == 1;
+            let mut ch = vec![0x20, if gbc { 0x40 } else { 0x50 }, 0x02, 0x00];
+            let pl = (msg.len() + 4) as u16;
+            ch.extend(pl.to_be_bytes());
+            ch.extend([0x01, 0x00]);
+            // the extended header: (sequence number,) the sender's position vector, (the area,) media data
+            let mut ext = Vec::new();
+            if gbc {
+                ext.extend(seq.to_be_bytes());
+                ext.extend([0, 0]);
+            }
+            ext.push(0x80 | st.kind << 2);
+            ext.push(0x00);
+            ext.extend(st.mac);
+            ext.extend([0x11, 0x22, 0x33, 0x44]);
+            ext.extend(((st.place.lat * 1e7).round() as i32).to_be_bytes());
+            ext.extend(((st.place.lon * 1e7).round() as i32).to_be_bytes());
+            // the position is a good one
+            ext.extend((0x8000 | (st.place.speed_kmh.unwrap_or(0.0) / 3.6 * 100.0).round() as u16 & 0x7FFF).to_be_bytes());
+            ext.extend(((st.place.heading.unwrap_or(0.0) * 10.0).round() as u16).to_be_bytes());
+            ext.extend(if gbc { vec![0; 16] } else { vec![0; 4] });
+            let port: u16 = match id {
+                2 => 2001,
+                1 => 2002,
+                5 => 2003,
+                4 => 2004,
+                _ => 2010,
+            };
+            let mut inner = ch;
+            inner.extend(ext);
+            inner.extend(port.to_be_bytes());
+            inner.extend([0, 0]);
+            inner.extend(msg);
+            if st.signed {
+                f.extend([0x12, 0x00, 0x1A, 0x01]);
+                f.extend(signed(&inner));
+            } else {
+                f.extend([0x11, 0x00, 0x1A, 0x01]);
+                f.extend(inner);
+            }
+        }
+    }
+    f
+}
+
 /// One packet as the 802.11p frame (with its FCS) a station sends.
 pub fn frame(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
     let mut f = vec![0x88, 0x00, 0x00, 0x00];
@@ -549,85 +767,8 @@ pub fn frame(st: &SynthStation, id: u8, seq: u16) -> Vec<u8> {
     f.extend((seq << 4).to_le_bytes());
     f.extend([0x00, 0x00]);
     f.extend([0xAA, 0xAA, 0x03, 0, 0, 0]);
-    if st.dsrc {
-        f.extend([0x88, 0xDC]);
-        // J2735: extension bit, message ID, then the message
-        let mut w = Writer(Vec::new(), 0);
-        w.put(0, 1);
-        w.put(id as u64, 15);
-        if id == 20 {
-            // the length, nothing beside the core data; count, ID, second; place, height, accuracy, gear, motion
-            w.put(56, 8);
-            w.put(0, 3);
-            w.put(seq as u64 % 128, 7);
-            w.put(0x1234_5678, 32);
-            w.put(30_000, 16);
-            w.put(((st.place.lat + 90.0) * 1e7).round() as u64, 31);
-            w.put((st.place.lon * 1e7 + 1_799_999_999.0).round() as u64, 32);
-            w.put(5000, 16);
-            w.put(0x1414_FFFF, 32);
-            w.put(2, 3);
-            w.put(st.place.speed_kmh.map_or(8191, |v| (v / 3.6 / 0.02).round() as u64), 13);
-            w.put(st.place.heading.map_or(28_800, |v| (v / 0.0125).round() as u64), 15);
-        } else {
-            w.put(0x7F00_1234_5678_9ABC, 64);
-        }
-        let mut j = w.0;
-        j.extend((0..30).map(|k| (k as u8).wrapping_mul(13)));
-        let wsm = if st.signed { signed(&j) } else { [vec![3, 0x80, j.len() as u8], j].concat() };
-        f.extend([0x03, 0x00, 0x20]);
-        // the length, count-encoded
-        if wsm.len() < 128 {
-            f.push(wsm.len() as u8);
-        } else {
-            f.extend([0x80 | (wsm.len() >> 8) as u8, wsm.len() as u8]);
-        }
-        f.extend(wsm);
-    } else {
-        f.extend([0x89, 0x47]);
-        let msg = its_message(st, id, seq);
-        // common header: BTP-B; single-hop broadcast (or geo-broadcast for a DENM)
-        let gbc = id == 1;
-        let mut ch = vec![0x20, if gbc { 0x40 } else { 0x50 }, 0x02, 0x00];
-        let pl = (msg.len() + 4) as u16;
-        ch.extend(pl.to_be_bytes());
-        ch.extend([0x01, 0x00]);
-        // the extended header: (sequence number,) the sender's position vector, (the area,) media data
-        let mut ext = Vec::new();
-        if gbc {
-            ext.extend(seq.to_be_bytes());
-            ext.extend([0, 0]);
-        }
-        ext.push(0x80 | st.kind << 2);
-        ext.push(0x00);
-        ext.extend(st.mac);
-        ext.extend([0x11, 0x22, 0x33, 0x44]);
-        ext.extend(((st.place.lat * 1e7).round() as i32).to_be_bytes());
-        ext.extend(((st.place.lon * 1e7).round() as i32).to_be_bytes());
-        // the position is a good one
-        ext.extend((0x8000 | (st.place.speed_kmh.unwrap_or(0.0) / 3.6 * 100.0).round() as u16 & 0x7FFF).to_be_bytes());
-        ext.extend(((st.place.heading.unwrap_or(0.0) * 10.0).round() as u16).to_be_bytes());
-        ext.extend(if gbc { vec![0; 16] } else { vec![0; 4] });
-        let port: u16 = match id {
-            2 => 2001,
-            1 => 2002,
-            5 => 2003,
-            4 => 2004,
-            _ => 2010,
-        };
-        let mut inner = ch;
-        inner.extend(ext);
-        inner.extend(port.to_be_bytes());
-        inner.extend([0, 0]);
-        inner.extend(msg);
-        if st.signed {
-            f.extend([0x12, 0x00, 0x1A, 0x01]);
-            f.extend(signed(&inner));
-        } else {
-            f.extend([0x11, 0x00, 0x1A, 0x01]);
-            f.extend(inner);
-        }
-    }
+    f.extend(if st.stack == Stack::Wave { [0x88, 0xDC] } else { [0x89, 0x47] });
+    f.extend(network_packet(st, id, seq));
     let fcs = crate::wifi::crc32(&f);
     f.extend(fcs.to_le_bytes());
     f
@@ -683,7 +824,7 @@ mod tests {
             period_s: 0.1,
             phase_s: 0.013 * mac_last as f64,
             signed: true,
-            dsrc: false,
+            stack: Stack::Etsi,
             cause: (0, 0),
             place: Place { lat: 10.5 + mac_last as f64 / 100.0, lon: -20.25, speed_kmh: Some(54.0), heading: Some(300.0) },
             level: 1.0,
@@ -730,8 +871,8 @@ mod tests {
     #[test]
     fn dsrc_safety_messages_from_a_20_mhz_capture() {
         let st = vec![
-            SynthStation { dsrc: true, messages: vec![20], ..car(0, 4) },
-            SynthStation { dsrc: true, messages: vec![19, 18], signed: false, ..car(15, 5) },
+            SynthStation { stack: Stack::Wave, messages: vec![20], ..car(0, 4) },
+            SynthStation { stack: Stack::Wave, messages: vec![19, 18], signed: false, ..car(15, 5) },
         ];
         let x = synth(&st, -40e3, 0.3, 0.06, 2);
         // the same at 20 MS/s, the channel 3 MHz off the centre
@@ -750,6 +891,36 @@ mod tests {
         assert_eq!(r.stations[1].place, None, "a light's messages in J2735 don't start with one");
         assert_eq!(r.stations[1].kind, 15);
         assert_eq!(r.stations[1].messages, vec!["spat", "map"]);
+    }
+
+    #[test]
+    fn chinas_messages_from_their_bytes() {
+        let st = SynthStation { stack: Stack::China, ..car(0, 6) };
+        for signed in [true, false] {
+            let st = SynthStation { signed, ..st.clone() };
+            let p = non_ip(&[vec![4], network_packet(&st, 0, 9)].concat()).expect("a BSM");
+            assert_eq!((p.message, p.signed, p.stack), ("bsm", signed, Stack::China));
+            let at = p.place.expect("a place");
+            assert!((at.lat - 10.56).abs() < 1e-6 && (at.lon + 20.25).abs() < 1e-6, "{at:?}");
+            assert!((at.speed_kmh.unwrap() - 54.0).abs() < 0.1 && (at.heading.unwrap() - 300.0).abs() < 0.1, "{at:?}");
+            let said: Vec<_> = [1, 2, 3, 4].map(|id| non_ip(&[vec![4], network_packet(&st, id, 9)].concat()).expect("a message")).iter().map(|p| p.message).collect();
+            assert_eq!(said, ["map", "rsm", "spat", "rsi"]);
+        }
+        // the same with everything optional before the place and the motion there: how sure the time, place and height
+        // are
+        let mut w = Writer(Vec::new(), 0);
+        for (v, n) in [(0, 4), (0, 1), (0b111_0000, 7), (5, 7), (77, 64), (30_000, 16), (9, 6), (1, 1)] {
+            w.put(v, n);
+        }
+        w.put(1_005_600_000, 31);
+        w.put(1_597_499_999, 32);
+        for (v, n) in [(5000, 16), (0x1414_FFFF, 32), (1, 1), (0xAA, 8), (2, 3), (750, 13), (24_000, 15), (0, 40)] {
+            w.put(v, n);
+        }
+        let p = dsmp(&[vec![0, 0x6F, 0, w.0.len() as u8], w.0].concat()).expect("a BSM").place.expect("a place");
+        assert!((p.lat - 10.56).abs() < 1e-6 && (p.lon + 20.25).abs() < 1e-6 && p.heading == Some(300.0), "{p:?}");
+        // a header this module doesn't know, and data cut short
+        assert!(dsmp(&[0x10, 0x6F, 0, 1, 0]).is_none() && dsmp(&[0, 0x6F, 0, 9, 0]).is_none());
     }
 
     #[test]
