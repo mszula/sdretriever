@@ -1840,6 +1840,9 @@ impl LiveDemo {
                 let Some(info) = frames.first().and_then(|f| crate::eac3::info(f)) else { continue };
                 mux.feed_sound(pid, frames.clone(), info.rate as f64 / (info.blocks * crate::eac3::BLOCK) as f64, packets_per_s);
             }
+            if p.id == 0 {
+                crate::tv_text::synth::teletext(&mut mux, 0x0101, 0x113, packets_per_s);
+            }
             src.set_mux(p.id, mux);
         }
         let mut rng = crate::ofdm::synth::Rng(seed ^ 0x7e57);

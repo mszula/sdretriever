@@ -968,6 +968,10 @@ impl Streams {
         self.plps.iter().find_map(|p| p.demux.streams_of(service))
     }
 
+    pub fn texts_of(&self, service: u16) -> Vec<crate::tv_text::Text> {
+        self.plps.iter().map(|p| p.demux.texts_of(service)).find(|t| !t.is_empty()).unwrap_or_default()
+    }
+
     /// Hands the packets of `pids` on whole from now on (see `take_passed`).
     pub fn pass(&mut self, pids: &[u16]) {
         for p in &mut self.plps {

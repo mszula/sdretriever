@@ -440,6 +440,7 @@ pub mod synth {
             for (streams, frames) in pids.iter().zip(sounds.iter().cycle()) {
                 mux.feed_sound(streams[streams.len() - 1].1, frames.clone(), 48_000.0 / 1152.0, packets_per_s);
             }
+            crate::tv_text::synth::teletext(&mut mux, 0x0301, 0x113, packets_per_s);
             Live::new(&p, mux, 2_900.0, 0.05, seed)
         }
 

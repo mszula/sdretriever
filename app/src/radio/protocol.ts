@@ -194,6 +194,10 @@ export type FromRadio =
   /** The same of a sound that the browser decodes (MPEG audio, AAC): frames end to end, `meta` two numbers a frame
    *  (length, presentation time in µs or NaN). */
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
+  /** The pages of its teletext that came or changed since the last, 1000 characters each (`teletext.ts`), `meta` ten
+   *  numbers a page (its number, which of those that take turns, the time it is for in µs or NaN, 1 if it goes over the
+   *  picture, its six links or 0). */
+  | { type: "tvPages"; service: number | null; cells: Uint32Array; meta: Float64Array }
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
   /** Texts on the channel listened to, as they stand: each began `at` (ms since the epoch), and its tone, or the middle
@@ -932,7 +936,12 @@ export type TvStatus = {
   audio: string | null;
   sound_frames: number;
   sound_dropped: number;
+  texts: TvText[];
 };
+
+/** Teletext, or a page of it that is subtitles. `language`: ISO 639-2; `hearing`: with notes for the deaf; `page`: the one to
+ *  begin with. */
+export type TvText = { kind: "teletext" | "page"; language: string; hearing: boolean; page: number };
 
 /** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */
 export type Dvbt2L1 = {

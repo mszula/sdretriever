@@ -2483,6 +2483,8 @@ struct TvStatus {
     audio: Option<&'static str>,
     sound_frames: u32,
     sound_dropped: u32,
+    /// Its teletext, and which of its pages are subtitles.
+    texts: Vec<crate::tv_text::Text>,
 }
 
 /// What is new of the programme guide (`TvWatch.take_guide`).
@@ -2524,12 +2526,24 @@ pub struct TvWatch {
     sounds: Vec<crate::tv::Sound>,
     sound_meta: Vec<f64>,
     coded_meta: Vec<f64>,
+    texts: crate::tv_text::Texts,
+    page_meta: Vec<f64>,
+    /// Where the programme is by the last of its video or sound, µs.
+    at_us: Option<i64>,
     frames: u32,
     lost: u32,
     mer_db: Option<f32>,
 }
 
 impl TvWatch {
+    fn texts_of(&self, service: u16) -> Vec<crate::tv_text::Text> {
+        match &self.streams {
+            Joining::T2(s) => s.texts_of(service),
+            Joining::Stretches(j) => j.demux.texts_of(service),
+            Joining::Packets(p) => p.demux.texts_of(service),
+        }
+    }
+
     fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
         match &self.streams {
             Joining::T2(s) => s.streams_of(service),
@@ -2584,6 +2598,9 @@ impl TvWatch {
             sounds: Vec::new(),
             sound_meta: Vec::new(),
             coded_meta: Vec::new(),
+            texts: Default::default(),
+            page_meta: Vec::new(),
+            at_us: None,
             frames: 0,
             lost: 0,
             mer_db: None,
@@ -2603,8 +2620,10 @@ impl TvWatch {
                 let video = of(&["HEVC", "H.264", "MPEG-2", "AVS"]);
                 let audio = of(&["E-AC-3", "AC-3"]).or(of(&["MPEG audio", "AAC"]));
                 let now = (self.video.as_ref().map(|v| (v.kind, v.pid)), self.audio.as_ref().map(|a| (a.kind, a.pid)));
-                if now != (video, audio) {
-                    self.pass(&[video, audio].iter().flatten().map(|s| s.1).collect::<Vec<_>>());
+                let texts = self.texts.set(if scrambled { Vec::new() } else { self.texts_of(id) });
+                if texts || now != (video, audio) {
+                    let pids = [video, audio].into_iter().flatten().map(|s| s.1).chain(self.texts.pids());
+                    self.pass(&pids.collect::<Vec<_>>());
                     if now.0 != video {
                         self.video = video.map(|(kind, pid)| crate::tv::Video::new(pid, kind));
                     }
@@ -2622,6 +2641,10 @@ impl TvWatch {
             if let Some(a) = &mut self.audio {
                 self.sounds.extend(a.push(&passed));
             }
+            let coded = self.audio.as_ref().and_then(|a| a.coded.last()?.pts_us);
+            let last = self.units.last().and_then(|u| u.pts_us).or(self.sounds.last().and_then(|s| s.pts_us)).or(coded);
+            self.at_us = last.or(self.at_us);
+            self.texts.push(&passed, self.at_us);
         }
     }
 }
@@ -2672,6 +2695,7 @@ impl TvWatch {
         self.streams_of.clear();
         self.units.clear();
         self.sounds.clear();
+        (self.texts, self.at_us) = (Default::default(), None);
         self.pass(&[]);
     }
 
@@ -2722,6 +2746,23 @@ impl TvWatch {
         codec.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
+    /// The pages of teletext that came or changed since the last call, 1000 cells each (`teletext::cell`), end to end;
+    /// `page_meta` tells about them.
+    pub fn take_pages(&mut self) -> Vec<u32> {
+        let pages = self.texts.take_pages();
+        self.page_meta = pages.iter().flat_map(|p| {
+            let head = [p.number as f64, p.sub as f64, p.at.map_or(f64::NAN, |t| t as f64), p.boxed as u8 as f64];
+            head.into_iter().chain(p.links.map(|l| l.unwrap_or(0) as f64))
+        }).collect();
+        pages.into_iter().flat_map(|p| p.cells).collect()
+    }
+
+    /// For each page last taken, ten numbers: its number, which of those that take turns under it, the time it is for (µs;
+    /// NaN for none), 1 if it goes over the picture, and its six links (0 for none).
+    pub fn page_meta(&self) -> Vec<f64> {
+        self.page_meta.clone()
+    }
+
     /// What the tables said of the days to come since the last call: the channels with something new, each whole. Null
     /// until the multiplex gave the time, which says what its times mean.
     pub fn take_guide(&mut self) -> Result<JsValue, JsValue> {
@@ -2770,6 +2811,7 @@ impl TvWatch {
             audio: self.audio.as_ref().map(|a| a.kind),
             sound_frames: self.audio.as_ref().map_or(0, |a| a.frames),
             sound_dropped: self.audio.as_ref().map_or(0, |a| a.dropped),
+            texts: self.texts.list.clone(),
         };
         s.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }

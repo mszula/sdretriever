@@ -259,8 +259,15 @@ impl Clock {
     }
 }
 
+/// A presentation time in µs, counted on past the 26 hours after which it starts again: the one nearest to `now`.
+pub(crate) fn us_near(t: u64, now: Option<i64>) -> i64 {
+    let round = (1i64 << 33) * 100 / 9;
+    let us = t as i64 * 100 / 9;
+    us + now.map_or(0, |now| (now - us + round / 2).div_euclid(round) * round)
+}
+
 /// The PES packets of `pid` among TS packets of the multiplex.
-fn pes_of(pes: &mut Pes, pid: u16, packets: &[u8]) -> Vec<PesPacket> {
+pub(crate) fn pes_of(pes: &mut Pes, pid: u16, packets: &[u8]) -> Vec<PesPacket> {
     let mut out = Vec::new();
     for p in packets.chunks_exact(PACKET) {
         if (p[1] as u16 & 0x1F) << 8 | p[2] as u16 == pid {

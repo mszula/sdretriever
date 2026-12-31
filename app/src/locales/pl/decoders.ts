@@ -1031,4 +1031,11 @@ export const decoders: Dict = {
   "Satellite at {place}.": "Satelita nad {place}.",
   "Aircraft on Inmarsat Aero: {name}": "Samolot w Inmarsat Aero: {name}",
   "reading a satellite's messages to aircraft around {freq}": "czyta wiadomości satelity do samolotów w okolicy {freq}",
+  "Teletext": "Teletekst",
+  "Page {n}": "Strona {n}",
+  "Page number": "Numer strony",
+  "Previous page": "Poprzednia strona",
+  "Next page": "Następna strona",
+  "Reveal": "Odkryj",
+  "Waiting for page {n}…": "Czekam na stronę {n}…",
 };

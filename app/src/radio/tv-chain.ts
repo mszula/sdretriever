@@ -69,6 +69,11 @@ class Programme {
       const [meta, codec] = [this.watch.coded_meta(), this.watch.sound_codec() as TvSoundCodec];
       this.post({ type: "tvCoded", service: this.service, data: coded.buffer as ArrayBuffer, meta, codec }, [coded.buffer, meta.buffer]);
     }
+    const cells = this.watch.take_pages();
+    if (cells.length) {
+      const meta = this.watch.page_meta();
+      this.post({ type: "tvPages", service: this.service, cells, meta }, [cells.buffer, meta.buffer]);
+    }
     const data = this.watch.take_units();
     if (!data.length) return;
     const meta = this.watch.unit_meta();

@@ -20,6 +20,7 @@ const ICONS = {
   close: <path d="M5 5l10 10M15 5L5 15" />,
   up: <path d="M5 12l5-5 5 5" />,
   down: <path d="M5 8l5 5 5-5" />,
+  left: <path d="M12 5l-5 5 5 5" />,
   right: <path d="M8 5l5 5-5 5" />,
   star: <path d="M10 2.5l2.3 4.9 5.2.7-3.8 3.7 1 5.3-4.7-2.6-4.7 2.6 1-5.3L2.5 8.1l5.2-.7z" />,
   bell: <path d="M4 14h12M5.5 14V9a4.5 4.5 0 0 1 9 0v5M9 17h2" />,

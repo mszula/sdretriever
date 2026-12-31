@@ -237,6 +237,7 @@ function alive(m: FromRadio): boolean {
     case "pictureFrame":
     case "pictureStatus":
     case "tvCoded":
+    case "tvPages":
       return true;
     case "listening":
     case "watching":
@@ -448,11 +449,13 @@ export type Picturing = {
 /** Its pictures and sound as the radio sends them on. */
 export type PictureChunk = Extract<FromRadio, { type: "pictureFrame" | "pictureSound" }>;
 
-/** The programme's video and sound as the radio sends them on (`tvVideo`; `tvAudio` or `tvCoded`). */
+/** The programme's video and sound as the radio sends them on (`tvVideo`; `tvAudio` or `tvCoded`),
+ *  and pages of its teletext. */
 export type TvVideoChunk = Extract<FromRadio, { type: "tvVideo" }>;
 export type TvAudioChunk = Extract<FromRadio, { type: "tvAudio" }>;
 export type TvCodedChunk = Extract<FromRadio, { type: "tvCoded" }>;
-export type TvChunk = TvVideoChunk | TvAudioChunk | TvCodedChunk;
+export type TvPagesChunk = Extract<FromRadio, { type: "tvPages" }>;
+export type TvChunk = TvVideoChunk | TvAudioChunk | TvCodedChunk | TvPagesChunk;
 
 export type Tracking = {
   radio: RadioId;
@@ -1773,6 +1776,7 @@ class Store {
       case "tvVideo":
       case "tvAudio":
       case "tvCoded":
+      case "tvPages":
         if (this.snap.watching?.radio === id) for (const f of this.tvSinks) f(m);
         break;
       case "picturing":

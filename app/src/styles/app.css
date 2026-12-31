@@ -141,6 +141,17 @@
 .tv-keys { display: flex; gap: 8px; align-items: center; }
 .tv-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--on-chassis-2); }
 .tv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+/* a page of teletext, over the whole picture */
+.ttx { position: absolute; inset: 0; display: grid; place-items: center; background: #000; }
+.ttx-page { position: relative; height: 96%; aspect-ratio: 4 / 3; }
+.ttx-page canvas { position: absolute; inset: 0; }
+.ttx-page button { position: absolute; padding: 0; border: 0; background: none; cursor: pointer; }
+/* a finger needs more than three letters */
+.ttx-page button::after { content: ""; position: absolute; inset: -6px; }
+.ttx-page button:hover { outline: 2px solid #fff; }
+.ttx-keys { display: flex; gap: 8px; align-items: center; }
+.ttx-keys input { text-align: center; }
+@media (max-width: 560px) { .tv-screen[data-text] { aspect-ratio: 4 / 3; } }
 .constellation-row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; align-items: center; margin-top: 6px; }
 .constellation { display: block; width: 100%; aspect-ratio: 1; color: var(--fam, var(--ink)); fill: currentColor; overflow: hidden; }
 .constellation.levels { aspect-ratio: 2; }

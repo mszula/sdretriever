@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 use crate::epg::Guide;
+use crate::tv_text::Text;
 
 pub const PACKET: usize = 188;
 /// Where ATSC sends its tables (A/65).
@@ -117,6 +118,8 @@ struct Program {
     pmt_pid: u16,
     /// The elementary streams of a kind we know, with their PIDs.
     streams: Vec<(&'static str, u16)>,
+    /// Its teletext.
+    texts: Vec<Text>,
     ca: bool,
 }
 
@@ -286,6 +289,7 @@ impl Demux {
                 let Some(pd) = body.get(4..4 + info) else { return };
                 prog.ca = descriptors(pd).any(|(t, _)| t == 0x09);
                 prog.streams.clear();
+                prog.texts.clear();
                 let mut at = 4 + info;
                 while at + 5 <= body.len() {
                     let (st, len) = (body[at], (body[at + 3] as usize & 15) << 8 | body[at + 4] as usize);
@@ -293,8 +297,12 @@ impl Demux {
                     if descriptors(d).any(|(t, _)| t == 0x09) {
                         prog.ca = true;
                     }
+                    let pid = (body[at + 1] as u16 & 0x1F) << 8 | body[at + 2] as u16;
                     if let Some(k) = stream_kind(st, d) {
-                        prog.streams.push((k, (body[at + 1] as u16 & 0x1F) << 8 | body[at + 2] as u16));
+                        prog.streams.push((k, pid));
+                    }
+                    if st == 0x06 {
+                        prog.texts.extend(crate::tv_text::described(pid, d));
                     }
                     at += 5 + len;
                 }
@@ -419,6 +427,11 @@ impl Demux {
     pub fn streams_of(&self, service: u16) -> Option<(Vec<(&'static str, u16)>, bool)> {
         let p = self.programs.get(&service).filter(|p| !p.streams.is_empty())?;
         Some((p.streams.clone(), self.scrambled(service)))
+    }
+
+    /// The programme's teletext, and which of its pages are subtitles.
+    pub fn texts_of(&self, service: u16) -> Vec<Text> {
+        self.programs.get(&service).map(|p| p.texts.clone()).unwrap_or_default()
     }
 
     fn scrambled(&self, service: u16) -> bool {
@@ -822,12 +835,18 @@ pub mod synth {
         pub plan: Plan,
     }
 
-    /// A stream of real access units in a made-up multiplex, looped: the demo's pictures, or its sound.
+    /// What a feed sends as its n-th unit; nothing where it is empty.
+    pub type Maker = Box<dyn FnMut(u64) -> Vec<u8> + Send>;
+
+    /// A stream of real access units in a made-up multiplex, looped: the demo's pictures, or its sound. Or of text.
     struct Feed {
         pid: u16,
         sound: bool,
         units: Vec<Vec<u8>>,
+        text: Option<Maker>,
         fps: f64,
+        /// How long before it is shown a unit goes out, but for a second, s.
+        lead: f64,
         /// Units sent so far.
         sent: u64,
         queue: VecDeque<Vec<u8>>,
@@ -884,6 +903,8 @@ pub mod synth {
         /// A stream to send instead of a made-up one, over and over, and the packet of it that is next.
         replay: Vec<u8>,
         replayed: usize,
+        /// Streams of text: whose, on which PID, and the descriptor that says what they are.
+        texts: Vec<(u16, u16, Vec<u8>)>,
     }
 
     impl Mux {
@@ -905,6 +926,7 @@ pub mod synth {
                 packets_per_s: 0.0,
                 replay: Vec::new(),
                 replayed: 0,
+                texts: Vec::new(),
             }
         }
 
@@ -918,7 +940,7 @@ pub mod synth {
         pub fn feed(&mut self, pid: u16, units: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
             if !units.is_empty() {
-                self.feeds.push(Feed { pid, sound: false, units, fps, sent: 0, queue: VecDeque::new() });
+                self.feeds.push(Feed { pid, sound: false, units, text: None, fps, lead: LEAD_S, sent: 0, queue: VecDeque::new() });
             }
         }
 
@@ -927,8 +949,16 @@ pub mod synth {
         pub fn feed_sound(&mut self, pid: u16, frames: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
             if !frames.is_empty() {
-                self.feeds.push(Feed { pid, sound: true, units: frames, fps, sent: 0, queue: VecDeque::new() });
+                self.feeds.push(Feed { pid, sound: true, units: frames, text: None, fps, lead: LEAD_S, sent: 0, queue: VecDeque::new() });
             }
+        }
+
+        /// Teletext or subtitles of a service, `fps` units a second. They come after the feeds before them and go out
+        /// early: a picture of text is long, and must not hold up the programme's.
+        pub fn feed_text(&mut self, service: u16, pid: u16, descriptor: Vec<u8>, fps: f64, packets_per_s: f64, text: Maker) {
+            self.packets_per_s = packets_per_s;
+            self.texts.push((service, pid, descriptor));
+            self.feeds.push(Feed { pid, sound: true, units: Vec::new(), text: Some(text), fps, lead: 4.0 * LEAD_S, sent: 0, queue: VecDeque::new() });
         }
 
         /// The demo's multiplex for PLP `plp`: in PLP 0 three television services and a radio station, in any other
@@ -999,8 +1029,9 @@ pub mod synth {
             let mut tables = vec![(0x00, section(0x00, self.ts_id, &pat))];
             for (i, s) in self.services.iter().enumerate() {
                 // private data is told apart by its descriptor: here E-AC-3
-                let streams: Vec<Vec<u8>> =
+                let mut streams: Vec<Vec<u8>> =
                     s.streams.iter().map(|&(st, pid)| es(st, pid, &if st == 0x06 { desc(0x7A, &[0]) } else { Vec::new() })).collect();
+                streams.extend(self.texts.iter().filter(|t| t.0 == s.id).map(|(_, pid, d)| es(0x06, *pid, d)));
                 let mut body = pmt(&[], &streams);
                 let pcr = s.streams.first().map_or(0x1FFF, |v| v.1);
                 (body[0], body[1]) = (0xE0 | (pcr >> 8) as u8, pcr as u8);
@@ -1080,15 +1111,19 @@ pub mod synth {
             }
             let now = self.count as f64 / self.packets_per_s.max(1.0);
             for f in &mut self.feeds {
-                if f.queue.is_empty() && f.sent as f64 / f.fps < now + LEAD_S {
+                if f.queue.is_empty() && f.sent as f64 / f.fps < now + f.lead {
                     // shown a second after the stream began, on the 33-bit clock of 90 kHz
                     let pts = ((f.sent as f64 * 90_000.0 / f.fps).round() as u64 + 90_000) & ((1 << 33) - 1);
-                    let unit = &f.units[(f.sent % f.units.len() as u64) as usize];
+                    let made = f.text.as_mut().map(|t| t(f.sent));
+                    let unit = made.as_ref().unwrap_or_else(|| &f.units[(f.sent % f.units.len() as u64) as usize]);
+                    f.sent += 1;
+                    if unit.is_empty() {
+                        continue;
+                    }
                     let cc = self.cc.entry(f.pid).or_insert(0);
                     let pes = (if f.sound { crate::tv::synth::audio_pes } else { crate::tv::synth::pes })(pts, unit);
                     let ts = crate::tv::synth::packetize(f.pid, &pes, cc);
                     f.queue.extend(ts.chunks(PACKET).map(<[u8]>::to_vec));
-                    f.sent += 1;
                 }
             }
             if let Some(p) = self.feeds.iter_mut().find_map(|f| f.queue.pop_front()) {

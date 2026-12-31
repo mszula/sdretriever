@@ -1,18 +1,24 @@
-// The picture of the programme being watched, on its multiplex's card, its sound, and a line on how the reception
-// keeps up. Of a radio station there is only the sound.
+// The picture of the programme being watched, on its multiplex's card, its sound, its teletext, and a line on how the
+// reception keeps up. Of a radio station there is only the sound, and teletext if it sends any.
 import { useEffect, useRef, useState } from "react";
 import { num, tr } from "../i18n.ts";
 import { DEFAULT_RADIO, kindOfId, RADIOS } from "../radio/radios.ts";
 import { store, type Watching } from "../store.ts";
+import { pagesOf } from "../teletext.ts";
 import { TvAudio } from "../tv-audio.ts";
 import { TvClock, TvVideo, type TvPicture } from "../tv-video.ts";
+import { TeletextKeys, TeletextScreen, type TeletextOpen, type TeletextPages } from "./Teletext.tsx";
 import { Key } from "./ui.tsx";
+
+const NONE: TeletextPages = new Map();
 
 export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the multiplex. */ radio?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [picture, setPicture] = useState<TvPicture>("waiting");
   const [sound, setSound] = useState(true);
   const [silent, setSilent] = useState(false);
+  const [pages, setPages] = useState(NONE);
+  const [text, setText] = useState<TeletextOpen | null>(null);
   const audio = useRef<TvAudio | null>(null);
   // a radio station has no key to bring its sound back
   const muted = !sound && !radio;
@@ -23,6 +29,8 @@ export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the
     if (!canvas) return;
     setPicture("waiting");
     setSilent(false);
+    setPages(NONE);
+    setText(null);
     const clock = new TvClock();
     const video = new TvVideo(canvas, clock, setPicture);
     const a = new TvAudio(clock, mutedRef.current, () => setSilent(true));
@@ -32,7 +40,8 @@ export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the
       if (c.service !== w.service) return;
       if (c.type === "tvVideo") video.push(c);
       else if (c.type === "tvAudio") a.push(c);
-      else a.pushCoded(c);
+      else if (c.type === "tvCoded") a.pushCoded(c);
+      else setPages((p) => new Map([...p, ...pagesOf(c.cells, c.meta).map((n) => [n.number, n] as const)]));
     });
     return () => {
       off();
@@ -69,11 +78,13 @@ export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the
     // a sound that neither the radio nor the browser decodes, or none
     !radio && st && st.streams.length > 0 && !st.scrambled && !heard && tr("Picture only, without sound."),
   ].filter(Boolean);
+  const teletext = st?.texts.find((t) => t.kind === "teletext");
   return (
     <figure className="tv">
-      <div className="tv-screen" hidden={radio}>
+      <div className="tv-screen" hidden={radio && !text} data-text={!!text || undefined}>
         <canvas ref={ref} aria-label={name ? tr("Picture of {name}", { name }) : tr("Picture")} />
         {note && <p className="tv-note">{note}</p>}
+        {text && <TeletextScreen pages={pages} open={text} onOpen={setText} />}
       </div>
       <figcaption className="tv-foot">
         {heard && !radio && (
@@ -81,6 +92,12 @@ export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the
             {tr("Sound")}
           </Key>
         )}
+        {teletext && (
+          <Key light on={!!text} icon="lamp" aria-pressed={!!text} onClick={() => setText(text ? null : { number: teletext.page, reveal: false })}>
+            {tr("Teletext")}
+          </Key>
+        )}
+        {text && <TeletextKeys pages={pages} open={text} onOpen={setText} />}
         {facts.length > 0 && <span className="t-small muted">{facts.join(", ")}</span>}
       </figcaption>
     </figure>
