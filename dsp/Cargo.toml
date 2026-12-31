@@ -22,9 +22,12 @@ lto = "off"
 codegen-units = 16
 
 [dependencies]
+hmac = { version = "0.13.0", default-features = false }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 rustfft = { version = "6.4.1", features = ["wasm_simd"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde-wasm-bindgen = "0.6.5"
+sha2 = { version = "0.11.3", default-features = false }
 wasm-bindgen = "0.2.130"
 
 [dev-dependencies]
