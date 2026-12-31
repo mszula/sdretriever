@@ -46,6 +46,11 @@ export interface Tuner {
   readonly name: string;
   readonly detail: string;
   readonly range: Range;
+  /** On a radio that can sample short waves without its tuner (ShortWaves "direct"): `range` has them from now on. Sends
+   *  nothing. */
+  sampleDirectly?(): void;
+  /** At `hz` it has no gain to set. */
+  gainless?(hz: number): boolean;
   /** Points of the sweep's FFT. */
   readonly fft: number;
 

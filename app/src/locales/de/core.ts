@@ -500,4 +500,9 @@ export const core: Dict = {
   "This WAV has one channel, and an IQ recording has two.": "Diese WAV-Datei hat einen Kanal, eine IQ-Aufnahme hat zwei.",
   "The recording is empty or too short.": "Die Aufnahme ist leer oder zu kurz.",
   "Radio stations": "Radiosender",
+  "Short waves": "Kurzwelle",
+  "RTL-SDR Blog V3 receives up to 14.4 MHz by itself. With a converter a radio hears only what comes through it.": "RTL-SDR Blog V3 empfängt bis 14,4 MHz von selbst. Mit einem Konverter hört ein Empfänger nur, was durch ihn kommt.",
+  "Not received": "Kein Empfang",
+  "It is a Blog V3": "Es ist ein Blog V3",
+  "Converter, {mhz} MHz": "Konverter, {mhz} MHz",
 };

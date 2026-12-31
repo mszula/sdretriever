@@ -1,6 +1,6 @@
 // RTL-SDR sticks as the app sees them. The USB driver is a package (@jtarrio/webrtlsdr) that rtlsdr.worker.ts runs.
 import { RTL_USB_FILTERS } from "./rtlsdr-ids.ts";
-import { SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
+import { DIRECT_OR_CONVERTER, SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
 
 export const RTLSDR: RadioSpec = {
   name: "RTL-SDR",
@@ -21,4 +21,6 @@ export const RTLSDR: RadioSpec = {
   clockSpurs: false,
   // a bias tee on GPIO 0 (as librtlsdr's rtlsdr_set_bias_tee): 4.5 V on RTL-SDR Blog sticks, most others have none
   antennaPower: { volts: 4.5, someModels: true },
+  // a V3 says nothing of itself that other sticks don't
+  shortWaves: DIRECT_OR_CONVERTER,
 };

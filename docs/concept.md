@@ -46,7 +46,7 @@ around you: one that searches on its own, recognises, and remembers.
 
 | | HackRF One | RTL-SDR (R820T/R828D) | Airspy R2 / Mini, HydraSDR RFOne | Airspy HF+ |
 |---|---|---|---|---|
-| Range | 1-6000 MHz (in practice from about 30 MHz) | 24-1766 MHz (V4: HF through a built-in converter) | 26-1800 MHz (at 2.5 MS/s the tuner's synthesiser gets no lower than 26.4) | 0.01-31 and 60-260 MHz |
+| Range | 1-6000 MHz (in practice from about 30 MHz) | 24-1766 MHz (V4: HF through a built-in converter; V3: 0.5-14.4 MHz straight into the ADC) | 26-1800 MHz (at 2.5 MS/s the tuner's synthesiser gets no lower than 26.4) | 0.01-31 and 60-260 MHz |
 | Bandwidth at once | up to 20 MHz | up to about 2.4 MHz | 10 MHz (Mini: 6 MHz) | up to about 0.9 MHz |
 | Converter (ADC) | 8 bit, about 48 dB of dynamic range | 8 bit | 12 bit | 16 bit at the output |
 | Sweep | hardware sweep mode, about 8 GHz/s, power only | none, only in software, retuning every 2 MHz or so | none, in software every 7.6 MHz or so | none, in software every 0.3-0.6 MHz |

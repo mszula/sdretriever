@@ -43,6 +43,7 @@ const EXPECTED = {
     maxRecordFs: 2_560_000,
     clockSpurs: false,
     antennaPower: { volts: 4.5, someModels: true },
+    shortWaves: ["direct", 100e6, 120e6, 125e6],
     worker: "rtlsdr.worker.ts",
   },
   airspy: {
@@ -54,6 +55,7 @@ const EXPECTED = {
     maxRecordFs: 2_500_000,
     clockSpurs: false,
     antennaPower: { volts: 4.5 },
+    shortWaves: [100e6, 120e6, 125e6],
     worker: "airspy.worker.ts",
   },
   airspyhf: {
@@ -78,6 +80,7 @@ const EXPECTED = {
     maxRecordFs: 2_500_000,
     clockSpurs: false,
     antennaPower: { volts: 4.5 },
+    shortWaves: [100e6, 120e6, 125e6],
     worker: "hydrasdr.worker.ts",
   },
 };

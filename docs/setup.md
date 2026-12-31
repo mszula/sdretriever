@@ -79,6 +79,21 @@ the stick; to give it back to them, uninstall the device in Device Manager toget
 
 [rtl-sdr.com](https://www.rtl-sdr.com/rtl-sdr-quick-start-guide/) has the same with pictures.
 
+## Short waves
+
+An RTL-SDR, an Airspy R2 or Mini and a HydraSDR start at about 24 MHz. Some get short waves another way, and Settings,
+under "Short waves", is where you say so:
+
+- **RTL-SDR Blog V4** has them by itself, with nothing to set.
+- **RTL-SDR Blog V3** can sample its antenna without the tuner, from 0.5 to 14.4 MHz. There is no gain to set there.
+  Nothing tells a V3 from other sticks, so the app can't know that it is one.
+- **A converter** between the antenna and the radio moves everything up by 100, 120 or 125 MHz. While it is set, the
+  radio is swept from 1 to 60 MHz only, as nothing else gets through.
+
+Short waves also need another antenna: a long wire or a loop.
+
+Nobody has tried a V3 or a converter with SDRetriever yet, only made-up ones in tests.
+
 ## Still not working
 
 - In the browser's list of radios there is none: try another cable, as many carry only power, and another port.

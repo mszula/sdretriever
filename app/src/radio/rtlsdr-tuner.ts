@@ -1,7 +1,7 @@
 // An RTL-SDR stick for software-radio.ts, on the driver of @jtarrio/webrtlsdr. The stick is easily wedged: what is
 // sent to it, and in which order, is pinned by rtlsdr-worker.test.ts.
 import { RTL2832U } from "@jtarrio/webrtlsdr/rtlsdr/rtl2832u.js";
-import type { RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
+import { DirectSampling, type RtlDevice } from "@jtarrio/webrtlsdr/rtlsdr/rtldevice.js";
 
 import { WIDE_RATES, type Level } from "./reception.ts";
 import { Rtl2832Dvbt } from "./rtl2832-dvbt.ts";
@@ -14,6 +14,10 @@ const SETTLE_SAMPLES = 16_384; // dropped after each retune: still the old frequ
 const STEP_SAMPLES = 32_768;
 /** The R820T/R828D gain in the 3.5 dB steps webrtlsdr sets (LNA and mixer together), 0–52.5 dB. */
 const GAIN_STEP = 3.5;
+/** Where the driver goes over from the converter to the tuner by itself. */
+const TUNER_FROM_HZ = 28.8e6;
+/** Half the rate of the converter: a signal above it shows below too, as far from it, and the other way round. */
+const DIRECT_TO_HZ = 14.4e6;
 
 export const RTLSDR_RADIO: SoftwareRadio = {
   label: "RTL-SDR",
@@ -64,13 +68,17 @@ function skipUnchangedWrites(dev: RtlDevice) {
 class RtlSdrTuner implements Tuner {
   readonly name: string;
   readonly detail: string;
-  readonly range: Range;
+  range: Range;
   readonly fft = FFT;
   /** Its samples are 8 bits as they come. */
   readonly scaledDb = 0;
   readonly dvbt: Rtl2832Dvbt;
   private readonly dev: RtlDevice;
   private fs = SWEEP_FS;
+  /** The gain asked for last, for when the tuner comes back on. */
+  private db = 0;
+  private hz = 0;
+  private streaming = false;
   /** The bias tee and a Blog V4's upconverter (when tuning crosses 28.8 MHz) are bits of one GPIO register, each set by
    *  reading it and writing it back: one at a time, or a bit can be lost. */
   private gpio: Promise<unknown> = Promise.resolve();
@@ -85,7 +93,18 @@ class RtlSdrTuner implements Tuner {
     this.range = { minHz: v4 ? 0.5e6 : 24e6, maxHz: 1766e6 };
   }
 
+  /** The Q branch, where a Blog V3 has its antenna. */
+  sampleDirectly() {
+    if (this.range.minHz < 24e6) return;
+    this.range = { minHz: 0.5e6, maxHz: this.range.maxHz, gap: [DIRECT_TO_HZ, this.range.minHz] };
+  }
+
+  gainless(hz: number): boolean {
+    return this.range.gap !== undefined && hz <= DIRECT_TO_HZ;
+  }
+
   async startSweep(): Promise<number> {
+    this.streaming = false;
     const fs = await deadline(this.dev.setSampleRate(SWEEP_FS));
     await this.flush();
     return fs;
@@ -94,15 +113,44 @@ class RtlSdrTuner implements Tuner {
   async setRate(fs: number) {
     await deadline(this.dev.setSampleRate(fs));
     this.fs = fs;
+    this.streaming = true;
   }
 
-  setGain(db: number): Promise<void> {
-    return deadline(this.dev.setGain(db));
+  async setGain(db: number): Promise<void> {
+    this.db = db;
+    if (!this.gainless(this.hz)) await deadline(this.dev.setGain(db));
   }
 
   async tune(hz: number): Promise<number> {
+    if (this.range.gap) await this.crossTo(hz);
     await deadline(this.oneAtATime(() => this.dev.setCenterFrequency(hz)));
+    const was = this.hz;
+    this.hz = hz;
+    if (this.gainless(hz)) await this.setDigital(this.streaming);
+    // the driver starts the tuner again at the gain the converter had
+    else if (this.gainless(was)) await deadline(this.dev.setGain(this.db));
     return hz;
+  }
+
+  /** On a stick that samples short waves directly: the driver does so for all it is asked for below 28.8 MHz, once told
+   *  to, but the tuner is there from 24 MHz on. */
+  private async crossTo(hz: number) {
+    const direct = this.gainless(hz);
+    const method = direct ? DirectSampling.Q : DirectSampling.Off;
+    if ((!direct && hz >= TUNER_FROM_HZ) || this.dev.getDirectSamplingMethod() === method) return;
+    await deadline(
+      this.oneAtATime(async () => {
+        // a change makes it tune again to where it was, which has to be a place for the tuner
+        if (this.gainless(this.hz)) await this.dev.setCenterFrequency(TUNER_FROM_HZ);
+        await this.dev.setDirectSamplingMethod(method);
+      }),
+    );
+  }
+
+  /** The RTL2832U's own gain, after its converter, makes the most of the 8 bits in a stream. In the sweep it would put
+   *  every step on a scale of its own. */
+  private async setDigital(on: boolean) {
+    if ((this.dev.getGain() === null) !== on) await deadline(this.dev.setGain(on ? null : 0));
   }
 
   /** GPIO 0, as librtlsdr's rtlsdr_set_bias_tee: 4.5 V on sticks with a bias tee, nothing on the others. */

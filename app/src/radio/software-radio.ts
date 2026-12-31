@@ -8,7 +8,7 @@ import { openRetrying, type ScanSettings, type ToRadio } from "./protocol.ts";
 import { post, RadioWorker, SWEEP_RETRY_S, textOf, type Capture, type NewGains, type Open, type Tuned } from "./radio-worker.ts";
 import { filling, PULSE_RMS, settled, type Band, type OnData, type Tuning } from "./reception.ts";
 import { STATE, type Kind, type Session } from "./sessions.ts";
-import { aside, inGap, SOFTWARE_FROM_HZ, type Range } from "./spec.ts";
+import { aside, CONVERTED, inGap, SOFTWARE_FROM_HZ, type Range, type ShortWaves } from "./spec.ts";
 import { deadline, level, STEP_TIMEOUT_MS, Stalled, type DvbtReceiver, type DvbtSignal, type SoftwareRadio, type Tuner } from "./tuner.ts";
 import { TunerGain } from "./tuner-gain.ts";
 
@@ -56,9 +56,10 @@ function toCs8(b: Uint8Array) {
   for (let i = words * 4; i < b.length; i++) b[i] ^= 0x80;
 }
 
-/** Tunes for `hz` a radio whose clock is `ppm` off (clock.ts); where the middle of its samples really is. */
-async function tuneFor(t: Tuner, hz: number, ppm: number): Promise<number> {
-  return trueHz(await t.tune(radioHz(hz, ppm)), ppm);
+/** Tunes for `hz` a radio whose clock is `ppm` off (clock.ts), behind a converter that adds `up`; where the middle of its
+ *  samples really is. */
+async function tuneFor(t: Tuner, hz: number, ppm: number, up: number): Promise<number> {
+  return trueHz(await t.tune(radioHz(hz + up, ppm)), ppm) - up;
 }
 
 /** Makes this worker the owner of one `radio`. */
@@ -74,6 +75,9 @@ class SoftwareWorker extends RadioWorker<At> {
   /** DC on the antenna socket as last asked for: off when the radio opens, the same again when it is reopened. */
   private antenna = false;
   private range: Range = { minHz: 0, maxHz: 0 };
+  private shortWaves: ShortWaves | undefined;
+  /** What a converter before the radio adds, Hz. */
+  private up = 0;
 
   // What is wanted, set by messages (and `session`); the loop does it.
   private scan: ScanSettings | null = null;
@@ -181,8 +185,11 @@ class SoftwareWorker extends RadioWorker<At> {
     this.antenna = false;
     await t.setAntennaPower?.(false);
     this.tuner = t;
-    this.range = t.range;
-    post({ type: "opened", name: t.name, detail: t.detail, ...t.range });
+    this.shortWaves = m.shortWaves;
+    if (m.shortWaves === "direct") t.sampleDirectly?.();
+    this.up = typeof m.shortWaves === "number" ? m.shortWaves : 0;
+    this.range = this.up ? CONVERTED : t.range;
+    post({ type: "opened", name: t.name, detail: t.detail, ...this.range });
     this.loop = this.work();
   }
 
@@ -197,6 +204,7 @@ class SoftwareWorker extends RadioWorker<At> {
     const t = await deadline(this.radio.open(d), OPEN_TIMEOUT_MS);
     // the same radio: off is still off
     if (this.antenna) await t.setAntennaPower?.(true);
+    if (this.shortWaves === "direct") t.sampleDirectly?.();
     this.tuner = t;
     return t;
   }
@@ -244,7 +252,7 @@ class SoftwareWorker extends RadioWorker<At> {
     if (fs > rates.max) throw new Error(`${fs / 1e6} MS/s is more than ${label} delivers`);
     if (inGap(this.range, centerHz)) throw new Error(`${label} does not tune to ${centerHz / 1e6} MHz`);
     await t.setRate(fs);
-    return tuneFor(t, centerHz, ppm);
+    return tuneFor(t, centerHz, ppm, this.up);
   }
 
   // ---------- the loop ----------
@@ -357,18 +365,20 @@ class SoftwareWorker extends RadioWorker<At> {
     }
     const t0 = performance.now();
     const f = w.centers[w.i];
+    const gainless = t.gainless?.(f) ?? false;
+    const auto = () => this.gain.setting === null && !gainless; // it may be set meanwhile
     const g = this.gain.step(f);
-    if (g !== this.sweepAt) {
+    if (!gainless && g !== this.sweepAt) {
       await t.setGain(g);
       this.sweepAt = g;
     }
-    const tuned = await tuneFor(t, f, this.clock);
-    const step = await t.readStep(this.gain.setting === null);
+    const tuned = await tuneFor(t, f, this.clock, this.up);
+    const step = await t.readStep(auto());
     if (w !== this.sw || this.discard) return;
     if (!step) return; // a short read: the same step again
-    if (this.gain.setting === null && step.level) this.gain.measured(f, g, step.level.rms, step.level.clip);
+    if (auto() && step.level) this.gain.measured(f, g, step.level.rms, step.level.clip);
     // on the reference gain's scale whatever this step ran at; a set gain is shown as it is
-    w.asm.set_offset_db(this.gain.setting === null ? this.gain.above(g) : 0);
+    w.asm.set_offset_db(auto() ? this.gain.above(g) : 0);
     if (step.iq instanceof Uint8Array) w.asm.push(step.iq, tuned, this.sweepFs);
     else w.asm.push_f32(step.iq, tuned, this.sweepFs);
     w.bytes += step.bytes;
@@ -489,7 +499,7 @@ class SoftwareWorker extends RadioWorker<At> {
   }
 
   protected async quieter(at: At, clip: number, tries: number): Promise<boolean> {
-    if (tries === 2 || (at.gainDb <= 0 && !at.tuner.fit)) return false;
+    if (tries === 2 || (at.gainDb <= 0 && !at.tuner.fit) || at.tuner.gainless?.(at.centerHz)) return false;
     at.gainDb = await this.gain.backOff(at.tuner, at.centerHz, at.gainDb, clip);
     return true;
   }

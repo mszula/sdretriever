@@ -8,7 +8,7 @@
 // (c) 2014 Youssef Touil, Benjamin Vernoux, (c) 2015 Ian Gilmour. The IQ converter and its filter are MIT, (c) 2014
 // Youssef Touil: ported from the 2018 version of iqconverter_float.c (commit 871fcdc), because later ones are
 // licensed for use with Airspy software only. Do not update them from upstream. Full texts: THIRD-PARTY-NOTICES.md.
-import { SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
+import { BY_CONVERTER, SOFTWARE_SWEEP, type RadioSpec } from "./spec.ts";
 
 export const AIRSPY_USB_FILTERS: USBDeviceFilter[] = [
   { vendorId: 0x1d50, productId: 0x60a1 }, // Airspy R2, Airspy Mini
@@ -34,6 +34,7 @@ export const AIRSPY: RadioSpec = {
   clockSpurs: false,
   // 4.5 V, up to 50 mA (setRfBias)
   antennaPower: { volts: 4.5 },
+  shortWaves: BY_CONVERTER,
 };
 
 export const HYDRASDR: RadioSpec = {
@@ -44,6 +45,7 @@ export const HYDRASDR: RadioSpec = {
   product: HYDRASDR_NAME,
   // 4.5 V, up to 300 mA, on ANT only (setRfBias)
   antennaPower: { volts: 4.5 },
+  shortWaves: BY_CONVERTER,
 };
 
 const REQUEST = {

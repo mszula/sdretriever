@@ -62,7 +62,7 @@ import { mergeHd } from "./hdradio.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId, deemphasisUs } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
-import { aside, nearest, reaches, type CaptureSpec, type Feature, type RadioSpec } from "./radio/spec.ts";
+import { aside, nearest, reaches, type CaptureSpec, type Feature, type RadioSpec, type ShortWaves } from "./radio/spec.ts";
 import { isDemo } from "./router.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
@@ -309,6 +309,8 @@ export type RadioState = {
   clock: ClockReading[];
   /** DC on its antenna socket (RadioSpec.antennaPower): as asked, then as the radio says. Off when it is plugged in. */
   antennaPower: boolean;
+  /** How it gets short waves, if the user said it does (RadioSpec.shortWaves). */
+  shortWaves?: ShortWaves;
 };
 
 /** A scan preset; `label` is English, tr() where shown. */
@@ -726,7 +728,17 @@ function newRadio(id: RadioId, kind: RadioKind, owner: string): RadioState {
     mbps: 0,
     clock: savedClocks()[owner] ?? [],
     antennaPower: false,
+    shortWaves: savedShortWaves()[owner],
   };
+}
+
+/** How each radio gets short waves, as the user said, by the radio itself (clockOwner). */
+function savedShortWaves(): Record<string, ShortWaves> {
+  try {
+    return typeof localStorage === "undefined" ? {} : (JSON.parse(localStorage.getItem(SHORT_WAVES_KEY) ?? "{}") as Record<string, ShortWaves>);
+  } catch {
+    return {};
+  }
 }
 
 /** Every radio's clock readings, by the radio they were measured on (clockOwner). */
@@ -868,6 +880,7 @@ const AWAKE_KEY = "sdretriever.awake";
 const ANNOUNCED_KEY = "sdretriever.announced";
 const VOLUME_KEY = "sdretriever.volume";
 const CLOCK_KEY = "sdretriever.clock";
+const SHORT_WAVES_KEY = "sdretriever.shortWaves";
 /** Set once a radio has been used here: it may open again by itself, so index.html waits before it shows the landing page. */
 const RADIO_KEY = "sdretriever.radio";
 
@@ -1142,7 +1155,8 @@ class Store {
     if (this.devices.get(d) !== id) return; // unplugged meanwhile, or a recording took its place
     const nth = Math.max(0, same.indexOf(d));
     const serial = d.serialNumber ?? "";
-    this.spawn(id, kind, RADIOS[kind].worker(), { type: "open", vendorId: d.vendorId, productId: d.productId, serial, nth }, clockOwner(kind, d.vendorId, d.productId, serial, nth));
+    const owner = clockOwner(kind, d.vendorId, d.productId, serial, nth);
+    this.spawn(id, kind, RADIOS[kind].worker(), { type: "open", vendorId: d.vendorId, productId: d.productId, serial, nth, shortWaves: savedShortWaves()[owner] }, owner);
   }
 
   /** ?demo: a synthetic radio, for working on the app without hardware. */
@@ -1196,10 +1210,13 @@ class Store {
   }
 
   private async closeAll() {
-    const open = [...this.workers.keys()];
     this.devices.clear();
+    await this.close([...this.workers.keys()]);
+  }
+
+  private async close(radios: RadioId[]) {
     await Promise.all(
-      open.map(
+      radios.map(
         (id) =>
           new Promise<void>((r) => {
             this.closing.set(id, r);
@@ -1208,7 +1225,7 @@ class Store {
           }),
       ),
     );
-    for (const id of open) {
+    for (const id of radios) {
       this.closing.delete(id);
       this.detach(id);
     }
@@ -4772,6 +4789,19 @@ class Store {
     if (!RADIOS[r.kind].antennaPower) return tr("{radio} can't power an antenna.", { radio: r.name });
     if (r.status === "connecting") return tr("The radio is still connecting.");
     return null;
+  }
+
+  // ---------- short waves ----------
+
+  /** Says how radio `id` gets short waves; undefined: it doesn't. It opens again to receive that way. */
+  async setShortWaves(id: RadioId, way: ShortWaves | undefined) {
+    const owner = this.workers.get(id)?.owner;
+    const device = [...this.devices].find(([, of]) => of === id)?.[0];
+    if (!owner || !device || this.snap.radios[id]?.shortWaves === way) return;
+    localStorage.setItem(SHORT_WAVES_KEY, JSON.stringify({ ...savedShortWaves(), [owner]: way }));
+    this.devices.delete(device);
+    await this.close([id]);
+    if (!this.snap.playback) await this.reopen();
   }
 
   // ---------- fingerprint ----------

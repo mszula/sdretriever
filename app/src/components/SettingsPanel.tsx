@@ -10,7 +10,7 @@ import type { GpsState } from "../gps.ts";
 import { dateTime, LANGS, num, tr, trn, type Lang } from "../i18n.ts";
 import type { RadioId, ScanSettings } from "../radio/protocol.ts";
 import { lnaSteps, RADIOS, sweepsFrom } from "../radio/radios.ts";
-import { nearestStep } from "../radio/spec.ts";
+import { nearestStep, SOFTWARE_FROM_HZ } from "../radio/spec.ts";
 import { aprsHz, regionById, REGIONS, type RegionId } from "../region.ts";
 import { COMING } from "../announce.ts";
 import { kindLabel } from "../kinds.ts";
@@ -38,6 +38,7 @@ export function SettingsPanel() {
       <RegionSettings />
       <Gains />
       <AntennaPower radios={radios} />
+      <ShortWave radios={radios} />
       <Part title={tr("Recognition")}>
         <Switch
           checked={snap.recognition.enabled}
@@ -200,6 +201,27 @@ function AntennaPower({ radios }: { radios: RadioState[] }) {
           </Why>
         );
       })}
+    </Part>
+  );
+}
+
+/** What a radio that starts at 24 MHz has before it for short waves. Only for such radios: the others have them or can't. */
+function ShortWave({ radios }: { radios: RadioState[] }) {
+  const deaf = radios.filter((r) => RADIOS[r.kind].shortWaves && (r.shortWaves || r.minHz > SOFTWARE_FROM_HZ));
+  if (!deaf.length) return null;
+  return (
+    <Part title={tr("Short waves")}>
+      <p className="muted">{tr("RTL-SDR Blog V3 receives up to 14.4 MHz by itself. With a converter a radio hears only what comes through it.")}</p>
+      {deaf.map((r) => (
+        <Select
+          key={r.id}
+          label={r.name}
+          width={280}
+          value={r.shortWaves ?? ""}
+          onChange={(e) => void store.setShortWaves(r.id, RADIOS[r.kind].shortWaves?.find((w) => String(w) === e.target.value))}
+          options={[["", tr("Not received")], ...RADIOS[r.kind].shortWaves!.map((w): [string, string] => [String(w), w === "direct" ? tr("It is a Blog V3") : tr("Converter, {mhz} MHz", { mhz: `+${num(w / 1e6)}` })])]}
+        />
+      ))}
     </Part>
   );
 }

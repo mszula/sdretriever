@@ -112,6 +112,7 @@ export class TunerGain {
     // where any gain without clipping will do, from the top: nothing would bring back up one set low for the sweep
     let g = Math.min(ceiling, this.quant(enoughRms ? max : (this.memory.get(key) ?? this.near(centerHz))));
     await t.flush();
+    if (t.gainless?.(centerHz)) return this.setting ?? this.scale.reference;
     for (let i = 0; i < 4; i++) {
       await t.setGain(g);
       const { rms, clip } = await t.probe();

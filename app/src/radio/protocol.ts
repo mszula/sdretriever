@@ -1,6 +1,7 @@
 // Messages between the main thread and the radio / analysis workers.
 
 import type { Recording } from "../recordings.ts";
+import type { ShortWaves } from "./spec.ts";
 
 /** One connected radio: its kind (radios.ts) for the first of each ("hackrf", "rtlsdr"), then "rtlsdr-2", "rtlsdr-3"…, so
  *  fingerprints and sessions saved before several radios of a kind were possible still match. */
@@ -29,7 +30,7 @@ export type Grid = { startHz: number; binHz: number; bins: number };
 export type ToRadio =
   /** `nth`: which of the devices with these ids and serial (cheap RTL sticks all say "00000001"). `recording`: what to
    *  play, for the one that is no device. */
-  | { type: "open"; vendorId: number; productId: number; serial: string; nth?: number; recording?: Recording }
+  | { type: "open"; vendorId: number; productId: number; serial: string; nth?: number; shortWaves?: ShortWaves; recording?: Recording }
   | { type: "scan"; settings: ScanSettings }
   /** New gains for the running sweep, applied on the fly. */
   | { type: "gains"; hackrf: HackrfGains; rtlGain: number | null }

@@ -60,7 +60,24 @@ export class FakeRtlSdr extends FakeUsb {
     return this.system.get(0x3001) ?? 0;
   }
 
+  /** It takes the antenna straight into its converter, on the Q branch. */
+  get direct(): boolean {
+    return this.demod.get(0x006) === 0x90;
+  }
+
+  /** Its own gain after the converter is on. */
+  get digitalGain(): boolean {
+    return ((this.demod.get(0x019) ?? 0) & 0x20) !== 0;
+  }
+
+  /** The intermediate frequency its demodulator is set to. */
+  private get ifHz(): number {
+    const [a, b, c] = [0x119, 0x11a, 0x11b].map((r) => this.demod.get(r) ?? 0);
+    return ((2 ** 22 - (((a << 16) | (b << 8) | c) & 0x3fffff)) * XTAL) / 2 ** 22;
+  }
+
   get frequency(): number {
+    if (this.direct) return this.ifHz;
     const word = this.regs[0x14];
     const n = (word & 0x3f) * 4 + (word >> 6) + 13 + ((this.regs[0x16] << 8) | this.regs[0x15]) / 65_536;
     return (2 * XTAL * n) / 2 ** ((this.regs[0x10] >> 5) + 1) - IF_HZ;
@@ -76,7 +93,7 @@ export class FakeRtlSdr extends FakeUsb {
     const m = this.multiplex;
     if (!m || !this.receiving) return false;
     const field = (reg: number, n: number) => Array.from({ length: n }, (_, i) => this.demod.get(reg + i) ?? 0).reduce((v, b) => v * 256 + b, 0);
-    const ifHz = ((2 ** 22 - (field(0x119, 3) & 0x3fffff)) * XTAL) / 2 ** 22;
+    const { ifHz } = this;
     const rate = (XTAL * 7 * 2 ** 22) / ((field(0x19f, 4) >>> 2) & 0x3ffffff);
     return Math.abs(this.frequency + IF_HZ - ifHz - m.centerHz) < 5e3 && Math.abs(rate / 8 - m.widthHz) < 1;
   }
@@ -138,7 +155,8 @@ export class FakeRtlSdr extends FakeUsb {
       if (stream) for (let i = 0; i < length; i++) b[i] = stream[this.streamed++ % stream.length];
       return b;
     }
-    const amp = 10 ** ((this.gain - 30) / 20);
+    // without the tuner its gain does nothing
+    const amp = 10 ** (this.direct ? (this.digitalGain ? 0.5 : 0) : (this.gain - 30) / 20);
     const { frequency, sampleRate } = this;
     const s = this.onAir.find((x) => Math.abs(x.centerHz - frequency) < 1000 && Math.abs(x.fs - sampleRate) < 100);
     const stale = Math.min(length, this.stale);

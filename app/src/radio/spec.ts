@@ -5,6 +5,20 @@ import type { ScanSettings } from "./protocol.ts";
 /** Where a radio can tune, Hz; `gap`: a stretch in the middle where it cannot. */
 export type Range = { minHz: number; maxHz: number; gap?: [number, number] };
 
+/** How a radio whose tuner starts above the short waves gets them: "direct", the antenna straight into its converter
+ *  (an RTL-SDR Blog V3, with its tuner off), or through a converter before it that adds this many Hz. */
+export type ShortWaves = "direct" | number;
+
+/** What the converters that are sold add, Hz. */
+const CONVERTERS: readonly ShortWaves[] = [100e6, 120e6, 125e6];
+
+/** What comes through a converter, Hz. Nothing else does, so a radio behind one hears only this. */
+export const CONVERTED: Range = { minHz: 0.5e6, maxHz: 60e6 };
+
+/** The ways to short waves of a radio that takes any converter, and of one that also samples them itself. */
+export const BY_CONVERTER = CONVERTERS;
+export const DIRECT_OR_CONVERTER: readonly ShortWaves[] = ["direct", ...CONVERTERS];
+
 export const inGap = ({ gap }: Range, hz: number): boolean => gap !== undefined && hz > gap[0] && hz < gap[1];
 
 export const reaches = (r: Range, hz: number): boolean => hz >= r.minHz && hz <= r.maxHz && !inGap(r, hz);
@@ -75,6 +89,8 @@ export type RadioSpec = {
   lna?: readonly number[];
   /** DC it puts on its antenna socket when asked (a bias tee); null when it has none. */
   antennaPower: AntennaPower | null;
+  /** The ways it may get short waves, for a model that doesn't have them by itself: the user says what is there. */
+  shortWaves?: readonly ShortWaves[];
 };
 
 /** Power over the coax, for an active antenna or an amplifier at the antenna. It is switched off whenever the radio
