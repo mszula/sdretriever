@@ -7,8 +7,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { formatFreq } from "../bands.ts";
 import { radioText, stationName } from "../bulletins.ts";
 import { audioServices, codecText, warningStation, warningText } from "../dab.ts";
-import { 
-hdKind, hdPlayable, hdProgramName, hdSong } from "../hdradio.ts";
+import { hdKind, hdPlayable, hdProgramName, hdSong } from "../hdradio.ts";
 import { drmPlayable, serviceName, whySilent } from "../drm.ts";
 import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, hdSettings, modeInfo, settingsFor } from "../listen.ts";
