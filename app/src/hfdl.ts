@@ -1,5 +1,6 @@
 // HFDL heard in a visit: aircraft over oceans and poles, and the ground stations they talk to on short waves
 // (dsp/src/hfdl.rs). Mostly from the monitor: a burst is longer than the captures of recognition.
+import { acarsReg, reported } from "./acars.ts";
 import type { HfdlSummary, AcarsMessage } from "./radio/protocol.ts";
 import type { Range } from "./radio/spec.ts";
 import { stopsOver } from "./radio/stops.ts";
@@ -94,6 +95,10 @@ export function addHfdl(old: HfdlHeard | undefined, now: HfdlSummary, startedAt:
   }
   const messages = [...(old?.messages ?? [])];
   for (const m of now.messages) {
+    // the report of a position to air traffic control, inside a message
+    const place = reported(m.acars, ms(m.t));
+    const i = place ? aircraft.findIndex((x) => samePlane(x, { icao: m.acars.atc?.report?.icao ?? null, reg: acarsReg(m.acars), flight: m.acars.flight })) : -1;
+    if (place && i >= 0 && place.there >= (aircraft[i].there ?? 0)) aircraft[i] = { ...aircraft[i], lat: place.lat, lon: place.lon, there: place.there };
     if (!messages.some((x) => x.at === ms(m.t) && x.acars.text === m.acars.text)) messages.push({ at: ms(m.t), channelHz: m.channel_hz, acars: m.acars });
   }
   return {

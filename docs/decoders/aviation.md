@@ -7,6 +7,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | ADS-B and Mode S on 1090 MHz: callsign, altitude, speed, position, emitter category, how good the position is (NACp) and the ADS-B version, the autopilot's selected altitude, heading and pressure setting, a declared emergency; from replies to radars the squawk, altitude, magnetic heading, air speeds, Mach number and bank; the codes of Mode A/C replies | `adsb.rs` | `adsb` |
 | VDL Mode 2 on 136 MHz with ACARS messages | `vdl2.rs` | `vdl2 -- FILE.cs8 134 8e6` |
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
+| Air traffic services inside ACARS, whichever link carried it: position reports (ADS-C) and what controllers and pilots write (CPDLC) | `arinc622.rs` | `arinc622 -- "TEXT"` |
 | HFDL on short waves, 2.8-22 MHz: ground stations, aircraft over oceans with their positions, ACARS messages | `hfdl.rs` | `hfdl -- FILE.cs8 13.31 384e3` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
@@ -33,6 +34,14 @@ stops (ATIS, VOLMET) and what was on before the start is listed but not played. 
 VDL2 covers all four European channels at once: coherent D8PSK, Reed-Solomon with erasures, AVLC frames and the ACARS
 CRC. ACARS on VHF is the older link with the same messages: AM with 2400 bit/s MSK. The monitor listens to every channel
 within 1 MHz of 131.5 MHz, and only messages with a good CRC count. It has been checked on synthetic messages only.
+
+Over oceans no radar sees an aircraft, so it reports its position to the controllers by ACARS and talks to them in standard
+phrases. Such a message is a row of hexadecimal digits with a CRC of its own (ARINC 622). ADS-C gives the position, height
+and time, and what else the ground asked for: the next two points of the route, speed, wind and temperature. The aircraft
+goes on the map. CPDLC of FANS-1/A is read out as the crew sees it, "CLIMB TO REACH FL380 BY 0941Z". A cleared route is not
+read, it shows as "…", and neither is what comes after it. A message longer than one ACARS block fails its CRC and stays as
+text. Checked on synthetic messages, and on eight from the documentation of libacars: the four published with what they say
+came out the same.
 
 HFDL is the data link of aircraft that no station on VHF hears. Some fifteen ground stations cover the world, each on a
 few frequencies between 2.8 and 22 MHz that change with the time of day. A burst is a carrier 1440 Hz above its channel,

@@ -82,13 +82,17 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   pictures: (r) => (r.kind === "fax" || r.kind === "lrpt") && maybe(r.from, isText) && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
 const isLooks = (x: unknown) => isRow(x) && isTime(x.at) && [x.lo, x.hi, x.n].every(isNumber);
-const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last))(x.aircraft) && listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
+const isSpot = (x: unknown) => isRow(x) && isNumber(x.lat) && isNumber(x.lon);
+const isReport = (x: unknown) => isSpot(x) && isRow(x) && isNumber(x.alt_ft) && isNumber(x.past_hour_s) && ["ground_kt", "wind_deg", "wind_kt", "temp_c"].every((k) => x[k] === null || isNumber(x[k])) && listOf(isSpot)(x.next);
+const isAtc = (x: unknown) => x === null || (isRow(x) && isText(x.kind) && listOf(isText)(x.says) && (x.report === null || isReport(x.report)));
+const isSaid = (m: unknown) => isRow(m) && isTime(m.at) && isRow(m.acars) && maybe(m.acars.atc, isAtc);
+const isAcars = (x: unknown) => isRow(x) && isNumber(x.count) && listOf((a) => isRow(a) && isText(a.reg) && isTime(a.last) && maybe(a.place, (p) => isSpot(p) && isRow(p) && isTime(p.there)))(x.aircraft) && listOf(isSaid)(x.messages);
 const isHfdl = (x: unknown) =>
   isRow(x) &&
   isNumber(x.bursts) &&
   listOf((s) => isRow(s) && isNumber(s.id) && listOf(isNumber)(s.channels) && isTime(s.last))(x.stations) &&
   listOf((a) => isRow(a) && isTime(a.last) && ["icao", "flight", "reg"].every((k) => a[k] === null || isText(a[k])) && ["lat", "lon"].every((k) => a[k] === null || isNumber(a[k])))(x.aircraft) &&
-  listOf((m) => isRow(m) && isTime(m.at) && isRow(m.acars))(x.messages);
+  listOf(isSaid)(x.messages);
 const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isNavtex = (x: unknown) => isRow(x) && (x.id === null || isText(x.id)) && isText(x.text) && [x.hz, x.chars, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
 const isArea = (x: unknown) =>

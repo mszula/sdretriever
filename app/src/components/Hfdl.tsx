@@ -1,52 +1,17 @@
 // HFDL: aircraft over oceans and poles on short waves. The monitor on the aviation screen with a map of where they
 // are, and what was heard in the visit, also from the captures of recognition.
-import L from "leaflet";
-import { useEffect } from "react";
-
 import { planeName, type HfdlHeard, type HfdlPlane } from "../hfdl.ts";
-import { clock, getLang, num, tr, trn } from "../i18n.ts";
+import { clock, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
 import { listenerAt, store, useStore } from "../store.ts";
 import { Messages } from "./Acars.tsx";
-import { homeMark, named, paint, shape, useMap, type Point } from "./map.ts";
+import type { Point } from "./map.ts";
 import { Reads, Rows, Tool } from "./parts.tsx";
+import { PlaneMap } from "./PlaneMap.tsx";
 import { JobKey, Part, Why } from "./ui.tsx";
 
-const MARK = shape(`<path d="M0 -7 L7 0 L0 7 L-7 0 Z" fill="${paint("air")}"/>`);
 /** After this long without a word it is worth saying what short waves need, seconds. */
 const LONG_S = 150;
-
-function PlaneMap({ planes, home }: { planes: HfdlPlane[]; home: Point | null }) {
-  const { el, map, layer, fitted } = useMap(10);
-  const lang = getLang();
-
-  useEffect(() => {
-    const m = map.current;
-    const g = layer.current;
-    if (!m || !g) return;
-    g.clearLayers();
-    const bounds = L.latLngBounds([]);
-    for (const a of planes) {
-      L.marker([a.lat!, a.lon!], { icon: named(MARK, planeName(a), 20), title: `${planeName(a)}, ${clock(a.there!)}`, keyboard: false }).addTo(g);
-      bounds.extend([a.lat!, a.lon!]);
-    }
-    if (home) {
-      homeMark(home).addTo(g);
-      bounds.extend([home.lat, home.lon]);
-    }
-    // frame again only when a new one shows up, so the user's panning and zooming stay
-    if (planes.length !== fitted.current) {
-      m.fitBounds(bounds.pad(0.25), { maxZoom: 6 });
-      fitted.current = planes.length;
-    }
-  }, [planes, home, lang]);
-
-  return (
-    <div className="map">
-      <div ref={el} role="img" aria-label={tr("Aircraft map")} />
-    </div>
-  );
-}
 
 function Planes({ heard, home, max }: { heard: HfdlHeard; home: Point | null; max: number }) {
   const station = (id: number) => heard.stations.find((s) => s.id === id)?.name ?? `#${id}`;
@@ -80,7 +45,7 @@ export function HfdlSection() {
   const s = snap.hfdl;
   const heard = store.inventory.visit?.hfdl;
   const home = listenerAt(snap);
-  const placed = heard?.aircraft.filter((a) => a.lat !== null && a.lon !== null) ?? [];
+  const placed = heard?.aircraft.flatMap((a) => (a.lat !== null && a.lon !== null ? [{ name: planeName(a), lat: a.lat, lon: a.lon, there: a.there! }] : [])) ?? [];
   const planes = trn(heard?.aircraft.length ?? 0, "{n} aircraft", "{n} aircraft");
   const stations = trn(heard?.stations.length ?? 0, "{n} ground station", "{n} ground stations");
   let text: string;

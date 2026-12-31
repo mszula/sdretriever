@@ -1888,7 +1888,37 @@ export type Acars = {
   flight: string | null;
   msg_num: string | null;
   text: string;
+  /** Not in what was kept before there was such a thing. */
+  atc?: Atc | null;
   crc_ok: boolean;
+};
+
+/** dsp/src/arinc622.rs: Atc, what air traffic services say inside a message. */
+export type Atc = {
+  /** The ground station's address. */
+  station: string;
+  kind: "report" | "contract" | "adsc" | "cpdlc";
+  report: AtcReport | null;
+  /** The phrases of controller and pilot, in English as they see them. */
+  says: string[];
+};
+export type AtcReport = {
+  lat: number;
+  lon: number;
+  alt_ft: number;
+  /** When it was there, seconds past the hour. */
+  past_hour_s: number;
+  emergency: boolean;
+  flight: string | null;
+  icao: string | null;
+  track_deg: number | null;
+  ground_kt: number | null;
+  climb_fpm: number | null;
+  mach: number | null;
+  wind_deg: number | null;
+  wind_kt: number | null;
+  temp_c: number | null;
+  next: { lat: number; lon: number; alt_ft: number | null; in_s: number | null }[];
 };
 
 /** dsp/src/acars.rs: Message; `t` in seconds of stream, `down` from an aircraft. */

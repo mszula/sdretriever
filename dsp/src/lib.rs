@@ -10,6 +10,7 @@ pub mod ale;
 pub mod am;
 pub mod aprs;
 pub mod argos;
+pub mod arinc622;
 pub mod atis;
 pub mod atsc;
 pub mod atsc3;

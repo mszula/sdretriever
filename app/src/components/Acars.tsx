@@ -1,9 +1,10 @@
 // ACARS on VHF: the monitor on the aviation screen, and the messages heard in the visit, also from the captures of
 // recognition.
-import { ACARS_HZ, acarsLabel, acarsReg, type AcarsHeard } from "../acars.ts";
+import { ACARS_HZ, acarsLabel, acarsReg, acarsText, type AcarsHeard } from "../acars.ts";
 import { clock, num, tr, trn } from "../i18n.ts";
-import { store, useStore } from "../store.ts";
+import { listenerAt, store, useStore } from "../store.ts";
 import { Reads, Rows, Tool } from "./parts.tsx";
+import { PlaneMap } from "./PlaneMap.tsx";
 import { JobKey, Part } from "./ui.tsx";
 
 /** The latest messages first: when, who, what kind, and the text. */
@@ -22,8 +23,8 @@ export function Messages({ heard, max, channelHz }: { heard: Pick<AcarsHeard, "m
               <tr key={`${m.at}-${i}`}>
                 <td>{clock(m.at, true)}</td>
                 <th scope="row">{[acarsReg(m.acars), m.acars.flight].filter(Boolean).join(" ") || tr("to every aircraft")}</th>
-                <td title={tr("label {label}", { label: m.acars.label })}>{acarsLabel(m.acars.label)}</td>
-                <td className="text">{m.acars.text || tr("no text")}</td>
+                <td title={tr("label {label}", { label: m.acars.label })}>{acarsLabel(m.acars)}</td>
+                <td className="text">{acarsText(m.acars)}</td>
               </tr>
             ))}
         </tbody>
@@ -33,9 +34,11 @@ export function Messages({ heard, max, channelHz }: { heard: Pick<AcarsHeard, "m
 }
 
 export function AcarsSection() {
-  const { acars: session } = useStore();
+  const snap = useStore();
+  const session = snap.acars;
   const heard = store.inventory.visit?.acars;
   const planes = heard?.aircraft ?? [];
+  const placed = planes.flatMap((a) => (a.place ? [{ ...a.place, name: a.flight ?? a.reg }] : []));
   let text: string;
   if (session) {
     text = session.live
@@ -60,6 +63,7 @@ export function AcarsSection() {
         onStart={() => store.listenAcars()}
         onEnd={() => store.endAcars()}
       />
+      {placed.length > 0 && <PlaneMap planes={placed} home={listenerAt(snap)} />}
       {planes.length > 0 && (
         <Rows
           items={planes.slice(0, 20).map((a) => ({

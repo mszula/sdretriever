@@ -1,10 +1,11 @@
 // VDL2 on the aviation screen: listening on the region's data link channels, the aircraft and ground stations
 // heard, and the ACARS messages (registration, flight, label, text).
-import { acarsLabel } from "../acars.ts";
+import { acarsLabel, acarsText, reported } from "../acars.ts";
 import { clock, num, tr, trn } from "../i18n.ts";
 import { region } from "../region.ts";
-import { store, useStore } from "../store.ts";
+import { listenerAt, store, useStore } from "../store.ts";
 import { Rows, Tool } from "./parts.tsx";
+import { PlaneMap } from "./PlaneMap.tsx";
 import { Part } from "./ui.tsx";
 
 const hex = (a: number) => a.toString(16).toUpperCase().padStart(6, "0");
@@ -37,6 +38,11 @@ export function Vdl2Section() {
   } else {
     text = tr("ACARS messages from aircraft on {freq}. Range is hundreds of kilometres.", { freq: span });
   }
+  const placed = aircraft.flatMap((a) => {
+    // the last place it reported to air traffic control
+    const p = s!.messages.filter((m) => m.from === a.addr).map((m) => reported(m.acars, v!.startedAt + m.t * 1000)).findLast((r) => r);
+    return p ? [{ ...p, name: name(a.addr) }] : [];
+  });
   const messages = s ? [...s.messages].reverse().slice(0, 12) : [];
   return (
     <Part title={tr("Aircraft messages (VDL2)")}>
@@ -49,6 +55,7 @@ export function Vdl2Section() {
         onStart={() => store.listenVdl2()}
         onEnd={() => store.endVdl2()}
       />
+      {placed.length > 0 && <PlaneMap planes={placed} home={listenerAt(snap)} />}
       {aircraft.length > 0 && (
         <Rows
           items={aircraft.map((a) => ({
@@ -70,8 +77,8 @@ export function Vdl2Section() {
                 <tr key={`${m.t}-${i}`}>
                   <td>{at(m.t)}</td>
                   <th scope="row">{name(m.from)}</th>
-                  <td title={tr("label {label}", { label: m.acars.label })}>{acarsLabel(m.acars.label)}</td>
-                  <td className="text">{m.acars.text || tr("no text")}</td>
+                  <td title={tr("label {label}", { label: m.acars.label })}>{acarsLabel(m.acars)}</td>
+                  <td className="text">{acarsText(m.acars)}</td>
                 </tr>
               ))}
             </tbody>

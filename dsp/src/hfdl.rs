@@ -20,6 +20,7 @@ use rustfft::{Fft, FftPlanner};
 use serde::Serialize;
 
 use crate::acars::{self, Acars};
+use crate::arinc622;
 use crate::constellation::{self, Constellation};
 use crate::vdl2::crc_x25;
 use crate::voice::viterbi;
@@ -1091,7 +1092,10 @@ pub fn demo(turn: u32, fs: f64) -> Vec<Complex32> {
         0 => ((shannon, 300, squitter(7)), (reykjavik, 300, squitter(3))),
         1 => ((shannon, 600, joins(0)), (reykjavik, 600, joins(2))),
         2 => ((shannon, 600, from(0, position(planes[0].2, 52.4, -24.1, hour))), (reykjavik, 600, from(2, position(planes[2].2, 63.8, -31.6, hour)))),
-        3 => ((shannon, 600, joins(1)), (reykjavik, 300, squitter(3))),
+        3 => {
+            let (label, text) = arinc622::demo(turn as i64 / 6, planes[2].3, planes[2].2, 63.9, -33.2);
+            ((shannon, 600, joins(1)), (reykjavik, 1200, says(2, label, &text)))
+        }
         4 => ((shannon, 600, from(1, position(planes[1].2, 49.7, -17.3, hour))), (reykjavik, 1200, says(2, "80", "3701 POSRPT ALT 360 TEMP -54"))),
         _ => ((shannon, 1200, says(0, "H1", "#DFB/PER/FUEL 9.8 ETA 1932")), (reykjavik, 300, squitter(3))),
     };
@@ -1188,7 +1192,7 @@ mod tests {
             l.push(&demo(turn, FS));
         }
         let s = &l.summary;
-        assert_eq!((s.bursts, s.lost, s.stations.len(), s.aircraft.len(), s.messages.len()), (12, 0, 2, 3, 2), "{:?}", s.log);
+        assert_eq!((s.bursts, s.lost, s.stations.len(), s.aircraft.len(), s.messages.len()), (12, 0, 2, 3, 3), "{:?}", s.log);
         assert!(s.aircraft.iter().all(|a| a.icao.is_some()), "{:?}", s.aircraft);
     }
 

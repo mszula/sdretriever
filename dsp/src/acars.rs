@@ -12,6 +12,7 @@ use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use serde::Serialize;
 
+use crate::arinc622::{self, Atc};
 use crate::filter::lowpass;
 use crate::vdl2::crc_x25;
 
@@ -28,6 +29,8 @@ pub struct Acars {
     pub flight: Option<String>,
     pub msg_num: Option<String>,
     pub text: String,
+    /// What the text says when it is a message of air traffic services in hexadecimal digits.
+    pub atc: Option<Atc>,
     pub crc_ok: bool,
 }
 
@@ -61,7 +64,10 @@ pub fn parse(b: &[u8]) -> Option<Acars> {
             rest = &rest[10..];
         }
     }
-    Some(Acars { mode, reg, label, block_id, flight, msg_num, text: s(rest).trim().to_string(), crc_ok })
+    let text = s(rest).trim().to_string();
+    // aircraft number their blocks with digits, ground stations with letters
+    let atc = arinc622::parse(&text, block_id.is_ascii_digit());
+    Some(Acars { mode, reg, label, block_id, flight, msg_num, text, atc, crc_ok })
 }
 
 fn odd(c: u8) -> u8 {
@@ -428,7 +434,6 @@ impl Listener {
 }
 
 fn message(t: f64, channel_hz: f64, acars: Acars) -> Message {
-    // aircraft number their blocks with digits, ground stations with letters
     Message { t, channel_hz, down: acars.block_id.is_ascii_digit(), acars }
 }
 
@@ -484,10 +489,17 @@ pub fn demo_messages(t0: f64, seconds: f64, offsets: [f64; 2]) -> Vec<(f64, f64,
     let first = (t0 / 1.1).ceil() as i64;
     (first..)
         .map(|k| (k, k as f64 * 1.1 - t0))
-        .take_while(|(_, t)| t + 0.45 < seconds)
+        .take_while(|(_, t)| t + 0.7 < seconds)
         .map(|(k, t)| {
             let (reg, flight, label, text) = planes[k as usize % planes.len()];
-            (t, offsets[k as usize % 2], downlink(reg, label, flight, text))
+            // every fifth is for air traffic control
+            let octets = if k % 5 == 4 {
+                let (label, text) = arinc622::demo(k / 5, "G-ABCD", "BA0042", 51.4, -9.2);
+                downlink("G-ABCD", label, "BA0042", &text)
+            } else {
+                downlink(reg, label, flight, text)
+            };
+            (t, offsets[k as usize % 2], octets)
         })
         .collect()
 }
@@ -537,6 +549,16 @@ mod tests {
         let mut quiet = Listener::new(250e3, 131.7e6);
         quiet.push(&synth_capture(&[], 20.0, 250e3, 0.0, 0.1, 6));
         assert_eq!(quiet.summary.count, 0);
+    }
+
+    #[test]
+    fn a_report_to_air_traffic_control_is_read_from_the_air() {
+        let (label, text) = arinc622::demo(0, "G-ABCD", "BA0042", 51.4, -9.2);
+        let iq = synth_capture(&[(0.1, 0.0, downlink("G-ABCD", label, "BA0042", &text))], 1.2, 250e3, 300.0, 0.05, 7);
+        let mut l = Listener::new(250e3, 131.725e6);
+        assert_eq!(l.push(&iq), 1);
+        let r = l.summary.messages[0].acars.atc.as_ref().and_then(|a| a.report.as_ref()).unwrap();
+        assert!((r.lat - 51.4).abs() < 1e-3 && (r.lon + 9.2).abs() < 1e-3 && r.alt_ft == 36_000, "{r:?}");
     }
 
     #[test]

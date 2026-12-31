@@ -962,4 +962,13 @@ export const decoders: Dict = {
   "Monitor SafetyNET": "SafetyNET empfangen",
   "pictures sent as sound": "als Ton gesendete Bilder",
   "{n} picture:": { one: "{n} Bild:", other: "{n} Bilder:" },
+  "logon to air traffic control": "Anmeldung bei der Flugsicherung",
+  "oceanic clearance": "Ozeanfreigabe",
+  "departure clearance": "Abflugfreigabe",
+  "departure clearance request": "Anfrage zur Abflugfreigabe",
+  "air traffic control": "Flugsicherung",
+  "wind {deg}°, {speed} kt": "Wind {deg}°, {speed} kt",
+  "next {places}": "weiter {places}",
+  "asks for position reports": "fordert Positionsmeldungen an",
+  "about position reports": "zu den Positionsmeldungen",
 };

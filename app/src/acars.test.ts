@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ACARS_HZ, acarsLabel, acarsReg, addAcars } from "./acars.ts";
-import type { AcarsMessage } from "./radio/protocol.ts";
+import { ACARS_HZ, acarsLabel, acarsReg, acarsText, addAcars, reported } from "./acars.ts";
+import type { AcarsMessage, Atc, AtcReport } from "./radio/protocol.ts";
 
 const msg = (t: number, reg: string, text: string, flight: string | null = null, block_id = "1"): AcarsMessage => ({
   t,
@@ -48,6 +48,31 @@ test("a ground station calling everybody is a message, not an aircraft", () => {
 
 test("the monitor's frequency is on the channels' raster, and unknown labels stay as they are", () => {
   assert.equal(ACARS_HZ % 25e3, 0);
-  assert.equal(acarsLabel("QQ"), "takeoff report");
-  assert.equal(acarsLabel("7Z"), "7Z");
+  assert.equal(acarsLabel({ label: "QQ" }), "takeoff report");
+  assert.equal(acarsLabel({ label: "7Z" }), "7Z");
+});
+
+const report: AtcReport = { lat: 51.4, lon: -9.2, alt_ft: 36_000, past_hour_s: 3_500, emergency: false, flight: null, icao: null, track_deg: null, ground_kt: 452, climb_fpm: null, mach: null, wind_deg: 290, wind_kt: 88, temp_c: -54, next: [{ lat: 51.4, lon: -19.2, alt_ft: 36_000, in_s: 1_800 }] };
+const tower = (atc: Partial<Atc>) => ({ station: "XXXCAYA", kind: "report" as const, report: null, says: [], ...atc });
+
+test("a report to air traffic control places the aircraft, at the last such moment of an hour", () => {
+  const at = Date.UTC(2026, 0, 5, 12, 10);
+  const m = msg(0, ".G-ABCD", "/XXXCAYA.ADS…");
+  m.acars.atc = tower({ report });
+  assert.equal(reported(m.acars, at)!.there, Date.UTC(2026, 0, 5, 11, 58, 20));
+  assert.equal(reported({ ...m.acars, atc: tower({ report: { ...report, past_hour_s: 590 } }) }, at)!.there, at - 10_000);
+  const one = addAcars(undefined, [m], at).heard;
+  assert.deepEqual(one.aircraft[0].place, { lat: 51.4, lon: -9.2, altFt: 36_000, there: Date.UTC(2026, 0, 5, 11, 58, 20) });
+  // an older report, heard later, moves nothing
+  const late = msg(60, ".G-ABCD", "/XXXCAYA.ADS… again");
+  late.acars.atc = tower({ report: { ...report, lat: 50, past_hour_s: 3_000 } });
+  assert.equal(addAcars(one, [late], at).heard.aircraft[0].place!.lat, 51.4);
+});
+
+test("messages of air traffic services are read out", () => {
+  const { acars } = msg(0, ".G-ABCD", "/XXXCAYA.AT1…");
+  assert.equal(acarsText({ ...acars, atc: tower({ kind: "cpdlc", says: ["CLIMB TO AND MAINTAIN FL380", "REPORT LEVEL FL380"] }) }), "CLIMB TO AND MAINTAIN FL380. REPORT LEVEL FL380");
+  assert.equal(acarsText({ ...acars, atc: tower({ report }) }), "51.40, −9.20, 36,000 ft, 452 kt, wind 290°, 88 kt, −54 °C, next 51.40, −19.20");
+  assert.equal(acarsLabel({ label: "H1", atc: tower({ kind: "cpdlc" }) }), "air traffic control");
+  assert.equal(acarsText(acars), "/XXXCAYA.AT1…");
 });
