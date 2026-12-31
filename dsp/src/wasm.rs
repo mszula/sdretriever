@@ -1126,7 +1126,7 @@ impl Identifier {
             let voices = unread && classify::exists("ssb_voice", center_hz + off) && narrow(*w);
             let ssb = if voices {
                 let nearest = |at: f64| offsets.iter().all(|o| (at - off).abs() <= (at - o).abs());
-                crate::ssb::report(&iq, fs, *off, *w).filter(|r| nearest(r.dial_hz))
+                crate::ssb::report(&iq, fs, *off, *w, nearest)
             } else {
                 None
             };
@@ -5666,10 +5666,10 @@ mod demo_tests {
     fn a_voice_in_single_sideband_says_where_to_tune() {
         let (fs, centre, dial) = (2.28e6, 7.4e6, 7.153_2e6);
         for lower in [true, false] {
-            // the sweep puts it some kilohertz off, and another target lies nearby
+            // a sweep in steps of 78 kHz puts it up to half a step off, and another target lies nearby
             let cs8 = synth_ssb(fs, dial - centre, lower, 1.5, 3);
-            let at = [dial + 5e3 - centre, 7.2e6 - centre];
-            let out = Identifier::new().identified(&cs8, fs, centre, &at, &[20e3; 2], vec!["voice".into(), "nothing".into()]);
+            let at = [dial - 36e3 - centre, 7.26e6 - centre];
+            let out = Identifier::new().identified(&cs8, fs, centre, &at, &[78e3; 2], vec!["voice".into(), "nothing".into()]);
             let c = &out[0].classification;
             assert!(c.class == "ssb_voice" && c.family == "voice", "{c:?}");
             assert_eq!(c.evidence.iter().find(|e| e.key == "ssb_pitch").and_then(|e| e.detail.as_deref()), Some(if lower { "lsb" } else { "usb" }));

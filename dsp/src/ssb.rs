@@ -13,10 +13,12 @@ use serde::Serialize;
 use crate::filter::cut_out;
 
 /// The rate the search for a voice works at, and what one channel of it is brought to.
-const WIDE_FS: f64 = 48_000.0;
+const WIDE_FS: f64 = 192_000.0;
 const FS: f64 = 8_000.0;
 /// How far from the target a voice is looked for, beyond the target's own width.
 const AROUND_HZ: f64 = 3_000.0;
+/// How many channels are tried: a sweep in steps of 78 kHz makes one target of all that talk there.
+const TRIED: usize = 5;
 /// The width of speech on the air.
 const VOICE_HZ: f64 = 2_400.0;
 /// 40 ms, over which a voice holds its pitch, every 20 ms.
@@ -65,18 +67,19 @@ struct Voiced {
 }
 
 /// Looks for a voice near `offset_hz` in a capture, the target being `width_hz` wide.
-pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64) -> Option<Report> {
+pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64, width_hz: f64, own: impl Fn(f64) -> bool) -> Option<Report> {
     if (iq.len() as f64) < 0.8 * fs {
         return None;
     }
     let half = (width_hz / 2.0 + AROUND_HZ).min(WIDE_FS * 0.4);
     let wide = cut_out(iq.len(), fs, offset_hz, (half, WIDE_FS / 2.0), WIDE_FS, |at, out| out.copy_from_slice(&iq[at..at + out.len()]));
-    candidates(&wide, half).into_iter().find_map(|at| voice(&wide, at)).map(|r| Report { dial_hz: r.dial_hz + offset_hz, ..r })
+    let voices = candidates(&wide, half).into_iter().filter_map(|at| voice(&wide, at));
+    voices.map(|r| Report { dial_hz: r.dial_hz + offset_hz, ..r }).find(|r| own(r.dial_hz))
 }
 
 /// The middles of the channels as wide as speech where the power goes up and down the most, the most first.
 fn candidates(wide: &[Complex32], half: f64) -> Vec<f64> {
-    const N: usize = 1024;
+    const N: usize = 4096;
     let fft = rustfft::FftPlanner::new().plan_fft_forward(N);
     let win = crate::sweep::hann(N);
     let bin = WIDE_FS / N as f64;
@@ -103,7 +106,7 @@ fn candidates(wide: &[Complex32], half: f64) -> Vec<f64> {
         .collect();
     let mut free = vec![true; places.len()];
     let mut out: Vec<f64> = Vec::new();
-    while out.len() < 3 {
+    while out.len() < TRIED {
         let Some(top) = (0..places.len()).filter(|&i| free[i] && more[i].1 >= 4.0).max_by(|&a, &b| more[a].0.total_cmp(&more[b].0)) else { break };
         // the same voice fills every channel that holds its strongest part: the middle one of them
         let same = |i: &usize| free[*i] && more[*i].0 > 0.8 * more[top].0;
@@ -189,7 +192,7 @@ fn both_sides(wide: &[Complex32], hz: f64, loud: &[usize]) -> bool {
 /// The power of the strongest line near the channel around `at` that stays: beside one side of an AM station, whatever
 /// it plays, is its carrier, at least four times as strong.
 fn carrier(wide: &[Complex32], at: f64) -> f32 {
-    const N: usize = 1024;
+    const N: usize = 4096;
     let fft = rustfft::FftPlanner::new().plan_fft_forward(N);
     let win = crate::sweep::hann(N);
     let whole = N as f32 * win.iter().map(|w| w * w).sum::<f32>();
@@ -309,7 +312,7 @@ mod tests {
     const RF: f64 = 2.28e6;
 
     fn heard(cs8: &[u8], offset: f64) -> Option<Report> {
-        report(&cs8_to_complex(cs8), RF, offset, 12e3)
+        report(&cs8_to_complex(cs8), RF, offset, 12e3, |_| true)
     }
 
     #[test]

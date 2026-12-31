@@ -87,9 +87,9 @@ carrier to tune to. `ssb.rs` knows it by the vocal cords. They make a comb of ha
 again one period of the pitch later, and the period changes from syllable to syllable, which data and power supplies do not
 do. The comb also says where the dial belongs, because only one carrier fits all the pitches: the signal turns over each
 period by the carrier's distance times that period. In a real recording of 50 s from 13 to 15 MHz it found a voice on
-13.479 MHz in each of the ten pieces of 5 s, always within 20 Hz, and nothing where nobody talks. Of the pieces of 1.5 s,
-which is what a capture lasts, a third had enough of the voice, and one was a pitch off (some 200 Hz), which makes the voice
-sound too low or too high. Both sides of an AM station have the comb as well, so a
+13.479 MHz in eight of the ten pieces of 5 s, always within 20 Hz, and nothing where nobody talks. Of the 33 pieces of
+1.5 s, which is what a capture lasts, 12 had enough of the voice. In so short a piece the dial may come out a pitch off (some
+200 Hz), and then the voice sounds too low or too high. Both sides of an AM station have the comb as well, so a
 steady carrier beside it, or the same voice on its other side, rules SSB out.
 
 Some of these radios call each other by a row of tones before the voice: five or more, one after another without a pause,

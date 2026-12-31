@@ -390,7 +390,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     return;
   }
   // a radio amateur in the lower sideband
-  if (Math.abs(SSB_HZ - centerHz) < fs / 2 - 20e3) {
+  if (Math.abs(SSB_HZ - centerHz) < Math.min(fs / 2 - 20e3, Math.abs(AM_STATION_HZ - centerHz))) {
     captured(id, synth_ssb(fs, SSB_HZ - centerHz, true, seconds, id), fs, centerHz, 20);
     return;
   }

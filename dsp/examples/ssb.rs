@@ -1,6 +1,9 @@
-//! Voices in single sideband in a cs8 capture, searched for over the whole of it in pieces of a few seconds:
+//! Voices in single sideband in a cs8 capture, searched for over the whole of it in pieces of a few seconds, in targets as
+//! wide as the steps of a HackRF's sweep:
 //!   cargo run --release --example ssb -- FILE.cs8 14.02 2e6 [SECONDS]
 use sdretriever_dsp::filter::cs8_to_complex;
+
+const STEP_HZ: f64 = 78e3;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -11,11 +14,11 @@ fn main() {
         let iq = cs8_to_complex(piece);
         let mut offset = -0.45 * fs;
         while offset < 0.45 * fs {
-            if let Some(r) = sdretriever_dsp::ssb::report(&iq, fs, offset, 14e3) {
+            if let Some(r) = sdretriever_dsp::ssb::report(&iq, fs, offset, STEP_HZ, |at| (at - offset).abs() <= STEP_HZ / 2.0) {
                 let at = (center_hz + r.dial_hz) / 1e6;
                 println!("{:5.1} s  {at:.5} MHz {}  pitch {:3.0} Hz, {} moments ({:.0}%), fit {:.2}, {:.0} dB", i as f64 * seconds, r.sideband, r.pitch_hz, r.frames, 100.0 * r.voiced, r.fit, r.snr_db);
             }
-            offset += 14e3;
+            offset += STEP_HZ;
         }
     }
 }
