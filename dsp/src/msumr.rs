@@ -13,7 +13,8 @@
 //! have no recording of one.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+
+use crate::jpeg::{self, Bits};
 
 /// Pixels across a picture: 196 blocks of 8.
 pub const WIDTH: usize = 1568;
@@ -27,205 +28,15 @@ pub const APIDS: std::ops::RangeInclusive<u16> = 64..=69;
 /// Strips a channel keeps at most, 12.5 kB each: some 20 minutes, longer than a pass from horizon to horizon.
 const MOST_STRIPS: i64 = 1000;
 
-/// ITU T.81, table K.1, in the order of the rows.
-const LUMA: [u8; 64] = [
-    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51,
-    87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101,
-    72, 92, 95, 98, 112, 100, 103, 99,
-];
-
-/// The coefficient at each place of the zig-zag order.
-const ZIGZAG: [u8; 64] = [
-    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
-    28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54,
-    47, 55, 62, 63,
-];
-
-/// Tables K.3 and K.5: how many codes of each length, then the values in the order of their codes.
-const DC_BITS: [u8; 16] = [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
-const DC_VALS: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-const AC_BITS: [u8; 16] = [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7D];
-const AC_VALS: [u8; 162] = [
-    0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14,
-    0x32, 0x81, 0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09,
-    0x0A, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A,
-    0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65,
-    0x66, 0x67, 0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
-    0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9,
-    0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA,
-    0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA,
-    0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
-];
-
-/// A table of Huffman codes, built as T.81 builds it (annex C), to read codes (F.2.2.3) and to write them.
-struct Huffman {
-    /// For each length, the last code of it (-1 for none), the first, and where its values start.
-    max: [i32; 17],
-    min: [i32; 17],
-    at: [usize; 17],
-    vals: &'static [u8],
-    /// Each value's code and length.
-    code: [(u16, u8); 256],
-}
-
-impl Huffman {
-    fn new(bits: &[u8; 16], vals: &'static [u8]) -> Huffman {
-        let mut h = Huffman { max: [-1; 17], min: [0; 17], at: [0; 17], vals, code: [(0, 0); 256] };
-        let (mut code, mut k) = (0i32, 0usize);
-        for len in 1..=16 {
-            let n = bits[len - 1] as usize;
-            if n > 0 {
-                (h.at[len], h.min[len]) = (k, code);
-                for _ in 0..n {
-                    h.code[vals[k] as usize] = (code as u16, len as u8);
-                    (code, k) = (code + 1, k + 1);
-                }
-                h.max[len] = code - 1;
-            }
-            code <<= 1;
-        }
-        h
-    }
-
-    fn read(&self, r: &mut Bits) -> Option<u8> {
-        let mut code = 0i32;
-        for len in 1..=16 {
-            code = code << 1 | r.bit()? as i32;
-            if code <= self.max[len] {
-                return Some(self.vals[self.at[len] + (code - self.min[len]) as usize]);
-            }
-        }
-        None
-    }
-}
-
-fn tables() -> &'static (Huffman, Huffman) {
-    static T: OnceLock<(Huffman, Huffman)> = OnceLock::new();
-    T.get_or_init(|| (Huffman::new(&DC_BITS, &DC_VALS), Huffman::new(&AC_BITS, &AC_VALS)))
-}
-
-/// The bits of compressed data, the first one the highest of its octet; none past the end.
-struct Bits<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl Bits<'_> {
-    fn bit(&mut self) -> Option<u8> {
-        let b = *self.data.get(self.at / 8)? >> (7 - self.at % 8) & 1;
-        self.at += 1;
-        Some(b)
-    }
-
-    fn take(&mut self, n: u8) -> Option<i32> {
-        (0..n).try_fold(0, |v, _| Some(v << 1 | self.bit()? as i32))
-    }
-}
-
-/// A value of `size` bits as T.81 codes it (F.2.2.1): the lower half of the range is the negative one.
-fn extend(v: i32, size: u8) -> i32 {
-    if size == 0 {
-        0
-    } else if v < 1 << (size - 1) {
-        v - (1 << size) + 1
-    } else {
-        v
-    }
-}
-
-/// The quantisation table of a quality factor, in the order of the rows, as libjpeg scales the standard one.
-fn quant(quality: u8) -> [i32; 64] {
-    let q = (quality as i32).clamp(1, 100);
-    let scale = if q < 50 { 5000 / q } else { 200 - 2 * q };
-    LUMA.map(|t| ((t as i32 * scale + 50) / 100).clamp(1, 255))
-}
-
-/// c[x][u] = C(u)/2 · cos((2x + 1)uπ/16), which the inverse transform and the forward one share.
-fn cosines() -> &'static [[f32; 8]; 8] {
-    static C: OnceLock<[[f32; 8]; 8]> = OnceLock::new();
-    C.get_or_init(|| {
-        let mut c = [[0f32; 8]; 8];
-        for (x, row) in c.iter_mut().enumerate() {
-            for (u, v) in row.iter_mut().enumerate() {
-                let cu = if u == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { 1.0 };
-                *v = (cu / 2.0 * ((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI / 16.0).cos()) as f32;
-            }
-        }
-        c
-    })
-}
-
-/// The pixels of a block's coefficients (rows of frequencies, as the rows of the picture), shifted back by 128.
-fn idct(f: &[f32; 64]) -> [u8; 64] {
-    let c = cosines();
-    let mut t = [0f32; 64];
-    for v in 0..8 {
-        for x in 0..8 {
-            t[v * 8 + x] = (0..8).map(|u| c[x][u] * f[v * 8 + u]).sum();
-        }
-    }
-    let mut out = [0u8; 64];
-    for y in 0..8 {
-        for x in 0..8 {
-            let s: f32 = (0..8).map(|v| c[y][v] * t[v * 8 + x]).sum();
-            out[y * 8 + x] = (s + 128.0).round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    out
-}
-
-fn fdct(p: &[u8; 64]) -> [f32; 64] {
-    let c = cosines();
-    let mut t = [0f32; 64];
-    for y in 0..8 {
-        for u in 0..8 {
-            t[y * 8 + u] = (0..8).map(|x| c[x][u] * (p[y * 8 + x] as f32 - 128.0)).sum();
-        }
-    }
-    let mut out = [0f32; 64];
-    for v in 0..8 {
-        for u in 0..8 {
-            out[v * 8 + u] = (0..8).map(|y| c[y][v] * t[y * 8 + u]).sum();
-        }
-    }
-    out
-}
-
 /// The 14 blocks of a packet's compressed data, each 8 rows of 8 pixels; None for those after the data broke off.
 fn blocks(data: &[u8], quality: u8) -> Vec<Option<[u8; 64]>> {
-    let (dc, ac) = tables();
-    let q = quant(quality);
-    let mut r = Bits { data, at: 0 };
+    let (dc, ac) = jpeg::tables();
+    let q = jpeg::quant(quality);
+    let mut r = Bits::new(data);
     let mut prev = 0i32;
-    let mut one = || -> Option<[u8; 64]> {
-        let mut f = [0f32; 64];
-        let size = dc.read(&mut r)?;
-        if size > 11 {
-            return None;
-        }
-        prev += extend(r.take(size)?, size);
-        f[0] = (prev * q[0]) as f32;
-        let mut k = 1;
-        while k < 64 {
-            let rs = ac.read(&mut r)?;
-            let (run, size) = (rs as usize >> 4, rs & 15);
-            if size == 0 {
-                if run != 15 {
-                    break;
-                }
-                k += 16;
-                continue;
-            }
-            k += run;
-            let z = *ZIGZAG.get(k)? as usize;
-            f[z] = (extend(r.take(size)?, size) * q[z]) as f32;
-            k += 1;
-        }
-        Some(idct(&f))
-    };
     let mut out = Vec::with_capacity(BLOCKS);
     for _ in 0..BLOCKS {
-        let b = one();
+        let b = jpeg::block(&mut r, dc, ac, &q, &mut prev).map(|f| jpeg::idct(&f).map(|v| (v + 128.0).round().clamp(0.0, 255.0) as u8));
         let broke = b.is_none();
         out.push(b);
         if broke {
@@ -234,50 +45,6 @@ fn blocks(data: &[u8], quality: u8) -> Vec<Option<[u8; 64]>> {
     }
     out.resize(BLOCKS, None);
     out
-}
-
-/// Blocks coded as `blocks` reads them, the last octet filled with ones.
-fn encode(blocks: &[[u8; 64]], quality: u8) -> Vec<u8> {
-    let (dc, ac) = tables();
-    let q = quant(quality);
-    let mut bits: Vec<u8> = Vec::new();
-    let mut put = |v: u32, n: u8| (0..n).rev().for_each(|i| bits.push((v >> i & 1) as u8));
-    let size = |v: i32| (32 - v.unsigned_abs().leading_zeros()) as u8;
-    let value = |v: i32, s: u8| if v < 0 { (v + (1 << s) - 1) as u32 } else { v as u32 };
-    let mut prev = 0i32;
-    for b in blocks {
-        let f = fdct(b);
-        let c: Vec<i32> = (0..64).map(|z| (f[z] / q[z] as f32).round() as i32).collect();
-        let d = c[0] - prev;
-        prev = c[0];
-        let s = size(d);
-        put(dc.code[s as usize].0 as u32, dc.code[s as usize].1);
-        put(value(d, s), s);
-        let mut run = 0;
-        for k in 1..64 {
-            let v = c[ZIGZAG[k] as usize];
-            if v == 0 {
-                run += 1;
-                continue;
-            }
-            while run > 15 {
-                put(ac.code[0xF0].0 as u32, ac.code[0xF0].1);
-                run -= 16;
-            }
-            let s = size(v);
-            let (code, len) = ac.code[run << 4 | s as usize];
-            put(code as u32, len);
-            put(value(v, s), s);
-            run = 0;
-        }
-        if run > 0 {
-            put(ac.code[0].0 as u32, ac.code[0].1);
-        }
-    }
-    while bits.len() % 8 != 0 {
-        bits.push(1);
-    }
-    bits.chunks(8).map(|c| c.iter().fold(0, |v, &b| v << 1 | b)).collect()
 }
 
 // ---------- the pictures of a pass ----------
@@ -485,7 +252,7 @@ pub(crate) fn strip_packets(n: usize, apids: &[u16], count: &mut u16, quality: u
                 .map(|b| std::array::from_fn(|i| scene(apid, b * 8 + i % 8, n * 8 + i / 8)))
                 .collect();
             let mut body = vec![first as u8, 0, 0, 0xFF, 0xF0, quality];
-            body.extend(encode(&blocks, quality));
+            body.extend(jpeg::encode(&blocks, quality));
             push(apid, body, count);
         }
     }
@@ -500,32 +267,6 @@ mod tests {
     fn hex(s: &[&str]) -> Vec<u8> {
         let s: String = s.concat();
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-    }
-
-    #[test]
-    fn the_tables_are_those_of_annex_k() {
-        let (dc, ac) = tables();
-        let code = |h: &Huffman, v: usize| format!("{:0w$b}", h.code[v].0, w = h.code[v].1 as usize);
-        // table K.3: sizes 0 to 11
-        assert_eq!((0..12).map(|s| code(dc, s)).collect::<Vec<_>>(), [
-            "00", "010", "011", "100", "101", "110", "1110", "11110", "111110", "1111110", "11111110", "111111110"
-        ]);
-        // table K.5, a few: end of block, 0/1 to 0/5, 1/1, 0/A and the run of sixteen zeros
-        let ks = [(0x00, "1010"), (0x01, "00"), (0x02, "01"), (0x03, "100"), (0x04, "1011"), (0x05, "11010"), (0x11, "1100")];
-        for (v, c) in ks.into_iter().chain([(0x0A, "1111111110000011"), (0xF0, "11111111001")]) {
-            assert_eq!(code(ac, v), c, "{v:02X}");
-        }
-        // every run of 0 to 15 with sizes 1 to 10 once, the end of block and the run of sixteen
-        let mut all: Vec<u8> = AC_VALS.to_vec();
-        all.sort_unstable();
-        let mut want: Vec<u8> = (0..16u8).flat_map(|r| (1..=10u8).map(move |s| r << 4 | s)).chain([0x00, 0xF0]).collect();
-        want.sort_unstable();
-        assert_eq!(all, want);
-        // libjpeg's tables at qualities 50, 80 and 35, as its files write them (in zig-zag order)
-        let zz = |t: [i32; 64]| ZIGZAG.map(|z| t[z as usize]);
-        assert_eq!(quant(50), LUMA.map(|v| v as i32));
-        assert_eq!(zz(quant(80))[..16], [6, 4, 5, 6, 5, 4, 6, 6, 5, 6, 7, 7, 6, 8, 10, 16]);
-        assert_eq!(zz(quant(35))[48..], [135, 139, 146, 148, 146, 88, 109, 160, 172, 159, 142, 170, 131, 143, 146, 141]);
     }
 
     /// 112 × 8 pixels made up for the purpose, coded by libjpeg-turbo's cjpeg (greyscale, baseline, standard tables, at
@@ -603,7 +344,7 @@ mod tests {
     fn coded_blocks_read_back_close_to_the_scene() {
         for q in [95u8, 80, 50] {
             let blocks_in: Vec<[u8; 64]> = (0..BLOCKS).map(|b| std::array::from_fn(|i| scene(64, 300 + b * 8 + i % 8, 40 + i / 8))).collect();
-            let data = encode(&blocks_in, q);
+            let data = jpeg::encode(&blocks_in, q);
             let out = blocks(&data, q);
             let se: f64 = out.iter().zip(&blocks_in).flat_map(|(o, i)| o.unwrap().into_iter().zip(*i)).map(|(a, b)| (a as f64 - b as f64).powi(2)).sum();
             let psnr = 10.0 * (255f64.powi(2) / (se / (64 * BLOCKS) as f64)).log10();

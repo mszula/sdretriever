@@ -1,9 +1,9 @@
 // The sessions that hold a radio until they are stopped: listening, watching television, and the decoders of aircraft,
-// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, Aero, AIS, Meteor's pictures, analogue video, time signals,
-// NAVTEX, SafetyNET, the calls of ships, weather charts, distress beacons, meteors, radio amateurs and their pictures. A
-// radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder is added here, for all
-// radios.
-import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+// devices, APRS, digital voice, radiosondes, VDL2, ACARS, HFDL, Aero, AIS, weather satellites' pictures, analogue video, time
+// signals, NAVTEX, SafetyNET, the calls of ships, weather charts, distress beacons, meteors, radio amateurs and their
+// pictures. A radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder is added here,
+// for all radios.
+import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, GeosatListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
@@ -26,6 +26,7 @@ import type {
   FaxImage,
   FaxSummary,
   FromRadio,
+  GeosatSummary,
   HamsSummary,
   SstvSummary,
   HfdlSummary,
@@ -71,6 +72,7 @@ export const STATE = {
   trails: (freqHz: number | null): FromRadio => ({ type: "trailsListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
+  geosat: (freqHz: number | null): FromRadio => ({ type: "geosatListening", freqHz }),
   picture: (freqHz: number | null): FromRadio => ({ type: "picturing", freqHz }),
 };
 
@@ -101,6 +103,7 @@ export const STOPS = {
   stopTrails: "trails",
   stopAis: "ais",
   stopMeteor: "meteor",
+  stopGeosat: "geosat",
   stopPicture: "picture",
 } satisfies Partial<Record<ToRadio["type"], Kind>>;
 
@@ -512,6 +515,15 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         heard: (l) => pass(l),
       });
     }
+    // up to 1.7 MHz wide, so in the middle of the stream: the radio's own spike there does it no harm
+    case "geosat": {
+      const pictures = geosatPictures();
+      return decoding(kit, "geosat", m.freqHz, {
+        tuning: () => faint({ fs: rates.decoder.fs, centerHz: m.freqHz }),
+        make: ({ fs, centerHz }) => new GeosatListener(fs, m.freqHz - centerHz),
+        heard: (l) => pictures(l),
+      });
+    }
   }
 }
 
@@ -537,20 +549,38 @@ export function meteorPass(): (l: Pick<MeteorListener, "summary" | "picture">) =
   };
 }
 
-/** What a session of weather charts says each second: the summary, and the charts that have grown since they were sent. */
-export function faxCharts(freqHz: number): (f: Pick<FaxListener, "summary" | "picture" | "seconds">) => FromRadio {
+/** Picks the pictures that have grown since they were sent and a few seconds have passed, and each once more when it is
+ *  over. `read` gives one's shades of grey. */
+function grown(): (pictures: { id: number; lines: number; open: boolean; width: number }[], read: (id: number) => Uint8Array) => FaxImage[] {
   const sent = new Map<number, { lines: number; open: boolean; at: number }>();
-  return (f) => {
-    const summary = f.summary() as FaxSummary;
+  return (pictures, read) => {
     const images: FaxImage[] = [];
-    for (const { id, lines, open, width } of summary.pictures) {
+    for (const { id, lines, open, width } of pictures) {
       const old = sent.get(id);
       if (old && (open ? lines === old.lines || performance.now() - old.at < PICTURE_EVERY_S * 1000 : !old.open)) continue;
-      const grey = f.picture(id) as Uint8Array<ArrayBuffer>;
+      const grey = read(id) as Uint8Array<ArrayBuffer>;
       images.push({ id, width, height: grey.length / width, grey });
       sent.set(id, { lines, open, at: performance.now() });
     }
-    return { type: "fax", freqHz, summary, images, seconds: f.seconds() };
+    return images;
+  };
+}
+
+/** What a session of weather charts says each second: the summary, and the charts that have grown since they were sent. */
+export function faxCharts(freqHz: number): (f: Pick<FaxListener, "summary" | "picture" | "seconds">) => FromRadio {
+  const news = grown();
+  return (f) => {
+    const summary = f.summary() as FaxSummary;
+    return { type: "fax", freqHz, summary, images: news(summary.pictures, (id) => f.picture(id)), seconds: f.seconds() };
+  };
+}
+
+/** The same of a geostationary satellite. */
+export function geosatPictures(): (l: Pick<GeosatListener, "summary" | "picture">) => FromRadio {
+  const news = grown();
+  return (l) => {
+    const summary = l.summary() as GeosatSummary;
+    return { type: "geosat", summary, images: news(summary.pictures, (id) => l.picture(id)) };
   };
 }
 

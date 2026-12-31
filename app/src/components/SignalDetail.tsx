@@ -9,6 +9,7 @@ import { addressKind, bleFacts, categoryLabel } from "../ble.ts";
 import { isBtc } from "../btc.ts";
 import { cellMessageKind, cellMessages, radioText, stationName, trafficText, type HeardPage } from "../bulletins.ts";
 import { classLabel, confidenceLabel, evidenceText, ptyName, rdsCountry } from "../classes.ts";
+import { confirmedAt } from "../confirmed.ts";
 import { audioServices, dabKind, warningText } from "../dab.ts";
 import { dectMaker } from "../dect.ts";
 import type { Segment } from "../dial.ts";
@@ -23,7 +24,8 @@ import { isLora, mergeMessage } from "../lora.ts";
 import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
-import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
+import { oddCells, oddityText } from "../odd-cells.ts";
+import { arfcnOf, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell, umtsBand, umtsCellName } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { audible, channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
@@ -38,6 +40,7 @@ import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
+import { geosatRange } from "../geosat.ts";
 import { gnssName, gnssSystems, lrptRange, type GnssHeard, type IridiumHeard, type OrbcommHeard } from "../satellites.ts";
 import { dmeName, pairedMhz, squelchText, type DmeHeard, type FmVoiceHeard } from "../analogue.ts";
 import { causeText, messagesText, placedStations, pulsesText, stationsText, turnText, v2xName, type RadarHeard, type V2xHeard } from "../radars.ts";
@@ -72,6 +75,7 @@ import { Signature } from "./Signature.tsx";
 import { AnaloguePlayer, usePicture } from "./AnaloguePlayer.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
 import { WeatherList } from "./Weather.tsx";
+import { GeosatBlock, geosatOn } from "./Geosat.tsx";
 import { MeteorBlock } from "./Meteor.tsx";
 import { SarsatBlock } from "./Sarsat.tsx";
 import { SstvBlock } from "./Sstv.tsx";
@@ -82,10 +86,10 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
+const DATA_ONLY = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
-const NOT_AUDIO = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
+const NOT_AUDIO = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
 
 export function SignalDetail({ entry, onShow, onClose }: Props) {
   const snap = useStore();
@@ -108,15 +112,15 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const canSense =
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "sigfox", "elrs", "btc", "adsl"].includes(identity?.class ?? "") ||
-      // in 2.4 GHz the monitor knows Zigbee and Bluetooth Classic only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
+      // in 2.4 GHz the monitor knows Zigbee and Bluetooth only: no use on what is already known to be something else
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
+    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   // a radio amateurs' balloon says who it is over seconds, longer than a capture may last: worth waiting for on what stays
   // on, is narrow, and has no name yet
@@ -124,10 +128,13 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const canSonde = store.canDo("sonde", freq) && width < 300e3 && (sondeRange(freq) || maybeBalloon || identity?.class === "radiosonde") && identity?.class !== "sarsat";
   // a weather satellite's pictures: one that a capture read, or a signal as wide as its LRPT in the band it sends in
   const canMeteor = store.canDo("meteor", freq) && (identity?.class === "meteor_lrpt" || (lrptRange(freq) && width > 60e3 && width < 250e3));
+  // and of one that stays over one place; phones send in a part of that band in the Americas
+  const canGeosat = store.canDo("geosat", freq) && (identity?.class === "geosat" || (geosatRange(freq) && width > 90e3 && width < 2.5e6 && s.kind !== "bursts" && (!identity || confirmedAt(identity) === null)));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];
   const named = !!(emitter?.label || emitter?.note);
   const rhythm = emitter && rhythmFor(emitter);
   const drones = dronesOf([entry]);
+  const odd = emitter && (identity?.gsm || identity?.lte) ? oddCells([...store.inventory.emitters.values()].map((e) => ({ key: String(e.id), freq: e.identity?.channelHz ?? e.identity?.freqHz ?? e.freq, identity: e.identity }))).get(String(emitter.id)) : undefined;
   // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
   const dab = useDab(dabHz, emitter?.id);
@@ -204,6 +211,11 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {!identity && !snap.recognition.enabled && <p className="muted">{tr("Recognition is turned off in Settings.")}</p>}
 
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
+      {odd && (
+        <p>
+          {tr("Unlike the rest of its network: {what}. False base stations, such as those that send scam texts, look like this, and so do cells set up badly.", { what: odd.map(oddityText).join(", ") })}
+        </p>
+      )}
       {identity?.lte && <LteBlock lte={identity.lte} trend={trendOf(identity, "lte")} />}
       {identity?.nr && <NrBlock cell={identity.nr} trend={trendOf(identity, "nr")} />}
       {identity?.umts && <UmtsBlock cell={identity.umts} trend={trendOf(identity, "umts")} />}
@@ -253,6 +265,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {(identity?.meteor || identity?.lrpt || canMeteor || (snap.meteor && Math.abs(snap.meteor.freqHz - freq) < 50e3)) && (
         <MeteorBlock freq={freq} emitterId={emitter?.id} heard={identity?.meteor} saved={identity?.lrpt} canFollow={canMeteor} />
       )}
+      {(identity?.geosat || canGeosat || geosatOn(snap.geosat, freq)) && <GeosatBlock freq={freq} emitterId={emitter?.id} heard={identity?.geosat} canFollow={canGeosat} />}
       {(identity?.orbcomm || identity?.iridium) && <SatelliteBlock orbcomm={identity.orbcomm} iridium={identity.iridium} />}
       {identity?.gnss && <GnssBlock gnss={identity.gnss} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
@@ -933,7 +946,7 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
       <ul className="rows">
         {ble.devices.map((d) => (
           <Item
-            key={d.address}
+            key={d.address || `${d.category} ${d.broadcast?.id} ${d.drone?.id}`}
             name={categoryLabel(d.category)}
             facts={bleFacts(d).join("; ")}
             small={joined(d.address, addressKind(d.address_kind), trn(d.packets, "{n} packet", "{n} packets"), `${num(d.level_db)} dBFS`)}
@@ -1334,15 +1347,6 @@ function GsmBlock({ gsm, freq, trend }: { gsm: NonNullable<Identity["gsm"]>; fre
       </p>
     </Reads>
   );
-}
-
-/** The GSM channel of a frequency on the 200 kHz raster (900 and 1800 MHz, the railways' channels included). */
-function arfcnOf(hz: number): number | null {
-  for (const n of [...Array(125).keys(), ...Array.from({ length: 84 }, (_, i) => 940 + i), ...Array.from({ length: 374 }, (_, i) => 512 + i)]) {
-    const f = arfcnHz(n);
-    if (f !== null && Math.abs(f - hz) < 60e3) return n;
-  }
-  return null;
 }
 
 function VorBlock({ vor }: { vor: VorReport & { at: number } }) {

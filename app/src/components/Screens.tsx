@@ -13,20 +13,22 @@ import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr
 import { hdPrograms, hdStations } from "../hdradio.ts";
 import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
+import { auracastFacts, auracastIdentity, isAuracast } from "../auracast.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
-import { droneFacts, droneName, type HeardDrone } from "../drones.ts";
+import { droneFacts, droneMark, droneName, type HeardDrone } from "../drones.ts";
 import { gliderFacts, gliderHz, gliderIdentity, gliderMark, isGlider } from "../gliders.ts";
 import { ago, clock, num, tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { SeenNetwork } from "../inventory.ts";
-import { ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
+import { hasOwnPage, ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
 import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
-import { entryFacts, entryInk, entrySignature, freqText, tvName } from "../names.ts";
+import { entryFacts, entryInk, entryName, entrySignature, freqText, tvName } from "../names.ts";
+import { oddCells, oddityText } from "../odd-cells.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
-import type { Aircraft, IsmEvent } from "../radio/protocol.ts";
+import type { Aircraft } from "../radio/protocol.ts";
 import { region } from "../region.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
@@ -41,6 +43,7 @@ import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz, videoFacts } from "../analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
 import { recent } from "../aircraft.ts";
+import { geosatName } from "../geosat.ts";
 import { gnssSystems } from "../satellites.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
@@ -59,6 +62,7 @@ import { SafetyNetSection } from "./SafetyNet.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
+import { GeosatSection } from "./Geosat.tsx";
 import { PassesSection } from "./Passes.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
@@ -107,7 +111,7 @@ export function ScreenSummary({ id, drones, devices, ...props }: Props & { id: S
     case "cellular":
       return <CellularSummary {...props} />;
     case "wireless":
-      return <WirelessSummary {...props} links={devices.filter((x) => isBtc(x.d.message))} />;
+      return <WirelessSummary {...props} links={devices.filter((x) => isBtc(x.d.message))} broadcasts={devices.filter((x) => isAuracast(x.d.message))} />;
     case "aviation":
       return <AviationSummary {...props} drones={drones} gliders={devices.filter((x) => isGlider(x.d.message))} />;
     case "voice":
@@ -487,9 +491,17 @@ function CellularSummary({ entries }: Props) {
   const cells3g = once(umts, (e) => e.identity!.umts!.freq_hz);
   const cellsIot = once(nbiot, (e) => e.identity!.nbiot!.freq_hz);
   const network = (e: Entry, name: string) => <LinkButton onClick={() => openCard(e)}>{name}</LinkButton>;
+  const odd = oddCells(entries.map((e) => ({ key: e.key, freq: shownFreq(e), identity: e.identity })));
+  const strange = [...carriers, ...gsm].filter((e) => odd.has(e.key));
   const unread = other.length > 0 && <p className="muted">{trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}</p>;
   return (
     <>
+      {strange.length > 0 && (
+        <Part title={tr("Unlike the rest of their network")}>
+          <Rows items={strange.map((e) => ({ key: e.key, name: entryName(e), sub: odd.get(e.key)!.map(oddityText).join(", "), side: freqText(shownFreq(e)), entry: e }))} />
+          <p className="t-small muted">{tr("False base stations, such as those that send scam texts, look like this, and so do cells set up badly.")}</p>
+        </Part>
+      )}
       {carriers.length > 0 && (
         <Part wide title="LTE" note={trn(carriers.length, "{n} carrier", "{n} carriers")}>
           <Table
@@ -593,8 +605,8 @@ function CellularSummary({ entries }: Props) {
   );
 }
 
-/** `links`: Bluetooth Classic connections, heard in captures or by monitoring. */
-function WirelessSummary({ entries, selected, links }: Props & { links: HeardDevice[] }) {
+/** `links`: Bluetooth Classic connections, `broadcasts`: Auracast's, heard in captures or by monitoring. */
+function WirelessSummary({ entries, selected, links, broadcasts }: Props & { links: HeardDevice[]; broadcasts: HeardDevice[] }) {
   const { sensing } = useStore();
   const wifi = entries.filter((e) => e.family === "wifi" && e.identity);
   // every network once, with the signal it was last heard on
@@ -657,6 +669,22 @@ function WirelessSummary({ entries, selected, links }: Props & { links: HeardDev
           />
         </Part>
       )}
+      {broadcasts.length > 0 && (
+        <Part title={tr("Audio for everybody (Auracast)")} note={trn(broadcasts.length, "{n} broadcast", "{n} broadcasts")}>
+          <Rows
+            selected={selected}
+            items={broadcasts.map(({ entry, d }) => ({
+              key: d.key,
+              kind: "ble" as const,
+              ink: "wifi" as const,
+              name: auracastIdentity(d.message),
+              sub: auracastFacts(d.message).join(", "),
+              side: when(d.last),
+              entry,
+            }))}
+          />
+        </Part>
+      )}
       <Part title="Bluetooth Classic" note={links.length ? trn(links.length, "{n} connection", "{n} connections") : undefined}>
         <Tool
           text={
@@ -686,7 +714,7 @@ function WirelessSummary({ entries, selected, links }: Props & { links: HeardDev
           />
         )}
       </Part>
-      {!wifi.length && !ble.length && !links.length && <Nothing idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />}
+      {!wifi.length && !ble.length && !links.length && !broadcasts.length && <Nothing idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />}
     </>
   );
 }
@@ -698,14 +726,14 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort(byFreq);
   const navaids = entries.filter((e) => e.identity?.vor || e.identity?.dme).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
-  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.lrpt || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
+  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.lrpt || e.identity?.geosat || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
   const uat = entries.find((e) => e.identity?.uat?.aircraft.length || e.identity?.uat?.weather?.length);
   const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const uatSky = uat ? recent(uat.identity!.uat!) : [];
   const home = listenerAt(snap);
-  // on the same map: what flies low and slow says where it is on 868 MHz
-  const marks = gliders.map(gliderMark).filter((a): a is Aircraft => !!a);
+  // on the same map: what flies low and slow says where it is on 868 MHz, and drones in 2.4 GHz
+  const marks = [...gliders.map(gliderMark), ...drones.map(droneMark)].filter((a): a is Aircraft => !!a);
   const live = snap.sonde?.sondes ?? [];
   const saved = sondes.filter((e) => !live.some((s) => sondeName(s) === sondeName(e.identity!.sonde!)));
   return (
@@ -774,7 +802,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
             selected={selected}
             items={drones.map((d) => ({
               key: d.key,
-              kind: entrySignature(d.entry),
+              kind: d.entry ? entrySignature(d.entry) : ("ble" as const),
               ink: "air" as const,
               name: droneName(d.drone),
               sub: droneFacts(d.drone, home).join(", "),
@@ -821,7 +849,8 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           <Rows
             selected={selected}
             items={satellites.map((e) => {
-              const { meteor, lrpt, orbcomm, iridium, gnss } = e.identity!;
+              const { meteor, lrpt, geosat, orbcomm, iridium, gnss } = e.identity!;
+              if (geosat) return { ...rowOf(e), name: geosatName(geosat), sub: `${trn(geosat.files.length, "{n} kind of file", "{n} kinds of files")}, ${when(geosat.at)}` };
               if (gnss) return { ...rowOf(e), name: gnssSystems(gnss.satellites), sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
               if (iridium) {
                 const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
@@ -863,6 +892,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      <GeosatSection entries={entries} />
       <PassesSection />
       <MeteorsSection />
     </>
@@ -974,9 +1004,8 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
   const snap = useStore();
   // cameras and drones sending their picture in FM
   const video = entries.filter((e) => e.identity?.class === "fm_video").sort(byFreq);
-  // the same monitors hear aircraft and Bluetooth connections, which have their own pages
-  const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
-  const devices = all.filter((x) => !elsewhere(x.d.message));
+  // the same monitors hear aircraft, drones and Bluetooth, which have their own pages
+  const devices = all.filter((x) => !hasOwnPage(x.d.message));
   const sensing = snap.sensing;
   const home = listenerAt(snap);
   const placed = devices.filter((x) => isLora(x.d.message) && isPlaced(x.d.message));

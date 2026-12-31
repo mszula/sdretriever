@@ -161,13 +161,18 @@ pub fn by_features(class: &str) -> bool {
 const GNSS_MHZ: [f64; 9] = [1176.45, 1207.14, 1227.6, 1246.0, 1268.52, 1278.75, 1561.098, 1575.42, 1602.0];
 
 /// A sweep across a satellite navigation signal is a GNSS jammer: those bands are the satellites' alone everywhere,
-/// so no lawful transmitter sweeps there. `centre_hz` and `width_hz`: where the sweep was looked at.
+/// so no lawful transmitter sweeps there. On short waves, a sweep of 5 to 100 kHz over and over, 5 to 150 times a second,
+/// is a radar that sees beyond the horizon, by the ionosphere: monitors of the amateur bands have measured 10 to 60 kHz
+/// and 7 to 100 sweeps. `centre_hz` and `width_hz`: where the sweep was looked at.
 pub fn name_sweep(c: &mut Classification, f: &Features, centre_hz: f64, width_hz: f64) {
     let Some(s) = f.sweep.as_ref().filter(|_| c.class == "chirp") else { return };
     let half = (s.span_hz as f64).max(width_hz) / 2.0;
     if let Some(&mhz) = GNSS_MHZ.iter().find(|&&m| (m * 1e6 - centre_hz).abs() < half) {
         (c.class, c.family, c.confidence) = ("gnss_jammer", "aviation", 0.8);
         c.evidence.push(ev("gnss_band", mhz as f32));
+    }
+    if (3e6..30e6).contains(&centre_hz) && (5e3..100e3).contains(&s.span_hz) && (1.0 / 150.0..0.2).contains(&s.period_s) {
+        (c.class, c.family, c.confidence) = ("radar_oth", "aviation", 0.75);
     }
 }
 
@@ -322,6 +327,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "uat" => &[(977.0, 979.0)],
         // the satellites' band of 137-138 MHz
         "meteor_lrpt" | "orbcomm" => &[(137.0, 138.0)],
+        // and the one that geostationary weather satellites share
+        "geosat" => &[(1670.0, 1710.0)],
         // analogue two-way radio: CB and low VHF, VHF with marine, 1.25 m, UHF with PMR and FRS, 800/900 MHz, 23 cm
         "fm_voice" | "sstv" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
         // ICAO's DME band
@@ -336,6 +343,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "radar_surveillance" => &[(1215.0, 1400.0), (2690.0, 3100.0)],
         "radar_marine" => &[(2900.0, 3100.0)],
         "radar_weather" => &[(2700.0, 3000.0), (5250.0, 5850.0)],
+        // short waves, which come back from the ionosphere
+        "radar_oth" => &[(3.0, 30.0)],
         "radar" => &[(1029.0, 1031.0), (1215.0, 1400.0), (2690.0, 3100.0), (5250.0, 5850.0)],
         // 802.11p: ITS-G5 and DSRC
         "v2x" => &[(5850.0, 5925.0)],
@@ -345,7 +354,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -682,6 +691,14 @@ pub fn confirm_meteor(c: &mut Classification, r: &crate::meteor::Report) {
     c.evidence.push(ev_d("lrpt_frames", r.frames as f32, r.apids.len().to_string()));
 }
 
+/// A geostationary weather satellite: frames whose four Reed–Solomon words held, and whose files they are.
+pub fn confirm_geosat(c: &mut Classification, r: &crate::geosat::Report) {
+    c.class = "geosat";
+    c.family = "aviation";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d("geosat_frames", r.frames as f32, r.satellite.clone().unwrap_or_else(|| r.name.into())));
+}
+
 /// An Orbcomm satellite: packets whose check held, behind a synchronisation packet with the satellite's number.
 pub fn confirm_orbcomm(c: &mut Classification, r: &crate::orbcomm::Report) {
     c.class = "orbcomm";
@@ -873,7 +890,10 @@ pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {
     c.family = "data";
     c.confidence = 0.99;
     c.evidence.push(ev_d("ble_packets", r.packets as f32, format!("{:.1}", r.seconds)));
-    c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+    // the packets that only point to where an advertisement goes on don't say whose they are
+    if !r.devices.is_empty() {
+        c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+    }
 }
 
 /// DAB frames: FIBs with a good CRC name the ensemble and its stations; a null symbol every 96 ms alone already

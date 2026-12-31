@@ -513,6 +513,8 @@ struct Identified {
     nbiot: Option<crate::nbiot::Cell>,
     /// Bluetooth Classic connections nearer to this target than to any other in the capture.
     btc: Option<crate::btc::Report>,
+    /// Public audio broadcasts and drones heard in Bluetooth LE anywhere in the capture; they are not the target.
+    announced: Option<crate::ble::Report>,
     /// Aircraft on ADS-L nearer to this target than to any other in the capture.
     adsl: Option<crate::adsl::Report>,
     /// POCSAG or FLEX: what the network is, without addresses or messages.
@@ -524,6 +526,8 @@ struct Identified {
     argos: Option<crate::argos::Report>,
     uat: Option<crate::uat::Report>,
     meteor: Option<crate::meteor::Report>,
+    /// A geostationary weather satellite on 1.69 GHz.
+    geosat: Option<crate::geosat::Report>,
     orbcomm: Option<crate::orbcomm::Report>,
     /// Analogue FM voice: speech, and the CTCSS tone or DCS code under it.
     nfm: Option<crate::nfm::Report>,
@@ -607,6 +611,7 @@ impl Identified {
             elrs: None,
             nbiot: None,
             btc: None,
+            announced: None,
             adsl: None,
             pager: None,
             eot: None,
@@ -614,6 +619,7 @@ impl Identified {
             argos: None,
             uat: None,
             meteor: None,
+            geosat: None,
             orbcomm: None,
             nfm: None,
             sstv: None,
@@ -662,6 +668,7 @@ impl Identified {
             .or_else(|| self.hfdl.as_ref().and_then(|r| r.constellation()))
             .or_else(|| own(self.iridium.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.meteor.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.geosat.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.orbcomm.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wpan.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -822,6 +829,34 @@ fn btc_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], width
     out
 }
 
+/// Bluetooth LE's advertising on every channel in a wide capture from the 2.4 GHz band; None when the capture is not one.
+fn ble_scan_of(iq: &[Complex32], fs: f64, center_hz: f64) -> Option<Vec<crate::ble::Packet>> {
+    (fs >= 10e6 && (2395e6..=2490e6).contains(&center_hz)).then(|| crate::ble::scan(iq, fs, center_hz))
+}
+
+/// What a scan says of a target: all of it when the target is on an advertising channel, because what goes on elsewhere
+/// began there, else what is on the target's own channel. What is wider than a few channels is something else, with
+/// Bluetooth in it.
+fn ble_of_target(packets: &[crate::ble::Packet], seconds: f64, hz: f64, width: f64) -> Option<crate::ble::Report> {
+    if width >= 4e6 {
+        return None;
+    }
+    let on = |p: &&crate::ble::Packet| (crate::ble::channel_hz(p.channel) - hz).abs() <= (width / 2.0).max(1e6);
+    let own: Vec<_> = packets.iter().filter(on).cloned().collect();
+    if own.iter().any(|p| p.channel >= 37) { crate::ble::summed(packets, seconds) } else { crate::ble::summed(&own, seconds) }
+}
+
+/// The public broadcasts and the drones of a scan, with the target nearest to a channel they were heard on.
+fn announced_reports(packets: Option<&[crate::ble::Packet]>, seconds: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::ble::Report>> {
+    let mut out = vec![None; offsets.len()];
+    let Some(r) = packets.and_then(|p| crate::ble::summed(p, seconds)).and_then(crate::ble::Report::public) else { return out };
+    let gap = |i: usize| r.channels.iter().map(|&c| ((offsets[i] - (crate::ble::channel_hz(c) - center_hz)).abs() - widths[i] / 2.0).max(0.0)).fold(f64::INFINITY, f64::min);
+    if let Some(i) = (0..offsets.len()).min_by(|&a, &b| gap(a).total_cmp(&gap(b))) {
+        out[i] = Some(r);
+    }
+    out
+}
+
 /// Aircraft on ADS-L in a capture, each with the target it is on.
 fn adsl_reports(iq: &[Complex32], fs: f64, center_hz: f64, offsets: &[f64], widths: &[f64]) -> Vec<Option<crate::adsl::Report>> {
     let mut out = vec![None; offsets.len()];
@@ -887,6 +922,9 @@ impl Identifier {
         let mut sigfoxes = sigfox_reports(&iq, fs, center_hz, offsets, widths);
         let mut elrses = elrs_reports(&iq, fs, center_hz, offsets, widths);
         let mut btcs = btc_reports(&iq, fs, center_hz, offsets, widths);
+        let seconds = iq.len() as f64 / fs;
+        let advertising = ble_scan_of(&iq, fs, center_hz);
+        let mut announcements = announced_reports(advertising.as_deref(), seconds, center_hz, offsets, widths);
         let mut adsls = adsl_reports(&iq, fs, center_hz, offsets, widths);
         // as wide as the app has a narrow target at most (NARROW_MAX_HZ in store.ts)
         let narrow = |w: f64| w <= 1.2e6;
@@ -907,7 +945,12 @@ impl Identifier {
                 });
                 continue;
             }
-            let f = features::analyze(&iq, fs, *off, *w);
+            let mut f = features::analyze(&iq, fs, *off, *w);
+            if (3e6..30e6).contains(&(center_hz + off)) && *w < 150e3 && f.sweep.is_none() && f.snr_db > 6.0 {
+                let own = if f.width_hz > 4e3 { f.width_hz as f64 } else { *w };
+                let (x, fs_x) = features::channelize(&iq, fs, off + f.centre_hz.unwrap_or(0.0) as f64, own.min(*w));
+                f.sweep = crate::chirp::slow(&x, fs_x);
+            }
             let mut classification = classify::classify(&f);
             classify::name_sweep(&mut classification, &f, center_hz + *off, *w);
             let rds = f.fm.as_ref().filter(|fm| !fm.groups.is_empty()).and_then(|fm| {
@@ -959,7 +1002,20 @@ impl Identifier {
             if let Some(r) = &adsb {
                 classify::confirm_adsb(&mut classification, r);
             }
-            let ble = if adsb.is_none() && ble_candidate(&f, fs) { crate::ble::report(&iq, fs, *off) } else { None };
+            // the packets on the other channels come after what shares those: Wi-Fi, Zigbee, Bluetooth Classic
+            let mut elsewhere = None;
+            let ble = if adsb.is_none() && ble_candidate(&f, fs) {
+                let near = crate::ble::report(&iq, fs, *off);
+                match advertising.as_ref().and_then(|p| ble_of_target(p, seconds, center_hz + off, *w)) {
+                    Some(r) if r.channels.iter().any(|&c| c >= 37) => Some(crate::ble::Report { eye: near.and_then(|r| r.eye), ..r }),
+                    r => {
+                        elsewhere = r;
+                        near
+                    }
+                }
+            } else {
+                None
+            };
             if let Some(r) = &ble {
                 classify::confirm_ble(&mut classification, r);
             }
@@ -1210,6 +1266,11 @@ impl Identifier {
             if let Some(r) = &orbcomm {
                 classify::confirm_orbcomm(&mut classification, r);
             }
+            // the weather satellites that stay over one place: 130 kHz wide and more, where all of them send
+            let geosat = if long && *w > 60e3 && sonde.is_none() && (crate::geosat::BAND_HZ.0..=crate::geosat::BAND_HZ.1).contains(&hz) { crate::geosat::report(&iq, fs, *off) } else { None };
+            if let Some(r) = &geosat {
+                classify::confirm_geosat(&mut classification, r);
+            }
             // UAT on its one channel, wherever the target covers it
             let uat_at = crate::uat::CHANNEL_HZ - center_hz;
             let uat = if (hz - crate::uat::CHANNEL_HZ).abs() < w / 2.0 + 700e3 && uat_at.abs() < fs / 2.0 - 650e3 { crate::uat::report(&iq, fs, uat_at) } else { None };
@@ -1281,7 +1342,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || geosat.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
             let elrs = elrses[i].take().filter(|_| !claimed);
             if let Some(r) = &elrs {
                 classify::confirm_elrs(&mut classification, r);
@@ -1305,6 +1366,15 @@ impl Identifier {
             if let Some(r) = btc.as_ref().filter(|_| *w < 4e6 && wifi.is_none() && ble.is_none() && wpan.is_none() && !classification.class.contains("wifi")) {
                 classify::confirm_btc(&mut classification, r);
             }
+            // Bluetooth LE that goes on here from an advertising channel, where nothing else is
+            let mut ble = ble;
+            if ble.is_none() && wifi.is_none() && wpan.is_none() && btc.is_none() && !classification.class.contains("wifi") {
+                ble = elsewhere;
+                if let Some(r) = &ble {
+                    classify::confirm_ble(&mut classification, r);
+                }
+            }
+            let announced = announcements[i].take();
             // analogue video, AM or FM, in a wide signal nothing else has named
             let wide = *w > 1.5e6 && fs >= 8e6 && lte.is_empty() && nr.is_empty() && umts.is_empty() && wifi.is_none() && dab.is_none();
             // Outside the TV channels, a game console on a TV set's aerial lead for one, a sweep finds only the vision
@@ -1348,12 +1418,8 @@ impl Identifier {
                     (best.map(|n| center_hz + n.offset_hz), best.map(|n| crate::wpan::channel_hz(n.channel)))
                 }
                 "ble" => {
-                    let ch = ble.as_ref().and_then(|r| r.channels.first().copied());
-                    let f0 = ch.map(|c| match c {
-                        37 => 2402e6,
-                        38 => 2426e6,
-                        _ => 2480e6,
-                    });
+                    // an advertising channel before the others
+                    let f0 = ble.as_ref().and_then(|r| r.channels.iter().find(|&&c| c >= 37).or(r.channels.first())).map(|&c| crate::ble::channel_hz(c));
                     (f0, f0)
                 }
                 "adsb" => (Some(1090e6), Some(1090e6)),
@@ -1455,6 +1521,8 @@ impl Identifier {
                 "uat" => (Some(crate::uat::CHANNEL_HZ), Some(crate::uat::CHANNEL_HZ)),
                 // the Doppler shift moves them by kHz during a pass: their channels only
                 "meteor_lrpt" => (None, [137.1e6, 137.9e6].into_iter().find(|c| (hz - c).abs() < 40e3)),
+                // they stand still, so the carrier is as true as the radio's clock
+                "geosat" => (geosat.as_ref().map(|r| center_hz + r.offset_hz), None),
                 "orbcomm" => {
                     let f0 = orbcomm_at.map_or(hz, |a| center_hz + a);
                     (None, crate::orbcomm::CHANNELS.into_iter().find(|c| (f0 - c).abs() < 8e3))
@@ -1501,7 +1569,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, argos, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, announced, adsl, pager, eot, sarsat, argos, uat, meteor, geosat, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -2921,6 +2989,18 @@ pub fn btc_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue>
     crate::btc::report(&iq, fs, center_hz).serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Public audio broadcasts and drones in Bluetooth LE, in a cs8 stretch from the 2.4 GHz band (the device monitor); null
+/// when none.
+#[wasm_bindgen]
+pub fn ble_scan(cs8: &[u8], fs: f64, center_hz: f64) -> Result<JsValue, JsValue> {
+    let mut iq = cs8_to_complex(cs8);
+    let mean = iq.iter().sum::<Complex32>() / iq.len().max(1) as f32;
+    iq.iter_mut().for_each(|v| *v -= mean);
+    let packets = crate::ble::scan(&iq, fs, center_hz);
+    let r = crate::ble::summed(&packets, iq.len() as f64 / fs).and_then(crate::ble::Report::public);
+    r.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// Adds what `add` puts into a complex buffer onto a cs8 one.
 fn to_cs8(x: &[Complex32]) -> Vec<u8> {
     x.iter().flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8]).collect()
@@ -3046,6 +3126,13 @@ fn onto_cs8(cs8: &mut [u8], add: impl FnOnce(&mut [Complex32])) {
 #[wasm_bindgen]
 pub fn add_btc(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64) {
     onto_cs8(cs8, |x| crate::btc::add_demo(x, fs, center_hz, t0));
+}
+
+/// The demo's Bluetooth LE: two public audio broadcasts and a drone in the long-range radio near `lat`, `lon`, added onto
+/// a cs8 buffer centred on `center_hz`, `t0` seconds into their schedule.
+#[wasm_bindgen]
+pub fn add_ble(cs8: &mut [u8], fs: f64, center_hz: f64, t0: f64, lat: f64, lon: f64) {
+    onto_cs8(cs8, |x| crate::ble::add_demo(x, fs, center_hz, t0, lat, lon));
 }
 
 /// The demo's glider (ADS-L) and paraglider (FANET) near `lat`, `lon`, added onto a cs8 buffer centred on
@@ -3799,6 +3886,59 @@ impl MeteorTransmitter {
     pub fn next(&mut self, seconds: f64) -> Vec<u8> {
         let q = |v: f32| (v * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         self.inner.next((seconds * self.fs) as usize).iter().flat_map(|v| [q(v.re), q(v.im)]).collect()
+    }
+}
+
+/// A geostationary weather satellite (GOES HRIT, Elektro-L, GK-2A), followed as it comes: its pictures, texts and files.
+#[wasm_bindgen]
+pub struct GeosatListener {
+    inner: crate::geosat::Listener,
+}
+
+#[wasm_bindgen]
+impl GeosatListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::geosat::Listener::new(fs, offset_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8))
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The picture with this id in shades of grey, as wide as its summary says; empty for one that is there no more.
+    pub fn picture(&self, id: u32) -> Vec<u8> {
+        self.inner.files.pictures.iter().find(|p| p.id == id).map_or(Vec::new(), |p| p.grey().to_vec())
+    }
+}
+
+/// The demo's GOES, which keeps sending: the next `seconds` of it as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub struct GeosatTransmitter {
+    inner: crate::geosat::Transmitter,
+    fs: f64,
+}
+
+#[wasm_bindgen]
+impl GeosatTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64, seed: u32) -> Self {
+        let mut inner = crate::geosat::Transmitter::new(crate::geosat::Sender::Goes, fs, offset_hz, 0.12, seed as u64);
+        // small enough to see one through
+        (inner.disk, inner.sector) = (1000, 500);
+        Self { inner, fs }
+    }
+
+    pub fn next(&mut self, seconds: f64) -> Vec<u8> {
+        to_cs8(&self.inner.next((seconds * self.fs) as usize))
     }
 }
 
@@ -4599,6 +4739,26 @@ mod tv_tests {
 mod demo_tests {
     use super::*;
 
+    /// Bluetooth LE's extended advertising in captures of 20 MHz: it names what is on a channel of its own and nothing
+    /// wider, and its public broadcasts go beside whatever signal the capture was made for.
+    #[test]
+    fn a_wifi_channel_with_a_broadcast_in_it_is_no_bluetooth() {
+        let fs = 20e6;
+        let mut cs8 = to_cs8(&noise((fs * 0.5) as usize, 0.01, 9));
+        add_ble(&mut cs8, fs, 2411e6, 3.0, 10.0, 20.0);
+        let scan = crate::ble::scan(&cs8_to_complex(&cs8), fs, 2411e6);
+        let data = scan.iter().map(|p| p.channel).find(|&c| c < 37).expect("a packet on a data channel");
+        let at = |hz: f64| hz - 2411e6;
+        let offsets = [0.0, at(2402e6), at(crate::ble::channel_hz(data))];
+        let out = Identifier::new().identified(&cs8, fs, 2411e6, &offsets, &[18e6, 1e6, 1e6], vec!["wifi".into(), "begins".into(), "goes on".into()]);
+        assert!(out[0].classification.class != "ble" && out[0].ble.is_none(), "{:?}", out[0].classification);
+        for (o, channel) in [(&out[1], 37), (&out[2], data)] {
+            assert_eq!((o.classification.class, o.channel_hz), ("ble", Some(crate::ble::channel_hz(channel))), "{:?}", o.classification);
+        }
+        let heard: Vec<_> = out.iter().filter_map(|o| o.announced.as_ref()).flat_map(|r| &r.devices).collect();
+        assert!(heard.iter().any(|d| d.broadcast.is_some()) && heard.iter().all(|d| d.broadcast.is_some() || d.drone.is_some()), "{heard:?}");
+    }
+
     /// The demo's ninth batch in captures of 1.5 s at the rates the app captures narrow signals with (HackRF, RTL-SDR),
     /// the signal off the centre as the plan puts it.
     #[test]
@@ -5020,6 +5180,26 @@ mod demo_tests {
         for (centre, class) in [(crate::gnss::L1_HZ, "gnss_jammer"), (2_450e6, "chirp")] {
             let out = Identifier::new().identified(&cs8, fs, centre, &[0.0], &[12e6], vec!["sweep".into()]);
             assert_eq!(out[0].classification.class, class, "{:?}", out[0].classification);
+        }
+    }
+
+    /// Radars that see beyond the horizon as they arrive: by two ways through the ionosphere, one a millisecond later.
+    #[test]
+    fn a_radar_over_the_horizon() {
+        let fs = 2.28e6;
+        for (span, sps, noise_level) in [(14e3, 50.0, 0.05), (10e3, 7.0, 0.05), (20e3, 66.66, 0.2), (60e3, 92.0, 0.2), (10e3, 100.0, 0.2)] {
+            let x = crate::chirp::synth(fs, 1.5, 300e3, span, 1.0 / sps, 0.2);
+            let late = (fs * 1.1e-3) as usize;
+            let x: Vec<Complex32> = x.iter().enumerate().map(|(i, v)| v + if i < late { Complex32::default() } else { x[i - late] * 0.4 }).collect();
+            let x: Vec<Complex32> = x.iter().zip(noise(x.len(), noise_level, 5)).map(|(v, n)| v + n).collect();
+            for width in [span * 1.1, span + 50e3] {
+                let out = Identifier::new().identified(&to_cs8(&x), fs, 14.2e6, &[300e3], &[width], vec!["radar".into()]);
+                let c = &out[0].classification;
+                let s = out[0].features.sweep.as_ref();
+                assert_eq!(c.class, "radar_oth", "{span} {sps} {width}: {c:?} {s:?}");
+                let s = s.unwrap();
+                assert!((s.period_s * sps as f32 - 1.0).abs() < 0.02 && (s.span_hz / span as f32 - 1.0).abs() < 0.1, "{s:?}");
+            }
         }
     }
 }

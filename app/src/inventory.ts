@@ -11,6 +11,7 @@ import { addAero } from "./aero.ts";
 import { addHfdl } from "./hfdl.ts";
 import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
+import { mergeBle } from "./ble-channels.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard, type DscSaved } from "./dsc.ts";
 import { mergeArgos, type ArgosHeard } from "./argos.ts";
@@ -23,6 +24,7 @@ import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeAtsc, mergeAtsc3, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
 import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type LrptHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { geosatOf, mergeGeosat, type GeosatHeard } from "./geosat.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AirChannel } from "./airband.ts";
@@ -36,7 +38,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AeroSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, AeroSummary, GeosatSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
@@ -118,6 +120,8 @@ export type Identity = Classification & {
   /** Aircraft on 978 MHz over all captures, and the ground stations' uplinks of the latest that heard any. */
   uat?: AdsbHeard & { uplinks: number; stations: number; weather?: HeardBulletin[] };
   meteor?: MeteorHeard;
+  /** A geostationary weather satellite: the files it sent, over captures and sessions. */
+  geosat?: GeosatHeard;
   /** The picture of the latest pass followed. */
   lrpt?: LrptHeard;
   orbcomm?: OrbcommHeard;
@@ -155,7 +159,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "geosat" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -253,6 +257,8 @@ const MAX_PLACES = 200;
 const PLACE_EVERY_MS = 5 * 60_000;
 const PLACE_EVERY_M = 50;
 const SAVE_EVERY_MS = 10_000;
+/** A capture of Bluetooth LE this soon after another was made to hear how its advertisements go on. */
+const BLE_FOLLOWS_MS = 60_000;
 
 type Schema = {
   emitters: { key: number; value: Emitter; indexes: { freq: number } };
@@ -751,7 +757,12 @@ export class Inventory {
     else e.identity = { ...old!, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}) };
     const warnings = mergePages(old?.lte?.broadcasts, more.broadcasts, now);
     if (e.identity.lte && warnings.length) e.identity.lte = { ...e.identity.lte, broadcasts: warnings };
-    if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
+    if (ble?.devices.length) {
+      const heard = { ...ble, at: now };
+      const before = e.identity.ble;
+      // a capture made right after another, to hear how its advertisements went on, adds to it
+      e.identity.ble = before && now - before.at < BLE_FOLLOWS_MS && ble.channels.some((ch) => ch < 37) ? mergeBle(before, heard) : heard;
+    }
     if (adsb?.aircraft.length || adsb?.mode_ac?.length) e.identity.adsb = mergeAircraft(e.identity.adsb, adsb, now);
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;
@@ -783,6 +794,7 @@ export class Inventory {
         cell_id: gsm.cell_id ?? o?.cell_id ?? null,
         neighbours: gsm.neighbours.length ? gsm.neighbours : (o?.neighbours ?? []),
         cell_channels: gsm.cell_channels.length ? gsm.cell_channels : (o?.cell_channels ?? []),
+        reselect_offset_db: gsm.system_info.includes("3") ? gsm.reselect_offset_db : o?.reselect_offset_db,
         system_info: [...new Set([...(o?.system_info ?? []), ...gsm.system_info])].sort(),
         // SI4 says it, and not every capture has one
         broadcast_channel: gsm.broadcast_channel || !!o?.broadcast_channel,
@@ -801,6 +813,7 @@ export class Inventory {
       e.identity.uat = { ...air, uplinks: ground.uplinks, stations: ground.stations, weather: mergeWeather(o?.weather, more.uat.weather, now) };
     }
     if (more.meteor) e.identity.meteor = mergeMeteor(old?.meteor, more.meteor, now);
+    if (more.geosat) e.identity.geosat = mergeGeosat(old?.geosat, more.geosat, now);
     if (more.orbcomm) e.identity.orbcomm = mergeOrbcomm(old?.orbcomm, more.orbcomm, now);
     if (more.nfm) e.identity.fmVoice = mergeFmVoice(old?.fmVoice, more.nfm, now);
     if (more.dme) e.identity.dme = { ...more.dme, at: now };
@@ -846,6 +859,16 @@ export class Inventory {
     if (!e) return;
     const now = Date.now();
     e.identity = { ...decodedAs(e.identity, "meteor_lrpt", "aviation", now), lrpt: { ...l, at: now } };
+    await this.db.put("emitters", e);
+  }
+
+  /** What a geostationary satellite sent since `startedAt`, on the signal it was received from. */
+  async setGeosat(id: number, s: GeosatSummary, startedAt: number) {
+    const e = this.emitters.get(id);
+    const now = Date.now();
+    const geosat = e && geosatOf(s, startedAt, e.identity?.geosat, now);
+    if (!geosat) return;
+    e.identity = { ...decodedAs(e.identity, "geosat", "aviation", now), geosat };
     await this.db.put("emitters", e);
   }
 

@@ -13,7 +13,10 @@ import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
 import { DECODED } from "./confirmed.ts";
+import { isAuracast } from "./auracast.ts";
+import { bleChannelHz, followHz } from "./ble-channels.ts";
 import { isBtc } from "./btc.ts";
+import { isDrone } from "./drones.ts";
 import { isGlider } from "./gliders.ts";
 import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
@@ -42,6 +45,7 @@ import { FAX_HZ, faxQuietS, faxStops } from "./fax.ts";
 import { doppler } from "./orbits.ts";
 import { Awake } from "./awake.ts";
 import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
+import { GEOSAT_WIDTH_HZ, isGeosat, pictureOfGeosat } from "./geosat.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
 import { addDsc, DSC_HZ, type DscSaved } from "./dsc.ts";
@@ -83,6 +87,7 @@ import type {
   VoiceReport,
   Drawn,
   MeteorSummary,
+  GeosatSummary,
   Sonde,
   PictureStatus,
   Vdl2Summary,
@@ -183,6 +188,10 @@ const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
 /** 3G: a capture of one carrier, long enough for what a cell says of itself to come round (up to 640 ms, a repeat in
  *  case one part is lost). */
 const UMTS = { sampleRate: 8_000_000, seconds: 1.3, widthHz: 4.5e6, filterHz: 5e6 };
+/** Bluetooth LE's advertisements that go on on other channels (Bluetooth 5): a capture wide enough for ten channels, after
+ *  the narrow one that heard them begin. Each time they go on on another of 37, so a quarter of them are in it: of a
+ *  broadcast that comes every tenth of a second a second all but surely has one. */
+const BLE_FOLLOW = { sampleRate: 20_000_000, seconds: 1, widthHz: 1e6, filterHz: 20e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
 /** Navigation satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers one of their
@@ -216,6 +225,7 @@ function alive(m: FromRadio): boolean {
     case "dmr":
     case "sondes":
     case "meteorPass":
+    case "geosat":
     case "vdl2":
     case "acars":
     case "hfdl":
@@ -245,6 +255,7 @@ function alive(m: FromRadio): boolean {
     case "dmrListening":
     case "sondeListening":
     case "meteorListening":
+    case "geosatListening":
     case "picturing":
     case "acarsListening":
     case "hfdlListening":
@@ -637,6 +648,20 @@ export type MeteorSession = {
   from?: string;
 };
 
+/** Receiving a geostationary weather satellite; its pictures go to the visit (inventory.pictures), and what else it sent on
+ *  the card. */
+export type GeosatSession = {
+  radio: RadioId;
+  freqHz: number;
+  emitterId?: number;
+  summary: GeosatSummary | null;
+  /** Pictures not saved yet, by their id in the summary. */
+  images: ReadonlyMap<number, FaxImage>;
+  live: boolean;
+  /** When the stream started, ms since the epoch. */
+  startedAt: number;
+};
+
 /** Reading the calls of ships in one band; they go on the visit's list (inventory.visit.dsc). */
 export type DscSession = {
   radio: RadioId;
@@ -872,6 +897,7 @@ export type Snapshot = {
   trails: TrailsSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
+  geosat: GeosatSession | null;
   /** The passes of satellites, once asked for (passes.ts), and how fetching their orbits goes. */
   passes: PassPlan & { fetching: boolean; /** When it failed, and whether CelesTrak refused. */ failed: { at: number; refused: boolean } | null };
   /** The satellite a radio follows while it passes. */
@@ -1040,6 +1066,7 @@ class Store {
     trails: null,
     ais: null,
     meteor: null,
+    geosat: null,
     passes: { ...readPlan(typeof localStorage === "undefined" || isDemo() ? null : localStorage.getItem(PASSES_KEY)), fetching: false, failed: null },
     passing: null,
     skyHeard: null,
@@ -1327,6 +1354,10 @@ class Store {
       void this.keepMeteor(s.meteor);
       this.set({ meteor: null });
     }
+    if (s.geosat?.radio === id) {
+      this.keepGeosat(s.geosat);
+      this.set({ geosat: null });
+    }
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (s.acars?.radio === id) this.set({ acars: null });
     if (s.hfdl?.radio === id) this.set({ hfdl: null });
@@ -1509,6 +1540,7 @@ class Store {
     if (s.dmr?.radio === id) return "dmr";
     if (s.sonde?.radio === id) return "sonde";
     if (s.meteor?.radio === id) return "meteor";
+    if (s.geosat?.radio === id) return "geosat";
     if (s.vdl2?.radio === id) return "vdl2";
     if (s.acars?.radio === id) return "acars";
     if (s.hfdl?.radio === id) return "hfdl";
@@ -1579,6 +1611,7 @@ class Store {
     if (this.snap.dmr?.radio === id && f !== "dmr") this.endDmr();
     if (this.snap.sonde?.radio === id && f !== "sonde") this.endSonde();
     if (this.snap.meteor?.radio === id && f !== "meteor") this.endMeteor();
+    if (this.snap.geosat?.radio === id && f !== "geosat") this.endGeosat();
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
@@ -2137,6 +2170,29 @@ class Store {
         }
         break;
       }
+      case "geosatListening":
+        if (this.snap.geosat?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.keepGeosat(this.snap.geosat);
+          this.set({ geosat: null });
+          this.freed(id);
+        } else {
+          this.set({ geosat: { ...this.snap.geosat, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "geosat": {
+        const g = this.snap.geosat;
+        if (g?.radio !== id || !g.live) break;
+        const images = new Map(g.images);
+        for (const i of m.images) images.set(i.id, i);
+        const next = { ...g, summary: m.summary, images };
+        this.set({ geosat: next });
+        const over = m.images.filter((i) => !m.summary.pictures.find((p) => p.id === i.id)?.open).map((i) => i.id);
+        // each picture as it ends, and those that are still coming now and then
+        if (over.length) this.keepGeosat(next, over);
+        else if (Date.now() - this.geosatSavedAt > 60_000) this.keepGeosat(next);
+        break;
+      }
       case "sondeListening":
         if (this.snap.sonde?.radio !== id) break;
         if (m.freqHz === null) {
@@ -2237,6 +2293,7 @@ class Store {
             if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq: heardHz(ev, sn), name: deviceName(ev), family: deviceFamily(ev) });
           }
         }
+        this.tell(alertsIn({ ism: m.events }, Date.now()), undefined, sn.freqHz);
         devices.sort((a, b) => b.last - a.last);
         const next = { ...sn, devices, messages: sn.messages + m.events.length, seconds: m.seconds };
         this.set({ sensing: next });
@@ -2641,6 +2698,9 @@ class Store {
     const argos = candidates.filter((c) => !c.probe && isArgos(c.s)).map((c) => targetOf(c.s, c.e));
     candidates = candidates.filter((c) => c.probe || !(isSarsat(c.s) || isArgos(c.s)));
     candidates = candidates.filter((c) => !isRadar(c.s, c.e) && !isV2x(c.s));
+    // the fast weather satellites of 1.69 GHz fill a narrow capture, and 80 ms of a wide one hold a few frames at most
+    const geosat = candidates.filter((c) => isGeosat(c.s)).map((c) => ({ ...targetOf(c.s, c.e), freqHz: (c.s.freq_lo + c.s.freq_hi) / 2 }));
+    candidates = candidates.filter((c) => !isGeosat(c.s));
     // Mode S on 1090 MHz is wider than a narrow capture's targets, but 80 ms of a wide capture hold a few frames and
     // no code of the replies to modes A and C three times: a narrow capture of its own, centred on the channel
     const modeS = candidates.filter((c) => !c.probe && isModeS(c.s)).map((c) => ({ ...targetOf(c.s, c.e), freqHz: MODE_S_HZ }));
@@ -2700,7 +2760,7 @@ class Store {
     return [
       ...radar.map((t) => this.pulseJob(t)),
       ...this.v2xJobs(v2x),
-      ...modeS.map((t) => this.job(id, [t], p.narrow.sampleRate, p.narrow.seconds, false)),
+      ...[...modeS, ...geosat].map((t) => this.job(id, [t], p.narrow.sampleRate, p.narrow.seconds, false)),
       ...gnss,
       ...cluster(narrow, p.narrow.span).map((ts) => this.job(id, ts, p.narrow.sampleRate, narrowSeconds(ts), true)),
       ...this.dabJobs(dab),
@@ -2725,6 +2785,11 @@ class Store {
   /** A 3G carrier: a capture of it alone. */
   private umtsJob(t: CaptureTarget, carrierHz: number): CapturePlan {
     return { centerHz: carrierHz, sampleRate: UMTS.sampleRate, seconds: UMTS.seconds, targets: [{ ...t, freqHz: carrierHz, widthHz: UMTS.widthHz }], filterHz: UMTS.filterHz, carrierKhz: Math.round(carrierHz / 1e3) };
+  }
+
+  /** How the advertisements heard on one channel of Bluetooth LE go on. */
+  private bleJob(t: CaptureTarget, centerHz: number, channelHz: number): CapturePlan {
+    return { centerHz, sampleRate: BLE_FOLLOW.sampleRate, seconds: BLE_FOLLOW.seconds, targets: [{ ...t, freqHz: channelHz, widthHz: BLE_FOLLOW.widthHz }], filterHz: BLE_FOLLOW.filterHz };
   }
 
   /** A block too wide for one capture, in a band 5G uses in such blocks: captures side by side, each looking at its own
@@ -2972,6 +3037,7 @@ class Store {
           argos: r.argos,
           uat: r.uat,
           meteor: r.meteor,
+          geosat: r.geosat,
           orbcomm: r.orbcomm,
           nfm: r.nfm,
           dme: r.dme,
@@ -3039,9 +3105,14 @@ class Store {
     for (const r of results)
       for (const c of r.lte)
         if (c.cells.length && !c.cell?.sib1) this.captureCell(r, c.freq_hz, (t) => this.lteJob({ ...t, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell));
+    // Bluetooth LE that only said where it goes on
+    for (const r of results) {
+      const centerHz = r.ble && followHz(r.ble);
+      if (centerHz) this.captureCell(r, centerHz, (t) => this.bleJob(t, centerHz, bleChannelHz(r.ble!.channels[0])));
+    }
   }
 
-  /** One more capture, for a cell of its own, unless it had one lately. */
+  /** One more capture, for a cell of its own (or where an advertisement goes on), unless it had one lately. */
   private captureCell(r: Identified, hz: number, plan: (t: CaptureTarget) => CapturePlan) {
     const k = Math.round(hz / 1e3);
     if (Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) return;
@@ -3297,7 +3368,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.geosat, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -4440,6 +4511,72 @@ class Store {
     return this.inventory.pictures.filter((p) => p.kind === "lrpt" && p.at !== this.snap.meteor?.startedAt);
   }
 
+  // ---------- weather satellites that stay over one place ----------
+
+  /** Receives the pictures and texts of the satellite on `freqHz`; the sweep pauses meanwhile. */
+  followGeosat(freqHz: number, emitterId?: number) {
+    const cur = this.snap.geosat;
+    const id = this.takeRadio("geosat", freqHz, cur?.radio);
+    if (!id) return;
+    if (cur) {
+      this.keepGeosat(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopGeosat" });
+    }
+    this.geosatSavedAt = Date.now();
+    this.set({ geosat: { radio: id, freqHz, emitterId, summary: null, images: new Map(), live: false, startedAt: Date.now() } });
+    this.toRadio(id, { type: "geosat", freqHz });
+  }
+
+  endGeosat() {
+    const g = this.snap.geosat;
+    if (!g) return;
+    this.toRadio(g.radio, { type: "stopGeosat" });
+    this.keepGeosat(g);
+    this.set({ geosat: null });
+    this.freed(g.radio);
+  }
+
+  private geosatSavedAt = 0;
+
+  /** Saves pictures of a session, all of them unless told which, and what it read on the card; the session forgets the
+   *  pictures that are over. */
+  private keepGeosat(g: GeosatSession, ids: number[] = [...g.images.keys()]) {
+    this.geosatSavedAt = Date.now();
+    const { summary } = g;
+    if (!summary?.frames) return;
+    this.pictureSaves = this.pictureSaves
+      .then(async () => {
+        // received without a scan before: the satellite gets a card now
+        const card = this.cardFor(g.emitterId, g.freqHz) ?? (await this.inventory.found(g.radio, unseen(g.freqHz, GEOSAT_WIDTH_HZ), this.here)).id;
+        if (card !== undefined) await this.inventory.setGeosat(card, summary, g.startedAt);
+        for (const id of ids) {
+          const about = summary.pictures.find((p) => p.id === id);
+          const grey = g.images.get(id);
+          const image = about?.lines && grey?.height && (await encoded(rgbaOf(grey), "image/webp", 0.8));
+          if (about && image) await this.inventory.savePicture({ ...pictureOfGeosat(about, g.freqHz, g.startedAt), image });
+          const now = this.snap.geosat;
+          if (about?.open || now?.startedAt !== g.startedAt) continue;
+          const images = new Map(now.images);
+          images.delete(id);
+          this.set({ geosat: { ...now, images } });
+        }
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+      })
+      .catch((e) => console.error("a satellite's picture was not saved", e));
+  }
+
+  /** The satellite's pictures of the visit: `coming`, those of this session that aren't saved for good yet, the one that
+   *  grew last first; `saved`, the others. */
+  geosatPictures(): { coming: { about: ReturnType<typeof pictureOfGeosat>; open: boolean; lines: number; of: number; image: FaxImage }[]; saved: HeardPicture[] } {
+    const g = this.snap.geosat;
+    const coming = (g?.summary?.pictures ?? []).flatMap((p) => {
+      const image = g!.images.get(p.id);
+      return image ? [{ about: pictureOfGeosat(p, g!.freqHz, g!.startedAt), open: p.open, lines: p.lines, of: p.sent_height, image }] : [];
+    });
+    const here = new Set(coming.map((c) => pictureKey(c.about)));
+    return { coming: coming.sort((a, b) => b.about.last - a.about.last), saved: this.inventory.pictures.filter((p) => p.kind === "geosat" && !here.has(pictureKey(p))) };
+  }
+
   // ---------- passes of satellites ----------
 
   /** Where the listener is, for the passes: the browser's location, else what was typed. */
@@ -4789,7 +4926,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.geosat || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -5119,6 +5256,7 @@ class Store {
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();
+    if (this.snap.geosat) this.endGeosat();
     if (this.snap.aprs) this.endAprs();
     if (this.snap.dmr) this.endDmr();
     for (const id of this.workers.keys()) this.toRadio(id, { type: "stop" });
@@ -5243,13 +5381,13 @@ export function skyOf(snap: Snapshot, saved: AdsbHeard | undefined): Aircraft[] 
 }
 
 /** Where a device was heard: the monitor in 2.4 GHz goes over the whole band, so its messages say. */
-const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) ? Number(ev.freq) * 1e6 : sn.freqHz);
+const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) || isAuracast(ev) || isDrone(ev) ? Number(ev.freq) * 1e6 : sn.freqHz);
 
 /** The group a device belongs to, which gives its line in the journal the ink. */
-const deviceFamily = (ev: IsmEvent) => (isGlider(ev) ? "aviation" : isBtc(ev) ? "wifi" : "data");
+const deviceFamily = (ev: IsmEvent) => (isGlider(ev) || isDrone(ev) ? "aviation" : isBtc(ev) || isAuracast(ev) ? "wifi" : "data");
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isElrs(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isElrs(ev) || isBtc(ev) || isAuracast(ev) || isDrone(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }

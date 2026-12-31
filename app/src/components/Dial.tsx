@@ -103,7 +103,7 @@ function needlesOf(snap: Snapshot): Needle[] {
   const vdl2 = region().vdl2;
   const out: Needle[] = [];
   for (const r of Object.values(snap.radios)) {
-    const session = [snap.listening, snap.tracking, snap.sensing, snap.aprs, snap.dmr, snap.sonde, snap.acars, snap.hfdl, snap.aero, snap.timecode, snap.navtex, snap.safetynet, snap.fax, snap.hams, snap.sstv, snap.dsc, snap.sarsat, snap.trails, snap.ais].find((s) => s?.radio === r.id);
+    const session = [snap.listening, snap.tracking, snap.sensing, snap.aprs, snap.dmr, snap.sonde, snap.acars, snap.hfdl, snap.aero, snap.timecode, snap.navtex, snap.safetynet, snap.fax, snap.geosat, snap.hams, snap.sstv, snap.dsc, snap.sarsat, snap.trails, snap.ais].find((s) => s?.radio === r.id);
     const hz =
       (session === snap.listening ? snap.listening?.air : null) ??
       session?.freqHz ??

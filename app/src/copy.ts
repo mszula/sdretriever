@@ -80,8 +80,10 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   aprs: (r) => isText(r.call) && isTime(r.first) && isTime(r.last),
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
   // the picture goes on the page as an address: nothing but what the app draws itself
-  pictures: (r) => (r.kind === "fax" || r.kind === "lrpt") && maybe(r.from, isText) && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
+  pictures: (r) => ["fax", "lrpt", "geosat"].includes(r.kind as string) && maybe(r.from, isText) && maybe(r.taken, isTime) && maybe(r.product, isProduct) && (r.kind !== "geosat" || isRow(r.product)) && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
+const isProduct = (x: unknown) =>
+  isRow(x) && [x.kind, x.code].every(isText) && [x.satellite, x.region].every((v) => v === null || isText(v)) && [x.sector, x.channel, x.um].every((v) => v === null || isNumber(v));
 const isLooks = (x: unknown) => isRow(x) && isTime(x.at) && [x.lo, x.hi, x.n].every(isNumber);
 const isSpot = (x: unknown) => isRow(x) && isNumber(x.lat) && isNumber(x.lon);
 const isReport = (x: unknown) => isSpot(x) && isRow(x) && isNumber(x.alt_ft) && isNumber(x.past_hour_s) && ["ground_kt", "wind_deg", "wind_kt", "temp_c"].every((k) => x[k] === null || isNumber(x[k])) && listOf(isSpot)(x.next);

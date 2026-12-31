@@ -7,6 +7,7 @@ import { dmeName } from "../analogue.ts";
 import { cdrStations, cdrTitle } from "../cdr.ts";
 import { hdStations } from "../hdradio.ts";
 import { drmName } from "../drm.ts";
+import { auracastIdentity, isAuracast } from "../auracast.ts";
 import { isBtc } from "../btc.ts";
 import { stationName } from "../bulletins.ts";
 import { nrBand, umtsBand } from "../carriers.ts";
@@ -16,7 +17,7 @@ import { gliderFacts, isGlider } from "../gliders.ts";
 import { tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { Identity, SeenNetwork } from "../inventory.ts";
-import { heardDevices, ismFacts, ismModel, type HeardDevice } from "../ism.ts";
+import { hasOwnPage, heardDevices, ismFacts, ismModel, type HeardDevice } from "../ism.ts";
 import { brand, entryName, freqText, tvName } from "../names.ts";
 import { compare } from "../compare.ts";
 import { gsmName } from "../plmn.ts";
@@ -27,6 +28,7 @@ import { knownEntries, shownFreq, type Entry } from "../signals.ts";
 import { sondeTitle } from "../sonde.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { recent } from "../aircraft.ts";
+import { geosatName } from "../geosat.ts";
 import { gnssSystems } from "../satellites.ts";
 import { kindOf } from "../teletype.ts";
 import { modesHeard } from "../voice.ts";
@@ -44,7 +46,7 @@ type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
 type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; aero: number; timecode: string[]; navtex: number; safetynet: number; teletype: string[]; charts: number; passes: number; hams: number; sstv: number; dsc: number; sarsat: number; meteors: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
-type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
+type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; broadcasts: HeardDevice[]; devices: HeardDevice[] };
 
 const byStrength = (a: Entry, b: Entry) => b.s.peak_db - a.s.peak_db;
 
@@ -401,10 +403,11 @@ function digestsOf(entries: Entry[], beside: Beside) {
   const heard = heardDevices(entries, beside.monitored);
   const all: Heard = {
     ...beside,
-    drones: dronesOf(entries),
+    drones: dronesOf(entries, heard.map((x) => x.d)),
     gliders: heard.filter((x) => isGlider(x.d.message)),
     links: heard.filter((x) => isBtc(x.d.message)).length,
-    devices: heard.filter((x) => !isGlider(x.d.message) && !isBtc(x.d.message)),
+    broadcasts: heard.filter((x) => isAuracast(x.d.message)),
+    devices: heard.filter((x) => !hasOwnPage(x.d.message)),
   };
   return NAV_SCREENS.map((sc) => ({ sc, d: digest(sc.id, entries.filter((e) => screenOf(e) === sc.id), all) })).filter(({ d }) => d.items.length > 0);
 }
@@ -493,6 +496,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       const devices = ble.reduce((n, x) => n + x.identity!.ble!.devices.length, 0);
       if (ble.length) one(ble[0], beside.links ? "Bluetooth LE" : "Bluetooth", trn(devices, "{n} device", "{n} devices"));
       if (beside.links) items.push({ key: "btc", label: "Bluetooth Classic", sub: trn(beside.links, "{n} connection", "{n} connections") });
+      for (const { entry, d } of beside.broadcasts) items.push({ key: d.key, label: auracastIdentity(d.message), sub: "Auracast", entry });
       return { headline: trn(list.length, "{n} Wi-Fi network", "{n} Wi-Fi networks"), items };
     }
     case "aviation": {
@@ -517,7 +521,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       for (const e of entries.filter((x) => x.identity?.dme)) one(e, dmeName(e.identity!.dme!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.radar)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.sonde)) one(e, sondeTitle(e.identity!.sonde!), freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.lrpt || x.identity?.orbcomm || x.identity?.iridium || x.identity?.gnss)) one(e, e.identity!.gnss ? gnssSystems(e.identity!.gnss.satellites) : classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.lrpt || x.identity?.geosat || x.identity?.orbcomm || x.identity?.iridium || x.identity?.gnss)) one(e, e.identity!.gnss ? gnssSystems(e.identity!.gnss.satellites) : e.identity!.geosat ? geosatName(e.identity!.geosat) : classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {
         headline: sky.length + uatSky.length ? trn(sky.length + uatSky.length, "{n} aircraft", "{n} aircraft") : trn(items.length, "{n} signal", "{n} signals"),

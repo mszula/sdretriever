@@ -167,9 +167,11 @@ function worth({ s, e }: Candidate): number {
 /** Tuning, setting the gain and getting the samples across, on top of the capture itself. */
 const OVERHEAD_S = 0.2;
 
-/** Bands above 1 GHz where a narrow signal is worth listening to for longer: aircraft transponders, DECT, Bluetooth. */
+/** Bands above 1 GHz where a narrow signal is worth listening to for longer: aircraft transponders, weather satellites (a
+ *  frame takes GK-2A an eighth of a second), DECT, Bluetooth. */
 const SLOW_BANDS: [number, number][] = [
   [1085e6, 1095e6],
+  [1670e6, 1710e6],
   [1880e6, 1930e6],
   [2400e6, 2500e6],
 ];

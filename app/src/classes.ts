@@ -73,6 +73,7 @@ const CLASS_LABELS: Record<string, string> = {
   get eot() { return tr("End-of-train device"); },
   get uat() { return tr("Aircraft (UAT)"); },
   get meteor_lrpt() { return tr("Meteor weather satellite"); },
+  get geosat() { return tr("Geostationary weather satellite"); },
   get orbcomm() { return tr("Orbcomm satellite"); },
   get iridium() { return tr("Iridium satellite"); },
   gps: "GPS",
@@ -83,6 +84,7 @@ const CLASS_LABELS: Record<string, string> = {
   get radar_surveillance() { return tr("Surveillance radar"); },
   get radar_marine() { return tr("Marine radar"); },
   get radar_weather() { return tr("Weather radar"); },
+  get radar_oth() { return tr("Over-the-horizon radar"); },
   get ssr() { return tr("Secondary radar"); },
   get radar() { return tr("Pulse radar"); },
   get v2x() { return tr("Vehicles (V2X)"); },
@@ -462,6 +464,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} ground station uplink", "{n} ground station uplinks");
     case "lrpt_frames":
       return trn(e.value, "{n} LRPT frame", "{n} LRPT frames");
+    case "geosat_frames":
+      return trn(e.value, "{n} frame of {name}", "{n} frames of {name}", { name: e.detail ?? "HRIT" });
     case "orbcomm_packets":
       return e.detail
         ? trn(e.value, "{n} Orbcomm packet, satellite {sat}", "{n} Orbcomm packets, satellite {sat}", { sat: e.detail })
@@ -509,9 +513,9 @@ export function evidenceText(e: Evidence): string | null {
     case "gnss_satellites":
       return trn(e.value, "{n} satellite", "{n} satellites");
     case "sweep_span_hz":
-      return tr("sweeps {mhz} MHz", { mhz: num(e.value / 1e6, 1) });
+      return e.value < 1e6 ? tr("sweeps {khz} kHz", { khz: num(e.value / 1e3) }) : tr("sweeps {mhz} MHz", { mhz: num(e.value / 1e6, 1) });
     case "sweep_period_us":
-      return tr("every {us} µs", { us: num(e.value, 1) });
+      return e.value >= 1e3 ? tr("{n} times a second", { n: num(1e6 / e.value) }) : tr("every {us} µs", { us: num(e.value, 1) });
     case "gnss_band":
       // the value went through an f32
       return tr("across {band}", { band: Object.entries(GNSS_BANDS).find(([mhz]) => Math.abs(Number(mhz) - e.value) < 0.01)?.[1] ?? `${num(e.value, 2)} MHz` });

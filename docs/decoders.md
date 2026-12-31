@@ -74,8 +74,9 @@ How each works: [decoders/wifi-bluetooth.md](decoders/wifi-bluetooth.md).
 |---|---|---|---|---|---|
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), security, channels | `wifi.rs`, `wifi_ofdm.rs` | H | air |
 | BLE | 2402-2480 | devices, manufacturer, Find My, what sensors measure | `ble.rs`, `ble_sensors.rs` | H | air; most sensors on published or synthetic packets |
+| BLE extended advertising, long range | 2402-2480 | public audio broadcasts (Auracast): name, encrypted or not, quality (never the sound); drones | `ble_ext.rs`, `ble_coded.rs` | H | synthetic; the long-range code on the specification's sample data |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | `btc.rs` | H | air; calls synthetic |
-| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | `remote_id.rs` from Wi-Fi beacons and Bluetooth LE | H | synthetic |
+| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | `remote_id.rs` from Wi-Fi beacons and Bluetooth LE, long range too | H | synthetic |
 
 ### Aviation, satellites and radars
 
@@ -94,10 +95,12 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | `vor.rs` | H | synthetic |
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | `dme.rs`, after ICAO Annex 10 | H R | synthetic |
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | `radar.rs` | H R (R to 1400) | synthetic |
+| Over-the-horizon radars | 3-30 | the width of the sweep and how many a second | `chirp.rs` | R H, Airspy HF+ | synthetic |
 | Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | `trails.rs` | R H, Airspy HF+ | synthetic |
 | Amateurs' balloons | 144-148, 420-450, 902-928 | Horus Binary 1-3: number or callsign, position, altitude, speed, temperature, satellites, battery | `horus.rs`, `sonde.rs` | R H | synthetic, published packets |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | `sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`, modelled on rs1729 | R H | synthetic |
-| Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth; when the next pass comes | `meteor.rs`, `psk.rs`, `rs.rs`, `msumr.rs`; passes by `orbits.ts` from CelesTrak's elements | R H | synthetic |
+| Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth; when the next pass comes | `meteor.rs`, `psk.rs`, `ccsds.rs`, `rs.rs`, `msumr.rs`; passes by `orbits.ts` from CelesTrak's elements | R H | synthetic |
+| GOES-R HRIT, Elektro-L LRIT and HRIT, GK-2A LRIT (with a dish) | 1694.1, 1691, 1692.14 | the satellite and the names of its files; pictures of the Earth and texts of the weather service from GOES, pictures from Elektro-L's LRIT | `geosat.rs`, `xrit.rs`, `ccsds.rs`, after CGMS's, NOAA's, Roshydromet's and KMA's descriptions | H R | synthetic |
 | Space station, SO-50, AO-91 | 145.825, 436.795, 145.96 | when they pass; the station's APRS, and what radio amateurs say through the other two, with the Doppler shift taken out | `passes.ts`, `aprs.rs` | R H | synthetic |
 | Orbcomm | 137.2-137.8 | satellite number, packets | `orbcomm.rs`, `psk.rs` | R H | synthetic |
 | Iridium | 1616-1626.5 | ring alerts: satellite, beams, height; pages counted (no phone identities or beam positions) | `iridium.rs`, modelled on gr-iridium and iridium-toolkit | H R | synthetic |
@@ -162,6 +165,7 @@ How each works: [decoders/devices.md](decoders/devices.md).
 ### Not read
 
 - **NOAA APT** on 137 MHz: the last of those satellites, NOAA-15, was switched off on 19 August 2025.
+- The pictures of **GK-2A**, which are encrypted, and those of **Elektro-L's HRIT**, which are coded with wavelets.
 - The programmes of **ATSC 3.0**, the sound of HD Radio, and the colour of SECAM.
 - Voice calls, encrypted data and messages to a person: [concept.md](concept.md#legal-scope) says why.
 

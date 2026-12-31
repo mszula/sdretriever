@@ -274,7 +274,12 @@ pub fn resample_poly(x: &[Complex32], up: usize, down: usize) -> Vec<Complex32> 
 ///
 /// It goes by FFTs over blocks that overlap by a quarter (the part a block's own edges spoil), which takes a few times
 /// less than a filter sample by sample.
-pub fn cut_out(len: usize, fs: f64, offset_hz: f64, (pass_hz, stop_hz): (f64, f64), out_fs: f64, read: impl Fn(usize, &mut [Complex32])) -> Vec<Complex32> {
+pub fn cut_out(len: usize, fs: f64, offset_hz: f64, band: (f64, f64), out_fs: f64, read: impl Fn(usize, &mut [Complex32])) -> Vec<Complex32> {
+    cut_out_each(len, fs, &[offset_hz], band, out_fs, read).remove(0)
+}
+
+/// `cut_out` around each of several frequencies. They share the FFTs of the signal, which are most of the work.
+pub fn cut_out_each(len: usize, fs: f64, offsets_hz: &[f64], (pass_hz, stop_hz): (f64, f64), out_fs: f64, read: impl Fn(usize, &mut [Complex32])) -> Vec<Vec<Complex32>> {
     let (a, b) = (out_fs.round() as usize, fs.round() as usize);
     let g = gcd(a, b);
     let (up, down) = (a / g, b / g);
@@ -283,12 +288,12 @@ pub fn cut_out(len: usize, fs: f64, offset_hz: f64, (pass_hz, stop_hz): (f64, f6
     let times = 8 * (256usize.div_ceil(up.min(256))).next_power_of_two();
     let (n, m) = (down * times, up * times);
     let bin = fs / n as f64;
-    let k0 = (offset_hz / bin).round() as i64;
+    let middles: Vec<i64> = offsets_hz.iter().map(|f| (f / bin).round() as i64).collect();
     let mut planner = rustfft::FftPlanner::new();
     let (forward, back) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(m));
-    // (bin out, bin in, gain)
+    // (bin out, bin from the middle, gain)
     let half = ((m.min(n) - 1) / 2) as i64;
-    let gains: Vec<(usize, usize, f32)> = (-half..=half)
+    let gains: Vec<(usize, i64, f32)> = (-half..=half)
         .filter_map(|j| {
             let f = (j as f64 * bin).abs();
             let g = match f {
@@ -296,15 +301,15 @@ pub fn cut_out(len: usize, fs: f64, offset_hz: f64, (pass_hz, stop_hz): (f64, f6
                 _ if f >= stop_hz => return None,
                 _ => 0.5 + 0.5 * (std::f64::consts::PI * (f - pass_hz) / (stop_hz - pass_hz)).cos(),
             };
-            Some((j.rem_euclid(m as i64) as usize, (j + k0).rem_euclid(n as i64) as usize, (g / n as f64) as f32))
+            Some((j.rem_euclid(m as i64) as usize, j, (g / n as f64) as f32))
         })
         .collect();
     let total = (len as u64 * up as u64).div_ceil(down as u64) as usize;
-    let mut out = Vec::with_capacity(total + m);
+    let mut outs: Vec<Vec<Complex32>> = middles.iter().map(|_| Vec::with_capacity(total + m)).collect();
     let (mut x, mut y) = (vec![Complex32::default(); n], vec![Complex32::default(); m]);
     let mut scratch = vec![Complex32::default(); forward.get_inplace_scratch_len().max(back.get_inplace_scratch_len())];
     let mut b = 0i64;
-    while out.len() < total {
+    while outs.first().is_some_and(|out| out.len() < total) {
         // this block's samples, with silence before the first and after the last
         let from = b * (n as i64 / 4 * 3) - n as i64 / 8;
         let (lo, hi) = (from.clamp(0, len as i64), (from + n as i64).clamp(0, len as i64));
@@ -313,20 +318,27 @@ pub fn cut_out(len: usize, fs: f64, offset_hz: f64, (pass_hz, stop_hz): (f64, f6
             read(lo as usize, &mut x[(lo - from) as usize..(hi - from) as usize]);
         }
         forward.process_with_scratch(&mut x, &mut scratch);
-        // the shift to zero, as if it had gone on since the first sample
-        let turn = Complex32::from_polar(1.0, (-std::f64::consts::TAU * (k0 * (6 * b - 1)).rem_euclid(8) as f64 / 8.0) as f32);
-        y.fill(Complex32::default());
-        for &(j, k, g) in &gains {
-            y[j] = x[k] * turn * g;
+        for (&k0, out) in middles.iter().zip(&mut outs) {
+            // the shift to zero, as if it had gone on since the first sample
+            let turn = Complex32::from_polar(1.0, (-std::f64::consts::TAU * (k0 * (6 * b - 1)).rem_euclid(8) as f64 / 8.0) as f32);
+            y.fill(Complex32::default());
+            for &(to, j, g) in &gains {
+                y[to] = x[(j + k0).rem_euclid(n as i64) as usize] * turn * g;
+            }
+            back.process_with_scratch(&mut y, &mut scratch);
+            out.extend_from_slice(&y[m / 8..m / 8 * 7]);
         }
-        back.process_with_scratch(&mut y, &mut scratch);
-        out.extend_from_slice(&y[m / 8..m / 8 * 7]);
         b += 1;
     }
-    out.truncate(total);
-    // what is left of the shift, less than a bin
-    crate::fm::Mixer::new(offset_hz - k0 as f64 * bin, fs * up as f64 / down as f64).process(&mut out);
-    out
+    for ((&k0, offset_hz), out) in middles.iter().zip(offsets_hz).zip(&mut outs) {
+        out.truncate(total);
+        // what is left of the shift, less than a bin
+        let left = offset_hz - k0 as f64 * bin;
+        if left != 0.0 {
+            crate::fm::Mixer::new(left, fs * up as f64 / down as f64).process(out);
+        }
+    }
+    outs
 }
 
 #[cfg(test)]

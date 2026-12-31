@@ -1,6 +1,8 @@
 // The kinds of signals that a decoder reads, under one name each, whether recognition read one in a capture or a session as
 // it went: the classes of dsp/src/classify.rs, and a few that only sessions read.
+import { isAuracast } from "./auracast.ts";
 import { isBtc } from "./btc.ts";
+import { isDrone } from "./drones.ts";
 import { classLabel } from "./classes.ts";
 import { confirmedAt } from "./confirmed.ts";
 import { FANET, isAdsl } from "./gliders.ts";
@@ -57,6 +59,7 @@ function deviceKind(ev: IsmEvent): string | null {
   if (isSigfox(ev)) return "sigfox";
   if (isElrs(ev)) return "elrs";
   if (isBtc(ev)) return "btc";
+  if (isAuracast(ev) || isDrone(ev)) return "ble";
   return isAdsl(ev) ? "adsl" : "ism_device";
 }
 
@@ -104,6 +107,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.messages > 0, "ais");
     case "meteorPass":
       return one(m.summary.frames > 0, "meteor_lrpt");
+    case "geosat":
+      return one(m.summary.frames > 0, "geosat");
     case "listenRds":
       return one(!!m.station?.ps.trim(), "fm_broadcast");
     case "dabStatus":

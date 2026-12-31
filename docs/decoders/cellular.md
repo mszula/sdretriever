@@ -81,5 +81,13 @@ several captures caught. A channel that hops over other carriers is not read. SM
 never touched. Cell Broadcast has been checked against the specifications (TS 23.041, 23.038, 44.012 and 45.002) and on
 synthetic cells only: the one recording of GSM here is too short.
 
+A false base station, such as the ones that send scam texts to every phone near them, uses a real operator's codes. The
+Cellular page points out a cell that differs from the rest of its network in at least two ways (`odd-cells.ts`): it names
+no neighbours (a GSM cell's list is empty, an LTE cell's SIB1 schedules nothing after SIB2), its area is another than that
+of the two or more other cells heard, none of them names it, or it asks phones to prefer it by 80 dB or more (GSM's
+cell reselect offset). Each has an innocent explanation too, a cell set up badly or the border of an area, and nobody has
+published limits for them, so the app only says what differs. One that copies its surroundings well goes unnoticed. This
+has been checked on made-up cells only.
+
 Operator, area and cell together can be looked up in public databases and show where a recording was made. Please don't
 put real ones in issues or tests.

@@ -277,6 +277,8 @@ and where no specification is public, or it leaves a question open, they come fr
 - Orbcomm: [ORBCOMM-receiver](https://github.com/fbieberly/ORBCOMM-receiver) by Frank Bieberly, MIT. The layout of the
   packets comes from it.
 - Meteor-M: [SatDump](https://github.com/SatDump/SatDump)
+- GOES: [goestools](https://github.com/pietern/goestools) by Pieter Noordhuis. The numbers and the layout of the records
+  that NOAA adds to its files come from it.
 - ATSC 3.0: [gr-atsc3](https://github.com/drmpeg/gr-atsc3) by Ron Economos, GPL-3.0-or-later. The order of the steps
   behind L1-Basic and the tables of its codes and pilots come from it.
 - HD Radio: [nrsc5](https://github.com/theori-io/nrsc5) and [gr-nrsc5](https://github.com/argilo/gr-nrsc5), both

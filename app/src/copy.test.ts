@@ -48,6 +48,7 @@ test("a copy is read as it was written", () => {
     pictures: [
       { visit: T, kind: "fax", hz: 7880e3, at: T, last: T + MIN, width: 1810, height: 900, whole: true, image: "data:image/webp;base64,UklGRg==" },
       { visit: T, kind: "lrpt", from: "Meteor-M N2-4", hz: 137.9e6, at: T, last: T + MIN, width: 392, height: 162, whole: true, image: "data:image/jpeg;base64,AAAA" },
+      { visit: T, kind: "geosat", from: "GOES-19", product: { kind: "picture", code: "CMIP", satellite: "GOES-19", region: "disk", sector: null, channel: 13, um: 10.3 }, taken: T, hz: 1694.1e6, at: T, last: T + MIN, width: 1808, height: 1808, whole: true, image: "data:image/webp;base64,UklGRg==" },
     ],
   };
   assert.deepEqual(readCopy(file(rows)), { rows, unread: 0 });

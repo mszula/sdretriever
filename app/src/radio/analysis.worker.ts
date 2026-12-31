@@ -1,7 +1,9 @@
 // Runs the detector (Rust/WASM) for one radio, and in a second copy of this worker its recognition. Separate from
 // the radio worker so a slow analysis never stalls USB reads.
 import init, { Detector, Identifier, ism_cu8 } from "../dsp/pkg/sdretriever_dsp.js";
+import { auracastEvents } from "../auracast.ts";
 import { btcEvents } from "../btc.ts";
+import { droneEvents } from "../drones.ts";
 import { adslEvents } from "../gliders.ts";
 import { loraEvents } from "../lora.ts";
 import { meterEvents } from "../meters.ts";
@@ -25,7 +27,7 @@ let lastRun = 0;
 let minSweeps = 1;
 
 /** Classes a decoder of ours already confirmed; rtl_433 is for the rest. */
-const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "am_broadcast", "analog_tv", "fm_video", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "sstv", "nbiot", "btc", "adsl", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "ais", "wpan", "zwave", "sigfox", "elrs", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "drm", "cdr", "hd_radio"]);
+const DECODED = new Set(["lte", "ble", "adsb", "tetra", "dect", "fm_broadcast", "am_voice", "am_broadcast", "analog_tv", "fm_video", "ofdm_lte_nr", "ofdm_dab", "ofdm_dvbt", "ofdm_wifi", "wifi", "wifi_dsss", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "sstv", "nbiot", "btc", "adsl", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "ais", "wpan", "zwave", "sigfox", "elrs", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "fm_voice", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "drm", "cdr", "hd_radio"]);
 
 /** Worth an rtl_433 attempt: narrower than 600 kHz, not on all the time, not claimed by another decoder. */
 /** Where rtl_433's devices are allowed anywhere in the world: 27 and 40 MHz remotes, 169 MHz wM-Bus, 300–470 MHz
@@ -149,7 +151,7 @@ async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<I
     Float64Array.from(m.targets, (t) => t.widthHz),
     m.targets.map((t) => t.key),
   ) as Identified[];
-  // LoRa transmitters, meters, aircraft on ADS-L, Zigbee, Z-Wave, Sigfox, ExpressLRS and Bluetooth Classic join the device list the way rtl_433's devices do
+  // LoRa transmitters, meters, aircraft on ADS-L, Zigbee, Z-Wave, Sigfox, ExpressLRS and Bluetooth join the device list the way rtl_433's devices do
   for (const r of results) {
     if (r.lora?.packets.length) r.ism = loraEvents(r.lora.packets, m.centerHz);
     if (r.meters?.telegrams.length) r.ism = meterEvents(r.meters.telegrams, m.centerHz);
@@ -160,6 +162,7 @@ async function identify(m: Extract<ToAnalysis, { type: "identify" }>): Promise<I
     if (r.adsl?.aircraft.length) r.ism = adslEvents(r.adsl);
     // on one Wi-Fi channel there can be both
     if (r.btc?.piconets.length) r.ism = [...(r.ism ?? []), ...btcEvents(r.btc)];
+    if (r.announced) r.ism = [...(r.ism ?? []), ...auracastEvents(r.announced), ...droneEvents(r.announced)];
   }
   // packets that nothing else claimed: rtl_433 knows a couple of hundred device protocols
   for (let i = 0; i < results.length; i++) {

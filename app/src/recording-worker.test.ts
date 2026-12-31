@@ -421,6 +421,25 @@ test("meteors in a recording that holds the radar's frequency", { skip }, async 
   assert.equal(strip.length % TRAILS_ROWS, 0);
 });
 
+test("a geostationary weather satellite in a recording as wide as its signal", { skip }, async () => {
+  const goes = new dsp.GeosatTransmitter(2_000_000, 0, 3);
+  await play({ centerHz: 1694.1e6, sampleRate: 2_000_000, format: "ci8", samples: goes.next(8) });
+  goes.free();
+  host.send({ type: "geosat", freqHz: 1694.1e6 });
+  // each second what came, with the pictures that grew, and each once more when it is over
+  const seen = new Map<number, number>();
+  const { summary, images } = await host.post("geosat", 60_000, (m) => {
+    for (const i of m.images) seen.set(i.id, Math.max(i.height, seen.get(i.id) ?? 0));
+    return m.summary.pictures.some((p) => p.whole);
+  });
+  assert.deepEqual([summary.mode, summary.satellite, summary.broken], ["goes_hrit", "GOES-19", 0]);
+  const whole = summary.pictures.find((p) => p.whole)!;
+  const image = images.find((i) => i.id === whole.id)!;
+  assert.deepEqual([image.width, image.height, image.grey.length, whole.open], [whole.width, whole.height, whole.width * whole.height, false]);
+  assert.ok(seen.size > 1 && summary.products.length > 1 && summary.texts.length > 0, JSON.stringify(summary.products));
+  host.send({ type: "stopGeosat" });
+});
+
 test("radio amateurs in a narrow recording", { skip }, async () => {
   const opened = await play({ centerHz: 14.085e6, sampleRate: 48_000, format: "ci8", samples: dsp.synth_hams(48_000, 0, 15) });
   const [freqHz] = hamsStops(opened);

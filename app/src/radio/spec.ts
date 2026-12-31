@@ -55,11 +55,11 @@ export class CannotSweep extends Error {}
 
 /** What a radio can be asked to do besides sweeping. "tv": watch a DVB-T2 multiplex live, which takes a stream of a
  *  TV channel's elementary rate (64/7 MS/s for 8 MHz). "dvbt": the same for DVB-T alone, received by a demodulator in the
- *  radio itself. "meteor": follow a Meteor-M pass for its pictures.
- *  "picture": show an analogue TV channel, in black and white where the stream is narrower than the channel. "camera":
- *  show the video that drones and wireless cameras send in FM, which takes a stream as wide as all of it. "airband": listen
- *  to every channel of 118–137 MHz at once, which takes 20 MS/s. */
-export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "hfdl" | "aero" | "ais" | "dsc" | "sarsat" | "trails" | "tv" | "dvbt" | "meteor" | "timecode" | "navtex" | "safetynet" | "fax" | "hams" | "sstv" | "picture" | "camera" | "airband";
+ *  radio itself. "meteor": follow a Meteor-M pass for its pictures. "geosat": receive a weather satellite that stays over
+ *  one place. "picture": show an analogue TV channel, in black and white where the stream is narrower than the channel.
+ *  "camera": show the video that drones and wireless cameras send in FM, which takes a stream as wide as all of it.
+ *  "airband": listen to every channel of 118–137 MHz at once, which takes 20 MS/s. */
+export type Feature = "listen" | "capture" | "record" | "track" | "sense" | "aprs" | "dmr" | "sonde" | "vdl2" | "acars" | "hfdl" | "aero" | "ais" | "dsc" | "sarsat" | "trails" | "tv" | "dvbt" | "meteor" | "geosat" | "timecode" | "navtex" | "safetynet" | "fax" | "hams" | "sstv" | "picture" | "camera" | "airband";
 
 export type RadioSpec = {
   /** What it is called until it opens and says which model it is. */

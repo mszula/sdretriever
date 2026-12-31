@@ -72,6 +72,9 @@ export type ToRadio =
   /** Pause the sweep and follow a Meteor-M pass on `freqHz` for its pictures. */
   | { type: "meteor"; freqHz: number }
   | { type: "stopMeteor" }
+  /** Pause the sweep and receive the pictures and texts of the geostationary weather satellite on `freqHz`. */
+  | { type: "geosat"; freqHz: number }
+  | { type: "stopGeosat" }
   /** Pause the sweep and show analogue video: broadcast TV in AM, `freqHz` its vision carrier, or a camera's in FM
    *  (`fm`), `freqHz` its middle. */
   | { type: "picture"; freqHz: number; fm: boolean }
@@ -216,6 +219,7 @@ export type FromRadio =
   | { type: "dmrListening"; freqHz: number | null }
   | { type: "sondeListening"; freqHz: number | null }
   | { type: "meteorListening"; freqHz: number | null }
+  | { type: "geosatListening"; freqHz: number | null }
   | { type: "picturing"; freqHz: number | null }
   | { type: "vdl2Listening"; on: boolean }
   | { type: "acarsListening"; freqHz: number | null }
@@ -266,6 +270,9 @@ export type FromRadio =
   | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
   | { type: "meteorPass"; summary: MeteorSummary; picture: Drawn | null }
+  /** Once a second while receiving a geostationary satellite; `images`: the pictures that have grown, every few seconds, and
+   *  each once more when it is over. */
+  | { type: "geosat"; summary: GeosatSummary; images: FaxImage[] }
   /** Analogue video as it comes: a picture for every field, RGBA, to be shown as 4:3, `atS` seconds into the stream. */
   | { type: "pictureFrame"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; atS: number }
   /** Its sound, one channel, by the same clock. */
@@ -548,8 +555,9 @@ export type NbiotCell = {
 
 /** One Bluetooth LE advertiser (`ble::Device`); names for the numbers are in ble.ts. */
 export type BleDevice = {
+  /** Empty when it advertises without one. */
   address: string;
-  address_kind: "public" | "static" | "rpa" | "nrpa" | "random";
+  address_kind: "public" | "static" | "rpa" | "nrpa" | "random" | "none";
   packets: number;
   pdu_types: Record<string, number>;
   category: string;
@@ -578,6 +586,24 @@ export type BleDevice = {
   drone?: Drone | null;
   /** What a sensor put in its advertisement, as BTHome, Xiaomi's MiBeacon, ATC, pvvx or Ruuvi write it. */
   sensor?: { format: "bthome" | "mibeacon" | "atc" | "pvvx" | "ruuvi"; encrypted: boolean; readings: { what: string; value: number }[] } | null;
+  /** The four absent from results saved before extended advertising was read. */
+  broadcast?: BleBroadcast | null;
+  /** Heard in the long-range radio (LE Coded). */
+  long_range?: boolean;
+  /** Where it last said something, 0–39. */
+  channel?: number;
+  snr_db?: number;
+};
+
+/** A public audio broadcast, from its announcement (`ble_ext::Broadcast`). */
+export type BleBroadcast = {
+  id: number | null;
+  name: string | null;
+  /** null: the public announcement, which says it, was not heard. */
+  encrypted: boolean | null;
+  /** 16 or 24 kHz, and 48 kHz. */
+  standard: boolean;
+  high: boolean;
 };
 
 /** What a drone broadcasts about itself (`remote_id::Drone`). */
@@ -716,8 +742,9 @@ export type ModeAc = {
 /** What one capture showed on Mode S (`adsb::Report`); tracking hears no replies to modes A and C. */
 export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[]; mode_ac?: ModeAc[] };
 
-/** What one capture of a Bluetooth LE advertising channel showed (`ble::Report`). */
-export type BleReport = { packets: number; channels: number[]; seconds: number; devices: BleDevice[]; radios: number };
+/** What one capture of a Bluetooth LE advertising channel, or of many channels, showed (`ble::Report`). `follows`: the
+ *  channels where its advertisements go on; absent from results saved before extended advertising was read. */
+export type BleReport = { packets: number; channels: number[]; follows?: number[]; seconds: number; devices: BleDevice[]; radios: number };
 
 /** An access point from its beacons (`wifi::Network`). */
 export type WifiNetwork = {
@@ -1666,6 +1693,33 @@ export type UatReport = { frames: number; uplinks: number; stations: number; wea
 /** dsp/src/meteor.rs: Report. A Meteor satellite's LRPT. */
 export type MeteorReport = { frames: number; corrected: number; spacecraft: number | null; channels: number[]; apids: number[]; seconds: number };
 
+/** dsp/src/xrit.rs: Product. What a file of a geostationary weather satellite is of: `code`, the product ("CMIP", "EMWIN")
+ *  or the file's name without its numbers; `satellite`, whose it is ("GOES-19"); `um`, the middle of the channel. */
+export type GeosatProduct = {
+  kind: "picture" | "text" | "other";
+  code: string;
+  satellite: string | null;
+  region: "disk" | "conus" | "mesoscale" | null;
+  sector: number | null;
+  channel: number | null;
+  um: number | null;
+};
+
+/** dsp/src/geosat.rs: Report. A geostationary weather satellite: how it sends, `name` in words, and the files that began in
+ *  the capture. */
+export type GeosatReport = {
+  mode: "goes_hrit" | "elektro_lrit" | "elektro_hrit" | "gk2a_lrit";
+  name: string;
+  satellite: string | null;
+  spacecraft: number | null;
+  frames: number;
+  fill: number;
+  corrected: number;
+  products: GeosatProduct[];
+  offset_hz: number;
+  seconds: number;
+};
+
 /** dsp/src/orbcomm.rs: Report. */
 export type OrbcommReport = { satellites: number[]; packets: number; messages: number; ephemerides: number; seconds: number };
 
@@ -1837,6 +1891,8 @@ export type Identified = {
   wpan: WpanReport | null;
   /** The same: Bluetooth Classic hops over the whole band. */
   btc: BtcReport | null;
+  /** The same: only the public audio broadcasts and the drones of the Bluetooth LE heard in the capture. */
+  announced: BleReport | null;
   zwave: ZwaveReport | null;
   sigfox: SigfoxReport | null;
   elrs: ElrsReport | null;
@@ -1847,6 +1903,7 @@ export type Identified = {
   argos: ArgosReport | null;
   uat: UatReport | null;
   meteor: MeteorReport | null;
+  geosat: GeosatReport | null;
   orbcomm: OrbcommReport | null;
   nfm: FmVoiceReport | null;
   /** A picture sent as sound was on the air (dsp/src/sstv.rs: Report). */
@@ -1873,8 +1930,8 @@ export type Identified = {
   width_hz?: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's and Bluetooth Classic's too, as the same kind
-   *  of device message), added by the analysis worker. */
+  /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's, Bluetooth Classic's, Auracast's and Remote
+   *  ID's in Bluetooth too, as the same kind of device message), added by the analysis worker. */
   ism?: IsmEvent[] | null;
   /** From the decoder that read the target, when it demodulates (not from pulse captures). */
   constellation?: Constellation | null;
@@ -2018,7 +2075,7 @@ export type FaxSummary = {
   pictures: { id: number; hz: number; at_s: number; last_s: number; width: number; lines: number; lines_a_minute: number; open: boolean; whole: boolean }[];
 };
 
-/** A chart as it stands, by its id in the summary, in shades of grey. */
+/** A chart, or a geostationary satellite's picture, as it stands, by its id in the summary, in shades of grey. */
 export type FaxImage = { id: number; width: number; height: number; grey: Uint8Array<ArrayBuffer> };
 
 /** dsp/src/hams.rs: Summary. Who was heard on this stream, the last at the end: `dial_hz` where their mode is on the band,
@@ -2114,6 +2171,28 @@ export type MeteorSummary = {
   lines: number;
   packets: number;
   broken: number;
+  seconds: number;
+};
+
+/** dsp/src/geosat.rs: Summary. What a geostationary weather satellite sent so far. `products`: `locked`, encrypted, so only
+ *  the name is known; `unread`, coded in a way that isn't read here. `pictures`, the latest at the end: `width` and `height`
+ *  as kept, `sent_…` as it was sent, `lines` of `sent_height` that came. */
+export type GeosatSummary = {
+  mode: GeosatReport["mode"] | null;
+  satellite: string | null;
+  spacecraft: number | null;
+  frames: number;
+  fill: number;
+  corrected: number;
+  packets: number;
+  broken: number;
+  live: boolean;
+  mer_db: number | null;
+  products: (GeosatProduct & { files: number; last_s: number; locked: boolean; unread: boolean })[];
+  pictures: {
+    id: number; product: GeosatProduct; time_ms: number | null; width: number; height: number; sent_width: number; sent_height: number; lines: number; open: boolean; whole: boolean; at_s: number; last_s: number;
+  }[];
+  texts: { name: string; text: string; at_s: number }[];
   seconds: number;
 };
 
@@ -2253,6 +2332,8 @@ export type GsmReport = {
   /** Neighbours' channels (SI2, SI2bis, SI2ter) and the cell's own (SI1), as ARFCNs. */
   neighbours: number[];
   cell_channels: number[];
+  /** By how much the cell asks phones to prefer it (SI3), absent before it was read. */
+  reselect_offset_db?: number | null;
   system_info: string[];
   /** The cell has a channel for Cell Broadcast on this carrier; the blocks of it read, and the pages whole. */
   broadcast_channel?: boolean;

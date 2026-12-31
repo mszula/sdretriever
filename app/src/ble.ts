@@ -1,6 +1,7 @@
 // Words for what the Bluetooth LE decoder (dsp/src/ble.rs) returns as numbers and keys.
 // Apple's Continuity codes come from reverse engineering. Nearby Info's activity codes
 // are left out: on current iPhones the old tables read nonsense ("driving" for a phone on a desk).
+import { broadcastFacts } from "./auracast.ts";
 import { droneName } from "./drones.ts";
 import { tr } from "./i18n.ts";
 import { SHOW_ALL_READINGS } from "./meters.ts";
@@ -22,7 +23,7 @@ const UUID16: Record<number, string> = {
   0x180a: "Device Information", 0x180d: "Heart Rate", 0x180f: "Battery", 0x1812: "HID", 0x1816: "Cycling Speed",
   0x1818: "Cycling Power", 0x181a: "Environmental Sensing", 0x1826: "Fitness Machine", 0x1844: "Volume Control",
   0x184e: "Audio Stream Control", 0x184f: "Broadcast Audio Scan", 0x1850: "Published Audio Capabilities",
-  0x1853: "Common Audio", 0xfcd2: "BTHome", 0xfcf1: "Google", 0xfd5a: "Samsung SmartTag", 0xfd69: "Samsung",
+  0x1852: "Broadcast Audio", 0x1853: "Common Audio", 0x1856: "Public Broadcast", 0xfcd2: "BTHome", 0xfcf1: "Google", 0xfd5a: "Samsung SmartTag", 0xfd69: "Samsung",
   0xfd6f: "Exposure Notification", 0xfe03: "Amazon", 0xfe07: "Sonos", 0xfe0f: "Philips Hue",
   0xfe2c: "Google Fast Pair", 0xfe59: "Nordic DFU", 0xfe78: "HP", 0xfe95: "Xiaomi MiBeacon", 0xfe9f: "Google",
   0xfeaa: "Eddystone", 0xfeec: "Tile", 0xfeed: "Tile", 0xfef3: "Google", 0xfef5: "Dialog", 0xfffa: "Remote ID",
@@ -90,6 +91,7 @@ const EDDYSTONE: Record<number, string> = {
 
 export const BLE_CATEGORIES: Record<string, string> = {
   get drone() { return tr("Drone"); },
+  broadcast: "Auracast",
   get scanner() { return tr("Device scanner"); },
   get apple_headphones() { return tr("Apple or Beats headphones"); },
   get airplay_receiver() { return tr("AirPlay receiver"); },
@@ -120,6 +122,7 @@ const ADDRESS_KINDS: Record<string, string> = {
   get rpa() { return tr("rotating private address"); },
   get nrpa() { return tr("one-time address"); },
   get random() { return tr("random address"); },
+  get none() { return tr("no address"); },
 };
 
 const hex = (v: number, n: number) => `0x${v.toString(16).toUpperCase().padStart(n, "0")}`;
@@ -136,6 +139,8 @@ export function addressKind(kind: string): string {
 export function bleFacts(d: BleDevice): string[] {
   const out: string[] = [];
   if (d.drone) out.push(droneName(d.drone));
+  if (d.broadcast) out.push(...broadcastFacts(d.broadcast));
+  if (d.long_range) out.push(tr("long range"));
   if (d.sensor) {
     // a door, a lock or a meter tells whether somebody is at home
     out.push(...readingsText(d.sensor.readings.filter((r) => SHOW_ALL_READINGS || !tellsOfHome(r.what))));
