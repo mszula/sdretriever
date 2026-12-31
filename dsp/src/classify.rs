@@ -305,7 +305,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
-        "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 7125.0)],
+        // but for the band of cars and roadside units, whose C-V2X has LTE's symbol and no base stations
+        "ofdm_lte_nr" | "lte" | "nr" | "nbiot" => &[(410.0, 5895.0), (5925.0, 7125.0)],
         // base stations of every FDD band
         "umts" => &[(728.0, 960.0), (1475.0, 1511.0), (1805.0, 1990.0), (2110.0, 2170.0), (2620.0, 2690.0), (3510.0, 3590.0)],
         "adsb" => &[(1085.0, 1095.0)],
@@ -351,7 +352,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // short waves, which come back from the ionosphere
         "radar_oth" => &[(3.0, 30.0)],
         "radar" => &[(1029.0, 1031.0), (1215.0, 1400.0), (2690.0, 3100.0), (5250.0, 5850.0)],
-        // 802.11p: ITS-G5 and DSRC
+        // 802.11p (ITS-G5 and DSRC) and C-V2X
         "v2x" => &[(5850.0, 5925.0)],
         _ => return None,
     })
@@ -797,7 +798,8 @@ pub fn confirm_radar(c: &mut Classification, r: &crate::radar::Report) {
     }
 }
 
-/// 802.11p: packets with a good FCS that carry GeoNetworking or WSMP and a message of the ITS stack.
+/// Vehicles on 5.9 GHz. 802.11p: packets with a good FCS that carry GeoNetworking or WSMP and a message of the ITS
+/// stack. C-V2X: an SCI with a good CRC.
 pub fn confirm_v2x(c: &mut Classification, r: &crate::v2x::Report) {
     c.class = "v2x";
     c.family = "voice";

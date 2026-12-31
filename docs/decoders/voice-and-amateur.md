@@ -37,6 +37,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | SSTV, pictures sent as sound in single sideband and FM, the space station's among them: 26 modes | `sstv.rs` | `sstv -- FILE.cs8 145.7 2e6` writes the pictures; add MHz for another FM channel |
 | Packet radio at 9600 bit/s (G3RUH), satellites' telemetry among it: who sends to whom, through which digipeaters, and what beacons say | `g3ruh.rs` with `aprs.rs` | `packet -- FILE.cs8 435 2.28e6 435.85` |
 | Vehicles and roadside units on 5.9 GHz, ITS-G5 and DSRC (802.11p): station types, messages, warnings, where they are and how fast they go | `v2x.rs` with `wifi_ofdm.rs` | `v2x -- FILE.cs8 5900 10e6 5900` |
+| The same by C-V2X (LTE's sidelink) | `cv2x.rs` with `v2x.rs`, `turbo.rs` | `v2x -- FILE.cs8 5915 20e6` |
 
 Digital voice has one monitor in the app, which looks for DMR and all of these at the same time: a card cannot tell
 beforehand which of them a narrow channel carries. A mode counts only when its own check held (the CRC of D-STAR's
@@ -421,8 +422,8 @@ and 70 cm here for false finds.
 
 Cars, buses, trams and traffic lights talk on 5.9 GHz with 802.11p, which is 802.11a's OFDM at half the clock in
 10 MHz channels: `wifi_ofdm.rs` reads it at 10 MS/s as it reads Wi-Fi at 20, and only frames with a good FCS count.
-Above Wi-Fi's channels (5895-5925 MHz) a channel gets a capture of its own at 10 MS/s for half a second; below, the
-20 MS/s captures of Wi-Fi read it too. `v2x.rs` takes broadcast data frames with LLC/SNAP and reads either
+Above Wi-Fi's channels (5895-5905 MHz) the channel gets a capture of its own at 10 MS/s for half a second; below, the
+20 MS/s captures of Wi-Fi read it too, and higher up those for C-V2X. `v2x.rs` takes broadcast data frames with LLC/SNAP and reads either
 GeoNetworking (ITS-G5, Europe and most of the world) or WSMP (DSRC, North America), through the IEEE 1609.2 wrapper,
 which signs a message but does not hide it. Under GeoNetworking and BTP comes ETSI's message in unaligned PER: a CAM
 says what kind of station sent it, a DENM what it warns of (roadworks, a stopped vehicle, an emergency vehicle
@@ -431,3 +432,24 @@ message (BSM, SPaT, MAP...). Both kinds of message say where the vehicle is, how
 shows the last of it that a capture heard, never a trail. The station ID and MAC address are pseudonyms that change
 every few minutes, and they don't leave `v2x.rs`, so a vehicle is not told from the one of an earlier capture. It has
 been checked on synthetic packets only, with noise, a frequency offset and clock drift: no recording here has one.
+
+In North America and China the same messages go by C-V2X: LTE's sidelink between the cars themselves, with no base
+station (3GPP Release 14, mode 4), as a rule in one channel of 20 MHz at 5915 MHz. Everything from 5905 to 5925 MHz is
+therefore captured at once, at 20 MS/s for 0.3 s, and tried for 802.11p first and then with `cv2x.rs`. The cars keep time
+by satellites, which a capture knows nothing of, so the subframes are found by their shape: thirteen cyclic prefixes
+with silence around them. In each one the reference signal of the control channel is looked for from every subcarrier
+up, which finds stations side by side in one subframe and takes 20 ppm of the radio's error (118 kHz) as it comes. The
+control's CRC of 16 bits is the confirmation, and nothing is called C-V2X without it. It says how the data is coded and
+seeds its scrambling and reference signals; the data (QPSK or 16QAM, turbo coded) has 24 bits of CRC and may come a
+second time with other parity bits, which are then added to the first. A block sent twice counts once. The control is
+taken to be right below its data, in subchannels of any size the standard has; pools that keep the two apart are not
+read.
+
+Under MAC, RLC and PDCP an octet says whose message it is: GeoNetworking, WSMP, or China's DSMP (YD/T 3707) with the
+messages of T/CSAE 53 (BSM, MAP, RSM, SPaT, RSI), of which the type is read, and a BSM's position. A station whose data
+is ciphered, or did not decode, still counts as one, with nothing else said of it. The layer 2 addresses are pseudonyms
+as well and stay in `cv2x.rs`. On synthetic signals the control reads from about -1 dB in the station's own bandwidth,
+QPSK at a rate of 0.6 from 3 dB, from -1 dB when it is sent twice, and 16QAM at 0.4 from 6 dB. Tried too: two cars in
+one subframe that drive 200 km/h towards the listener and away, an echo, and clock drift. Noise, Wi-Fi, 802.11p and
+LTE's downlink (FDD and TDD) give nothing. The reading stops after 600 packets, so that a full channel does not hold the
+app up. No real C-V2X signal has been tried.

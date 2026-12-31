@@ -44,6 +44,9 @@ test("vehicles on a channel: the latest capture's stations, everything they warn
   assert.equal(b.packets, 24);
   assert.equal(messagesText(b.messages), "CAM, SPaT, MAP, DENM");
   assert.deepEqual([causeText(3), causeText(200), v2xName(b)], ["roadworks", "warning 200", "ITS-G5, channel 180"]);
+  // the same over LTE's sidelink; a station whose data could not be read counts too
+  const sidelink = mergeV2x(undefined, { ...r([{ kind: 0, messages: [], packets: 3, signed: false }, car], []), standard: "C-V2X", channel: 183 }, 3);
+  assert.deepEqual([v2xName(sidelink), stationsText(sidelink.stations)], ["C-V2X, channel 183", "1 car, 1 station"]);
   // a type ETSI has no name for counts as a station
   assert.equal(stationsText([{ kind: 13, messages: ["vam"], packets: 1, signed: true }, car]), "1 car, 1 station");
 });

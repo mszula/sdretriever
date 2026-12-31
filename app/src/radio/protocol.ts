@@ -1877,9 +1877,10 @@ export type V2xStation = {
   place?: { lat: number; lon: number; speed_kmh: number | null; heading: number | null } | null;
 };
 
-/** dsp/src/v2x.rs: Report. Vehicles and roadside units on 5.9 GHz (802.11p). */
+/** dsp/src/v2x.rs: Report. Vehicles and roadside units on 5.9 GHz, over 802.11p or, as C-V2X, over LTE's sidelink
+ *  (dsp/src/cv2x.rs). */
 export type V2xReport = {
-  standard: "ITS-G5" | "DSRC";
+  standard: "ITS-G5" | "DSRC" | "C-V2X";
   packets: number;
   stations: V2xStation[];
   /** DENM events: ETSI's cause code and sub-cause. */
