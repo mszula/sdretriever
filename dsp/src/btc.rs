@@ -972,7 +972,7 @@ fn noise_bits(seed: u64) -> impl FnMut() -> u64 {
 }
 
 /// Bits as GFSK with a Gaussian of BT 0.5: the phase at any time.
-struct Gfsk {
+pub(crate) struct Gfsk {
     bits: Vec<u8>,
     index: f32,
     table: [[f32; FINE + 1]; 8],
@@ -981,7 +981,7 @@ struct Gfsk {
 }
 
 impl Gfsk {
-    fn new(bits: Vec<u8>, index: f32) -> Self {
+    pub(crate) fn new(bits: Vec<u8>, index: f32) -> Self {
         let mut wave = Self { starts: vec![0.0], bits, index, table: phase_table() };
         for k in 0..wave.bits.len() {
             wave.starts.push(wave.starts[k] + wave.table[wave.around(k)][FINE]);
@@ -995,7 +995,7 @@ impl Gfsk {
     }
 
     /// `at` in bits from the start; None after the end.
-    fn at(&self, at: f64) -> Option<Complex32> {
+    pub(crate) fn at(&self, at: f64) -> Option<Complex32> {
         let k = at as usize;
         if k >= self.bits.len() {
             return None;

@@ -18,6 +18,8 @@ pub mod avs;
 mod beacon;
 pub mod blind;
 pub mod ble;
+pub mod ble_coded;
+pub mod ble_ext;
 pub mod ble_sensors;
 pub mod btc;
 pub mod cbs;
