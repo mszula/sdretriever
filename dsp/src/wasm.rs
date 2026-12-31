@@ -2373,6 +2373,67 @@ impl DabDemo {
     }
 }
 
+// ---------- listening to DRM ----------
+
+/// Plays a service of a DRM station: the encoded audio frames for the browser's decoder, its text, how well it comes in.
+#[wasm_bindgen]
+pub struct DrmListener {
+    rx: crate::drm_live::Receiver,
+    lengths: Vec<u32>,
+}
+
+#[wasm_bindgen]
+impl DrmListener {
+    /// `offset_hz`: the station's reference frequency minus the tuned one.
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { rx: crate::drm_live::Receiver::new(fs, offset_hz), lengths: Vec::new() }
+    }
+
+    /// The service to play by its identifier, or none.
+    pub fn select(&mut self, id: Option<u32>) {
+        self.rx.select(id);
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.rx.push(&cs8_to_complex(cs8));
+    }
+
+    /// The frames decoded since the last call, end to end; `frame_lengths` tells them apart (0: one lost, to be
+    /// played as silence).
+    pub fn take_frames(&mut self) -> Vec<u8> {
+        let frames = self.rx.take_frames();
+        self.lengths = frames.iter().map(|f| f.len() as u32).collect();
+        frames.concat()
+    }
+
+    pub fn frame_lengths(&self) -> Vec<u32> {
+        self.lengths.clone()
+    }
+
+    /// `drm_live::Status`: the station, its services, what is playing and how well.
+    pub fn status(&self) -> Result<JsValue, JsValue> {
+        self.rx.status().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's DRM station as an endless cs8 stream at `fs`, playing `aac` (AUs each after a u16 length) and saying `text`.
+#[wasm_bindgen]
+pub struct DrmDemo(crate::drm_live::DemoStream);
+
+#[wasm_bindgen]
+impl DrmDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64, aac: &[u8], text: &str, seed: u32) -> Self {
+        let stream = crate::drm_aac::stream(&crate::drm_aac::clip_frames(aac), 850, 0, text);
+        Self(crate::drm_live::DemoStream::new(crate::drm::demo(stream), fs, offset_hz, seed as u64))
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        self.0.next(samples)
+    }
+}
+
 // ---------- watching a DVB-T2 programme live ----------
 
 /// Pieces each after its length (u32 big-endian).
@@ -5056,7 +5117,8 @@ mod demo_tests {
             assert_eq!(out[0].classification.class, "drm");
             assert_eq!(out[0].channel_hz, Some(at), "{:?}", out[0].freq_hz);
             let labels: Vec<_> = r.services.iter().filter_map(|s| s.label.as_deref()).collect();
-            assert_eq!(labels, ["Demo World", "Demo Music"], "{fs}");
+            assert_eq!(labels, ["Demo World", "Demo Text"], "{fs}");
+            assert_eq!(r.services[0].codec, Some("AAC"), "{fs}");
             assert!(out[0].constellation().is_some());
         }
         // an AM broadcaster 90 kHz from it, 14 dB stronger: each its own when the sweep tells them apart, and the DRM one

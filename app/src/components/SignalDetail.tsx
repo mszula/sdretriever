@@ -37,7 +37,7 @@ import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, air
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { cdrElsewhere, cdrFacts, cdrNetwork, programmeName as cdrProgrammeName, type CdrHeard } from "../cdr.ts";
 import { hdHz, hdKind, hdPlayable, hdProgramName, hdSong } from "../hdradio.ts";
-import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
+import { drmFacts, drmPlayable, serviceName, whySilent } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
 import { eotFacts, pagerFacts, pagerName, type EotHeard, type PagerHeard } from "../paging.ts";
@@ -69,7 +69,7 @@ import { ReachBlock } from "./Reach.tsx";
 import { fullView } from "./Dial.tsx";
 import { DmrBlock } from "./Dmr.tsx";
 import { ESTIMATE, LEVEL_RAMP, type Point } from "./map.ts";
-import { PlayKey, Reads, Rows } from "./parts.tsx";
+import { PlayKey, Reads, Rows, useDrm } from "./parts.tsx";
 import { rhythmFor, SignalHours } from "./Hours.tsx";
 import { PlacesMap } from "./PlacesMap.tsx";
 import { Signature } from "./Signature.tsx";
@@ -188,6 +188,8 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
               onEnd={() => void store.endListening()}
             />
           </Why>
+        ) : identity?.drm ? (
+          <DrmKey entry={entry} />
         ) : (
           <ListenKey entry={entry} />
         )}
@@ -221,7 +223,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.ble && <BleBlock ble={identity.ble} />}
       {drones.length > 0 && <DroneBlock drones={drones} home={home} />}
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
-      {identity?.drm && <DrmBlock drm={identity.drm} />}
+      {identity?.drm && <DrmBlock entry={entry} />}
       {identity?.cdr && <CdrBlock cdr={identity.cdr} freq={freq} />}
       {identity?.hd && <HdBlock entry={entry} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
@@ -427,6 +429,28 @@ function ListenKey({ entry }: { entry: Entry }) {
       >
         {here ? tr("Stop listening") : start}
       </SplitKey>
+    </Why>
+  );
+}
+
+/** Plays a DRM station: the first of its services that has something to hear. */
+function DrmKey({ entry }: { entry: Entry }) {
+  const { here, services, whyNot, play } = useDrm(entry);
+  const audio = services.filter((s) => s.audio);
+  if (!here && services.length > 0 && !audio.length) return null;
+  const silent = audio.length > 0 && !drmPlayable(audio).length ? whySilent(audio[0]) : null;
+  const why = here ? null : (whyNot ?? silent);
+  return (
+    <Why reason={why}>
+      <JobKey
+        light={false}
+        running={!!here}
+        start={tr("Listen ({mode})", { mode: "DRM" })}
+        end={tr("Stop listening")}
+        disabled={!!why}
+        onStart={() => play()}
+        onEnd={() => void store.endListening()}
+      />
     </Why>
   );
 }
@@ -655,10 +679,28 @@ function ArgosBlock({ argos }: { argos: ArgosHeard }) {
   );
 }
 
-function DrmBlock({ drm }: { drm: DrmHeard }) {
+function DrmBlock({ entry }: { entry: Entry }) {
+  const drm = entry.identity!.drm!;
+  const { here, services, whyNot, play } = useDrm(entry);
   return (
     <Reads title="DRM">
-      <Facts rows={drm.services.map((s): [string, string] => [serviceName(s), joined(...drmFacts(s))])} />
+      <Rows
+        items={services.map((s) => {
+          const now = here?.settings.drmId === s.id;
+          const silent = whySilent(s);
+          return {
+            key: String(s.id),
+            kind: "dab",
+            ink: "radio",
+            name: serviceName(s),
+            // what is on, while it plays
+            sub: (now && here?.drm?.text) || joined(...drmFacts(s), !s.scrambled && silent),
+            lead: s.audio ? (
+              <PlayKey playing={now} name={serviceName(s)} disabled={!!whyNot || !!silent} onPlay={() => play(s.id)} onStop={() => void store.endListening()} />
+            ) : undefined,
+          };
+        })}
+      />
       <p className="t-small muted">{joined(tr("mode {mode}", { mode: drm.mode }), formatWidth(drm.bandwidth_hz), drm.msc)}</p>
     </Reads>
   );

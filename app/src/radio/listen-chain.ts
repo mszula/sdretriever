@@ -89,7 +89,7 @@ export class ListenChain {
 
   /** Takes a new channel or settings without a new stream; false: it does not fit, the radio has to retune. */
   retune(freqHz: number, settings: ListenSettings): boolean {
-    if (settings.mode === "dab" || settings.mode === "air") return false;
+    if (settings.mode === "dab" || settings.mode === "drm" || settings.mode === "air") return false;
     // the sidebands of HD Radio lie on both sides of the FM signal
     const bw = settings.mode === "wfm" ? (settings.hdProgram === undefined ? 200e3 : 410e3) : settings.bandwidthHz;
     if (!ListenChain.fits(this.fs, this.centerHz, freqHz, bw)) return false;

@@ -25,7 +25,7 @@ export function AirbandSection({ voice, row, selected }: { voice: Entry[]; row: 
   const on = l?.settings.mode === "air" ? l : null;
   const heard = store.airHeard();
   const known = (c: AirChannel) => voice.find((e) => Math.abs(shownFreq(e) - c.hz) < SAME_HZ);
-  const playing = (hz: number) => !!l && (on ? on.air === hz && on.open : l.settings.mode !== "dab" && Math.abs(l.freqHz - hz) < SAME_HZ);
+  const playing = (hz: number) => !!l && (on ? on.air === hz && on.open : l.settings.mode !== "dab" && l.settings.mode !== "drm" && Math.abs(l.freqHz - hz) < SAME_HZ);
   const channels = heard.map((c): Row => {
     const e = known(c);
     const name = e?.emitter?.label || freqText(c.hz);

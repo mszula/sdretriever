@@ -2,7 +2,7 @@
 // listening thread starved the speaker and the USB transfers (a gap every two seconds); here it costs nothing.
 import init, { HdRadioListener, RdsDecoder } from "../dsp/pkg/sdretriever_dsp.js";
 import { HdSound } from "./hd-sound.ts";
-import type { DabCodec, HdStation, RdsStation } from "./protocol.ts";
+import type { SoundCodec, HdStation, RdsStation } from "./protocol.ts";
 
 /** `iq`: the stream HD Radio is read from, when it holds the station's sidebands. `program`: the programme of HD Radio to
  *  play, from 1, or none, and the rate its sound is wanted at. */
@@ -30,7 +30,7 @@ function play() {
   if (!hd || !sound) return;
   const frames = hd.take_frames();
   const lengths = hd.frame_lengths();
-  if (lengths.length) sound.push(frames, lengths, hd.codec() as DabCodec);
+  if (lengths.length) sound.push(frames, lengths, hd.codec() as SoundCodec);
 }
 
 function stopSound() {
@@ -58,7 +58,7 @@ onmessage = async (e: MessageEvent<ToRds>) => {
     const { program, rate } = m;
     stopSound();
     hd?.select(program ?? undefined);
-    if (program !== null) sound = new HdSound(rate, (samples) => post({ type: "sound", program, samples, stereo: (hd?.codec() as DabCodec | null)?.channels === 2 }, [samples.buffer]));
+    if (program !== null) sound = new HdSound(rate, (samples) => post({ type: "sound", program, samples, stereo: (hd?.codec() as SoundCodec | null)?.channels === 2 }, [samples.buffer]));
   } else if (m.type === "iq") {
     hd?.push(m.cs8);
     play();

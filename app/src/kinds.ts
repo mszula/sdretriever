@@ -113,6 +113,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(!!m.station?.ps.trim(), "fm_broadcast");
     case "dabStatus":
       return one(!!m.status.ensemble, "dab");
+    case "drmStatus":
+      return one(m.status.audio.ok > 0, "drm");
     default:
       return [];
   }

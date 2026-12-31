@@ -47,7 +47,7 @@ How each works: [decoders/broadcast.md](decoders/broadcast.md).
 | ATSC 3.0 | 54-216, 470-698 | channel, version, emergency wake-up, the frame: length, FFT size, guard interval, pilots | `atsc3.rs`, after A/321 and A/322 | H | synthetic |
 | DTMB | 470-862 | channel and the kind of frame header; modulation, code rate and programmes from the data; the programmes, live, and their guide | `dtmb.rs`, `dtmb_data.rs`, after GB 20600 | H | recording |
 | AM broadcasting | 0.15-26.1 | that it is a broadcaster; sound | `am.rs` | H, Airspy HF+ | recording |
-| DRM | 0.15-26.1 | the services with their IDs, labels, language, programme type and audio coding | `drm.rs`, after ES 201 980 | H, Airspy HF+ | recording |
+| DRM | 0.15-26.1 | the services with their IDs, labels, language, programme type and audio coding, the sound and the text message | `drm.rs`, `drm_live.rs`, after ES 201 980 | H, Airspy HF+ | recording |
 | CDR | 87.4-108.1 | the network's name, ID and frequencies, the programmes' IDs and how their audio is coded | `cdr.rs`, `cdr_fec.rs`, after GY/T 268.1 and 268.2 | H R | recording |
 | HD Radio | 87.9-107.9 | the station's name, slogan and message, alerts, the programmes, artist and title; their sound | `hdradio.rs`, `hdc.rs`, with the constants of nrsc5 and gr-nrsc5 | H R | recording; the sound synthetic |
 | Analogue TV | 47-862 | the lines, the colour system, broadcast TV's system; picture and sound | `video.rs`, `picture.rs` | H | recording; colour of NTSC synthetic |

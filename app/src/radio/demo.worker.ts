@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -15,6 +15,7 @@ import { SWEEP } from "./hackrf.ts";
 import { AIRBAND, AIRBAND_STREAM } from "../airband.ts";
 import { AirChain } from "./air-chain.ts";
 import { DabChain } from "./dab-chain.ts";
+import { DrmChain } from "./drm-chain.ts";
 import { TvChain } from "./tv-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
@@ -654,7 +655,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   captured(id, cs8, fs, centerHz, 20);
 }
 
-let chain: ListenChain | DabChain | AirChain | null = null;
+let chain: ListenChain | DabChain | DrmChain | AirChain | null = null;
 const rds = () => (rdsClient ??= new RdsClient());
 
 /** The demo's DAB clips (public/demo): AAC for the DAB+ stations, Layer II for the MP2 one. */
@@ -686,11 +687,11 @@ async function demoPicture(): Promise<Uint8Array> {
 
 /** A demo DAB ensemble streamed at real-time pace into the DAB chain (the scene's blocks 12A and 12D). */
 async function listenDab(freqHz: number, settings: ListenSettings) {
-  const token = ++dabToken;
+  const token = ++broadcastToken;
   dabClips ??= Promise.all([clip("dab-aac.bin"), clip("dab-mp2.bin"), demoPicture()]);
   const [aac, mp2, picture] = await dabClips;
   // stopped or replaced while the clips loaded
-  if (token !== dabToken) return;
+  if (token !== broadcastToken) return;
   const which = Math.abs(freqHz - 229.072e6) < Math.abs(freqHz - 223.936e6) ? 1 : 0;
   const fs = 2_048_000;
   const tx = new DabDemo(which, 0, aac, mp2, picture, 11);
@@ -703,6 +704,27 @@ async function listenDab(freqHz: number, settings: ListenSettings) {
   }, (chunk / fs) * 1000);
   dabTx = tx;
 }
+/** The demo's DRM station, streamed at real-time pace. */
+async function listenDrm(freqHz: number, settings: ListenSettings) {
+  const token = ++broadcastToken;
+  drmClip ??= clip("drm-aac.bin");
+  const aac = await drmClip;
+  if (token !== broadcastToken) return;
+  const { fs, shiftHz } = DRM_STREAM;
+  const tx = new DrmDemo(fs, DRM_HZ - freqHz + shiftHz, aac, "Now playing: a tune by a computer", 5);
+  const c = new DrmChain(fs, freqHz - shiftHz, freqHz, settings, post);
+  chain = c;
+  const chunk = 91_200;
+  post({ type: "listening", freqHz });
+  listenTimer = setInterval(() => {
+    if (chain === c) c.push(aired(tx.next(chunk), fs, freqHz - shiftHz));
+  }, (chunk / fs) * 1000);
+  drmTx = tx;
+}
+/** As a radio that sweeps by retuning would take it: slower than the rest, and a little beside the station. */
+const DRM_STREAM = { fs: 912_000, shiftHz: 150e3 };
+let drmClip: Promise<Uint8Array> | null = null;
+let drmTx: DrmDemo | null = null;
 /** A part of the airband, with somebody on two channels in turn: all of it would take the page's time for noise. */
 function listenAir(settings: ListenSettings) {
   const [fs, centerHz] = [2_500_000, 121.004e6];
@@ -718,7 +740,7 @@ function listenAir(settings: ListenSettings) {
 }
 let airTx: AirbandDemo | null = null;
 let dabTx: DabDemo | null = null;
-let dabToken = 0;
+let broadcastToken = 0;
 
 /** What the demo's weather service sends as teletype. */
 const FORECAST =
@@ -801,6 +823,11 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
     return;
   }
   // tuned as the HackRF is: DAB to the block centre, the rest 300 kHz below
+  if (settings.mode === "drm") {
+    tuneTo(freqHz - DRM_STREAM.shiftHz, DRM_STREAM.fs);
+    void listenDrm(freqHz, settings);
+    return;
+  }
   const dab = settings.mode === "dab";
   tuneTo(dab ? freqHz : freqHz - 300e3, dab ? 2_048_000 : 2_280_000);
   if (settings.mode === "dab") {
@@ -2187,7 +2214,7 @@ function stopAprs(resume = true, announce = true) {
 }
 
 function stopListen(resume = true, announce = true) {
-  dabToken++;
+  broadcastToken++;
   if (!listenTimer) return;
   clearInterval(listenTimer);
   listenTimer = null;
@@ -2195,6 +2222,8 @@ function stopListen(resume = true, announce = true) {
   chain = null;
   dabTx?.free();
   dabTx = null;
+  drmTx?.free();
+  drmTx = null;
   airTx?.free();
   airTx = null;
   if (announce) post({ type: "listening", freqHz: null });

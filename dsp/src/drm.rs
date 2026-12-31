@@ -5,11 +5,12 @@
 //! reference frequency, the mode and the symbols by the guard interval, and the frames by the time references in their
 //! first symbol. Then it reads the FAC of every transmission frame (channel and service parameters, CRC-8) and the SDC
 //! of every super frame (CRC-16), whose data entities give the services' labels and how their audio is coded. The MSC,
-//! the audio itself, is not decoded.
+//! the audio itself, is for a receiver that listens (drm_live.rs).
 //!
 //! Works on 48 kHz, where every mode's symbol is a whole number of samples; `report` brings a capture there.
 
 use crate::dab::{encode_step, fib_crc, prbs, viterbi};
+use crate::drm_msc::{Interleaver, Msc};
 use crate::filter::{ComplexDecimator, convolve_same, lowpass, resample_poly};
 use crate::fm::Mixer;
 use rustfft::FftPlanner;
@@ -30,19 +31,19 @@ pub enum Mode {
     D,
 }
 
-struct Spec {
+pub(crate) struct Spec {
     /// Samples of the useful part and of the guard interval at 48 kHz (table 47), and symbols in a frame.
-    nu: usize,
-    ng: usize,
-    symbols: usize,
+    pub(crate) nu: usize,
+    pub(crate) ng: usize,
+    pub(crate) symbols: usize,
     /// Gain references sit on k = k0 + x·(s mod y) + x·y·p (tables 58 and 60).
-    x: i32,
-    y: i32,
-    k0: i32,
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) k0: i32,
     /// Frequency references with their phase in 1024ths of a cycle (tables 51 and 52), and those whose phase turns
     /// half a cycle in odd symbols (mode D).
-    freq: [(i32, i64); 3],
-    flip: &'static [i32],
+    pub(crate) freq: [(i32, i64); 3],
+    pub(crate) flip: &'static [i32],
     /// Time references, in the first symbol of a frame (tables 53 to 56).
     time: &'static [(i32, i64)],
     /// The tables the gain references' phases come from (8.4.4.3).
@@ -53,10 +54,10 @@ struct Spec {
     fac: &'static [(usize, &'static [i32])],
     /// Lowest and highest carrier for each spectrum occupancy (table 49), and the gain references boosted there
     /// (table 59).
-    band: [Option<(i32, i32)>; 6],
-    boost: [&'static [i32]; 6],
+    pub(crate) band: [Option<(i32, i32)>; 6],
+    pub(crate) boost: [&'static [i32]; 6],
     /// Carriers never used (table 50).
-    unused: &'static [i32],
+    pub(crate) unused: &'static [i32],
     /// Symbols at the start of a super frame that carry the SDC.
     sdc_symbols: usize,
 }
@@ -228,7 +229,7 @@ static SPEC_D: Spec = Spec {
 impl Mode {
     pub const ALL: [Mode; 4] = [Mode::A, Mode::B, Mode::C, Mode::D];
 
-    fn spec(self) -> &'static Spec {
+    pub(crate) fn spec(self) -> &'static Spec {
         match self {
             Mode::A => &SPEC_A,
             Mode::B => &SPEC_B,
@@ -240,7 +241,7 @@ impl Mode {
 
 /// What a cell of a frame carries.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Cell {
+pub(crate) enum Cell {
     Off,
     Pilot(Complex32),
     Fac,
@@ -254,7 +255,7 @@ fn turn(phase: i64) -> Complex32 {
 
 impl Spec {
     /// The pilot on carrier k of symbol s, if there is one; `boost` the carriers where gain references are boosted.
-    fn pilot(&self, s: usize, k: i32, boost: &[i32]) -> Option<Complex32> {
+    pub(crate) fn pilot(&self, s: usize, k: i32, boost: &[i32]) -> Option<Complex32> {
         // frequency and time references take precedence over gain references on the same cell
         if let Some(&(_, p)) = self.freq.iter().find(|f| f.0 == k) {
             let half = if self.flip.contains(&k) && s % 2 == 1 { 512 } else { 0 };
@@ -277,7 +278,7 @@ impl Spec {
     }
 
     /// What carrier k of symbol s carries in the frame at `place` in its super frame (0 for the first).
-    fn cell(&self, occupancy: usize, place: usize, s: usize, k: i32) -> Cell {
+    pub(crate) fn cell(&self, occupancy: usize, place: usize, s: usize, k: i32) -> Cell {
         let Some((lo, hi)) = self.band[occupancy] else { return Cell::Off };
         if k < lo || k > hi || self.unused.contains(&k) {
             return Cell::Off;
@@ -295,23 +296,30 @@ impl Spec {
     }
 
     /// The SDC's cells of a super frame in the order they are filled: carriers up within a symbol, then symbols.
-    fn sdc_cells(&self, occupancy: usize) -> Vec<(usize, i32)> {
+    pub(crate) fn sdc_cells(&self, occupancy: usize) -> Vec<(usize, i32)> {
         let Some((lo, hi)) = self.band[occupancy] else { return Vec::new() };
         (0..self.sdc_symbols).flat_map(|s| (lo..=hi).filter(move |&k| self.cell(occupancy, 0, s, k) == Cell::Sdc).map(move |k| (s, k))).collect()
     }
 
-    fn fac_cells(&self) -> Vec<(usize, i32)> {
+    /// How many cells of a super frame the MSC has.
+    pub(crate) fn msc_cells(&self, occupancy: usize) -> usize {
+        let Some((lo, hi)) = self.band[occupancy] else { return 0 };
+        let all = (0..3).flat_map(|place| (0..self.symbols).flat_map(move |s| (lo..=hi).map(move |k| (place, s, k))));
+        all.filter(|&(place, s, k)| self.cell(occupancy, place, s, k) == Cell::Msc).count()
+    }
+
+    pub(crate) fn fac_cells(&self) -> Vec<(usize, i32)> {
         self.fac.iter().flat_map(|&(s, ks)| ks.iter().map(move |&k| (s, k))).collect()
     }
 
     /// The carriers every spectrum occupancy of the mode has, where all FAC cells lie, and the gain references there
     /// that no occupancy boosts: the pilots to read the FAC by before the occupancy is known.
-    fn core(&self) -> (i32, i32) {
+    pub(crate) fn core(&self) -> (i32, i32) {
         let (lo, hi) = self.band.iter().flatten().fold((i32::MIN, i32::MAX), |(a, b), &(l, h)| (a.max(l), b.min(h)));
         (lo, hi)
     }
 
-    fn core_pilot(&self, s: usize, k: i32) -> Option<Complex32> {
+    pub(crate) fn core_pilot(&self, s: usize, k: i32) -> Option<Complex32> {
         let (lo, hi) = self.core();
         if k < lo || k > hi || self.boost.iter().any(|b| b.contains(&k)) {
             return None;
@@ -331,7 +339,7 @@ const R_3_5: &[u8] = &[0b0011, 0b0001, 0b0011];
 const R_2_3: &[u8] = &[0b0011, 0b0001];
 
 /// The masks of the six tail steps after a part whose punctured length falls r short of the cells (table 28).
-fn tail(r: usize) -> [u8; 6] {
+pub(crate) fn tail(r: usize) -> [u8; 6] {
     const B2: [[u8; 6]; 12] = [
         [0, 0, 0, 0, 0, 0],
         [1, 0, 0, 0, 0, 0],
@@ -402,7 +410,7 @@ fn depuncture(soft: &[f32], info: usize, rate: &[u8], tail: Option<[u8; 6]>) -> 
 }
 
 /// The bit interleaver's permutation (7.3.3): output i is input Π(i).
-fn permutation(xin: usize, t: usize) -> Vec<usize> {
+pub(crate) fn permutation(xin: usize, t: usize) -> Vec<usize> {
     let s = xin.next_power_of_two();
     let q = s / 4 - 1;
     let mut p = vec![0; xin];
@@ -430,7 +438,7 @@ fn deinterleave(y: &[f32], t: usize) -> Vec<f32> {
 }
 
 /// CRC-8 (x^8 + x^4 + x^3 + x^2 + 1) over bits, from all ones, complemented (annex D).
-fn crc8(bits: &[u8]) -> u8 {
+pub(crate) fn crc8(bits: &[u8]) -> u8 {
     let mut c: u8 = 0xFF;
     for &b in bits {
         let fb = (c >> 7) ^ b;
@@ -442,15 +450,15 @@ fn crc8(bits: &[u8]) -> u8 {
     !c
 }
 
-fn push_bits(out: &mut Vec<u8>, v: u64, n: usize) {
+pub(crate) fn push_bits(out: &mut Vec<u8>, v: u64, n: usize) {
     out.extend((0..n).rev().map(|i| (v >> i & 1) as u8));
 }
 
-fn take(bits: &[u8]) -> u64 {
+pub(crate) fn take(bits: &[u8]) -> u64 {
     bits.iter().fold(0, |a, &b| a << 1 | b as u64)
 }
 
-fn bytes(bits: &[u8]) -> Vec<u8> {
+pub(crate) fn bytes(bits: &[u8]) -> Vec<u8> {
     bits.chunks(8).map(|c| take(c) as u8).collect()
 }
 
@@ -481,29 +489,39 @@ fn sdc_bytes(cells: usize, sixteen: bool) -> usize {
 
 /// One service in the FAC.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct ServiceParams {
-    id: u32,
-    short_id: u8,
-    audio_ca: bool,
-    language: u8,
-    data: bool,
-    descriptor: u8,
-    data_ca: bool,
+pub(crate) struct ServiceParams {
+    pub id: u32,
+    pub short_id: u8,
+    pub audio_ca: bool,
+    pub language: u8,
+    pub data: bool,
+    pub descriptor: u8,
+    pub data_ca: bool,
 }
 
 /// An FAC block (6.3).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Fac {
-    identity: u8,
-    occupancy: u8,
-    short_interleaving: bool,
-    msc_mode: u8,
-    sdc_mode: u8,
-    services: u8,
-    service: ServiceParams,
+pub(crate) struct Fac {
+    pub identity: u8,
+    pub occupancy: u8,
+    pub short_interleaving: bool,
+    pub msc_mode: u8,
+    pub sdc_mode: u8,
+    pub services: u8,
+    pub service: ServiceParams,
 }
 
 impl Fac {
+    /// The channel parameters, the same in every block until the station changes its multiplex.
+    pub(crate) fn key(&self) -> (u8, u8, u8, bool, u8) {
+        (self.occupancy, self.msc_mode, self.sdc_mode, self.short_interleaving, self.services)
+    }
+
+    /// The frame's place in its super frame.
+    pub(crate) fn place(&self) -> usize {
+        if self.identity == 3 { 0 } else { self.identity as usize }
+    }
+
     fn bits(&self) -> Vec<u8> {
         let mut b = Vec::with_capacity(72);
         push_bits(&mut b, 0, 1);
@@ -556,7 +574,7 @@ impl Fac {
 }
 
 /// Audio and data services the FAC's number of services stands for (6.3.3).
-fn service_counts(code: u8) -> Option<(u8, u8)> {
+pub(crate) fn service_counts(code: u8) -> Option<(u8, u8)> {
     Some(match code {
         0 => (4, 0),
         1..=3 => (0, code),
@@ -573,22 +591,27 @@ fn services_code(audio: u8, data: u8) -> u8 {
 }
 
 /// ISO 639-1 codes of the FAC's languages (table 18).
-fn language(code: u8) -> Option<&'static str> {
+pub(crate) fn language(code: u8) -> Option<&'static str> {
     const L: [&str; 14] = ["ar", "bn", "zh", "nl", "en", "fr", "de", "hi", "ja", "jv", "ko", "pt", "ru", "es"];
     (1..=14).contains(&code).then(|| L[code as usize - 1])
 }
 
-/// How an audio service is coded (SDC data entity 9).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct AudioInfo {
-    coding: u8,
-    sbr: bool,
-    audio_mode: u8,
-    rate: u8,
+/// How an audio service is coded, and where in the multiplex it is (SDC data entity 9).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AudioInfo {
+    pub stream: u8,
+    pub coding: u8,
+    pub sbr: bool,
+    pub audio_mode: u8,
+    pub rate: u8,
+    /// The stream ends with a text message.
+    pub text: bool,
+    /// What the decoder has to know beforehand (xHE-AAC).
+    pub config: Vec<u8>,
 }
 
 impl AudioInfo {
-    fn codec(&self) -> Option<&'static str> {
+    pub(crate) fn codec(&self) -> Option<&'static str> {
         match (self.coding, self.sbr, self.audio_mode) {
             (0, false, _) => Some("AAC"),
             (0, true, 1) => Some("HE-AAC v2"),
@@ -598,7 +621,7 @@ impl AudioInfo {
         }
     }
 
-    fn stereo(&self) -> Option<bool> {
+    pub(crate) fn stereo(&self) -> Option<bool> {
         match self.audio_mode {
             0 => Some(false),
             1 | 2 => Some(true),
@@ -606,38 +629,43 @@ impl AudioInfo {
         }
     }
 
-    fn sample_rate(&self) -> Option<u32> {
+    pub(crate) fn sample_rate(&self) -> Option<u32> {
         match (self.coding, self.rate) {
             (0, 1) => Some(12_000),
             (0, 3) => Some(24_000),
             (0, 5) => Some(48_000),
-            (3, 2) => Some(16_000),
-            (3, 3) => Some(19_200),
-            (3, 4) => Some(24_000),
-            (3, 5) => Some(32_000),
-            (3, 6) => Some(38_400),
-            (3, 7) => Some(48_000),
+            (3, r) => Some([9_600, 12_000, 16_000, 19_200, 24_000, 32_000, 38_400, 48_000][r as usize & 7]),
             _ => None,
         }
     }
 }
 
-/// What the SDC's data entities say (6.4.3): labels and audio coding by short Id.
+/// How the multiplex is divided (SDC data entity 0).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Multiplex {
+    /// The protection levels of its two parts.
+    pub protection: (u8, u8),
+    /// Bytes of each stream in the part with the higher protection and in the other.
+    pub streams: Vec<(usize, usize)>,
+}
+
+/// What the SDC's data entities say (6.4.3): the multiplex, and labels and audio coding by short Id.
 #[derive(Default, Debug, PartialEq)]
-struct Described {
-    labels: [Option<String>; 4],
-    audio: [Option<AudioInfo>; 4],
+pub(crate) struct Described {
+    pub multiplex: Option<Multiplex>,
+    pub labels: [Option<String>; 4],
+    pub audio: [Option<AudioInfo>; 4],
 }
 
 impl Described {
-    fn read(data: &[u8]) -> Self {
+    pub(crate) fn read(data: &[u8]) -> Self {
         let mut out = Described::default();
         let bit = |i: usize| data[i / 8] >> (7 - i % 8) & 1;
         let field = |at: usize, n: usize| (at..at + n).fold(0u32, |a, i| a << 1 | bit(i) as u32);
         let total = data.len() * 8;
         let mut at = 0;
         while at + 16 <= total {
-            let (len, kind) = (field(at, 7) as usize, field(at + 8, 4));
+            let (len, next, kind) = (field(at, 7) as usize, bit(at + 7) == 1, field(at + 8, 4));
             if len == 0 && kind == 0 {
                 break; // padding
             }
@@ -648,6 +676,16 @@ impl Described {
             let short = field(body, 2) as usize;
             let rest: Vec<u8> = (0..len).map(|i| field(body + 4 + 8 * i, 8) as u8).collect();
             match kind {
+                // of the multiplex and the coding, the version flag marks what will be after a change (6.4.2)
+                0 | 9 if next => {}
+                0 => {
+                    let streams = rest.chunks_exact(3).map(|c| {
+                        let v = (c[0] as usize) << 16 | (c[1] as usize) << 8 | c[2] as usize;
+                        (v >> 12, v & 0xFFF)
+                    });
+                    let protection = (field(body, 2) as u8, field(body + 2, 2) as u8);
+                    out.multiplex = Some(Multiplex { protection, streams: streams.collect() });
+                }
                 1 if len > 0 => {
                     // a first byte from 0x01 to 0x0F is the text control field (6.7.2), not a character
                     let text = if rest[0] < 0x10 { &rest[1..] } else { &rest[..] };
@@ -659,10 +697,13 @@ impl Described {
                 9 if len >= 2 => {
                     let v = field(body + 4, 16);
                     out.audio[short] = Some(AudioInfo {
+                        stream: field(body + 2, 2) as u8,
                         coding: (v >> 14 & 3) as u8,
                         sbr: v >> 13 & 1 == 1,
                         audio_mode: (v >> 11 & 3) as u8,
                         rate: (v >> 8 & 7) as u8,
+                        text: v >> 7 & 1 == 1,
+                        config: rest[2..].to_vec(),
                     });
                 }
                 _ => {}
@@ -670,6 +711,34 @@ impl Described {
             at = body + 4 + 8 * len;
         }
         out
+    }
+
+    /// Takes in what a later block says.
+    pub(crate) fn update(&mut self, later: Described) {
+        self.multiplex = later.multiplex.or(self.multiplex.take());
+        for (a, b) in self.labels.iter_mut().zip(later.labels) {
+            *a = b.or(a.take());
+        }
+        for (a, b) in self.audio.iter_mut().zip(later.audio) {
+            *a = b.or(a.take());
+        }
+    }
+
+    /// A service as the FAC and this give it.
+    pub(crate) fn service(&self, p: &ServiceParams) -> Service {
+        let audio = self.audio[p.short_id as usize].as_ref().filter(|_| !p.data);
+        Service {
+            id: p.id,
+            short_id: p.short_id,
+            label: self.labels[p.short_id as usize].clone(),
+            audio: !p.data,
+            language: language(p.language),
+            descriptor: p.descriptor,
+            scrambled: p.audio_ca || p.data_ca,
+            codec: audio.and_then(|a| a.codec()),
+            stereo: audio.and_then(|a| a.stereo()),
+            sample_rate: audio.and_then(|a| a.sample_rate()),
+        }
     }
 }
 
@@ -718,7 +787,7 @@ pub struct Report {
     pub constellation: Option<crate::constellation::Constellation>,
 }
 
-const BANDWIDTH_HZ: [u32; 6] = [4_500, 5_000, 9_000, 10_000, 18_000, 20_000];
+pub(crate) const BANDWIDTH_HZ: [u32; 6] = [4_500, 5_000, 9_000, 10_000, 18_000, 20_000];
 
 // ----------------------------------------------------------------------------------------------------------------
 // The receiver
@@ -785,21 +854,49 @@ pub(crate) fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, out: f64) -> Ve
     resample_poly(&y, out.round() as usize, f1.round() as usize)
 }
 
-/// A DRM signal in `x` at 48 kHz, its reference frequency within about 20 kHz of the middle.
-pub fn read(x: &[Complex32]) -> Option<Report> {
+/// Where a signal is and how its frames lie.
+pub(crate) struct Found {
+    pub mode: Mode,
+    /// The reference frequency from the middle, Hz, as the pilots show it, and what the guard interval adds to it.
+    pub f_ref: f64,
+    pub cfo: f64,
+    /// How far the signal reaches below and above it, Hz.
+    pub lo: f64,
+    pub hi: f64,
+    /// The sample at which the first whole symbol begins, and which symbol begins a frame.
+    pub start: usize,
+    pub first: usize,
+}
+
+/// The filter for a signal from `lo` to `hi` that keeps out what is beside it (an AM station next to it): it would dilute
+/// the guard interval's repetition, and leak into the carriers.
+pub(crate) fn band(lo: f64, hi: f64) -> Vec<f32> {
+    lowpass(481, 0.5 * (hi - lo) + 300.0, FS)
+}
+
+/// A DRM signal in `x` at 48 kHz, its reference frequency within about 20 kHz of the middle, and its symbols.
+fn locate(x: &[Complex32]) -> Option<(Found, Vec<Vec<Complex32>>)> {
     let (f_ref, lo, hi, _) = reference(x)?;
     let mut y = x.to_vec();
-    // what is beside the signal (an AM station next to it) out, so that it does not dilute the guard interval's
-    // repetition
     let mid = 0.5 * (lo + hi);
     Mixer::new(f_ref + mid, FS).process(&mut y);
-    let mut y = convolve_same(&y, &lowpass(481, 0.5 * (hi - lo) + 300.0, FS));
+    let mut y = convolve_same(&y, &band(lo, hi));
     Mixer::new(-mid, FS).process(&mut y);
     let (mode, start, cfo) = mode_and_timing(&y)?;
     Mixer::new(cfo, FS).process(&mut y);
+    let ys = symbols(&y, mode.spec(), start);
+    let first = frame_start(mode.spec(), &ys)?;
+    Some((Found { mode, f_ref, cfo, lo, hi, start, first }, ys))
+}
+
+pub(crate) fn find_frames(x: &[Complex32]) -> Option<Found> {
+    locate(x).map(|l| l.0)
+}
+
+/// Reads a DRM signal in `x` at 48 kHz, its reference frequency within about 20 kHz of the middle.
+pub fn read(x: &[Complex32]) -> Option<Report> {
+    let (Found { mode, f_ref, cfo, first: s0, .. }, ys) = locate(x)?;
     let sp = mode.spec();
-    let ys = symbols(&y, sp, start);
-    let s0 = frame_start(sp, &ys)?;
     let ns = sp.symbols as i64;
     let frames = -1..=(ys.len() as i64 / ns);
     let index = |f: i64, s: usize| -> Option<usize> {
@@ -824,18 +921,13 @@ pub fn read(x: &[Complex32]) -> Option<Report> {
     }
     // the channel parameters most blocks agree on; a block on its own may be one of the 256 noises whose CRC-8 holds,
     // and stands only if an SDC block with its CRC-16 bears it out
-    let key = |f: &Fac| (f.occupancy, f.msc_mode, f.sdc_mode, f.short_interleaving, f.services);
-    let agree = |a: &Fac| facs.iter().filter(|(_, b)| key(a) == key(b)).count();
+    let agree = |a: &Fac| facs.iter().filter(|(_, b)| a.key() == b.key()).count();
     let &(_, best) = facs.iter().max_by_key(|(_, f)| agree(f))?;
-    facs.retain(|(_, f)| key(f) == key(&best));
+    facs.retain(|(_, f)| f.key() == best.key());
     let &(f_a, first) = facs.first()?;
     let occupancy = first.occupancy as usize;
     sp.band[occupancy]?;
-    let place = |f: i64| (f - f_a + match first.identity {
-        0 | 3 => 0,
-        i => i as i64,
-    })
-    .rem_euclid(3);
+    let place = |f: i64| (f - f_a + first.place() as i64).rem_euclid(3);
 
     // the SDC at the start of each super frame, by all the pilots of the occupancy the FAC gives
     let band = sp.band[occupancy]?;
@@ -850,11 +942,7 @@ pub fn read(x: &[Complex32]) -> Option<Report> {
         let cells = equalise(&ys, &h, sp.nu, band.0, &js);
         if let Some(data) = decode_sdc(&cells, sixteen) {
             sdc_ok += 1;
-            let d = Described::read(&data);
-            for i in 0..4 {
-                described.labels[i] = d.labels[i].clone().or(described.labels[i].take());
-                described.audio[i] = d.audio[i].or(described.audio[i]);
-            }
+            described.update(Described::read(&data));
         }
     }
 
@@ -870,19 +958,7 @@ pub fn read(x: &[Complex32]) -> Option<Report> {
         if services.iter().any(|s| s.short_id == p.short_id) {
             continue;
         }
-        let audio = described.audio[p.short_id as usize].filter(|_| !p.data);
-        services.push(Service {
-            id: p.id,
-            short_id: p.short_id,
-            label: described.labels[p.short_id as usize].clone(),
-            audio: !p.data,
-            language: language(p.language),
-            descriptor: p.descriptor,
-            scrambled: p.audio_ca || p.data_ca,
-            codec: audio.and_then(|a| a.codec()),
-            stereo: audio.and_then(|a| a.stereo()),
-            sample_rate: audio.and_then(|a| a.sample_rate()),
-        });
+        services.push(described.service(&p));
     }
     services.sort_by_key(|s| s.short_id);
     let (audio_services, data_services) = service_counts(first.services).unwrap_or((0, 0));
@@ -1112,7 +1188,7 @@ fn equalise(ys: &[Vec<Complex32>], h: &[Vec<Complex32>], nu: usize, lo: i32, js:
     raw.into_iter().map(|(z, w)| (z, w / mean.max(1e-30))).collect()
 }
 
-fn decode_fac(cells: &[(Complex32, f32)]) -> Option<Fac> {
+pub(crate) fn decode_fac(cells: &[(Complex32, f32)]) -> Option<Fac> {
     let soft: Vec<f32> = cells.iter().flat_map(|&(z, w)| [z.re * w, z.im * w]).collect();
     let v = deinterleave(&soft, 21);
     let d = depuncture(&v, 72, R_3_5, None)?;
@@ -1134,7 +1210,7 @@ fn fac_points(fac: &Fac) -> Vec<Complex32> {
 }
 
 /// The data field of an SDC block whose CRC holds.
-fn decode_sdc(cells: &[(Complex32, f32)], sixteen: bool) -> Option<Vec<u8>> {
+pub(crate) fn decode_sdc(cells: &[(Complex32, f32)], sixteen: bool) -> Option<Vec<u8>> {
     let n = cells.len();
     if n < 20 {
         return None;
@@ -1177,31 +1253,53 @@ fn decode_sdc(cells: &[(Complex32, f32)], sixteen: bool) -> Option<Vec<u8>> {
 // ----------------------------------------------------------------------------------------------------------------
 // A transmitter, for the tests and the demo
 
+#[derive(Clone, Default)]
 pub struct SynthService {
     pub id: u32,
     pub label: &'static str,
     pub audio: bool,
     pub language: u8,
     pub descriptor: u8,
+    /// What it has in the MSC; without it noise takes the place of all services.
+    pub stream: Option<Stream>,
 }
 
+/// How a service's sound is coded and what it sends: the bytes of each multiplex frame, again and again.
+#[derive(Clone)]
+pub struct Stream {
+    pub(crate) info: AudioInfo,
+    /// How many of the bytes have the higher protection.
+    pub(crate) strong: usize,
+    pub(crate) frames: Vec<Vec<u8>>,
+}
+
+#[derive(Clone)]
 pub struct Station {
     pub mode: Mode,
     pub occupancy: u8,
     pub msc_16qam: bool,
     pub sdc_16qam: bool,
     pub short_interleaving: bool,
+    /// The protection levels of the multiplex's two parts.
+    pub protection: (u8, u8),
     pub services: Vec<SynthService>,
 }
 
-struct Rng(u64);
+pub(crate) struct Rng(pub u64);
 
 impl Rng {
-    fn bit(&mut self) -> u8 {
+    pub(crate) fn bit(&mut self) -> u8 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 >> 32) as u8 & 1
+    }
+
+    /// 0 to `n` - 1.
+    #[cfg(test)]
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        self.bit();
+        (self.0 >> 20) as usize % n
     }
 }
 
@@ -1229,6 +1327,12 @@ impl Station {
         }
     }
 
+    /// Bytes of each service in the two parts of the multiplex.
+    fn streams(&self) -> Vec<(usize, usize)> {
+        let of = |s: &Stream| (s.strong, s.frames[0].len() - s.strong);
+        self.services.iter().map(|s| s.stream.as_ref().map_or((0, 20), of)).collect()
+    }
+
     /// The SDC's data entities, each whole in bytes: the multiplex, a label for every service, how every audio
     /// service is coded.
     fn entities(&self) -> Vec<Vec<u8>> {
@@ -1243,15 +1347,18 @@ impl Station {
             }
             bytes(&b)
         };
-        // one stream of 100 bytes each, equal protection
-        let streams: Vec<u8> = self.services.iter().flat_map(|_| [0x00, 0x00, 0x64]).collect();
-        let mut out = vec![entity(0, 0b0001, &streams)];
+        let streams = self.streams().iter().flat_map(|(a, b)| (((a << 12) | b) as u32).to_be_bytes()[1..].to_vec()).collect::<Vec<u8>>();
+        let mut out = vec![entity(0, (self.protection.0 << 2 | self.protection.1) as u64, &streams)];
         for (i, s) in self.services.iter().enumerate() {
             out.push(entity(1, (i as u64) << 2, s.label.as_bytes()));
             if s.audio {
-                // AAC with SBR, parametric stereo, 24 kHz
-                let v: u16 = (1 << 13) | (1 << 11) | (3 << 8);
-                out.push(entity(9, (i as u64) << 2 | i as u64, &v.to_be_bytes()));
+                // AAC with SBR, parametric stereo, 24 kHz, when nothing else is known
+                let mut v = vec![0b0010_1011, 0];
+                if let Some(Stream { info, .. }) = &s.stream {
+                    v = vec![info.coding << 6 | (info.sbr as u8) << 5 | info.audio_mode << 3 | info.rate, (info.text as u8) << 7];
+                    v.extend(&info.config);
+                }
+                out.push(entity(9, (i as u64) << 2 | i as u64, &v));
             }
         }
         out
@@ -1307,62 +1414,141 @@ impl Station {
     }
 
     /// `seconds` of the station at 48 kHz, its reference frequency at 0 Hz, starting `skip` symbols into a super
-    /// frame. The MSC carries random points.
+    /// frame.
     pub fn baseband(&self, seconds: f64, skip: usize, seed: u64) -> Vec<Complex32> {
-        let sp = self.mode.spec();
-        let so = self.occupancy as usize;
-        let Some((lo, hi)) = sp.band[so] else { return Vec::new() };
-        let (nu, ng) = (sp.nu, sp.ng);
-        let ifft = FftPlanner::<f32>::new().plan_fft_inverse(nu);
-        let fac_order = sp.fac_cells();
-        let sdc_order = sp.sdc_cells(so);
-        let mut sdc = Vec::new();
-        let mut rng = Rng(seed | 1);
-        let count = (seconds * FS / (nu + ng) as f64).ceil() as usize;
-        let mut out = Vec::with_capacity(count * (nu + ng));
-        let mut fac = Vec::new();
-        for g in skip..skip + count {
-            let (frame, s) = (g / sp.symbols, g % sp.symbols);
-            if s == 0 || fac.is_empty() {
-                fac = fac_points(&self.fac(frame));
-                sdc = self.sdc_points(frame / 3);
-            }
-            let mut x = vec![Complex32::default(); nu];
-            for k in lo..=hi {
-                let v = match sp.cell(so, frame % 3, s, k) {
-                    Cell::Off => continue,
-                    Cell::Pilot(p) => p,
-                    Cell::Fac => fac[fac_order.iter().position(|&c| c == (s, k)).unwrap_or(0)],
-                    Cell::Sdc => sdc[sdc_order.iter().position(|&c| c == (s, k)).unwrap_or(0)],
-                    Cell::Msc if self.msc_16qam => qam16(rng.bit(), rng.bit(), rng.bit(), rng.bit()),
-                    Cell::Msc => {
-                        let l = |r: &mut Rng| 7.0 - 2.0 * r.bit() as f32 - 4.0 * r.bit() as f32 - 8.0 * r.bit() as f32;
-                        Complex32::new(l(&mut rng), l(&mut rng)) / 42f32.sqrt()
-                    }
-                };
-                x[k.rem_euclid(nu as i32) as usize] = v;
-            }
-            ifft.process(&mut x);
-            let scale = 1.0 / (nu as f32).sqrt();
-            out.extend(x[nu - ng..].iter().map(|v| v * scale));
-            out.extend(x.iter().map(|v| v * scale));
+        let n = (seconds * FS) as usize;
+        let mut tx = Transmitter::new(self.clone(), seed);
+        for _ in 0..skip {
+            tx.symbol();
         }
-        out.truncate((seconds * FS) as usize);
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            let symbol = tx.symbol();
+            if symbol.is_empty() {
+                break;
+            }
+            out.extend(symbol);
+        }
+        out.truncate(n);
         out
     }
 }
 
-/// The demo's station: a made-up broadcaster on short wave, two services.
-pub fn demo() -> Station {
+/// A station that is on the air, symbol after symbol.
+pub struct Transmitter {
+    station: Station,
+    coder: Option<(Msc, Interleaver)>,
+    symbols: usize,
+    fac: Vec<Complex32>,
+    sdc: Vec<Complex32>,
+    /// Cells of the MSC up to the end of the super frame, the next one last.
+    msc: Vec<Complex32>,
+    fac_order: Vec<(usize, i32)>,
+    sdc_order: Vec<(usize, i32)>,
+    ifft: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    rng: Rng,
+}
+
+impl Transmitter {
+    pub fn new(station: Station, seed: u64) -> Transmitter {
+        let sp = station.mode.spec();
+        let so = station.occupancy as usize;
+        let strong = station.streams().iter().map(|s| s.0).sum();
+        let coded = station.services.iter().any(|s| s.stream.is_some());
+        let coder = coded.then(|| Msc::new(sp.msc_cells(so) / 3, station.msc_16qam, station.protection, strong)).flatten();
+        Transmitter {
+            coder: coder.map(|m| (Interleaver::new(m.cells, !station.short_interleaving), m)).map(|(i, m)| (m, i)),
+            symbols: 0,
+            fac: Vec::new(),
+            sdc: Vec::new(),
+            msc: Vec::new(),
+            fac_order: sp.fac_cells(),
+            sdc_order: sp.sdc_cells(so),
+            ifft: FftPlanner::<f32>::new().plan_fft_inverse(sp.nu),
+            rng: Rng(seed | 1),
+            station,
+        }
+    }
+
+    /// The bits of multiplex frame `n`: part A of every service, then part B of every service.
+    fn multiplex(&mut self, n: usize) -> Vec<u8> {
+        let mut parts: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+        for (s, (a, b)) in self.station.services.iter().zip(self.station.streams()) {
+            let noise: Vec<u8> = (0..a + b).map(|_| (0..8).fold(0, |v, _| v << 1 | self.rng.bit())).collect();
+            let frame = s.stream.as_ref().map_or(&noise, |s| &s.frames[n % s.frames.len()]);
+            parts[0].extend(&frame[..a]);
+            parts[1].extend(&frame[a..]);
+        }
+        parts.concat().iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)).collect()
+    }
+
+    /// The cells of the MSC in super frame `n`.
+    fn cells(&mut self, n: usize) -> Vec<Complex32> {
+        let mut out = Vec::new();
+        for i in 0..3 {
+            let bits = self.multiplex(3 * n + i);
+            if let Some((msc, interleaver)) = &mut self.coder {
+                out.extend(interleaver.push(msc.encode(&bits)));
+            }
+        }
+        // the last cell or two of a super frame carry nothing; noise when nobody sends anything
+        let all = self.station.mode.spec().msc_cells(self.station.occupancy as usize);
+        let rng = &mut self.rng;
+        while out.len() < all {
+            out.push(if self.station.msc_16qam {
+                qam16(rng.bit(), rng.bit(), rng.bit(), rng.bit())
+            } else {
+                let mut l = || 7.0 - 2.0 * rng.bit() as f32 - 4.0 * rng.bit() as f32 - 8.0 * rng.bit() as f32;
+                Complex32::new(l(), l()) / 42f32.sqrt()
+            });
+        }
+        out.reverse();
+        out
+    }
+
+    /// The next symbol at 48 kHz with its guard interval; nothing for a channel that the mode doesn't have.
+    pub fn symbol(&mut self) -> Vec<Complex32> {
+        let sp = self.station.mode.spec();
+        let so = self.station.occupancy as usize;
+        let Some((lo, hi)) = sp.band[so] else { return Vec::new() };
+        let (frame, s) = (self.symbols / sp.symbols, self.symbols % sp.symbols);
+        self.symbols += 1;
+        if s == 0 {
+            self.fac = fac_points(&self.station.fac(frame));
+            if frame % 3 == 0 {
+                self.sdc = self.station.sdc_points(frame / 3);
+                self.msc = self.cells(frame / 3);
+            }
+        }
+        let mut x = vec![Complex32::default(); sp.nu];
+        for k in lo..=hi {
+            let at = |order: &[(usize, i32)]| order.iter().position(|&c| c == (s, k)).unwrap_or(0);
+            x[k.rem_euclid(sp.nu as i32) as usize] = match sp.cell(so, frame % 3, s, k) {
+                Cell::Off => continue,
+                Cell::Pilot(p) => p,
+                Cell::Fac => self.fac[at(&self.fac_order)],
+                Cell::Sdc => self.sdc[at(&self.sdc_order)],
+                Cell::Msc => self.msc.pop().unwrap_or_default(),
+            };
+        }
+        self.ifft.process(&mut x);
+        let scale = 1.0 / (sp.nu as f32).sqrt();
+        x[sp.nu - sp.ng..].iter().chain(&x).map(|v| v * scale).collect()
+    }
+}
+
+/// The demo's station: a made-up broadcaster on short wave with a programme and a data service. It plays `stream`.
+pub fn demo(stream: Option<Stream>) -> Station {
     Station {
         mode: Mode::B,
         occupancy: 3,
         msc_16qam: false,
         sdc_16qam: true,
         short_interleaving: false,
+        protection: (0, 0),
         services: vec![
-            SynthService { id: 0xD0_0001, label: "Demo World", audio: true, language: 5, descriptor: 1 },
-            SynthService { id: 0xD0_0002, label: "Demo Music", audio: true, language: 5, descriptor: 10 },
+            SynthService { id: 0xD0_0001, label: "Demo World", audio: true, language: 5, descriptor: 10, stream },
+            SynthService { id: 0xD0_0002, label: "Demo Text", ..Default::default() },
         ],
     }
 }
@@ -1376,7 +1562,9 @@ pub fn synth_capture(fs: f64, offset_hz: f64, seconds: f64, seed: u64) -> Vec<u8
         let mut g = || (0..12).map(|_| rng.bit() as f32).sum::<f32>() - 6.0;
         *v = Complex32::new(g(), g()) * 3.0;
     }
-    add(&mut x, fs, offset_hz, &demo(), 22.0, seed);
+    // coded as what the demo plays, of which a capture reads nothing
+    let stream = Stream { info: crate::drm_aac::STREAM, strong: 0, frames: vec![vec![0; 850]] };
+    add(&mut x, fs, offset_hz, &demo(Some(stream)), 22.0, seed);
     x.iter().flat_map(|v| [v.re.round().clamp(-127.0, 127.0) as i8 as u8, v.im.round().clamp(-127.0, 127.0) as i8 as u8]).collect()
 }
 
@@ -1397,7 +1585,7 @@ pub fn add(x: &mut [Complex32], fs: f64, offset_hz: f64, station: &Station, db: 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     struct Noise(u64);
@@ -1412,7 +1600,7 @@ mod tests {
     }
 
     /// The air between: an echo, a clock `ppm` fast, a frequency error and noise.
-    fn air(x: &[Complex32], cfo: f64, ppm: f64, echo: (usize, f32), snr_db: f32, seed: u64) -> Vec<Complex32> {
+    pub(crate) fn air(x: &[Complex32], cfo: f64, ppm: f64, echo: (usize, f32), snr_db: f32, seed: u64) -> Vec<Complex32> {
         let e: Vec<Complex32> = (0..x.len()).map(|i| x[i] + if i >= echo.0 { x[i - echo.0] * echo.1 } else { Complex32::default() }).collect();
         let r = 1.0 + ppm * 1e-6;
         let n = ((e.len() - 2) as f64 / r) as usize;
@@ -1434,16 +1622,17 @@ mod tests {
         y
     }
 
-    fn station(mode: Mode, occupancy: u8, sdc_16qam: bool) -> Station {
+    pub(crate) fn station(mode: Mode, occupancy: u8, sdc_16qam: bool) -> Station {
         Station {
             mode,
             occupancy,
             msc_16qam: false,
             sdc_16qam,
             short_interleaving: false,
+            protection: (0, 1),
             services: vec![
-                SynthService { id: 0x4A_1234, label: "Fictive Radio", audio: true, language: 7, descriptor: 3 },
-                SynthService { id: 0x4A_1235, label: "Fictive Data", audio: false, language: 0, descriptor: 2 },
+                SynthService { id: 0x4A_1234, label: "Fictive Radio", audio: true, language: 7, descriptor: 3, stream: None },
+                SynthService { id: 0x4A_1235, label: "Fictive Data", descriptor: 2, ..Default::default() },
             ],
         }
     }
@@ -1522,7 +1711,7 @@ mod tests {
             let d = Described::read(&data);
             assert_eq!(d.labels[0].as_deref(), Some("Fictive Radio"));
             assert_eq!(d.labels[1].as_deref(), Some("Fictive Data"));
-            assert_eq!(d.audio[0].and_then(|a| a.codec()), Some("HE-AAC v2"));
+            assert_eq!(d.audio[0].as_ref().and_then(|a| a.codec()), Some("HE-AAC v2"));
         }
     }
 

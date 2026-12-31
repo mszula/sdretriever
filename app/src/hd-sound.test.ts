@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HdQueue } from "./radio/hd-queue.ts";
-import type { DabCodec } from "./radio/protocol.ts";
+import type { SoundCodec } from "./radio/protocol.ts";
 import { noWasm } from "./testing/worker-host.ts";
 
 const RATE = 1000;
@@ -93,7 +93,7 @@ test("its sound comes out in stereo at the rate that was asked for", { skip: noW
     },
   });
   const codec = (channels: number) =>
-    ({ kind: "aac", codec: "mp4a.40.5", name: "HDC", sample_rate: 44_100, channels, description: [19, 144], frame_samples: 2048 }) as DabCodec;
+    ({ kind: "aac", codec: "mp4a.40.5", name: "HDC", sample_rate: 44_100, channels, description: [19, 144], frame_samples: 2048 }) as SoundCodec;
   const frames = (n: number) => [new Uint8Array(3 * n).fill(1), new Uint32Array(n).fill(3)] as const;
   const out: number[] = [];
   const s = new HdSound(47_500, (part) => out.push(...part));

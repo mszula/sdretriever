@@ -95,6 +95,9 @@ is counted twice.
 - `copy.ts` reads the JSON export back. It only adds, and doesn't trust the file, which may be somebody else's.
 - `kept.ts` keeps recordings of IQ, in a database of their own, and `kinds.ts` one of each kind of signal if the user
   wants that. `radio/recent.ts` holds the last 20 seconds of a stream.
+- `audio.ts` plays samples, from whichever radio they come. Coded sound is decoded in the radio's worker through
+  WebCodecs (`radio/coded-sound.ts`), except xHE-AAC, which only a media element plays (`element-sound.ts`, `mp4.ts`):
+  its samples come back to the page and go the same way.
 - `gps.ts` and `nmea.ts`: the position, from the browser or a USB receiver, only when the user turns it on.
 - `components/`: the interface. `locales/`: translations, checked by `i18n.test.ts`. `styles/`: the CSS.
 - `router.ts`: the addresses. The landing page is at `/` and in one language at `/de/`, `/pl/`…, the app at `/app`.
@@ -110,7 +113,8 @@ is counted twice.
 - `app/tools/crate-licences.ts` collects the licences of the crates for `licences.txt`.
 - `app/src/updates.ts`: when a new version replaces the one a page runs. It waits until no tab has a radio, because a
   page may load a part of itself at any time and the files of its version have to stay until then.
-- `scripts/dab_demo_clip.py` and `tv_demo_clip.py` make the demo's DAB audio and television clips with ffmpeg.
+- `scripts/dab_demo_clip.py`, `drm_demo_clip.py` and `tv_demo_clip.py` make the demo's DAB and DRM audio and television
+  clips with ffmpeg.
 - `scripts/hdc_test_clip.py` makes the frames of HE-AAC that the tests of `hdc.rs` read, with macOS's own encoder.
 
 `app/src/dsp/pkg/` (`npm run dsp`) and `app/src/rtl433/` (`npm run rtl433`) are generated and not versioned.

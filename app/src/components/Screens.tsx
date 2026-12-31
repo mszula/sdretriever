@@ -11,7 +11,7 @@ import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr.ts";
 import { hdPrograms, hdStations } from "../hdradio.ts";
-import { drmName, serviceName } from "../drm.ts";
+import { drmName, drmPlayable, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
 import { auracastFacts, auracastIdentity, isAuracast } from "../auracast.ts";
 import { guideOf, guideTime, onNow } from "../epg.ts";
@@ -22,7 +22,7 @@ import { ago, clock, num, tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { SeenNetwork } from "../inventory.ts";
 import { hasOwnPage, ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
-import { dabSettings, guessMode, settingsFor } from "../listen.ts";
+import { dabSettings, drmSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
@@ -153,7 +153,7 @@ function useChannelRow() {
     name,
     lead: (
       <PlayKey
-        playing={!!listening && !["dab", "air"].includes(listening.settings.mode) && plays(listening.freqHz, e, mode === "wfm" ? 150e3 : 5e3)}
+        playing={!!listening && !["dab", "drm", "air"].includes(listening.settings.mode) && plays(listening.freqHz, e, mode === "wfm" ? 150e3 : 5e3)}
         name={name}
         disabled={!store.canListen(shownFreq(e))}
         onPlay={() => store.listen(shownFreq(e), settingsFor(mode), e.emitter?.id)}
@@ -163,8 +163,35 @@ function useChannelRow() {
   });
 }
 
+/** A DRM station with a key that plays its first service, or stops whichever plays. */
+function useDrmRow() {
+  const { listening: l } = useStore();
+  return (e: Entry): Row => {
+    const d = e.identity!.drm!;
+    const hz = shownFreq(e);
+    const name = e.emitter?.label || drmName(d) || freqText(hz);
+    const here = l?.settings.mode === "drm" && plays(l.freqHz, e, 1e3) ? l : null;
+    const [first] = drmPlayable(d.services);
+    return {
+      ...rowOf(e),
+      name,
+      sub: here?.drm?.text || d.services.map(serviceName).filter((n) => n !== name).join(", ") || undefined,
+      lead: first && (
+        <PlayKey
+          playing={!!here}
+          name={name}
+          disabled={!store.canListen(hz)}
+          onPlay={() => store.listen(hz, drmSettings(d.bandwidth_hz, first.id), e.emitter?.id)}
+          onStop={() => void store.endListening()}
+        />
+      ),
+    };
+  };
+}
+
 function RadioSummary({ entries, selected }: Props) {
   const channel = useChannelRow();
+  const drmRow = useDrmRow();
   const fm = entries.filter((e) => e.identity?.class.startsWith("fm_broadcast")).sort(byFreq);
   const dab = entries.filter((e) => e.identity?.class === "ofdm_dab" || e.identity?.class === "dab").sort(byFreq);
   const am = entries.filter((e) => e.identity?.class === "am_broadcast").sort(byFreq);
@@ -199,13 +226,8 @@ function RadioSummary({ entries, selected }: Props) {
       )}
       {drm.length > 0 && (
         <Part title="DRM" note={trn(drm.length, "{n} station", "{n} stations")}>
-          <Rows
-            selected={selected}
-            items={drm.map((e) => {
-              const name = e.emitter?.label || drmName(e.identity!.drm!) || freqText(shownFreq(e));
-              return { ...rowOf(e), name, sub: e.identity!.drm!.services.map(serviceName).filter((n) => n !== name).join(", ") || undefined };
-            })}
-          />
+          <CannotPlay entries={drm} />
+          <Rows selected={selected} items={drm.map(drmRow)} />
         </Part>
       )}
       {cdr.length > 0 && (

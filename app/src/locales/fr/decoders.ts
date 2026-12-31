@@ -1059,4 +1059,6 @@ export const decoders: Dict = {
   "Reveal": "Révéler",
   "Waiting for page {n}…": "En attente de la page {n}…",
   "Subtitles": "Sous-titres",
+  "Looking for the DRM signal…": "Recherche du signal DRM…",
+  "This browser can't play xHE-AAC.": "Ce navigateur ne lit pas le xHE-AAC.",
 };

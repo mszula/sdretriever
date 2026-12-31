@@ -20,6 +20,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Its picture, in colour for PAL and NTSC, and its sound | `picture.rs` | `picture -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ OUT` writes the last picture and the sound |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
+| The sound of a DRM service, live, and its text message | `drm_live.rs`, `drm_msc.rs`, `drm_audio.rs`, `drm_aac.rs`, `aac_codes.rs` | `drm_listen -- FILE.cs8 FS OFFSET_HZ [OUT]` writes the frames for the browser's decoder |
 | CDR, China's digital radio in the FM band, beside an analogue station or alone (modes 1 to 3): the network's name, ID, country and frequencies, the neighbouring networks' frequencies, the programmes with their IDs, audio coding and language, modulation, code rate | `cdr.rs`, `cdr_fec.rs` | `cdr -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 | HD Radio, the digital sidebands of FM stations in North America: the station's name, slogan and message, emergency alerts, the programmes with their types and the artist and title of what they play, and their sound | `hdradio.rs`, `hdc.rs` | `hdradio -- FILE.cs8 FS [OFFSET_HZ [PROGRAM OUT.aac]]` (`.cu8` too) |
 | Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz), ALS162 (162 kHz), e-CzasPL (225 kHz), and DCF49 (129.1 kHz), HGA22 (135.6 kHz) and DCF39 (139 kHz) of EFR: the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs`, `efr.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
@@ -357,10 +358,38 @@ parameters give the occupancy, so the SDC, in the first symbols of every third f
 or 16-QAM, the latter decoded level by level, with a CRC-16. A lone FAC block counts only when an SDC block bears it
 out: 1 in 256 noises passes a CRC-8. The SDC's data entities give the labels (type 1) and how the audio is coded (type
 9). A station spreads what does not fit in one SDC block over several super frames of 1.2 s, and the app keeps what each
-capture read. The audio itself (AAC or xHE-AAC in the MSC) is not decoded, and neither is mode E, DRM+ on VHF. DRM has
-been checked on synthetic signals in every mode and occupancy, through an echo, a clock 100 ppm off, a frequency error
-and noise down to about 2 dB over the whole 48 kHz, and beside an AM station 15 dB stronger, and on recordings of three
-real stations, one of them only 12 dB over the noise.
+capture read. Mode E, DRM+ on VHF, is not read. DRM has been checked on synthetic signals in every mode and occupancy,
+through an echo, a clock 100 ppm off, a frequency error and noise down to about 2 dB over the whole 48 kHz, and beside
+an AM station 15 dB stronger, and on recordings of three real stations, one of them only 12 dB over the noise.
+
+While somebody listens to a DRM station, `drm_live.rs` follows its symbols one by one: the timing by the guard interval,
+the frequency by the pilot tones, the channel by the gain references of the last few symbols. `drm_msc.rs` puts the
+cells of the main service channel back in order (interleaved over one super frame's part or over five, 2 s), decodes
+their constellation level by level (4, 16 or 64-QAM) and gives each stream its bytes, those with the stronger
+protection first. Hierarchical modulation (HMsym and HMmix) is not decoded; no recording at hand uses it.
+`drm_audio.rs` finds the audio frames in the super frames and puts the text message together. Every frame has a CRC,
+and one that fails it is silence for as long as it would have lasted.
+
+- xHE-AAC goes to the browser as it is, with the configuration from the SDC. The stations in our recordings send in their
+  frames an extension (a fill element) that their configuration doesn't declare, so the configuration is written with
+  one; without it the system's decoder on a Mac refuses all their frames. Chrome 159 on a Mac claims to decode xHE-AAC
+  through WebCodecs and then fails on every frame, but its media element plays the same frames, so the page gives them
+  to one (`element-sound.ts`). The element falls silent a little before a hole and needs about 0.3 s after it, so a weak
+  station loses more than its broken frames. Where the browser has no decoder for it, as on Linux, the key says so.
+- AAC in DRM is a kind of its own, which no browser decodes: 960 samples a frame, the Huffman codes of the spectrum in
+  another order (HCR) and with other escape tables (VCB11), SBR written backwards at the end. `drm_aac.rs` reads such a
+  frame and writes the same spectrum and SBR again as plain AAC-LC, as DAB+ has it, for WebCodecs. A frame whose
+  spectrum doesn't come out even is silence, and a broken SBR is left out. Stations that follow the standard's older
+  editions, whose parametric stereo is not MPEG's, play in mono.
+- Opus, CELP and HVXC are not decoded.
+
+The sound was checked on two public recordings of xHE-AAC stations, which hold five signals between them. Two are strong
+(20 and 31 dB over the errors): 636 of 641 audio frames passed the CRC. Two are weak (4 to 11 dB): 261 of 945. One
+below 6 dB gave none. All 897 frames that passed were decoded by the system's decoder on a Mac. No recording of an AAC
+station was at hand. There the way from DRM's order to plain AAC was checked on the output of a real encoder, in mono,
+stereo, with SBR and with parametric stereo, brought to DRM's order and back: two decoders gave the same samples for
+both. The rest is checked on synthetic stations in every mode, through noise, a frequency error, a clock that is off,
+and a gap.
 
 CDR (GY/T 268.1 and 268.2, system H of ITU-R BS.1114) is OFDM in the FM band. A station sends it in two bands of 50 or
 100 kHz, at both edges of its analogue neighbour's channel or in place of it. Every 160 ms comes a beacon, a known

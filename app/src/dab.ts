@@ -2,7 +2,7 @@
 import { position } from "./dsc.ts";
 import { num, tr } from "./i18n.ts";
 import { compass, formatDistance, offset } from "./locate.ts";
-import type { DabCodec, DabService, DabWarning } from "./radio/protocol.ts";
+import type { DabService, DabWarning, SoundCodec } from "./radio/protocol.ts";
 import type { Listening } from "./store.ts";
 
 export function dabKind(kind: DabService["kind"]): string {
@@ -29,7 +29,7 @@ export function dabStation(l: Listening): string | null {
 }
 
 /** "HE-AAC v2, 48 kHz, stereo, 64 kb/s". */
-export function codecText(c: DabCodec, bitrateKbps?: number | null): string {
+export function codecText(c: SoundCodec, bitrateKbps?: number | null): string {
   return [c.name, `${num(c.sample_rate / 1e3, 0)} kHz`, c.channels > 1 ? tr("stereo") : tr("mono"), bitrateKbps ? `${bitrateKbps} kb/s` : null]
     .filter(Boolean)
     .join(", ");

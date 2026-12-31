@@ -2,7 +2,7 @@
 // (rds.worker.ts): frames of AAC (dsp/src/hdc.rs) to the browser's own decoder, and out in stereo at the rate of the FM
 // sound whose place it takes, so that the player and a recording go on when one follows the other.
 import { Resampler } from "../dsp/pkg/sdretriever_dsp.js";
-import type { DabCodec } from "./protocol.ts";
+import type { SoundCodec } from "./protocol.ts";
 
 export class HdSound {
   /** Why the browser can't decode it. */
@@ -22,7 +22,7 @@ export class HdSound {
   }
 
   /** Frames end to end, told apart by their `lengths`. */
-  push(frames: Uint8Array, lengths: Uint32Array, codec: DabCodec) {
+  push(frames: Uint8Array, lengths: Uint32Array, codec: SoundCodec) {
     if (codec.channels !== this.channels) this.close();
     let at = 0;
     for (const n of lengths) {
@@ -32,7 +32,7 @@ export class HdSound {
     }
   }
 
-  private decode(data: Uint8Array, codec: DabCodec) {
+  private decode(data: Uint8Array, codec: SoundCodec) {
     if (typeof AudioDecoder === "undefined") {
       this.error = "WebCodecs";
       return;
@@ -45,7 +45,7 @@ export class HdSound {
     }
   }
 
-  private open(codec: DabCodec) {
+  private open(codec: SoundCodec) {
     this.close();
     this.channels = codec.channels;
     this.decoder = new AudioDecoder({
