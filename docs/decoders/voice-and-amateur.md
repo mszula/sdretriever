@@ -355,6 +355,12 @@ recordings here. The monitor goes from band to band, 2 m first, 15 s on each, an
 recognition, a second and a half of an FM channel is enough for the modes with a line in less than 0.38 s, and for some of
 the slower ones; single sideband is left to the monitor. Nobody has tried it on a picture from the air yet.
 
+A few small satellites send pictures too, most of them on 437 MHz, where their speed moves the carrier by up to 11 kHz: more
+than a voice channel has room for. So a channel listened to for a satellite is 48 kHz wide at first, and a filter as wide as
+FM needs goes after the place with the most power. On synthetic passes, one rising over the horizon and one overhead
+(150 Hz a second), the picture comes whole at 9 dB in 12.5 kHz. The list of passes has the satellites whose pictures the
+stations of SatNOGS received in December 2026.
+
 Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
 frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the
 discriminator, the bit clock from transitions, descrambles, and hands the bits to the HDLC reader that APRS uses. A

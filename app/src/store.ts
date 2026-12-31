@@ -4413,8 +4413,8 @@ class Store {
 
   /** The satellite followed, if the session it opened is still on. */
   passingNow(): Passing | null {
-    const { passing: p, meteor, aprs, listening } = this.snap;
-    const on = p && [meteor, aprs, listening].some((x) => x?.radio === p.radio && x.freqHz === p.hz);
+    const { passing: p, meteor, aprs, listening, sstv } = this.snap;
+    const on = p && ([meteor, aprs, listening].some((x) => x?.radio === p.radio && x.freqHz === p.hz) || (sstv?.radio === p.radio && sstv.moreHz === p.hz));
     return on ? p : null;
   }
 
@@ -4423,9 +4423,10 @@ class Store {
     const s = pass.satellite;
     if (s.use === "pictures") this.followMeteor(hz, undefined, s.name);
     else if (s.use === "packets") this.listenAprs(hz);
+    else if (s.use === "sstv") this.receiveSstv(hz);
     else this.listen(this.shifted(s, Date.now()), { ...settingsFor("nfm"), squelch: "off" });
-    const { meteor, aprs, listening } = this.snap;
-    const session = s.use === "pictures" ? meteor : s.use === "packets" ? aprs : listening;
+    const { meteor, aprs, listening, sstv } = this.snap;
+    const session = { pictures: meteor, packets: aprs, voice: listening, sstv: sstv && { radio: sstv.radio, freqHz: hz } }[s.use];
     if (!session) return;
     this.set({ passing: { id: s.id, radio: session.radio, hz: session.freqHz, set: pass.set, since: Date.now() } });
     this.watchPasses();
@@ -4439,6 +4440,7 @@ class Store {
       if (byUser) this.passesEnded.push({ id: p.id, set: p.set });
       if (this.snap.meteor?.radio === p.radio) this.endMeteor();
       else if (this.snap.aprs?.radio === p.radio) this.endAprs();
+      else if (this.snap.sstv?.radio === p.radio) this.endSstv();
       else void this.endListening();
     }
     this.watchPasses();

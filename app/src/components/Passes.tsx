@@ -34,7 +34,11 @@ const USES = {
   get pictures() { return tr("pictures of the Earth"); },
   get packets() { return tr("radio amateurs' packets"); },
   get voice() { return tr("radio amateurs talking"); },
+  get sstv() { return tr("pictures sent as sound"); },
 };
+/** What a radio has to be able to do for each, and the look of its row. */
+const NEEDS = { pictures: "meteor", packets: "aprs", voice: "listen", sstv: "sstv" } as const;
+const KINDS = { pictures: "tetra", packets: "sensor", voice: "am", sstv: "tetra" } as const;
 
 function Where() {
   const { geo, passes } = useStore();
@@ -71,10 +75,9 @@ function PassList({ now }: { now: number }) {
     const s = p.satellite;
     const on = passing?.id === s.id && p.rise < now;
     const look = p.rise < now ? lookNow(snap.passes.elements, s.id, place, now) : null;
-    const f = s.use === "pictures" ? "meteor" : s.use === "packets" ? "aprs" : "listen";
     return {
       key: `${s.id}-${Math.round(p.top / 600_000)}`,
-      kind: s.use === "pictures" ? "tetra" : s.use === "packets" ? "sensor" : "am",
+      kind: KINDS[s.use],
       ink: "air",
       now: on,
       name: s.name,
@@ -82,7 +85,7 @@ function PassList({ now }: { now: number }) {
         ? tr("now {deg}° high to the {direction}, sets at {time}", { deg: num(Math.max(0, look.el)), direction: compass(look.az), time: clock(p.set) })
         : [`${clock(p.rise)}–${clock(p.set)}`, tr("{from} → {to}, up to {deg}°", { from: compass(p.riseAz), to: compass(p.setAz), deg: num(p.el) }), USES[s.use]].join(", "),
       side: look ? freqText(s.hz) : wait(p.rise - now),
-      lead: look && look.el > HEARD_DEG && (on || store.canDo(f, s.hz)) && (
+      lead: look && look.el > HEARD_DEG && (on || store.canDo(NEEDS[s.use], s.hz)) && (
         <Key light on={on} icon={on ? "stop" : "play"} className="lead-key" aria-label={on ? tr("Stop receiving") : tr("Receive {name}", { name: s.name })} onClick={() => (on ? store.endPass() : store.followPass(p))} />
       ),
     };
@@ -149,6 +152,11 @@ export function PassesSection() {
       {passing && snap.aprs?.radio === passing.radio && (
         <p>
           {trn(snap.aprs.packets, "{n} packet:", "{n} packets:")} <PageLink id="voice" />
+        </p>
+      )}
+      {passing && snap.sstv?.radio === passing.radio && (
+        <p>
+          {trn(snap.sstv.summary.pictures.length, "{n} picture:", "{n} pictures:")} <PageLink id="voice" />
         </p>
       )}
       {me?.picture && <LivePicture picture={me.picture} alt={tr("Picture from a weather satellite")} />}

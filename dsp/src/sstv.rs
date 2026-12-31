@@ -757,6 +757,7 @@ struct Channel {
     middle_hz: f64,
     way: Way,
     narrow: Narrow,
+    chase: Option<Chase>,
     last: Complex32,
     sound: Mixer,
     filter: ComplexDecimator,
@@ -771,18 +772,114 @@ struct Channel {
 const FM_RATE: f64 = 24_000.0;
 const SSB_RATE: f64 = 16_000.0;
 
+/// How fast a satellite in a low orbit comes or goes at most, against the speed of light.
+const FASTEST: f64 = 2.7e-5;
+/// Doppler that an FM channel has room for as it is.
+const ROOM_HZ: f64 = 4000.0;
+/// What an FM channel takes around its carrier, each way.
+const CARRIER_HZ: f64 = 7000.0;
+
+/// Goes after the carrier of a satellite, which its speed moves about by more than an FM channel is wide.
+struct Chase {
+    reach: f64,
+    fft: Arc<dyn Fft<f32>>,
+    /// The mean power by frequency, and what came since the last spectrum.
+    power: Vec<f32>,
+    block: Vec<Complex32>,
+    /// Where the carrier is, from the middle of the channel; none before there was one.
+    at: Option<f64>,
+    turn: f64,
+    narrow: ComplexDecimator,
+}
+
+impl Chase {
+    const RATE: f64 = 2.0 * FM_RATE;
+    const N: usize = 1024;
+
+    fn new(reach: f64) -> Self {
+        Self {
+            reach,
+            fft: FftPlanner::new().plan_fft_forward(Self::N),
+            power: vec![0.0; Self::N],
+            block: Vec::new(),
+            at: None,
+            turn: 0.0,
+            narrow: ComplexDecimator::new(lowpass(65, CARRIER_HZ + 2000.0, Self::RATE), 2),
+        }
+    }
+
+    fn process(&mut self, x: &[Complex32]) -> Vec<Complex32> {
+        let mut out = Vec::new();
+        for part in x.chunks(Self::N) {
+            self.look(part);
+            let step = self.at.unwrap_or(0.0) / Self::RATE;
+            let turned: Vec<Complex32> = part
+                .iter()
+                .map(|v| {
+                    self.turn = (self.turn - step).fract();
+                    v * Complex32::from_polar(1.0, (TAU * self.turn) as f32)
+                })
+                .collect();
+            self.narrow.process(&turned, &mut out);
+        }
+        out
+    }
+
+    /// The carrier is in the middle of the stretch as wide as a channel that has the most power.
+    fn look(&mut self, part: &[Complex32]) {
+        self.block.extend_from_slice(part);
+        if self.block.len() < Self::N {
+            return;
+        }
+        let mut x: Vec<Complex32> = self.block.drain(..).take(Self::N).collect();
+        self.fft.process(&mut x);
+        for (p, v) in self.power.iter_mut().zip(&x) {
+            *p += (v.norm_sqr() - *p) * 0.08;
+        }
+        let bin = Self::RATE / Self::N as f64;
+        let power = |hz: f64| self.power[((hz / bin).round() as i64).rem_euclid(Self::N as i64) as usize] as f64;
+        let (reach, half) = ((self.reach / bin) as i64, (CARRIER_HZ / bin) as i64);
+        let sum = |k: i64| (k - half..=k + half).map(|i| power(i as f64 * bin)).sum::<f64>();
+        let (mut now, mut sums) = (sum(-reach), Vec::new());
+        for k in -reach..=reach {
+            sums.push(now);
+            now += power((k + half + 1) as f64 * bin) - power((k - half) as f64 * bin);
+        }
+        let best = (0..sums.len()).max_by(|&a, &b| sums[a].total_cmp(&sums[b])).unwrap() as i64 - reach;
+        // the noise is what the emptiest places have; the weight of what stands over it is the carrier's middle
+        let mut floor: Vec<f64> = (-reach - half..=reach + half).map(|k| power(k as f64 * bin)).collect();
+        floor.sort_by(f64::total_cmp);
+        let floor = floor[floor.len() / 4];
+        let over = |k: i64| (power(k as f64 * bin) - floor).max(0.0);
+        let all: f64 = (best - half..=best + half).map(over).sum();
+        if all < 1.5 * floor * (2 * half + 1) as f64 {
+            return;
+        }
+        let middle = (best - half..=best + half).map(|k| k as f64 * bin * over(k)).sum::<f64>() / all;
+        // a new transmission begins where it is, one that goes on moves slowly
+        self.at = Some(match self.at {
+            Some(at) if (at - middle).abs() < 2500.0 => at + (middle - at) * 0.1,
+            _ => middle,
+        });
+    }
+}
+
 impl Channel {
-    fn new(fs: f64, center_hz: f64, middle_hz: f64, way: Way) -> Self {
+    /// `far`: how far off its middle an FM channel's carrier may be, Hz.
+    fn new(fs: f64, center_hz: f64, middle_hz: f64, way: Way, far: f64) -> Self {
         let side = match way {
             Way::Fm => 0.0,
             Way::Usb => MIDDLE_HZ,
             Way::Lsb => -MIDDLE_HZ,
         };
         let (narrow, rate, reach) = if way == Way::Fm { (FM_RATE, RATE, 75.0) } else { (SSB_RATE, SSB_RATE, DIALS_HZ) };
+        let chase = (way == Way::Fm && far > ROOM_HZ).then(|| Chase::new(far));
+        let narrow = if chase.is_some() { Chase::RATE } else { narrow };
         Self {
             middle_hz,
             way,
             narrow: Narrow::new(fs, middle_hz + side - center_hz, narrow as usize, 0.0),
+            chase,
             last: Complex32::default(),
             sound: Mixer::new(MIDDLE_HZ, FM_RATE),
             filter: ComplexDecimator::new(lowpass(129, 1.4 * HALF_HZ, FM_RATE), (FM_RATE / RATE) as usize),
@@ -820,7 +917,10 @@ impl Channel {
 
     fn push(&mut self, iq: &[Complex32], next: &mut u32) {
         self.narrow.push(iq);
-        let x = std::mem::take(&mut self.narrow.stream);
+        let mut x = std::mem::take(&mut self.narrow.stream);
+        if let Some(chase) = &mut self.chase {
+            x = chase.process(&x);
+        }
         match self.way {
             Way::Fm => self.sound_of(&x),
             Way::Usb => self.stream.extend(x),
@@ -856,10 +956,10 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Every channel for pictures that a stream has, and `more_hz` in FM.
+    /// Every channel for pictures that a stream has, and `more_hz` in FM, which may be a satellite's.
     pub fn new(fs: f64, center_hz: f64, more_hz: Option<f64>) -> Self {
         let more = more_hz.filter(|hz| !CHANNELS.iter().any(|c| c.1 == Way::Fm && (c.0 - hz).abs() < 6e3)).map(|hz| (hz, Way::Fm));
-        let channels = CHANNELS.into_iter().chain(more).filter(|&(hz, way)| Channel::fits(fs, center_hz, hz, way)).map(|(hz, way)| Channel::new(fs, center_hz, hz, way)).collect();
+        let channels = CHANNELS.into_iter().chain(more).filter(|&(hz, way)| Channel::fits(fs, center_hz, hz, way)).map(|(hz, way)| Channel::new(fs, center_hz, hz, way, if more == Some((hz, way)) { FASTEST * hz } else { 0.0 })).collect();
         Self { fs, samples: 0, channels, next: 0, done: VecDeque::new(), summary: Summary::default() }
     }
 
@@ -926,7 +1026,7 @@ const TONE: f32 = 0.6;
 /// Whether an FM channel carries a picture: a sound that is one tone from black to white and nothing else, broken by pulses
 /// as long and as far apart as one of the modes has them, each of them there.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
-    let mut c = Channel::new(fs, 0.0, offset_hz, Way::Fm);
+    let mut c = Channel::new(fs, 0.0, offset_hz, Way::Fm, 0.0);
     c.narrow.push(iq);
     let x = std::mem::take(&mut c.narrow.stream);
     c.sound_of(&x);
@@ -1215,6 +1315,32 @@ mod tests {
         assert!(off < 25.0, "{off}");
         let q = close(&l.picture(p.id).unwrap(), &sent, 320, 0);
         assert!(q > 18.0, "{q}");
+    }
+
+    /// From satellites on 437 MHz: one that comes up over the horizon, and one that passes overhead.
+    #[test]
+    fn with_doppler() {
+        let fs = 96e3;
+        for (name, from, slide) in [("Robot 36", 10.6e3, -60.0), ("Robot 36", 3.0e3, -150.0), ("Martin M1", -7.5e3, -25.0)] {
+            let mode = mode_of(name).unwrap();
+            let sent = view(mode.width, mode.height);
+            let mut t = Transmitter::new(Sender::new(mode, sent.clone(), 1.0001), Way::Fm, fs, 20e3, 2.0, 1e6);
+            let mut l = Listener::new(fs, 437.605e6, Some(437.625e6));
+            let mut turn = 0f64;
+            for k in 0..(t.sender.seconds() + 10.0) as u64 * 4 {
+                let mut x = t.next((fs / 4.0) as usize);
+                for (i, v) in x.iter_mut().enumerate() {
+                    turn = (turn + (from + slide * (k as f64 / 4.0 + i as f64 / fs)) / fs).fract();
+                    *v *= Complex32::from_polar(1.0, (TAU * turn) as f32);
+                }
+                add_noise(&mut x, noise_at(9.0, 12.5e3, fs), k + 3);
+                l.push(&x);
+            }
+            let p = only(&l);
+            assert_eq!((p.mode, p.header, p.over, p.rows, p.hz), (name, true, true, mode.height, 437.625e6), "{from}");
+            let q = close(&l.picture(p.id).unwrap(), &sent, mode.width, 0);
+            assert!(q > 17.0, "{name} from {from}: {q}");
+        }
     }
 
     /// In single sideband the dial is off, and one sideband is the other way round.

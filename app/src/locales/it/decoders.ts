@@ -960,4 +960,6 @@ export const decoders: Dict = {
   "Warnings, forecasts and distress alerts that satellites send to ships on the open sea as text.": "Avvisi, previsioni e allarmi di soccorso che i satelliti inviano come testo alle navi in mare aperto.",
   "Satellite broadcasts to ships (SafetyNET)": "Messaggi via satellite alle navi (SafetyNET)",
   "Monitor SafetyNET": "Ascolta SafetyNET",
+  "pictures sent as sound": "immagini inviate come suono",
+  "{n} picture:": { one: "{n} immagine:", other: "{n} immagini:" },
 };

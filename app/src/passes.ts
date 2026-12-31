@@ -12,17 +12,24 @@ export type Satellite = {
   hz: number;
   /** Another frequency it may be on instead. */
   otherHz?: number;
-  /** What is received: pictures (Meteor's LRPT), radio amateurs' packets (APRS) or their voices in FM. */
-  use: "pictures" | "packets" | "voice";
+  /** What is received: pictures (Meteor's LRPT), radio amateurs' packets (APRS), their voices in FM, or pictures that a
+   *  satellite of theirs sends as sound (SSTV). */
+  use: "pictures" | "packets" | "voice" | "sstv";
 };
 
-/** The ones the app can receive that the SatNOGS database of transmitters listed as active on 2026-12-30. */
+/** The ones the app can receive that the SatNOGS database of transmitters listed as active on 2026-12-30; of those with
+ *  SSTV, the ones whose pictures its stations received that month. */
 export const SATELLITES: Satellite[] = [
   { id: 57166, name: "Meteor-M N2-3", hz: 137.9e6, otherHz: 137.1e6, use: "pictures" },
   { id: 59051, name: "Meteor-M N2-4", hz: 137.9e6, otherHz: 137.1e6, use: "pictures" },
   { id: 25544, name: "ISS", hz: 145.825e6, use: "packets" },
   { id: 27607, name: "SO-50", hz: 436.795e6, use: "voice" },
   { id: 43017, name: "AO-91", hz: 145.96e6, use: "voice" },
+  { id: 57172, name: "UmKA-1", hz: 437.625e6, use: "sstv" },
+  { id: 59112, name: "SONATE-2", hz: 145.88e6, use: "sstv" },
+  { id: 67287, name: "Luca", hz: 437.18e6, use: "sstv" },
+  { id: 67290, name: "SakhaCube-Cholbon", hz: 437.35e6, use: "sstv" },
+  { id: 67291, name: "QMR-KWT 2", hz: 436.95e6, use: "sstv" },
 ];
 
 export const satellite = (id: number): Satellite | undefined => SATELLITES.find((s) => s.id === id);
@@ -93,7 +100,7 @@ export function madeUp(id: number, place: Place, at: number): Elements {
 
 /** The demo's satellites, the first over the place in two minutes and the others later. */
 export const madeUpSky = (place: Place, now: number): Elements[] =>
-  SATELLITES.map((s, k) => madeUp(s.id, place, now + [2, 50, 24, 160, 250][k] * 60_000));
+  SATELLITES.map((s, k) => madeUp(s.id, place, now + [2, 50, 24, 160, 250, 130, 210, 320, 340, 380][k] * 60_000));
 
 export type SatellitePass = Pass & { satellite: Satellite };
 
