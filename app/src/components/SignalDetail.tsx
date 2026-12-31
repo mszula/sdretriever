@@ -23,7 +23,8 @@ import { isLora, mergeMessage } from "../lora.ts";
 import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
-import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
+import { oddCells, oddityText } from "../odd-cells.ts";
+import { arfcnOf, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell, umtsBand, umtsCellName } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
 import { audible, channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
@@ -125,6 +126,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const named = !!(emitter?.label || emitter?.note);
   const rhythm = emitter && rhythmFor(emitter);
   const drones = dronesOf([entry]);
+  const odd = emitter && (identity?.gsm || identity?.lte) ? oddCells([...store.inventory.emitters.values()].map((e) => ({ key: String(e.id), freq: e.identity?.channelHz ?? e.identity?.freqHz ?? e.freq, identity: e.identity }))).get(String(emitter.id)) : undefined;
   // a DAB ensemble plays from its block centre, a station at a time (the generic listening would only hiss)
   const dabHz = identity?.class === "dab" || identity?.class === "ofdm_dab" ? dabBlockCentre(freq) : null;
   const dab = useDab(dabHz, emitter?.id);
@@ -201,6 +203,11 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {!identity && !snap.recognition.enabled && <p className="muted">{tr("Recognition is turned off in Settings.")}</p>}
 
       {rds && <RdsBlock rds={rds} named={!!emitter?.label} />}
+      {odd && (
+        <p>
+          {tr("Unlike the rest of its network: {what}. False base stations, such as those that send scam texts, look like this, and so do cells set up badly.", { what: odd.map(oddityText).join(", ") })}
+        </p>
+      )}
       {identity?.lte && <LteBlock lte={identity.lte} trend={trendOf(identity, "lte")} />}
       {identity?.nr && <NrBlock cell={identity.nr} trend={trendOf(identity, "nr")} />}
       {identity?.umts && <UmtsBlock cell={identity.umts} trend={trendOf(identity, "umts")} />}
@@ -1331,15 +1338,6 @@ function GsmBlock({ gsm, freq, trend }: { gsm: NonNullable<Identity["gsm"]>; fre
       </p>
     </Reads>
   );
-}
-
-/** The GSM channel of a frequency on the 200 kHz raster (900 and 1800 MHz, the railways' channels included). */
-function arfcnOf(hz: number): number | null {
-  for (const n of [...Array(125).keys(), ...Array.from({ length: 84 }, (_, i) => 940 + i), ...Array.from({ length: 374 }, (_, i) => 512 + i)]) {
-    const f = arfcnHz(n);
-    if (f !== null && Math.abs(f - hz) < 60e3) return n;
-  }
-  return null;
 }
 
 function VorBlock({ vor }: { vor: VorReport & { at: number } }) {

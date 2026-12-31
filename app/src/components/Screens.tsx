@@ -25,7 +25,8 @@ import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
-import { entryFacts, entryInk, entrySignature, freqText, tvName } from "../names.ts";
+import { entryFacts, entryInk, entryName, entrySignature, freqText, tvName } from "../names.ts";
+import { oddCells, oddityText } from "../odd-cells.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import type { Aircraft } from "../radio/protocol.ts";
 import { region } from "../region.ts";
@@ -488,9 +489,17 @@ function CellularSummary({ entries }: Props) {
   const cells3g = once(umts, (e) => e.identity!.umts!.freq_hz);
   const cellsIot = once(nbiot, (e) => e.identity!.nbiot!.freq_hz);
   const network = (e: Entry, name: string) => <LinkButton onClick={() => openCard(e)}>{name}</LinkButton>;
+  const odd = oddCells(entries.map((e) => ({ key: e.key, freq: shownFreq(e), identity: e.identity })));
+  const strange = [...carriers, ...gsm].filter((e) => odd.has(e.key));
   const unread = other.length > 0 && <p className="muted">{trn(other.length, "Plus {n} LTE/5G carrier with no cell read.", "Plus {n} LTE/5G carriers with no cell read.")}</p>;
   return (
     <>
+      {strange.length > 0 && (
+        <Part title={tr("Unlike the rest of their network")}>
+          <Rows items={strange.map((e) => ({ key: e.key, name: entryName(e), sub: odd.get(e.key)!.map(oddityText).join(", "), side: freqText(shownFreq(e)), entry: e }))} />
+          <p className="t-small muted">{tr("False base stations, such as those that send scam texts, look like this, and so do cells set up badly.")}</p>
+        </Part>
+      )}
       {carriers.length > 0 && (
         <Part wide title="LTE" note={trn(carriers.length, "{n} carrier", "{n} carriers")}>
           <Table
