@@ -2367,9 +2367,10 @@ export type SameAlert = {
 /** dsp/src/cbs.rs: Page. A message (or a page of one) to everybody in a cell. Without a text the identifier says it all. */
 export type BroadcastPage = { id: number; serial: number; kind: "alert" | "test" | "info"; language: string | null; page: number; of: number; text: string };
 
-/** dsp/src/vor.rs: Report. A VOR beacon or an ILS localizer from a narrow capture of ~20 s. */
+/** dsp/src/vor.rs: Report. A navigation beacon from a narrow capture of ~20 s: a VOR, an ILS localizer or glide path, a
+ *  marker or an NDB. */
 export type VorReport = {
-  kind: "vor" | "ils" | null;
+  kind: "vor" | "ils" | "gs" | "outer" | "middle" | "inner" | "ndb" | null;
   carrier_offset_hz: number;
   cnr_db: number;
   /** The Morse name read most often, and every reading. */
@@ -2383,7 +2384,8 @@ export type VorReport = {
   ref_deviation_hz: number;
   loc90: number;
   loc150: number;
-  /** Localizer: 90 Hz minus 150 Hz depth (positive: left of the course for an approaching aircraft). */
+  /** Localizer and glide path: 90 Hz minus 150 Hz depth (positive: left of the course for an approaching aircraft, or
+   *  above the path). */
   ddm: number | null;
   ident_depth: number;
   seconds: number;

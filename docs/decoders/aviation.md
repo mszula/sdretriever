@@ -10,7 +10,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Air traffic services inside ACARS, whichever link carried it: position reports (ADS-C) and what controllers and pilots write (CPDLC) | `arinc622.rs` | `arinc622 -- "TEXT"` |
 | HFDL on short waves, 2.8-22 MHz: ground stations, aircraft over oceans with their positions, ACARS messages | `hfdl.rs` | `hfdl -- FILE.cs8 13.31 384e3` |
 | Inmarsat's Classic Aero around 1545 and 1546 MHz, from the satellite to aircraft: the satellite, ground stations, aircraft, ACARS messages | `aero.rs` | `aero -- FILE.cs8 1545.6 2e6` |
-| VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
+| VOR and ILS localizers: Morse identifier, radial, side of the course; ILS glide paths, markers and NDBs | `vor.rs` | `vor -- FILE.cs8 125000 332` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
@@ -121,7 +121,16 @@ aircraft was heard at, in each 10° sector of the compass, from the aircraft kep
 more than 600 km away is taken for a bad decode, not reach.
 
 VOR and ILS need a 20 s capture of a narrow band, which the radio worker decimates from 2 MS/s to 125 kS/s on the
-fly.
+fly. Three more kinds of beacon are AM on one carrier and are read from such captures too:
+
+- The glide path of an ILS, on 329-335 MHz, sends 90 and 150 Hz that together modulate it to about 80%. ICAO pairs its
+  channel with the localizer's, so when both were heard, the list says which ILS it belongs to (`navaids.ts`).
+- The markers under an approach, on 75 MHz, key a tone that tells how far the runway is: 400 Hz the outer one, 1300 Hz
+  the middle and 3000 Hz the inner. They send straight up, so on the ground they are heard only close by.
+- Non-directional beacons (NDB), on 190-535 kHz, only key their name in Morse. A beacon that keys the carrier itself and
+  not a tone is not read. Of the radios that sweep, HackRF Pro is the only one that gets that low; a recording works too.
+
+These three were checked on synthetic signals only.
 
 UAT is the second way American aircraft below 18,000 ft report themselves: binary CPFSK at 1.04 Mbit/s on 978 MHz.
 `uat.rs` reads the short and long frames from aircraft, with Reed-Solomon (30,18) and (48,34), and the ground stations'

@@ -23,6 +23,7 @@ import { compass, formatDistance, locate, offset, spreadM, type Estimate } from 
 import { isLora, mergeMessage } from "../lora.ts";
 import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from "../meters.ts";
 import { toMorse } from "../morse.ts";
+import { localizerOf, navaidName } from "../navaids.ts";
 import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { oddCells, oddityText } from "../odd-cells.ts";
 import { arfcnOf, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
@@ -86,7 +87,7 @@ import { Waterfall } from "./Waterfall.tsx";
 type Props = { entry: Entry; onShow: (e: Entry) => void; onClose: () => void };
 
 /** Decoded services that carry only data: listening stays possible, but is not the card's main action. */
-const DATA_ONLY = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ism_device", "vor", "ils_loc", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
+const DATA_ONLY = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "ble", "adsb", "tetra", "dect", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ofdm_dab", "dab", "ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ism_device", "vor", "ils_loc", "ils_gs", "marker", "ndb", "gsm", "dmr", "dstar", "ysf", "p25", "radiosonde", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "nxdn", "dpmr", "m17", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video", "sstv"]);
 
 /** Classes whose sound says nothing: wideband digital, or decoded data with nothing to hear. */
 const NOT_AUDIO = new Set(["sarsat", "argos", "lte", "ofdm_lte_nr", "wifi", "wifi_dsss", "wifi_beacons", "ofdm_wifi", "ble", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "ofdm_dvbt", "ofdm", "dab", "ofdm_dab", "gsm", "adsb", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "ais", "wpan", "zwave", "sigfox", "elrs", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "dme", "tacan", "iridium", "gps", "beidou", "glonass", "gnss_jammer", "chirp", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"]);
@@ -232,7 +233,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.dtmb && <DtmbBlock r={identity.dtmb} freq={freq} tv={tv} />}
       {identity?.video && <VideoBlock v={identity.video} freq={freq} />}
       {picture?.here && page !== (picture.fm ? "devices" : "tv") && <AnaloguePlayer p={picture.here} />}
-      {identity?.vor && <VorBlock vor={identity.vor} />}
+      {identity?.vor && <VorBlock vor={identity.vor} hz={shownFreq(entry)} />}
       {identity?.class === "acars" && <AcarsBlock freq={freq} />}
       {identity?.class === "hfdl" && <HfdlBlock />}
       {identity?.class === "ais" && <AisBlock />}
@@ -1346,18 +1347,20 @@ function GsmBlock({ gsm, freq, trend }: { gsm: NonNullable<Identity["gsm"]>; fre
   );
 }
 
-function VorBlock({ vor }: { vor: VorReport & { at: number } }) {
+function VorBlock({ vor, hz }: { vor: VorReport & { at: number }; hz: number }) {
+  const localizer = vor.kind === "gs" ? localizerOf(hz) : null;
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const spread = vor.radial_spread_deg !== null && vor.radial_spread_deg >= 1 ? ` (±${Math.round(vor.radial_spread_deg)}°)` : "";
   return (
-    <Reads title={`${vor.kind === "ils" ? "ILS" : "VOR"} ${vor.ident ?? ""}`.trim()}>
+    <Reads title={navaidName(vor)}>
       {vor.ident ? (
         <p className="morse" role="img" aria-label={tr("ident {ident} in Morse code", { ident: vor.ident })}>
           {toMorse(vor.ident)}
         </p>
       ) : (
-        <p className="muted">{tr("No Morse ident yet.")}</p>
+        (vor.kind === "vor" || vor.kind === "ils") && <p className="muted">{tr("No Morse ident yet.")}</p>
       )}
+      {localizer && <p>{tr("Belongs to the localizer on {freq}.", { freq: freqText(localizer) })}</p>}
       {vor.kind === "vor" && vor.radial_deg !== null && (
         <p className="big" title={tr("Magnetic bearing from the beacon to you")}>
           {tr("You're on radial {deg}{spread}.", { deg: `${Math.round(vor.radial_deg)}°`, spread })}
@@ -1377,7 +1380,7 @@ function VorBlock({ vor }: { vor: VorReport & { at: number } }) {
           tr("carrier {db} dB", { db: Math.round(vor.cnr_db) }),
           vor.kind === "vor"
             ? tr("30 Hz {var}, 9960 Hz {sub} ({dev} Hz deviation)", { var: pct(vor.var_depth), sub: pct(vor.sub_depth), dev: Math.round(vor.ref_deviation_hz) })
-            : `90 Hz ${pct(vor.loc90)}, 150 Hz ${pct(vor.loc150)}`,
+            : (vor.kind === "ils" || vor.kind === "gs") && `90 Hz ${pct(vor.loc90)}, 150 Hz ${pct(vor.loc150)}`,
           ago(vor.at),
         )}
       </p>

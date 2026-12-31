@@ -7,6 +7,11 @@
 //!
 //! Everything works on the whole capture with zero-phase filters and single-bin DFTs, so the two 30 Hz phases
 //! come off the same time axis with no filter delay to balance.
+//!
+//! Three more kinds of beacon are AM on one carrier too, and are read from the same capture (ICAO Annex 10, volume I):
+//! the glide path of an ILS (329–335 MHz), with 90 and 150 Hz as strong as each other on the slope down to the runway; the
+//! markers under an approach (75 MHz), which key 400, 1300 or 3000 Hz by how far the runway is; and the non-directional
+//! beacons (NDB, 190–535 kHz), which only key their name in Morse at 1020 or 400 Hz.
 
 use rustfft::num_complex::Complex32;
 use rustfft::FftPlanner;
@@ -20,7 +25,8 @@ const IDENT_HZ: f64 = 1020.0;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Report {
-    /// "vor" or "ils" (a localizer); None when the carrier has neither's tones.
+    /// "vor", "ils" (a localizer), "gs" (a glide path), "outer", "middle", "inner" (markers) or "ndb"; None when the
+    /// carrier has the tones of none.
     pub kind: Option<&'static str>,
     /// The carrier, Hz from the capture's centre.
     pub carrier_offset_hz: f64,
@@ -36,8 +42,8 @@ pub struct Report {
     pub var_depth: f32,
     pub sub_depth: f32,
     pub ref_deviation_hz: f32,
-    /// Localizer: depths of 90 and 150 Hz and their difference (positive: 90 Hz louder, left of the course
-    /// for an approaching aircraft).
+    /// Localizer and glide path: depths of 90 and 150 Hz and their difference (positive: 90 Hz louder, left of the course
+    /// for an approaching aircraft, or above the glide path).
     pub loc90: f32,
     pub loc150: f32,
     pub ddm: Option<f32>,
@@ -120,6 +126,90 @@ fn carriers(iq: &[Complex32], fs: f64) -> Vec<(f64, f32)> {
         .collect()
 }
 
+/// Which kind of beacon may be on a frequency: each has a band of its own everywhere in the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Service {
+    /// VOR and localizers.
+    Vhf,
+    GlidePath,
+    Marker,
+    Ndb,
+}
+
+impl Service {
+    pub fn at(hz: f64) -> Option<Service> {
+        match hz / 1e6 {
+            107.9..=118.1 => Some(Service::Vhf),
+            328.9..=335.3 => Some(Service::GlidePath),
+            74.9..=75.1 => Some(Service::Marker),
+            0.19..=0.535 => Some(Service::Ndb),
+            _ => None,
+        }
+    }
+}
+
+/// Looks for a beacon of `service` in `iq` (at `fs`, some 20 s) no farther than `reach_hz` from `near_hz`.
+pub fn report_of(service: Service, iq: &[Complex32], fs: f64, near_hz: f64, reach_hz: f64) -> Option<Report> {
+    if service == Service::Vhf {
+        return report(iq, fs);
+    }
+    let all = carriers(iq, fs);
+    // a line beside a stronger one is a sideband of it
+    let own = |off: f64, cnr: f32| !all.iter().any(|(o, c)| *c > cnr && (o - off).abs() < 4e3);
+    let lines = all.iter().filter(|(off, cnr)| *cnr >= 12.0 && (off - near_hz).abs() <= reach_hz && own(*off, *cnr));
+    lines.take(3).find_map(|&(off, cnr_db)| {
+        let (m, rate, _) = demodulated(iq, fs, off)?;
+        let mut r = Report { carrier_offset_hz: off, cnr_db, seconds: m.len() as f64 / rate, ..Default::default() };
+        match service {
+            Service::Vhf => {}
+            Service::GlidePath => {
+                (r.loc90, r.loc150) = (depth_near(&m, rate, 90.0), depth_near(&m, rate, 150.0));
+                // 40 % each on the slope, and 80 % together everywhere
+                if (0.5..1.1).contains(&(r.loc90 + r.loc150)) && r.loc90.min(r.loc150) > 0.04 {
+                    r.kind = Some("gs");
+                    r.ddm = Some(r.loc90 - r.loc150);
+                }
+            }
+            Service::Marker => {
+                // keyed at 95 % for half of the time or more
+                let depths = [("outer", 400.0), ("middle", 1300.0), ("inner", 3000.0)].map(|(kind, hz)| (kind, depth_near(&m, rate, hz)));
+                let (kind, most) = depths.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+                if most > 0.3 && depths.iter().filter(|d| d.1 > most / 4.0).count() == 1 {
+                    r.kind = Some(kind);
+                }
+            }
+            Service::Ndb => {
+                for tone in [IDENT_HZ, 400.0] {
+                    let (idents, depth) = morse_ident(&m, rate, tone);
+                    if let Some(name) = most_common(&idents).filter(|_| depth > 0.3) {
+                        (r.kind, r.ident, r.ident_depth, r.idents) = (Some("ndb"), Some(name), depth, idents);
+                        break;
+                    }
+                }
+            }
+        }
+        r.kind.map(|_| r)
+    })
+}
+
+/// The depth of a tone near `f` in the modulation `m`. Beacons may be 2.5 % off their tones, many times the width of a
+/// spectrum's bin over 20 s.
+fn depth_near(m: &[f32], rate: f64, f: f64) -> f32 {
+    let w = -std::f64::consts::TAU * f / rate;
+    let mixed: Vec<Complex32> = m.iter().enumerate().map(|(k, &v)| Complex32::from_polar(v, (w * k as f64) as f32)).collect();
+    let room = 0.025 * f;
+    // the other tones stay outside: 90 and 150 Hz are the closest
+    let d = ((rate / (4.0 * room).max(100.0)) as usize).max(1);
+    let mut z: Vec<Complex32> = convolve_same(&mixed, &lowpass(((rate / 12.0) as usize) | 1, room.max(10.0) + 15.0, rate)).into_iter().step_by(d).collect();
+    let n = z.len();
+    z.resize((4 * n).next_power_of_two(), Complex32::default());
+    let size = z.len();
+    FftPlanner::new().plan_fft_forward(size).process(&mut z);
+    let reach = (room * size as f64 * d as f64 / rate).ceil() as usize;
+    let top = (0..=reach).flat_map(|k| [z[k], z[(size - k) % size]]).map(|v| v.norm()).fold(0f32, f32::max);
+    2.0 * top / n as f32
+}
+
 /// Looks for a VOR or a localizer in `iq` (at `fs`, a few seconds or more): the likeliest carriers in turn, the
 /// first that turns out to be one; else what the likeliest one is.
 pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
@@ -134,10 +224,8 @@ pub fn report(iq: &[Complex32], fs: f64) -> Option<Report> {
     first
 }
 
-fn report_at(iq: &[Complex32], fs: f64, off: f64, cnr_db: f32) -> Option<Report> {
-    if cnr_db < 12.0 {
-        return None;
-    }
+/// The modulation of the carrier at `off`, its rate and the time of its first sample in the capture.
+fn demodulated(iq: &[Complex32], fs: f64, off: f64) -> Option<(Vec<f32>, f64, f64)> {
     // the carrier to zero, then down to ~32 kS/s: room for the subcarrier and its ±480 Hz swing
     let mut x = iq.to_vec();
     Mixer::new(off, fs).process(&mut x);
@@ -162,15 +250,20 @@ fn report_at(iq: &[Complex32], fs: f64, off: f64, cnr_db: f32) -> Option<Report>
     if m.len() < 4 * edge {
         return None;
     }
-    let m = m[edge..m.len() - edge].to_vec();
-    let t_m = edge as f64 / rate;
+    Some((m[edge..m.len() - edge].to_vec(), rate, edge as f64 / rate))
+}
+
+fn report_at(iq: &[Complex32], fs: f64, off: f64, cnr_db: f32) -> Option<Report> {
+    if cnr_db < 12.0 {
+        return None;
+    }
+    let (m, rate, t_m) = demodulated(iq, fs, off)?;
     let n = m.len();
     let seconds = n as f64 / rate;
     let depth = |f: f64| 2.0 * tone(&m, rate, f, t_m).norm() / n as f32;
     let mut r = Report { carrier_offset_hz: off, cnr_db, seconds, ..Default::default() };
     r.var_depth = depth(30.0);
-    r.loc90 = depth(90.0);
-    r.loc150 = depth(150.0);
+    (r.loc90, r.loc150) = (depth_near(&m, rate, 90.0), depth_near(&m, rate, 150.0));
 
     // the subcarrier: down to zero, ±1 kHz, ~4 kS/s, then its instantaneous frequency
     let sub: Vec<Complex32> = {
@@ -215,7 +308,7 @@ fn report_at(iq: &[Complex32], fs: f64, off: f64, cnr_db: f32) -> Option<Report>
         r.ddm = Some(r.loc90 - r.loc150);
     }
 
-    let (idents, ident_depth) = morse_ident(&m, rate);
+    let (idents, ident_depth) = morse_ident(&m, rate, IDENT_HZ);
     r.ident_depth = ident_depth;
     r.ident = most_common(&idents);
     r.idents = idents;
@@ -272,12 +365,12 @@ const MORSE: [(&str, char); 36] = [
     (".....", '5'), ("-....", '6'), ("--...", '7'), ("---..", '8'), ("----.", '9'),
 ];
 
-/// The 1020 Hz Morse name: the tone's envelope at 100 Hz, keyed by a threshold halfway between silence and
+/// The Morse name at `tone_hz`: the tone's envelope at 100 Hz, keyed by a threshold halfway between silence and
 /// tone, dots and dashes by length, letters and repeats by the gaps. Returns every complete reading and the
 /// tone's depth of modulation.
-fn morse_ident(m: &[f32], rate: f64) -> (Vec<String>, f32) {
+fn morse_ident(m: &[f32], rate: f64, tone_hz: f64) -> (Vec<String>, f32) {
     // to ~1 kHz around the tone, then its envelope smoothed to 100 Hz
-    let w = -2.0 * std::f64::consts::PI * IDENT_HZ / rate;
+    let w = -2.0 * std::f64::consts::PI * tone_hz / rate;
     let mixed: Vec<Complex32> = m.iter().enumerate().map(|(k, &v)| Complex32::from_polar(v, (w * k as f64) as f32)).collect();
     let d1 = ((rate / 1000.0).round() as usize).max(1);
     let r1 = rate / d1 as f64;
@@ -413,6 +506,27 @@ pub fn modulation(t: f64, vor: Option<f64>, ddm: f32, ident: &str) -> f32 {
     (1.0 + m) as f32
 }
 
+/// The modulation of the other beacons at time t: a glide path with `ddm`, a marker, or an NDB called `ident` that keys
+/// `tone_hz`. `off`: how far its tones are from what they should be, as a share.
+pub fn beacon_modulation(t: f64, kind: &str, ddm: f64, ident: &str, tone_hz: f64, off: f64) -> f32 {
+    let tau = std::f64::consts::TAU * (1.0 + off);
+    let m = match kind {
+        "gs" => (0.4 + ddm / 2.0) * (tau * 90.0 * t).cos() + (0.4 - ddm / 2.0) * (tau * 150.0 * t).cos(),
+        // two dashes a second; a dot and a dash in turns; six dots a second
+        "outer" | "middle" | "inner" => {
+            let (hz, on) = match kind {
+                "outer" => (400.0, (2.0 * t).fract() < 0.75),
+                "middle" => (1300.0, [(0.0, 0.17), (0.25, 0.5)].iter().any(|(a, len)| (0.0..*len).contains(&(t * 4.0 / 3.0 - a).fract()) && (t * 4.0 / 3.0).fract() >= *a)),
+                _ => (3000.0, (6.0 * t).fract() < 0.5),
+            };
+            if on { 0.95 * (tau * hz * t).cos() } else { 0.0 }
+        }
+        _ if keyed(ident, t, 1.0, 9.0) => 0.95 * (tau * tone_hz * t).cos(),
+        _ => 0.0,
+    };
+    (1.0 + m) as f32
+}
+
 struct Lcg(u64);
 
 impl Lcg {
@@ -429,6 +543,18 @@ pub fn synth(fs: f64, offset_hz: f64, seconds: f64, vor: Option<f64>, ddm: f32, 
         .map(|i| {
             let t = i as f64 / fs;
             let a = amplitude * modulation(t, vor, ddm, ident);
+            Complex32::from_polar(a, (2.0 * std::f64::consts::PI * offset_hz * t) as f32) + Complex32::new(noise * g.next(), noise * g.next())
+        })
+        .collect()
+}
+
+/// `seconds` of another beacon (`beacon_modulation`, its tones where they should be) at `offset_hz`.
+pub fn synth_beacon(fs: f64, offset_hz: f64, seconds: f64, kind: &str, ddm: f64, ident: &str, amplitude: f32, noise: f32, seed: u64) -> Vec<Complex32> {
+    let mut g = Lcg(seed);
+    (0..(fs * seconds) as usize)
+        .map(|i| {
+            let t = i as f64 / fs;
+            let a = amplitude * beacon_modulation(t, kind, ddm, ident, IDENT_HZ, 0.0);
             Complex32::from_polar(a, (2.0 * std::f64::consts::PI * offset_hz * t) as f32) + Complex32::new(noise * g.next(), noise * g.next())
         })
         .collect()
@@ -463,6 +589,73 @@ mod tests {
         assert_eq!(r.kind, Some("ils"), "{r:?}");
         assert!((r.ddm.unwrap() - 0.06).abs() < 0.01, "{r:?}");
         assert_eq!(r.ident.as_deref(), Some("ITST"));
+    }
+
+    /// One of the other beacons at `off` Hz, its tones `wrong` from what they should be.
+    fn beacon(kind: &str, ddm: f64, ident: &str, tone_hz: f64, wrong: f64, off: f64, noise: f32) -> Vec<Complex32> {
+        let mut g = Lcg(ident.len() as u64 * 31 + off as u64);
+        (0..(FS * 20.0) as usize)
+            .map(|i| {
+                let t = i as f64 / FS;
+                let a = 0.3 * beacon_modulation(t, kind, ddm, ident, tone_hz, wrong);
+                // a crystal that warms up
+                let turn = std::f64::consts::TAU * (off * t + 0.05 * t * t);
+                Complex32::from_polar(a, (turn % std::f64::consts::TAU) as f32) + Complex32::new(noise * g.next(), noise * g.next())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_glide_path_above_and_below() {
+        for (ddm, wrong) in [(0.0, 0.0), (0.175, 0.01), (-0.6, -0.02)] {
+            let r = report_of(Service::GlidePath, &beacon("gs", ddm, "", 0.0, wrong, 7_000.0, 0.3), FS, 5_000.0, 50e3).expect("a glide path");
+            assert_eq!(r.kind, Some("gs"));
+            assert!((r.ddm.unwrap() as f64 - ddm).abs() < 0.03, "{ddm}: {r:?}");
+        }
+        // a localizer's tones with an error that a crystal may have
+        let tones = |t: f64| 1.0 + 0.2 * (565.2 * t).cos() as f32 + 0.2 * (942.0 * t).cos() as f32;
+        let x: Vec<Complex32> = (0..(FS * 20.0) as usize).map(|i| Complex32::new(0.3 * tones(i as f64 / FS), 0.0)).collect();
+        let r = report(&x, FS).unwrap();
+        assert!(r.kind == Some("ils") && r.ddm.unwrap().abs() < 0.01, "{r:?}");
+    }
+
+    #[test]
+    fn markers_by_their_tone() {
+        for kind in ["outer", "middle", "inner"] {
+            let r = report_of(Service::Marker, &beacon(kind, 0.0, "", 0.0, 0.015, -3_000.0, 0.3), FS, 0.0, 50e3).unwrap_or_else(|| panic!("{kind}"));
+            assert_eq!(r.kind, Some(kind), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn a_non_directional_beacon_says_its_name() {
+        for (ident, tone, wrong) in [("KRW", 1020.0, 0.0), ("LO", 400.0, 0.02), ("TST", 1020.0, -0.02)] {
+            let x = beacon("ndb", 0.0, ident, tone, wrong, 11_000.0, 0.6);
+            let r = report_of(Service::Ndb, &x, FS, 10_000.0, 15e3).unwrap_or_else(|| panic!("{ident}"));
+            assert_eq!((r.kind, r.ident.as_deref()), (Some("ndb"), Some(ident)), "{r:?}");
+            // another target's
+            assert!(report_of(Service::Ndb, &x, FS, -30_000.0, 15e3).is_none());
+        }
+    }
+
+    #[test]
+    fn a_broadcaster_is_none_of_them() {
+        let mut g = Lcg(8);
+        // words of noise and tones that come and go, as speech and music do
+        let mut tones = [0f32; 5];
+        let x: Vec<Complex32> = (0..(FS * 20.0) as usize)
+            .map(|i| {
+                let t = i as f64 / FS;
+                if i % 20_000 == 0 {
+                    tones = std::array::from_fn(|_| (g.next() + 0.5) * 0.3);
+                }
+                let a = 1.0 + tones.iter().zip([330.0, 405.0, 1010.0, 1310.0, 2950.0]).map(|(a, f)| a * (std::f64::consts::TAU * f * t).cos() as f32).sum::<f32>() + 0.4 * g.next();
+                Complex32::new(0.2 * a, 0.0) + Complex32::new(0.1 * g.next(), 0.1 * g.next())
+            })
+            .collect();
+        for service in [Service::GlidePath, Service::Marker, Service::Ndb] {
+            assert!(report_of(service, &x, FS, 0.0, 50e3).is_none(), "{service:?}");
+        }
     }
 
     #[test]

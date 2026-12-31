@@ -25,6 +25,7 @@ import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
+import { localizerOf, navaidName } from "../navaids.ts";
 import { entryFacts, entryInk, entryName, entrySignature, freqText, tvName } from "../names.ts";
 import { oddCells, oddityText } from "../odd-cells.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
@@ -827,13 +828,15 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
                 // the VOR or ILS it stands beside, when that one was heard and named
                 const paired = d.paired_hz === null ? undefined : navaids.find((n) => n.identity?.vor?.ident && Math.abs(shownFreq(n) - d.paired_hz!) < 10e3);
                 const ident = paired?.identity!.vor!.ident;
-                return { ...rowOf(e), name: dmeName(d), sub: ident ? [tr("with {navaid}", { navaid: `${paired!.identity!.vor!.kind === "ils" ? "ILS" : "VOR"} ${ident}` }), pairedMhz(d) && `${pairedMhz(d)} MHz`].filter(Boolean).join(", ") : dmeFacts(d).join(", ") };
+                return { ...rowOf(e), name: dmeName(d), sub: ident ? [tr("with {navaid}", { navaid: navaidName(paired!.identity!.vor!) }), pairedMhz(d) && `${pairedMhz(d)} MHz`].filter(Boolean).join(", ") : dmeFacts(d).join(", ") };
               }
               const v = e.identity!.vor!;
+              const localizer = v.kind === "gs" ? localizerOf(shownFreq(e)) : null;
+              const ils = localizer && navaids.find((n) => n.identity?.vor?.kind === "ils" && Math.abs(shownFreq(n) - localizer) < 10e3);
               return {
                 ...rowOf(e),
-                name: `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(),
-                sub: [v.kind === "vor" && v.radial_deg !== null && tr("you are on radial {deg}°", { deg: Math.round(v.radial_deg) }), v.ident && toMorse(v.ident)].filter(Boolean).join(", "),
+                name: navaidName(v),
+                sub: [ils && tr("with {navaid}", { navaid: navaidName(ils.identity!.vor!) }), v.kind === "vor" && v.radial_deg !== null && tr("you are on radial {deg}°", { deg: Math.round(v.radial_deg) }), v.ident && toMorse(v.ident)].filter(Boolean).join(", "),
               };
             })}
           />

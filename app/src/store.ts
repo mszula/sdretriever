@@ -21,6 +21,7 @@ import { isGlider } from "./gliders.ts";
 import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
 import { isMeter } from "./meters.ts";
+import { inNavaidBand } from "./navaids.ts";
 import { PULSES } from "./pulses.ts";
 import { CALM_MS, foundInWhole, keysOf, lookProgress, needsCapture, nextCaptures, notWorth, quick, unseen, urges, wholeOf, type Candidate, type Look } from "./recognition.ts";
 import { PortaPack, type PortaPackState } from "./portapack.ts";
@@ -163,7 +164,7 @@ const DVBT = { seconds: 2.5, againMs: 6 * 3_600_000 };
 const DTMB_S = 1;
 /** Classes of a whole TV channel: a capture of the channel answers for every piece the sweep broke it into. */
 const TV_CLASSES = new Set(["ofdm_dvbt", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb"]);
-/** VOR and ILS (108–117.975 MHz): 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
+/** VOR, ILS and the other navigation beacons: 20 s for a couple of Morse names and a steady 30 Hz phase, narrowed in the
  *  radio worker to ±62 kHz around the target (the sweep's bin is ~100 kHz, the beacons sit 50 kHz apart). */
 const VOR = { sampleRate: 125_000, seconds: 20 };
 /** Pulse radars: 10 s, of which only the pulses are kept (dsp/src/radar.rs), for what they repeat and two turns of an
@@ -5436,8 +5437,8 @@ const WHOLE_KEY = "whole";
 /** Mode S and the replies to modes A and C: pulses on 1090 MHz, a couple of megahertz wide at most. */
 const isModeS = (s: DetectedSignal) => Math.abs(s.freq - MODE_S_HZ) < 1.5e6 && s.freq_hi - s.freq_lo <= 3e6;
 
-/** A carrier in the VOR/ILS band, narrow enough to be one beacon (the sweep's ~100 kHz bins may merge two). */
-const isNavaid = (s: DetectedSignal) => s.freq >= 107.95e6 && s.freq <= 118e6 && s.freq_hi - s.freq_lo <= 400e3;
+/** A carrier where navigation beacons are, narrow enough to be one (the sweep's ~100 kHz bins may merge two). */
+const isNavaid = (s: DetectedSignal) => inNavaidBand(s.freq) && s.freq_hi - s.freq_lo <= 400e3;
 
 /** A DAB ensemble or a piece of one: at most 2.5 MHz wide, in Band III, near a block centre. */
 const isDab = (s: DetectedSignal) =>

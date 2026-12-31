@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -49,6 +49,7 @@ const SCENE: Emitter[] = [
   { mhz: 13.81, widthKhz: 10, db: 22, duty: 1 }, // a DRM station on short wave, from far away
   { mhz: 109.3, widthKhz: 25, db: 22, duty: 1 }, // ILS localizer "IDM"
   { mhz: 113.75, widthKhz: 25, db: 26, duty: 1 }, // VOR "DMO"
+  { mhz: 332, widthKhz: 25, db: 18, duty: 1 }, // the glide path that goes with "IDM"
   { mhz: 127.6, widthKhz: 10, db: 22, duty: 0.35 },
   { mhz: 131.725, widthKhz: 12, db: 20, duty: 0.2 }, // ACARS
   { mhz: 144.8, widthKhz: 12, db: 24, duty: 0.15 },
@@ -381,6 +382,10 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   if (navaid && fs === 125_000) {
     const cs8 = synth_vor(fs, navaid.hz - centerHz, seconds, navaid.radial, navaid.ddm, navaid.ident, id);
     captured(id, cs8, fs, centerHz, 20);
+    return;
+  }
+  if (Math.abs(332e6 - centerHz) < fs / 2 - 15e3 && fs === 125_000) {
+    captured(id, synth_navaid(fs, 332e6 - centerHz, seconds, "gs", -0.2, "", id), fs, centerHz, 20);
     return;
   }
   // a distress beacon's burst, 0.3 s after the capture starts, or several in the minute that the app takes of their band

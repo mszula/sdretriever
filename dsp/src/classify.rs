@@ -297,6 +297,9 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         // 9600 bit/s packet: the amateur bands from 2 m up, where satellites send their telemetry too
         "packet" => &[(144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "ils_loc" => &[(107.9, 112.1)],
+        "ils_gs" => &[(328.9, 335.3)],
+        "marker" => &[(74.9, 75.1)],
+        "ndb" => &[(0.19, 0.535)],
         // Bands I, III, IV/V (up to 960 where UHF TV still reaches)
         "ofdm_dvbt" | "dvbt2" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" => &[(45.0, 90.0), (170.0, 240.0), (460.0, 960.0)],
         "ofdm_wifi" | "wifi_beacons" => &[(750.0, 930.0), (2390.0, 2500.0), (4900.0, 7125.0)],
@@ -354,7 +357,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "ils_gs", "marker", "ndb", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -411,8 +414,9 @@ pub fn confirm_tetra(c: &mut Classification, cell: &crate::tetra::Cell) {
     c.evidence.push(ev_d("tetra_bsch", cell.good as f32, format!("{:.1}", cell.seconds)));
 }
 
-/// A VOR (a 30 Hz reference on a 9960 Hz subcarrier against 30 Hz AM) or an ILS localizer (90 and 150 Hz):
-/// an aeronautical radio beacon, with its Morse name when that came through.
+/// An aeronautical radio beacon: a VOR (a 30 Hz reference on a 9960 Hz subcarrier against 30 Hz AM), an ILS localizer or
+/// glide path (90 and 150 Hz), a marker (a keyed tone) or an NDB (its name alone), with its Morse name when that came
+/// through.
 pub fn confirm_vor(c: &mut Classification, r: &crate::vor::Report) {
     match r.kind {
         Some("vor") => {
@@ -423,6 +427,15 @@ pub fn confirm_vor(c: &mut Classification, r: &crate::vor::Report) {
             c.class = "ils_loc";
             c.evidence.push(ev("ils_ddm", r.ddm.unwrap_or(0.0)));
         }
+        Some("gs") => {
+            c.class = "ils_gs";
+            c.evidence.push(ev("gs_tones", r.loc90 + r.loc150));
+        }
+        Some(k @ ("outer" | "middle" | "inner")) => {
+            c.class = "marker";
+            c.evidence.push(ev_d("marker_tone", 0.0, k.to_string()));
+        }
+        Some("ndb") => c.class = "ndb",
         _ => return,
     }
     c.family = "aviation";

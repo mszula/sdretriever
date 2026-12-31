@@ -105,6 +105,9 @@ const CLASS_LABELS: Record<string, string> = {
   get packet() { return tr("Packet radio (9600 bit/s)"); },
   get vor() { return tr("VOR beacon"); },
   ils_loc: "ILS",
+  get ils_gs() { return tr("ILS glide path"); },
+  get marker() { return tr("Marker beacon"); },
+  get ndb() { return tr("Non-directional beacon (NDB)"); },
   get ofdm_wifi() { return tr("Wi-Fi"); },
   get wifi_beacons() { return tr("Wi-Fi access point"); },
   get wifi() { return tr("Wi-Fi"); },
@@ -550,6 +553,10 @@ export function evidenceText(e: Evidence): string | null {
       if (Math.abs(e.value) < 0.005) return tr("DDM {ddm}%, on the runway centreline", { ddm });
       return e.value > 0 ? tr("DDM {ddm}%, left of the centreline", { ddm }) : tr("DDM {ddm}%, right of the centreline", { ddm });
     }
+    case "gs_tones":
+      return tr("90 and 150 Hz tones, {pct}% together", { pct: num(e.value * 100) });
+    case "marker_tone":
+      return e.detail === "outer" ? tr("keys a 400 Hz tone") : e.detail === "middle" ? tr("keys a 1300 Hz tone") : tr("keys a 3000 Hz tone");
     case "navaid_ident":
       return trn(e.value, "Morse ident {ident}, heard once", "Morse ident {ident}, heard {n} times", { ident: e.detail ?? "" });
     case "tetra_bsch":

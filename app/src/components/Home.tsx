@@ -19,6 +19,7 @@ import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { Identity, SeenNetwork } from "../inventory.ts";
 import { hasOwnPage, heardDevices, ismFacts, ismModel, type HeardDevice } from "../ism.ts";
 import { brand, entryName, freqText, tvName } from "../names.ts";
+import { navaidName } from "../navaids.ts";
 import { compare } from "../compare.ts";
 import { gsmName } from "../plmn.ts";
 import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
@@ -516,7 +517,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       if (beside.aero) items.push({ key: "aero", label: "Inmarsat Aero", sub: trn(beside.aero, "{n} aircraft", "{n} aircraft") });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;
-        one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));
+        one(e, navaidName(v), freqText(shownFreq(e)));
       }
       for (const e of entries.filter((x) => x.identity?.dme)) one(e, dmeName(e.identity!.dme!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.radar)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));

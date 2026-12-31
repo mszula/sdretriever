@@ -16,6 +16,7 @@ import { hdPrograms } from "./hdradio.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, videoFacts } from "./analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "./radars.ts";
 import { umtsCellName } from "./carriers.ts";
+import { navaidName } from "./navaids.ts";
 import type { BleReport } from "./radio/protocol.ts";
 import { DEFAULT_RADIO, kindOfId, RADIOS } from "./radio/radios.ts";
 import { dabBlock, tvChannel, tvChannelCentre } from "./screens.ts";
@@ -71,7 +72,7 @@ export function flagName(e: Entry): string | null {
     const n = mainNetwork(i.wifi.networks)!;
     return n.drone ? ssidLabel(n) : (n.ssid ?? tr("Wi-Fi"));
   }
-  if (i.vor) return `${i.vor.kind === "ils" ? "ILS" : "VOR"} ${i.vor.ident ?? ""}`.trim();
+  if (i.vor) return navaidName(i.vor);
   if (i.sonde) return sondeName(i.sonde);
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
   if (i.uat?.aircraft.length) return trn(i.uat.aircraft.length, "{n} aircraft (UAT)", "{n} aircraft (UAT)");

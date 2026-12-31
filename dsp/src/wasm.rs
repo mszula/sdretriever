@@ -1083,12 +1083,9 @@ impl Identifier {
                 classify::confirm_dab(&mut classification, r.as_ref());
             }
             let dab = dab.flatten();
-            // a long narrow capture in the navaid band: a VOR or a localizer
-            let vor = if (107.9e6..=118.1e6).contains(&(center_hz + off)) && iq.len() as f64 / fs >= 5.0 {
-                crate::vor::report(&iq, fs).filter(|r| r.kind.is_some())
-            } else {
-                None
-            };
+            // a long narrow capture where one of the navigation beacons may be
+            let vor = crate::vor::Service::at(center_hz + off).filter(|_| iq.len() as f64 / fs >= 5.0);
+            let vor = vor.and_then(|s| crate::vor::report_of(s, &iq, fs, *off, (w / 2.0).max(15e3))).filter(|r| r.kind.is_some());
             if let Some(r) = &vor {
                 classify::confirm_vor(&mut classification, r);
             }
@@ -1448,6 +1445,14 @@ impl Identifier {
                 "vor" | "ils_loc" => {
                     let f0 = vor.as_ref().map(|r| center_hz + r.carrier_offset_hz);
                     (f0, f0.and_then(|v| snap(v, 0.0, 50e3, 3e3)))
+                }
+                "ils_gs" | "marker" | "ndb" => {
+                    let f0 = vor.as_ref().map(|r| center_hz + r.carrier_offset_hz);
+                    let (raster, off) = match classification.class {
+                        "ndb" => (500.0, 150.0),
+                        _ => (50e3, 8e3),
+                    };
+                    (f0, f0.and_then(|v| snap(v, 0.0, raster, off)))
                 }
                 "lora" => {
                     // channels sit on a 100 kHz raster (LoRaWAN) or 25 kHz (Meshtastic's slots), give or take the
@@ -3536,6 +3541,15 @@ impl NarrowCapture {
             .flat_map(|v| [(v.re * k).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * k).round().clamp(-127.0, 127.0) as i8 as u8])
             .collect()
     }
+}
+
+/// One of the other navigation beacons ("gs", "outer", "middle", "inner" or "ndb", see vor.rs), as cs8 at `fs`, for the demo.
+#[wasm_bindgen]
+pub fn synth_navaid(fs: f64, offset_hz: f64, seconds: f64, kind: &str, ddm: f64, ident: &str, seed: u32) -> Vec<u8> {
+    crate::vor::synth_beacon(fs, offset_hz, seconds, kind, ddm, ident, 0.4, 0.15, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
 }
 
 /// A VOR on `radial_deg` (NaN: a localizer with `ddm` instead) named `ident`, as cs8 at `fs`, `offset_hz` from

@@ -93,6 +93,7 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | HFDL | 2.85-22 | aircraft over oceans: position, flight, registration, ACARS messages; ground stations and their frequencies | `hfdl.rs`, after ICAO Annex 10 | H, Airspy HF+ | recording |
 | Inmarsat Aero (Classic) | 1545-1546.3 | the satellite, its ground stations and their channels, aircraft over oceans (ICAO, registration), ACARS messages to them | `aero.rs`, after ICAO Annex 10 and JAERO's constants | R H | synthetic; it takes an amplified antenna for 1.5 GHz |
 | VOR, ILS | 108-118 | beacon ident (Morse), radial, that is the direction from the VOR to you; localizer: side of the approach centreline | `vor.rs` | H | synthetic |
+| NDB, ILS glide path, markers | 0.19-0.535, 329-335, 75 | NDB: ident (Morse); glide path: the localizer it belongs to; marker: outer, middle or inner | `vor.rs`, after ICAO Annex 10 | H R; NDB: HackRF Pro | synthetic |
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | `dme.rs`, after ICAO Annex 10 | H R | synthetic |
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | `radar.rs` | H R (R to 1400) | synthetic |
 | Over-the-horizon radars | 3-30 | the width of the sweep and how many a second | `chirp.rs` | R H, Airspy HF+ | synthetic |
