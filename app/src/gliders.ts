@@ -193,14 +193,19 @@ export function gliderMark({ d }: HeardGlider): Aircraft | null {
   const ev = d.message;
   const [lat, lon] = [number(ev.lat), number(ev.lon)];
   if (lat === null || lon === null || ev.station) return null;
+  return markAt(String(ev.id), ev.name ? String(ev.name) : null, lat, lon, number(ev.track_deg));
+}
+
+/** What flies without a transponder, for the map of aircraft. */
+export function markAt(id: string, name: string | null, lat: number, lon: number, track_deg: number | null): Aircraft {
   return {
-    icao: String(ev.id),
-    callsign: ev.name ? String(ev.name) : null,
+    icao: id,
+    callsign: name,
     altitude_ft: null,
     gnss_altitude_ft: null,
     speed_kt: null,
     speed_kind: "",
-    track_deg: number(ev.track_deg),
+    track_deg,
     vertical_rate_fpm: null,
     lat,
     lon,

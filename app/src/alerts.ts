@@ -6,7 +6,7 @@ import { flagName, isBeacon, mmsiText, shipKind } from "./ais.ts";
 import { cellMessages, mergePages, radioText, stationName } from "./bulletins.ts";
 import { warningText, warnsHere } from "./dab.ts";
 import { dscFacts, isDistress, position } from "./dsc.ts";
-import { droneFacts, droneName } from "./drones.ts";
+import { droneFacts, droneName, droneOf, isDrone } from "./drones.ts";
 import { tr } from "./i18n.ts";
 import { compass, formatDistance, offset } from "./locate.ts";
 import type { Aircraft, AisSummary, DabService, DabWarning, Drone, DscCall, Identified, RdsStation, SarsatBeacon } from "./radio/protocol.ts";
@@ -79,7 +79,7 @@ export const dabAlerts = (d: { ensemble_id: string | null; services: DabService[
     }));
 
 /** What else one capture's reading has to tell. */
-export function alertsIn(r: Partial<Pick<Identified, "homing" | "channel_hz" | "dsc" | "broadcasts" | "ble" | "wifi" | "adsb" | "uat" | "rds" | "dab">>, now: number, home: Point | null = null): Alert[] {
+export function alertsIn(r: Partial<Pick<Identified, "homing" | "channel_hz" | "dsc" | "broadcasts" | "ble" | "ism" | "wifi" | "adsb" | "uat" | "rds" | "dab">>, now: number, home: Point | null = null): Alert[] {
   const drone = (d: Drone | null | undefined, address: string): Alert[] =>
     d ? [{ kind: "drone", key: `drone ${d.id ?? address}`, title: droneName(d), text: droneFacts(d, null).join(", ") }] : [];
   const warnings = cellMessages(mergePages(undefined, r.broadcasts, now)).filter((m) => m.kind === "alert");
@@ -92,6 +92,7 @@ export function alertsIn(r: Partial<Pick<Identified, "homing" | "channel_hz" | "
     ...aircraftAlerts([...(r.adsb?.aircraft ?? []), ...(r.uat?.aircraft ?? [])], home),
     ...(r.wifi?.networks ?? []).flatMap((n) => drone(n.drone, n.bssid)),
     ...(r.ble?.devices ?? []).flatMap((d) => drone(d.drone, d.address)),
+    ...(r.ism ?? []).filter(isDrone).flatMap((ev) => drone(droneOf(ev), String(ev.id))),
   ];
   return all.filter((a, i) => all.findIndex((b) => b.key === a.key) === i);
 }

@@ -5,7 +5,8 @@
 //! is what the rules on Remote ID ask for. The last three characters of a European registration are the operator's
 //! secret and should not be sent at all; when they are, they are left out here.
 //!
-//! Not heard: Wi-Fi NAN and Bluetooth's long range, the other two ways the standard allows.
+//! Bluetooth brings it in ordinary advertisements and in the long-range radio (ble_coded.rs), Wi-Fi in beacons. Not
+//! heard: Wi-Fi NAN, the fourth way the standard allows.
 
 use serde::Serialize;
 
@@ -183,20 +184,25 @@ pub fn words(kind: u8, s: &str) -> [u8; MESSAGE] {
     m
 }
 
-/// Bluetooth's service data after the UUID.
-pub fn ble_body(counter: u8, message: &[u8; MESSAGE]) -> Vec<u8> {
-    [&[APP_CODE, counter], &message[..]].concat()
+/// Bluetooth's service data after the UUID: a message or a pack.
+pub fn ble_body(counter: u8, message: &[u8]) -> Vec<u8> {
+    [&[APP_CODE, counter], message].concat()
+}
+
+/// Several messages at once.
+pub fn pack(messages: &[[u8; MESSAGE]]) -> Vec<u8> {
+    [&[0xF2, MESSAGE as u8, messages.len() as u8], &messages.concat()[..]].concat()
 }
 
 /// The Wi-Fi beacon's vendor element with a pack of messages, its number and length included.
 pub fn wifi_element(counter: u8, messages: &[[u8; MESSAGE]]) -> Vec<u8> {
-    let mut v = [&WIFI_OUI[..], &[APP_CODE, counter, 0xF2, MESSAGE as u8, messages.len() as u8]].concat();
-    v.extend(messages.concat());
+    let v = [&WIFI_OUI[..], &[APP_CODE, counter], &pack(messages)].concat();
     [vec![221, v.len() as u8], v].concat()
 }
 
-/// The demo's drone, a made-up serial number under no maker's code.
+/// The demo's drones, made-up serial numbers under no maker's code: one in Wi-Fi, one in Bluetooth's long range.
 pub const DEMO_SERIAL: &str = "0000DEMO0001";
+pub const DEMO_FAR_SERIAL: &str = "0000DEMO0002";
 
 #[cfg(test)]
 mod tests {

@@ -873,7 +873,10 @@ pub fn confirm_ble(c: &mut Classification, r: &crate::ble::Report) {
     c.family = "data";
     c.confidence = 0.99;
     c.evidence.push(ev_d("ble_packets", r.packets as f32, format!("{:.1}", r.seconds)));
-    c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+    // the packets that only point to where an advertisement goes on don't say whose they are
+    if !r.devices.is_empty() {
+        c.evidence.push(ev_d("ble_devices", r.devices.len() as f32, r.radios.to_string()));
+    }
 }
 
 /// DAB frames: FIBs with a good CRC name the ensemble and its stations; a null symbol every 96 ms alone already

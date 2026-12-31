@@ -13,20 +13,21 @@ import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr
 import { hdPrograms, hdStations } from "../hdradio.ts";
 import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
+import { auracastFacts, auracastIdentity, isAuracast } from "../auracast.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
-import { droneFacts, droneName, type HeardDrone } from "../drones.ts";
+import { droneFacts, droneMark, droneName, type HeardDrone } from "../drones.ts";
 import { gliderFacts, gliderHz, gliderIdentity, gliderMark, isGlider } from "../gliders.ts";
 import { ago, clock, num, tr, trn } from "../i18n.ts";
 import { inkOfScreen, signatureOfScreen } from "../inks.ts";
 import type { SeenNetwork } from "../inventory.ts";
-import { ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
+import { hasOwnPage, ismFacts, ismIdentity, ismModel, type HeardDevice } from "../ism.ts";
 import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
 import { entryFacts, entryInk, entrySignature, freqText, tvName } from "../names.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
-import type { Aircraft, IsmEvent } from "../radio/protocol.ts";
+import type { Aircraft } from "../radio/protocol.ts";
 import { region } from "../region.ts";
 import { dabBlock, dabBlockCentre, SCREENS, wifiChannel, type ScreenId } from "../screens.ts";
 import { shownFreq, type Entry } from "../signals.ts";
@@ -107,7 +108,7 @@ export function ScreenSummary({ id, drones, devices, ...props }: Props & { id: S
     case "cellular":
       return <CellularSummary {...props} />;
     case "wireless":
-      return <WirelessSummary {...props} links={devices.filter((x) => isBtc(x.d.message))} />;
+      return <WirelessSummary {...props} links={devices.filter((x) => isBtc(x.d.message))} broadcasts={devices.filter((x) => isAuracast(x.d.message))} />;
     case "aviation":
       return <AviationSummary {...props} drones={drones} gliders={devices.filter((x) => isGlider(x.d.message))} />;
     case "voice":
@@ -593,8 +594,8 @@ function CellularSummary({ entries }: Props) {
   );
 }
 
-/** `links`: Bluetooth Classic connections, heard in captures or by monitoring. */
-function WirelessSummary({ entries, selected, links }: Props & { links: HeardDevice[] }) {
+/** `links`: Bluetooth Classic connections, `broadcasts`: Auracast's, heard in captures or by monitoring. */
+function WirelessSummary({ entries, selected, links, broadcasts }: Props & { links: HeardDevice[]; broadcasts: HeardDevice[] }) {
   const { sensing } = useStore();
   const wifi = entries.filter((e) => e.family === "wifi" && e.identity);
   // every network once, with the signal it was last heard on
@@ -657,6 +658,22 @@ function WirelessSummary({ entries, selected, links }: Props & { links: HeardDev
           />
         </Part>
       )}
+      {broadcasts.length > 0 && (
+        <Part title={tr("Audio for everybody (Auracast)")} note={trn(broadcasts.length, "{n} broadcast", "{n} broadcasts")}>
+          <Rows
+            selected={selected}
+            items={broadcasts.map(({ entry, d }) => ({
+              key: d.key,
+              kind: "ble" as const,
+              ink: "wifi" as const,
+              name: auracastIdentity(d.message),
+              sub: auracastFacts(d.message).join(", "),
+              side: when(d.last),
+              entry,
+            }))}
+          />
+        </Part>
+      )}
       <Part title="Bluetooth Classic" note={links.length ? trn(links.length, "{n} connection", "{n} connections") : undefined}>
         <Tool
           text={
@@ -686,7 +703,7 @@ function WirelessSummary({ entries, selected, links }: Props & { links: HeardDev
           />
         )}
       </Part>
-      {!wifi.length && !ble.length && !links.length && <Nothing idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />}
+      {!wifi.length && !ble.length && !links.length && !broadcasts.length && <Nothing idle={tr("Wi-Fi networks and Bluetooth show up here. Start the scan.")} busy={tr("Nothing in 2.4 and 5 GHz yet.")} />}
     </>
   );
 }
@@ -704,8 +721,8 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const sky = skyOf(snap, adsb?.identity?.adsb);
   const uatSky = uat ? recent(uat.identity!.uat!) : [];
   const home = listenerAt(snap);
-  // on the same map: what flies low and slow says where it is on 868 MHz
-  const marks = gliders.map(gliderMark).filter((a): a is Aircraft => !!a);
+  // on the same map: what flies low and slow says where it is on 868 MHz, and drones in 2.4 GHz
+  const marks = [...gliders.map(gliderMark), ...drones.map(droneMark)].filter((a): a is Aircraft => !!a);
   const live = snap.sonde?.sondes ?? [];
   const saved = sondes.filter((e) => !live.some((s) => sondeName(s) === sondeName(e.identity!.sonde!)));
   return (
@@ -774,7 +791,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
             selected={selected}
             items={drones.map((d) => ({
               key: d.key,
-              kind: entrySignature(d.entry),
+              kind: d.entry ? entrySignature(d.entry) : ("ble" as const),
               ink: "air" as const,
               name: droneName(d.drone),
               sub: droneFacts(d.drone, home).join(", "),
@@ -974,9 +991,8 @@ function DevicesSummary({ entries, selected, all }: Props & { all: HeardDevice[]
   const snap = useStore();
   // cameras and drones sending their picture in FM
   const video = entries.filter((e) => e.identity?.class === "fm_video").sort(byFreq);
-  // the same monitors hear aircraft and Bluetooth connections, which have their own pages
-  const elsewhere = (ev: IsmEvent) => isGlider(ev) || isBtc(ev);
-  const devices = all.filter((x) => !elsewhere(x.d.message));
+  // the same monitors hear aircraft, drones and Bluetooth, which have their own pages
+  const devices = all.filter((x) => !hasOwnPage(x.d.message));
   const sensing = snap.sensing;
   const home = listenerAt(snap);
   const placed = devices.filter((x) => isLora(x.d.message) && isPlaced(x.d.message));

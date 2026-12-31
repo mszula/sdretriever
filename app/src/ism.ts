@@ -1,5 +1,7 @@
 // Words for what rtl_433 and our own decoders of small devices report; the readings' are in readings.ts.
+import { auracastFacts, auracastIdentity, isAuracast } from "./auracast.ts";
 import { btcFacts, btcIdentity, isBtc } from "./btc.ts";
+import { droneFacts, droneName, droneOf, isDrone } from "./drones.ts";
 import { gliderFacts, gliderIdentity, isGlider } from "./gliders.ts";
 import { num, tr, trn } from "./i18n.ts";
 import { isLora, loraFacts, loraIdentity, loraModel, mergeMessage } from "./lora.ts";
@@ -23,7 +25,8 @@ export function ismModel(ev: IsmEvent): string {
   if (isLora(ev)) return loraModel(ev);
   if (isMeter(ev)) return meterModel(ev);
   if (isWpan(ev)) return wpanModel(ev);
-  if (isZwave(ev) || isBtc(ev) || isGlider(ev)) return ev.model;
+  if (isDrone(ev)) return droneName(droneOf(ev));
+  if (isZwave(ev) || isBtc(ev) || isAuracast(ev) || isGlider(ev)) return ev.model;
   return isPulses(ev) ? tr("Unrecognised transmitter") : ev.model;
 }
 
@@ -55,6 +58,8 @@ export function ismFacts(ev: IsmEvent, home: { lat: number; lon: number } | null
   if (isSigfox(ev)) return sigfoxFacts(ev);
   if (isElrs(ev)) return elrsFacts(ev);
   if (isBtc(ev)) return btcFacts(ev);
+  if (isAuracast(ev)) return auracastFacts(ev);
+  if (isDrone(ev)) return droneFacts(droneOf(ev), home);
   if (isGlider(ev)) return gliderFacts(ev, home);
   if (isPulses(ev)) {
     const changes = Number(ev.variants ?? 1) > 1;
@@ -82,6 +87,9 @@ export function ismIdentity(ev: IsmEvent): string {
   if (isSigfox(ev)) return sigfoxIdentity(ev);
   if (isElrs(ev)) return elrsIdentity(ev);
   if (isBtc(ev)) return btcIdentity(ev);
+  if (isAuracast(ev)) return auracastIdentity(ev);
+  // its name has it
+  if (isDrone(ev)) return "";
   if (isGlider(ev)) return gliderIdentity(ev);
   if (isPulses(ev)) return Number(ev.variants ?? 1) > 1 ? "" : tr("code {value}", { value: String(ev.code) });
   return [ev.id !== undefined ? `id ${ev.id}` : null, ev.channel !== undefined ? tr("channel {channel}", { channel: String(ev.channel) }) : null]
@@ -91,12 +99,16 @@ export function ismIdentity(ev: IsmEvent): string {
 
 /** A capture's device messages: the ones for the signal's own card, and the ones heard beside it. Zigbee, Bluetooth
  *  Classic, Wi-Fi and Bluetooth LE share their channels, so what a capture in 2.4 GHz heard of them goes on the card
- *  only of a signal that is that very thing, and otherwise straight to its page. */
+ *  only of a signal that is that very thing, and otherwise straight to its page. Audio broadcasts and drones always do:
+ *  they change channels, and Bluetooth LE's card has a list of its own. */
 export function cardAndBeside(events: IsmEvent[] | null | undefined, cls: string): { card: IsmEvent[] | null; beside: IsmEvent[] } {
-  const own = (ev: IsmEvent) => (isWpan(ev) ? cls === "wpan" : isBtc(ev) ? cls === "btc" : true);
+  const own = (ev: IsmEvent) => (isWpan(ev) ? cls === "wpan" : isBtc(ev) ? cls === "btc" : !isAuracast(ev) && !isDrone(ev));
   const card = events?.filter(own) ?? [];
   return { card: card.length ? card : null, beside: events?.filter((ev) => !own(ev)) ?? [] };
 }
+
+/** Shown with the aircraft, or with Wi-Fi and Bluetooth, and not among the devices. */
+export const hasOwnPage = (ev: IsmEvent) => isGlider(ev) || isBtc(ev) || isAuracast(ev) || isDrone(ev);
 
 export type HeardDevice = { entry?: Entry; d: IsmDevice };
 
