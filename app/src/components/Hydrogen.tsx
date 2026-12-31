@@ -54,7 +54,7 @@ export function HydrogenSection() {
   if (s && !s.live) text = tr("Tuning…");
   else if (now?.peak) text = tr("Hydrogen heard: {what}.", { what: found(now) });
   else if (s) text = tr("Nothing yet. Point the antenna at the Milky Way and wait a few minutes.");
-  else text = tr("Hydrogen between the stars glows on {freq}. It takes a directional antenna with an amplifier, pointed at the Milky Way.", { freq: formatFreq(HYDROGEN_HZ, 1) });
+  else text = tr("Hydrogen between the stars glows on {freq}. It takes a directional antenna with an amplifier, pointed at the Milky Way.", { freq: formatFreq(HYDROGEN_HZ, 2) });
   const earlier = s ? kept : kept.slice(1);
   return (
     <Part title={tr("Hydrogen of the Milky Way")} note={now ? minutes(now) : undefined}>

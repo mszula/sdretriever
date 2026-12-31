@@ -1012,6 +1012,7 @@
 228082.974 usb: 0 commands, 10 reads, 77bf9f406e
 228609.764 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
 228609.764 usb: 3 commands, 10 reads, 8eabad4c54
+229136.554 post type=tvGuide news=…
 229136.554 post type=tvStatus status=… decodeMs=null frameMs=null workers=0
 229136.554 usb: 0 commands, 10 reads, 77bf9f406e
 229663.344 post type=tvStatus status=… decodeMs=null frameMs=null workers=0

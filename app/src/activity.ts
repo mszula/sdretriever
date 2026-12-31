@@ -53,7 +53,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (snap.sstv?.radio === r.id) return { phase: "decode", text: tr("receiving SSTV pictures on {band}", { band: bandName(snap.sstv.freqHz) }) };
   if (snap.dsc?.radio === r.id) return { phase: "decode", text: tr("reading the calls of ships on {band}", { band: dscBand(snap.dsc.freqHz) }) };
   if (snap.sarsat?.radio === r.id) return { phase: "decode", text: tr("listening for distress beacons") };
-  if (snap.hydrogen?.radio === r.id) return { phase: "decode", text: tr("listening for hydrogen on {freq}", { freq: at(snap.hydrogen.freqHz) }) };
+  if (snap.hydrogen?.radio === r.id) return { phase: "decode", text: tr("listening for hydrogen on {freq}", { freq: f(snap.hydrogen.freqHz) }) };
   if (snap.trails?.radio === r.id) return { phase: "decode", text: tr("counting meteors on {freq}", { freq: f(snap.trails.freqHz) }) };
   if (snap.ais?.radio === r.id) return { phase: "decode", text: tr("decoding AIS messages from ships") };
   if (r.recording) {
