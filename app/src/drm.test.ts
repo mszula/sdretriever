@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { drmFacts, drmName, mergeDrm, serviceName } from "./drm.ts";
+import { drmFacts, drmName, drmPlayable, mergeDrm, serviceName, whySilent } from "./drm.ts";
 import type { DrmReport, DrmService } from "./radio/protocol.ts";
 
 const NOW = 1_796_550_000_000;
@@ -36,4 +36,22 @@ test("a service in words: coding, language, programme type", () => {
   assert.deepEqual(drmFacts(service(1, 0, "X", { descriptor: 31, language: null })), ["HE-AAC v2", "stereo"]);
   assert.deepEqual(drmFacts(service(2, 1, null, { audio: false, descriptor: 5, language: null, scrambled: true })), ["data", "scrambled"]);
   assert.equal(serviceName(service(0x4a1b, 0, null)), "ID 004A1B");
+});
+
+test("what can be played: sound, not scrambled, in a coding that the browser has", () => {
+  const all = [
+    service(1, 0, "Data", { audio: false, codec: null }),
+    service(2, 1, "Closed", { scrambled: true }),
+    service(3, 2, "New", { codec: "xHE-AAC" }),
+    service(4, 3, "Old", { codec: "AAC" }),
+  ];
+  // no browser here, so nothing for xHE-AAC
+  assert.deepEqual(drmPlayable(all).map((s) => s.label), ["Old"]);
+  assert.deepEqual(all.map(whySilent), [null, "scrambled", "This browser can't play xHE-AAC.", null]);
+  (globalThis as { MediaSource?: unknown }).MediaSource = { isTypeSupported: (t: string) => t.includes("mp4a.40.42") };
+  try {
+    assert.deepEqual(drmPlayable(all).map((s) => s.label), ["New", "Old"]);
+  } finally {
+    delete (globalThis as { MediaSource?: unknown }).MediaSource;
+  }
 });

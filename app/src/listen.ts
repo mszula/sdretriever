@@ -28,13 +28,19 @@ export const MODES: ModeInfo[] = [
 /** DAB: not a mode to pick for any signal (the station list of an ensemble starts it), but listening has one. */
 export const DAB_MODE: ModeInfo = { mode: "dab", short: "DAB", get label() { return tr("DAB and DAB+ digital radio"); }, widths: [1_536_000], step: 1e3 };
 
+/** DRM: a station's services start it, as with DAB. */
+export const DRM_MODE: ModeInfo = { mode: "drm", short: "DRM", get label() { return tr("Digital DRM radio"); }, widths: [10e3], step: 1e3 };
+
 /** The whole airband: started from the aviation page. */
 export const AIR_MODE: ModeInfo = { mode: "air", short: "AM", get label() { return tr("The whole airband"); }, widths: [AIRBAND.widthHz], step: 25e3 };
 
-export const modeInfo = (m: ListenMode): ModeInfo => (m === "dab" ? DAB_MODE : m === "air" ? AIR_MODE : MODES.find((x) => x.mode === m)!);
+export const modeInfo = (m: ListenMode): ModeInfo => (m === "dab" ? DAB_MODE : m === "drm" ? DRM_MODE : m === "air" ? AIR_MODE : MODES.find((x) => x.mode === m)!);
 
 /** Settings for a DAB ensemble (tuned to its block centre): the station `sid` or, without one, the first. */
 export const dabSettings = (sid?: string): ListenSettings => ({ mode: "dab", bandwidthHz: 1_536_000, squelch: "off", squelchDb: -50, dabSid: sid });
+
+/** Settings for a DRM station tuned to its reference frequency: the service `id` or, without one, the first. */
+export const drmSettings = (bandwidthHz: number, id?: number): ListenSettings => ({ mode: "drm", bandwidthHz, squelch: "off", squelchDb: -50, drmId: id });
 
 export function settingsFor(mode: ListenMode, prev?: ListenSettings): ListenSettings {
   return {

@@ -81,7 +81,7 @@ export class ListenChain {
 
   /** Takes a new channel or settings without a new stream; false: it does not fit, the radio has to retune. */
   retune(freqHz: number, settings: ListenSettings): boolean {
-    if (settings.mode === "dab" || settings.mode === "air") return false;
+    if (settings.mode === "dab" || settings.mode === "drm" || settings.mode === "air") return false;
     const bw = settings.mode === "wfm" ? 200e3 : settings.bandwidthHz;
     if (!ListenChain.fits(this.fs, this.centerHz, freqHz, bw)) return false;
     const old = this.settings;

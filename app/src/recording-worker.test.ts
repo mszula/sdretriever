@@ -2,6 +2,7 @@
 // Made-up recordings played by the worker that stands in for a radio (radio/recording-radio.ts): what it shows, what
 // recognition gets of them, and what the decoders hear. Skipped until the WASM module is built.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, before, test } from "node:test";
 
 import type { FromRadio, Identified, ScanSettings, ToRadio } from "./radio/protocol.ts";
@@ -435,4 +436,23 @@ test("a file that can't be read any more is an error, not silence", { skip }, as
   assert.match((await host.post("error")).message, /could not be read/);
   host.send({ type: "capture", id: ++id, centerHz: 100e6, sampleRate: 4_560_000, seconds: 1 });
   assert.match((await host.post("captureFailed")).message, /could not be read/);
+});
+
+test("a DRM station plays from a recording: its services, its text, its audio frames", { skip }, async () => {
+  const [centerHz, sampleRate, hz] = [13.7e6, 912_000, 13.81e6];
+  const clip = readFileSync(new URL("../public/demo/drm-aac.bin", import.meta.url));
+  const tx = new dsp.DrmDemo(sampleRate, hz - centerHz, clip, "Made-up words", 3);
+  await play({ centerHz, sampleRate, format: "ci8", samples: tx.next(12 * sampleRate) });
+  tx.free();
+  const tune = (drmId?: number) => host.send({ type: "listen", freqHz: hz, settings: { mode: "drm", bandwidthHz: 10e3, squelch: "off", squelchDb: -50, drmId }, deemphasisUs: 50 });
+  tune();
+  const first = await host.post("drmStatus", 20_000, (m) => m.status.services.length === 2 && m.status.services.every((s) => s.label !== null));
+  // which service plays is for the page to say
+  assert.equal(first.status.decoding, false);
+  const world = first.status.services.find((s) => s.audio)!;
+  tune(world.id);
+  const { status } = await host.post("drmStatus", 20_000, (m) => m.status.audio.ok >= 40 && m.status.text !== null);
+  assert.deepEqual([status.service, status.codec?.kind, status.codec?.sample_rate, status.text], [world.id, "aac", 24_000, "Made-up words"]);
+  // what was sent before the service was picked is not counted
+  assert.ok(status.audio.lost <= 10, JSON.stringify(status.audio));
 });

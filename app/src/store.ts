@@ -31,6 +31,8 @@ import { overlay, regrid, sameGrid } from "./spectrum.ts";
 import type { Entry } from "./signals.ts";
 import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./screens.ts";
 import { audioServices } from "./dab.ts";
+import { drmPlayable, serviceName } from "./drm.ts";
+import { ElementSound } from "./element-sound.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
 import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
@@ -107,6 +109,7 @@ import type {
   ListenSettings,
   LteCellInfo,
   DabStatus,
+  DrmStatus,
   RadioId,
   RdsStation,
   ScanSettings,
@@ -380,8 +383,10 @@ export type Listening = {
   dab?: DabStatus | null;
   /** The latest picture the station `sid` sent with its sound. */
   slide?: { sid: string; file: Blob };
-  /** DAB: why the browser's decoder refused the station's audio. */
-  dabError?: string | null;
+  /** The same of a DRM station. */
+  drm?: DrmStatus | null;
+  /** DAB and DRM: why the browser's decoder refused the station's audio. */
+  soundError?: string | null;
   /** The last warning whose data came with the sound, and until when it holds (ms). */
   warning?: { text: string; until: number };
   /** The ship that spoke last, by the signature after its words, and when (ms). */
@@ -877,6 +882,7 @@ class Store {
   readonly gps = new GpsSerial();
   readonly portapack = new PortaPack((s) => this.set({ portapack: s }));
   readonly audio = new AudioPlayer();
+  private readonly elementSound = new ElementSound((samples, rate, channels) => this.sounds(samples, rate, channels));
   private tuneTimer: ReturnType<typeof setTimeout> | null = null;
   /** When each alert was last heard, by its key. */
   private told = new Map<string, number>();
@@ -1260,7 +1266,7 @@ class Store {
     if (s.listening?.radio === id) {
       this.endSound();
       this.set({ listening: null });
-      void this.audio.stop();
+      void this.silence();
     }
     if (s.watching?.radio === id) this.set({ watching: null });
     if (s.picturing?.radio === id) this.set({ picturing: null });
@@ -1696,7 +1702,7 @@ class Store {
         if (m.freqHz === null) {
           this.endSound();
           this.set({ listening: null });
-          void this.audio.stop();
+          void this.silence();
           this.freed(id);
         } else {
           this.set({ listening: { ...this.snap.listening, live: true } });
@@ -1704,9 +1710,10 @@ class Store {
         break;
       case "audio":
         if (this.snap.listening?.radio !== id) break;
-        // before the player, which takes the samples away
-        this.tapeSound(this.snap.listening, m.samples, m.rate, m.channels ?? 1);
-        this.audio.push(m.samples, m.rate, m.channels ?? 1);
+        this.sounds(m.samples, m.rate, m.channels ?? 1);
+        break;
+      case "codedSound":
+        if (this.snap.listening?.radio === id && this.snap.listening.settings.drmId === m.id) this.elementSound.push(m.bytes, m.lens, m.codec);
         break;
       case "watching":
         if (this.snap.watching?.radio !== id) break;
@@ -2200,11 +2207,20 @@ class Store {
       case "dabStatus": {
         const l = this.snap.listening;
         if (l?.radio !== id || l.settings.mode !== "dab") break;
-        this.set({ listening: { ...l, dab: m.status, dabError: m.audioError } });
+        this.set({ listening: { ...l, dab: m.status, soundError: m.audioError } });
         this.tell(dabAlerts(m.status, listenerAt(this.snap)), l.emitterId === undefined ? undefined : this.inventory.emitters.get(l.emitterId), l.freqHz);
         // started without a station (the ensemble's names were not read yet): the first with audio, once known
         const first = l.settings.dabSid ? null : audioServices(m.status.services)[0];
         if (first) this.tune({ settings: { ...l.settings, dabSid: first.sid } });
+        break;
+      }
+      case "drmStatus": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.settings.mode !== "drm") break;
+        this.set({ listening: { ...l, drm: m.status, soundError: m.audioError ?? this.elementSound.error } });
+        // started before the station said what it has: the first service that can be played, once its coding is known
+        const first = l.settings.drmId === undefined && drmPlayable(m.status.services).find((s) => s.codec);
+        if (first) this.tune({ settings: { ...l.settings, drmId: first.id } });
         break;
       }
       case "same": {
@@ -3095,6 +3111,7 @@ class Store {
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopListen" });
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
+    this.elementSound.stop();
     this.set({ listening: { radio: id, freqHz, emitterId, settings, station: e?.rds ?? null, powerDb: null, open: false, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
     this.toRadio(id, { type: "listen", freqHz, settings, deemphasisUs: deemphasisUs() });
@@ -3140,6 +3157,7 @@ class Store {
     const wanted = change.freqHz ?? l.freqHz;
     const freqHz = Math.round(r ? nearest(r, wanted) : wanted);
     const settings = change.settings ?? l.settings;
+    if (freqHz !== l.freqHz || settings.mode !== l.settings.mode || settings.drmId !== l.settings.drmId) this.elementSound.stop();
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
@@ -3458,6 +3476,20 @@ class Store {
     this.set({ taping: null });
   }
 
+  /** Sound of what is listened to, on its way to the speakers and the recording. */
+  private sounds(samples: Float32Array, rate: number, channels: number) {
+    if (!this.snap.listening) return;
+    // before the player, which takes the samples away
+    this.tapeSound(this.snap.listening, samples, rate, channels);
+    this.audio.push(samples, rate, channels);
+  }
+
+  /** Nothing plays any more. */
+  private async silence() {
+    this.elementSound.stop();
+    await this.audio.stop();
+  }
+
   private tapeSound(l: Listening, samples: Float32Array, rate: number, channels: number) {
     if (this.snap.taping === null) return;
     // another mode or station may sound at another rate, which one file can't hold
@@ -3493,7 +3525,7 @@ class Store {
     this.endSound();
     this.set({ listening: null });
     this.freed(l?.radio);
-    await this.audio.stop();
+    await this.silence();
   }
 
   // ---------- aircraft ----------
@@ -5192,9 +5224,13 @@ const does = (kind: RadioKind, f: Feature, widthHz: number): boolean => {
 
 const shiftOf = (spec: RadioSpec): number => spec.capture.shiftHz ?? 250e3;
 
-/** The station that plays, where it says its name (RDS, DAB). */
+/** The station that plays, where it says its name (RDS, DAB, DRM). */
 function playingName(l: Listening): string | null {
   if (l.settings.mode === "air") return modeInfo("air").label;
+  if (l.settings.mode === "drm") {
+    const s = l.drm?.services.find((s) => s.id === l.settings.drmId);
+    return s?.label ? serviceName(s) : null;
+  }
   const sid = l.settings.dabSid ?? l.dab?.sid;
   const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? stationName(l.station) : null;
   return name?.trim() || null;

@@ -2,13 +2,14 @@
 // a radio for longer (tracking aircraft, monitoring a channel).
 import type { ReactNode } from "react";
 
+import { drmPlayable } from "../drm.ts";
 import { num, tr } from "../i18n.ts";
 import type { Ink, SignatureKind } from "../inks.ts";
-import { settingsFor } from "../listen.ts";
+import { drmSettings, settingsFor } from "../listen.ts";
 import type { ListenMode } from "../radio/protocol.ts";
 import { href, linkTo, select } from "../router.ts";
 import { SCREENS, type ScreenId } from "../screens.ts";
-import type { Entry } from "../signals.ts";
+import { shownFreq, type Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
 import { Signature } from "./Signature.tsx";
 import { JobKey, Key, Meter, Why } from "./ui.tsx";
@@ -94,6 +95,25 @@ export function PlayKey({ playing, name, disabled, watch, onPlay, onStop }: {
       onClick={playing ? onStop : onPlay}
     />
   );
+}
+
+/** Playing a DRM station: whether it plays now, why it can't, and how to start a service (without one, the first). */
+export function useDrm(e: Entry) {
+  const l = useStore().listening;
+  const hz = shownFreq(e);
+  const here = l?.settings.mode === "drm" && Math.abs(l.freqHz - hz) < 1e3 ? l : null;
+  const drm = e.identity?.drm;
+  return {
+    here,
+    /** What the station says while it plays, or what was read of it before. */
+    services: here?.drm?.services.length ? here.drm.services : (drm?.services ?? []),
+    whyNot: store.whyNot("listen", hz),
+    play: (id = drmPlayable(drm?.services ?? [])[0]?.id) => {
+      // another service of the station already playing: no retuning
+      if (here) store.tune({ settings: { ...here.settings, drmId: id } });
+      else store.listen(hz, drmSettings(drm?.bandwidth_hz ?? 10e3, id), e.emitter?.id);
+    },
+  };
 }
 
 /** A radio put to one job for longer: what it does or did, and the key that starts and ends it. */

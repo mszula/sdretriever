@@ -10,6 +10,7 @@ import { evenMinuteIn } from "../hams.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import { AirChain } from "./air-chain.ts";
 import { DabChain } from "./dab-chain.ts";
+import { DrmChain } from "./drm-chain.ts";
 import { IsmClient } from "./ism-client.ts";
 import { ListenChain } from "./listen-chain.ts";
 import { PictureChain, picturePlace } from "./picture-chain.ts";
@@ -207,7 +208,7 @@ const DAB_FS = 2_048_000; // DAB's own rate: 2048 samples a symbol
 
 function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post, rds }: Kit): Session {
   const on: Channel = { freqHz: m.freqHz, settings: m.settings };
-  let chain: ListenChain | DabChain | AirChain | null = null;
+  let chain: ListenChain | DabChain | DrmChain | AirChain | null = null;
   const stop = () => {
     chain?.free();
     chain = null;
@@ -221,12 +222,12 @@ function listening(m: Extract<ToRadio, { type: "listen" }>, { rates, place, post
       if (mode === "dab") return { fs: DAB_FS, centerHz: on.freqHz, rms: TARGET_RMS, bursts: false };
       if (mode === "air") return { ...AIRBAND_STREAM, rms: TARGET_RMS, bursts: true };
       // a broadcast is always there, a voice comes and goes
-      const fm = mode === "wfm";
-      return { ...place(on.freqHz, fm ? rates.fm : rates.voice), rms: TARGET_RMS, bursts: !fm };
+      return { ...place(on.freqHz, mode === "wfm" ? rates.fm : rates.voice), rms: TARGET_RMS, bursts: mode !== "wfm" && mode !== "drm" };
     },
     begin({ fs, centerHz }) {
       const { freqHz, settings } = on;
       if (settings.mode === "dab") chain = new DabChain(fs, centerHz, freqHz, settings, post);
+      else if (settings.mode === "drm") chain = new DrmChain(fs, centerHz, freqHz, settings, post);
       else if (settings.mode === "air") chain = new AirChain(fs, centerHz, settings, post);
       else chain = new ListenChain(fs, centerHz, freqHz, settings, m.deemphasisUs, rds, post);
       post(STATE.listen(freqHz));

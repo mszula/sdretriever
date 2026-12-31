@@ -1016,4 +1016,6 @@ export const decoders: Dict = {
   "Monitor SafetyNET": "Nasłuchuj SafetyNET",
   "pictures sent as sound": "obrazki nadawane dźwiękiem",
   "{n} picture:": { one: "{n} obrazek:", few: "{n} obrazki:", many: "{n} obrazków:", other: "{n} obrazka:" },
+  "Looking for the DRM signal…": "Szukam sygnału DRM…",
+  "This browser can't play xHE-AAC.": "Ta przeglądarka nie odtwarza xHE-AAC.",
 };

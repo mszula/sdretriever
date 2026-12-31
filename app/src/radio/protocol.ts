@@ -124,9 +124,9 @@ export type ToRadio =
    *  and everything it reports is on the true scale. Sends nothing to the radio by itself. */
   | { type: "clock"; ppm: number };
 
-/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio; every channel of the
- *  airband at once (airband.ts). */
-export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab" | "air";
+/** Wide FM (broadcast, with RDS), narrow FM, AM, upper and lower sideband, CW; DAB/DAB+ digital radio and DRM; every channel
+ *  of the airband at once (airband.ts). */
+export type ListenMode = "wfm" | "nfm" | "am" | "usb" | "lsb" | "cw" | "dab" | "drm" | "air";
 
 /** Squelch: always open, open on a channel standing over the band beside it, or over a power level. */
 export type SquelchKind = "off" | "auto" | "level";
@@ -138,6 +138,8 @@ export type ListenSettings = {
   squelchDb: number;
   /** DAB: the station (SId, hex) of the ensemble to play; none yet: the first one with audio. */
   dabSid?: string;
+  /** DRM: the service to play by its identifier; none yet: the first one with audio. */
+  drmId?: number;
   /** The whole airband: channels not to play, Hz. */
   skip?: number[];
 };
@@ -168,6 +170,11 @@ export type FromRadio =
   /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
    *  when the browser's decoder refused the stream. */
   | { type: "dabStatus"; status: DabStatus; audioError: string | null }
+  /** The same while listening to a DRM station. */
+  | { type: "drmStatus"; status: DrmStatus; audioError: string | null }
+  /** Frames of the DRM service `id` that only a media element decodes (element-sound.ts), end to end; `lens` tells them
+   *  apart, 0 for a lost one. */
+  | { type: "codedSound"; id: number | undefined; bytes: Uint8Array; lens: Uint32Array; codec: SoundCodec }
   /** A picture that the station `sid` sent along with its sound, to be shown now: a JPEG or PNG file. */
   | { type: "dabSlide"; sid: string; image: ArrayBuffer; mime: string }
   /** Four times a second while listening to the whole airband: the channel that plays (also for a moment after it fell
@@ -784,16 +791,16 @@ export type DabReport = {
 };
 
 /** The station's audio as the browser decodes it (`dab_audio::Codec`). */
-export type DabCodec = {
-  /** "aac" (DAB+) or "mp2" (DAB). */
-  kind: "aac" | "mp2";
+export type SoundCodec = {
+  /** "aac" (DAB+, DRM), "mp2" (DAB) or "usac" (DRM's xHE-AAC). */
+  kind: "aac" | "mp2" | "usac";
   /** WebCodecs codec string. */
   codec: string;
-  /** "HE-AAC v2", "HE-AAC", "AAC-LC", "MPEG Layer II". */
+  /** "HE-AAC v2", "HE-AAC", "AAC-LC", "MPEG Layer II", "xHE-AAC". */
   name: string;
   sample_rate: number;
   channels: number;
-  /** AudioSpecificConfig (AAC only). */
+  /** AudioSpecificConfig (not for MP2). */
   description: number[];
   frame_samples: number;
 };
@@ -820,7 +827,7 @@ export type DabStatus = {
   /** The station asked for, and whether its sub-channel is being decoded. */
   sid: string | null;
   decoding: boolean;
-  codec: DabCodec | null;
+  codec: SoundCodec | null;
   /** Super frames (DAB+) or frames (MP2) through and lost; bytes Reed-Solomon put right. */
   audio: { ok: number; lost: number; fixed: number };
   /** Dynamic label: what is on now. */
@@ -1505,6 +1512,29 @@ export type DrmReport = {
   fac_total: number;
   sdc_ok: number;
   sdc_total: number;
+};
+
+/** Listening to a DRM station (`drm_live::Status`). */
+export type DrmStatus = {
+  synced: boolean;
+  mode: DrmReport["mode"] | null;
+  bandwidth_hz: number | null;
+  msc: string | null;
+  long_interleaving: boolean | null;
+  /** Share of good FAC blocks over the last ones (0–1). */
+  fac_quality: number;
+  /** How far the audio's cells lie from where they belong. */
+  mer_db: number | null;
+  freq_offset_hz: number;
+  services: DrmService[];
+  /** The service asked for, and whether the station has said how to decode it. */
+  service: number | null;
+  decoding: boolean;
+  codec: SoundCodec | null;
+  /** Audio frames through and lost. */
+  audio: { ok: number; lost: number; fixed: number };
+  /** The text message: what is on now. */
+  text: string | null;
 };
 
 /** dsp/src/cdr.rs: Programme, one of a CDR station's. */

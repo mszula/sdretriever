@@ -7,6 +7,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { formatFreq } from "../bands.ts";
 import { radioText, stationName } from "../bulletins.ts";
 import { audioServices, codecText, warningStation, warningText } from "../dab.ts";
+import { drmPlayable, serviceName, whySilent } from "../drm.ts";
 import { locale, num, tr, trn } from "../i18n.ts";
 import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
@@ -40,7 +41,7 @@ export function Receiver() {
   if (!l && !sounds.length && !last.length) return null;
   return (
     <Chassis>
-      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : l.settings.mode === "air" ? <AirReceiver l={l} /> : <Tuner l={l} />)}
+      {l && (l.settings.mode === "dab" ? <DabReceiver l={l} /> : l.settings.mode === "drm" ? <DrmReceiver l={l} /> : l.settings.mode === "air" ? <AirReceiver l={l} /> : <Tuner l={l} />)}
       {sounds.length > 0 && <Sounds />}
       {last.length > 0 && <Kept files={last} />}
     </Chassis>
@@ -345,6 +346,53 @@ function StationPicture({ file, station }: { file: Blob; station: string }) {
   );
 }
 
+/** A DRM station: the service and what is on, its other services to switch to, how the signal is doing. */
+function DrmReceiver({ l }: { l: Listening }) {
+  const st = l.drm ?? null;
+  const services = drmPlayable(st?.services ?? []);
+  const id = l.settings.drmId;
+  const service = st?.services.find((s) => s.id === id);
+  const audio = st?.services.filter((s) => s.audio) ?? [];
+  const silent = audio.length > 0 && !services.length ? whySilent(audio[0]) : null;
+  const state = silent ?? (!l.live || !st ? tr("Tuning…") : !st.synced ? tr("Looking for the DRM signal…") : !st.decoding ? tr("Reading the station list…") : !st.audio.ok ? tr("Waiting for the audio…") : null);
+  const facts = [
+    st?.bandwidth_hz && formatStep(st.bandwidth_hz),
+    st?.codec && codecText(st.codec),
+    !state && st && tr("reception {pct}%", { pct: Math.round(st.fac_quality * 100) }),
+    st && st.audio.lost > 0 && tr("{lost} of {total} lost", { lost: st.audio.lost, total: st.audio.ok + st.audio.lost }),
+  ];
+  return (
+    <>
+      <div className="freq">
+        <span className="tuning still">{formatFreq(l.freqHz, 3)}</span>
+        <div className="under">
+          <span>{["DRM", ...facts].filter(Boolean).join(", ")}</span>
+        </div>
+      </div>
+      <div className="now" aria-live="polite">
+        <b>{service ? serviceName(service) : modeInfo("drm").label}</b>
+        <span>{l.soundError ? tr("The browser can't decode this audio: {error}", { error: l.soundError }) : (state ?? st?.text)}</span>
+      </div>
+      <StopKey />
+      <div className="panel">
+        {services.length > 1 && (
+          <Select
+            label={tr("Station")}
+            hideLabel
+            width={260}
+            value={String(id ?? "")}
+            options={services.map((s) => [String(s.id), serviceName(s)])}
+            onChange={(e) => store.tune({ settings: { ...l.settings, drmId: Number(e.target.value) } })}
+          />
+        )}
+        <Volume />
+        <RecordKey />
+        <KeepLastKey l={l} />
+      </div>
+    </>
+  );
+}
+
 /** A DAB ensemble: the station and what is on, the ensemble's other stations to switch to (no retuning), how the
  *  signal is doing. */
 function DabReceiver({ l }: { l: Listening }) {
@@ -376,7 +424,7 @@ function DabReceiver({ l }: { l: Listening }) {
         {slide && <StationPicture file={slide} station={name} />}
         <div className="now" aria-live="polite">
           <b>{name}</b>
-          <span>{l.dabError ? tr("The browser can't decode this audio: {error}", { error: l.dabError }) : (state ?? st?.label)}</span>
+          <span>{l.soundError ? tr("The browser can't decode this audio: {error}", { error: l.soundError }) : (state ?? st?.label)}</span>
           {st?.warnings.map((w) => {
             const by = warningStation(w, stations);
             return (

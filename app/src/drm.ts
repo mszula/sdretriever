@@ -2,6 +2,7 @@
 // capture holds an SDC block or two, and a station that says more than fits in one spreads it over several, so what
 // each capture adds to a service's label and audio coding is kept.
 import { ptyName } from "./classes.ts";
+import { playsUsac } from "./element-sound.ts";
 import { locale, tr } from "./i18n.ts";
 import type { DrmReport, DrmService } from "./radio/protocol.ts";
 
@@ -57,6 +58,15 @@ export function drmFacts(s: DrmService): string[] {
     s.scrambled && tr("scrambled"),
   ].filter((v): v is string => !!v);
 }
+
+/** Why nobody hears a service in this browser; null: it plays. */
+export function whySilent(s: DrmService): string | null {
+  if (s.scrambled) return tr("scrambled");
+  return s.codec === "xHE-AAC" && !playsUsac() ? tr("This browser can't play xHE-AAC.") : null;
+}
+
+/** The services that can be played, in the order given. */
+export const drmPlayable = <S extends DrmService>(services: S[]): S[] => services.filter((s) => s.audio && !whySilent(s));
 
 /** The name of the station: its first audio service's label. */
 export function drmName(d: DrmHeard): string | null {
