@@ -492,27 +492,31 @@ impl AacFormat {
         }
     }
 
-    /// AudioSpecificConfig: AAC-LC at the core rate with 960-sample frames, SBR and PS signalled the
-    /// backward-compatible way (sync extensions 0x2B7 and 0x548).
     pub fn asc(&self) -> Vec<u8> {
-        let core = if self.sbr { self.sample_rate() / 2 } else { self.sample_rate() };
-        let index = |hz: u32| match hz {
-            48_000 => 3u8,
-            32_000 => 5,
-            24_000 => 6,
-            _ => 8, // 16 kHz
-        };
-        let (ci, ch) = (index(core), if self.stereo { 2u8 } else { 1 });
-        let mut a = vec![0b0001_0000 | ci >> 1, (ci & 1) << 7 | ch << 3 | 0b100];
-        if self.sbr {
-            a.extend([0x56, 0xE5, 0x80 | index(self.sample_rate()) << 3]);
-            if self.ps {
-                a[4] |= 0x05;
-                a.extend([0x48, 0x80]);
-            }
-        }
-        a
+        aac_config(self.sample_rate() >> self.sbr as u32, self.sbr, self.stereo, self.ps)
     }
+}
+
+/// AudioSpecificConfig: AAC-LC at the core's rate with 960-sample frames, SBR and PS signalled the backward-compatible
+/// way (sync extensions 0x2B7 and 0x548).
+pub(crate) fn aac_config(core_hz: u32, sbr: bool, stereo: bool, ps: bool) -> Vec<u8> {
+    let index = |hz: u32| match hz {
+        48_000 => 3u8,
+        32_000 => 5,
+        24_000 => 6,
+        16_000 => 8,
+        _ => 9, // 12 kHz
+    };
+    let (ci, ch) = (index(core_hz), if stereo { 2u8 } else { 1 });
+    let mut a = vec![0b0001_0000 | ci >> 1, (ci & 1) << 7 | ch << 3 | 0b100];
+    if sbr {
+        a.extend([0x56, 0xE5, 0x80 | index(2 * core_hz) << 3]);
+        if ps {
+            a[4] |= 0x05;
+            a.extend([0x48, 0x80]);
+        }
+    }
+    a
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]

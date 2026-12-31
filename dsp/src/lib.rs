@@ -1,6 +1,7 @@
 //! SDRetriever DSP. The core is plain Rust with no JS types, so `cargo test` and the examples run natively;
 //! the thin `wasm` layer exposes it to the browser through wasm-bindgen.
 
+mod aac_codes;
 pub mod acars;
 pub mod adsb;
 pub mod adsl;
@@ -35,6 +36,10 @@ pub mod dme;
 pub mod dmr;
 pub mod dpmr;
 pub mod drm;
+pub mod drm_aac;
+mod drm_audio;
+pub mod drm_live;
+pub mod drm_msc;
 pub mod dsc;
 pub mod dsc_live;
 pub mod dtmb;
