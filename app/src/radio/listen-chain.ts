@@ -3,7 +3,7 @@
 // the narrow receiver. A new frequency inside the tuned band, or new settings, only swap the demodulator.
 import { FmListener, HdRadioListener, NarrowListener } from "../dsp/pkg/sdretriever_dsp.js";
 import type { RdsClient } from "./rds-client.ts";
-import type { FromRadio, ListenSettings, SameAlert, Selcall, WrittenText, WwvTime } from "./protocol.ts";
+import type { FromRadio, ListenSettings, SameAlert, Selcall, WrittenPicture, WrittenText, WwvTime } from "./protocol.ts";
 
 const CHUNK_S = 0.1;
 const STATUS_MS = 250;
@@ -11,8 +11,10 @@ const STATUS_MS = 250;
 const CW_TONE_HZ = 700;
 /** How often a text that is coming in is passed on. */
 const TEXT_MS = 1000;
+/** The same for a picture. */
+const PICTURE_MS = 5000;
 
-/** When the texts of a decoder began, by their ids: the same each time one is told of. */
+/** When the texts or pictures of a decoder began, by their ids: the same each time one is told of. */
 class Beginnings {
   private readonly at = new Map<number, number>();
 
@@ -31,6 +33,8 @@ export class ListenChain {
   private lastStatus = 0;
   private lastText = 0;
   private textsBegan = new Beginnings();
+  /** The pictures passed on: when each began, how many rows it had, whether it had ended, and when that was. */
+  private drawn = new Map<number, { began: number; rows: number; open: boolean; at: number }>();
   /** The stream holds the station's HD Radio sidebands, if it has any. */
   private hd = false;
   private readonly fs: number;
@@ -98,6 +102,7 @@ export class ListenChain {
     }
     this.l = this.make();
     this.textsBegan = new Beginnings();
+    this.drawn.clear();
     return true;
   }
 
@@ -141,10 +146,29 @@ export class ListenChain {
     const due = now - this.lastText > TEXT_MS;
     if (due) this.lastText = now;
     const texts = l.take_texts(due) as WrittenText[] | undefined;
-    if (!texts) return;
+    if (texts) this.post({ type: "written", freqHz: this.freqHz, texts: texts.map((text) => ({ stationHz: this.stationHz(text.middle_hz), at: this.textsBegan.of(text), text })) });
+    if (due) this.pictures(l);
+  }
+
+  /** Passes on the pictures that have grown and a while has passed, or that have ended. */
+  private pictures(l: NarrowListener) {
+    const now = performance.now();
+    const pictures = ((l.pictures() ?? []) as WrittenPicture[]).flatMap((about) => {
+      const had = this.drawn.get(about.id);
+      if (had && (!had.open || (about.open && (about.rows === had.rows || now - had.at < PICTURE_MS)))) return [];
+      const began = had?.began ?? Math.round(Date.now() - about.age_s * 1000);
+      this.drawn.set(about.id, { began, rows: about.rows, open: about.open, at: now });
+      const rgba = l.picture(about.id);
+      return [{ stationHz: this.stationHz(about.middle_hz), at: began, about, picture: { width: about.width, height: about.rows, rgba: new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length) } }];
+    });
+    if (pictures.length) this.post({ type: "drawn", pictures });
+  }
+
+  /** Where a station is that is heard as `tone`; in AM that is the sound of the station listened to. */
+  private stationHz(tone: number): number {
     const { mode } = this.settings;
-    const place = (tone: number) => this.freqHz + (mode === "lsb" ? -tone : mode === "cw" ? tone - CW_TONE_HZ : tone);
-    this.post({ type: "written", freqHz: this.freqHz, texts: texts.map((text) => ({ stationHz: place(text.middle_hz), at: this.textsBegan.of(text), text })) });
+    if (mode === "am") return this.freqHz;
+    return this.freqHz + (mode === "lsb" ? -tone : mode === "cw" ? tone - CW_TONE_HZ : tone);
   }
 
   private flush() {
@@ -170,6 +194,7 @@ export class ListenChain {
     else {
       this.l.end();
       this.texts(this.l);
+      this.pictures(this.l);
     }
     this.l.free();
   }

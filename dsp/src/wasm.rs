@@ -1784,7 +1784,7 @@ pub struct NarrowListener {
     /// In AM: the time code of WWV and WWVH.
     wwv: Option<crate::wwv::Decoder>,
     time: Option<crate::wwv::Reading>,
-    /// In SSB and CW: radioteletype and Morse.
+    /// In SSB and CW: radioteletype, Morse and more. In AM: the texts and pictures of broadcasts.
     writer: Option<crate::written::Writer>,
 }
 
@@ -1831,8 +1831,11 @@ impl NarrowListener {
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
         let selcall = (m == crate::receiver::Mode::Nfm).then(|| crate::selcall::Listener::new(rx.audio_rate));
         let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
-        let sideband = matches!(m, crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw);
-        let writer = sideband.then(|| crate::written::Writer::new(rx.audio_rate));
+        let writer = match m {
+            crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw => Some(crate::written::Writer::new(rx.audio_rate)),
+            crate::receiver::Mode::Am => Some(crate::written::Writer::of_a_broadcast(rx.audio_rate)),
+            _ => None,
+        };
         Ok(Self { rx, same, atis, signed: Vec::new(), selcall, called: None, wwv, time: None, writer })
     }
 
@@ -1866,6 +1869,20 @@ impl NarrowListener {
             return Ok(JsValue::UNDEFINED);
         }
         texts.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The pictures that came between the letters (`mfsk::Picture`), the last few, undefined for none.
+    pub fn pictures(&self) -> Result<JsValue, JsValue> {
+        let pictures = self.writer.as_ref().map(|d| d.pictures()).unwrap_or_default();
+        if pictures.is_empty() {
+            return Ok(JsValue::UNDEFINED);
+        }
+        pictures.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// What has come of one of them, RGBA, `width` pixels wide.
+    pub fn picture(&self, id: u32) -> Vec<u8> {
+        self.writer.as_ref().and_then(|d| d.picture(id)).unwrap_or_default()
     }
 
     /// The time that a station gave since the last call (`wwv::Reading`), undefined for none.
@@ -2057,6 +2074,42 @@ impl AleTransmitter {
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
         let tones = self.inner.next(samples, self.offset_hz);
         let x: Vec<Complex32> = tones.iter().map(|p| p.map_or(Complex32::default(), |p| Complex32::from_polar(0.3, p as f32))).collect();
+        to_cs8(&x)
+    }
+}
+
+/// A broadcast in AM that sends `texts` in MFSK32, and a picture with the first of them, again and again, as cs8: its
+/// carrier is `offset_hz` from the centre.
+#[wasm_bindgen]
+pub struct RadiogramTransmitter {
+    inner: crate::mfsk::Sender,
+    /// The angle of the carrier, and how far it goes in a sample.
+    phase: f64,
+    step: f64,
+}
+
+#[wasm_bindgen]
+impl RadiogramTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(texts: Vec<String>, fs: f64, offset_hz: f64) -> RadiogramTransmitter {
+        let mode = &crate::mfsk::MODES[1];
+        let (width, height) = (120, 90);
+        let mut inner = crate::mfsk::Sender::new(1_500.0, fs).pause(1.0);
+        for (i, text) in texts.iter().enumerate() {
+            inner = if i == 0 { inner.show(mode, text, (width, height), &crate::sstv::view(width, height), 8) } else { inner.say(mode, text) };
+        }
+        RadiogramTransmitter { inner, phase: 0.0, step: std::f64::consts::TAU * offset_hz / fs }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        let sound = self.inner.next(samples);
+        let x: Vec<Complex32> = sound
+            .iter()
+            .map(|p| {
+                self.phase = (self.phase + self.step) % std::f64::consts::TAU;
+                Complex32::from_polar(0.3 + 0.2 * p.map_or(0.0, |p| p.sin() as f32), self.phase as f32)
+            })
+            .collect();
         to_cs8(&x)
     }
 }

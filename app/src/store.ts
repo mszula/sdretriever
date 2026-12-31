@@ -2325,6 +2325,11 @@ class Store {
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         break;
       }
+      case "drawn":
+        void this.keepSent(
+          m.pictures.map((p) => ({ picture: p.picture, at: p.at, last: Date.now(), hz: p.stationHz, mode: p.about.mode, width: p.about.width, rows: p.about.rows })),
+        );
+        break;
       case "dabSlide": {
         const l = this.snap.listening;
         if (l?.radio !== id || l.settings.dabSid !== m.sid) break;
@@ -4173,11 +4178,17 @@ class Store {
   /** Keeps the pictures `ids`, or the ones that are still coming as far as they have come. */
   private async keepSstv(v: SstvSession, ids?: number[]) {
     this.sstvSavedAt = Date.now();
+    const pictures = v.summary.pictures.filter((p) => (ids ? ids.includes(p.id) : !p.over) && v.drawn[p.id]);
+    await this.keepSent(pictures.map((p) => ({ picture: v.drawn[p.id], ...received(p, v.startedAt, v.seconds, v.drawn[p.id].height) })));
+  }
+
+  /** Keeps pictures that were sent as sound, by SSTV or in the middle of a text. */
+  private async keepSent(sent: (Omit<SstvPicture, "image"> & { picture: Drawn })[]) {
     const visit = this.inventory.visit;
-    const pictures = v.summary.pictures.filter((p) => (ids ? ids.includes(p.id) : !p.over) && v.drawn[p.id]?.height >= MIN_ROWS);
+    const pictures = sent.filter((p) => p.rows >= MIN_ROWS);
     if (!visit || !pictures.length) return;
-    const images = await Promise.all(pictures.map((p) => encoded(v.drawn[p.id], "image/jpeg", 0.9)));
-    const kept = pictures.flatMap((p, i) => images[i] ? [received(p, v.startedAt, v.seconds, images[i], v.drawn[p.id].height)] : []);
+    const images = await Promise.all(pictures.map((p) => encoded(p.picture, "image/jpeg", 0.9)));
+    const kept = pictures.flatMap(({ picture: _, ...p }, i) => (images[i] ? [{ ...p, image: images[i] }] : []));
     if (!kept.length) return;
     await this.inventory.saveSstv(visit, joinSstv(visit.sstv ?? [], kept));
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });

@@ -14,7 +14,7 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::{Complex32, Complex64};
 
 use crate::filter::{ComplexDecimator, RealDecimator, lowpass};
-use crate::written::{Pages, Text};
+use crate::written::{Pages, Text, how_often};
 
 const BAUDS: [f64; 2] = [31.25, 62.5];
 /// The sound is brought down to about this, and has its stations between these.
@@ -110,20 +110,9 @@ fn letter(code: u32) -> Option<char> {
 /// How many bits likelier a letter is in text than where the phase turns by chance. By chance too nearly every code is a
 /// letter, one in four a space and one in eight an e, and every other time there are more than two zeros before the next.
 fn likelier(c: Option<char>, code: u32, before: Option<char>, paused: bool) -> f64 {
-    let often = match c {
-        None => return UNKNOWN,
-        Some(' ') if before == Some(' ') => 0.01,
-        Some(' ') => 0.17,
-        Some('e') => 0.1,
-        Some('a' | 'i' | 'n' | 'o' | 'r' | 's' | 't') => 0.055,
-        Some('c' | 'd' | 'h' | 'l' | 'm' | 'u') => 0.03,
-        Some('a'..='z' | '\r' | '\n') => 0.01,
-        Some('A'..='Z' | '0'..='9') => 0.006,
-        Some(c) if c.is_control() || !c.is_ascii() => 0.000_1,
-        Some(_) => 0.002,
-    };
+    let Some(c) = c else { return UNKNOWN };
     let chance = 0.5f64.powi(33 - code.leading_zeros() as i32);
-    (often / chance).log2() + if paused { -0.7 } else { 0.6 }
+    (how_often(c, before) / chance).log2() + if paused { -0.7 } else { 0.6 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -512,35 +501,7 @@ impl Decoder {
             return;
         }
         let page = self.pages.of(s.reader.hz, s.reader.baud, self.gone + self.sound.len() as u64);
-        for l in letters {
-            if l.at <= page.written {
-                continue;
-            }
-            let c = l.c.filter(|_| l.clear);
-            let text = &mut page.text.text;
-            let begins = text.is_empty() || (l.at - page.written) as f64 > LINE_S * self.rate;
-            if begins && c.is_none_or(char::is_whitespace) {
-                continue;
-            }
-            if begins && !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            page.written = l.at;
-            match c {
-                None => {
-                    text.push('*');
-                    page.text.lost += 1;
-                }
-                // what was typed wrong is taken back
-                Some('\u{8}') => {
-                    text.pop();
-                }
-                // lines end with one of these, or with both
-                Some('\r' | '\n') if !text.ends_with('\n') => text.push('\n'),
-                Some(c) if !c.is_control() => text.push(c),
-                Some(_) => (),
-            }
-        }
+        letters.iter().for_each(|l| page.put(l.c.filter(|_| l.clear), l.at, LINE_S * self.rate));
     }
 
     /// The texts that have ended.

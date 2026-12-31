@@ -386,6 +386,27 @@ test("PSK31, everybody in the sideband at once", { skip }, async () => {
   }
 });
 
+test("a text and a picture in the sound of a broadcast", { skip }, async () => {
+  const station = new dsp.RadiogramTransmitter(["This is a sample of radio to read.\nNow a picture:", "Thank you."], 48_000, 11e3);
+  await play({ centerHz: 7.769e6, sampleRate: 48_000, format: "ci8", samples: station.next(55 * 48_000) });
+  station.free();
+  host.send({ type: "listen", freqHz: 7780e3, settings: { mode: "am", bandwidthHz: 8_000, squelch: "off", squelchDb: -50 }, deemphasisUs: 50 });
+  for (;;) {
+    const [{ stationHz, about, picture }] = (await host.post("drawn", 120_000)).pictures;
+    assert.deepEqual([stationHz, about.mode, picture.width, picture.height], [7780e3, "MFSK32", 120, about.rows]);
+    if (about.open) continue;
+    assert.deepEqual([about.rows, picture.rgba.length], [90, 4 * 120 * 90]);
+    break;
+  }
+  for (;;) {
+    const { texts } = await host.post("written", 60_000);
+    if (!texts[0].text.text.includes("Thank you.")) continue;
+    assert.deepEqual([texts.length, texts[0].text.kind, texts[0].text.baud, texts[0].stationHz], [1, "mfsk", 31.25, 7780e3]);
+    assert.match(texts[0].text.text, /^This is a sample of radio to read\.\nNow a picture:\nPic:120x90C;/);
+    break;
+  }
+});
+
 test("a weather chart in a narrow recording", { skip }, async () => {
   const station = new dsp.FaxTransmitter(48_000);
   const opened = await play({ centerHz: 7.88e6, sampleRate: 48_000, format: "ci8", samples: station.next(40) });

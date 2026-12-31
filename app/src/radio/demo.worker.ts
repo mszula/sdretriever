@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RadiogramTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -8,7 +8,7 @@ import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
 import { ARGOS } from "../argos.ts";
 import { SARSAT_HZ } from "../sarsat.ts";
-import { ALE_DIAL_HZ, BEACONS_HZ, PSK_DIAL_HZ, TELETYPE_DIAL_HZ, TELETYPE_HZ } from "../teletype.ts";
+import { ALE_DIAL_HZ, BEACONS_HZ, PSK_DIAL_HZ, RADIOGRAM_HZ, TELETYPE_DIAL_HZ, TELETYPE_HZ } from "../teletype.ts";
 import { WWV_HZ } from "../timecode.ts";
 import { SWEEP } from "./hackrf.ts";
 import { AIRBAND, AIRBAND_STREAM } from "../airband.ts";
@@ -716,19 +716,24 @@ const TYPED: [string, number][] = [
 ];
 /** Its stations that link themselves: one says that it is there, two call each other, one tells everybody something. */
 const CALLS = ["Q0AA!", "Q1BBB>Q2CC", "Q2CC>Q1BBB", "Q5EE>@?@:NET AT 18 UTC"];
+/** Its programme of texts and a picture, broadcast in AM. */
+const RADIOGRAM = [
+  "This is a sample of radio that you can read.\nIt is sent in MFSK32, as the sound of an ordinary station.\n\nNow a picture, the sun over some hills:",
+  "Thank you for reading. Best 73!",
+];
 /** VHF channel 10, where a barge talks and signs what it says (ATIS). */
 const INLAND_HZ = 156.5e6;
 /** Where a taxi company calls its cars. */
 const TAXI_HZ = 159.35e6;
 
 /** What the demo's short waves have at a frequency, and where: WWV, a weather service's teletype, beacons, amateurs who
- *  type, and stations that link themselves. */
+ *  type, stations that link themselves, and a programme of texts. */
 function onShortWaves(freqHz: number, mode: ListenSettings["mode"]): { kind: "wwv" | WrittenKind; hz: number } | undefined {
   const near = (kind: "wwv" | WrittenKind, all: readonly number[], withinHz = 1e3, dialHz = 0) => {
     const hz = all.find((hz) => Math.abs(hz + dialHz - freqHz) < withinHz);
     return hz === undefined ? undefined : { kind, hz };
   };
-  if (mode === "am") return near("wwv", WWV_HZ, 5e3);
+  if (mode === "am") return near("wwv", WWV_HZ, 5e3) ?? near("mfsk", RADIOGRAM_HZ, 5e3);
   if (mode === "cw") return near("morse", BEACONS_HZ);
   if (mode !== "usb") return undefined;
   return near("psk", PSK_DIAL_HZ) ?? near("ale", ALE_DIAL_HZ) ?? near("rtty", TELETYPE_HZ, 1e3, TELETYPE_DIAL_HZ);
@@ -740,6 +745,7 @@ function transmitter(kind: "wwv" | WrittenKind, fs: number, at: number) {
   if (kind === "morse") return new MorseTransmitter(BEACONS, 22, fs, at);
   if (kind === "psk") return new PskTransmitter(TYPED.map(([text]) => text), 31.25, fs, Float64Array.from(TYPED, ([, hz]) => at + hz));
   if (kind === "ale") return new AleTransmitter(CALLS, 3, fs, at);
+  if (kind === "mfsk") return new RadiogramTransmitter(RADIOGRAM, fs, at);
   return new RttyTransmitter(FORECAST, 50, 450, fs, at);
 }
 /** Which of them is on the air. */

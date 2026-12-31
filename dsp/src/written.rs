@@ -1,14 +1,14 @@
-//! Text that is sent as sound, written down while it is listened to: radioteletype, Morse, PSK31 and the calls of stations
-//! that link themselves (ALE), each by its own decoder, all of them at once.
+//! Text that is sent as sound, written down while it is listened to: radioteletype, Morse, PSK31, MFSK and the calls of
+//! stations that link themselves (ALE), each by its own decoder, all of them at once.
 
 use serde::Serialize;
 
-use crate::{ale, morse, psk31, rtty};
+use crate::{ale, mfsk, morse, psk31, rtty};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Text {
     pub id: u32,
-    /// "rtty", "morse", "psk" or "ale".
+    /// One of KINDS.
     pub kind: &'static str,
     /// Symbols a second. In Morse a symbol is a dot, and 1.2 words a minute make one a second.
     pub baud: f64,
@@ -26,9 +26,27 @@ pub struct Text {
     pub open: bool,
 }
 
+const KINDS: [&str; 5] = ["rtty", "morse", "psk", "ale", "mfsk"];
+
 /// After this long without a letter a text is over unless its kind takes longer, and at this length another one begins.
 const OVER_S: f64 = 20.0;
 const LONGEST: usize = 6_000;
+
+/// The part of the characters of a text, in any language with these letters, that are this one: roughly, to tell text from
+/// chance.
+pub fn how_often(c: char, before: Option<char>) -> f64 {
+    match c {
+        ' ' if before == Some(' ') => 0.01,
+        ' ' => 0.17,
+        'e' => 0.1,
+        'a' | 'i' | 'n' | 'o' | 'r' | 's' | 't' => 0.055,
+        'c' | 'd' | 'h' | 'l' | 'm' | 'u' => 0.03,
+        'a'..='z' | '\r' | '\n' => 0.01,
+        'A'..='Z' | '0'..='9' => 0.006,
+        c if c.is_control() || !c.is_ascii() => 0.000_1,
+        _ => 0.002,
+    }
+}
 
 /// A text that is being written.
 pub struct Page {
@@ -37,6 +55,39 @@ pub struct Page {
     last: u64,
     /// The sound up to here is written: a station that is found again was partly read before.
     pub written: u64,
+}
+
+impl Page {
+    /// Adds a letter that was sent `at`, None for one that was not clear. One that is written already is passed over, and one
+    /// that comes more than `pause` samples after the last one begins a new line.
+    pub fn put(&mut self, c: Option<char>, at: u64, pause: f64) {
+        if at <= self.written {
+            return;
+        }
+        let text = &mut self.text.text;
+        let begins = text.is_empty() || (at - self.written) as f64 > pause;
+        if begins && c.is_none_or(char::is_whitespace) {
+            return;
+        }
+        if begins && !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        self.written = at;
+        match c {
+            None => {
+                text.push('*');
+                self.text.lost += 1;
+            }
+            // what was typed wrong is taken back
+            Some('\u{8}') => {
+                text.pop();
+            }
+            // lines end with one of these, or with both
+            Some('\r' | '\n') if !text.ends_with('\n') => text.push('\n'),
+            Some(c) if !c.is_control() => text.push(c),
+            Some(_) => (),
+        }
+    }
 }
 
 /// The texts of stations that each have a place of their own in the sound. Times are in samples of it.
@@ -109,6 +160,12 @@ impl Pages {
 
 /// All that may be written in one sound.
 pub struct Writer {
+    /// What is only sent with a sideband of its own.
+    sideband: Option<Sideband>,
+    mfsk: mfsk::Decoder,
+}
+
+struct Sideband {
     rtty: rtty::Decoder,
     morse: morse::Decoder,
     psk: psk31::Decoder,
@@ -117,41 +174,69 @@ pub struct Writer {
 
 impl Writer {
     pub fn new(fs: f64) -> Writer {
-        Writer { rtty: rtty::Decoder::new(fs), morse: morse::Decoder::new(fs), psk: psk31::Decoder::new(fs), ale: ale::Decoder::new(fs) }
+        let sideband = Sideband { rtty: rtty::Decoder::new(fs), morse: morse::Decoder::new(fs), psk: psk31::Decoder::new(fs), ale: ale::Decoder::new(fs) };
+        Writer { sideband: Some(sideband), ..Writer::of_a_broadcast(fs) }
+    }
+
+    /// For the sound of a broadcast in AM: only MFSK is sent there, and music has too much that looks like Morse.
+    pub fn of_a_broadcast(fs: f64) -> Writer {
+        Writer { sideband: None, mfsk: mfsk::Decoder::new(fs) }
     }
 
     pub fn push(&mut self, sound: &[f32]) {
-        self.rtty.push(sound);
-        self.morse.push(sound);
-        self.psk.push(sound);
-        self.ale.push(sound);
+        self.mfsk.push(sound);
+        if let Some(s) = &mut self.sideband {
+            s.rtty.push(sound);
+            s.morse.push(sound);
+            s.psk.push(sound);
+            s.ale.push(sound);
+        }
     }
 
     /// The texts that have ended since the last call, and with `coming` those that are coming in, as they stand.
     pub fn take(&mut self, coming: bool) -> Vec<Text> {
-        let mut out: Vec<Text> = std::iter::from_fn(|| self.rtty.take()).collect();
-        out.extend(self.morse.take());
-        out.extend(self.psk.take());
-        out.extend(self.ale.take());
+        let mut out = self.mfsk.take();
         if coming {
-            out.extend(self.rtty.text());
-            out.extend(self.morse.texts());
-            out.extend(self.psk.texts());
-            out.extend(self.ale.texts());
+            out.extend(self.mfsk.texts());
+        }
+        if let Some(s) = &mut self.sideband {
+            out.extend(std::iter::from_fn(|| s.rtty.take()));
+            out.extend(s.morse.take());
+            out.extend(s.psk.take());
+            out.extend(s.ale.take());
+            if coming {
+                out.extend(s.rtty.text());
+                out.extend(s.morse.texts());
+                out.extend(s.psk.texts());
+                out.extend(s.ale.texts());
+            }
         }
         // each decoder counts its own
         for t in &mut out {
-            t.id = 4 * t.id + ["rtty", "morse", "psk", "ale"].iter().position(|k| *k == t.kind).unwrap_or(3) as u32;
+            let kind = KINDS.iter().position(|k| *k == t.kind).expect("a kind of text");
+            t.id = KINDS.len() as u32 * t.id + kind as u32;
         }
         out
     }
 
-    /// The listening is over: so are the texts.
+    /// The pictures that came between the letters, the last few, and what one of them looks like (RGBA).
+    pub fn pictures(&self) -> Vec<mfsk::Picture> {
+        self.mfsk.pictures()
+    }
+
+    pub fn picture(&self, id: u32) -> Option<Vec<u8>> {
+        self.mfsk.picture(id)
+    }
+
+    /// The listening is over: so are the texts and the pictures.
     pub fn end(&mut self) {
-        self.rtty.end();
-        self.morse.end();
-        self.psk.end();
-        self.ale.end();
+        self.mfsk.end();
+        if let Some(s) = &mut self.sideband {
+            s.rtty.end();
+            s.morse.end();
+            s.psk.end();
+            s.ale.end();
+        }
     }
 }
 
@@ -223,14 +308,17 @@ mod tests {
         // stations that link themselves take the whole sideband, so they come after the others
         let mut link = ale::Sender::new(&["Q4TEST>Q5TEST", "Q5TEST>Q4TEST"], 6, 1.5, FS);
         x.extend(link.next(20 * FS as usize, 0.0).iter().map(|p| p.map_or(0.0, |p| 0.1 * p.sin() as f32) + 0.01 * g.gauss()));
+        // and so does MFSK, which has a text to itself
+        let mut tones = mfsk::Sender::new(1_700.0, FS).pause(3.0).say(mfsk::mode_of("MFSK32").unwrap(), "CQ CQ de Q6TEST Q6TEST pse k").pause(3.0);
+        x.extend(tones.next((tones.seconds() * FS) as usize).iter().map(|p| p.map_or(0.0, |p| 0.1 * p.sin() as f32) + 0.01 * g.gauss()));
         let mut writer = Writer::new(FS);
         x.chunks(4_800).for_each(|part| writer.push(part));
         writer.end();
         let mut got = writer.take(true);
         got.sort_by(|a, b| a.middle_hz.total_cmp(&b.middle_hz));
         let short: Vec<_> = got.iter().map(|t| (t.kind, t.middle_hz.round(), t.open)).collect();
-        assert_eq!(short, [("ale", 0.0, false), ("morse", 600.0, false), ("psk", 900.0, false), ("psk", 1_300.0, false), ("rtty", 2_125.0, false)], "{got:?}");
-        for (t, call) in got.iter().zip(["TO Q5TEST, THIS IS Q4TEST\nTO Q4TEST, THIS IS Q5TEST", "Q1TEST Q1TEST", "Q2TEST Q2TEST", "Q3TEST Q3TEST", "Q0TEST Q0TEST"]) {
+        assert_eq!(short, [("ale", 0.0, false), ("morse", 600.0, false), ("psk", 900.0, false), ("psk", 1_300.0, false), ("mfsk", 1_700.0, false), ("rtty", 2_125.0, false)], "{got:?}");
+        for (t, call) in got.iter().zip(["TO Q5TEST, THIS IS Q4TEST\nTO Q4TEST, THIS IS Q5TEST", "Q1TEST Q1TEST", "Q2TEST Q2TEST", "Q3TEST Q3TEST", "Q6TEST Q6TEST", "Q0TEST Q0TEST"]) {
             assert!(t.text.contains(call), "{t:?}");
         }
         assert!(got.iter().all(|t| got.iter().filter(|o| o.id == t.id).count() == 1));

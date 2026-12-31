@@ -1,5 +1,5 @@
 // Texts read while they are listened to (dsp/src/written.rs): radioteletype (RTTY) of weather services and radio amateurs,
-// Morse, PSK31 and the calls of stations that link themselves (ALE).
+// Morse, PSK31, MFSK and the calls of stations that link themselves (ALE).
 import type { WrittenKind, WrittenText } from "./radio/protocol.ts";
 
 /** Where the German weather service sends text for ships on long and short waves, the middle between its two tones. */
@@ -15,11 +15,16 @@ export const PSK_DIAL_HZ = [3580e3, 7040e3, 7070e3, 10_142e3, 14_070e3, 18_097e3
  *  net that are the same all over the world (hflink.com/channels). */
 export const ALE_DIAL_HZ = [3596e3, 7102e3, 10_145.5e3, 14_109e3, 18_106e3, 21_096e3, 24_926e3, 28_146e3];
 
+/** Where Shortwave Radiogram, a programme of texts and pictures in MFSK, is broadcast in AM a few times a week: stations in
+ *  North America (WRMI, WINB) that are heard far away. */
+export const RADIOGRAM_HZ = [5850e3, 7780e3, 9265e3, 9955e3, 15_770e3];
+
 /** Times in ms since the epoch. */
 export type TeletypeText = {
   /** What it was sent in; radioteletype when it isn't there. */
   kind?: WrittenKind;
-  /** The middle between the station's tones to 100 Hz, or its only tone to 10 Hz; in ALE the dial's place to 100 Hz. */
+  /** The middle between the station's tones to 100 Hz, or its only tone to 10 Hz; in ALE the dial's place to 100 Hz, and of a
+   *  broadcast its carrier. */
   hz: number;
   text: string;
   at: number;
@@ -38,7 +43,7 @@ const APART_HZ = 20;
 
 /** What a text was sent in, by its name. */
 export const kindOf = (t: Pick<TeletypeText, "kind" | "baud">) =>
-  ({ rtty: "RTTY", morse: "Morse", psk: t.baud > 40 ? "PSK63" : "PSK31", ale: "ALE" })[t.kind ?? "rtty"];
+  ({ rtty: "RTTY", morse: "Morse", psk: t.baud > 40 ? "PSK63" : "PSK31", ale: "ALE", mfsk: `MFSK${Math.round(t.baud / 7.8125) * 8}` })[t.kind ?? "rtty"];
 
 /** How many words a minute that many dots a second are. */
 export const wordsAMinute = (baud: number) => Math.round(1.2 * baud);
@@ -56,7 +61,7 @@ export function joinTeletype(old: TeletypeText[], now: TeletypeText[]): Teletype
 /** Adds a text as it stands, begun `at`; the list as it was when there is nothing to add yet. */
 export function addTeletype<T extends TeletypeText[] | undefined>(old: T, t: WrittenText, hz: number, at: number, now: number): TeletypeText[] | T {
   if (t.text.length < SHORT) return old;
-  const step = t.kind === "rtty" || t.kind === "ale" ? 100 : 10;
+  const step = t.kind === "morse" || t.kind === "psk" ? 10 : 100;
   const place = old?.find((o) => o.at === at && Math.abs(o.hz - hz) < Math.max(step, APART_HZ))?.hz ?? Math.round(hz / step) * step;
   const kind = t.kind === "rtty" ? {} : { kind: t.kind };
   return joinTeletype(old ?? [], [{ ...kind, hz: place, text: t.text, at, last: now, baud: t.baud, shift: t.shift_hz, lost: t.lost }]);

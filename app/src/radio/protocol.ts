@@ -197,6 +197,8 @@ export type FromRadio =
   /** Texts on the channel listened to, as they stand: each began `at` (ms since the epoch), and its tone, or the middle
    *  between its tones, is at `stationHz`. */
   | { type: "written"; freqHz: number; texts: { stationHz: number; at: number; text: WrittenText }[] }
+  /** Pictures that came between the letters, as far as they have come, in the same way. */
+  | { type: "drawn"; pictures: { stationHz: number; at: number; about: WrittenPicture; picture: Drawn }[] }
   /** The time that WWV or WWVH gave on the channel listened to, `age_s` ago; `id` null when its beep was not clear. */
   | { type: "timeHeard"; freqHz: number; time: WwvTime }
   /** The signatures (ATIS, ten digits) of the ships that spoke on the channel listened to. */
@@ -2261,11 +2263,14 @@ export type GsmReport = {
 };
 
 /** What a text may be sent in. */
-export type WrittenKind = "rtty" | "morse" | "psk" | "ale";
+export type WrittenKind = "rtty" | "morse" | "psk" | "ale" | "mfsk";
 
 /** dsp/src/written.rs: Text. `middle_hz` is in the sound; `text` has `*` for each of the `lost` letters, `open` while more may come.
  *  In ALE it is a line for each transmission, with `*` where a part of it is missing, and `middle_hz` is how far off the dial the stations are. */
 export type WrittenText = { id: number; kind: WrittenKind; baud: number; shift_hz: number; middle_hz: number; text: string; lost: number; age_s: number; open: boolean };
+
+/** dsp/src/mfsk.rs: Picture. `height` rows were announced, `rows` have come. */
+export type WrittenPicture = { id: number; mode: string; middle_hz: number; width: number; rows: number; height: number; open: boolean; age_s: number };
 
 /** dsp/src/same.rs: Alert. The header of a warning on North America's weather radio or a broadcast station. */
 export type SameAlert = {

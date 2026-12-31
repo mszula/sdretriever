@@ -1,6 +1,6 @@
-//! What is written in the sound of a cs8 capture (radioteletype, Morse and more), as it is heard with the dial at an offset
-//! from the middle:
-//!   cargo run --release --example written -- FILE.cs8 RATE_MSPS OFFSET_HZ [usb|lsb|cw|am|nfm]
+//! What is written in the sound of a cs8 capture (radioteletype, Morse, MFSK and more), as it is heard with the dial at an
+//! offset from the middle. In AM only MFSK is looked for. Its pictures go to files, NAME-1.ppm and so on:
+//!   cargo run --release --example written -- FILE.cs8 RATE_MSPS OFFSET_HZ [usb|lsb|cw|am|nfm] [NAME]
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::receiver::{Mode, Receiver, Squelch};
 use sdretriever_dsp::written::Writer;
@@ -17,7 +17,7 @@ fn main() {
         _ => 2_700.0,
     };
     let mut rx = Receiver::new(fs, a[2].parse().unwrap(), mode, wide, Squelch::Off);
-    let mut writer = Writer::new(rx.audio_rate);
+    let mut writer = if mode == Mode::Am { Writer::of_a_broadcast(rx.audio_rate) } else { Writer::new(rx.audio_rate) };
     let second = 2 * fs as usize;
     println!("{:.1} s", cs8.len() as f64 / second as f64);
     let t = std::time::Instant::now();
@@ -25,6 +25,14 @@ fn main() {
     writer.end();
     for t in writer.take(false) {
         println!("{}: {:.1} Bd, {} Hz apart, {:.0} Hz, {} lost:\n{}\n", t.kind, t.baud, t.shift_hz, t.middle_hz, t.lost, t.text);
+    }
+    for p in writer.pictures() {
+        println!("a picture in {}: {} x {} of {}", p.mode, p.width, p.rows, p.height);
+        if let (Some(name), Some(rgba)) = (a.get(4), writer.picture(p.id)) {
+            let mut ppm = format!("P6 {} {} 255\n", p.width, p.rows).into_bytes();
+            rgba.chunks_exact(4).for_each(|v| ppm.extend(&v[..3]));
+            std::fs::write(format!("{name}-{}.ppm", p.id), ppm).unwrap();
+        }
     }
     println!("in {:.1} s", t.elapsed().as_secs_f64());
 }

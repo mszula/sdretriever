@@ -359,8 +359,9 @@ export const decoders: Dict = {
 
   // components/Teletype.tsx, Receiver.tsx
   "Ship {name}": "Navire {name}",
-  "Teletype, Morse, PSK31 and ALE": "Téléscripteur, morse, PSK31 et ALE",
-  "What you listen to in USB, LSB or CW is written down here.": "Ce que vous écoutez en USB, LSB ou CW s’écrit ici.",
+  "Teletype, Morse, PSK31, MFSK and ALE": "Téléscripteur, morse, PSK31, MFSK et ALE",
+  "What you listen to in USB, LSB, CW or AM is written down here.": "Ce que vous écoutez en USB, LSB, CW ou AM s’écrit ici.",
+  "Shortwave Radiogram is broadcast a few times a week, texts and pictures as sound:": "Shortwave Radiogram diffuse plusieurs fois par semaine des textes et des images sous forme de son :",
   "The German weather service sends forecasts for ships as teletype (RTTY):": "Le service météo allemand envoie des prévisions aux navires par téléscripteur (RTTY) :",
   "Radio amateurs’ beacons around the world take turns in Morse, ten seconds each:": "Des balises de radioamateurs du monde entier se relaient en morse, dix secondes chacune :",
   "Radio amateurs type to each other in PSK31, many next to each other:": "Les radioamateurs s’écrivent en PSK31, à plusieurs côte à côte :",
