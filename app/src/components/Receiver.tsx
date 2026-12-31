@@ -7,8 +7,9 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { formatFreq } from "../bands.ts";
 import { radioText, stationName } from "../bulletins.ts";
 import { audioServices, codecText, warningStation, warningText } from "../dab.ts";
+import { hdKind, hdPlayable, hdProgramName, hdSong } from "../hdradio.ts";
 import { locale, num, tr, trn } from "../i18n.ts";
-import { MODES, formatStep, modeInfo, settingsFor } from "../listen.ts";
+import { MODES, formatStep, hdSettings, modeInfo, settingsFor } from "../listen.ts";
 import type { ListenMode, SquelchKind } from "../radio/protocol.ts";
 import { dabBlock } from "../screens.ts";
 import { lasting } from "../sound.ts";
@@ -163,7 +164,10 @@ function Tuner({ l }: { l: Listening }) {
   const step = (dir: number, by = place) => store.tune({ freqHz: within(Math.round(l.freqHz / by) * by + dir * by) });
   const wide = s.mode === "wfm";
   const station = stationName(l.station);
-  const state = !l.live ? tr("Tuning…") : wide ? station || tr("FM station") : l.open ? tr("Hearing a signal") : tr("Silence");
+  const { hdProgram } = s;
+  const digital = wide && hdProgram !== undefined ? l.hd?.programs.find((p) => p.number === hdProgram) ?? { number: hdProgram } : null;
+  const programs = wide && l.hd ? hdPlayable(l.hd) : [];
+  const state = !l.live ? tr("Tuning…") : wide ? [station || tr("FM station"), digital && hdProgramName(digital)].filter(Boolean).join(" ") : l.open ? tr("Hearing a signal") : tr("Silence");
   const level = l.powerDb === null ? null : Math.min(LEVEL_HI, Math.max(LEVEL_LO, l.powerDb));
   const [finding, setFinding] = useState(false);
   return (
@@ -189,7 +193,8 @@ function Tuner({ l }: { l: Listening }) {
       </div>
       <div className="now" aria-live="polite">
         <b>{state}</b>
-        {wide && radioText(l.station) && <span>{radioText(l.station)}</span>}
+        {wide && !digital && radioText(l.station) && <span>{radioText(l.station)}</span>}
+        {digital && <DigitalNow l={l} song={"title" in digital ? hdSong(digital) : null} />}
         {wide && l.stereo && <span aria-live="off">{tr("stereo")}</span>}
         {!wide && <span>{modeInfo(s.mode).label}</span>}
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
@@ -207,6 +212,14 @@ function Tuner({ l }: { l: Listening }) {
           onPick={(m) => store.tune({ settings: settingsFor(m, s) })}
           options={MODES.map((m) => [m.mode, m.short, m.label])}
         />
+        {programs.length > 0 && (
+          <KeyGroup
+            label={tr("Programme")}
+            value={String(hdProgram ?? 0)}
+            onPick={(n) => store.tune({ settings: hdSettings(Number(n) || undefined, s) })}
+            options={[["0", "FM"], ...programs.map((p): [string, string, string?] => [String(p.number), hdProgramName(p), hdKind(p) ?? undefined])]}
+          />
+        )}
         {modeInfo(s.mode).widths.length > 1 && (
           <KeyGroup
             label={tr("Channel width")}
@@ -253,6 +266,13 @@ function Tuner({ l }: { l: Listening }) {
       {finding && <Finder key={`${l.freqHz}|${s.mode}|${s.bandwidthHz}`} level={l.live ? level : null} />}
     </>
   );
+}
+
+/** What the programme of HD Radio plays, or why it isn't heard yet. The first one is on FM too, which fills in. */
+function DigitalNow({ l, song }: { l: Listening; song: string | null }) {
+  const { plays, error } = l.hdSound ?? { plays: false, error: null };
+  const waiting = l.settings.hdProgram === 1 ? tr("FM until the digital sound comes") : tr("Waiting for the audio…");
+  return <span>{error ? tr("The browser can't decode this audio: {error}", { error }) : plays ? song : l.live && waiting}</span>;
 }
 
 /** The level of the channel large, with its peak and the last minute, and a beep that rises with it: walking about

@@ -46,6 +46,9 @@ export function settingsFor(mode: ListenMode, prev?: ListenSettings): ListenSett
   };
 }
 
+/** The FM station `prev` with a programme of its HD Radio in place of the analogue sound, or without one. */
+export const hdSettings = (program: number | undefined, prev?: ListenSettings): ListenSettings => ({ ...settingsFor("wfm", prev), hdProgram: program });
+
 const FM_CLASSES = new Set(["fm_broadcast", "fm_broadcast_mono", "fm_wide"]);
 /** Analogue two-way radio, as decoders heard it. */
 const NFM_CLASSES = new Set(["fm_voice", "sstv"]);

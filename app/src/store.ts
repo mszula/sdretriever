@@ -59,7 +59,7 @@ import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
 import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
-import { mergeHd } from "./hdradio.ts";
+import { hdProgramName, mergeHd, type HdHeard } from "./hdradio.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
 import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId, deemphasisUs } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
@@ -382,6 +382,9 @@ export type Listening = {
   live: boolean;
   /** Wide FM: the channels differ. */
   stereo?: boolean;
+  /** Wide FM: the station's HD Radio, and whether the programme of it that was chosen plays, or why it can't. */
+  hd?: HdHeard;
+  hdSound?: { program: number; plays: boolean; error: string | null };
   /** DAB: the ensemble and what plays, from the radio twice a second. */
   dab?: DabStatus | null;
   /** The latest picture the station `sid` sent with its sound. */
@@ -2344,13 +2347,16 @@ class Store {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
         const station = m.station && mergeRds(l.station, m.station);
-        this.set({ listening: { ...l, station: station ?? l.station, powerDb: m.powerDb, open: m.open, stereo: m.stereo } });
+        // the decoder has something new every two seconds, the messages come more often
+        const news = m.hd && m.hd.blocks !== this.hdBlocks ? m.hd : null;
+        if (m.hd) this.hdBlocks = m.hd.blocks;
+        this.set({
+          listening: { ...l, station: station ?? l.station, powerDb: m.powerDb, open: m.open, stereo: m.stereo, hd: news ? mergeHd(l.hd, news, Date.now()) : l.hd, hdSound: m.hdSound?.program === l.settings.hdProgram ? m.hdSound : undefined },
+        });
         const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
         this.tell(stationAlerts(station), e, l.freqHz);
         if (!e) break;
-        // the decoder has something new every two seconds, the messages come more often
-        const hd = m.hd && m.hd.blocks !== this.hdBlocks && e.identity ? mergeHd(e.identity.hd, m.hd, Date.now()) : null;
-        if (m.hd) this.hdBlocks = m.hd.blocks;
+        const hd = news && e.identity ? mergeHd(e.identity.hd, news, Date.now()) : null;
         if (m.station || hd) void this.inventory.update({ ...e, ...(m.station && { rds: mergeRds(e.rds, m.station) }), ...(hd && { identity: { ...e.identity!, hd } }) });
         break;
       }
@@ -3157,7 +3163,7 @@ class Store {
     if (!id) return;
     if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopListen" });
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
-    this.set({ listening: { radio: id, freqHz, emitterId, settings, station: e?.rds ?? null, powerDb: null, open: false, live: false } });
+    this.set({ listening: { radio: id, freqHz, emitterId, settings, station: e?.rds ?? null, hd: settings.mode === "wfm" ? e?.identity?.hd : undefined, powerDb: null, open: false, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
     this.toRadio(id, { type: "listen", freqHz, settings, deemphasisUs: deemphasisUs() });
   }
@@ -3201,11 +3207,12 @@ class Store {
     const r = this.snap.radios[l.radio];
     const wanted = change.freqHz ?? l.freqHz;
     const freqHz = Math.round(r ? nearest(r, wanted) : wanted);
-    const settings = change.settings ?? l.settings;
-    // a new frequency is no longer the signal the card was about (RDS included)
+    // a new frequency is no longer the signal the card was about (RDS and the programmes of HD Radio included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
+    const { hdProgram, ...others } = change.settings ?? l.settings;
+    const settings = hdProgram === undefined || moved ? others : { ...others, hdProgram };
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, hd: moved ? undefined : l.hd, hdSound: undefined, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
@@ -5318,7 +5325,8 @@ function playingName(l: Listening): string | null {
   if (l.settings.mode === "air") return modeInfo("air").label;
   const sid = l.settings.dabSid ?? l.dab?.sid;
   const name = l.settings.mode === "dab" ? l.dab?.services.find((s) => s.sid === sid)?.label : l.settings.mode === "wfm" ? stationName(l.station) : null;
-  return name?.trim() || null;
+  const { hdProgram } = l.settings;
+  return [name?.trim(), hdProgram !== undefined && hdProgramName({ number: hdProgram })].filter(Boolean).join(" ") || null;
 }
 
 type RecordingPlan = { sampleRate: number; centerHz: number; signalHz: number; maxSeconds: number };

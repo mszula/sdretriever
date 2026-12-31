@@ -33,6 +33,8 @@ export class ListenChain {
   private textsBegan = new Beginnings();
   /** The stream holds the station's HD Radio sidebands, if it has any. */
   private hd = false;
+  /** The programme of HD Radio that was chosen plays now. */
+  private hdPlays = false;
   private readonly fs: number;
   readonly centerHz: number;
   private readonly deemphasisUs: number;
@@ -73,16 +75,23 @@ export class ListenChain {
       const l = new FmListener(this.fs, off, this.deemphasisUs);
       this.hd = HdRadioListener.fits(this.fs, off);
       this.rds().start(l.mpx_rate(), this.hd ? { fs: this.fs, offsetHz: off } : null);
+      this.playHd(l);
       return l;
     }
     this.hd = false;
     return new NarrowListener(this.fs, off, s.mode, s.bandwidthHz, s.squelch, s.squelchDb);
   }
 
+  private playHd(l: FmListener) {
+    this.hdPlays = false;
+    this.rds().play(this.settings.hdProgram ?? null, l.audio_rate());
+  }
+
   /** Takes a new channel or settings without a new stream; false: it does not fit, the radio has to retune. */
   retune(freqHz: number, settings: ListenSettings): boolean {
     if (settings.mode === "dab" || settings.mode === "air") return false;
-    const bw = settings.mode === "wfm" ? 200e3 : settings.bandwidthHz;
+    // the sidebands of HD Radio lie on both sides of the FM signal
+    const bw = settings.mode === "wfm" ? (settings.hdProgram === undefined ? 200e3 : 410e3) : settings.bandwidthHz;
     if (!ListenChain.fits(this.fs, this.centerHz, freqHz, bw)) return false;
     const old = this.settings;
     const same = freqHz === this.freqHz && settings.mode === old.mode && settings.bandwidthHz === old.bandwidthHz;
@@ -94,6 +103,7 @@ export class ListenChain {
     this.settings = settings;
     if (same) {
       if (this.l instanceof NarrowListener) this.l.set_squelch(settings.squelch, settings.squelchDb);
+      else if (settings.hdProgram !== old.hdProgram) this.playHd(this.l);
       return true;
     }
     this.l = this.make();
@@ -103,7 +113,7 @@ export class ListenChain {
 
   push(cs8: Uint8Array) {
     const l = this.l;
-    const a = l.push(cs8);
+    let a = l.push(cs8);
     if (l instanceof FmListener) this.rds().push(l.take_mpx());
     const alerts = l.take_alerts() as SameAlert[] | undefined;
     if (alerts) this.post({ type: "same", alerts });
@@ -117,6 +127,13 @@ export class ListenChain {
       if (time) this.post({ type: "timeHeard", freqHz: this.freqHz, time });
     }
     if (this.hd) this.rds().pushIq(cs8);
+    const { hdProgram } = this.settings;
+    if (l instanceof FmListener && hdProgram !== undefined) {
+      const digital = this.rds().takeSound(a.length);
+      this.hdPlays = digital !== null;
+      // the first programme is the one on FM, which goes on where the digital sound is missing; no other has that
+      a = digital ?? (hdProgram === 1 ? a : new Float32Array(a.length));
+    }
     this.pending.push(a);
     this.pendingLen += a.length;
     if (this.pendingLen >= l.audio_rate() * this.channels * CHUNK_S) this.flush();
@@ -130,7 +147,8 @@ export class ListenChain {
         ...(fm && this.rds().hd && { hd: this.rds().hd! }),
         powerDb: l.power_db(),
         open: fm || l.is_open(),
-        ...(fm && l.stereo() && { stereo: true }),
+        ...(fm && (this.hdPlays ? this.rds().hdStereo : l.stereo()) && { stereo: true }),
+        ...(fm && hdProgram !== undefined && { hdSound: { program: hdProgram, plays: this.hdPlays, error: this.rds().hdError } }),
       });
     }
   }
