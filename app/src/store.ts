@@ -43,6 +43,7 @@ import { doppler } from "./orbits.ts";
 import { Awake } from "./awake.ts";
 import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
 import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
+import { addWeather } from "./synop.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
 import { addDsc, DSC_HZ, type DscSaved } from "./dsc.ts";
 import { addNavtex, NAVTEX_HZ, NAVTEX_QUIET_S, navtexStops, type NavtexMessage } from "./navtex.ts";
@@ -2321,7 +2322,8 @@ class Store {
         const before = this.inventory.visit?.teletype;
         const teletype = m.texts.reduce((all, t) => addTeletype(all, t.text, t.stationHz, t.at, Date.now()), before);
         if (!teletype || teletype === before) break;
-        void this.inventory.saveTeletype(teletype);
+        const weather = m.texts.filter((t) => t.text.kind === "rtty").reduce((all, t) => addWeather(all, t.text.text, Date.now()), this.inventory.visit?.weather);
+        void this.inventory.saveTeletype(teletype, weather);
         this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
         break;
       }

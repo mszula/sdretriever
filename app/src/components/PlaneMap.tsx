@@ -1,15 +1,17 @@
-// Aircraft that said where they were in a message: over HFDL, or to air traffic control inside ACARS.
+// Aircraft that said where they were in a message: over HFDL, or to air traffic control inside ACARS. Ships whose weather
+// reports were read are marked in the same way.
 import L from "leaflet";
 import { useEffect } from "react";
 
 import { clock, getLang, tr } from "../i18n.ts";
+import type { Ink } from "../inks.ts";
 import { homeMark, named, paint, shape, useMap, type Point } from "./map.ts";
 
 export type Placed = { name: string; lat: number; lon: number; there: number };
 
-const MARK = shape(`<path d="M0 -7 L7 0 L0 7 L-7 0 Z" fill="${paint("air")}"/>`);
+const mark = (ink: Ink) => shape(`<path d="M0 -7 L7 0 L0 7 L-7 0 Z" fill="${paint(ink)}"/>`);
 
-export function PlaneMap({ planes, home }: { planes: Placed[]; home: Point | null }) {
+export function PlaneMap({ planes, home, ink = "air", label = tr("Aircraft map") }: { planes: Placed[]; home: Point | null; ink?: Ink; label?: string }) {
   const { el, map, layer, fitted } = useMap(10);
   const lang = getLang();
 
@@ -18,9 +20,9 @@ export function PlaneMap({ planes, home }: { planes: Placed[]; home: Point | nul
     const g = layer.current;
     if (!m || !g) return;
     g.clearLayers();
-    const bounds = L.latLngBounds([]);
+    const [bounds, shown] = [L.latLngBounds([]), mark(ink)];
     for (const a of planes) {
-      L.marker([a.lat, a.lon], { icon: named(MARK, a.name, 20), title: `${a.name}, ${clock(a.there)}`, keyboard: false }).addTo(g);
+      L.marker([a.lat, a.lon], { icon: named(shown, a.name, 20), title: `${a.name}, ${clock(a.there)}`, keyboard: false }).addTo(g);
       bounds.extend([a.lat, a.lon]);
     }
     if (home) {
@@ -32,11 +34,11 @@ export function PlaneMap({ planes, home }: { planes: Placed[]; home: Point | nul
       m.fitBounds(bounds.pad(0.25), { maxZoom: 6 });
       fitted.current = planes.length;
     }
-  }, [planes, home, lang]);
+  }, [planes, home, ink, lang]);
 
   return (
     <div className="map">
-      <div ref={el} role="img" aria-label={tr("Aircraft map")} />
+      <div ref={el} role="img" aria-label={label} />
     </div>
   );
 }

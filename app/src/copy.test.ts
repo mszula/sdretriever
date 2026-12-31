@@ -202,6 +202,15 @@ test("radio amateurs in both: a station once, with what the later one lacks", ()
   assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
+test("weather reports in both: the latest of each station", () => {
+  const report = (station: string, time: number, temp_c: number) => ({ station, ship: false, time, last: time, temp_c });
+  const visit = (...weather: object[]) => ({ id: T, start: T, last: T, weather }) as unknown as Visit;
+  const [here, copy] = [visit(report("10999", T, 2), report("12699", T + MIN, 4)), visit(report("10999", T + MIN, 3), report("12699", T, 5))];
+  assert.deepEqual(joinVisits(here, copy).weather!.map((r) => [r.station, r.temp_c]), [["10999", 3], ["12699", 4]]);
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ station: 10999, ship: false, time: T, last: T })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
+});
+
 test("a device heard here and in the copy is one", () => {
   const d = (last: number, count: number) => ({ key: "a", last, count });
   assert.deepEqual(joined(d(T, 1), d(T + 1, 5)), d(T + 1, 5));

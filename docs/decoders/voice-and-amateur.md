@@ -20,7 +20,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Transmitters that report to the satellites of Argos on 401.65 MHz (buoys, weather stations, tagged animals): the platform's number, how much it sends and how often, not what it measured | `argos.rs` | `argos -- FILE.cs8 401.65 125e3` |
 | The signal of distress beacons that rescuers home in on, 121.5 and 243 MHz: that there is one | `homing.rs` | |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
-| Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
+| Radioteletype (RTTY): the text of weather services and radio amateurs, and the weather reports of stations and ships in it | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | Morse: what radio amateurs, their beacons and other stations send with one tone, up to six at once | `morse.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | PSK31 and PSK63: what radio amateurs type to each other, up to eight at once | `psk31.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | MFSK16, 32, 64 and 128: texts and pictures of Shortwave Radiogram, a programme broadcast in AM, and of radio amateurs | `mfsk.rs` | `written -- FILE.cs8 2.4 300e3 am NAME` writes the pictures too |
@@ -246,6 +246,16 @@ kept, so the text begins before the station was recognised. On synthetic signals
 2 dB under the noise in 3 kHz, and 4 dB under it none is read. In a public recording of long waves the service's 147.3 kHz
 gave a minute and a half of weather reports without a letter lost, and three other places of it and eight of a recording
 of short waves gave nothing. Codes that correct errors (SITOR, except for NAVTEX) and faster ones aren't read.
+
+`app/src/synop.ts` finds the weather reports in such a text: those of land stations (FM 12 SYNOP, after `AAXX`) and of ships
+(FM 13 SHIP, after `BBXX`), in groups of five digits. The code is defined in WMO-No. 306; what the groups mean was taken from
+Wikipedia's account of it and an example in fldigi's help, not from the manual itself. It reads the temperature, dew point or
+humidity, wind, pressure at sea level, cloud, visibility and the weather itself. Teletype has no check, so a report is dropped
+when one of its first groups is garbled, or two of the later ones, and when the groups are out of order or say what can't be,
+such as a dew point above the temperature. A single garbled group is left out. A ship says where it is, to a tenth of a
+degree, and goes on the map. A land station gives only its number, and the app has no table of their places, so it is listed
+with its number and, where the range of numbers leaves no doubt, its country. These ranges are from memory, not checked
+against the WMO's list. Reports were only tried on made-up ones, sent and read as teletype too.
 
 Morse is a tone that comes and goes, and most of it is sent by hand. `morse.rs` listens to the same sound as `rtty.rs`, to
 up to six stations in it, each with its own tone and speed (6 to 46 words a minute). It doesn't cut the tone into pieces

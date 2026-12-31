@@ -703,9 +703,17 @@ let airTx: AirbandDemo | null = null;
 let dabTx: DabDemo | null = null;
 let dabToken = 0;
 
-/** What the demo's weather service sends as teletype. */
+/** What the demo's weather service sends as teletype: a forecast, and what stations and ships report. */
 const FORECAST =
   "ZCZC 042\nSAMPLE WEATHER SERVICE\nSEA AREA FORECAST TIL TOMORROW 18 UTC:\nCENTRAL BALTIC: WEST 5 TO 6, SHIFTING NORTHWEST, GUSTS 8, SEA 2.5 METRES.\nSOUTHERN BALTIC: WEST 4 TO 5, SHOWERS, SEA 1.5 METRES.\nNNNN\n\n";
+const reports = () => {
+  const now = new Date(Date.now() - 1_800_000);
+  const hour = [now.getUTCDate(), now.getUTCHours()].map((n) => String(n).padStart(2, "0")).join("");
+  return (
+    `ZCZC 043\nAAXX ${hour}1\n10999 11458 83210 10024 20011 40158 52008 76162\n87500=\n12699 11970 42305 11012 21035 40276 53012=\nNNNN\n\n` +
+    `ZCZC 044\nBBXX\nQ0AA ${hour}3 99548 10132 41298 63120 10057 20024 40092 57011=\nQ1BBB ${hour}4 99561 10034 41494 82728 10071 20060 40034 76566=\nNNNN\n\n`
+  );
+};
 /** Its beacons that take turns in Morse: a call sign and four long tones. */
 const BEACONS = "Q0AA ————\nQ1BBB ————\nQ2CC ————\n4Q3D ————\n";
 /** Its radio amateurs who type in PSK31, and how far above the dial each of them is, Hz. */
@@ -746,7 +754,7 @@ function transmitter(kind: "wwv" | WrittenKind, fs: number, at: number) {
   if (kind === "psk") return new PskTransmitter(TYPED.map(([text]) => text), 31.25, fs, Float64Array.from(TYPED, ([, hz]) => at + hz));
   if (kind === "ale") return new AleTransmitter(CALLS, 3, fs, at);
   if (kind === "mfsk") return new RadiogramTransmitter(RADIOGRAM, fs, at);
-  return new RttyTransmitter(FORECAST, 50, 450, fs, at);
+  return new RttyTransmitter(FORECAST + reports(), 50, 450, fs, at);
 }
 /** Which of them is on the air. */
 let onAir: ReturnType<typeof onShortWaves>;
