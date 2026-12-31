@@ -161,13 +161,18 @@ pub fn by_features(class: &str) -> bool {
 const GNSS_MHZ: [f64; 9] = [1176.45, 1207.14, 1227.6, 1246.0, 1268.52, 1278.75, 1561.098, 1575.42, 1602.0];
 
 /// A sweep across a satellite navigation signal is a GNSS jammer: those bands are the satellites' alone everywhere,
-/// so no lawful transmitter sweeps there. `centre_hz` and `width_hz`: where the sweep was looked at.
+/// so no lawful transmitter sweeps there. On short waves, a sweep of 5 to 100 kHz over and over, 5 to 150 times a second,
+/// is a radar that sees beyond the horizon, by the ionosphere: monitors of the amateur bands have measured 10 to 60 kHz
+/// and 7 to 100 sweeps. `centre_hz` and `width_hz`: where the sweep was looked at.
 pub fn name_sweep(c: &mut Classification, f: &Features, centre_hz: f64, width_hz: f64) {
     let Some(s) = f.sweep.as_ref().filter(|_| c.class == "chirp") else { return };
     let half = (s.span_hz as f64).max(width_hz) / 2.0;
     if let Some(&mhz) = GNSS_MHZ.iter().find(|&&m| (m * 1e6 - centre_hz).abs() < half) {
         (c.class, c.family, c.confidence) = ("gnss_jammer", "aviation", 0.8);
         c.evidence.push(ev("gnss_band", mhz as f32));
+    }
+    if (3e6..30e6).contains(&centre_hz) && (5e3..100e3).contains(&s.span_hz) && (1.0 / 150.0..0.2).contains(&s.period_s) {
+        (c.class, c.family, c.confidence) = ("radar_oth", "aviation", 0.75);
     }
 }
 
@@ -338,6 +343,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "radar_surveillance" => &[(1215.0, 1400.0), (2690.0, 3100.0)],
         "radar_marine" => &[(2900.0, 3100.0)],
         "radar_weather" => &[(2700.0, 3000.0), (5250.0, 5850.0)],
+        // short waves, which come back from the ionosphere
+        "radar_oth" => &[(3.0, 30.0)],
         "radar" => &[(1029.0, 1031.0), (1215.0, 1400.0), (2690.0, 3100.0), (5250.0, 5850.0)],
         // 802.11p: ITS-G5 and DSRC
         "v2x" => &[(5850.0, 5925.0)],

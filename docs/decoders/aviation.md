@@ -25,6 +25,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Navigation satellites: GPS, Galileo, BeiDou, QZSS and SBAS on 1575.42 MHz, BeiDou also on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
+| Radars that see beyond the horizon, on short waves: how wide they sweep and how often | `chirp.rs` | `features` |
 | Meteors, by the echoes of the radar GRAVES on 143.050 MHz (Europe): when, how long, how strong | `trails.rs` | `trails -- FILE.cs8 143 240e3 143.05` |
 
 The whole airband goes through one transform of 16384 bins, from which each open channel is cut out, so ten of them cost
@@ -265,6 +266,14 @@ rhythm and the span between them are the sweep. LoRa's chirps also sweep and fal
 anywhere in the sweep, so its drops keep no rhythm. A sweep that crosses a satellite navigation signal (L1, E1, B1,
 G1, L2, L5, E5, E6, B3) is a jammer: those bands are the satellites' alone everywhere. Elsewhere it is a frequency
 sweep and no more. Both have been checked on synthetic signals only.
+
+Radars on short waves reach thousands of kilometres by way of the ionosphere, and are heard as a buzz over 10 to 60 kHz of
+a broadcasters' or amateurs' band. They sweep a carrier across that width 7 to 100 times a second. At that pace a narrow
+channel smears the drop between two sweeps, and the signal arrives by several ways a millisecond apart, so its frequency
+can't be followed as a jammer's is. `chirp.rs` finds instead that it comes again exactly after a period, and that the
+signal times itself a moment earlier is a tone, which only a straight sweep gives. A radar that sweeps a few times a
+second, such as those that measure sea currents, is too slow for the usual capture. Nothing in the sweep says whose radar
+it is. Checked on synthetic sweeps only, with noise and an echo half as strong.
 
 A pulse radar sends a short pulse a few hundred to a few thousand times a second, and its antenna turns, so its beam
 comes by once a turn for a few milliseconds and the sidelobes are all that is heard in between. A sweep catches a beam

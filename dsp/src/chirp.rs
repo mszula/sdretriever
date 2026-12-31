@@ -126,6 +126,94 @@ pub fn measure(x: &[Complex32], fs: f64) -> Option<Sweep> {
     Some(Sweep { rate_hz_s: rate, period_s: period, span_hz: (rate * period).abs() })
 }
 
+/// Sweeps that a slow radar repeats, periods in seconds, and the share of the power that has to come again after one.
+const SLOW: (f64, f64) = (0.006, 0.2);
+const AGAIN: f32 = 0.3;
+/// How far the sweep is multiplied with itself, in turns of its span: enough for its tone to stand clear of zero.
+const TURNS: f64 = 8.0;
+/// The share of that product's power in the tone. A straight line gives nearly all of it, less the noise, but an echo half
+/// as strong as the sweep itself can leave a third. What only comes again, without sweeping, gives a few hundredths.
+const IN_TONE: f32 = 0.2;
+
+/// The sweep in `x` where it runs slowly, over milliseconds, in a channel about as wide as itself: a radar on short
+/// waves. There the channel's filter smears the drop, and the signal comes by several ways through the ionosphere, a
+/// millisecond apart, so its frequency can't be followed. But it comes again exactly after each period, and a sweep times
+/// itself a moment earlier is a tone, the same one for every way it came. `x` is at most a few times as wide as the sweep.
+pub fn slow(x: &[Complex32], fs: f64) -> Option<Sweep> {
+    let x = &x[..x.len().min(MOST)];
+    let (least, most) = ((SLOW.0 * fs) as usize, (SLOW.1 * fs) as usize);
+    if least < 16 || x.len() < 5 * least {
+        return None;
+    }
+    // its likeness to itself, at every lag
+    let n = (2 * x.len()).next_power_of_two();
+    let mut planner = rustfft::FftPlanner::<f32>::new();
+    let (fft, back) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+    let mut a = x.to_vec();
+    a.resize(n, Complex32::default());
+    fft.process(&mut a);
+    for v in &mut a {
+        *v = Complex32::new(v.norm_sqr(), 0.0);
+    }
+    back.process(&mut a);
+    let zero = a[0].re / x.len() as f32;
+    if zero <= 0.0 {
+        return None;
+    }
+    // four periods at least
+    let most = most.min(x.len() / 4);
+    let like: Vec<f32> = (0..=most).map(|k| a[k].norm() / (x.len() - k) as f32 / zero).collect();
+    let top = like[least..].iter().fold(0f32, |m, v| m.max(*v));
+    // the first of the lags where it comes again, at its peak
+    let mut period = (least..=most).find(|&k| like[k] > 0.8 * top)?;
+    while period < most && like[period + 1] > like[period] {
+        period += 1;
+    }
+    // a carrier, or a voice's, is like itself at any lag
+    let mut between = like[least / 2..period - period / 20].to_vec();
+    let half = between.len() / 2;
+    let usual = *between.select_nth_unstable_by(half, f32::total_cmp).1;
+    if like[period] < AGAIN || usual > 0.4 * like[period] {
+        return None;
+    }
+    // how wide it is, from how soon it stops being like itself: the first zero is at 1 / span
+    let narrow = (1..least).find(|&k| like[k] < 0.5 * like[1])?;
+    let lag = ((TURNS * narrow as f64 * 1.6) as usize).clamp(1, period / 4);
+    let mut z: Vec<Complex32> = x[lag..].iter().zip(x).map(|(v, w)| v * w.conj()).collect();
+    let kept = z.len();
+    let m = z.len().next_power_of_two();
+    z.resize(m, Complex32::default());
+    planner.plan_fft_forward(m).process(&mut z);
+    let power: Vec<f32> = z.iter().map(|v| v.norm_sqr()).collect();
+    // the lines of the product are a period's rhythm apart, and the tone may lie between two of them
+    let reach = (1.2 * m as f64 / period as f64).ceil() as usize;
+    let mut sum: f64 = (0..2 * reach + 1).map(|k| power[(m - reach + k) % m] as f64).sum();
+    let total: f64 = power.iter().map(|v| *v as f64).sum();
+    let (mut best, mut at) = (0f64, 0i64);
+    for k in 0..m {
+        let hz = if k <= m / 2 { k as i64 } else { k as i64 - m as i64 };
+        // near zero lies the power of the signal itself, whatever it is
+        if sum > best && hz.unsigned_abs() as usize > 3 * reach {
+            (best, at) = (sum, hz);
+        }
+        sum += power[(k + reach + 1) % m] as f64 - power[(k + m - reach) % m] as f64;
+    }
+    // the noise is in every product, and the signal's own part comes again, so the tone is weighed against that part
+    let clean = (like[period] as f64).powi(2) * zero as f64 * zero as f64 * kept as f64 * m as f64;
+    if best < IN_TONE as f64 * total.min(clean.max(total * 0.2)) {
+        return None;
+    }
+    // the tone's middle, over its lines
+    let (mut w, mut s) = (0f64, 0f64);
+    for k in at - reach as i64..=at + reach as i64 {
+        let p = power[k.rem_euclid(m as i64) as usize] as f64;
+        (w, s) = (w + p, s + p * k as f64);
+    }
+    let rate = s / w * fs / m as f64 / (lag as f64 / fs);
+    let period_s = period as f64 / fs;
+    Some(Sweep { rate_hz_s: rate as f32, period_s: period_s as f32, span_hz: (rate * period_s).abs() as f32 })
+}
+
 /// A sawtooth sweep for tests and the demo: `span_hz` wide around `centre_hz`, starting over every `period_s`. What
 /// runs past the capture's edges is gone, as the radio's filter would leave it.
 pub fn synth(fs: f64, seconds: f64, centre_hz: f64, span_hz: f64, period_s: f64, amplitude: f32) -> Vec<Complex32> {
@@ -166,6 +254,43 @@ mod tests {
             assert!((s.rate_hz_s as f64 / rate - 1.0).abs() < 0.05, "{span}: {s:?}");
             assert!((s.period_s as f64 / period - 1.0).abs() < 0.05, "{span}: {s:?}");
             assert!((s.span_hz as f64 / span - 1.0).abs() < 0.08, "{span}: {s:?}");
+        }
+    }
+
+    /// A radar on short waves by two ways, one a millisecond later, through a channel little wider than itself.
+    fn by_two_ways(span: f64, sps: f64, noise: f32, fs: f64) -> Vec<Complex32> {
+        let x = synth(fs, 1.5, 700.0, span, 1.0 / sps, 1.0);
+        let late = (fs * 1.1e-3) as usize;
+        noisy((0..x.len()).map(|i| x[i] + if i < late { Complex32::default() } else { x[i - late] * 0.5 }).collect(), noise, 11)
+    }
+
+    #[test]
+    fn slow_sweeps_and_their_echoes() {
+        for (span, sps) in [(14e3, 50.0), (10e3, 7.0), (-20e3, 66.66), (60e3, 92.0), (10e3, 100.0)] {
+            for noise in [0.1, 1.0] {
+                let fs = 2.6 * f64::abs(span);
+                let s = slow(&by_two_ways(span, sps, noise, fs), fs).unwrap_or_else(|| panic!("{span} {sps} {noise}"));
+                assert!((s.period_s as f64 * sps - 1.0).abs() < 0.01, "{span} {sps} {noise}: {s:?}");
+                assert!((s.rate_hz_s as f64 / (span * sps) - 1.0).abs() < 0.1, "{span} {sps} {noise}: {s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_comes_again_without_sweeping_is_no_radar() {
+        let fs = 40e3;
+        let n = 60_000;
+        let mut rng = Lcg(21);
+        // the same noise over and over, a carrier with a tone on it, keyed pulses, and noise alone
+        let piece: Vec<Complex32> = (0..800).map(|_| Complex32::new(rng.next(), rng.next())).collect();
+        let again: Vec<Complex32> = (0..n).map(|k| piece[k % 800]).collect();
+        let am: Vec<Complex32> = (0..n).map(|k| Complex32::new(1.0 + 0.8 * (std::f32::consts::TAU * 50.0 * k as f32 / fs as f32).sin(), 0.0)).collect();
+        let pulses: Vec<Complex32> = (0..n).map(|k| if k % 800 < 100 { Complex32::from_polar(1.0, 0.7 * k as f32) } else { Complex32::default() }).collect();
+        let nothing = vec![Complex32::default(); n];
+        // FM with a tone, which sweeps to and fro but in no straight line
+        let fm: Vec<Complex32> = (0..n).map(|k| Complex32::from_polar(1.0, 100.0 * (std::f32::consts::TAU * 50.0 * k as f32 / fs as f32).sin())).collect();
+        for (name, x) in [("again", again), ("am", am), ("fm", fm), ("pulses", pulses), ("noise", nothing)] {
+            assert!(slow(&noisy(x, 0.1, 22), fs).is_none(), "{name}");
         }
     }
 

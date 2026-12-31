@@ -110,6 +110,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   radar_surveillance: "adsb",
   radar_marine: "adsb",
   radar_weather: "adsb",
+  radar_oth: "adsb",
   ssr: "adsb",
   radar: "adsb",
   v2x: "wifi",

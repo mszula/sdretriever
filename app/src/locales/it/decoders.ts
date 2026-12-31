@@ -1017,4 +1017,7 @@ export const decoders: Dict = {
   "Receiving {name}: {n} picture so far.": { one: "Ricezione di {name}: {n} immagine finora.", other: "Ricezione di {name}: {n} immagini finora." },
   "{n} bulletin": { one: "{n} bollettino", other: "{n} bollettini" },
   "They send in this band. Receiving shows whether this is one of them.": "Trasmettono in questa banda. La ricezione mostrerà se questo è uno di loro.",
+  "Over-the-horizon radar": "Radar oltre l’orizzonte",
+  "sweeps {khz} kHz": "spazza {khz} kHz",
+  "{n} times a second": "{n} volte al secondo",
 };

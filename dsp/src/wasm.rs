@@ -945,7 +945,12 @@ impl Identifier {
                 });
                 continue;
             }
-            let f = features::analyze(&iq, fs, *off, *w);
+            let mut f = features::analyze(&iq, fs, *off, *w);
+            if (3e6..30e6).contains(&(center_hz + off)) && *w < 150e3 && f.sweep.is_none() && f.snr_db > 6.0 {
+                let own = if f.width_hz > 4e3 { f.width_hz as f64 } else { *w };
+                let (x, fs_x) = features::channelize(&iq, fs, off + f.centre_hz.unwrap_or(0.0) as f64, own.min(*w));
+                f.sweep = crate::chirp::slow(&x, fs_x);
+            }
             let mut classification = classify::classify(&f);
             classify::name_sweep(&mut classification, &f, center_hz + *off, *w);
             let rds = f.fm.as_ref().filter(|fm| !fm.groups.is_empty()).and_then(|fm| {
@@ -5153,6 +5158,26 @@ mod demo_tests {
         for (centre, class) in [(crate::gnss::L1_HZ, "gnss_jammer"), (2_450e6, "chirp")] {
             let out = Identifier::new().identified(&cs8, fs, centre, &[0.0], &[12e6], vec!["sweep".into()]);
             assert_eq!(out[0].classification.class, class, "{:?}", out[0].classification);
+        }
+    }
+
+    /// Radars that see beyond the horizon as they arrive: by two ways through the ionosphere, one a millisecond later.
+    #[test]
+    fn a_radar_over_the_horizon() {
+        let fs = 2.28e6;
+        for (span, sps, noise_level) in [(14e3, 50.0, 0.05), (10e3, 7.0, 0.05), (20e3, 66.66, 0.2), (60e3, 92.0, 0.2), (10e3, 100.0, 0.2)] {
+            let x = crate::chirp::synth(fs, 1.5, 300e3, span, 1.0 / sps, 0.2);
+            let late = (fs * 1.1e-3) as usize;
+            let x: Vec<Complex32> = x.iter().enumerate().map(|(i, v)| v + if i < late { Complex32::default() } else { x[i - late] * 0.4 }).collect();
+            let x: Vec<Complex32> = x.iter().zip(noise(x.len(), noise_level, 5)).map(|(v, n)| v + n).collect();
+            for width in [span * 1.1, span + 50e3] {
+                let out = Identifier::new().identified(&to_cs8(&x), fs, 14.2e6, &[300e3], &[width], vec!["radar".into()]);
+                let c = &out[0].classification;
+                let s = out[0].features.sweep.as_ref();
+                assert_eq!(c.class, "radar_oth", "{span} {sps} {width}: {c:?} {s:?}");
+                let s = s.unwrap();
+                assert!((s.period_s * sps as f32 - 1.0).abs() < 0.02 && (s.span_hz / span as f32 - 1.0).abs() < 0.1, "{s:?}");
+            }
         }
     }
 }
