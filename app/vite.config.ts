@@ -138,7 +138,8 @@ export default defineConfig({
         // the font's scripts that no translation uses load only when a network's name needs them
         // the landing page in other languages is for whoever comes from a search: offline, index.html stands in for it
         globIgnores: ["**/radio-canada-{canadian-aboriginal,vietnamese}-*", "*/index.html"],
-        maximumFileSizeToCacheInBytes: 8_000_000,
+        // the DSP's module is the largest: 8.6 MB, 3.1 of them on the way
+        maximumFileSizeToCacheInBytes: 16_000_000,
         // from the first visit on, so that a version published meanwhile takes no files away from it
         clientsClaim: true,
         // for a file that isn't there, as in the middle of publishing, the server sends index.html and says it is fine.
