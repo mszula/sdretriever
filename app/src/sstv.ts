@@ -1,5 +1,6 @@
 // Pictures that radio amateurs and the space station send as sound, received in a visit (SSTV, dsp/src/sstv.rs). Only from
-// the monitor: a picture takes from half a minute to several, far longer than the captures of recognition.
+// the monitor: a picture takes from half a minute to several, far longer than the captures of recognition. The pictures that
+// come between the letters of MFSK (dsp/src/mfsk.rs), while it is listened to, are kept with them.
 import { formatFreq } from "./bands.ts";
 import { bandName } from "./hams.ts";
 import type { SstvShown } from "./radio/protocol.ts";
@@ -69,7 +70,7 @@ export function joinSstv(old: SstvPicture[], now: SstvPicture[]): SstvPicture[] 
   return out.sort((a, b) => b.at - a.at).slice(0, KEEP);
 }
 
-/** A picture of a stream that began at `startedAt`, with what was drawn of it. */
-export const received = (p: SstvShown, startedAt: number, seconds: number, image: string, rows: number): SstvPicture => ({
-  at: Math.round(startedAt + p.at_s * 1000), last: Math.round(startedAt + seconds * 1000), hz: p.hz, mode: p.mode, image, width: p.width, rows,
+/** A picture of a stream that began at `startedAt`, with `rows` drawn of it. */
+export const received = (p: SstvShown, startedAt: number, seconds: number, rows: number): Omit<SstvPicture, "image"> => ({
+  at: Math.round(startedAt + p.at_s * 1000), last: Math.round(startedAt + seconds * 1000), hz: p.hz, mode: p.mode, width: p.width, rows,
 });

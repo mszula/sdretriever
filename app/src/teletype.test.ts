@@ -36,6 +36,14 @@ test("stations that call each other by themselves are at the dial", () => {
   assert.deepEqual(two?.map((t) => [kindOf(t), t.hz, t.text.split("\n").length]), [["ALE", 14_109_000, 2]]);
 });
 
+test("a programme of texts is at the station's carrier", () => {
+  const part = (text: string, id: number, baud: number, at: number) => ({ text: sent(text, { id, kind: "mfsk", baud, shift_hz: 0 }), at });
+  const parts = [part("This is a sample", 1, 31.25, NOON), part("And this is faster", 2, 62.5, NOON + 60_000), part("And as fast as it gets", 3, 125, NOON + 90_000)];
+  const all = parts.reduce<ReturnType<typeof joinTeletype>>((all, p) => addTeletype(all, p.text, 15_770_012, p.at, p.at + 9_000), []);
+  assert.deepEqual(all.map((t) => [kindOf(t), t.hz]), [["MFSK128", 15_770_000], ["MFSK64", 15_770_000], ["MFSK32", 15_770_000]]);
+  assert.equal(kindOf({ kind: "mfsk", baud: 15.625 }), "MFSK16");
+});
+
 test("the end of a text on one line", () => {
   assert.equal(lastWords(sent("WEST 5 TO 6,\nGUSTS 8")), "WEST 5 TO 6, GUSTS 8");
   assert.equal(lastWords(sent("WEST 5 TO 6,\nGUSTS 8"), 7), "…GUSTS 8");

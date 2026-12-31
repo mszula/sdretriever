@@ -10,6 +10,7 @@ import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
+import type { WeatherReport } from "./synop.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import type { SstvPicture } from "./sstv.ts";
@@ -49,6 +50,8 @@ export type Visit = {
   safetynet?: SafetyMessage[];
   /** Radioteletype and Morse read while it was listened to, the latest first. */
   teletype?: TeletypeText[];
+  /** Weather reports of stations and ships that were in it, the latest of each. */
+  weather?: WeatherReport[];
   /** Radio amateurs heard in FT8, FT4, JS8 and WSPR, the latest first. */
   hams?: HamStation[];
   /** Pictures sent as sound (SSTV), the latest first. */

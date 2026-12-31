@@ -61,6 +61,7 @@ import { HfdlSection } from "./Hfdl.tsx";
 import { FaxSection } from "./Fax.tsx";
 import { NavtexSection } from "./Navtex.tsx";
 import { SafetyNetSection } from "./SafetyNet.tsx";
+import { SynopSection } from "./Synop.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
@@ -1037,6 +1038,7 @@ function VoiceSummary({ entries, selected }: Props) {
       <SarsatSection />
       <FaxSection />
       <TeletypeSection />
+      <SynopSection />
       {items.length === 0 && analogue.length === 0 && vehicles.length === 0 && !monitored && <Nothing idle={tr("TETRA, DMR, D-STAR, P25, DECT, pagers and ships show up here. Start the scan.")} busy={tr("No networks or radios yet.")} />}
     </>
   );

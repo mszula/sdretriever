@@ -104,6 +104,7 @@ pub mod m10;
 pub mod m17;
 pub mod mbus;
 pub mod meteor;
+pub mod mfsk;
 pub mod msumr;
 pub mod narrow;
 pub mod navtex;

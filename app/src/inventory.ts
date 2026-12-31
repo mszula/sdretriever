@@ -43,6 +43,7 @@ import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import { addGuide } from "./epg.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
+import type { WeatherReport } from "./synop.ts";
 import type { TeletypeText } from "./teletype.ts";
 import type { HamStation } from "./hams.ts";
 import { KEEP_PICTURES, pictureKey, type HeardPicture } from "./pictures.ts";
@@ -1032,9 +1033,9 @@ export class Inventory {
     await this.updateVisit(this.visit!, { last: Date.now(), safetynet });
   }
 
-  /** Texts of the visit that were read while listening, as they stand. */
-  async saveTeletype(teletype: TeletypeText[]) {
-    await this.updateVisit(this.visit!, { last: Date.now(), teletype });
+  /** Texts of the visit that were read while listening, as they stand, and the weather reports in them. */
+  async saveTeletype(teletype: TeletypeText[], weather?: WeatherReport[]) {
+    await this.updateVisit(this.visit!, { last: Date.now(), teletype, ...(weather && { weather }) });
   }
 
   /** Radio amateurs heard in the visit, as they stand. */

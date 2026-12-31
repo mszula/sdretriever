@@ -20,6 +20,7 @@ import { joinHydrogen } from "./hydrogen.ts";
 import { joinGuides } from "./epg.ts";
 import { joinNavtex } from "./navtex.ts";
 import { joinSafetynet } from "./safetynet.ts";
+import { joinWeather } from "./synop.ts";
 import { joinTeletype } from "./teletype.ts";
 import { joinHours, joinLooks } from "./hours.ts";
 import { isPictureUrl, type HeardPicture } from "./pictures.ts";
@@ -65,7 +66,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.hydrogen, listOf(isHydrogen)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.guide, isGuide) && maybe(r.looks, listOf(isLooks)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.weather, listOf(isWeather)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.hydrogen, listOf(isHydrogen)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.guide, isGuide) && maybe(r.looks, listOf(isLooks)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -117,6 +118,9 @@ const isArea = (x: unknown) =>
 const isSafetynet = (x: unknown) =>
   isRow(x) && [x.kind, x.text].every(isText) && [x.hz, x.id, x.priority].every(isNumber) && (x.region === null || isNumber(x.region)) && (x.area === null || isArea(x.area)) && [x.at, x.last].every(isTime);
 const isTeletype = (x: unknown) => isRow(x) && isText(x.text) && maybe(x.kind, isText) && [x.hz, x.baud, x.shift, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
+const isWeather = (x: unknown) =>
+  isRow(x) && isText(x.station) && typeof x.ship === "boolean" && [x.time, x.last].every(isTime) && maybe(x.wind_deg, (v) => v === null || isNumber(v)) && maybe(x.weather, isText) &&
+  [x.lat, x.lon, x.temp_c, x.dew_c, x.humidity, x.wind_ms, x.pressure_hpa, x.cloud, x.visibility_km].every((v) => maybe(v, isNumber));
 const isAir = (x: unknown) => isRow(x) && [x.hz, x.count, x.seconds, x.db].every(isNumber) && [x.first, x.last].every(isTime);
 const isHam = (x: unknown) =>
   isRow(x) && isText(x.call) && [x.hz, x.db].every(isNumber) && [x.first, x.last].every(isTime) && [x.locator, x.text].every((v) => v === null || isText(v)) && (x.power === null || isNumber(x.power));
@@ -235,6 +239,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
   const safetynet = here.safetynet && copy.safetynet ? joinSafetynet(here.safetynet, copy.safetynet) : (here.safetynet ?? copy.safetynet);
   const teletype = here.teletype && copy.teletype ? joinTeletype(here.teletype, copy.teletype) : (here.teletype ?? copy.teletype);
+  const weather = here.weather && copy.weather ? joinWeather(here.weather, copy.weather) : (here.weather ?? copy.weather);
   const hams = here.hams && copy.hams ? joinHams(here.hams, copy.hams) : (here.hams ?? copy.hams);
   const sstv = here.sstv && copy.sstv ? joinSstv(here.sstv, copy.sstv) : (here.sstv ?? copy.sstv);
   const dsc = here.dsc && copy.dsc ? joinDsc(here.dsc, copy.dsc) : (here.dsc ?? copy.dsc);
@@ -257,6 +262,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(navtex && { navtex }),
     ...(safetynet && { safetynet }),
     ...(teletype && { teletype }),
+    ...(weather && { weather }),
     ...(hams && { hams }),
     ...(sstv && { sstv }),
     ...(dsc && { dsc }),

@@ -20,9 +20,10 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Transmitters that report to the satellites of Argos on 401.65 MHz (buoys, weather stations, tagged animals): the platform's number, how much it sends and how often, not what it measured | `argos.rs` | `argos -- FILE.cs8 401.65 125e3` |
 | The signal of distress beacons that rescuers home in on, 121.5 and 243 MHz: that there is one | `homing.rs` | |
 | WWV and WWVH, the time stations of the USA on short waves: date and time, which of the two, UT1, summer time | `wwv.rs` | `wwv -- FILE.cs8 2.4 300e3` |
-| Radioteletype (RTTY): the text of weather services and radio amateurs | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
+| Radioteletype (RTTY): the text of weather services and radio amateurs, and the weather reports of stations and ships in it | `rtty.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | Morse: what radio amateurs, their beacons and other stations send with one tone, up to six at once | `morse.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
 | PSK31 and PSK63: what radio amateurs type to each other, up to eight at once | `psk31.rs` | `written -- FILE.cs8 2.4 298.5e3 usb` |
+| MFSK16, 32, 64 and 128: texts and pictures of Shortwave Radiogram, a programme broadcast in AM, and of radio amateurs | `mfsk.rs` | `written -- FILE.cs8 2.4 300e3 am NAME` writes the pictures too |
 | ALE, second generation: which station calls which on short waves, who says that it is there, messages to everybody | `ale.rs` | `written -- FILE.cs8 2.4 300e3 usb` |
 | ATIS: which ship spoke, from the signature that radios on Europe's inland waterways put after each transmission | `atis.rs` | `atis -- FILE.cs8 2.4 300e3` |
 | SAME: the header of a warning on North America's weather radio and broadcast stations | `same.rs` | `same -- FILE.cs8 2.4 300e3 [wfm]` |
@@ -246,6 +247,16 @@ kept, so the text begins before the station was recognised. On synthetic signals
 gave a minute and a half of weather reports without a letter lost, and three other places of it and eight of a recording
 of short waves gave nothing. Codes that correct errors (SITOR, except for NAVTEX) and faster ones aren't read.
 
+`app/src/synop.ts` finds the weather reports in such a text: those of land stations (FM 12 SYNOP, after `AAXX`) and of ships
+(FM 13 SHIP, after `BBXX`), in groups of five digits. The code is defined in WMO-No. 306; what the groups mean was taken from
+Wikipedia's account of it and an example in fldigi's help, not from the manual itself. It reads the temperature, dew point or
+humidity, wind, pressure at sea level, cloud, visibility and the weather itself. Teletype has no check, so a report is dropped
+when one of its first groups is garbled, or two of the later ones, and when the groups are out of order or say what can't be,
+such as a dew point above the temperature. A single garbled group is left out. A ship says where it is, to a tenth of a
+degree, and goes on the map. A land station gives only its number, and the app has no table of their places, so it is listed
+with its number and, where the range of numbers leaves no doubt, its country. These ranges are from memory, not checked
+against the WMO's list. Reports were only tried on made-up ones, sent and read as teletype too.
+
 Morse is a tone that comes and goes, and most of it is sent by hand. `morse.rs` listens to the same sound as `rtty.rs`, to
 up to six stations in it, each with its own tone and speed (6 to 46 words a minute). It doesn't cut the tone into pieces
 and look them up: it looks for the text that explains all of it best, a path through the letters of the code (ITU-R
@@ -287,6 +298,29 @@ written as \*. On synthetic signals every letter of PSK31 is right with the stat
 hundred at 13 dB and 81 at 15 dB; PSK63 has every letter at 6 dB and 97 in a hundred at 10 dB. A station is read beside
 one 25 dB stronger and 80 Hz away, and while it drifts by two hertz in ten seconds or fades. No real station has been heard
 yet.
+
+MFSK carries text on one tone at a time out of sixteen, with a code that corrects errors and spreads them. MFSK16 has
+15.625 tones a second, as many hertz apart, and MFSK32, 64 and 128 are the same two, four and eight times as fast and as
+wide. The specification is by Murray Greenman, ZL1BPU, and Nino Porcino, IZ8BLY; what fldigi added to it, the faster
+ones and pictures, has no document that was found, so the numbers are from fldigi's source and none of its code is used.
+Radio amateurs use MFSK in single sideband, and Shortwave Radiogram, a weekly programme, sends it as the sound of
+ordinary stations in AM. The frequencies that the app offers for it are from a list without a date, except for 9265 kHz
+(WINB), which wasn't confirmed anywhere, and stations change them with the season. They only save the search: any
+station played in AM, USB or LSB is read.
+
+`mfsk.rs` looks where one of sixteen tones is stronger than the others together would be by chance, in each of the four
+spacings, and reads the best two places of each. How well the bits agree with the code says whether it is one: 1 in a clear
+signal, 0.7 in noise. Before anything is written it has to stay above 0.9 for 160 bits, with the strength spread over at
+least six tones and letters that look like text, as with PSK31. The last twelve seconds are kept, so nothing is lost
+meanwhile. RSID, a burst that names the mode, isn't read, because the code already does it. A picture is announced in the
+text (`Pic:120x90C;`) and then is one tone whose pitch is the brightness, line after line, three times a line in colour, at 8,
+4 or 2 samples a pixel. Nothing in it keeps the time, so the clock of the station comes from the text before it, and one that
+breaks off ends where its tone does. Pictures are kept with those of SSTV.
+
+All of this was checked on synthetic signals only, never on a real station. In noise measured in 3 kHz, every letter was
+right down to -14 dB in MFSK16, -10 dB in MFSK32, -8 dB in MFSK64 and -4 dB in MFSK128, and 2 dB lower most of them in MFSK32
+and in half of the runs in MFSK128. The tests also fade a station for eight seconds, broadcast a programme with a colour
+picture in AM through a radio whose clock drifts, and play voices, tunes, Morse, ALE and random tones, which give nothing.
 
 ALE (automatic link establishment, MIL-STD-188-141, appendix A) is how stations of short waves find each other without an
 operator: one calls another by its address on one channel after another until it answers, and says its own address now and
