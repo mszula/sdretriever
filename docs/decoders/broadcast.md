@@ -4,7 +4,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 
 | Signal | Source | Example |
 |---|---|---|
-| FM and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), from the TMC traffic service what its messages tell of, and whether the station warns the public right now (programme type 31) | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
+| FM in stereo, and RDS: name, RadioText, PI, alternative frequencies, the artist and title from RadioText+, the broadcaster's other programmes, the programme-type name, the extended country code (and, where known, the country), from the TMC traffic service what its messages tell of, and whether the station warns the public right now (programme type 31) | `fm.rs`, `rds.rs`, `tmc.rs` | `rds` |
 | DAB: ensemble, stations and labels from the FIC, DAB+ and DAB audio frames, what plays and the pictures sent with it (SlideShow), transmitters by their TII, warnings to the public: which station reads them, how urgent they are and for where | `dab.rs`, `dab_audio.rs`, `dab_warnings.rs`, `mot.rs` | `dab -- FILE.cs8`, `dab_listen -- FILE.cs8 SID out` (2.048 MS/s, centred on the block) |
 | DVB-T2: the P1 symbol gives the FFT size and guard interval group; the L1 signalling the guard interval, pilots, network, system and cell IDs, and each PLP's modulation, code rate and bit rate; the PLPs give the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt2.rs`, `dvbt2_data.rs`, `dvb_fec.rs`, `mpeg_ts.rs` | `dvbt2 -- FILE.cs8` (64/7 MS/s, centred on the channel; `BLOCKS=n` decodes up to n PLP blocks) |
 | DVB-T: the TPS gives the mode, constellation, hierarchy, code rates, guard interval, cell ID and bit rate; the data gives the transport stream: services, their names, streams, channel number (from the NIT) and type, the programmes on now and next, and the region's time offset (from the TOT) | `dvbt.rs`, `dvbt_data.rs`, `ofdm.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8` (8/7 of the channel's width, centred on it), `tv_live -- dvbt FILE.cs8 8 > out.ts` |
@@ -25,6 +25,12 @@ RDS takes its carrier and its bit clock from the stereo pilot, so it is read onl
 over the noise beside it. Blocks A and B make a group, each with a CRC of 10 bits, and noise passes for that in about
 two captures of a thousand: without the pilot, one such group named a signal FM broadcasting. On synthetic stations the
 first groups come at a pilot of 16 dB, and with the strongest RDS allowed at about 10 dB.
+
+The sound plays in stereo when the station sends a pilot (`StereoAudio` in `fm.rs`): the difference between the channels
+rides on twice the pilot's frequency, and is demodulated with the pilot's own phase, followed by a loop. It sits where
+FM's noise is stronger, so a weak station would hiss some 20 dB more than in mono. The difference therefore fades out as
+the pilot sinks into the noise, and a station without a pilot plays the same in both channels. On synthetic stations at
+full deviation the channels are more than 30 dB apart; no real one has been listened to yet.
 
 A station sends its name in four parts, two letters in each. The app shows and stores the name only once all four came,
 and a later reading that starts over keeps the whole name until it has one again.

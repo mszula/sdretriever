@@ -119,7 +119,7 @@ export class ListenChain {
     if (this.hd) this.rds().pushIq(cs8);
     this.pending.push(a);
     this.pendingLen += a.length;
-    if (this.pendingLen >= l.audio_rate() * CHUNK_S) this.flush();
+    if (this.pendingLen >= l.audio_rate() * this.channels * CHUNK_S) this.flush();
     const now = performance.now();
     if (now - this.lastStatus > STATUS_MS) {
       this.lastStatus = now;
@@ -130,6 +130,7 @@ export class ListenChain {
         ...(fm && this.rds().hd && { hd: this.rds().hd! }),
         powerDb: l.power_db(),
         open: fm || l.is_open(),
+        ...(fm && l.stereo() && { stereo: true }),
       });
     }
   }
@@ -156,7 +157,12 @@ export class ListenChain {
     }
     this.pending = [];
     this.pendingLen = 0;
-    this.post({ type: "audio", samples: out, rate: this.l.audio_rate() }, [out.buffer]);
+    this.post({ type: "audio", samples: out, rate: this.l.audio_rate(), channels: this.channels }, [out.buffer]);
+  }
+
+  /** Wide FM always comes in stereo, also from a mono station, so that a recording stays one file when its pilot fades. */
+  private get channels(): number {
+    return this.l instanceof FmListener ? 2 : 1;
   }
 
   free() {

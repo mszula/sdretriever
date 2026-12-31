@@ -60,7 +60,7 @@ import { latestOnAir, recordingKey, visitFor, type Visit } from "./visits.ts";
 import { bandAt, formatFreq } from "./bands.ts";
 import { mergeHd } from "./hdradio.ts";
 import { getLang, locale, msg, num, setLang as applyLang, tr, type Lang } from "./i18n.ts";
-import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId } from "./region.ts";
+import { aprsHz, setAprsHz, guessFromNetworks, guessFromTimeZone, region, setActiveRegion, TV_RATE_PER_HZ, tvChannelAt, tvChannelRecorded, type RegionGuess, type RegionId, deemphasisUs } from "./region.ts";
 import { DEFAULT_RADIO, DEMO, kindOf, kindOfId, RADIO_KINDS, RADIOS, sweepsFrom, type RadioKind } from "./radio/radios.ts";
 import { aside, nearest, reaches, type CaptureSpec, type Feature, type RadioSpec } from "./radio/spec.ts";
 import { isDemo } from "./router.ts";
@@ -374,6 +374,8 @@ export type Listening = {
   open: boolean;
   /** The radio confirmed it is tuned and playing. */
   live: boolean;
+  /** Wide FM: the channels differ. */
+  stereo?: boolean;
   /** DAB: the ensemble and what plays, from the radio twice a second. */
   dab?: DabStatus | null;
   /** The latest picture the station `sid` sent with its sound. */
@@ -2280,7 +2282,7 @@ class Store {
         const l = this.snap.listening;
         if (l?.radio !== id) break;
         const station = m.station && mergeRds(l.station, m.station);
-        this.set({ listening: { ...l, station: station ?? l.station, powerDb: m.powerDb, open: m.open } });
+        this.set({ listening: { ...l, station: station ?? l.station, powerDb: m.powerDb, open: m.open, stereo: m.stereo } });
         const e = l.emitterId !== undefined ? this.inventory.emitters.get(l.emitterId) : undefined;
         this.tell(stationAlerts(station), e, l.freqHz);
         if (!e) break;
@@ -3095,7 +3097,7 @@ class Store {
     const e = emitterId !== undefined ? this.inventory.emitters.get(emitterId) : undefined;
     this.set({ listening: { radio: id, freqHz, emitterId, settings, station: e?.rds ?? null, powerDb: null, open: false, live: false } });
     // 50 µs de-emphasis everywhere except the Americas and South Korea (75 µs); no such region is offered yet
-    this.toRadio(id, { type: "listen", freqHz, settings, deemphasisUs: 50 });
+    this.toRadio(id, { type: "listen", freqHz, settings, deemphasisUs: deemphasisUs() });
   }
 
   /** Every channel of the airband at once: plays the one somebody speaks on. */
@@ -3148,7 +3150,7 @@ class Store {
     this.tuneTimer = setTimeout(() => {
       this.tuneTimer = null;
       const now = this.snap.listening;
-      if (now) this.toRadio(now.radio, { type: "listen", freqHz: now.freqHz, settings: now.settings, deemphasisUs: 50 });
+      if (now) this.toRadio(now.radio, { type: "listen", freqHz: now.freqHz, settings: now.settings, deemphasisUs: deemphasisUs() });
     }, 120);
   }
 

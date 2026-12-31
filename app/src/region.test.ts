@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { regionOfMcc } from "./countries.ts";
-import { aprsHz, guessFromNetworks, guessFromTimeZone, setActiveRegion, tvChannelAt, tvChannelRecorded } from "./region.ts";
+import { aprsHz, deemphasisUs, guessFromNetworks, guessFromTimeZone, setActiveRegion, tvChannelAt, tvChannelRecorded } from "./region.ts";
 
 test("time zones", () => {
   const id = (z: string) => guessFromTimeZone(z).id;
@@ -45,6 +45,15 @@ test("APRS channel by region and country", () => {
   assert.equal(aprsHz(), 144.93e6);
   setActiveRegion("japan", 440);
   assert.equal(aprsHz(), 144.66e6);
+});
+
+test("FM's de-emphasis by region", () => {
+  const at = (region: Parameters<typeof setActiveRegion>[0]) => {
+    setActiveRegion(region, null);
+    return deemphasisUs();
+  };
+  assert.deepEqual([at("europe"), at("japan"), at("australia")], [50, 50, 50]);
+  assert.deepEqual([at("north_america"), at("brazil"), at("latin_america"), at("korea")], [75, 75, 75, 75]);
 });
 
 test("TV channels in each raster", () => {

@@ -1600,11 +1600,11 @@ impl Default for Identifier {
     }
 }
 
-/// Listening to a broadcast FM station: cs8 in, mono audio out, RDS from the last few seconds on request.
+/// Listening to a broadcast FM station: cs8 in, stereo audio out, RDS from the last few seconds on request.
 #[wasm_bindgen]
 pub struct FmListener {
     demod: fm::FmDemod,
-    audio: fm::MonoAudio,
+    audio: fm::StereoAudio,
     mpx: Vec<f32>,
     keep: usize,
     disc: Vec<f32>,
@@ -1617,7 +1617,7 @@ impl FmListener {
     #[wasm_bindgen(constructor)]
     pub fn new(fs: f64, offset_hz: f64, deemphasis_us: f64) -> Self {
         let demod = fm::FmDemod::new(fs, offset_hz);
-        let audio = fm::MonoAudio::new(demod.fs1, deemphasis_us);
+        let audio = fm::StereoAudio::new(demod.fs1, deemphasis_us);
         let keep = (demod.fs_mpx * 4.0) as usize;
         let same = SameEar::new(audio.fs);
         Self { demod, audio, mpx: Vec::new(), keep, disc: Vec::new(), same }
@@ -1627,7 +1627,12 @@ impl FmListener {
         self.audio.fs
     }
 
-    /// Raw HackRF bytes in, audio samples out. The MPX for RDS piles up until `take_mpx`.
+    /// Whether the channels differ now: the station sends a stereo pilot, and strong enough.
+    pub fn stereo(&self) -> bool {
+        self.audio.stereo()
+    }
+
+    /// Raw HackRF bytes in, audio samples out, left and right in turns. The MPX for RDS piles up until `take_mpx`.
     pub fn push(&mut self, cs8: &[u8]) -> Vec<f32> {
         let iq = cs8_to_complex(cs8);
         self.disc.clear();
@@ -1636,9 +1641,10 @@ impl FmListener {
             // nobody is taking it: keep only the newest seconds
             self.mpx.drain(..self.mpx.len() - self.keep);
         }
-        let mut out = Vec::with_capacity(self.disc.len() / 8);
+        let mut out = Vec::new();
         self.audio.process(&self.disc, &mut out);
-        self.same.hear(&out);
+        let mono: Vec<f32> = out.chunks_exact(2).map(|v| (v[0] + v[1]) / 2.0).collect();
+        self.same.hear(&mono);
         out
     }
 

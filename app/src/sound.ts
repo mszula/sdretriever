@@ -4,7 +4,7 @@
 /** Samples gathered before they go to the browser's own storage (a Blob may live on the disk), a second or more. */
 const PART_SAMPLES = 1 << 20;
 /** Where a file is full and the next one begins, bytes: a WAV holds its size in 32 bits, which some programs read as
- *  signed. An hour and a half of DAB in stereo, three hours of FM. */
+ *  signed. An hour and a half in stereo, three hours of a narrow channel. */
 const MAX_BYTES = 1e9;
 const HEADER_BYTES = 44;
 

@@ -93,6 +93,11 @@ export function region(): Region {
   return active;
 }
 
+/** De-emphasis of FM broadcasting, us: 75 in the Americas and South Korea, 50 elsewhere (ITU-R BS.450). */
+export function deemphasisUs(): number {
+  return (["north_america", "latin_america", "brazil", "korea"] as RegionId[]).includes(active.id) ? 75 : 50;
+}
+
 const APRS_KEY = "sdretriever.aprsHz";
 
 /** The APRS channel of the user's region and country. */

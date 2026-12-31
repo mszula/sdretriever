@@ -163,7 +163,7 @@ export type FromRadio =
   | { type: "capture"; id: number; cs8: ArrayBuffer; sampleRate: number; centerHz: number; vga: number; rms: number; ppm?: number; dvbt?: DvbtStream }
   | { type: "captureFailed"; id: number; message: string }
   | { type: "listening"; freqHz: number | null }
-  /** `channels`: 2 for interleaved stereo (DAB), else mono. */
+  /** `channels`: 2 for interleaved stereo (DAB, wide FM), else mono. */
   | { type: "audio"; samples: Float32Array; rate: number; channels?: number }
   /** Twice a second while listening to DAB: the ensemble, its stations, what plays and how well; `audioError`
    *  when the browser's decoder refused the stream. */
@@ -199,8 +199,9 @@ export type FromRadio =
   | { type: "signed"; ids: string[] }
   /** A selective call on the channel listened to. */
   | { type: "called"; freqHz: number; call: Selcall }
-  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM). */
-  | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean }
+  /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM),
+   *  and whether its channels differ (`stereo`). */
+  | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean; stereo?: boolean }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
   | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }

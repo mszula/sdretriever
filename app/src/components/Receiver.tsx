@@ -190,6 +190,7 @@ function Tuner({ l }: { l: Listening }) {
       <div className="now" aria-live="polite">
         <b>{state}</b>
         {wide && radioText(l.station) && <span>{radioText(l.station)}</span>}
+        {wide && l.stereo && <span aria-live="off">{tr("stereo")}</span>}
         {!wide && <span>{modeInfo(s.mode).label}</span>}
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
         {l.typed && <span aria-live="off">{l.typed}</span>}
