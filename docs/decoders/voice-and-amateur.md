@@ -411,16 +411,23 @@ pulses keep the time, so that a sender's clock may be 0.1 % off, and in single s
 pixel is the pitch around it, over the longer a time the more noise there is.
 
 On synthetic signals a whole picture is received down to -3 dB against the noise in 2500 Hz in single sideband, and down to
-3 dB in the 12.5 kHz of an FM channel. Forty minutes of noise gave no picture, nor did 254 channels of the voice and data
+3 dB in the 12.5 kHz of an FM channel. Six hours of noise gave no picture, nor did 328 channels of the voice and data
 recordings here. The monitor goes from band to band, 2 m first, 15 s on each, and stays while a picture is coming. In
 recognition, a second and a half of an FM channel is enough for the modes with a line in less than 0.38 s, and for some of
-the slower ones; single sideband is left to the monitor. Nobody has tried it on a picture from the air yet.
+the slower ones; single sideband is left to the monitor.
 
 A few small satellites send pictures too, most of them on 437 MHz, where their speed moves the carrier by up to 11 kHz: more
 than a voice channel has room for. So a channel listened to for a satellite is 48 kHz wide at first, and a filter as wide as
 FM needs goes after the place with the most power. On synthetic passes, one rising over the horizon and one overhead
-(150 Hz a second), the picture comes whole at 9 dB in 12.5 kHz. The list of passes has the satellites whose pictures the
-stations of SatNOGS received in December 2026.
+(150 Hz a second), the picture comes whole at 9 dB in 12.5 kHz.
+
+It was checked on six public recordings of SatNOGS from December 2026, turned from sound back into FM, with and without
+Doppler. Four of them have five pictures of three satellites (UmKA-1, Luca, SakhaCube-Cholbon), all in Robot 36, and all
+five were found with their headers; in the clearest one the satellite's name and call sign can be read. The other two, for
+SONATE-2 and QMR-KWT 2, have only a carrier. The pictures showed what synthetic passes hadn't: a satellite that tumbles is gone for up to 18 s in the middle of a
+picture. So one with a header waits 20 s for its pulses to come back where its lines are, a pixel is as wide as the noise
+around its line asks for, not the noise in the whole picture, and rows of noise alone have no colour. Nobody has received
+one live with the app yet.
 
 Packet radio at 9600 bit/s, as radio amateurs' nodes and many small satellites send it, is G3RUH's scheme: AX.25
 frames, NRZI, scrambled by x^17 + x^12 + 1, lowpassed and sent straight into an FM transmitter. `g3ruh.rs` takes the

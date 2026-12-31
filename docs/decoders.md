@@ -149,7 +149,7 @@ How each works: [decoders/voice-and-amateur.md](decoders/voice-and-amateur.md).
 | FT8, FT4 | on every amateur band from 1.84 to 1296 (FT4 to 144) | radio amateurs across continents: call signs, locators, the messages of a contact | `ft8.rs`, `ft8_fec.rs`, `ft8_message.rs`, after the authors' paper in QEX and WSJT-X | H, Airspy HF+; R from 24 | recording; FT4 synthetic |
 | JS8 | on every amateur band from 1.84 to 144 but 5.3 | radio amateurs' chat: call signs, locators, who hears whom and how well, text to everybody | `js8.rs` with `ft8.rs`, after JS8Call | H, Airspy HF+; R from 24 | synthetic |
 | WSPR | on every amateur band from 0.136 to 1296 but 5.3 | radio amateurs' beacons: call sign, locator, power | `wspr.rs`, `wspr_message.rs`, after WSJT-X | H, Airspy HF+; R from 24 | synthetic |
-| SSTV | 3.7, 7.0-7.2, 14.2, 21.3, 28.7, 144.5, 145.5, 145.8 (the space station), 433.4 | radio amateurs' pictures | `sstv.rs`, after the Dayton Paper and the SSTV Handbook | R H, Airspy HF+ | synthetic |
+| SSTV | 3.7, 7.0-7.2, 14.2, 21.3, 28.7, 144.5, 145.5, 145.8 (the space station), 433.4 | radio amateurs' pictures | `sstv.rs`, after the Dayton Paper and the SSTV Handbook | R H, Airspy HF+ | satellites' pictures in public recordings of SatNOGS, from their sound; the rest synthetic |
 | APRS | 144.800 | amateur radio stations, positions, weather | `aprs.rs`, modelled on direwolf | H | synthetic |
 | Packet 9600 (G3RUH) | 144-148, 420-450 | AX.25 frames from nodes and satellites: who to whom, digipeaters, what beacons say | `g3ruh.rs`, `aprs.rs` | R H | synthetic |
 

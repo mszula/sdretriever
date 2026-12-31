@@ -18,7 +18,7 @@ export type Satellite = {
 };
 
 /** The ones the app can receive that the SatNOGS database of transmitters listed as active on 2026-12-30; of those with
- *  SSTV, the ones whose pictures its stations received that month. */
+ *  SSTV, the ones its stations marked as heard that month. */
 export const SATELLITES: Satellite[] = [
   { id: 57166, name: "Meteor-M N2-3", hz: 137.9e6, otherHz: 137.1e6, use: "pictures" },
   { id: 59051, name: "Meteor-M N2-4", hz: 137.9e6, otherHz: 137.1e6, use: "pictures" },

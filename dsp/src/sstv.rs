@@ -171,8 +171,9 @@ const LEADER: usize = 9;
 /// Bits' worth from the start bit to the stop bit of the longer code, both with it.
 const LONG: usize = 18;
 /// What part of the strength around it a tone of the header has on average. Noise gives 0.03, and a tone as strong as the
-/// noise 0.5.
-const HEADER: f32 = 0.3;
+/// noise 0.5. The weakest of the headers received from satellites so far had 0.2 in its leader; what follows has to be a
+/// code, and pulses where its mode has them.
+const HEADER: f32 = 0.18;
 
 /// The pulses' spectra.
 const FINE_S: f64 = 0.002;
@@ -456,12 +457,17 @@ const RATE: f64 = 8000.0;
 const FAR_S: [f64; 2] = [0.006, 0.003];
 /// The sender's clock is off by less than this.
 const CLOCK: f64 = 3e-3;
+/// Most clocks are off by no more than this, and noise moves a pulse by so much: a few pulses say little about the clock.
+const USUAL_CLOCK: f64 = 2e-4;
+const JITTER_S: f64 = 0.5e-3;
 /// A pulse with this part of the strength counts for the clock and the tuning.
 const CLEAR: f32 = 0.35;
 /// So many of the pulses are within a millisecond of their time in a picture without a header.
 const ON_TIME: f32 = 0.7;
 /// After this long without pulses a picture is over.
 const LOST_S: f64 = 6.0;
+/// But one with a header, whose end is known, waits this much longer: a satellite that tumbles fades and comes back.
+const AWAY_S: f64 = 20.0;
 
 #[derive(Clone, Copy)]
 struct Pulse {
@@ -493,12 +499,22 @@ struct Picture {
     first: f64,
     period: f64,
     pulses: Vec<Pulse>,
+    /// So many lines had come when its pulses were last there.
+    heard: usize,
 }
 
 /// The sum of everything before each.
 fn sums(x: impl Iterator<Item = Complex32>) -> Vec<Complex64> {
     let mut sum = Complex64::default();
     std::iter::once(sum).chain(x.map(|v| { sum += Complex64::new(v.re as f64, v.im as f64); sum })).collect()
+}
+
+/// How strong the sound is against the noise in its band by the pulses of some lines, dB.
+fn strength(pulses: &[Pulse]) -> f64 {
+    let mut all: Vec<f32> = pulses.iter().map(|p| p.share).collect();
+    all.sort_by(f32::total_cmp);
+    let share = all.get(all.len() / 2).map_or(0.5, |v| *v as f64).clamp(0.05, 0.995);
+    10.0 * (share / (1.0 - share)).log10()
 }
 
 /// The filters smear what comes before and after a scan over its ends, a pulse above all: the pixels there take the
@@ -527,6 +543,7 @@ impl Picture {
             first: found.first,
             period: found.mode.period,
             pulses: Vec::new(),
+            heard: 0,
         }
     }
 
@@ -594,7 +611,8 @@ impl Picture {
             let (mi, mt) = (near.iter().map(|p| p.0 * p.2).sum::<f64>() / w, near.iter().map(|p| p.1 * p.2).sum::<f64>() / w);
             let spread: f64 = near.iter().map(|p| p.2 * (p.0 - mi).powi(2)).sum();
             if near.len() >= 6 {
-                let slope = near.iter().map(|p| p.2 * (p.0 - mi) * (p.1 - mt)).sum::<f64>() / spread;
+                let doubt = (JITTER_S / (USUAL_CLOCK * self.mode.period)).powi(2);
+                let slope = (near.iter().map(|p| p.2 * (p.0 - mi) * (p.1 - mt)).sum::<f64>() + doubt * self.mode.period) / (spread + doubt);
                 self.period = slope.clamp(self.mode.period * (1.0 - CLOCK), self.mode.period * (1.0 + CLOCK));
             }
             self.first = mt - mi * self.period;
@@ -616,27 +634,57 @@ impl Picture {
             let on_time = self.pulses.iter().enumerate().filter(|(i, p)| p.share > CLEAR && (p.at - self.due(*i)).abs() < 1e-3).count();
             self.sure = on_time as f32 > ON_TIME * n as f32;
         }
-        if n >= enough && !there(enough) {
+        if n < enough || there(enough) {
+            self.heard = n;
+        } else if !self.header || (n - self.heard) as f64 * self.period > AWAY_S {
             self.over = true;
-            // without what came after its last line
-            let last = self.pulses.iter().rposition(|p| p.due > CLEAR).map_or(0, |i| i + 1);
-            self.pulses.truncate(last);
         }
         if n >= self.lines() {
             self.over = true;
         }
+        if self.over {
+            self.pulses.truncate(self.received());
+        }
+    }
+
+    /// Lines without what came after the last one that was heard.
+    fn received(&self) -> usize {
+        if self.heard >= self.pulses.len() {
+            return self.pulses.len();
+        }
+        self.pulses[..self.heard].iter().rposition(|p| p.due > CLEAR).map_or(0, |i| i + 1)
+    }
+
+    /// Whether its pulses are gone for now.
+    fn away(&self) -> bool {
+        self.heard < self.pulses.len()
+    }
+
+    /// It is over since the next one began, whose first line was at `next`.
+    fn end(&mut self, next: f64) {
+        self.over = true;
+        self.pulses.truncate(((next - self.first) / self.period).max(0.0) as usize);
+        self.pulses.truncate(self.received());
+    }
+
+    /// Goes on with pulses found anew, if they are its own that are back after a while: they are where its lines are, and
+    /// give the clock better than the few from before.
+    fn resume(&mut self, found: &Found) -> bool {
+        let lines = ((found.first - self.first) / self.period).round();
+        let own = found.mode.name == self.mode.name && lines > 0.0 && (found.first - self.first - lines * self.period).abs() < FAR_S[0];
+        if own {
+            self.period = ((found.first - self.first) / lines).clamp(self.mode.period * (1.0 - CLOCK), self.mode.period * (1.0 + CLOCK));
+        }
+        own
     }
 
     fn rows(&self) -> usize {
-        self.pulses.len() * self.mode.rows
+        self.received() * self.mode.rows
     }
 
     /// The strength of the sound against the noise in its band, dB.
     fn db(&self) -> f64 {
-        let mut all: Vec<f32> = self.pulses.iter().map(|p| p.share).collect();
-        all.sort_by(f32::total_cmp);
-        let share = all.get(all.len() / 2).map_or(0.5, |v| *v as f64).clamp(0.05, 0.995);
-        10.0 * (share / (1.0 - share)).log10()
+        strength(&self.pulses[..self.received()])
     }
 
     /// How far the pitch is off in a line, from the pulses around it.
@@ -650,9 +698,7 @@ impl Picture {
     /// The rows received, as RGBA.
     fn draw(&self) -> Vec<u8> {
         let (m, w) = (self.mode, self.mode.width);
-        let lines = self.pulses.len();
-        // the noise asks for more than a pixel at a time
-        let least = 0.4e-3 * 10f64.powf((20.0 - self.db()) / 11.0);
+        let lines = self.received();
         let mut planes = vec![[vec![0f32; w], vec![0f32; w], vec![0f32; w], vec![0f32; w]]; lines];
         let mut odd = 0.0;
         for (line, planes) in planes.iter_mut().enumerate() {
@@ -661,6 +707,13 @@ impl Picture {
             let end = (((self.due(line) + to - self.z_at) * RATE).ceil() as i64 + 4).clamp(start as i64, self.z.len() as i64) as usize;
             let turned = sums((start..end).map(|i| self.z[i] * self.z[i - 1].conj()));
             let off = self.off(line);
+            // the noise asks for more than a pixel at a time, by how much of it there is around the line
+            let near = &self.pulses[line.saturating_sub(5)..(line + 6).min(lines)];
+            let least = 0.4e-3 * 10f64.powf((20.0 - strength(near)) / 11.0);
+            // noise alone would be green: it has no colour where the pulses aren't in their places
+            let mut due: Vec<f32> = near.iter().map(|p| p.due).collect();
+            due.sort_by(f32::total_cmp);
+            let colour = ((due[due.len() / 2] - 0.2) / 0.3).clamp(0.0, 1.0);
             // the mean pitch from one time to another; the angle at i lies between i - 1 and i
             let upto = |t: f64| {
                 let x = ((self.due(line) + t - self.z_at) * RATE + 0.5 - start as f64).clamp(0.0, (turned.len() - 1) as f64);
@@ -682,6 +735,9 @@ impl Picture {
                 for (x, v) in planes[plane].iter_mut().enumerate() {
                     let t = (s.from + (x as f64 + 0.5) * pixel).clamp(first + pixel / 2.0, last - pixel / 2.0);
                     *v = ((pitch((t - half).max(first), (t + half).min(last)) - BLACK_HZ) / (WHITE_HZ - BLACK_HZ) * 255.0) as f32;
+                    if matches!(s.part, Part::Cr | Part::Cb | Part::Chroma) {
+                        *v = 128.0 + (*v - 128.0) * colour;
+                    }
                 }
                 if s.part == Part::Chroma {
                     // the gap before it says which of the two it is
@@ -927,17 +983,25 @@ impl Channel {
             Way::Lsb => self.stream.extend(x.iter().map(|v| v.conj())),
         }
         let mut found = Vec::new();
-        let busy: Vec<f64> = self.pictures.iter().map(|p| p.zero).collect();
+        let busy: Vec<f64> = self.pictures.iter().filter(|p| !p.away()).map(|p| p.zero).collect();
         let near = |a: f64, b: f64| (a - b).abs() < 2.0 * HALF_HZ;
         self.finder.push(&self.stream, self.gone, |zero| busy.iter().any(|&b| near(zero, b)), &mut found);
         for f in found {
-            // a header ends what came before it on its frequency
-            self.pictures.iter_mut().filter(|p| near(p.zero, f.zero)).for_each(|p| p.over = true);
+            if !f.header && self.pictures.iter_mut().any(|p| near(p.zero, f.zero) && p.resume(&f)) {
+                continue;
+            }
             *next += 1;
             self.pictures.push(Picture::new(*next, self.dial(f.zero), f, self.rate, &self.stream, self.gone));
         }
         for p in &mut self.pictures {
             p.push(&self.stream, self.gone);
+        }
+        // a new one ends what came before it on its frequency, once it is sure to be one
+        let begun: Vec<(u32, f64, f64)> = self.pictures.iter().filter(|p| p.sure).map(|p| (p.id, p.zero, p.first)).collect();
+        for p in &mut self.pictures {
+            if let Some(b) = begun.iter().find(|b| b.0 > p.id && near(b.1, p.zero)) {
+                p.end(b.2);
+            }
         }
         let extra = self.stream.len().saturating_sub((BACK_S * self.rate) as usize);
         self.stream.drain(..extra);
@@ -1340,6 +1404,35 @@ mod tests {
             assert_eq!((p.mode, p.header, p.over, p.rows, p.hz), (name, true, true, mode.height, 437.625e6), "{from}");
             let q = close(&l.picture(p.id).unwrap(), &sent, mode.width, 0);
             assert!(q > 17.0, "{name} from {from}: {q}");
+        }
+    }
+
+    /// A satellite that tumbles is gone for a while, and may not come back. Or it is hardly there when it begins.
+    #[test]
+    fn a_fade() {
+        let sent = view(320, 240);
+        // how strong it is from when on, dB
+        for (levels, rows) in [
+            ([(0.0, 12.0), (12.0, -40.0), (26.0, 12.0)], 240..=240),
+            ([(0.0, 12.0), (12.0, -40.0), (50.0, -40.0)], 60..=72),
+            ([(0.0, 2.0), (2.6, -40.0), (18.0, 12.0)], 240..=240),
+        ] {
+            let mut t = Transmitter::new(Sender::new(mode_of("Robot 36").unwrap(), sent.clone(), 1.0002), Way::Fm, FS, 10e3, 1.0, 1e6);
+            let mut l = Listener::new(FS, 145.79e6, None);
+            for k in 0..200 {
+                let mut x = t.next((FS / 4.0) as usize);
+                let db = levels.iter().rfind(|v| v.0 <= k as f64 / 4.0).unwrap().1;
+                let by = 10f32.powf((db - 12.0) as f32 / 20.0);
+                x.iter_mut().for_each(|v| *v *= by);
+                add_noise(&mut x, noise_at(12.0, 12.5e3, FS), k + 7);
+                l.push(&x);
+            }
+            let p = only(&l);
+            assert!(p.header && p.over && rows.contains(&p.rows), "{levels:?}: {p:?}");
+            if p.rows == 240 {
+                let q = close(&l.picture(p.id).unwrap()[190 * 320 * 4..], &sent, 320, 190);
+                assert!(q > 18.0, "{levels:?}: {q}");
+            }
         }
     }
 
