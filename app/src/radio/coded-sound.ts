@@ -9,9 +9,12 @@ const MAX_GAP_S = 1;
 export class CodedSound {
   private decoder: AudioDecoder | null = null;
   private key = "";
-  /** Timestamp (µs) of the next frame in and the next sample out. */
+  /** Timestamp of the next frame in, µs. */
   private ts = 0;
-  private outNext: number | null = null;
+  /** Seconds of sound lost since the last frame that was decoded. */
+  private lost = 0;
+  /** The same before each frame that the decoder still has. */
+  private readonly gaps: number[] = [];
   private pending: Float32Array[] = [];
   private pendingLen = 0;
   private rate = 0;
@@ -32,18 +35,21 @@ export class CodedSound {
       this.open(c);
       this.key = key;
     }
-    const frameUs = (c.frame_samples / c.sample_rate) * 1e6;
+    const frame = c.frame_samples / c.sample_rate;
     let o = 0;
     for (const n of lens) {
-      // a lost frame is not decoded: the gap it leaves in the timestamps becomes silence on the way out
+      // A lost frame is not decoded and becomes silence on the way out. The decoder can't say where: it counts the time by
+      // its samples (Chrome), so a jump in the timestamps it gets is not in those it gives.
       if (n > 0 && this.decoder?.state === "configured") {
+        this.gaps.push(this.lost);
+        this.lost = 0;
         try {
           this.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: this.ts, data: bytes.subarray(o, o + n) }));
         } catch (e) {
           this.fail(e);
         }
-      }
-      this.ts += frameUs;
+      } else this.lost += frame;
+      this.ts += frame * 1e6;
       o += n;
     }
   }
@@ -84,16 +90,9 @@ export class CodedSound {
       this.flush();
       this.rate = a.sampleRate;
       this.channels = ch;
-      this.outNext = null;
     }
-    if (this.outNext !== null) {
-      const gapUs = a.timestamp - this.outNext;
-      if (gapUs > 0.5 * (n / a.sampleRate) * 1e6 && gapUs < MAX_GAP_S * 1e6) {
-        const len = Math.round((gapUs / 1e6) * a.sampleRate) * ch;
-        this.queue(new Float32Array(len));
-      }
-    }
-    this.outNext = a.timestamp + (n / a.sampleRate) * 1e6;
+    const gap = this.gaps.shift() ?? 0;
+    if (gap > 0 && gap < MAX_GAP_S) this.queue(new Float32Array(Math.round(gap * a.sampleRate) * ch));
     const planes: Float32Array[] = [];
     for (let c = 0; c < ch; c++) {
       const p = new Float32Array(n);
@@ -135,6 +134,7 @@ export class CodedSound {
   /** Another station: what is decoded so far still plays. */
   reset() {
     this.close();
+    this.lost = 0;
     this.flush();
   }
 
@@ -142,7 +142,7 @@ export class CodedSound {
     const d = this.decoder;
     this.decoder = null;
     this.key = "";
-    this.outNext = null;
+    this.gaps.length = 0;
     if (d && d.state !== "closed") d.close();
   }
 }
