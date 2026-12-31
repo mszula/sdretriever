@@ -71,7 +71,7 @@ import { AprsSection } from "./Aprs.tsx";
 import { openCard, PageLink, PlayKey, type Row, Rows, Tool } from "./parts.tsx";
 import { ReachBlock } from "./Reach.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
-import { sondeFacts } from "./Sonde.tsx";
+import { BalloonPictures, sondeFacts } from "./Sonde.tsx";
 import { AnaloguePlayer, pictureOf } from "./AnaloguePlayer.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
 import { Empty, IconButton, Key, LinkButton, PageHead, Part } from "./ui.tsx";
@@ -736,6 +736,8 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const marks = [...gliders.map(gliderMark), ...drones.map(droneMark)].filter((a): a is Aircraft => !!a);
   const live = snap.sonde?.sondes ?? [];
   const saved = sondes.filter((e) => !live.some((s) => sondeName(s) === sondeName(e.identity!.sonde!)));
+  const shots = store.balloonPictures();
+  const balloonShots = shots.coming.length + shots.saved.length;
   return (
     <>
       <Part title={tr("Aircraft (ADS-B)")}>
@@ -873,7 +875,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
-      {(live.length > 0 || saved.length > 0) && (
+      {(live.length > 0 || saved.length > 0 || balloonShots > 0) && (
         <Part title={tr("Radiosondes")}>
           <Rows
             selected={selected}
@@ -890,6 +892,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
               ...saved.map((e) => ({ ...rowOf(e), name: sondeTitle(e.identity!.sonde!), sub: sondeFacts(e.identity!.sonde!, home).join(", ") })),
             ]}
           />
+          <BalloonPictures />
         </Part>
       )}
       <GeosatSection entries={entries} />

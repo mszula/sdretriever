@@ -226,6 +226,11 @@ of its [Signal-In-Space Interface Control Document](https://www.gsc-europa.eu/el
 issue 2.3, (c) European Union 2026. They are used under the authorisation in its annex H. The European Union has not
 approved or endorsed this project.
 
+### Wenet's code
+
+`dsp/src/wenet_ldpc.bin` holds the parity check matrix of the LDPC code of [Wenet](https://github.com/projecthorus/wenet)
+by Project Horus, GPL-3.0, from its `H2064_516_sparse.h`.
+
 ## Protocols
 
 The decoders are implementations of their own, written from the public specifications where there are any. These
@@ -256,6 +261,11 @@ and where no specification is public, or it leaves a question open, they come fr
   and their code come from it.
 - Horus Binary: [horusdemodlib](https://github.com/projecthorus/horusdemodlib) by Project Horus, David Rowe and others,
   LGPL-2.1. The layout of the packets, the order of the bits and the tables come from it and its wiki.
+- Wenet: [wenet](https://github.com/projecthorus/wenet) by Project Horus, GPL-3.0. The rates, the scrambling and the layout
+  of the packets come from it and its wiki.
+- SSDV: the UKHAS [guide to the format](https://ukhas.org.uk/doku.php?id=guides:ssdv) and
+  [ssdv](https://codeberg.org/fsphil/ssdv) by Philip Heron, GPL-3.0-or-later. The order of the fields and the tables
+  come from them.
 - LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)
 - Meshtastic and MeshCore: the projects' own [firmware](https://github.com/meshtastic/firmware) and
   [documentation](https://github.com/meshcore-dev/MeshCore/tree/main/docs)

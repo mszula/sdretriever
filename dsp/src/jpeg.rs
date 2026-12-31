@@ -1,7 +1,7 @@
 //! Pieces of JPEG (ITU T.81) for the pictures that weather satellites send: Meteor's strips (msumr.rs), which are coded
-//! like it but have none of its markers, and whole greyscale files (xrit.rs), baseline or extended with Huffman codes,
-//! of 8 or 12 bits. Of a picture in colour only the first component, its light, is drawn. Written from the standard and
-//! checked against libjpeg.
+//! like it but have none of its markers, the packets that balloons send (ssdv.rs), and whole greyscale files (xrit.rs),
+//! baseline or extended with Huffman codes, of 8 or 12 bits. Of a file in colour only the first component, its light, is
+//! drawn. Written from the standard and checked against libjpeg.
 
 use std::sync::OnceLock;
 
@@ -33,6 +33,21 @@ pub(crate) const AC_VALS: [u8; 162] = [
     0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA,
     0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA,
     0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
+];
+
+/// Tables K.4 and K.6, the same for the colours.
+const COLOUR_DC_BITS: [u8; 16] = [0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
+const COLOUR_AC_BITS: [u8; 16] = [0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 0x77];
+const COLOUR_AC_VALS: [u8; 162] = [
+    0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22, 0x32,
+    0x81, 0x08, 0x14, 0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0, 0x15, 0x62, 0x72, 0xD1, 0x0A, 0x16,
+    0x24, 0x34, 0xE1, 0x25, 0xF1, 0x17, 0x18, 0x19, 0x1A, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x35, 0x36, 0x37, 0x38, 0x39,
+    0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64,
+    0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x82, 0x83, 0x84, 0x85, 0x86,
+    0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+    0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8,
+    0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9,
+    0xEA, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
 ];
 
 /// A table of Huffman codes, built as T.81 builds it (annex C), to read codes (F.2.2.3) and to write them.
@@ -82,6 +97,12 @@ impl Huffman {
 pub(crate) fn tables() -> &'static (Huffman, Huffman) {
     static T: OnceLock<(Huffman, Huffman)> = OnceLock::new();
     T.get_or_init(|| (Huffman::new(&DC_BITS, &DC_VALS), Huffman::new(&AC_BITS, &AC_VALS)))
+}
+
+/// And for the colours.
+pub(crate) fn colour_tables() -> &'static (Huffman, Huffman) {
+    static T: OnceLock<(Huffman, Huffman)> = OnceLock::new();
+    T.get_or_init(|| (Huffman::new(&COLOUR_DC_BITS, &DC_VALS), Huffman::new(&COLOUR_AC_BITS, &COLOUR_AC_VALS)))
 }
 
 /// The bits of compressed data, the first one the highest of its octet; none past the end.
@@ -151,12 +172,13 @@ pub(crate) fn idct(f: &[f32; 64]) -> [f32; 64] {
     std::array::from_fn(|i| (0..8).map(|v| c[i / 8][v] * t[v * 8 + i % 8]).sum())
 }
 
-fn fdct(p: &[u8; 64]) -> [f32; 64] {
+/// The coefficients of a block of values about zero.
+pub(crate) fn fdct(p: &[f32; 64]) -> [f32; 64] {
     let c = cosines();
     let mut t = [0f32; 64];
     for y in 0..8 {
         for u in 0..8 {
-            t[y * 8 + u] = (0..8).map(|x| c[x][u] * (p[y * 8 + x] as f32 - 128.0)).sum();
+            t[y * 8 + u] = (0..8).map(|x| c[x][u] * p[y * 8 + x]).sum();
         }
     }
     std::array::from_fn(|i| (0..8).map(|y| c[y][i / 8] * t[y * 8 + i % 8]).sum())
@@ -365,43 +387,47 @@ fn scan(data: &[u8], (width, height, precision): (usize, usize, u8), parts: &[Co
 
 // ---------- synthesis (tests and the demo) ----------
 
+/// The coefficients `f` as `block` reads them, one bit an octet; `prev`, the DC level of the block before.
+pub(crate) fn put_block(bits: &mut Vec<u8>, f: &[f32; 64], dc: &Huffman, ac: &Huffman, q: &[i32; 64], prev: &mut i32) {
+    let mut put = |v: u32, n: u8| (0..n).rev().for_each(|i| bits.push((v >> i & 1) as u8));
+    let size = |v: i32| (32 - v.unsigned_abs().leading_zeros()) as u8;
+    let value = |v: i32, s: u8| if v < 0 { (v + (1 << s) - 1) as u32 } else { v as u32 };
+    let c: Vec<i32> = (0..64).map(|z| (f[z] / q[z] as f32).round() as i32).collect();
+    let d = c[0] - *prev;
+    *prev = c[0];
+    let s = size(d);
+    put(dc.code[s as usize].0 as u32, dc.code[s as usize].1);
+    put(value(d, s), s);
+    let mut run = 0;
+    for k in 1..64 {
+        let v = c[ZIGZAG[k] as usize];
+        if v == 0 {
+            run += 1;
+            continue;
+        }
+        while run > 15 {
+            put(ac.code[0xF0].0 as u32, ac.code[0xF0].1);
+            run -= 16;
+        }
+        let s = size(v);
+        let (code, len) = ac.code[run << 4 | s as usize];
+        put(code as u32, len);
+        put(value(v, s), s);
+        run = 0;
+    }
+    if run > 0 {
+        put(ac.code[0].0 as u32, ac.code[0].1);
+    }
+}
+
 /// Blocks coded as `block` reads them, with the standard tables, the last octet filled with ones.
 pub(crate) fn encode(blocks: &[[u8; 64]], quality: u8) -> Vec<u8> {
     let (dc, ac) = tables();
     let q = quant(quality);
     let mut bits: Vec<u8> = Vec::new();
-    let mut put = |v: u32, n: u8| (0..n).rev().for_each(|i| bits.push((v >> i & 1) as u8));
-    let size = |v: i32| (32 - v.unsigned_abs().leading_zeros()) as u8;
-    let value = |v: i32, s: u8| if v < 0 { (v + (1 << s) - 1) as u32 } else { v as u32 };
     let mut prev = 0i32;
     for b in blocks {
-        let f = fdct(b);
-        let c: Vec<i32> = (0..64).map(|z| (f[z] / q[z] as f32).round() as i32).collect();
-        let d = c[0] - prev;
-        prev = c[0];
-        let s = size(d);
-        put(dc.code[s as usize].0 as u32, dc.code[s as usize].1);
-        put(value(d, s), s);
-        let mut run = 0;
-        for k in 1..64 {
-            let v = c[ZIGZAG[k] as usize];
-            if v == 0 {
-                run += 1;
-                continue;
-            }
-            while run > 15 {
-                put(ac.code[0xF0].0 as u32, ac.code[0xF0].1);
-                run -= 16;
-            }
-            let s = size(v);
-            let (code, len) = ac.code[run << 4 | s as usize];
-            put(code as u32, len);
-            put(value(v, s), s);
-            run = 0;
-        }
-        if run > 0 {
-            put(ac.code[0].0 as u32, ac.code[0].1);
-        }
+        put_block(&mut bits, &fdct(&b.map(|v| v as f32 - 128.0)), dc, ac, &q, &mut prev);
     }
     while bits.len() % 8 != 0 {
         bits.push(1);
@@ -457,12 +483,21 @@ mod tests {
         for (v, c) in ks.into_iter().chain([(0x0A, "1111111110000011"), (0xF0, "11111111001")]) {
             assert_eq!(code(ac, v), c, "{v:02X}");
         }
+        // tables K.4 and K.6, a few
+        let (dc, ac) = colour_tables();
+        assert_eq!((0..12).map(|s| code(dc, s)).collect::<Vec<_>>(), [
+            "00", "01", "10", "110", "1110", "11110", "111110", "1111110", "11111110", "111111110", "1111111110", "11111111110"
+        ]);
+        for (v, c) in [(0x00, "00"), (0x01, "01"), (0x02, "100"), (0x11, "1011"), (0x21, "11010"), (0xF0, "1111111010")] {
+            assert_eq!(code(ac, v), c, "{v:02X}");
+        }
         // every run of 0 to 15 with sizes 1 to 10 once, the end of block and the run of sixteen
-        let mut all: Vec<u8> = AC_VALS.to_vec();
-        all.sort_unstable();
         let mut want: Vec<u8> = (0..16u8).flat_map(|r| (1..=10u8).map(move |s| r << 4 | s)).chain([0x00, 0xF0]).collect();
         want.sort_unstable();
-        assert_eq!(all, want);
+        for mut all in [AC_VALS, COLOUR_AC_VALS] {
+            all.sort_unstable();
+            assert_eq!(all[..], want);
+        }
         // libjpeg's tables at qualities 50, 80 and 35, as its files write them (in zig-zag order)
         let zz = |t: [i32; 64]| ZIGZAG.map(|z| t[z as usize]);
         assert_eq!(quant(50), LUMA.map(|v| v as i32));

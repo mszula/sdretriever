@@ -1,6 +1,7 @@
 //! Radiosondes (400–406 MHz) of every kind the app knows: Vaisala RS41 (rs41.rs), Graw DFM (dfm.rs), Meteomodem M10
-//! and M20 (m10.rs), and radio amateurs' balloons with Horus Binary (horus.rs), mostly around 434 MHz. The listener
-//! runs all their decoders on one channel, because nothing but the frames themselves says which sonde flies there.
+//! and M20 (m10.rs), and radio amateurs' balloons with Horus Binary (horus.rs), mostly around 434 MHz, or with Wenet
+//! (wenet.rs), which brings their pictures. The listener runs all their decoders on one channel, because nothing but the
+//! frames themselves says which sonde flies there.
 //!
 //! The channel is FM-demodulated twice: 15 kHz wide for the RS41 and the DFM, 20 kHz for the M10 and M20, whose
 //! 9600 baud at ±5 kHz would lose its edges in the narrow one and in its audio at 24 kS/s. Horus is slow and weak, and
@@ -12,7 +13,7 @@ use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::receiver::{Mode, Receiver, Squelch};
-use crate::{dfm, horus, m10, rs41};
+use crate::{dfm, horus, m10, rs41, wenet};
 
 /// Channel width for the M10 and M20, Hz. rs1729's decoders take 24 kHz; in noise 18 to 20 gives the most frames.
 const WIDE_HZ: f64 = 20_000.0;
@@ -21,7 +22,7 @@ const TAIL_S: f64 = 0.4;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Frame {
-    /// Who sent it, for `Sonde`: "RS41", "DFM", "M10", "M20" or "Horus", and the finer model.
+    /// Who sent it, for `Sonde`: "RS41", "DFM", "M10", "M20", "Horus" or "Wenet", and the finer model.
     #[serde(skip)]
     pub kind: &'static str,
     #[serde(skip)]
@@ -113,7 +114,7 @@ pub(crate) fn position_ok(lat: f64, lon: f64, alt: f64) -> bool {
 /// A sonde over time: its latest frame and where it has been.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Sonde {
-    /// "RS41", "DFM", "M10", "M20" or "Horus".
+    /// "RS41", "DFM", "M10", "M20", "Horus" or "Wenet".
     pub kind: &'static str,
     /// The finer model ("DFM-17"), when the frames tell it for certain.
     pub model: Option<String>,
@@ -128,6 +129,9 @@ pub struct Sonde {
     pub max_alt_m: f64,
     /// Where it comes down if it keeps falling as now (only while descending).
     pub landing: Option<(f64, f64)>,
+    /// What the crew has written, the latest last (Wenet).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<String>,
     /// The GFSK of its first frames (RS41), for the card.
     #[serde(skip)]
     pub eye: Option<crate::constellation::Eye>,
@@ -155,6 +159,7 @@ pub struct Listener {
     dfm: dfm::Decoder,
     m10: m10::Decoder,
     horus: horus::Decoder,
+    pub wenet: wenet::Decoder,
     fs: f64,
     samples: u64,
     pub sondes: Vec<Sonde>,
@@ -170,6 +175,7 @@ impl Listener {
             dfm: dfm::Decoder::new(rx.audio_rate),
             m10: m10::Decoder::new(rx.if_rate),
             horus: horus::Decoder::new(rx.if_rate),
+            wenet: wenet::Decoder::new(fs, offset_hz),
             rx,
             wide,
             prev: Complex32::new(1.0, 0.0),
@@ -194,9 +200,14 @@ impl Listener {
         got.extend(self.dfm.push(&audio));
         got.extend(self.m10.push(&fm));
         got.extend(self.horus.push(self.rx.if_samples()));
+        // far wider than a sonde's channel, so from the stream itself
+        got.extend(self.wenet.push(iq));
         let n = got.len();
         for (t, f) in got {
             self.add(t, f);
+        }
+        if let Some(s) = self.sondes.iter_mut().rfind(|s| s.kind == "Wenet") {
+            s.texts.clone_from(&self.wenet.texts);
         }
         n
     }
@@ -237,9 +248,10 @@ impl Listener {
 
     /// The kind of a sonde that is heard but has not said its serial number yet, so it is not in `sondes`: a DFM
     /// spells it out over half a minute, but shows itself within a second. A Horus shows itself at the beginning of a
-    /// packet, which then takes seconds.
+    /// packet, which then takes seconds, and a Wenet says who it is in its pictures only.
     pub fn unnamed(&self) -> Option<&'static str> {
-        if self.dfm.unnamed() { Some("DFM") } else { self.horus.unnamed().then_some("Horus") }
+        let who = [(self.dfm.unnamed(), "DFM"), (self.horus.unnamed(), "Horus"), (self.wenet.unnamed(), "Wenet")];
+        who.iter().find(|w| w.0).map(|w| w.1)
     }
 
     pub fn seconds(&self) -> f64 {

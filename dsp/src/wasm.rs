@@ -1209,6 +1209,10 @@ impl Identifier {
                 let l = crate::sonde::heard(&iq, fs, crate::am::carrier_offset(&iq, fs, *off));
                 let kind = l.unnamed();
                 (l.sondes.into_iter().next(), kind)
+            } else if quiet && (60e3..300e3).contains(&f.width_hz) && amateur.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)) && crate::wenet::there(&iq, fs, *off) {
+                // or with their pictures, on a channel much wider
+                let l = crate::sonde::heard(&iq, fs, *off);
+                (l.sondes.into_iter().next(), Some("Wenet"))
             } else {
                 (None, None)
             };
@@ -3722,8 +3726,8 @@ pub fn synth_voice(mode: &str, fs: f64, offset_hz: f64, seconds: f64, seed: u32)
         .collect()
 }
 
-/// Radiosondes (RS41, DFM, M10, M20) and amateurs' balloons (Horus) on one channel: IQ in, sondes (position, height, climb,
-/// trail, landing guess) out.
+/// Radiosondes (RS41, DFM, M10, M20) and amateurs' balloons (Horus, Wenet) on one channel: IQ in, sondes (position, height,
+/// climb, trail, landing guess) and the balloons' pictures out.
 #[wasm_bindgen]
 pub struct SondeListener {
     inner: crate::sonde::Listener,
@@ -3755,6 +3759,17 @@ impl SondeListener {
 
     pub fn sondes(&self) -> Result<JsValue, JsValue> {
         self.inner.sondes.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The pictures of a balloon, the one that is coming last.
+    pub fn pictures(&self) -> Result<JsValue, JsValue> {
+        self.inner.wenet.album.about().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The picture with this id as RGBA, as wide as `pictures` says; nothing where it hasn't come yet. Empty for one that is
+    /// there no more.
+    pub fn picture(&self, id: u32) -> Vec<u8> {
+        self.inner.wenet.album.rgba(id).unwrap_or_default()
     }
 }
 
@@ -3960,13 +3975,16 @@ pub fn synth_dfm(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: 
         .collect()
 }
 
+/// The same for the demo's balloon with a camera.
+#[wasm_bindgen]
+pub fn synth_wenet(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    to_cs8(&crate::wenet::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64))
+}
+
 /// The same for the demo's radio amateurs' balloon.
 #[wasm_bindgen]
 pub fn synth_horus(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
-    crate::horus::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64)
-        .iter()
-        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
-        .collect()
+    to_cs8(&crate::horus::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64))
 }
 
 /// VDL Mode 2 on several channels of one stream (`offsets`, Hz from the tuned frequency): aircraft, ground stations
@@ -4795,6 +4813,16 @@ mod demo_tests {
         let r = crate::adsb::report(&iq, 4.56e6, 1090e6, 0.0).expect("ADS-B");
         let codes: Vec<&str> = r.mode_ac.iter().map(|m| m.code.as_str()).collect();
         assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
+    }
+
+    /// A balloon that sends pictures is on a channel far wider than a sonde's.
+    #[test]
+    fn a_balloon_with_pictures_is_recognised() {
+        let fs = 2.28e6;
+        let cs8 = synth_wenet(fs, 250e3, 604.8, 1.5, 50.1, 18.5, 5);
+        let o = Identifier::new().identified(&cs8, fs, 443.95e6, &[258e3], &[190e3], vec!["balloon".into()]).remove(0);
+        let s = o.sonde.as_ref().unwrap_or_else(|| panic!("{:?} {:?}", o.classification, o.features));
+        assert_eq!((o.classification.class, s.kind, s.serial.as_str(), s.last.lat.is_some()), ("radiosonde", "Wenet", "DEMO-2", true), "{:?}", o.classification);
     }
 
     /// A packet of a balloon takes longer than a capture, but its beginning is enough to say that one is there.

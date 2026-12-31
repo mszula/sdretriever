@@ -574,7 +574,7 @@
 29796.218 usb: 25 commands, 1 reads, a079915405
 29842.532 post type=sondeListening freqHz=403000000
 29842.532 usb: 2 commands, 34 reads, 0b89cbfe60
-30858.840 post type=sondes sondes=… unnamed=null frames=0 seconds=1.016
+30858.840 post type=sondes freqHz=403000000 sondes=… unnamed=null frames=0 seconds=1.016 pictures=… drawn=…
 30858.840 usb: 0 commands, 8 reads, 1954b39cd0
 31089.733 send {"type":"vdl2","channels":[136725000,136775000,136825000,136875000,136975000]}
 31219.288 post type=sondeListening freqHz=null

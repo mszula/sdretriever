@@ -13,6 +13,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
 | Radio amateurs' balloons with Horus Binary, mostly around 434 MHz | `sonde.rs` with `horus.rs` | `sonde -- FILE.cs8 434 2e6 434.2` |
+| And those with a camera, which send Wenet, mostly around 440 MHz: pictures, place, texts | `sonde.rs` with `wenet.rs`, `ssdv.rs`, `jpeg.rs` | `wenet -- FILE.cs8 443 2.4e6 443.5` writes the pictures |
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
 | AM voice: finds active carriers and tells speech from ATIS, empty carriers, single packets and FM | `am.rs` | `am -- --scan FILE.cs8 122 4.56e6` searches every busy channel |
@@ -94,6 +95,17 @@ and the direction, comes from the one before it. A capture is too short for a wh
 40 known tones, so recognition says that a balloon is there and the monitor then reads who it is. The decoder gives the
 published example packets of all three versions exactly, and reads 17 of 20 synthetic ones at 7 dB of energy a symbol
 over the noise density, which is 13 dB below the noise of a 10 kHz channel. No recording of a real one was at hand.
+
+Some of the same people's balloons carry a camera and send its pictures over Wenet: two tones and about 100 kbit/s on a
+channel 200 kHz wide. `wenet.rs` reads both of its ways, 115.2 kBd (bytes from a serial port, with start and stop bits)
+and 96 kBd (scrambled), through their LDPC code and CRC-16. A picture comes as SSDV: a JPEG cut into packets that each say
+where in the picture they begin, so `ssdv.rs` draws what there is and a lost packet leaves a gap. It grows on the
+balloon's card and on the Aviation screen, and stays with the visit. The packets of the balloon's receiver put it on the
+sondes' map, and what the crew writes stands on its card. A balloon says its callsign only in its pictures, so one that
+sends none for ten seconds goes by "?". What only the crew needs (orientation, the payloads beside the camera but for
+their texts) is left out. A synthetic balloon comes through whole from 7 dB of energy a bit over the noise density,
+25 kHz off its channel and with a clock 60 ppm off. The pictures were checked on ones the app coded itself, with JPEG's
+tables from libjpeg; no recording of a real balloon was at hand.
 
 ADS-L is how light aircraft in Europe tell everybody around where they are (EASA's ADS-L 4 SRD-860, Issue 2).
 `adsl.rs` reads its three ways of sending, all of them FSK, and counts only packets whose check held. An aircraft in

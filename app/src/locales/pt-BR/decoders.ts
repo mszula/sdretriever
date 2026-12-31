@@ -1024,6 +1024,6 @@ export const decoders: Dict = {
   "Balloon tracking": "Rastreamento do balão",
   "Track the balloon": "Rastrear o balão",
   "Radio amateurs send up balloons of their own. Tracking shows position and altitude.": "Os radioamadores lançam seus próprios balões. O rastreamento mostra posição e altitude.",
-  "Hearing a balloon. Its packets take a few seconds each.": "Ouve-se um balão. Cada pacote dele leva alguns segundos.",
   "beginning of a Horus Binary packet": "início de um pacote Horus Binary",
+  "Hearing a balloon. It says who it is within seconds.": "Ouve-se um balão. Em alguns segundos ele diz quem é.",
 };

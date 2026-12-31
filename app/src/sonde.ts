@@ -12,5 +12,5 @@ export const balloonRange = (hz: number) => [[144e6, 148e6], [420e6, 450e6], [90
 export const sondeName = (s: Pick<Sonde, "serial"> & Partial<Pick<Sonde, "kind" | "model">>) => `${s.model ?? s.kind ?? "RS41"} ${s.serial}`;
 
 /** The same with what it is; a name is all the journal keeps. */
-export const titleOf = (name: string) => (name.startsWith("Horus ") ? tr("Balloon {name}", { name }) : tr("Radiosonde {name}", { name }));
+export const titleOf = (name: string) => (/^(?:Horus|Wenet) /.test(name) ? tr("Balloon {name}", { name }) : tr("Radiosonde {name}", { name }));
 export const sondeTitle = (s: Sonde) => titleOf(sondeName(s));

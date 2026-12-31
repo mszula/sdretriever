@@ -266,8 +266,9 @@ export type FromRadio =
   /** Once a second while decoding VDL2. */
   | { type: "vdl2"; summary: Vdl2Summary; seconds: number }
   /** Once a second while following radiosondes. */
-  /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. */
-  | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
+  /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. `drawn`: a balloon's pictures that have
+   *  grown, every few seconds, and each once more when it is over. */
+  | { type: "sondes"; freqHz: number; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number; pictures: BalloonPicture[]; drawn: { id: number; picture: Drawn }[] }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
   | { type: "meteorPass"; summary: MeteorSummary; picture: Drawn | null }
   /** Once a second while receiving a geostationary satellite; `images`: the pictures that have grown, every few seconds, and
@@ -2199,6 +2200,9 @@ export type GeosatSummary = {
 /** A picture as it is so far, RGBA. */
 export type Drawn = { width: number; height: number; rgba: Uint8ClampedArray };
 
+/** dsp/src/ssdv.rs: About. A balloon's picture, `whole` when no packet of it is missing. Times in seconds of stream. */
+export type BalloonPicture = { id: number; callsign: string; width: number; height: number; packets: number; whole: boolean; open: boolean; at_s: number; last_s: number };
+
 /** dsp/src/sonde.rs: Frame. */
 export type SondeFrame = {
   serial: string;
@@ -2223,7 +2227,7 @@ export type SondeFrame = {
 
 /** dsp/src/sonde.rs: Sonde. Times in seconds of stream; trail as [lat, lon, alt]. */
 export type Sonde = {
-  /** "RS41", "DFM", "M10", "M20" or "Horus". */
+  /** "RS41", "DFM", "M10", "M20", "Horus" or "Wenet". */
   kind: string;
   /** The finer model ("DFM-17"), when its frames tell. */
   model: string | null;
@@ -2235,6 +2239,8 @@ export type Sonde = {
   trail: [number, number, number][];
   max_alt_m: number;
   landing: [number, number] | null;
+  /** What the crew has written, the latest last (Wenet). */
+  texts?: string[];
 };
 
 /** dsp/src/dmr.rs: Call. Times in seconds of stream. */

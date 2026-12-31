@@ -4,12 +4,14 @@ import { useEffect } from "react";
 
 import { ago, getLang, num, tr, trn } from "../i18n.ts";
 import { compass, formatDistance, offset } from "../locate.ts";
+import { pictureKey } from "../pictures.ts";
 import type { Sonde } from "../radio/protocol.ts";
 import { balloonRange, sondeName, sondeRange, sondeTitle } from "../sonde.ts";
 import { listenerAt, store, useStore } from "../store.ts";
 import { INK, escape, estimateIcon, homeMark, paint, useMap, type Point } from "./map.ts";
 import { Reads } from "./parts.tsx";
-import { JobKey } from "./ui.tsx";
+import { LivePicture, SavedPicture } from "./Received.tsx";
+import { JobKey, More } from "./ui.tsx";
 
 function SondeMap({ sonde, home }: { sonde: Sonde; home: Point | null }) {
   const { el, map, layer, fitted } = useMap(14);
@@ -78,10 +80,55 @@ export function sondeFacts(s: Sonde, home: { lat: number; lon: number } | null):
   return out;
 }
 
+/** As many pictures are shown at once, the rest on request. */
+const SHOWN = 6;
+
+/** What balloons see: the picture that is coming and those received before, all of them or a channel's. */
+export function BalloonPictures({ freq }: { freq?: number }) {
+  const { coming, saved } = store.balloonPictures();
+  const here = (p: { hz: number }) => freq === undefined || Math.abs(p.hz - freq) < WIDE_HZ;
+  const alt = tr("Picture received by radio");
+  const before = saved.filter(here).sort((a, b) => b.at - a.at);
+  const list = (all: typeof before) =>
+    all.map((p) => (
+      <SavedPicture key={pictureKey(p)} image={p.image} width={p.width} height={p.height} alt={alt} name={p.from ?? "balloon"} at={p.at}>
+        {[p.from, !p.whole && tr("part of a picture"), ago(p.last)].filter(Boolean).join(", ")}
+      </SavedPicture>
+    ));
+  const now = coming.filter((c) => here(c.about));
+  const more = before.slice(SHOWN);
+  return (
+    <>
+      {now.length + before.length > 0 && (
+        <div className="pictures">
+          {now.map((c) => (
+            <figure className="received-saved" key={pictureKey(c.about)}>
+              <LivePicture picture={c.picture} alt={alt} />
+              <figcaption className="t-small muted">
+                {c.about.from}, {tr("coming in now")}
+              </figcaption>
+            </figure>
+          ))}
+          {list(before.slice(0, SHOWN))}
+        </div>
+      )}
+      {more.length > 0 && (
+        <More title={trn(more.length, "{n} more picture", "{n} more pictures")}>
+          <div className="pictures">{list(more)}</div>
+        </More>
+      )}
+    </>
+  );
+}
+
+/** A balloon with a camera takes a channel this wide, so its middle is found less exactly. */
+const WIDE_HZ = 100e3;
+
 /** On a card of a signal where sondes and balloons are: what it says, and following it. */
 export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number; emitterId?: number; saved: (Sonde & { at: number }) | null; canFollow: boolean }) {
   const snap = useStore();
-  const so = snap.sonde && Math.abs(snap.sonde.freqHz - freq) < 10e3 ? snap.sonde : null;
+  const wide = [saved, ...(snap.sonde?.sondes ?? [])].some((x) => x?.kind === "Wenet");
+  const so = snap.sonde && Math.abs(snap.sonde.freqHz - freq) < (wide ? WIDE_HZ : 10e3) ? snap.sonde : null;
   const s = so?.sondes.at(-1) ?? saved;
   const home = listenerAt(snap);
   return (
@@ -99,8 +146,8 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
           ? so.live
             ? s
               ? trn(so.frames, "{n} frame in {seconds} s. Scan paused.", "{n} frames in {seconds} s. Scan paused.", { seconds: Math.round(so.seconds) })
-              : so.unnamed === "Horus"
-                ? tr("Hearing a balloon. Its packets take a few seconds each.")
+              : so.unnamed === "Horus" || so.unnamed === "Wenet"
+                ? tr("Hearing a balloon. It says who it is within seconds.")
                 : so.unnamed
                   ? tr("Hearing a {kind} sonde. It needs up to half a minute to say its serial number.", { kind: so.unnamed })
                   : tr("Waiting {seconds} s for a frame.", { seconds: Math.round(so.seconds) })
@@ -111,7 +158,9 @@ export function SondeBlock({ freq, emitterId, saved, canFollow }: { freq: number
               ? tr("Radio amateurs send up balloons of their own. Tracking shows position and altitude.")
               : tr("Weather balloons launch around 11 and 23 UTC. Tracking shows position and altitude.")}
       </p>
+      {!!s?.texts?.length && <p className="telex">{s.texts.join("\n")}</p>}
       {s && (s.last.lat !== null || s.trail.length > 0) && <SondeMap sonde={s} home={home} />}
+      <BalloonPictures freq={freq} />
       {(so || canFollow) && (
         <JobKey running={!!so} start={sondeRange(freq) ? tr("Track the sonde") : tr("Track the balloon")} end={tr("Stop tracking")} onStart={() => store.followSonde(freq, emitterId)} onEnd={() => store.endSonde()} />
       )}

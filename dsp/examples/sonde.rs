@@ -1,4 +1,5 @@
-//! Radiosondes (RS41, DFM, M10, M20) and radio amateurs' balloons (Horus) in a cs8 recording:
+//! Radiosondes (RS41, DFM, M10, M20) and radio amateurs' balloons (Horus, and Wenet, whose pictures wenet.rs saves) in a cs8
+//! recording:
 //!   cargo run --release --example sonde -- capture.cs8 FC_MHz FS CHANNEL_MHz
 //! or the demo's sondes, to try the chain end to end (an RS41 100 kHz below the centre, a DFM-09 100 kHz above, and a
 //! balloon in the middle):
