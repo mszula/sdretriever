@@ -72,6 +72,7 @@ import { isDemo } from "./router.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
 import { sondeName } from "./sonde.ts";
+import { mergeTelegrams, telegramName } from "./r09.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
 import { isElrs } from "./elrs.ts";
@@ -406,6 +407,8 @@ export type Listening = {
   signed?: { ship: string; country: string | null; at: number };
   /** By which system the last selective call was made, and when (ms). */
   called?: { system: string; at: number };
+  /** The bus or tram that asked for green last, and when (ms). */
+  bus?: { name: string; at: number };
   /** The clock of WWV or WWVH, as it was read last. */
   clock?: TimecodeHeard;
   /** The end of the text that is coming in. */
@@ -2379,6 +2382,29 @@ class Store {
         if (e?.identity?.fmVoice) void this.inventory.update({ ...e, identity: { ...e.identity, fmVoice: { ...e.identity.fmVoice, selcall: m.call } } });
         break;
       }
+      case "telegrams": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.freqHz !== m.freqHz) break;
+        const now = Date.now();
+        this.set({ listening: { ...l, bus: { name: telegramName(mergeTelegrams(undefined, m.telegrams, now).telegrams[0]), at: now } } });
+        // one after another, so that a channel tuned to by hand gets one card
+        this.telegramSaves = this.telegramSaves
+          .then(async () => {
+            const card = this.cardFor(l.emitterId, l.freqHz) ?? (await this.inventory.found(id, unseen(l.freqHz, l.settings.bandwidthHz), this.here)).id;
+            if (card === undefined) return;
+            await this.inventory.setTelegrams(card, m.telegrams);
+            // the sweep may never have met a vehicle there, and it waits now: the list has the channel at once
+            const held = this.snap.radios[id]?.held;
+            if (held && !held.some((h) => h.emitterId === card)) {
+              const s = unseen(l.freqHz, l.settings.bandwidthHz);
+              this.keepListed(id, card, s);
+              this.setRadio(id, { held: [...held, { s, emitterId: card, at: Date.now() }] });
+            }
+            this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+          })
+          .catch((e) => console.error("telegrams were not saved", e));
+        break;
+      }
       case "written": {
         const l = this.snap.listening;
         if (l?.radio === id && l.freqHz === m.freqHz) {
@@ -2515,6 +2541,12 @@ class Store {
       held.push({ s: h.s, emitterId, at: h.at });
     }
     return held;
+  }
+
+  /** Lists a transmitter that something else than the sweep heard, for as long as one that the sweep found. */
+  private keepListed(id: RadioId, emitterId: number, s: DetectedSignal) {
+    if (!this.heard.has(id)) this.heard.set(id, new Map());
+    this.heard.get(id)!.set(emitterId, { s, at: Date.now(), missed: 0 });
   }
 
   // ---------- recognition ----------
@@ -3059,6 +3091,7 @@ class Store {
           v2x: r.v2x,
           dsc: r.dsc,
           mpt1327: r.mpt1327,
+          r09: r.r09,
           tetrapol: r.tetrapol,
           packet: r.packet,
           drm: r.drm,
@@ -3078,10 +3111,7 @@ class Store {
         // keeps what it found
         const heard = r.gnss?.satellites.length ? GNSS_BANDS.find((b) => b.class === r.classification.class) : undefined;
         const listed = heard ? gnssSignal(heard) : inWhole;
-        if (listed) {
-          if (!this.heard.has(radio)) this.heard.set(radio, new Map());
-          this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
-        }
+        if (listed) this.keepListed(radio, id, listed);
         // one line per transmitter, not per piece of a merged target
         const known = this.inventory.emitters.get(id);
         if (key === r.key.split("+")[0]) this.tell(alertsIn({ ...r, rds: r.rds && mergeRds(known?.rds, r.rds) }, Date.now(), listenerAt(this.snap)), known);
@@ -3288,7 +3318,7 @@ class Store {
     // a new frequency is no longer the signal the card was about (RDS included)
     const moved = Math.abs(freqHz - l.freqHz) > 100e3;
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, bus: freqHz === l.freqHz ? l.bus : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
@@ -4060,6 +4090,7 @@ class Store {
   private faxSavedAt = 0;
   /** Charts are saved one after another: the last state of one has to be the last one written. */
   private pictureSaves: Promise<void> = Promise.resolve();
+  private telegramSaves: Promise<void> = Promise.resolve();
 
   /** Receives weather charts, one part of the short waves after another; the sweep pauses meanwhile. */
   listenFax() {

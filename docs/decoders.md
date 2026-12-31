@@ -119,6 +119,7 @@ How each works: [decoders/voice-and-amateur.md](decoders/voice-and-amateur.md).
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | `dmr.rs`, modelled on dsd and MMDVM | H | recording |
 | P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | `p25.rs` | R H | synthetic |
 | dPMR, NXDN | 146-174, 410-470 | colour code or RAN, groups, radio IDs, encryption for NXDN (no audio) | `dpmr.rs`, `nxdn.rs`, after ETSI's and the NXDN Forum's specifications | R H | synthetic |
+| R09 telegrams | 66-88, 136-225, 300-512 | buses and trams asking traffic lights for green: reporting point, line, run, destination, delay, priority | `r09.rs`, after the TLMS project | R H | synthetic |
 | MPT 1327 | 66-88, 136-225, 300-512, 806-960 | the system's number, the channels it sends calls to (no radio numbers, no audio) | `mpt1327.rs`, the coding after sdrtrunk | R H | synthetic |
 | D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom, texts and positions (no audio) | `dstar.rs`, `ysf.rs`, `m17.rs` | R H | synthetic |
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | `dect.rs` | H | synthetic |

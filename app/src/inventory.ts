@@ -16,6 +16,7 @@ import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type H
 import { mergeDsc, type DscHeard, type DscSaved } from "./dsc.ts";
 import { mergeArgos, type ArgosHeard } from "./argos.ts";
 import { mergeTrunk, type TrunkHeard } from "./mpt1327.ts";
+import { mergeTelegrams, type TransportHeard } from "./r09.ts";
 import { mergeTetrapol, type TetrapolHeard } from "./tetrapol.ts";
 import { mergeCdr, type CdrHeard } from "./cdr.ts";
 import { mergeDrm, type DrmHeard } from "./drm.ts";
@@ -38,7 +39,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AeroSummary, GeosatSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, AeroSummary, GeosatSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, Telegram, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
@@ -140,6 +141,7 @@ export type Identity = Classification & {
   /** Ships' and coast stations' digital selective calls on channel 70, as captures heard them. */
   dsc?: DscHeard;
   mpt1327?: TrunkHeard;
+  r09?: TransportHeard;
   /** A channel of a TETRAPOL network: which one, and the cell. */
   tetrapol?: TetrapolHeard;
   /** Packet radio at 9600 bit/s: stations and whom they sent to. */
@@ -159,7 +161,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "geosat" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "geosat" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "r09" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -822,6 +824,7 @@ export class Inventory {
     if (more.radar) e.identity.radar = mergeRadar(old?.radar, more.radar, now);
     if (more.v2x) e.identity.v2x = mergeV2x(old?.v2x, more.v2x, now);
     if (more.mpt1327) e.identity.mpt1327 = mergeTrunk(old?.mpt1327, more.mpt1327, now);
+    if (more.r09) e.identity.r09 = mergeTelegrams(old?.r09, more.r09.telegrams, now);
     if (more.tetrapol) e.identity.tetrapol = mergeTetrapol(old?.tetrapol, more.tetrapol, now);
     if (more.dsc?.calls.length) e.identity.dsc = mergeDsc(old?.dsc, more.dsc, now);
     if (more.packet?.packets.length) e.identity.packet = mergePackets(old?.packet, more.packet, now);
@@ -879,6 +882,17 @@ export class Inventory {
     if (!e) return;
     const now = Date.now();
     e.identity = { ...decodedAs(e.identity, "radiosonde", "aviation", now), sonde: { ...s, at: now } };
+    await this.db.put("emitters", e);
+  }
+
+  /** What buses and trams said on a channel being listened to. */
+  async setTelegrams(id: number, telegrams: Telegram[]) {
+    const e = this.emitters.get(id);
+    if (!e) return;
+    const now = Date.now();
+    // FM voice was a good name for the channel until data came on it
+    const old = e.identity?.class === "fm_voice" ? { ...e.identity, confidence: 0 } : e.identity;
+    e.identity = { ...decodedAs(old, "r09", "voice", now), r09: mergeTelegrams(e.identity?.r09, telegrams, now) };
     await this.db.put("emitters", e);
   }
 

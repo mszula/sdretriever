@@ -206,6 +206,8 @@ export type FromRadio =
   | { type: "signed"; ids: string[] }
   /** A selective call on the channel listened to. */
   | { type: "called"; freqHz: number; call: Selcall }
+  /** What buses and trams said to the traffic lights on the channel listened to. */
+  | { type: "telegrams"; freqHz: number; telegrams: Telegram[] }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM),
    *  and whether its channels differ (`stereo`). */
   | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean; stereo?: boolean }
@@ -1575,6 +1577,10 @@ export type CdrReport = {
   seconds: number;
 };
 
+/** dsp/src/r09.rs: Telegram, what a bus or a tram tells the traffic lights ahead. `delay_min` is below zero for one that is
+ *  early. The short kinds have the reporting point only. */
+export type Telegram = { at_s: number; kind: string; point: number; line: number | null; run: number | null; destination: number | null; delay_min: number; priority: number | null };
+
 /** dsp/src/mpt1327.rs: Report, the control channel of an analogue trunked network. */
 export type MptReport = {
   system: number;
@@ -1916,6 +1922,7 @@ export type Identified = {
   v2x: V2xReport | null;
   dsc: DscReport | null;
   mpt1327: MptReport | null;
+  r09: { telegrams: Telegram[]; seconds: number; width_hz: number } | null;
   tetrapol: TetrapolReport | null;
   homing: HomingBeacon | null;
   packet: PacketReport | null;

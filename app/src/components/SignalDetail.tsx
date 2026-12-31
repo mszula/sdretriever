@@ -49,6 +49,7 @@ import { dabBlock, dabBlockCentre, tvChannel, wifiChannel } from "../screens.ts"
 import { kindText, shownFreq, shownWidth, type Entry } from "../signals.ts";
 import { DAB_WIDTH_HZ, listenerAt, store, useStore, type Listening, type RadioState, type Sensing, type Tracking } from "../store.ts";
 import { trunkFacts, type TrunkHeard } from "../mpt1327.ts";
+import { telegramFacts, telegramName, type TransportHeard } from "../r09.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { tetrapolCell, type TetrapolHeard } from "../tetrapol.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
@@ -113,14 +114,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "sigfox", "elrs", "btc", "adsl"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee and Bluetooth only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "r09", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
+    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "r09", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   // a radio amateurs' balloon says who it is over seconds, longer than a capture may last: worth waiting for on what stays
   // on, is narrow, and has no name yet
@@ -250,6 +251,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.pager && <PagerBlock pager={identity.pager} />}
       {identity?.eot && <EotBlock eot={identity.eot} />}
       {identity?.mpt1327 && <TrunkBlock trunk={identity.mpt1327} />}
+      {identity?.r09 && <TransportBlock heard={identity.r09} />}
       {identity?.tetrapol && <TetrapolBlock heard={identity.tetrapol} />}
       {identity?.dsc && <DscBlock dsc={identity.dsc} home={home} />}
       {identity?.packet && <PacketBlock packet={identity.packet} />}
@@ -693,6 +695,27 @@ function TrunkBlock({ trunk }: { trunk: TrunkHeard }) {
     <Reads title={tr("System {n}", { n: trunk.system })}>
       <p>{joined(trunkFacts(trunk), ago(trunk.at))}</p>
       <p className="t-small muted">{tr("Radios wait here, and the network sends each call to a channel of its own.")}</p>
+    </Reads>
+  );
+}
+
+/** The telegrams shown at once, the rest on request. */
+const TELEGRAMS = 6;
+
+function TransportBlock({ heard }: { heard: TransportHeard }) {
+  const list = (all: TransportHeard["telegrams"]) => (
+    <ul className="rows">
+      {all.map((t, i) => (
+        <Item key={i} name={telegramName(t)} facts={[...telegramFacts(t), clock(t.at)].join(", ")} />
+      ))}
+    </ul>
+  );
+  const more = heard.telegrams.slice(TELEGRAMS);
+  return (
+    <Reads title={tr("Buses and trams (R09)")}>
+      {list(heard.telegrams.slice(0, TELEGRAMS))}
+      {more.length > 0 && <More title={trn(more.length, "{n} earlier", "{n} earlier")}>{list(more)}</More>}
+      <p className="t-small muted">{tr("They tell the traffic lights ahead that they are coming. The numbers are the town's own.")}</p>
     </Reads>
   );
 }

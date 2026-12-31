@@ -195,6 +195,7 @@ function Tuner({ l }: { l: Listening }) {
         {l.clock && <span>{`${l.clock.id}: ${stationClock(l.clock, (Date.now() - l.clock.last) / 1000)} UTC`}</span>}
         {l.typed && <span aria-live="off">{l.typed}</span>}
         {l.signed && Date.now() - l.signed.at < SIGNED_FOR_MS && <span>{tr("Ship {name}", { name: [l.signed.ship, l.signed.country].filter(Boolean).join(", ") })}</span>}
+        {l.bus && Date.now() - l.bus.at < CALLED_FOR_MS && <span>{l.bus.name}</span>}
         {l.called && Date.now() - l.called.at < CALLED_FOR_MS && <span>{tr("selective call ({system})", { system: l.called.system })}</span>}
         {wide && l.station?.alarm && <span className="warning">{tr("Public warning")}</span>}
         {l.warning && l.warning.until > Date.now() && <span className="warning">{l.warning.text}</span>}

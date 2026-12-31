@@ -266,6 +266,8 @@ and where no specification is public, or it leaves a question open, they come fr
 - SSDV: the UKHAS [guide to the format](https://ukhas.org.uk/doku.php?id=guides:ssdv) and
   [ssdv](https://codeberg.org/fsphil/ssdv) by Philip Heron, GPL-3.0-or-later. The order of the fields and the tables
   come from them.
+- R09: [r09-receiver](https://github.com/tlm-solutions/r09-receiver) of the TLMS project. The synchronisation, the check and
+  the order of the fields come from it.
 - LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)
 - Meshtastic and MeshCore: the projects' own [firmware](https://github.com/meshtastic/firmware) and
   [documentation](https://github.com/meshcore-dev/MeshCore/tree/main/docs)

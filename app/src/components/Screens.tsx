@@ -41,6 +41,7 @@ import { securityLabel, ssidLabel } from "../wifi.ts";
 import { sondeName, sondeTitle } from "../sonde.ts";
 import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz, videoFacts } from "../analogue.ts";
+import { transportFacts } from "../r09.ts";
 import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
 import { recent } from "../aircraft.ts";
 import { geosatName } from "../geosat.ts";
@@ -913,12 +914,13 @@ function VoiceSummary({ entries, selected }: Props) {
   const pagers = entries.filter((e) => e.identity?.pager);
   const trains = entries.filter((e) => e.identity?.eot);
   const argos = entries.filter((e) => e.identity?.argos);
-  const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice).sort(byFreq);
+  const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice && !e.identity.r09).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
+  const transport = entries.filter((e) => e.identity?.r09).sort(byFreq);
   // what the monitors below heard is something, too
   const monitored = store.inventory.aprs.size > 0 || !!store.shipsHeard()?.ships.length || store.navtexHeard().length > 0 || store.safetynetHeard().length > 0 || !!store.inventory.visit?.teletype || store.charts().saved.length > 0 || store.hamsHeard().length > 0 || store.sstvHeard().length > 0 || store.dscHeard().length > 0 || store.beaconsHeard().length > 0;
   const other = entries.filter(
-    (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.tetrapol && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.argos && !e.identity.fmVoice && !e.identity.v2x,
+    (e) => e.identity && !e.identity.tetra && !e.identity.mpt1327 && !e.identity.tetrapol && !e.identity.dect && !e.identity.dmr && !e.identity.voice && !e.identity.pager && !e.identity.eot && !e.identity.argos && !e.identity.fmVoice && !e.identity.v2x && !e.identity.r09,
   );
   const channel = useChannelRow();
   const items: Row[] = [
@@ -986,6 +988,18 @@ function VoiceSummary({ entries, selected }: Props) {
       {vehicles.length > 0 && (
         <Part title={tr("Vehicles (V2X)")}>
           <Rows selected={selected} items={vehicles.map((e) => ({ ...rowOf(e), name: e.emitter?.label || v2xName(e.identity!.v2x!), sub: v2xFacts(e.identity!.v2x!).join(", ") }))} />
+        </Part>
+      )}
+      {transport.length > 0 && (
+        <Part title={tr("Buses and trams (R09)")}>
+          <Rows
+            selected={selected}
+            items={transport.map((e) => ({
+              ...channel(e, "nfm", e.emitter?.label || freqText(shownFreq(e))),
+              sub: transportFacts(e.identity!.r09!),
+              side: e.emitter?.label ? freqText(shownFreq(e)) : undefined,
+            }))}
+          />
         </Part>
       )}
       <AprsSection />

@@ -546,6 +546,7 @@ struct Identified {
     /// Digital selective calling on VHF channel 70: ships' and coast stations' calls, never a distress position.
     dsc: Option<crate::dsc::Report>,
     mpt1327: Option<crate::mpt1327::Report>,
+    r09: Option<crate::r09::Report>,
     tetrapol: Option<crate::tetrapol::Report>,
     /// The tone that rescuers home in on, on 121.5 and 243 MHz.
     homing: Option<crate::homing::Beacon>,
@@ -630,6 +631,7 @@ impl Identified {
             v2x: None,
             dsc: None,
             mpt1327: None,
+            r09: None,
             tetrapol: None,
             homing: None,
             packet: None,
@@ -1180,7 +1182,12 @@ impl Identifier {
             if let Some(r) = &mpt1327 {
                 classify::confirm_mpt1327(&mut classification, r);
             }
-            let quiet = unread && mpt1327.is_none() && tetrapol.is_none();
+            // or buses and trams that tell the traffic lights they are coming
+            let r09 = mpt_at.filter(|_| tetrapol.is_none() && mpt1327.is_none()).and_then(|at| crate::r09::report(&iq, fs, at));
+            if let Some(r) = &r09 {
+                classify::confirm_r09(&mut classification, r);
+            }
+            let quiet = unread && mpt1327.is_none() && tetrapol.is_none() && r09.is_none();
             // pagers where they work: POCSAG's and FLEX's words pass a BCH code
             let paging = [(25e6, 54e6), (66e6, 88e6), (136e6, 175e6), (400e6, 512e6), (901e6, 902e6), (929e6, 932e6), (940e6, 941e6)];
             let pager_at = (quiet && f.width_hz < 40e3 && long && paging.iter().any(|&(lo, hi)| (lo..=hi).contains(&hz)))
@@ -1346,7 +1353,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || geosat.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || geosat.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || r09.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
             let elrs = elrses[i].take().filter(|_| !claimed);
             if let Some(r) = &elrs {
                 classify::confirm_elrs(&mut classification, r);
@@ -1478,7 +1485,7 @@ impl Identifier {
                     (f0, f0.and_then(|v| snap(v, 0.0, 1e3, 300.0)))
                 }
                 "packet" => (packet_at.map(|a| center_hz + a), None),
-                "mpt1327" => {
+                "mpt1327" | "r09" => {
                     let f0 = mpt_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 6250.0, 1200.0)))
                 }
@@ -1567,13 +1574,13 @@ impl Identifier {
                 .filter(|m| freq_hz.is_some_and(|f0| (f0 - m).abs() <= (f.width_hz as f64 / 2.0).max(2e3)))
                 .map(|_| f.width_hz as f64);
             // a tone in FM is lines with gaps between, of which the features take the strongest
-            let width_hz = sstv.as_ref().map(|r| r.width_hz).or(width_hz);
+            let width_hz = sstv.as_ref().map(|r| r.width_hz).or(r09.as_ref().map(|r| r.width_hz)).or(width_hz);
             let stands_db = steady.as_ref().filter(|_| narrow(*w)).and_then(|s| s.stands_db(*off, *w));
             // the modulation read blind gives way to a decoder's name
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, announced, adsl, pager, eot, sarsat, argos, uat, meteor, geosat, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, announced, adsl, pager, eot, sarsat, argos, uat, meteor, geosat, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, r09, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -1855,6 +1862,9 @@ pub struct NarrowListener {
     /// In FM: selective calls, the last one.
     selcall: Option<crate::selcall::Listener>,
     called: Option<crate::selcall::Call>,
+    /// In FM: buses and trams that ask the traffic lights for green.
+    transport: Option<crate::r09::Listener>,
+    telegrams: Vec<crate::r09::Telegram>,
     /// In AM: the time code of WWV and WWVH.
     wwv: Option<crate::wwv::Decoder>,
     time: Option<crate::wwv::Reading>,
@@ -1904,10 +1914,11 @@ impl NarrowListener {
         let same = SameEar::new(rx.audio_rate);
         let atis = (m == crate::receiver::Mode::Nfm).then(|| crate::atis::Decoder::new(rx.audio_rate));
         let selcall = (m == crate::receiver::Mode::Nfm).then(|| crate::selcall::Listener::new(rx.audio_rate));
+        let transport = (m == crate::receiver::Mode::Nfm).then(|| crate::r09::Listener::new(rx.if_rate));
         let wwv = (m == crate::receiver::Mode::Am).then(|| crate::wwv::Decoder::new(rx.audio_rate));
         let sideband = matches!(m, crate::receiver::Mode::Usb | crate::receiver::Mode::Lsb | crate::receiver::Mode::Cw);
         let writer = sideband.then(|| crate::written::Writer::new(rx.audio_rate));
-        Ok(Self { rx, same, atis, signed: Vec::new(), selcall, called: None, wwv, time: None, writer })
+        Ok(Self { rx, same, atis, signed: Vec::new(), selcall, called: None, transport, telegrams: Vec::new(), wwv, time: None, writer })
     }
 
     pub fn audio_rate(&self) -> f64 {
@@ -1922,6 +1933,9 @@ impl NarrowListener {
         }
         if let Some(d) = &mut self.selcall {
             self.called = d.push(&sound).pop().or(self.called.take());
+        }
+        if let Some(d) = &mut self.transport {
+            self.telegrams.extend(d.push(self.rx.if_samples()));
         }
         if let Some(d) = &mut self.wwv {
             self.time = d.push(&sound).or(self.time.take());
@@ -1957,6 +1971,14 @@ impl NarrowListener {
     pub fn take_called(&mut self) -> Result<JsValue, JsValue> {
         let Some(c) = self.called.take() else { return Ok(JsValue::UNDEFINED) };
         c.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The telegrams of buses and trams since the last call (`r09::Telegram`), undefined for none.
+    pub fn take_telegrams(&mut self) -> Result<JsValue, JsValue> {
+        if self.telegrams.is_empty() {
+            return Ok(JsValue::UNDEFINED);
+        }
+        std::mem::take(&mut self.telegrams).serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// The headers of warnings heard since the last call (`same::Alert`), undefined for none.
@@ -3057,6 +3079,16 @@ pub fn synth_dme(fs: f64, offset_hz: f64, seconds: f64, spacing_us: f64, rate: f
 pub fn synth_mpt1327(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     let mut x = noise((seconds * fs) as usize, 0.03, seed);
     for (v, s) in x.iter_mut().zip(crate::mpt1327::synth(4321, fs, offset_hz, seconds, 0.35)) {
+        *v += s;
+    }
+    to_cs8(&x)
+}
+
+/// The demo's buses and trams that ask for green, as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_r09(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let mut x = noise((seconds * fs) as usize, 0.03, seed);
+    for (v, s) in x.iter_mut().zip(crate::r09::synth(fs, offset_hz, seconds, 0.35)) {
         *v += s;
     }
     to_cs8(&x)
@@ -4793,6 +4825,12 @@ mod demo_tests {
             let iq = cs8_to_complex(&synth_mpt1327(fs, 250e3, 1.5, 6));
             let r = crate::mpt1327::report(&iq, fs, 250e3).expect("a trunked network");
             assert_eq!((r.system, r.channels), (4321, vec![112, 118, 121]));
+
+            // where a sweep in steps of 100 kHz may put it
+            let cs8 = synth_r09(fs, 250e3, 1.5, 7);
+            let o = Identifier::new().identified(&cs8, fs, 152.05e6, &[273e3], &[100e3], vec!["bus".into()]).remove(0);
+            assert_eq!((o.classification.class, o.r09.map(|r| r.telegrams.len())), ("r09", Some(4)), "{:?}", o.classification);
+            assert!(o.width_hz.is_some_and(|w| (7e3..13e3).contains(&w)), "{:?}", o.width_hz);
 
             let cs8 = synth_called(fs, 250e3, 1.5, 8);
             let o = Identifier::new().identified(&cs8, fs, 159.1e6, &[250e3], &[12e3], vec!["taxi".into()]).remove(0);

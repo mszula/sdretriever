@@ -98,6 +98,7 @@ const CLASS_LABELS: Record<string, string> = {
   get ais() { return tr("Ships (AIS)"); },
   get dsc() { return tr("Ship calls (DSC)"); },
   get mpt1327() { return tr("Trunked radio network (MPT 1327)"); },
+  get r09() { return tr("Buses and trams (R09)"); },
   get tetrapol() { return tr("TETRAPOL network"); },
   get sarsat() { return tr("Distress beacon (406 MHz)"); },
   get homing() { return tr("Distress beacon (homing)"); },
@@ -412,6 +413,8 @@ export function evidenceText(e: Evidence): string | null {
       return `${trn(e.value, "{n} FAC block", "{n} FAC blocks")}, ${trn(Number(e.detail), "{n} SDC block", "{n} SDC blocks")}`;
     case "mpt1327_slots":
       return trn(e.value, "{n} MPT 1327 slot, system {system}", "{n} MPT 1327 slots, system {system}", { system: e.detail ?? "" });
+    case "r09_telegrams":
+      return trn(e.value, "{n} telegram", "{n} telegrams");
     case "tetrapol_frames":
       return trn(e.value, "{n} TETRAPOL frame of {all}", "{n} TETRAPOL frames of {all}", { all: e.detail ?? "" });
     case "dsc_calls":

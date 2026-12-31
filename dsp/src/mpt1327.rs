@@ -15,6 +15,8 @@ use serde::Serialize;
 const BAUD: f64 = 1200.0;
 /// The tones of a 0 and of a 1.
 const TONES_HZ: [f64; 2] = [1800.0, 1200.0];
+/// What each does to the phase over its bit.
+const TURNS: [f32; 2] = [-1.0, 1.0];
 /// The end of a slot's first codeword: reversals, then the word that says a control channel's codeword follows.
 const PREAMBLE: u16 = 0xAAAA;
 const SYNC: u16 = 0xC4D7;
@@ -57,12 +59,11 @@ fn go_to_channel(info: u64) -> Option<u16> {
     (info >> 47 & 1 == 1 && info >> 26 & 1 == 0).then(|| (info >> 15 & 0x3ff) as u16)
 }
 
-/// Bits from the audio, `spb` samples each, from sample `start`: positive for a 1. Each is judged with its neighbours,
-/// because the phase runs on from one to the next: a 1 brings it back to where it was, a 0 turns it over.
-fn bits(sums: &[Vec<Complex32>; 2], start: f64, spb: f64) -> Vec<bool> {
+/// Bits from the audio, `spb` samples each, from sample `start`. Each is judged with its neighbours, because the phase runs
+/// on from one to the next: `turns` says what a 0 and a 1 do to it, 1 to bring it back to where it was, -1 to turn it over.
+pub(crate) fn bits(sums: &[Vec<Complex32>; 2], start: f64, spb: f64, turns: [f32; 2]) -> Vec<bool> {
     let n = ((sums[0].len() as f64 - start) / spb) as usize;
     let at = |k: usize, b: usize| sums[b][((start + k as f64 * spb).round() as usize).min(sums[b].len() - 1)];
-    let turn = |b: usize| if b == 1 { 1.0 } else { -1.0f32 };
     (0..n)
         .map(|k| {
             let best = |b: usize| {
@@ -71,10 +72,10 @@ fn bits(sums: &[Vec<Complex32>; 2], start: f64, spb: f64) -> Vec<bool> {
                     for after in 0..2 {
                         let mut z = at(k, b);
                         if k > 0 {
-                            z += at(k - 1, before) * turn(before);
+                            z += at(k - 1, before) * turns[before];
                         }
                         if k + 1 < n {
-                            z += at(k + 1, after) * turn(b);
+                            z += at(k + 1, after) * turns[b];
                         }
                         best = best.max(z.norm_sqr());
                     }
@@ -87,8 +88,8 @@ fn bits(sums: &[Vec<Complex32>; 2], start: f64, spb: f64) -> Vec<bool> {
 }
 
 /// Each tone over the bit that starts at each sample, its phase as at that sample.
-fn tones(audio: &[f32], rate: f64, len: usize) -> [Vec<Complex32>; 2] {
-    TONES_HZ.map(|hz| {
+pub(crate) fn tones(audio: &[f32], rate: f64, len: usize, tones_hz: [f64; 2]) -> [Vec<Complex32>; 2] {
+    tones_hz.map(|hz| {
         let w = -std::f64::consts::TAU * hz / rate;
         let mut run = Vec::with_capacity(audio.len() + 1);
         let (mut re, mut im) = (0f64, 0f64);
@@ -132,13 +133,13 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
             freq[i] - ((run[b] - run[a]) / (b - a) as f64) as f32
         })
         .collect();
-    let sums = tones(&audio, rate, len);
+    let sums = tones(&audio, rate, len, TONES_HZ);
     const PHASES: usize = 6;
     // slots by when they start, in bits: the same one at several sampling phases counts once
     let mut slots: Vec<(f64, u16, Option<u16>)> = Vec::new();
     for ph in 0..PHASES {
         let start = ph as f64 * spb / PHASES as f64;
-        let b = bits(&sums, start, spb);
+        let b = bits(&sums, start, spb, TURNS);
         // a radio wired the other way round turns the tones over: codewords hold all the same, but not the preamble
         for flip in [false, true] {
             let mut last = 0u128;
