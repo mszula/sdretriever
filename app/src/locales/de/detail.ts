@@ -391,4 +391,11 @@ export const detail: Dict = {
   "How far the frequency strays from where its symbols put it, over {n} symbols: the lower, the cleaner the signal.": "Wie weit die Frequenz von dem Verlauf abweicht, den ihre Symbole vorgeben, über {n} Symbole: je niedriger, desto sauberer das Signal.",
   "MER across the channel": "MER über den Kanal",
   "From the lowest carrier to the highest. A dip is where an echo fades the channel or something interferes there.": "Vom niedrigsten Träger bis zum höchsten. Ein Einbruch zeigt, wo ein Echo den Kanal schwächt oder etwas stört.",
+  "it names no neighbour cells": "sie nennt keine Nachbarzellen",
+  "its area number differs from the network's other cells": "ihre Gebietsnummer weicht von den anderen Zellen des Netzes ab",
+  "the network's other cells don't name it": "die anderen Zellen des Netzes nennen sie nicht",
+  "it asks phones to stay with it however weak it gets": "sie fordert Handys auf, bei ihr zu bleiben, auch wenn sie sehr schwach wird",
+  "Unlike the rest of their network": "Anders als der Rest ihres Netzes",
+  "False base stations, such as those that send scam texts, look like this, and so do cells set up badly.": "So sehen falsche Basisstationen aus, etwa solche, die Betrugs-SMS verschicken, aber auch schlecht konfigurierte Zellen.",
+  "Unlike the rest of its network: {what}. False base stations, such as those that send scam texts, look like this, and so do cells set up badly.": "Anders als der Rest ihres Netzes: {what}. So sehen falsche Basisstationen aus, etwa solche, die Betrugs-SMS verschicken, aber auch schlecht konfigurierte Zellen.",
 };

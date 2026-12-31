@@ -457,6 +457,8 @@ pub struct Report {
     /// Neighbours' channels from SI2 (when listed as a bitmap), and the cell's own from SI1.
     pub neighbours: Vec<u16>,
     pub cell_channels: Vec<u16>,
+    /// How much better than it is the cell asks phones to take it for when they choose one (SI3), dB.
+    pub reselect_offset_db: Option<u8>,
     /// System Information types read (1, 2, 3, 4, 13, "2ter"…).
     pub system_info: Vec<String>,
     /// The cell has a channel for Cell Broadcast on this carrier, the blocks of it that were read, and the pages whole.
@@ -848,6 +850,9 @@ fn read_system_info(l2: &[u8; 23], r: &mut Report) {
             let (mcc, mnc) = plmn(&l2[5..8]);
             (r.mcc, r.mnc) = (Some(mcc), Some(mnc));
             r.lac = Some(u16::from_be_bytes([l2[8], l2[9]]));
+            // the rest octets begin with it, if there is one (TS 44.018 10.5.2.34); after a penalty time of 31 it counts
+            // against the cell (TS 45.008 6.4)
+            r.reselect_offset_db = (l2[19] & 0x80 != 0 && l2[20] & 0x1F != 31).then_some((l2[19] & 0x3F) * 2);
         }
         0x1C => {
             let (mcc, mnc) = plmn(&l2[3..6]);
@@ -899,6 +904,7 @@ pub struct SynthCell {
     pub cell_id: u16,
     pub arfcn: u16,
     pub neighbours: Vec<u16>,
+    pub reselect_offset_db: Option<u8>,
     /// Where Cell Broadcast is, and the pages it sends in turns.
     broadcast: Option<(Cbch, Vec<[u8; 88]>)>,
 }
@@ -914,13 +920,14 @@ pub fn demo_cell() -> SynthCell {
         cell_id: 0x2B67,
         arfcn: 89,
         neighbours: vec![3, 17, 42, 89, 101],
+        reselect_offset_db: None,
         broadcast: Some((Cbch { slot: 0, frame: 32, tsc: 5 }, pages)),
     }
 }
 
 /// A railway's cell (GSM-R): a channel below the public band, its neighbours a bit map from the first of them.
 pub fn demo_railway_cell() -> SynthCell {
-    SynthCell { ncc: 1, bcc: 3, mcc: "260", mnc: "35", lac: 0x0A11, cell_id: 0x0C35, arfcn: 957, neighbours: vec![955, 957, 961, 966, 971], broadcast: None }
+    SynthCell { ncc: 1, bcc: 3, mcc: "260", mnc: "35", lac: 0x0A11, cell_id: 0x0C35, arfcn: 957, neighbours: vec![955, 957, 961, 966, 971], reselect_offset_db: None, broadcast: None }
 }
 
 fn plmn_octets(mcc: &str, mnc: &str) -> [u8; 3] {
@@ -980,6 +987,9 @@ fn system_info(cell: &SynthCell) -> [[u8; 23]; 4] {
     out[2][..3].copy_from_slice(&[0x49, 0x06, 0x1B]);
     out[2][3..5].copy_from_slice(&cell.cell_id.to_be_bytes());
     out[2][5..10].copy_from_slice(&lai);
+    if let Some(db) = cell.reselect_offset_db {
+        out[2][19..21].copy_from_slice(&[0x80 | db / 2, 0]);
+    }
     // SI4: location area
     out[3][..3].copy_from_slice(&[0x31, 0x06, 0x1C]);
     out[3][3..8].copy_from_slice(&lai);
@@ -1220,6 +1230,23 @@ mod tests {
         let r = report(&x, fs, -300e3).expect("FCCH");
         assert_eq!((r.mcc.as_deref(), r.mnc.as_deref()), (Some("260"), Some("35")));
         assert_eq!((r.neighbours, r.cell_channels), (cell.neighbours, vec![957]));
+    }
+
+    #[test]
+    fn a_cell_that_holds_on_to_phones() {
+        let fs = 13e6 / 6.0;
+        for db in [None, Some(0), Some(20), Some(126)] {
+            let cell = SynthCell { neighbours: vec![], reselect_offset_db: db, ..demo_cell() };
+            let r = report(&synth_capture(&cell, 1_234_567 - 1_234_567 % 51 - 3, 2.0, fs, 100e3, 5.0, 0.1, 9), fs, 100e3).expect("FCCH");
+            assert!(r.system_info.iter().any(|s| s == "2") && r.neighbours.is_empty(), "{r:?}");
+            assert_eq!(r.reselect_offset_db, db);
+        }
+        // a penalty time of 31 turns it round
+        let mut si3 = system_info(&SynthCell { reselect_offset_db: Some(20), ..demo_cell() })[2];
+        si3[20] = 31;
+        let mut r = Report::default();
+        read_system_info(&si3, &mut r);
+        assert_eq!((r.lac, r.reselect_offset_db), (Some(0x1F4A), None));
     }
 
     #[test]

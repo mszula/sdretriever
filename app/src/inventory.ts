@@ -794,6 +794,7 @@ export class Inventory {
         cell_id: gsm.cell_id ?? o?.cell_id ?? null,
         neighbours: gsm.neighbours.length ? gsm.neighbours : (o?.neighbours ?? []),
         cell_channels: gsm.cell_channels.length ? gsm.cell_channels : (o?.cell_channels ?? []),
+        reselect_offset_db: gsm.system_info.includes("3") ? gsm.reselect_offset_db : o?.reselect_offset_db,
         system_info: [...new Set([...(o?.system_info ?? []), ...gsm.system_info])].sort(),
         // SI4 says it, and not every capture has one
         broadcast_channel: gsm.broadcast_channel || !!o?.broadcast_channel,

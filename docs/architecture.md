@@ -90,6 +90,7 @@ is counted twice.
 - `passes.ts`: satellites worth waiting for and when they pass (`orbits.ts` is the mathematics). Their orbits come from
   CelesTrak, one of the two outside services the app asks for anything; the other has the tiles of the maps. Never tell
   them where the listener is.
+- `odd-cells.ts` compares each base station with the rest of its network, as a false one differs from it.
 - `region.ts` holds what depends on the country, `bands.ts` the band plans, which give hints and never a name.
 - `copy.ts` reads the JSON export back. It only adds, and doesn't trust the file, which may be somebody else's.
 - `kept.ts` keeps recordings of IQ, in a database of their own, and `kinds.ts` one of each kind of signal if the user

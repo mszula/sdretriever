@@ -59,6 +59,15 @@ export function arfcnHz(n: number): number | null {
   return null;
 }
 
+/** The GSM channel of a frequency on the 200 kHz raster (900 and 1800 MHz, the railways' channels included). */
+export function arfcnOf(hz: number): number | null {
+  for (const n of [...Array(125).keys(), ...Array.from({ length: 84 }, (_, i) => 940 + i), ...Array.from({ length: 374 }, (_, i) => 512 + i)]) {
+    const f = arfcnHz(n);
+    if (f !== null && Math.abs(f - hz) < 60e3) return n;
+  }
+  return null;
+}
+
 /** Channel width of an LTE carrier from the resource blocks in its MIB, MHz. */
 export function lteWidthMhz(nRb: number): number {
   return ({ 6: 1.4, 15: 3, 25: 5, 50: 10, 75: 15, 100: 20 } as Record<number, number>)[nRb] ?? nRb * 0.2;

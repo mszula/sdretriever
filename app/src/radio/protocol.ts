@@ -2330,6 +2330,8 @@ export type GsmReport = {
   /** Neighbours' channels (SI2, SI2bis, SI2ter) and the cell's own (SI1), as ARFCNs. */
   neighbours: number[];
   cell_channels: number[];
+  /** By how much the cell asks phones to prefer it (SI3), absent before it was read. */
+  reselect_offset_db?: number | null;
   system_info: string[];
   /** The cell has a channel for Cell Broadcast on this carrier; the blocks of it read, and the pages whole. */
   broadcast_channel?: boolean;
