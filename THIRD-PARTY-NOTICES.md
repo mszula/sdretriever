@@ -280,7 +280,8 @@ and where no specification is public, or it leaves a question open, they come fr
 - ATSC 3.0: [gr-atsc3](https://github.com/drmpeg/gr-atsc3) by Ron Economos, GPL-3.0-or-later. The order of the steps
   behind L1-Basic and the tables of its codes and pilots come from it.
 - HD Radio: [nrsc5](https://github.com/theori-io/nrsc5) and [gr-nrsc5](https://github.com/argilo/gr-nrsc5), both
-  GPL-3.0-or-later. The interleavers, the polynomials and the layout of the messages come from them.
+  GPL-3.0-or-later. The interleavers, the polynomials and the layout of the messages come from them. How HDC differs from
+  AAC comes from nrsc5's patch for [FAAD2](https://github.com/knik0/faad2), GPL-2.0-or-later.
 - Bluetooth Classic: [libbtbb](https://github.com/greatscottgadgets/libbtbb)
 - Wireless M-Bus: [wmbusmeters](https://github.com/wmbusmeters/wmbusmeters), GPL-3.0-or-later. The published keys of
   Diehl's and IZAR's meters, the list of makers and the telegrams in the tests come from it.

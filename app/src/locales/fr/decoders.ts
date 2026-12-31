@@ -1034,4 +1034,6 @@ export const decoders: Dict = {
   "keys a 400 Hz tone": "manipule une tonalité de 400 Hz",
   "keys a 1300 Hz tone": "manipule une tonalité de 1300 Hz",
   "keys a 3000 Hz tone": "manipule une tonalité de 3000 Hz",
+  "Programme": "Programme",
+  "FM until the digital sound comes": "FM en attendant le son numérique",
 };

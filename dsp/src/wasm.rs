@@ -3329,18 +3329,19 @@ impl RdsDecoder {
     }
 }
 
-/// HD Radio beside an FM station that is listened to, in its own worker too: the station's names, and what its
-/// programmes play.
+/// HD Radio beside an FM station that is listened to, in its own worker too: the station's names, what its programmes
+/// play, and the sound of one of them.
 #[wasm_bindgen]
 pub struct HdRadioListener {
     inner: crate::hdradio::Listener,
+    lengths: Vec<u32>,
 }
 
 #[wasm_bindgen]
 impl HdRadioListener {
     #[wasm_bindgen(constructor)]
     pub fn new(fs: f64, offset_hz: f64) -> Self {
-        Self { inner: crate::hdradio::Listener::new(fs, offset_hz) }
+        Self { inner: crate::hdradio::Listener::new(fs, offset_hz), lengths: Vec::new() }
     }
 
     /// Whether a stream at `fs` holds the whole of a station `offset_hz` from its middle.
@@ -3350,6 +3351,27 @@ impl HdRadioListener {
 
     pub fn push(&mut self, cs8: &[u8]) {
         self.inner.push(&cs8_to_complex(cs8));
+    }
+
+    /// The programme to play, from 1, or none.
+    pub fn select(&mut self, program: Option<u8>) {
+        self.inner.select(program);
+    }
+
+    /// Its frames of AAC since the last call, end to end; `frame_lengths` tells them apart.
+    pub fn take_frames(&mut self) -> Vec<u8> {
+        let frames = self.inner.take_frames();
+        self.lengths = frames.iter().map(|f| f.len() as u32).collect();
+        frames.concat()
+    }
+
+    pub fn frame_lengths(&self) -> Vec<u32> {
+        self.lengths.clone()
+    }
+
+    /// `dab_audio::Codec` of those frames; null until there was one.
+    pub fn codec(&self) -> Result<JsValue, JsValue> {
+        self.inner.codec().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// Null until a block of the station's information has passed its checksum.
@@ -3367,6 +3389,12 @@ pub fn add_hd_radio(cs8: &mut [u8], fs: f64, offset_hz: f64) {
         b[0] = (v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         b[1] = (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
     }
+}
+
+/// How long the demo's HD Radio plays before it starts over, seconds.
+#[wasm_bindgen]
+pub fn hd_radio_loop_s() -> f64 {
+    crate::hdradio::synth::LOOP_S
 }
 
 /// APRS on 144.800 MHz: IQ around the channel (`offset_hz` from the tuned frequency) in; stations and the recent

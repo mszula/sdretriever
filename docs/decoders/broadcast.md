@@ -18,7 +18,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
 | DRM on the long, medium and short waves (modes A to D): mode, channel width, constellations, the services with their IDs, labels, language, programme type and audio coding | `drm.rs` | `drm -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
 | CDR, China's digital radio in the FM band, beside an analogue station or alone (modes 1 to 3): the network's name, ID, country and frequencies, the neighbouring networks' frequencies, the programmes with their IDs, audio coding and language, modulation, code rate | `cdr.rs`, `cdr_fec.rs` | `cdr -- FILE.cs8 FS OFFSET_HZ`, or `scan` in place of the offset |
-| HD Radio, the digital sidebands of FM stations in North America: the station's name, slogan and message, emergency alerts, the programmes with their types and the artist and title of what they play | `hdradio.rs` | `hdradio -- FILE.cs8 FS [OFFSET_HZ]` (`.cu8` too) |
+| HD Radio, the digital sidebands of FM stations in North America: the station's name, slogan and message, emergency alerts, the programmes with their types and the artist and title of what they play, and their sound | `hdradio.rs`, `hdc.rs` | `hdradio -- FILE.cs8 FS [OFFSET_HZ [PROGRAM OUT.aac]]` (`.cu8` too) |
 | Time signals on long waves: DCF77 (77.5 kHz), MSF (60 kHz), JJY (40 and 60 kHz), WWVB (60 kHz), ALS162 (162 kHz), e-CzasPL (225 kHz), and DCF49 (129.1 kHz), HGA22 (135.6 kHz) and DCF39 (139 kHz) of EFR: the date and time, summer time, a change of it or a leap second to come, MSF's and WWVB's DUT1 | `timecode.rs`, `efr.rs` | `timecode -- FILE.cs8 0.0895 500e3` |
 
 RDS takes its carrier and its bit clock from the stereo pilot, so it is read only where the pilot stands more than 10 dB
@@ -343,12 +343,24 @@ spread over a frame of 1.5 s, so it takes a longer capture or listening: there e
 header and packets with ID3 tags, the artist and title of what plays. Both are under a convolutional code. Any station
 in a capture is looked at in one spectrum of its first fifth of a second first, since most have no HD Radio. The FM
 station keeps its name and has the HD Radio on its card, and a sideband that the sweep found on its own is called HD
-Radio. The sound (HDC) is not decoded, since nobody has published its decoder. Programmes in the extended partitions
-(the third or fourth of some stations), the all-digital modes and HD Radio on AM are not read either. A station also
-sends where its transmitter stands, and that is left out, because it would tell where the listener is. The
-constants come from two free programs, nrsc5 and gr-nrsc5. HD Radio has been checked on synthetic signals with a clock
-45 ppm off, a frequency error and noise down to 9 dB, beside an FM signal 20 dB stronger, and on nrsc5's recording of
-one real station, read to its end without a wrong checksum. Nobody has tried it live.
+Radio. Programmes in the extended partitions (the third or fourth of some stations), the all-digital modes and HD Radio
+on AM are not read. A station also sends where its transmitter stands, and that is left out, because it would tell where
+the listener is. The constants come from two free programs, nrsc5 and gr-nrsc5. HD Radio has been checked on synthetic
+signals with a clock 45 ppm off, a frequency error and noise down to 9 dB, beside an FM signal 20 dB stronger, and its
+names and titles on nrsc5's recording of one real station, read to its end without a wrong checksum. Nobody has tried it
+live.
+
+The sound of HD Radio is HDC, a codec that was never published, but it is AAC with its fields in another order, a few of
+them shorter or left out, and nrsc5 has a patch that teaches a free AAC decoder to read it. `hdc.rs` writes each packet
+as a frame of ordinary HE-AAC, bit for bit where the two agree, and the browser decodes that. The high frequencies (SBR)
+come along. The parametric stereo of the lowest rates is of a kind that AAC decoders skip, so such a programme plays in
+mono. A frame of the main channel has 32 packets of sound for each programme, each with a CRC-8, and one may begin in a
+frame and end in the next. A lost packet is a moment of silence. A programme takes 2 to 4 s to begin. Until then, and
+when a whole frame is lost, the first one goes on with the FM sound, which carries the same some seconds earlier, and
+the others are silent. The second, enhancing stream that a programme may have is not read. The rewriting was checked on
+frames of a real AAC encoder, taken to HDC and back without a change, and the sound on tones sent through the synthetic
+station and decoded by ffmpeg and by Chrome. **No real station's sound has ever been played with it**, since there was
+no recording of one to try.
 
 Time signals set radio-controlled clocks. A station of long waves keys its carrier once a second, the length of each
 drop is a digit, and a minute of them spells the date and the time. `timecode.rs` follows what the operators publish:

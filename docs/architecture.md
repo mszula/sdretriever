@@ -111,6 +111,7 @@ is counted twice.
 - `app/src/updates.ts`: when a new version replaces the one a page runs. It waits until no tab has a radio, because a
   page may load a part of itself at any time and the files of its version have to stay until then.
 - `scripts/dab_demo_clip.py` and `tv_demo_clip.py` make the demo's DAB audio and television clips with ffmpeg.
+- `scripts/hdc_test_clip.py` makes the frames of HE-AAC that the tests of `hdc.rs` read, with macOS's own encoder.
 
 `app/src/dsp/pkg/` (`npm run dsp`) and `app/src/rtl433/` (`npm run rtl433`) are generated and not versioned.
 

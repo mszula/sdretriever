@@ -49,7 +49,7 @@ How each works: [decoders/broadcast.md](decoders/broadcast.md).
 | AM broadcasting | 0.15-26.1 | that it is a broadcaster; sound | `am.rs` | H, Airspy HF+ | recording |
 | DRM | 0.15-26.1 | the services with their IDs, labels, language, programme type and audio coding | `drm.rs`, after ES 201 980 | H, Airspy HF+ | recording |
 | CDR | 87.4-108.1 | the network's name, ID and frequencies, the programmes' IDs and how their audio is coded | `cdr.rs`, `cdr_fec.rs`, after GY/T 268.1 and 268.2 | H R | recording |
-| HD Radio | 87.9-107.9 | the station's name, slogan and message, alerts, the programmes, artist and title | `hdradio.rs`, with the constants of nrsc5 and gr-nrsc5 | H R | recording |
+| HD Radio | 87.9-107.9 | the station's name, slogan and message, alerts, the programmes, artist and title; their sound | `hdradio.rs`, `hdc.rs`, with the constants of nrsc5 and gr-nrsc5 | H R | recording; the sound synthetic |
 | Analogue TV | 47-862 | the lines, the colour system, broadcast TV's system; picture and sound | `video.rs`, `picture.rs` | H | recording; colour of NTSC synthetic |
 | Time signals (DCF77, MSF, JJY, WWVB, ALS162, e-CzasPL, and EFR's DCF49, DCF39 and HGA22) | 0.04-0.225 | the date and time that set radio-controlled clocks, summer time, a change of it or a leap second to come | `timecode.rs`, `efr.rs`, after what PTB, NPL, NICT, NIST, LNE-SYRTE and GUM publish, and K. Betke on EFR | Airspy HF+; HackRF Pro only from 0.129 | recording; JJY and WWVB synthetic |
 | WWV, WWVH | 2.5, 5, 10, 15, 20, 25 | date and time, which station, UT1, while listening in AM | `wwv.rs`, after NIST SP 432 | H, Airspy HF+; R only 25 | synthetic |
@@ -166,7 +166,7 @@ How each works: [decoders/devices.md](decoders/devices.md).
 
 - **NOAA APT** on 137 MHz: the last of those satellites, NOAA-15, was switched off on 19 August 2025.
 - The pictures of **GK-2A**, which are encrypted, and those of **Elektro-L's HRIT**, which are coded with wavelets.
-- The programmes of **ATSC 3.0**, the sound of HD Radio, and the colour of SECAM.
+- The programmes of **ATSC 3.0**, and the colour of SECAM.
 - Voice calls, encrypted data and messages to a person: [concept.md](concept.md#legal-scope) says why.
 
 ## All recordings at once

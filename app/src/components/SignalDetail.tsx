@@ -18,7 +18,7 @@ import { isGlider } from "../gliders.ts";
 import { ago, clock, locale, num, tr, trn } from "../i18n.ts";
 import type { Identity, SeenNetwork, Sighting } from "../inventory.ts";
 import { ismFacts, ismIdentity, ismModel } from "../ism.ts";
-import { dabSettings, guessMode, MODES, modeInfo, settingsFor } from "../listen.ts";
+import { dabSettings, guessMode, hdSettings, MODES, modeInfo, settingsFor } from "../listen.ts";
 import { compass, formatDistance, locate, offset, spreadM, type Estimate } from "../locate.ts";
 import { isLora, mergeMessage } from "../lora.ts";
 import { hasReadings, isMeter, ownMeters, setOwnMeter, SHOW_ALL_READINGS } from "../meters.ts";
@@ -36,7 +36,7 @@ import { useRoute } from "../router.ts";
 import { aircraftAlarm, aircraftAttitude, aircraftCategory, aircraftQuality, aircraftSpeeds, codeFacts, recent, selectedAltitude, type AdsbHeard, type SeenAircraft, type SeenCode } from "../aircraft.ts";
 import { dscFacts, station, type DscHeard } from "../dsc.ts";
 import { cdrElsewhere, cdrFacts, cdrNetwork, programmeName as cdrProgrammeName, type CdrHeard } from "../cdr.ts";
-import { hdKind, hdProgramName, hdSong, type HdHeard } from "../hdradio.ts";
+import { hdHz, hdKind, hdPlayable, hdProgramName, hdSong } from "../hdradio.ts";
 import { drmFacts, serviceName, type DrmHeard } from "../drm.ts";
 import { packetFacts, type PacketHeard } from "../packet.ts";
 import { quoted, textsOf } from "../texts.ts";
@@ -223,7 +223,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       {identity?.wifi?.networks.some((n) => !n.drone) && <WifiBlock wifi={{ ...identity.wifi, networks: identity.wifi.networks.filter((n) => !n.drone) }} />}
       {identity?.drm && <DrmBlock drm={identity.drm} />}
       {identity?.cdr && <CdrBlock cdr={identity.cdr} freq={freq} />}
-      {identity?.hd && <HdBlock hd={identity.hd} />}
+      {identity?.hd && <HdBlock entry={entry} />}
       {identity?.dab && <DabBlock dab={identity.dab} freq={freq} listening={dab.here} whyNot={dab.whyNot} onListen={dab.play} />}
       {identity?.dvbt2 && <Dvbt2Block t2={identity.dvbt2} freq={freq} tv={tv} />}
       {identity?.dvbt && <DvbtBlock r={identity.dvbt} freq={freq} tv={tv} />}
@@ -714,17 +714,33 @@ function TetrapolBlock({ heard: { system, speech } }: { heard: TetrapolHeard }) 
   );
 }
 
-/** HD Radio: each programme with what it plays. Its sound is in a codec nobody has published. */
-function HdBlock({ hd }: { hd: HdHeard }) {
+/** HD Radio: each programme with what it plays, to listen to on the FM station that it belongs to. */
+function HdBlock({ entry }: { entry: Entry }) {
+  const l = useStore().listening;
+  const hd = entry.identity!.hd!;
+  const hz = hdHz(entry);
+  const here = l?.settings.mode === "wfm" && Math.abs(l.freqHz - hz) <= 100e3 ? l : null;
+  const whyNot = here ? null : store.whyNot("listen", hz);
+  const playable = hdPlayable(hd);
+  const play = (n: number) => (here ? store.tune({ settings: hdSettings(n, here.settings) }) : store.listen(hz, hdSettings(n, l?.settings), entry.emitter?.id));
   return (
     <Reads title={joined("HD Radio", hd.name)}>
       {hd.alert && <p className="big">{hd.alert}</p>}
-      <Facts
-        rows={[
-          ...hd.programs.map((p): [string, string] => [hdProgramName(p), joined(hdSong(p), p.album, hdKind(p)) || tr("no title yet")]),
-          hd.message ? [tr("Message"), hd.message] : null,
-        ]}
+      <Rows
+        items={hd.programs.map((p) => ({
+          key: String(p.number),
+          kind: "dab",
+          ink: "radio",
+          name: hdProgramName(p),
+          sub: joined(hdSong(p), p.album, hdKind(p)) || tr("no title yet"),
+          lead: playable.includes(p) ? (
+            <PlayKey playing={here?.settings.hdProgram === p.number} name={hdProgramName(p)} disabled={!!whyNot} onPlay={() => play(p.number)} onStop={() => void store.endListening()} />
+          ) : undefined,
+        }))}
       />
+      {/* an FM station says it under its own key */}
+      {whyNot && entry.identity!.class === "hd_radio" && playable.length > 0 && <p className="muted">{whyNot}</p>}
+      {hd.message && <Facts rows={[[tr("Message"), hd.message]]} />}
       <p className="t-small muted">{joined(hd.slogan, tr("mode {mode}", { mode: `MP${hd.mode}` }))}</p>
     </Reads>
   );

@@ -145,6 +145,8 @@ export type ListenSettings = {
   squelchDb: number;
   /** DAB: the station (SId, hex) of the ensemble to play; none yet: the first one with audio. */
   dabSid?: string;
+  /** Wide FM: the programme of the station's HD Radio to play in place of the analogue sound, from 1. */
+  hdProgram?: number;
   /** The whole airband: channels not to play, Hz. */
   skip?: number[];
 };
@@ -207,8 +209,9 @@ export type FromRadio =
   /** A selective call on the channel listened to. */
   | { type: "called"; freqHz: number; call: Selcall }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM),
-   *  and whether its channels differ (`stereo`). */
-  | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean; stereo?: boolean }
+   *  and whether its channels differ (`stereo`). `hdSound`: whether the HD Radio `program` that was chosen plays, and why
+   *  the browser can't decode it. */
+  | { type: "listenRds"; station: RdsStation | null; hd?: HdStation; powerDb: number; open: boolean; stereo?: boolean; hdSound?: { program: number; plays: boolean; error: string | null } }
   | { type: "tracking"; freqHz: number | null }
   /** Aircraft heard in the last minute; `seconds` of stream so far. */
   | { type: "aircraft"; aircraft: Aircraft[]; frames: number; seconds: number }
@@ -1617,6 +1620,8 @@ export type HdProgram = {
   title: string | null;
   artist: string | null;
   album: string | null;
+  /** Whether its sound can be played; null before it is known, absent from results saved before it could be. */
+  sound?: boolean | null;
 };
 
 /** dsp/src/hdradio.rs: Station, the digital sidebands of an FM station. */
