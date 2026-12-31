@@ -231,6 +231,7 @@ function alive(m: FromRadio): boolean {
     case "trails":
     case "ais":
     case "tvStatus":
+    case "tvGuide":
     case "tvVideo":
     case "tvAudio":
     case "pictureFrame":
@@ -1765,6 +1766,10 @@ class Store {
         this.set({ watching: { ...w, status: m.status, decodeMs: m.decodeMs, frameMs: m.frameMs, workers: m.workers } });
         break;
       }
+      case "tvGuide":
+        if (this.snap.watching?.radio !== id || !this.inventory.visit) break;
+        void this.inventory.addGuide(m.news).then(() => this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 }));
+        break;
       case "tvVideo":
       case "tvAudio":
       case "tvCoded":

@@ -1,6 +1,6 @@
 // A page per group of services: what is there in a form that suits it (stations to play, cells, aircraft,
 // devices), above the plain list of the group's signals.
-import type { KeyboardEvent, ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { categoryLabel } from "../ble.ts";
 import { cellMessageKind, cellMessages, radioText, stationName } from "../bulletins.ts";
@@ -13,6 +13,7 @@ import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr
 import { hdPrograms, hdStations } from "../hdradio.ts";
 import { drmName, serviceName } from "../drm.ts";
 import { dectMaker } from "../dect.ts";
+import { guideOf, guideTime, onNow } from "../epg.ts";
 import { btcFacts, btcIdentity, isBtc } from "../btc.ts";
 import { droneFacts, droneName, type HeardDrone } from "../drones.ts";
 import { gliderFacts, gliderHz, gliderIdentity, gliderMark, isGlider } from "../gliders.ts";
@@ -69,8 +70,9 @@ import { ReachBlock } from "./Reach.tsx";
 import { AircraftTable } from "./SignalDetail.tsx";
 import { sondeFacts } from "./Sonde.tsx";
 import { AnaloguePlayer, pictureOf } from "./AnaloguePlayer.tsx";
+import { TvGuideDays } from "./TvGuide.tsx";
 import { TvPlayer } from "./TvPlayer.tsx";
-import { Empty, IconButton, Key, LinkButton, PageHead, Part } from "./ui.tsx";
+import { Empty, Icon, IconButton, Key, LinkButton, PageHead, Part } from "./ui.tsx";
 import { useSmall } from "./Glass.tsx";
 import { Vdl2Section } from "./Vdl2.tsx";
 import { WeatherList } from "./Weather.tsx";
@@ -392,9 +394,13 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
 }
 
 /** The programmes heard, or the radio stations, each with a key to play it; another one switches, retuning if it is on
- *  another multiplex. One that can't be played (scrambled) is listed without a key. */
+ *  another multiplex. One that can't be played (scrambled) is listed without a key. A channel whose guide is known shows
+ *  its days under the row. */
 function Channels({ title, note, channels, watching }: { title: string; note: (n: number) => string; channels: Channel[]; watching: Watching | null }) {
+  const [open, setOpen] = useState<string | null>(null);
   if (!channels.length) return null;
+  const { visit } = store.inventory;
+  const now = guideTime(visit);
   const live = channels.filter((c) => c.live);
   const blocked = new Map(live.map((c) => [c.key, watching ? null : store.whyNotWatch(c.system, c.hz, c.widthHz)]));
   // said once over the list when it holds for all of them, else at those it holds for
@@ -406,13 +412,22 @@ function Channels({ title, note, channels, watching }: { title: string; note: (n
         items={channels.map((c) => {
           const playing = watches(watching, c);
           const name = programmeName(c.service);
+          const events = guideOf(visit?.guide, c, now);
           return {
             key: c.key,
             kind: c.radio ? "fm" : "tv",
             ink: c.radio ? "radio" : "tv",
             name,
-            sub: [channelNumber(c.service), c.service.now, c.service.scrambled && tr("scrambled"), !why && blocked.get(c.key)].filter(Boolean).join(", ") || undefined,
-            side: tvName(c.entry),
+            sub: [channelNumber(c.service), onNow(events, now)?.title ?? c.service.now, c.service.scrambled && tr("scrambled"), !why && blocked.get(c.key)].filter(Boolean).join(", ") || undefined,
+            side: events.length ? (
+              <>
+                <Icon name="right" />
+                {tvName(c.entry)}
+              </>
+            ) : (
+              tvName(c.entry)
+            ),
+            below: events.length ? { open: open === c.key, toggle: () => setOpen(open === c.key ? null : c.key), content: <TvGuideDays events={events} now={now} /> } : undefined,
             now: playing || undefined,
             dim: !c.live || undefined,
             lead: c.live ? <PlayKey watch={!c.radio} playing={playing} name={name} disabled={!!blocked.get(c.key)} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,

@@ -2485,6 +2485,14 @@ struct TvStatus {
     sound_dropped: u32,
 }
 
+/// What is new of the programme guide (`TvWatch.take_guide`).
+#[derive(Serialize)]
+struct TvGuide {
+    /// The multiplex's clock, in seconds since 1970.
+    utc: u64,
+    channels: Vec<crate::epg::Listing>,
+}
+
 /// The streams of a multiplex, out of the pieces in their order.
 enum Joining {
     T2(crate::dvbt2_data::Streams),
@@ -2712,6 +2720,19 @@ impl TvWatch {
     pub fn sound_codec(&self) -> Result<JsValue, JsValue> {
         let codec = self.audio.as_ref().and_then(|a| a.codec.as_ref());
         codec.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// What the tables said of the days to come since the last call: the channels with something new, each whole. Null
+    /// until the multiplex gave the time, which says what its times mean.
+    pub fn take_guide(&mut self) -> Result<JsValue, JsValue> {
+        let demuxes = match &mut self.streams {
+            Joining::T2(s) => s.demuxes().collect(),
+            Joining::Stretches(j) => vec![&mut j.demux],
+            Joining::Packets(p) => vec![&mut p.demux],
+        };
+        let utc = demuxes.iter().filter_map(|d| d.utc()).max();
+        let news = utc.map(|utc| TvGuide { utc, channels: demuxes.into_iter().flat_map(|d| d.guide.take()).collect() });
+        news.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
     }
 
     /// The video's codec string, once a sequence parameter set came by; "mpeg2" and "avs" for what `TvPictures` decodes.

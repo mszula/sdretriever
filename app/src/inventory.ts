@@ -36,8 +36,9 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AeroSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, AeroSummary, HfdlSummary, TimecodeSummary, TvGuideNews, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
+import { addGuide } from "./epg.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
 import type { TeletypeText } from "./teletype.ts";
@@ -463,7 +464,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.aero || !!v?.timecode || !!v?.navtex || !!v?.safetynet || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.trails?.latest.length || !!v?.ais || !!v?.air;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.aero || !!v?.timecode || !!v?.navtex || !!v?.safetynet || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.trails?.latest.length || !!v?.ais || !!v?.air || !!v?.guide;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -988,6 +989,13 @@ export class Inventory {
   async addTimecode(summary: TimecodeSummary, startedAt: number) {
     const v = this.visit!;
     await this.updateVisit(v, { last: Date.now(), timecode: addTimecode(v.timecode, summary, startedAt) });
+  }
+
+  /** The programme guide, with what a multiplex said since the last time. */
+  async addGuide(news: TvGuideNews) {
+    const v = this.visit!;
+    const now = Date.now();
+    await this.updateVisit(v, { last: now, guide: addGuide(v.guide, news, v.recording === undefined ? now : null) });
   }
 
   /** NAVTEX messages of the visit, as they stand. */

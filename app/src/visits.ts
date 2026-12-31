@@ -5,6 +5,7 @@ import type { AcarsHeard } from "./acars.ts";
 import type { AeroHeard } from "./aero.ts";
 import type { AirChannel } from "./airband.ts";
 import type { AisHeard } from "./ais.ts";
+import type { TvGuide } from "./epg.ts";
 import type { HfdlHeard } from "./hfdl.ts";
 import type { TimecodeHeard } from "./timecode.ts";
 import type { NavtexMessage } from "./navtex.ts";
@@ -61,6 +62,8 @@ export type Visit = {
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */
   air?: AirChannel[];
+  /** What its television channels show in the coming days. */
+  guide?: TvGuide;
   /** How many times the sweep looked at the band, hour by hour (Emitter.hours: how many of them heard a signal). */
   looks?: Looks[];
 };

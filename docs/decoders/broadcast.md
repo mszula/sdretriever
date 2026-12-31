@@ -13,6 +13,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | ATSC 3.0: the bootstrap (version, emergency wake-up, sample rate, time to the next frame) and L1-Basic (frame length, FFT size, guard interval, pilots) | `atsc3.rs` | `tv -- FILE.cs8 6 MHZ` |
 | DTMB: the frame headers and which of the three they are; the data gives the modulation, code rate, interleaver and bit rate, and the transport stream: the network, services, their names and streams | `dtmb.rs`, `dtmb_data.rs`, `mpeg_ts.rs` | `tv -- FILE.cs8 8`, `tv_live -- dtmb FILE.cs8 8 > out.ts` |
 | A TV programme's picture and sound, or a radio station's sound, live from the multiplex: MPEG-2, AVS, AVS+, H.264 and HEVC; AC-3, E-AC-3, MPEG audio and AAC | `tv.rs`, `tv_live.rs`, `mpeg2.rs`, `avs.rs`, `yuv.rs`, `eac3.rs` | `ts_video -- FILE.ts [PID] > out.yuv`, `eac3 -- FILE.ec3 out.wav` |
+| The programme guide of DVB (EIT schedule) and ATSC (EIT-0 and on): what each channel shows in the coming days, collected while one of them is watched | `epg.rs`, `mpeg_ts.rs` | `tv_text -- FILE.ts [dtmb]` |
 | Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
 | Its picture, in colour for PAL and NTSC, and its sound | `picture.rs` | `picture -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ OUT` writes the last picture and the sound |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
@@ -105,7 +106,7 @@ carrier, and a line through the field syncs the symbol clock. Twelve trellis cod
 goes through a Viterbi decoder of its own. After the interleaver RS (207,187) corrects the packets. The names and the
 channels' numbers are in ATSC's own table (the TVCT of A/65). The real station comes out at an MER of 28 dB, all of its
 packets right, both of its channels named in every half second. A strong echo has to be a few times nearer than the
-equaliser's 8.4 µs. The programmes' titles (the EIT of A/65) are not read.
+equaliser's 8.4 µs.
 
 DTMB (GB 20600) sends a pseudo-random header in front of every 3780 symbols, 420, 595 or 945 symbols long at 7.56
 million a second. The headers of 420 and 945 symbols go on past the end of their sequence, so their start comes again
@@ -208,6 +209,19 @@ Watching the other systems needs a radio that takes a whole channel, so only Hac
 on one yet. It has been tried on recordings of a real ATSC station (MPEG-2 at 1080i and 480i, AC-3) and of two real DTMB
 multiplexes (MPEG-2 and AVS+ at 576i, MPEG audio), and for DVB-T on synthetic signals that carry H.264, MPEG-2, MPEG
 audio, AAC and AC-3.
+
+While a programme is watched, `epg.rs` collects the guide that its multiplex sends for all of its channels, and for those
+of others if it has them (EN 300 468: tables 0x50 to 0x6F, a week or so in pieces of three hours that take from seconds
+to minutes to come round; A/65: EIT-0 and on, three hours each, on the PIDs that the MGT gives). It takes titles and
+times, no descriptions. ATSC's times are GPS seconds, so its system time table is read for the leap seconds, and with the
+clock and the titles its channels get what is on now and next as DVB's do. Titles packed with a Huffman code (Britain's
+HD multiplexes, some American stations) are left out. The guide belongs to the visit (`epg.ts`): the later word on a time
+holds, because a match that runs on moves everything after it, what is over is dropped, and there are at most nine days,
+500 titles a channel and 6000 a visit. Where a multiplex's clock is hours off, its times are taken to be off by as much,
+because some broadcasters count in the time of the place. A channel whose guide is known unfolds it on the TV page, by
+day. On the recorded DTMB multiplex the guide of its three channels comes out, 74 titles without a gap but for tables that
+the short recording lacks, and on the ATSC station 31 titles of its two channels over the next twelve hours. DVB's has
+been checked on made-up streams only.
 
 The TV page lists the programmes of every multiplex heard as channels (`channels.ts`), a programme carried by two
 transmitters once, from the stronger one. It shows the picture above them, and its keys, or the arrow and page keys on

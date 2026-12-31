@@ -181,6 +181,8 @@ export type FromRadio =
   /** Twice a second while watching: the multiplex and the programme (`decodeMs`: a frame's decoding on average,
    *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
   | { type: "tvStatus"; status: TvStatus; decodeMs: number | null; frameMs: number | null; workers: number }
+  /** What the multiplex said of the coming days since the last time, for the channels where it said something new. */
+  | { type: "tvGuide"; news: TvGuideNews }
   /** The programme's video since the last: access units end to end, `meta` three numbers each (length, 1 where
    *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known, or "mpeg2" or "avs",
    *  which `TvPictures` decodes. `interlaced`: its pictures are to be deinterlaced after decoding. `service`: whose it is,
@@ -900,6 +902,13 @@ export type TvSystem = "dvbt2" | "dvbt" | "atsc" | "dtmb";
 
 /** A programme's sound for the browser's decoder (`tv::SoundCodec`). */
 export type TvSoundCodec = { codec: string; sample_rate: number; channels: number; description: number[] };
+
+/** Of the programme guide (dsp/src/epg.rs), in seconds since the epoch: the multiplex's clock, and all that is known of
+ *  each channel by now. */
+export type TvGuideNews = {
+  utc: number;
+  channels: { original_network_id: number | null; ts_id: number; service: number; events: { at: number; for_s: number; title: string }[] }[];
+};
 
 /** Watching a multiplex (`TvWatch.status`): what its tables said, the frames joined, the programme. */
 export type TvStatus = {

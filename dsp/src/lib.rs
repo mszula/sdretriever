@@ -56,6 +56,7 @@ pub mod eac3;
 pub mod efr;
 pub mod elrs;
 pub mod eot;
+pub mod epg;
 pub mod detector;
 pub mod fax;
 pub mod features;

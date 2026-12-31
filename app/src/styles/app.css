@@ -121,6 +121,16 @@
 .reads > :is(.map, .rows, .table-wrap) { margin-top: 6px; }
 .form { display: grid; gap: 14px; }
 .reads .big { font-size: 17px; line-height: 24px; }
+/* a channel's guide, under its row */
+.row[aria-expanded] .hz { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.row[aria-expanded] .hz .icon { transition: transform 120ms ease-out; }
+.row[aria-expanded="true"] .hz .icon { transform: rotate(90deg); }
+.guide { grid-column: 1 / -1; padding: 0 10px 16px; }
+.guide .more > div { padding-bottom: 10px; }
+.guide ol { list-style: none; margin: 0; padding: 0; }
+.guide li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 14px; padding: 3px 8px; margin-inline: -8px; border-radius: var(--radius-tag); }
+.guide li[aria-current] { background: var(--lamp-dim); }
+.guide time { font-variant-numeric: tabular-nums; }
 .tv { margin: 0 0 8px; display: grid; gap: 6px; }
 .tv-screen { position: relative; aspect-ratio: 16 / 9; background: var(--chassis); border-radius: var(--radius-key); overflow: hidden; }
 .tv-screen canvas { display: block; width: 100%; height: 100%; object-fit: contain; }

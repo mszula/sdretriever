@@ -5,10 +5,12 @@
 // E-AC-3 decoded here, as no browser does, MPEG audio and AAC as they came.
 import { TvCutter, TvWatch } from "../dsp/pkg/sdretriever_dsp.js";
 import { FrameOrder } from "./frame-order.ts";
-import type { FromRadio, TvSoundCodec, TvStatus, TvSystem } from "./protocol.ts";
+import type { FromRadio, TvGuideNews, TvSoundCodec, TvStatus, TvSystem } from "./protocol.ts";
 import type { FromTvFrame, ToTvFrame } from "./tv-frame.worker.ts";
 
 const STATUS_MS = 500;
+/** The guide comes in small pieces for a minute or two, and each is written down with the whole visit. */
+const GUIDE_MS = 4000;
 /** Frames each worker may have waiting: past that a frame is dropped, so that the picture stays live when the computer
  *  does not keep up. */
 const DEPTH = 2;
@@ -26,6 +28,7 @@ class Programme {
   protected readonly watch: TvWatch;
   protected readonly post: Post;
   private lastStatus = 0;
+  private lastGuide = performance.now() - GUIDE_MS / 2;
   service: number | null;
 
   constructor(watch: TvWatch, service: number | null, post: Post) {
@@ -46,6 +49,11 @@ class Programme {
     const now = performance.now();
     if (now - this.lastStatus <= STATUS_MS) return;
     this.lastStatus = now;
+    if (now - this.lastGuide > GUIDE_MS) {
+      this.lastGuide = now;
+      const news = this.watch.take_guide() as TvGuideNews | null;
+      if (news?.channels.length) this.post({ type: "tvGuide", news });
+    }
     this.post({ type: "tvStatus", status: this.watch.status() as TvStatus, decodeMs, frameMs, workers });
   }
 

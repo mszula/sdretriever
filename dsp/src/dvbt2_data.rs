@@ -975,6 +975,11 @@ impl Streams {
         }
     }
 
+    /// Each PLP is a transport stream of its own.
+    pub fn demuxes(&mut self) -> impl Iterator<Item = &mut Demux> {
+        self.plps.iter_mut().map(|p| &mut p.demux)
+    }
+
     /// The packets of the PIDs passed, since the last call.
     pub fn take_passed(&mut self) -> Vec<u8> {
         self.plps.iter_mut().flat_map(|p| p.demux.take_passed()).collect()
