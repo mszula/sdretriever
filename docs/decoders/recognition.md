@@ -60,6 +60,7 @@ an estimate.
 | --- | --- |
 | TETRA | π/4-DQPSK on its eight phases, the carrier taken from the eighth power |
 | Iridium, Meteor, Orbcomm | the burst's or the stream's points on four phases |
+| Geostationary weather satellites | the symbols after the clock and carrier loops, on two phases, or on four for Elektro-L's HRIT |
 | VDL2 | D8PSK where the decoder's carrier loop left it, only bursts whose Reed–Solomon held |
 | HFDL | the data symbols after the equaliser, descrambled, of the latest burst with a good CRC |
 | DMR | the four levels of 4FSK, read between samples at each burst's best instant |

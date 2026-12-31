@@ -71,6 +71,9 @@ export type ToRadio =
   /** Pause the sweep and follow a Meteor-M pass on `freqHz` for its pictures. */
   | { type: "meteor"; freqHz: number }
   | { type: "stopMeteor" }
+  /** Pause the sweep and receive the pictures and texts of the geostationary weather satellite on `freqHz`. */
+  | { type: "geosat"; freqHz: number }
+  | { type: "stopGeosat" }
   /** Pause the sweep and show analogue video: broadcast TV in AM, `freqHz` its vision carrier, or a camera's in FM
    *  (`fm`), `freqHz` its middle. */
   | { type: "picture"; freqHz: number; fm: boolean }
@@ -212,6 +215,7 @@ export type FromRadio =
   | { type: "dmrListening"; freqHz: number | null }
   | { type: "sondeListening"; freqHz: number | null }
   | { type: "meteorListening"; freqHz: number | null }
+  | { type: "geosatListening"; freqHz: number | null }
   | { type: "picturing"; freqHz: number | null }
   | { type: "vdl2Listening"; on: boolean }
   | { type: "acarsListening"; freqHz: number | null }
@@ -259,6 +263,9 @@ export type FromRadio =
   | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
   | { type: "meteorPass"; summary: MeteorSummary; picture: Drawn | null }
+  /** Once a second while receiving a geostationary satellite; `images`: the pictures that have grown, every few seconds, and
+   *  each once more when it is over. */
+  | { type: "geosat"; summary: GeosatSummary; images: FaxImage[] }
   /** Analogue video as it comes: a picture for every field, RGBA, to be shown as 4:3, `atS` seconds into the stream. */
   | { type: "pictureFrame"; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; atS: number }
   /** Its sound, one channel, by the same clock. */
@@ -1659,6 +1666,33 @@ export type UatReport = { frames: number; uplinks: number; stations: number; wea
 /** dsp/src/meteor.rs: Report. A Meteor satellite's LRPT. */
 export type MeteorReport = { frames: number; corrected: number; spacecraft: number | null; channels: number[]; apids: number[]; seconds: number };
 
+/** dsp/src/xrit.rs: Product. What a file of a geostationary weather satellite is of: `code`, the product ("CMIP", "EMWIN")
+ *  or the file's name without its numbers; `satellite`, whose it is ("GOES-19"); `um`, the middle of the channel. */
+export type GeosatProduct = {
+  kind: "picture" | "text" | "other";
+  code: string;
+  satellite: string | null;
+  region: "disk" | "conus" | "mesoscale" | null;
+  sector: number | null;
+  channel: number | null;
+  um: number | null;
+};
+
+/** dsp/src/geosat.rs: Report. A geostationary weather satellite: how it sends, `name` in words, and the files that began in
+ *  the capture. */
+export type GeosatReport = {
+  mode: "goes_hrit" | "elektro_lrit" | "elektro_hrit" | "gk2a_lrit";
+  name: string;
+  satellite: string | null;
+  spacecraft: number | null;
+  frames: number;
+  fill: number;
+  corrected: number;
+  products: GeosatProduct[];
+  offset_hz: number;
+  seconds: number;
+};
+
 /** dsp/src/orbcomm.rs: Report. */
 export type OrbcommReport = { satellites: number[]; packets: number; messages: number; ephemerides: number; seconds: number };
 
@@ -1840,6 +1874,7 @@ export type Identified = {
   argos: ArgosReport | null;
   uat: UatReport | null;
   meteor: MeteorReport | null;
+  geosat: GeosatReport | null;
   orbcomm: OrbcommReport | null;
   nfm: FmVoiceReport | null;
   /** A picture sent as sound was on the air (dsp/src/sstv.rs: Report). */
@@ -1969,7 +2004,7 @@ export type FaxSummary = {
   pictures: { id: number; hz: number; at_s: number; last_s: number; width: number; lines: number; lines_a_minute: number; open: boolean; whole: boolean }[];
 };
 
-/** A chart as it stands, by its id in the summary, in shades of grey. */
+/** A chart, or a geostationary satellite's picture, as it stands, by its id in the summary, in shades of grey. */
 export type FaxImage = { id: number; width: number; height: number; grey: Uint8Array<ArrayBuffer> };
 
 /** dsp/src/hams.rs: Summary. Who was heard on this stream, the last at the end: `dial_hz` where their mode is on the band,
@@ -2065,6 +2100,28 @@ export type MeteorSummary = {
   lines: number;
   packets: number;
   broken: number;
+  seconds: number;
+};
+
+/** dsp/src/geosat.rs: Summary. What a geostationary weather satellite sent so far. `products`: `locked`, encrypted, so only
+ *  the name is known; `unread`, coded in a way that isn't read here. `pictures`, the latest at the end: `width` and `height`
+ *  as kept, `sent_…` as it was sent, `lines` of `sent_height` that came. */
+export type GeosatSummary = {
+  mode: GeosatReport["mode"] | null;
+  satellite: string | null;
+  spacecraft: number | null;
+  frames: number;
+  fill: number;
+  corrected: number;
+  packets: number;
+  broken: number;
+  live: boolean;
+  mer_db: number | null;
+  products: (GeosatProduct & { files: number; last_s: number; locked: boolean; unread: boolean })[];
+  pictures: {
+    id: number; product: GeosatProduct; time_ms: number | null; width: number; height: number; sent_width: number; sent_height: number; lines: number; open: boolean; whole: boolean; at_s: number; last_s: number;
+  }[];
+  texts: { name: string; text: string; at_s: number }[];
   seconds: number;
 };
 

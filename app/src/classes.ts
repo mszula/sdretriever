@@ -73,6 +73,7 @@ const CLASS_LABELS: Record<string, string> = {
   get eot() { return tr("End-of-train device"); },
   get uat() { return tr("Aircraft (UAT)"); },
   get meteor_lrpt() { return tr("Meteor weather satellite"); },
+  get geosat() { return tr("Geostationary weather satellite"); },
   get orbcomm() { return tr("Orbcomm satellite"); },
   get iridium() { return tr("Iridium satellite"); },
   gps: "GPS",
@@ -462,6 +463,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} ground station uplink", "{n} ground station uplinks");
     case "lrpt_frames":
       return trn(e.value, "{n} LRPT frame", "{n} LRPT frames");
+    case "geosat_frames":
+      return trn(e.value, "{n} frame of {name}", "{n} frames of {name}", { name: e.detail ?? "HRIT" });
     case "orbcomm_packets":
       return e.detail
         ? trn(e.value, "{n} Orbcomm packet, satellite {sat}", "{n} Orbcomm packets, satellite {sat}", { sat: e.detail })

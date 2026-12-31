@@ -524,6 +524,8 @@ struct Identified {
     argos: Option<crate::argos::Report>,
     uat: Option<crate::uat::Report>,
     meteor: Option<crate::meteor::Report>,
+    /// A geostationary weather satellite on 1.69 GHz.
+    geosat: Option<crate::geosat::Report>,
     orbcomm: Option<crate::orbcomm::Report>,
     /// Analogue FM voice: speech, and the CTCSS tone or DCS code under it.
     nfm: Option<crate::nfm::Report>,
@@ -614,6 +616,7 @@ impl Identified {
             argos: None,
             uat: None,
             meteor: None,
+            geosat: None,
             orbcomm: None,
             nfm: None,
             sstv: None,
@@ -662,6 +665,7 @@ impl Identified {
             .or_else(|| self.hfdl.as_ref().and_then(|r| r.constellation()))
             .or_else(|| own(self.iridium.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.meteor.as_ref().and_then(|r| r.constellation.as_ref())))
+            .or_else(|| own(self.geosat.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.orbcomm.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wifi.as_ref().and_then(|r| r.constellation.as_ref())))
             .or_else(|| own(self.wpan.as_ref().and_then(|r| r.constellation.as_ref())))
@@ -1208,6 +1212,11 @@ impl Identifier {
             if let Some(r) = &orbcomm {
                 classify::confirm_orbcomm(&mut classification, r);
             }
+            // the weather satellites that stay over one place: 130 kHz wide and more, where all of them send
+            let geosat = if long && *w > 60e3 && sonde.is_none() && (crate::geosat::BAND_HZ.0..=crate::geosat::BAND_HZ.1).contains(&hz) { crate::geosat::report(&iq, fs, *off) } else { None };
+            if let Some(r) = &geosat {
+                classify::confirm_geosat(&mut classification, r);
+            }
             // UAT on its one channel, wherever the target covers it
             let uat_at = crate::uat::CHANNEL_HZ - center_hz;
             let uat = if (hz - crate::uat::CHANNEL_HZ).abs() < w / 2.0 + 700e3 && uat_at.abs() < fs / 2.0 - 650e3 { crate::uat::report(&iq, fs, uat_at) } else { None };
@@ -1279,7 +1288,7 @@ impl Identifier {
             }
             // LoRa where it works anywhere: a preamble of chirps, and the header or the whole packet read. Not in what
             // another decoder read already: the search takes a second
-            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
+            let claimed = lte.iter().any(|c| !c.cells.is_empty()) || tetra.is_some() || dmr.is_some() || voice.is_some() || sonde.is_some() || unnamed_sonde.is_some() || gsm.is_some() || meters.is_some() || zwave.is_some() || sigfox.is_some() || adsl.is_some() || nbiot.is_some() || !nr.is_empty() || !umts.is_empty() || pager.is_some() || eot.is_some() || sarsat.is_some() || argos.is_some() || uat.is_some() || meteor.is_some() || geosat.is_some() || orbcomm.is_some() || nfm.is_some() || sstv.is_some() || dme.is_some() || iridium.is_some() || v2x.is_some() || dsc.is_some() || mpt1327.is_some() || tetrapol.is_some() || homing.is_some() || packet.is_some();
             let elrs = elrses[i].take().filter(|_| !claimed);
             if let Some(r) = &elrs {
                 classify::confirm_elrs(&mut classification, r);
@@ -1453,6 +1462,8 @@ impl Identifier {
                 "uat" => (Some(crate::uat::CHANNEL_HZ), Some(crate::uat::CHANNEL_HZ)),
                 // the Doppler shift moves them by kHz during a pass: their channels only
                 "meteor_lrpt" => (None, [137.1e6, 137.9e6].into_iter().find(|c| (hz - c).abs() < 40e3)),
+                // they stand still, so the carrier is as true as the radio's clock
+                "geosat" => (geosat.as_ref().map(|r| center_hz + r.offset_hz), None),
                 "orbcomm" => {
                     let f0 = orbcomm_at.map_or(hz, |a| center_hz + a);
                     (None, crate::orbcomm::CHANNELS.into_iter().find(|c| (f0 - c).abs() < 8e3))
@@ -1499,7 +1510,7 @@ impl Identifier {
             if !classify::by_features(classification.class) {
                 classification.evidence.retain(|e| e.key != "modulation");
             }
-            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, argos, uat, meteor, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
+            out.push(Identified { key, features: f, classification, rds, lte, ble, adsb, tetra, dect, am, wifi, dab, dvbt2: None, dvbt: None, isdbt: None, atsc: None, atsc3: None, dtmb: None, vor, gsm, dmr, voice, sonde, vdl2, lora, meters, nr, umts, acars, hfdl, ais, wpan, zwave, sigfox, elrs, nbiot, btc, adsl, pager, eot, sarsat, argos, uat, meteor, geosat, orbcomm, nfm, sstv, dme, iridium, gnss, radar: None, v2x, dsc, mpt1327, tetrapol, homing, packet, drm, cdr: None, hd: None, video, freq_hz, channel_hz, width_hz, stands_db });
         }
         // the pieces of a broadcast TV signal: its sidebands, colour and sound are nothing of their own
         let tv = out.iter().find(|o| o.classification.class == "analog_tv").and_then(|o| Some((o.video.clone()?, o.freq_hz, o.classification.clone())));
@@ -3796,6 +3807,59 @@ impl MeteorTransmitter {
     pub fn next(&mut self, seconds: f64) -> Vec<u8> {
         let q = |v: f32| (v * 128.0).round().clamp(-127.0, 127.0) as i8 as u8;
         self.inner.next((seconds * self.fs) as usize).iter().flat_map(|v| [q(v.re), q(v.im)]).collect()
+    }
+}
+
+/// A geostationary weather satellite (GOES HRIT, Elektro-L, GK-2A), followed as it comes: its pictures, texts and files.
+#[wasm_bindgen]
+pub struct GeosatListener {
+    inner: crate::geosat::Listener,
+}
+
+#[wasm_bindgen]
+impl GeosatListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64) -> Self {
+        Self { inner: crate::geosat::Listener::new(fs, offset_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8))
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// The picture with this id in shades of grey, as wide as its summary says; empty for one that is there no more.
+    pub fn picture(&self, id: u32) -> Vec<u8> {
+        self.inner.files.pictures.iter().find(|p| p.id == id).map_or(Vec::new(), |p| p.grey().to_vec())
+    }
+}
+
+/// The demo's GOES, which keeps sending: the next `seconds` of it as cs8 at `fs`, `offset_hz` from the centre.
+#[wasm_bindgen]
+pub struct GeosatTransmitter {
+    inner: crate::geosat::Transmitter,
+    fs: f64,
+}
+
+#[wasm_bindgen]
+impl GeosatTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, offset_hz: f64, seed: u32) -> Self {
+        let mut inner = crate::geosat::Transmitter::new(crate::geosat::Sender::Goes, fs, offset_hz, 0.12, seed as u64);
+        // small enough to see one through
+        (inner.disk, inner.sector) = (1000, 500);
+        Self { inner, fs }
+    }
+
+    pub fn next(&mut self, seconds: f64) -> Vec<u8> {
+        to_cs8(&self.inner.next((seconds * self.fs) as usize))
     }
 }
 

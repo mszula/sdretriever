@@ -4,6 +4,7 @@ import { categoryLabel } from "./ble.ts";
 import { radioText, stationName } from "./bulletins.ts";
 import { classLabel } from "./classes.ts";
 import { ago, tr, trn } from "./i18n.ts";
+import { geosatName } from "./geosat.ts";
 import { inkOf, signatureOf, type Ink, type SignatureKind } from "./inks.ts";
 import { ismFacts, ismIdentity, ismModel } from "./ism.ts";
 import { gsmName, operatorName } from "./plmn.ts";
@@ -74,6 +75,7 @@ export function flagName(e: Entry): string | null {
   if (i.sonde) return sondeName(i.sonde);
   if (i.adsb?.aircraft.length) return trn(i.adsb.aircraft.length, "{n} aircraft", "{n} aircraft");
   if (i.uat?.aircraft.length) return trn(i.uat.aircraft.length, "{n} aircraft (UAT)", "{n} aircraft (UAT)");
+  if (i.geosat) return geosatName(i.geosat);
   if (i.pager) return pagerName(i.pager);
   if (i.dme) return dmeName(i.dme);
   if (i.v2x) return v2xName(i.v2x);
@@ -98,7 +100,7 @@ export function flagName(e: Entry): string | null {
 export function entryName(e: Entry): string | null {
   const i = e.identity;
   if (e.comb) return tr("Power supply interference");
-  if (e.emitter?.label || stationName(e.rds) || (i && (i.gsm || i.vor || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
+  if (e.emitter?.label || stationName(e.rds) || (i && (i.gsm || i.vor || i.geosat?.satellite || i.hd?.name || i.dab?.ensemble || (i.drm && drmName(i.drm)) || (i.class === "cdr" && i.cdr && cdrName(i.cdr)) || e.family === "tv"))) return flagName(e);
   return i ? classLabel(i, e.rds) : null;
 }
 
@@ -158,6 +160,7 @@ function readings(e: Entry): string {
   if (i.drm) return ["DRM", ...i.drm.services.map(serviceName).filter((n) => n !== drmName(i.drm!))].join(", ");
   if (i.class === "cdr" && i.cdr) return ["CDR", ...i.cdr.programmes.map(programmeName)].join(", ");
   if (i.hd) return ["HD Radio", hdPrograms(i.hd)].filter(Boolean).join(", ");
+  if (i.geosat) return trn(i.geosat.files.length, "{n} kind of file", "{n} kinds of files");
   if (i.meteor) return trn(i.meteor.apids.length, "{n} instrument channel", "{n} instrument channels");
   if (i.orbcomm) return trn(i.orbcomm.satellites.length, "satellite {list}", "satellites {list}", { list: i.orbcomm.satellites.join(", ") });
   if (i.iridium?.satellites.length) return trn(i.iridium.satellites.length, "satellite {list}", "satellites {list}", { list: i.iridium.satellites.map((s) => s.id).join(", ") });

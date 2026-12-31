@@ -41,6 +41,7 @@ import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz, videoFacts } from "../analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
 import { recent } from "../aircraft.ts";
+import { geosatName } from "../geosat.ts";
 import { gnssSystems } from "../satellites.ts";
 import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
@@ -58,6 +59,7 @@ import { SafetyNetSection } from "./SafetyNet.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
+import { GeosatSection } from "./Geosat.tsx";
 import { PassesSection } from "./Passes.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
 import { LoraMap } from "./LoraMap.tsx";
@@ -697,7 +699,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
   const voice = entries.filter((e) => e.identity?.class === "am_voice").sort(byFreq);
   const navaids = entries.filter((e) => e.identity?.vor || e.identity?.dme).sort(byFreq);
   const sondes = entries.filter((e) => e.identity?.sonde);
-  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.lrpt || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
+  const satellites = entries.filter((e) => e.identity?.meteor || e.identity?.lrpt || e.identity?.geosat || e.identity?.orbcomm || e.identity?.iridium || e.identity?.gnss).sort(byFreq);
   const uat = entries.find((e) => e.identity?.uat?.aircraft.length || e.identity?.uat?.weather?.length);
   const radars = entries.filter((e) => e.identity?.radar).sort(byFreq);
   const sky = skyOf(snap, adsb?.identity?.adsb);
@@ -819,7 +821,8 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           <Rows
             selected={selected}
             items={satellites.map((e) => {
-              const { meteor, lrpt, orbcomm, iridium, gnss } = e.identity!;
+              const { meteor, lrpt, geosat, orbcomm, iridium, gnss } = e.identity!;
+              if (geosat) return { ...rowOf(e), name: geosatName(geosat), sub: `${trn(geosat.files.length, "{n} kind of file", "{n} kinds of files")}, ${when(geosat.at)}` };
               if (gnss) return { ...rowOf(e), name: gnssSystems(gnss.satellites), sub: `${trn(gnss.satellites.length, "{n} satellite", "{n} satellites")}, ${when(gnss.at)}` };
               if (iridium) {
                 const alt = iridium.satellites.find((s) => s.altitude_km !== null)?.altitude_km;
@@ -861,6 +864,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      <GeosatSection entries={entries} />
       <PassesSection />
       <MeteorsSection />
     </>

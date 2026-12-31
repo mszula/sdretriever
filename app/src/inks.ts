@@ -101,6 +101,7 @@ const CLASS_SIGNATURE: Record<string, SignatureKind> = {
   eot: "sensor",
   uat: "adsb",
   meteor_lrpt: "tetra",
+  geosat: "tetra",
   orbcomm: "tetra",
   iridium: "tetra",
   gps: "tetra",
