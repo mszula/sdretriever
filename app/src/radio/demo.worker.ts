@@ -319,6 +319,9 @@ const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: numbe
   // no voice, but in the same captures: a radio amateurs' balloon, ten minutes into its flight, as a packet begins
   { hz: HORUS_HZ, synth: (fs, offsetHz, seconds, seed) => synth_horus(fs, offsetHz, 604.8, seconds, sky.lat, sky.lon, seed) },
   { hz: WENET_HZ, synth: (fs, offsetHz, seconds, seed) => synth_wenet(fs, offsetHz, 604.8, seconds, sky.lat, sky.lon, seed) },
+  // on either side of that balloon, so that they get into its captures
+  { hz: 442.6e6, synth: (fs, offsetHz, seconds, seed) => synth_tetrapol(fs, offsetHz, TETRAPOL_T0, seconds, seed) },
+  { hz: 446.09375e6, synth: (fs, offsetHz, seconds, seed) => synth_fm_voice(fs, offsetHz, seconds, 0.1, seconds - 0.1, 0, 23, seed) },
 ];
 const DFM_HZ = 405.3e6;
 const DRM_HZ = 13.81e6;
@@ -438,20 +441,18 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // pagers in Europe's old paging band, and a gas meter in mode N beside them
   const pagers = ([[169.8e6, "POCSAG"], [153.35e6, "FLEX"]] as const).filter(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
   const gasMeter = Math.abs(169.43125e6 - centerHz) < fs / 2 - 20e3;
-  // ships' calls on channel 70, the control channels of two trunked networks, the packets of a telemetry beacon, buses
+  // ships' calls on channel 70, the control channel of a trunked network, the packets of a telemetry beacon, buses
   const dsc = Math.abs(156.525e6 - centerHz) < fs / 2 - 20e3;
   const trunk = Math.abs(164.2e6 - centerHz) < fs / 2 - 20e3;
-  const tetrapol = Math.abs(442.6e6 - centerHz) < fs / 2 - 20e3;
   const packet = Math.abs(430.5e6 - centerHz) < fs / 2 - 20e3;
   const buses = Math.abs(BUS_HZ - centerHz) < fs / 2 - 20e3;
-  if (sats.length || pagers.length || gasMeter || dsc || trunk || tetrapol || packet || buses) {
+  if (sats.length || pagers.length || gasMeter || dsc || trunk || packet || buses) {
     const t = performance.now() / 1000;
     const parts = [
       ...sats.map(([hz, which], i) => synth_satellite(which, fs, hz - centerHz, 3000 * Math.sin(t / 200 + i), seconds, id + i)),
       ...pagers.map(([hz, protocol], i) => synth_pager(protocol, fs, hz - centerHz, seconds, id + 10 + i)),
       ...(dsc ? [synth_dsc(fs, 156.525e6 - centerHz, DSC_T0, seconds, id + 20)] : []),
       ...(trunk ? [synth_mpt1327(fs, 164.2e6 - centerHz, seconds, id + 22)] : []),
-      ...(tetrapol ? [synth_tetrapol(fs, 442.6e6 - centerHz, TETRAPOL_T0, seconds, id + 23)] : []),
       ...(packet ? [synth_packet(fs, 430.5e6 - centerHz, PACKET_T0, seconds, id + 21)] : []),
       ...(buses ? [synth_r09(fs, BUS_HZ - centerHz, seconds, id + 24)] : []),
     ];
@@ -465,11 +466,9 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
     captured(id, synth_called(fs, TAXI_HZ - centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
-  // analogue FM: the PMR446 handhelds and the radio amateurs' repeater, talking through the capture
-  const analogue = ([[446.09375e6, 0, 23], [145.225e6, 88.5, 0]] as const).find(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
-  if (analogue) {
-    const [hz, tone, dcs] = analogue;
-    const parts = [synth_fm_voice(fs, hz - centerHz, seconds, 0.1, seconds - 0.1, tone, dcs, id)];
+  // analogue FM: the radio amateurs' repeater, somebody talking through the capture
+  if (Math.abs(145.225e6 - centerHz) < fs / 2 - 50e3) {
+    const parts = [synth_fm_voice(fs, 145.225e6 - centerHz, seconds, 0.1, seconds - 0.1, 88.5, 0, id)];
     if (Math.abs(SSTV_HZ - centerHz) < fs / 2 - 50e3) {
       // from somewhere in the picture, past its header
       const tx = new SstvDemo(SSTV_MODE, sstvPicture(), fs, SSTV_HZ - centerHz, 0, 46);
