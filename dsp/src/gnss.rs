@@ -35,7 +35,7 @@ const G1_STEP_HZ: f64 = 562.5e3;
 const G1_CHANNELS: RangeInclusive<i16> = -7..=6;
 const CHIPS: usize = 1023;
 /// The rate the capture is brought to: a millisecond's 2048 samples make a fast FFT.
-const FS: f64 = 2.048e6;
+pub(crate) const FS: f64 = 2.048e6;
 /// What is kept of the capture on each side of L1: nearly all of C/A, and two thirds of BOC(1,1).
 const BAND_HZ: f64 = 1.0e6;
 /// The part of the capture that is looked at.
@@ -43,7 +43,7 @@ const SPAN_S: f64 = 0.05;
 /// Skipped at the start of a capture, while the radio's gain settles.
 const SETTLE_S: f64 = 0.005;
 /// How far the radio's own reference may move a carrier: 5 ppm at L1.
-const REFERENCE_HZ: f64 = 8e3;
+pub(crate) const REFERENCE_HZ: f64 = 8e3;
 /// One offset in this many goes on after the first look.
 const PASSED: usize = 8;
 /// The best offsets after all stretches, whose code phases are weighed closely.
@@ -163,7 +163,7 @@ const B1I_STAGES: [&[u8]; 63] = [
 /// Galileo's E1-B and E1-C codes 1–36, 512 bytes each, the first chip in the highest bit (OS SIS ICD 2.3, annex C,
 /// © European Union 2026). They follow no formula.
 const E1_CODES: &[u8] = include_bytes!("galileo_e1.bin");
-const E1_CHIPS: usize = 4092;
+pub(crate) const E1_CHIPS: usize = 4092;
 
 /// Phase difference and truncation point of B1C's pilot codes for satellites 19–46 (BDS-SIS-ICD-B1C-1.0, table 5-3).
 const B1C_PILOT: [(usize, usize); 28] = [
@@ -409,7 +409,7 @@ fn to_rate(iq: &[Complex32], fs: f64, offset_hz: f64, planner: &mut FftPlanner<f
 
 /// The conjugate spectrum of a code repeating every `n` samples, the chips of 0 as +1, as far as `BAND_HZ`; the power of
 /// all of it, the part beyond included, is 1.
-fn code_spectrum(chips: &[u8], n: usize, boc: bool, planner: &mut FftPlanner<f32>) -> Vec<Complex32> {
+pub(crate) fn code_spectrum(chips: &[u8], n: usize, boc: bool, planner: &mut FftPlanner<f32>) -> Vec<Complex32> {
     let len = chips.len();
     let mut d: Vec<Complex32> = chips.iter().map(|&c| Complex32::new((1.0 - 2.0 * c as f32) / len as f32, 0.0)).collect();
     planner.plan_fft_forward(len).process(&mut d);
@@ -432,6 +432,22 @@ type Stretch = [Vec<Vec<Complex32>>; 2];
 
 /// A system's satellites with their carriers from `lo` to `hi` Hz off L1.
 fn find(s: &Search, x: &[Complex32], lo: f64, hi: f64, planner: &mut FftPlanner<f32>) -> Vec<Satellite> {
+    place(s, x, lo, hi, planner).into_iter().map(|(s, _)| s).collect()
+}
+
+/// The least of L1 that `galileo` takes.
+pub(crate) const GALILEO_SPAN_S: f64 = 0.1;
+
+/// Galileo's satellite `prn` in `GALILEO_SPAN_S` of L1 at `FS`, with its carrier from `lo` to `hi` Hz off, and where its codes
+/// start: samples from the first. For a caller that follows it and so sees by itself whether it is there: noise passes for one
+/// once in some hundred calls. `thorough` takes four times as long and finds most of them from 34 dB-Hz, else it takes 37.
+pub(crate) fn galileo(x: &[Complex32], prn: u8, lo: f64, hi: f64, thorough: bool, planner: &mut FftPlanner<f32>) -> Option<(Satellite, f64)> {
+    let (stretches, first, least_ratio) = if thorough { (22, 22, 2.0) } else { (11, 4, 2.4) };
+    place(&Search { prns: prn as i16..=prn as i16, stretches, first, least_ratio, ..GALILEO }, x, lo, hi, planner).pop()
+}
+
+/// The same as `find`, each with the start of its code.
+fn place(s: &Search, x: &[Complex32], lo: f64, hi: f64, planner: &mut FftPlanner<f32>) -> Vec<(Satellite, f64)> {
     let len = s.coherent * s.n;
     // half a bin of a stretch's FFT
     let step = FS / len as f64 / 2.0;
@@ -513,7 +529,7 @@ fn find(s: &Search, x: &[Complex32], lo: f64, hi: f64, planner: &mut FftPlanner<
             // what the band cut off, and what other codes of the satellite carry
             let heard = codes[0].iter().map(|c| c.norm_sqr()).sum::<f32>() * s.share / codes.len() as f32;
             let cn0_db = 10.0 * (w.snr.max(1e-6) / heard / (len as f64 / FS) as f32).log10();
-            found.push(Satellite { system: s.system, prn, cn0_db, offset_hz: w.f as f32 });
+            found.push((Satellite { system: s.system, prn, cn0_db, offset_hz: w.f as f32 }, w.tau));
         }
     }
     found

@@ -1,10 +1,11 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbs, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_ssb, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GalileoDemo, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbs, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_ssb, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
 import { HYDROGEN_HZ } from "../hydrogen.ts";
+import { GALILEO_HZ } from "../galileo.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { dvbsRate, isDvbs } from "../dvbs.ts";
 import { msg } from "../i18n.ts";
@@ -27,7 +28,7 @@ import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { faxCharts, geosatPictures, meteorPass, sondesHeard, sstvPictures } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, HydrogenProfile, NavtexSummary, SafetynetSummary, SarsatSummary, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
+import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, GalileoReport, HamsSummary, HfdlSummary, HydrogenProfile, NavtexSummary, SafetynetSummary, SarsatSummary, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -857,6 +858,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -946,6 +948,7 @@ function sense(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1041,6 +1044,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1097,6 +1101,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1144,6 +1149,7 @@ function startDmr(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1195,6 +1201,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1243,6 +1250,7 @@ function startMeteor(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
@@ -1296,6 +1304,7 @@ function startGeosat(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1348,6 +1357,7 @@ function startPicture(freqHz: number, fm: boolean) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1410,6 +1420,7 @@ function startVdl2(channels: number[]) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1453,6 +1464,7 @@ function startAcars(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1507,6 +1519,7 @@ function startHfdl(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1565,6 +1578,7 @@ function startAero(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1618,6 +1632,7 @@ function startTimecode(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1671,6 +1686,7 @@ function startNavtex(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1724,6 +1740,7 @@ function startSafetynet(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1778,6 +1795,7 @@ function startFax(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1834,6 +1852,7 @@ function startHams(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1927,6 +1946,7 @@ function startSstv(freqHz: number, moreHz?: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1983,6 +2003,7 @@ function startDsc(freqHz: number) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -2037,6 +2058,7 @@ function startSarsat(freqHz: number) {
   stopSarsat(false, false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -2090,6 +2112,7 @@ function startHydrogen() {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false, false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -2114,6 +2137,62 @@ function stopHydrogen(resume = true, announce = true) {
   hydrogenListener?.free();
   hydrogenListener = null;
   if (announce) post({ type: "hydrogenListening", freqHz: null });
+  untune(resume);
+}
+
+let galileoTimer: ReturnType<typeof setInterval> | null = null;
+let galileoDemo: GalileoDemo | null = null;
+
+/** Galileo's satellites as they come, signed by a made-up operator whose keys only the demo takes for real. */
+function startGalileo() {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false);
+  stopAero(false);
+  stopTimecode(false);
+  stopNavtex(false);
+  stopSafetynet(false);
+  stopFax(false);
+  stopHams(false);
+  stopSstv(false);
+  stopDsc(false);
+  stopSarsat(false);
+  stopTrails(false);
+  stopHydrogen(false);
+  stopGalileo(false, false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  stopGeosat(false);
+  stopPicture(false);
+  tuneTo(GALILEO_HZ, 2_048_000);
+  const g = new GalileoDemo(2_048_000, Date.now() / 1000);
+  galileoDemo = g;
+  post({ type: "galileoListening", freqHz: GALILEO_HZ });
+  let last = performance.now();
+  galileoTimer = setInterval(() => {
+    // what a slow computer or a sleeping tab leaves behind comes later: a satellite doesn't jump
+    const seconds = Math.min(0.5, (performance.now() - last) / 1000);
+    last += seconds * 1000;
+    const cs8 = g.next(Math.round(seconds * 2_048_000));
+    g.push(aired(cs8, 2_048_000, GALILEO_HZ));
+    post({ type: "galileo", report: g.report() as GalileoReport });
+  }, 250);
+}
+
+function stopGalileo(resume = true, announce = true) {
+  if (!galileoTimer) return;
+  clearInterval(galileoTimer);
+  galileoTimer = null;
+  galileoDemo?.free();
+  galileoDemo = null;
+  if (announce) post({ type: "galileoListening", freqHz: null });
   untune(resume);
 }
 
@@ -2142,6 +2221,7 @@ function startTrails(freqHz: number) {
   stopSarsat(false);
   stopTrails(false, false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -2195,6 +2275,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
@@ -2340,6 +2421,7 @@ async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio,
   stopSarsat(false);
   stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
@@ -2482,6 +2564,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "hydrogen") startHydrogen();
   else if (m.type === "stopTrails") stopTrails(true, false);
   else if (m.type === "stopHydrogen") stopHydrogen(true, false);
+  else if (m.type === "galileo") startGalileo();
+  else if (m.type === "stopGalileo") stopGalileo(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
@@ -2522,6 +2606,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopSarsat(false);
     stopTrails(false);
   stopHydrogen(false);
+  stopGalileo(false);
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);

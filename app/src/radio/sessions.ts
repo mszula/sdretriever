@@ -3,7 +3,7 @@
 // signals, NAVTEX, SafetyNET, the calls of ships, weather charts, distress beacons, meteors, radio amateurs and their
 // pictures. A radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder is added here,
 // for all radios.
-import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, GeosatListener, HamsListener, HfdlListener, HydrogenListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, GalileoListener, GeosatListener, HamsListener, HfdlListener, HydrogenListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { dvbsRate, isDvbs } from "../dvbs.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -42,6 +42,7 @@ import type {
   SarsatSummary,
   Sonde,
   TimecodeSummary,
+  GalileoReport,
   HydrogenProfile,
   TrailsNews,
   ToRadio,
@@ -52,6 +53,7 @@ import type {
 import type { RdsClient } from "./rds-client.ts";
 import { DECODER_FS, PULSE_RMS, TARGET_RMS, type Band, type Place, type Rates, type Tuning } from "./reception.ts";
 import { HYDROGEN_HZ } from "../hydrogen.ts";
+import { GALILEO_HZ } from "../galileo.ts";
 
 /** What tells the app that a session of each kind is on, and where, or that it ended (null). */
 export const STATE = {
@@ -76,6 +78,7 @@ export const STATE = {
   sarsat: (freqHz: number | null): FromRadio => ({ type: "sarsatListening", freqHz }),
   trails: (freqHz: number | null): FromRadio => ({ type: "trailsListening", freqHz }),
   hydrogen: (freqHz: number | null): FromRadio => ({ type: "hydrogenListening", freqHz }),
+  galileo: (freqHz: number | null): FromRadio => ({ type: "galileoListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
   geosat: (freqHz: number | null): FromRadio => ({ type: "geosatListening", freqHz }),
@@ -108,6 +111,7 @@ export const STOPS = {
   stopSarsat: "sarsat",
   stopTrails: "trails",
   stopHydrogen: "hydrogen",
+  stopGalileo: "galileo",
   stopAis: "ais",
   stopMeteor: "meteor",
   stopGeosat: "geosat",
@@ -375,6 +379,30 @@ function sensingWpan(freqHz: number, fs: number, { post, ism }: Kit): Session {
   };
 }
 
+/** Galileo's satellites, followed without a break. L1 in the middle: their signal has nothing there, where the radio has its
+ *  own spike. */
+function galileo({ clock }: Extract<ToRadio, { type: "galileo" }>, { post }: Kit): Session {
+  let g: GalileoListener | null = null;
+  return {
+    kind: "galileo",
+    tuning: () => ({ fs: DAB_FS, centerHz: GALILEO_HZ, rms: TARGET_RMS, bursts: false }),
+    begin({ fs }) {
+      // the stream had to start over: the satellites are somewhere else in it
+      if (g) return g.interrupted();
+      g = new GalileoListener(fs);
+      post(STATE.galileo(GALILEO_HZ));
+    },
+    push: (b) => g?.push(b, clock ? Date.now() / 1000 : undefined),
+    report() {
+      if (g) post({ type: "galileo", report: g.report() as GalileoReport });
+    },
+    free() {
+      g?.free();
+      g = null;
+    },
+  };
+}
+
 /** The hydrogen line: 2 s with it above the middle of the band, then 2 s with it as far below, and again. At 2.4 MS/s both
  *  places hold every speed that the profile shows (hydrogen.rs). */
 const HYDROGEN = { fs: 2_400_000, asideHz: 600e3, seconds: 2, filterHz: 2.5e6 };
@@ -541,6 +569,8 @@ export function sessionFor(m: Asked, kit: Kit): Session {
       });
     case "hydrogen":
       return hydrogen(kit);
+    case "galileo":
+      return galileo(m, kit);
     // both channels, the frequency halfway between them
     case "ais":
       return decoding(kit, "ais", m.freqHz, {

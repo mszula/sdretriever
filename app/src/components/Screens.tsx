@@ -66,6 +66,7 @@ import { SynopSection } from "./Synop.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
+import { GalileoSection } from "./Galileo.tsx";
 import { HydrogenSection } from "./Hydrogen.tsx";
 import { GeosatSection } from "./Geosat.tsx";
 import { PassesSection } from "./Passes.tsx";
@@ -918,6 +919,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
           />
         </Part>
       )}
+      <GalileoSection />
       {(live.length > 0 || saved.length > 0 || balloonShots > 0) && (
         <Part title={tr("Radiosondes")}>
           <Rows

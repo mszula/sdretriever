@@ -109,6 +109,7 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | Orbcomm | 137.2-137.8 | satellite number, packets | `orbcomm.rs`, `psk.rs` | R H | synthetic |
 | Iridium | 1616-1626.5 | ring alerts: satellite, beams, height; pages counted (no phone identities or beam positions) | `iridium.rs`, modelled on gr-iridium and iridium-toolkit | H R | synthetic |
 | GPS, Galileo, BeiDou, GLONASS, QZSS, SBAS | 1575.42, 1561.098, 1598-1605.4 | the satellites in view and how well each is heard (never a position) | `gnss.rs`, after IS-GPS-200, Galileo's OS SIS ICD and the other systems' specifications | H R | synthetic |
+| Galileo's signatures (OSNMA) | 1575.42 | whether Galileo's satellites are the real ones: the signatures of their orbits, clocks and time, checked with Galileo's public key (never a position) | `galileo.rs`, `osnma.rs`, after Galileo's OS SIS ICD, OSNMA SIS ICD and OSNMA Receiver Guidelines | R H | synthetic, the guidelines' test vectors |
 | GNSS jammers | 1164-1300, 1559-1610 | a sweep across a satellite navigation band: its span and rhythm | `chirp.rs` | H R | synthetic |
 
 ### Voice networks, ships and amateur radio

@@ -3979,6 +3979,69 @@ impl HydrogenListener {
     }
 }
 
+/// Whether Galileo's satellites are the real ones (galileo.rs), from a stream at `fs` with 1575.42 MHz in its middle.
+#[wasm_bindgen]
+pub struct GalileoListener(crate::galileo::Listener);
+
+#[wasm_bindgen]
+impl GalileoListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64) -> Self {
+        Self(crate::galileo::Listener::new(fs, crate::osnma::Trust::galileo()))
+    }
+
+    /// `now_unix`: the computer's clock, seconds, if what comes is on air now.
+    pub fn push(&mut self, cs8: &[u8], now_unix: Option<f64>) {
+        self.0.push(&cs8_to_complex(cs8), now_unix);
+    }
+
+    pub fn interrupted(&mut self) {
+        self.0.interrupted();
+    }
+
+    pub fn report(&self) -> Result<JsValue, JsValue> {
+        self.0.report().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's Galileo: satellites on air at `fs` from `now_unix` on, and a listener that takes their made-up operator for the
+/// real one. Nothing else in the app does.
+#[wasm_bindgen]
+pub struct GalileoDemo {
+    on_air: crate::galileo::Transmitter,
+    listener: crate::galileo::Listener,
+    fs: f64,
+    /// The computer's time at the end of what was pushed.
+    now: f64,
+}
+
+#[wasm_bindgen]
+impl GalileoDemo {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, now_unix: f64) -> Self {
+        let sky = [(7, 45.0, 2_300.0, -0.5), (11, 42.0, -1_600.0, 0.3), (19, 43.5, 400.0, 0.1), (30, 40.0, -2_900.0, 0.4)];
+        let gst = crate::osnma::galileo_time(now_unix);
+        let operator = crate::osnma::Operator::new("demo", &sky.map(|s| s.0), gst);
+        let air = sky.map(|(prn, cn0_db, offset_hz, drift_hz_s)| crate::galileo::OnAir { prn, cn0_db, offset_hz, drift_hz_s, delay_s: 0.07 + 6e-4 * prn as f64 });
+        let listener = crate::galileo::Listener::new(fs, operator.trust());
+        Self { on_air: crate::galileo::Transmitter::new(operator, &air, gst, fs, 1, gst as u64), listener, fs, now: now_unix.floor() }
+    }
+
+    /// The next `samples` as cs8.
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        self.on_air.next(samples).iter().flat_map(|v| [v.re, v.im]).map(|v| (v * 24.0).round().clamp(-127.0, 127.0) as i8 as u8).collect()
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) {
+        self.now += cs8.len() as f64 / 2.0 / self.fs;
+        self.listener.push(&cs8_to_complex(cs8), Some(self.now));
+    }
+
+    pub fn report(&self) -> Result<JsValue, JsValue> {
+        self.listener.report().serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
 /// The noise of a radio at `center_hz` with the hydrogen of two arms of the Milky Way in it, as cs8, for the demo.
 #[wasm_bindgen]
 pub fn synth_hydrogen(fs: f64, center_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
