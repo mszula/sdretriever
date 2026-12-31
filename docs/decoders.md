@@ -74,8 +74,9 @@ How each works: [decoders/wifi-bluetooth.md](decoders/wifi-bluetooth.md).
 |---|---|---|---|---|---|
 | Wi-Fi | 2400, 5000 | networks (SSID from beacons), security, channels | `wifi.rs`, `wifi_ofdm.rs` | H | air |
 | BLE | 2402-2480 | devices, manufacturer, Find My, what sensors measure | `ble.rs`, `ble_sensors.rs` | H | air; most sensors on published or synthetic packets |
+| BLE extended advertising, long range | 2402-2480 | public audio broadcasts (Auracast): name, encrypted or not, quality (never the sound); drones | `ble_ext.rs`, `ble_coded.rs` | H | synthetic; the long-range code on the specification's sample data |
 | Bluetooth Classic | 2402-2480 | connections: part of the address, channels, call, music or data (never the content) | `btc.rs` | H | air; calls synthetic |
-| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | `remote_id.rs` from Wi-Fi beacons and Bluetooth LE | H | synthetic |
+| Drones (Remote ID) | 2400, 5000 | serial number, type, position, height, speed; the operator's place and registration | `remote_id.rs` from Wi-Fi beacons and Bluetooth LE, long range too | H | synthetic |
 
 ### Aviation, satellites and radars
 

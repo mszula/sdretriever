@@ -112,7 +112,7 @@ export function App() {
     content = (
       <>
         <ScreenHeader id={page} />
-        <ScreenSummary id={page} entries={mine} drones={dronesOf(entries)} devices={devices} selected={selected} />
+        <ScreenSummary id={page} entries={mine} drones={dronesOf(entries, devices.map((x) => x.d))} devices={devices} selected={selected} />
         {mine.length > 0 && <More title={tr("All signals ({n})", { n: mine.length })}>{list(mine, false)}</More>}
       </>
     );

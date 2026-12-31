@@ -1,10 +1,13 @@
 // Listening for 433/868/915 MHz devices: raw IQ from the radio worker, in pieces of 6 s with 2 s overlap (a
 // message on the seam is not lost), through rtl_433 at the frequency asked for, LoRa across the whole stretch, and
 // Wireless M-Bus meters, Z-Wave networks, Sigfox devices, ExpressLRS links and aircraft on ADS-L when their channels are
-// in it. In 2.4 GHz: Zigbee, Thread and Bluetooth Classic in whole stretches, one at a time.
+// in it. In 2.4 GHz: Zigbee, Thread, Bluetooth Classic, and Bluetooth LE's audio broadcasts and drones, in whole
+// stretches, one at a time.
 // Its own worker, so decoding never holds up the USB transfers.
-import init, { adsl_scan, btc_scan, elrs_scan, ism_cu8, lora_scan, meter_scan, sigfox_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { adsl_scan, ble_scan, btc_scan, elrs_scan, ism_cu8, lora_scan, meter_scan, sigfox_scan, wpan_scan, zwave_scan } from "../dsp/pkg/sdretriever_dsp.js";
+import { auracastEvents } from "../auracast.ts";
 import { btcEvents } from "../btc.ts";
+import { droneEvents } from "../drones.ts";
 import { elrsEvents, elrsKnown, elrsSpans } from "../elrs.ts";
 import { adslEvents } from "../gliders.ts";
 import { cutShort, loraEvents, loraSpan } from "../lora.ts";
@@ -13,7 +16,7 @@ import { PULSES } from "../pulses.ts";
 import { sigfoxEvents, sigfoxKey, sigfoxSpans } from "../sigfox.ts";
 import { wpanEvents } from "../zigbee.ts";
 import { zwaveEvents } from "../zwave.ts";
-import type { AdslReport, BtcReport, ElrsReport, IsmEvent, LoraPacket, MeterTelegram, SigfoxReport, WpanReport, ZwaveReport } from "./protocol.ts";
+import type { AdslReport, BleReport, BtcReport, ElrsReport, IsmEvent, LoraPacket, MeterTelegram, SigfoxReport, WpanReport, ZwaveReport } from "./protocol.ts";
 import { decode433, deviceKey, eventSeconds, type Rtl433Event } from "./rtl433.ts";
 
 export type ToIsm =
@@ -157,6 +160,8 @@ async function searchWpan(m: Extract<ToIsm, { type: "wpan" }>) {
     if (r) events = wpanEvents(r, m.centerHz, m.atS);
     const b = btc_scan(m.data, m.sampleRate, m.centerHz) as BtcReport | null;
     if (b) events = [...events, ...btcEvents(b, m.atS)];
+    const l = ble_scan(m.data, m.sampleRate, m.centerHz) as BleReport | null;
+    if (l) events = [...events, ...auracastEvents(l, m.atS), ...droneEvents(l, m.atS)];
   } catch (e) {
     // the monitor waits for an answer before it goes on
     console.error("Zigbee and Bluetooth search failed", e);

@@ -541,8 +541,9 @@ export type NbiotCell = {
 
 /** One Bluetooth LE advertiser (`ble::Device`); names for the numbers are in ble.ts. */
 export type BleDevice = {
+  /** Empty when it advertises without one. */
   address: string;
-  address_kind: "public" | "static" | "rpa" | "nrpa" | "random";
+  address_kind: "public" | "static" | "rpa" | "nrpa" | "random" | "none";
   packets: number;
   pdu_types: Record<string, number>;
   category: string;
@@ -571,6 +572,24 @@ export type BleDevice = {
   drone?: Drone | null;
   /** What a sensor put in its advertisement, as BTHome, Xiaomi's MiBeacon, ATC, pvvx or Ruuvi write it. */
   sensor?: { format: "bthome" | "mibeacon" | "atc" | "pvvx" | "ruuvi"; encrypted: boolean; readings: { what: string; value: number }[] } | null;
+  /** The four absent from results saved before extended advertising was read. */
+  broadcast?: BleBroadcast | null;
+  /** Heard in the long-range radio (LE Coded). */
+  long_range?: boolean;
+  /** Where it last said something, 0–39. */
+  channel?: number;
+  snr_db?: number;
+};
+
+/** A public audio broadcast, from its announcement (`ble_ext::Broadcast`). */
+export type BleBroadcast = {
+  id: number | null;
+  name: string | null;
+  /** null: the public announcement, which says it, was not heard. */
+  encrypted: boolean | null;
+  /** 16 or 24 kHz, and 48 kHz. */
+  standard: boolean;
+  high: boolean;
 };
 
 /** What a drone broadcasts about itself (`remote_id::Drone`). */
@@ -709,8 +728,9 @@ export type ModeAc = {
 /** What one capture showed on Mode S (`adsb::Report`); tracking hears no replies to modes A and C. */
 export type AdsbReport = { frames: number; seconds: number; aircraft: Aircraft[]; mode_ac?: ModeAc[] };
 
-/** What one capture of a Bluetooth LE advertising channel showed (`ble::Report`). */
-export type BleReport = { packets: number; channels: number[]; seconds: number; devices: BleDevice[]; radios: number };
+/** What one capture of a Bluetooth LE advertising channel, or of many channels, showed (`ble::Report`). `follows`: the
+ *  channels where its advertisements go on; absent from results saved before extended advertising was read. */
+export type BleReport = { packets: number; channels: number[]; follows?: number[]; seconds: number; devices: BleDevice[]; radios: number };
 
 /** An access point from its beacons (`wifi::Network`). */
 export type WifiNetwork = {
@@ -1830,6 +1850,8 @@ export type Identified = {
   wpan: WpanReport | null;
   /** The same: Bluetooth Classic hops over the whole band. */
   btc: BtcReport | null;
+  /** The same: only the public audio broadcasts and the drones of the Bluetooth LE heard in the capture. */
+  announced: BleReport | null;
   zwave: ZwaveReport | null;
   sigfox: SigfoxReport | null;
   elrs: ElrsReport | null;
@@ -1866,8 +1888,8 @@ export type Identified = {
   width_hz?: number | null;
   /** What the features said (only the parts the app looks at). */
   features?: { width_hz: number; envelope: { duty: number } };
-  /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's and Bluetooth Classic's too, as the same kind
-   *  of device message), added by the analysis worker. */
+  /** rtl_433's messages (LoRa's, the meters', ADS-L's, Z-Wave's, Zigbee's, Bluetooth Classic's, Auracast's and Remote
+   *  ID's in Bluetooth too, as the same kind of device message), added by the analysis worker. */
   ism?: IsmEvent[] | null;
   /** From the decoder that read the target, when it demodulates (not from pulse captures). */
   constellation?: Constellation | null;

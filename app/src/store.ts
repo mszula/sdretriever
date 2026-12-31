@@ -13,7 +13,10 @@ import { Geo, type GeoState, type Position } from "./geo.ts";
 import { GpsSerial, type GpsState } from "./gps.ts";
 import { classLabel, evidenceText } from "./classes.ts";
 import { DECODED } from "./confirmed.ts";
+import { isAuracast } from "./auracast.ts";
+import { bleChannelHz, followHz } from "./ble-channels.ts";
 import { isBtc } from "./btc.ts";
+import { isDrone } from "./drones.ts";
 import { isGlider } from "./gliders.ts";
 import { cardAndBeside, ismIdentity, ismModel } from "./ism.ts";
 import { isLora, mergeMessage } from "./lora.ts";
@@ -181,6 +184,10 @@ const NR = { sampleRate: 20_000_000, seconds: 0.17, filterHz: 20e6 };
 /** 3G: a capture of one carrier, long enough for what a cell says of itself to come round (up to 640 ms, a repeat in
  *  case one part is lost). */
 const UMTS = { sampleRate: 8_000_000, seconds: 1.3, widthHz: 4.5e6, filterHz: 5e6 };
+/** Bluetooth LE's advertisements that go on on other channels (Bluetooth 5): a capture wide enough for ten channels, after
+ *  the narrow one that heard them begin. Each time they go on on another of 37, so a quarter of them are in it: of a
+ *  broadcast that comes every tenth of a second a second all but surely has one. */
+const BLE_FOLLOW = { sampleRate: 20_000_000, seconds: 1, widthHz: 1e6, filterHz: 20e6 };
 /** How long a carrier that would not give its SIB1 waits before the next capture of its own. */
 const LTE_RETRY_MS = 600_000;
 /** Navigation satellites lie under the noise, where the sweep finds nothing, so a radio whose scan covers one of their
@@ -2175,6 +2182,7 @@ class Store {
             if (!known) void this.log({ at, kind: "device", emitterId: sn.emitterId, freq: heardHz(ev, sn), name: deviceName(ev), family: deviceFamily(ev) });
           }
         }
+        this.tell(alertsIn({ ism: m.events }, Date.now()), undefined, sn.freqHz);
         devices.sort((a, b) => b.last - a.last);
         const next = { ...sn, devices, messages: sn.messages + m.events.length, seconds: m.seconds };
         this.set({ sensing: next });
@@ -2665,6 +2673,11 @@ class Store {
     return { centerHz: carrierHz, sampleRate: UMTS.sampleRate, seconds: UMTS.seconds, targets: [{ ...t, freqHz: carrierHz, widthHz: UMTS.widthHz }], filterHz: UMTS.filterHz, carrierKhz: Math.round(carrierHz / 1e3) };
   }
 
+  /** How the advertisements heard on one channel of Bluetooth LE go on. */
+  private bleJob(t: CaptureTarget, centerHz: number, channelHz: number): CapturePlan {
+    return { centerHz, sampleRate: BLE_FOLLOW.sampleRate, seconds: BLE_FOLLOW.seconds, targets: [{ ...t, freqHz: channelHz, widthHz: BLE_FOLLOW.widthHz }], filterHz: BLE_FOLLOW.filterHz };
+  }
+
   /** A block too wide for one capture, in a band 5G uses in such blocks: captures side by side, each looking at its own
    *  part of it. */
   private nrBlockJobs(t: CaptureTarget): CapturePlan[] {
@@ -2977,9 +2990,14 @@ class Store {
     for (const r of results)
       for (const c of r.lte)
         if (c.cells.length && !c.cell?.sib1) this.captureCell(r, c.freq_hz, (t) => this.lteJob({ ...t, widthHz: c.occupied_hz || 9e6 }, c.freq_hz, c.cell));
+    // Bluetooth LE that only said where it goes on
+    for (const r of results) {
+      const centerHz = r.ble && followHz(r.ble);
+      if (centerHz) this.captureCell(r, centerHz, (t) => this.bleJob(t, centerHz, bleChannelHz(r.ble!.channels[0])));
+    }
   }
 
-  /** One more capture, for a cell of its own, unless it had one lately. */
+  /** One more capture, for a cell of its own (or where an advertisement goes on), unless it had one lately. */
   private captureCell(r: Identified, hz: number, plan: (t: CaptureTarget) => CapturePlan) {
     const k = Math.round(hz / 1e3);
     if (Date.now() - (this.lteTried.get(k) ?? 0) < LTE_RETRY_MS) return;
@@ -5122,13 +5140,13 @@ export function skyOf(snap: Snapshot, saved: AdsbHeard | undefined): Aircraft[] 
 }
 
 /** Where a device was heard: the monitor in 2.4 GHz goes over the whole band, so its messages say. */
-const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) ? Number(ev.freq) * 1e6 : sn.freqHz);
+const heardHz = (ev: IsmEvent, sn: Sensing) => (isWpan(ev) || isBtc(ev) || isAuracast(ev) || isDrone(ev) ? Number(ev.freq) * 1e6 : sn.freqHz);
 
 /** The group a device belongs to, which gives its line in the journal the ink. */
-const deviceFamily = (ev: IsmEvent) => (isGlider(ev) ? "aviation" : isBtc(ev) ? "wifi" : "data");
+const deviceFamily = (ev: IsmEvent) => (isGlider(ev) || isDrone(ev) ? "aviation" : isBtc(ev) || isAuracast(ev) ? "wifi" : "data");
 
 export function deviceName(ev: IsmEvent): string {
-  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isElrs(ev) || isBtc(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
+  if (isLora(ev) || isMeter(ev) || isWpan(ev) || isZwave(ev) || isSigfox(ev) || isElrs(ev) || isBtc(ev) || isAuracast(ev) || isDrone(ev) || isGlider(ev)) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(" ");
   if (ev.model === PULSES) return [ismModel(ev), ismIdentity(ev)].filter(Boolean).join(", ");
   return [ev.model, ev.id, ev.channel !== undefined ? tr("channel {n}", { n: String(ev.channel) }) : null].filter((v) => v !== undefined && v !== null).join(" ");
 }

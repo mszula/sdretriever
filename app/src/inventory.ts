@@ -10,6 +10,7 @@ import { addAcars } from "./acars.ts";
 import { addHfdl } from "./hfdl.ts";
 import { addTimecode } from "./timecode.ts";
 import { mergeAircraft, type AdsbHeard } from "./aircraft.ts";
+import { mergeBle } from "./ble-channels.ts";
 import { keepRds, mergePages, mergeRds, mergeWeather, type HeardBulletin, type HeardPage } from "./bulletins.ts";
 import { mergeDsc, type DscHeard, type DscSaved } from "./dsc.ts";
 import { mergeArgos, type ArgosHeard } from "./argos.ts";
@@ -252,6 +253,8 @@ const MAX_PLACES = 200;
 const PLACE_EVERY_MS = 5 * 60_000;
 const PLACE_EVERY_M = 50;
 const SAVE_EVERY_MS = 10_000;
+/** A capture of Bluetooth LE this soon after another was made to hear how its advertisements go on. */
+const BLE_FOLLOWS_MS = 60_000;
 
 type Schema = {
   emitters: { key: number; value: Emitter; indexes: { freq: number } };
@@ -750,7 +753,12 @@ export class Inventory {
     else e.identity = { ...old!, at: now, v: RECOGNITION_VERSION, ...(confirmed !== null ? { confirmed } : {}) };
     const warnings = mergePages(old?.lte?.broadcasts, more.broadcasts, now);
     if (e.identity.lte && warnings.length) e.identity.lte = { ...e.identity.lte, broadcasts: warnings };
-    if (ble?.devices.length) e.identity.ble = { ...ble, at: now };
+    if (ble?.devices.length) {
+      const heard = { ...ble, at: now };
+      const before = e.identity.ble;
+      // a capture made right after another, to hear how its advertisements went on, adds to it
+      e.identity.ble = before && now - before.at < BLE_FOLLOWS_MS && ble.channels.some((ch) => ch < 37) ? mergeBle(before, heard) : heard;
+    }
     if (adsb?.aircraft.length || adsb?.mode_ac?.length) e.identity.adsb = mergeAircraft(e.identity.adsb, adsb, now);
     if (tetra) e.identity.tetra = tetra;
     if (dect?.bases.length) e.identity.dect = dect;

@@ -108,7 +108,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
   const canSense =
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "sigfox", "elrs", "btc", "adsl"].includes(identity?.class ?? "") ||
-      // in 2.4 GHz the monitor knows Zigbee and Bluetooth Classic only: no use on what is already known to be something else
+      // in 2.4 GHz the monitor knows Zigbee and Bluetooth only: no use on what is already known to be something else
       (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
@@ -930,7 +930,7 @@ function BleBlock({ ble }: { ble: BleReport & { at: number } }) {
       <ul className="rows">
         {ble.devices.map((d) => (
           <Item
-            key={d.address}
+            key={d.address || `${d.category} ${d.broadcast?.id} ${d.drone?.id}`}
             name={categoryLabel(d.category)}
             facts={bleFacts(d).join("; ")}
             small={joined(d.address, addressKind(d.address_kind), trn(d.packets, "{n} packet", "{n} packets"), `${num(d.level_db)} dBFS`)}

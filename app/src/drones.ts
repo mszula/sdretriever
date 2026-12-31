@@ -1,13 +1,42 @@
 // Drones by their Remote ID (dsp/src/remote_id.rs), which they broadcast in Wi-Fi beacons or over Bluetooth LE:
-// who they are, how they fly and who flies them, in words.
+// who they are, how they fly and who flies them, in words. Those heard in Bluetooth beside another signal, or by the
+// monitor of 2.4 GHz, come as device messages of the shape rtl_433's have.
+import { bleChannelHz } from "./ble-channels.ts";
+import { markAt } from "./gliders.ts";
 import { num, tr } from "./i18n.ts";
 import { compass, formatDistance, offset } from "./locate.ts";
-import type { Drone } from "./radio/protocol.ts";
+import type { Aircraft, BleReport, Drone, IsmDevice, IsmEvent } from "./radio/protocol.ts";
 import type { Entry } from "./signals.ts";
 import { quoted } from "./texts.ts";
 
 type Point = { lat: number; lon: number };
-export type HeardDrone = { key: string; drone: Drone; at: number; entry: Entry };
+/** `entry`: the signal whose card it is on; one heard beside a signal has none. */
+export type HeardDrone = { key: string; drone: Drone; at: number; entry?: Entry };
+
+const REMOTE_ID = "Remote ID";
+
+export const isDrone = (ev: IsmEvent) => ev.model === REMOTE_ID;
+
+/** The drones of a capture or a monitor stretch as device messages. `at` adds the stretch's start (s). What a drone did
+ *  not say leaves no field, so that what it said before stays. */
+export function droneEvents(r: BleReport, at = 0): IsmEvent[] {
+  return r.devices.flatMap((d) => {
+    if (!d.drone) return [];
+    const said = Object.fromEntries(Object.entries(d.drone).filter(([, v]) => v !== null && v !== undefined)) as Partial<Drone>;
+    return [{ ...said, model: REMOTE_ID, at_s: at, id: d.drone.id ?? d.address, freq: bleChannelHz(d.channel ?? 37) / 1e6, snr: Math.round(d.snr_db ?? 0) }];
+  });
+}
+
+/** Back from such a message. */
+export function droneOf(ev: IsmEvent): Drone {
+  const { model: _m, at_s: _a, freq: _f, snr: _s, id, ...said } = ev;
+  const unknown: Drone = { id: null, id_kind: null, kind: 0, status: null, lat: null, lon: null, altitude_m: null, height_m: null, height_over: null, speed_ms: null, climb_ms: null, heading_deg: null };
+  // without a kind the id is only the radio's address
+  return { ...unknown, ...said, id: ev.id_kind ? String(id) : null } as Drone;
+}
+
+/** One with a position, for the map of aircraft. */
+export const droneMark = ({ key, drone }: HeardDrone): Aircraft | null => (drone.lat === null || drone.lon === null ? null : markAt(key, droneName(drone), drone.lat, drone.lon, drone.heading_deg));
 
 export const droneName = (d: Drone): string => (d.id && d.id_kind !== "session" ? tr("Drone {id}", { id: d.id }) : tr("Drone"));
 
@@ -80,18 +109,21 @@ export function droneFacts(d: Drone, home: Point | null): string[] {
   ].filter((s): s is string => !!s);
 }
 
-/** Every drone once, as last heard: one may call over Bluetooth and Wi-Fi at the same time. */
-export function dronesOf(entries: Entry[]): HeardDrone[] {
+/** Every drone once, as last heard: one may call over Bluetooth and Wi-Fi at the same time. `beside`: the devices heard
+ *  beside the signals, some of which are drones. */
+export function dronesOf(entries: Entry[], beside: IsmDevice[] = []): HeardDrone[] {
   const by = new Map<string, HeardDrone>();
-  const add = (drone: Drone | null | undefined, address: string, at: number, entry: Entry) => {
+  const add = (drone: Drone | null | undefined, address: string, at: number, entry?: Entry) => {
     if (!drone) return;
     const key = drone.id ?? address;
     const had = by.get(key);
-    if (!had || at > had.at) by.set(key, { key, drone, at, entry });
+    if (!had || at > had.at) by.set(key, { key, drone, at, entry: entry ?? had?.entry });
+    else had.entry ??= entry;
   };
   for (const e of entries) {
     for (const n of e.identity?.wifi?.networks ?? []) add(n.drone, n.bssid, n.last, e);
     for (const d of e.identity?.ble?.devices ?? []) add(d.drone, d.address, e.identity!.ble!.at, e);
   }
+  for (const d of beside) if (isDrone(d.message)) add(droneOf(d.message), String(d.message.id), d.last);
   return [...by.values()].sort((a, b) => b.at - a.at);
 }
