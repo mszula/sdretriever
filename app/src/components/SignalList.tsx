@@ -8,6 +8,7 @@ import { entryFacts, entryInk, entryName, entrySignature, freqText } from "../na
 import { RADIOS } from "../radio/radios.ts";
 import { shownFreq, type Entry } from "../signals.ts";
 import { store, useStore } from "../store.ts";
+import { NoUsb } from "./NoUsb.tsx";
 import { Rows, type Row } from "./parts.tsx";
 import { Button, Icon, LinkButton, Notice, Progress, Switch, Tag } from "./ui.tsx";
 
@@ -136,6 +137,7 @@ function Mark({ name, label }: { name: "star" | "hide"; label: string }) {
 function Nothing() {
   const snap = useStore();
   const radios = Object.values(snap.radios);
+  if (!snap.usbSupported && !snap.playback && !radios.length) return <NoUsb />;
   return (
     <p className="muted">
       {snap.scanning

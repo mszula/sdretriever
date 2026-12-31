@@ -22,6 +22,7 @@
 .page-head { display: grid; gap: 4px; margin-bottom: 24px; }
 .page-head .sig { flex: none; margin-bottom: 4px; }
 .page-head .muted { max-width: 76ch; }
+.page-head .no-usb { margin: 12px 0; }
 .page-head .acts { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .act-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; }
 .act-head > div:first-of-type { flex: 1 1 240px; }
