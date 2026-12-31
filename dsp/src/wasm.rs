@@ -1122,7 +1122,7 @@ impl Identifier {
             }
             let am = am.filter(|_| drm.is_none() && hfdl.is_none());
             // a voice without a carrier, where nothing else was read
-            let unread = classify::by_features(classification.class) || classification.class == "carrier";
+            let unread = classify::by_features(classification.class) || matches!(classification.class, "carrier" | "am");
             let voices = unread && classify::exists("ssb_voice", center_hz + off) && narrow(*w);
             let ssb = if voices {
                 let nearest = |at: f64| offsets.iter().all(|o| (at - off).abs() <= (at - o).abs());
