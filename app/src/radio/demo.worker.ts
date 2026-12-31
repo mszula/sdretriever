@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -128,6 +128,7 @@ const SCENE: Emitter[] = [
   { mhz: 5180, widthKhz: 18000, db: 24, duty: 0.5 },
   { mhz: 5740, widthKhz: 14000, db: 22, duty: 1 }, // an FPV drone's camera, analogue video in FM
   { mhz: 5900, widthKhz: 9000, db: 20, duty: 0.3 }, // ITS-G5's control channel: cars, a bus, a tram and a traffic light
+  { mhz: 5915, widthKhz: 16500, db: 19, duty: 0.3 }, // C-V2X's channel of 20 MHz: two cars, a lorry and a roadside unit
 ];
 
 const ready = init();
@@ -359,6 +360,10 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // the vehicles on 5.9 GHz, in a capture of their channel at its own rate
   if (fs === 10e6 && Math.abs(5900e6 - centerHz) < 1e3) {
     captured(id, synth_v2x(5900e6 - centerHz, seconds, id), fs, centerHz, 20);
+    return;
+  }
+  if (fs === 20e6 && Math.abs(5915e6 - centerHz) < 1e3) {
+    captured(id, synth_cv2x(5915e6 - centerHz, seconds, id), fs, centerHz, 20);
     return;
   }
   // the FPV camera, in a wide capture (the sweep may put its middle a few MHz off)

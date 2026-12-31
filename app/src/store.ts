@@ -175,9 +175,12 @@ const VOR = { sampleRate: 125_000, seconds: 20 };
 /** Pulse radars: 10 s, of which only the pulses are kept (dsp/src/radar.rs), for what they repeat and two turns of an
  *  approach radar's antenna (4–5 s); at 2.4 MS/s radars a few MHz away stay out. */
 const PULSE = { sampleRate: 2_400_000, seconds: 10 };
-/** V2X (802.11p): a 10 MHz ITS channel at its own rate, half a second for five messages of every vehicle; the filter
- *  keeps the channel's edges. */
+/** V2X: a 10 MHz ITS channel at its own rate, half a second for five messages of every vehicle; the filter keeps the
+ *  channel's edges. */
 const V2X = { sampleRate: 10_000_000, seconds: 0.5, filterHz: 9e6 };
+/** Where C-V2X has one channel of 20 MHz (5905–5925 MHz, in North America and China), all of it at once: a car's message
+ *  may be on any part of it, or across the middle. 802.11p's two channels there are whole in it as well. */
+const CV2X = { centerHz: 5915e6, sampleRate: 20_000_000, seconds: 0.3, filterHz: 20e6 };
 /** ACARS and AIS are read from the narrow captures, analysed about this long after they began. */
 const HEARD_AGO_MS = 3_000;
 /** GSM (narrow carriers in the base station bands): exactly 8 samples a symbol and 2 s, over eight 51-frame
@@ -2917,14 +2920,16 @@ class Store {
     return { centerHz: t.freqHz, sampleRate: PULSE.sampleRate, seconds: PULSE.seconds, targets: [t], pulses: true };
   }
 
-  /** One capture per ITS channel (10 MHz, 5860–5920 MHz), centred on it. */
+  /** One capture per ITS channel (10 MHz, 5860–5900 MHz), centred on it, and one of all 20 MHz above them. */
   private v2xJobs(targets: CaptureTarget[]): CapturePlan[] {
     const by = new Map<number, CaptureTarget[]>();
-    for (const t of targets) {
+    const upper = targets.filter((t) => t.freqHz >= CV2X.centerHz - 10e6);
+    for (const t of targets.filter((t) => !upper.includes(t))) {
       const c = 5860e6 + 10e6 * Math.max(0, Math.min(6, Math.round((t.freqHz - 5860e6) / 10e6)));
       by.set(c, [...(by.get(c) ?? []), t]);
     }
-    return [...by].map(([centerHz, ts]) => ({ centerHz, sampleRate: V2X.sampleRate, seconds: V2X.seconds, targets: ts, filterHz: V2X.filterHz }));
+    const jobs = [...by].map(([centerHz, ts]) => ({ centerHz, sampleRate: V2X.sampleRate, seconds: V2X.seconds, targets: ts, filterHz: V2X.filterHz }));
+    return upper.length ? [...jobs, { ...CV2X, targets: upper }] : jobs;
   }
 
   private vorJob(t: CaptureTarget): CapturePlan {
@@ -5662,7 +5667,7 @@ function isRadar(s: DetectedSignal, e?: Emitter): boolean {
 
 const RADARS = new Set(["radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar"]);
 
-/** What reaches into the ITS channels above Wi-Fi's (5895–5925 MHz): vehicles and roadside units, 802.11p. */
+/** What reaches into the ITS channels above Wi-Fi's (5895–5925 MHz): vehicles and roadside units, by 802.11p or C-V2X. */
 const isV2x = (s: DetectedSignal) => s.freq >= 5850e6 && s.freq <= 5925e6 && s.freq_hi > 5897e6 && s.freq_hi - s.freq_lo >= 1e6;
 
 /** Wide targets in 2.4 GHz get a Wi-Fi capture (beacons decoded); 5 GHz Wi-Fi is OFDM and goes the usual way. */
