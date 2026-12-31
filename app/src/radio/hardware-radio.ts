@@ -642,7 +642,7 @@ class HardwareWorker<D extends Driver> extends RadioWorker<Tuned> {
     const at = await this.tune(t);
     if (this.session !== s) return null;
     const cs8 = new Uint8Array(Math.round(at.fs * seconds) * 2);
-    await this.read(at, filling(cs8));
+    await this.read(at, filling(cs8), at.filterHz);
     this.recent = new Recent(at, cs8.length);
     this.recent.push(cs8);
     return cs8;

@@ -571,6 +571,7 @@ class SoftwareWorker extends RadioWorker<At> {
     try {
       const { dvbt } = await this.device();
       if (s.packets && dvbt) return await this.receive(s, s.packets, dvbt);
+      if (s.stretch) return await this.receiveStretch(s, s.stretch);
       const at = await this.tune(s.tuning());
       if (this.session !== s) return;
       s.begin(at);
@@ -585,6 +586,19 @@ class SoftwareWorker extends RadioWorker<At> {
       if (this.session === s) s.brokeOff?.();
       else this.ended(s);
     }
+  }
+
+  /** A stretch and its search, a round of the loop: the next round makes the next one. */
+  private async receiveStretch(s: Session, { seconds, search }: NonNullable<Session["stretch"]>) {
+    const at = await this.tune(s.tuning());
+    if (this.session !== s) return;
+    s.begin(at);
+    const cs8 = new Uint8Array(Math.round(at.fs * seconds) * 2);
+    const fill = filling(cs8);
+    await this.stream(at, (b) => this.session === s && !!this.usb && fill(b));
+    if (this.session !== s) return;
+    const found = await search(cs8, at);
+    if (this.session === s) post(found);
   }
 
   /** Frees a session that is over, and tells the app (not when the app stopped it, or when one of the same kind replaced

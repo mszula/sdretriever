@@ -27,6 +27,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
 | Radars that see beyond the horizon, on short waves: how wide they sweep and how often | `chirp.rs` | `features` |
 | Meteors, by the echoes of the radar GRAVES on 143.050 MHz (Europe): when, how long, how strong | `trails.rs` | `trails -- FILE.cs8 143 240e3 143.05` |
+| The line of hydrogen on 1420.406 MHz: the profile of its speeds in the direction of the antenna | `hydrogen.rs` | |
 
 The whole airband goes through one transform of 16384 bins, from which each open channel is cut out, so ten of them cost
 hardly more than one. A channel opens on its carrier: a line that holds most of the power around it, which VDL2 has not.
@@ -315,3 +316,14 @@ it makes an echo. On synthetic echoes that die away in 80 ms, 49 of 50 were foun
 all at 30; of those that take 30 ms, 25 at 30 dBHz and 47 at 33. Twenty minutes of noise gave none. Nobody has tried it on
 the air yet. The app counts how long it listened in each hour, so the chart shows echoes an hour also for hours that were
 only partly listened to.
+
+Hydrogen between the stars glows on 1420.406 MHz, moved up or down by how fast it comes or goes, and it is the easiest
+thing beyond the solar system to hear. It is a hill in the noise, a few percent high with a directional antenna and an
+amplifier, and lower than the slopes and ripples of the radio itself. So the radio listens for 2 s with the line 600 kHz
+above the middle of its band, then for 2 s with the line as far below, and again: its own response is the same in both and
+goes away in their ratio, as in radio telescopes (frequency switching). `hydrogen.rs` folds the two together, takes the
+middle one of the 16 bins in each step of 2 km/s, so that a carrier doesn't count, and leaves out moments when a radar or
+a phone is loud. It says it found hydrogen when a hill stands more than six times above the noise of the profile's empty
+ends. The speeds are as seen from here, with the Earth's own motion in them (up to 30 km/s around the Sun, and the Sun's
+20 km/s), because taking it out would need the place and direction of the antenna. Each session is kept with its profile,
+since an antenna turned elsewhere sees other clouds. Checked on synthetic noise only, with a made-up response of the radio.

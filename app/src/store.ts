@@ -59,6 +59,7 @@ import { BESIDE_HZ, joinSstv, MIN_ROWS, received, SSTV_HZ, SSTV_QUIET_S, sstvSto
 import { addSafetynet, SAFETYNET_HZ, SAFETYNET_QUIET_S, safetynetStops, type SafetyMessage } from "./safetynet.ts";
 import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
 import { addTrails, longer, type TrailsHeard } from "./trails.ts";
+import { HYDROGEN_HZ, type HydrogenSaved } from "./hydrogen.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -101,6 +102,7 @@ import type {
   NavtexSummary,
   SafetynetSummary,
   HamsSummary,
+  HydrogenProfile,
   SstvSummary,
   DscSummary,
   SarsatSummary,
@@ -240,6 +242,7 @@ function alive(m: FromRadio): boolean {
     case "dsc":
     case "sarsat":
     case "trails":
+    case "hydrogen":
     case "ais":
     case "tvStatus":
     case "tvVideo":
@@ -270,6 +273,7 @@ function alive(m: FromRadio): boolean {
     case "dscListening":
     case "sarsatListening":
     case "trailsListening":
+    case "hydrogenListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -691,6 +695,17 @@ export type SarsatSession = {
   startedAt: number;
 };
 
+/** Listening for hydrogen; what came goes to the visit (inventory.visit.hydrogen) every minute. */
+export type HydrogenSession = {
+  radio: RadioId;
+  freqHz: number;
+  live: boolean;
+  /** The visit it belongs to, what came so far, and the seconds of listening it was last saved with. */
+  visit: number;
+  heard: { at: number; profile: HydrogenProfile | null };
+  savedS: number;
+};
+
 /** Counting meteors; they go to the visit (inventory.visit.trails) every minute and with every echo. */
 export type TrailsSession = {
   radio: RadioId;
@@ -899,6 +914,7 @@ export type Snapshot = {
   dsc: DscSession | null;
   sarsat: SarsatSession | null;
   trails: TrailsSession | null;
+  hydrogen: HydrogenSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   geosat: GeosatSession | null;
@@ -1068,6 +1084,7 @@ class Store {
     dsc: null,
     sarsat: null,
     trails: null,
+    hydrogen: null,
     ais: null,
     meteor: null,
     geosat: null,
@@ -1399,6 +1416,10 @@ class Store {
       void this.keepTrails(s.trails);
       this.set({ trails: null });
     }
+    if (s.hydrogen?.radio === id) {
+      void this.keepHydrogen(s.hydrogen);
+      this.set({ hydrogen: null });
+    }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1558,6 +1579,7 @@ class Store {
     if (s.dsc?.radio === id) return "dsc";
     if (s.sarsat?.radio === id) return "sarsat";
     if (s.trails?.radio === id) return "trails";
+    if (s.hydrogen?.radio === id) return "hydrogen";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1629,6 +1651,7 @@ class Store {
     if (this.snap.dsc?.radio === id && f !== "dsc") this.endDsc();
     if (this.snap.sarsat?.radio === id && f !== "sarsat") this.endSarsat();
     if (this.snap.trails?.radio === id && f !== "trails") this.endTrails();
+    if (this.snap.hydrogen?.radio === id && f !== "hydrogen") this.endHydrogen();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -2128,6 +2151,24 @@ class Store {
         if (save) next.savedS = m.seconds;
         this.set({ trails: next });
         if (save) void this.keepTrails(next);
+        break;
+      }
+      case "hydrogenListening":
+        if (this.snap.hydrogen?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepHydrogen(this.snap.hydrogen);
+          this.set({ hydrogen: null });
+          this.freed(id);
+        } else this.set({ hydrogen: { ...this.snap.hydrogen, live: true } });
+        break;
+      case "hydrogen": {
+        const h = this.snap.hydrogen;
+        if (h?.radio !== id || !m.profile) break;
+        const next = { ...h, heard: { ...h.heard, profile: m.profile } };
+        const save = m.profile.seconds - h.savedS >= 60;
+        if (save) next.savedS = m.profile.seconds;
+        this.set({ hydrogen: next });
+        if (save) void this.keepHydrogen(next);
         break;
       }
       case "aisListening":
@@ -3376,7 +3417,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.geosat, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.geosat, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.hydrogen, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -4403,6 +4444,42 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- hydrogen ----------
+
+  /** Listens for the hydrogen of the Milky Way; the sweep pauses meanwhile. */
+  listenForHydrogen() {
+    const cur = this.snap.hydrogen;
+    const id = this.takeRadio("hydrogen", HYDROGEN_HZ, cur?.radio);
+    const visit = this.inventory.visit;
+    if (!id || !visit) return;
+    if (cur) {
+      void this.keepHydrogen(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopHydrogen" });
+    }
+    this.set({ hydrogen: { radio: id, freqHz: HYDROGEN_HZ, live: false, visit: visit.id, heard: { at: Date.now(), profile: null }, savedS: 0 } });
+    this.toRadio(id, { type: "hydrogen" });
+  }
+
+  endHydrogen() {
+    const h = this.snap.hydrogen;
+    if (!h) return;
+    this.toRadio(h.radio, { type: "stopHydrogen" });
+    void this.keepHydrogen(h);
+    this.set({ hydrogen: null });
+    this.freed(h.radio);
+  }
+
+  /** The profiles of the visit, the latest first, the one that is being made left out. */
+  hydrogenHeard(): HydrogenSaved[] {
+    return (this.inventory.visit?.hydrogen ?? []).filter((s) => s.at !== this.snap.hydrogen?.heard.at);
+  }
+
+  private async keepHydrogen({ visit, heard: { at, profile } }: HydrogenSession) {
+    if (!profile) return;
+    await this.inventory.saveHydrogen(visit, { at, profile });
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -4934,7 +5011,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.geosat || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.geosat || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.hydrogen || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -5261,6 +5338,7 @@ class Store {
     if (this.snap.dsc) this.endDsc();
     if (this.snap.sarsat) this.endSarsat();
     if (this.snap.trails) this.endTrails();
+    if (this.snap.hydrogen) this.endHydrogen();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

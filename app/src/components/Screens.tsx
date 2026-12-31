@@ -63,6 +63,7 @@ import { SafetyNetSection } from "./SafetyNet.tsx";
 import { TeletypeSection } from "./Teletype.tsx";
 import { TimecodeSection } from "./Timecode.tsx";
 import { MeteorsSection } from "./Trails.tsx";
+import { HydrogenSection } from "./Hydrogen.tsx";
 import { GeosatSection } from "./Geosat.tsx";
 import { PassesSection } from "./Passes.tsx";
 import { AircraftMap } from "./AircraftMap.tsx";
@@ -898,6 +899,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
       <GeosatSection entries={entries} />
       <PassesSection />
       <MeteorsSection />
+      <HydrogenSection />
     </>
   );
 }

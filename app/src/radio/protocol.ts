@@ -120,6 +120,9 @@ export type ToRadio =
   /** Pause the sweep and count meteors, by the echoes of a carrier on `freqHz` that is too far away to be heard itself. */
   | { type: "trails"; freqHz: number }
   | { type: "stopTrails" }
+  /** The hydrogen line: the radio takes turns at two places around it (hydrogen.rs). */
+  | { type: "hydrogen" }
+  | { type: "stopHydrogen" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -263,6 +266,9 @@ export type FromRadio =
   /** Once a second while counting meteors: what is new since the last one. `strip`: columns of the spectrum, a byte for
    *  each of TRAILS_ROWS frequencies (trails.ts). */
   | { type: "trails"; news: TrailsNews; strip: Uint8Array; hearing: boolean; seconds: number }
+  | { type: "hydrogenListening"; freqHz: number | null }
+  /** What came so far; null until the radio was at both places. */
+  | { type: "hydrogen"; profile: HydrogenProfile | null }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -2124,6 +2130,16 @@ export type SarsatBeacon = {
 
 /** dsp/src/sarsat.rs: Summary. Beacons, the latest at the end; times in seconds of the stream. */
 export type SarsatSummary = { beacons: (SarsatBeacon & { hz: number; db: number; bursts: number; first_s: number; last_s: number })[]; bursts: number };
+
+/** dsp/src/hydrogen.rs: Profile. How much the noise rises at each speed of hydrogen, as a share of all of it, the first at
+ *  `from_kms` and `step_kms` apart. Positive goes away from here. */
+export type HydrogenProfile = {
+  seconds: number;
+  from_kms: number;
+  step_kms: number;
+  share: number[];
+  peak: { kms: number; share: number; sigma: number } | null;
+};
 
 /** dsp/src/trails.rs: News. Echoes of meteors, times in seconds of the stream; `gone`: when those began that turned out to
  *  come by the clock, which meteors don't. */

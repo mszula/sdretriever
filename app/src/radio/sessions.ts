@@ -3,7 +3,7 @@
 // signals, NAVTEX, SafetyNET, the calls of ships, weather charts, distress beacons, meteors, radio amateurs and their
 // pictures. A radio runs one at a time (radio-worker.ts), and a new one ends the one before. A new decoder is added here,
 // for all radios.
-import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, GeosatListener, HamsListener, HfdlListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
+import { AcarsListener, AdsbTracker, AeroListener, AisListener, AprsListener, DmrListener, DscListener, FaxListener, GeosatListener, HamsListener, HfdlListener, HydrogenListener, MeteorListener, NavtexListener, SafetynetListener, SarsatListener, SondeListener, SstvListener, TimecodeListener, TrailsListener, Vdl2Listener, VoiceListener } from "../dsp/pkg/sdretriever_dsp.js";
 import { AIRBAND_STREAM } from "../airband.ts";
 import { FAX_HZ } from "../fax.ts";
 import { evenMinuteIn } from "../hams.ts";
@@ -39,6 +39,7 @@ import type {
   SarsatSummary,
   Sonde,
   TimecodeSummary,
+  HydrogenProfile,
   TrailsNews,
   ToRadio,
   TvSystem,
@@ -47,6 +48,7 @@ import type {
 } from "./protocol.ts";
 import type { RdsClient } from "./rds-client.ts";
 import { DECODER_FS, PULSE_RMS, TARGET_RMS, type Band, type Place, type Rates, type Tuning } from "./reception.ts";
+import { HYDROGEN_HZ } from "../hydrogen.ts";
 
 /** What tells the app that a session of each kind is on, and where, or that it ended (null). */
 export const STATE = {
@@ -70,6 +72,7 @@ export const STATE = {
   dsc: (freqHz: number | null): FromRadio => ({ type: "dscListening", freqHz }),
   sarsat: (freqHz: number | null): FromRadio => ({ type: "sarsatListening", freqHz }),
   trails: (freqHz: number | null): FromRadio => ({ type: "trailsListening", freqHz }),
+  hydrogen: (freqHz: number | null): FromRadio => ({ type: "hydrogenListening", freqHz }),
   ais: (freqHz: number | null): FromRadio => ({ type: "aisListening", freqHz }),
   meteor: (freqHz: number | null): FromRadio => ({ type: "meteorListening", freqHz }),
   geosat: (freqHz: number | null): FromRadio => ({ type: "geosatListening", freqHz }),
@@ -101,6 +104,7 @@ export const STOPS = {
   stopDsc: "dsc",
   stopSarsat: "sarsat",
   stopTrails: "trails",
+  stopHydrogen: "hydrogen",
   stopAis: "ais",
   stopMeteor: "meteor",
   stopGeosat: "geosat",
@@ -139,8 +143,8 @@ export type Session = {
   /** Listening: the stream broke off and the radio is opened again. It begins afresh then. */
   brokeOff?(): void;
 
-  /** For what no computer keeps up with: instead of a stream, `seconds` at a time are received whole, each at the next
-   *  `tuning`, and searched before the next. */
+  /** For what no computer keeps up with, or what compares two places: instead of a stream, `seconds` at a time are received
+   *  whole, each at the next `tuning`, and searched before the next. */
   stretch?: { seconds: number; search(cs8: Uint8Array, at: Place): Promise<FromRadio> };
 };
 
@@ -368,6 +372,36 @@ function sensingWpan(freqHz: number, fs: number, { post, ism }: Kit): Session {
   };
 }
 
+/** The hydrogen line: 2 s with it above the middle of the band, then 2 s with it as far below, and again. At 2.4 MS/s both
+ *  places hold every speed that the profile shows (hydrogen.rs). */
+const HYDROGEN = { fs: 2_400_000, asideHz: 600e3, seconds: 2, filterHz: 2.5e6 };
+
+function hydrogen({ post }: Kit): Session {
+  let h: HydrogenListener | null = null;
+  let turn = 0;
+  return {
+    kind: "hydrogen",
+    tuning: () => ({ fs: HYDROGEN.fs, centerHz: HYDROGEN_HZ + (turn++ % 2 ? 1 : -1) * HYDROGEN.asideHz, rms: TARGET_RMS, bursts: false, filterHz: HYDROGEN.filterHz }),
+    begin() {
+      if (h) return;
+      h = new HydrogenListener();
+      post(STATE.hydrogen(HYDROGEN_HZ));
+    },
+    push() {},
+    stretch: {
+      seconds: HYDROGEN.seconds,
+      async search(cs8, at) {
+        h?.push(cs8, at.fs, at.centerHz);
+        return { type: "hydrogen", profile: (h?.profile() as HydrogenProfile | undefined) ?? null };
+      },
+    },
+    free() {
+      h?.free();
+      h = null;
+    },
+  };
+}
+
 /** The session a message asks for. */
 export function sessionFor(m: Asked, kit: Kit): Session {
   const { rates, place } = kit;
@@ -500,6 +534,8 @@ export function sessionFor(m: Asked, kit: Kit): Session {
         make: ({ fs, centerHz }) => new TrailsListener(fs, centerHz, m.freqHz),
         heard: (t) => ({ type: "trails", news: t.news() as TrailsNews, strip: t.strip(), hearing: t.hearing(), seconds: t.seconds() }),
       });
+    case "hydrogen":
+      return hydrogen(kit);
     // both channels, the frequency halfway between them
     case "ais":
       return decoding(kit, "ais", m.freqHz, {

@@ -98,6 +98,7 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | `radar.rs` | H R (R to 1400) | synthetic |
 | Over-the-horizon radars | 3-30 | the width of the sweep and how many a second | `chirp.rs` | R H, Airspy HF+ | synthetic |
 | Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | `trails.rs` | R H, Airspy HF+ | synthetic |
+| Hydrogen of the Milky Way | 1420.4 | how much the noise of the sky rises at each speed of the gas, up to 150 km/s either way | `hydrogen.rs` | R H | synthetic |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | `sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`, modelled on rs1729 | R H | synthetic |
 | Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth; when the next pass comes | `meteor.rs`, `psk.rs`, `ccsds.rs`, `rs.rs`, `msumr.rs`; passes by `orbits.ts` from CelesTrak's elements | R H | synthetic |
 | GOES-R HRIT, Elektro-L LRIT and HRIT, GK-2A LRIT (with a dish) | 1694.1, 1691, 1692.14 | the satellite and the names of its files; pictures of the Earth and texts of the weather service from GOES, pictures from Elektro-L's LRIT | `geosat.rs`, `xrit.rs`, `ccsds.rs`, after CGMS's, NOAA's, Roshydromet's and KMA's descriptions | H R | synthetic |

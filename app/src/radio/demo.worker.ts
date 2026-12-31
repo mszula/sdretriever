@@ -1,9 +1,10 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
+import { HYDROGEN_HZ } from "../hydrogen.ts";
 import { evenMinuteIn } from "../hams.ts";
 import { msg } from "../i18n.ts";
 import { ARGOS } from "../argos.ts";
@@ -24,7 +25,7 @@ import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
 import { faxCharts, geosatPictures, meteorPass, sstvPictures } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, NavtexSummary, SafetynetSummary, SarsatSummary, Sonde, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
+import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, HydrogenProfile, NavtexSummary, SafetynetSummary, SarsatSummary, Sonde, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -788,6 +789,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -867,6 +869,7 @@ function sense(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -961,6 +964,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1016,6 +1020,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1062,6 +1067,7 @@ function startDmr(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1112,6 +1118,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1155,6 +1162,7 @@ function startMeteor(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
@@ -1207,6 +1215,7 @@ function startGeosat(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1258,6 +1267,7 @@ function startPicture(freqHz: number, fm: boolean) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1319,6 +1329,7 @@ function startVdl2(channels: number[]) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1361,6 +1372,7 @@ function startAcars(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1414,6 +1426,7 @@ function startHfdl(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1471,6 +1484,7 @@ function startAero(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1523,6 +1537,7 @@ function startTimecode(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1575,6 +1590,7 @@ function startNavtex(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1627,6 +1643,7 @@ function startSafetynet(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1680,6 +1697,7 @@ function startFax(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1735,6 +1753,7 @@ function startHams(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1827,6 +1846,7 @@ function startSstv(freqHz: number, moreHz?: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1882,6 +1902,7 @@ function startDsc(freqHz: number) {
   stopDsc(false, false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1935,6 +1956,7 @@ function startSarsat(freqHz: number) {
   stopDsc(false);
   stopSarsat(false, false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -1963,6 +1985,58 @@ function stopSarsat(resume = true, announce = true) {
   untune(resume);
 }
 
+let hydrogenTimer: ReturnType<typeof setInterval> | null = null;
+let hydrogenListener: HydrogenListener | null = null;
+
+/** The noise of an antenna pointed at the Milky Way, a second at each of the two places. */
+function startHydrogen() {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false);
+  stopAero(false);
+  stopTimecode(false);
+  stopNavtex(false);
+  stopSafetynet(false);
+  stopFax(false);
+  stopHams(false);
+  stopSstv(false);
+  stopDsc(false);
+  stopSarsat(false);
+  stopTrails(false);
+  stopHydrogen(false, false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  stopGeosat(false);
+  stopPicture(false);
+  tuneTo(HYDROGEN_HZ, 2.4e6);
+  const h = new HydrogenListener();
+  hydrogenListener = h;
+  let turn = 0;
+  post({ type: "hydrogenListening", freqHz: HYDROGEN_HZ });
+  hydrogenTimer = setInterval(() => {
+    const center = HYDROGEN_HZ + (turn++ % 2 ? 600e3 : -600e3);
+    h.push(aired(synth_hydrogen(2.4e6, center, 1, turn), 2.4e6, center), 2.4e6, center);
+    post({ type: "hydrogen", profile: (h.profile() as HydrogenProfile | undefined) ?? null });
+  }, 1000);
+}
+
+function stopHydrogen(resume = true, announce = true) {
+  if (!hydrogenTimer) return;
+  clearInterval(hydrogenTimer);
+  hydrogenTimer = null;
+  hydrogenListener?.free();
+  hydrogenListener = null;
+  if (announce) post({ type: "hydrogenListening", freqHz: null });
+  untune(resume);
+}
+
 let trailsTimer: ReturnType<typeof setInterval> | null = null;
 let trailsListener: TrailsListener | null = null;
 
@@ -1987,6 +2061,7 @@ function startTrails(freqHz: number) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false, false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
@@ -2039,6 +2114,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
@@ -2163,6 +2239,7 @@ async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio,
   stopDsc(false);
   stopSarsat(false);
   stopTrails(false);
+  stopHydrogen(false);
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
@@ -2301,7 +2378,9 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "sarsat") startSarsat(m.freqHz);
   else if (m.type === "stopSarsat") stopSarsat(true, false);
   else if (m.type === "trails") startTrails(m.freqHz);
+  else if (m.type === "hydrogen") startHydrogen();
   else if (m.type === "stopTrails") stopTrails(true, false);
+  else if (m.type === "stopHydrogen") stopHydrogen(true, false);
   else if (m.type === "ais") startAis(m.freqHz, m.around);
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
@@ -2341,6 +2420,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopDsc(false);
     stopSarsat(false);
     stopTrails(false);
+  stopHydrogen(false);
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);

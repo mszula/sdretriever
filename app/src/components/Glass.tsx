@@ -133,6 +133,7 @@ function endOf(snap: Snapshot, id: string): (() => void) | null {
   if (snap.dsc?.radio === id) return () => store.endDsc();
   if (snap.sarsat?.radio === id) return () => store.endSarsat();
   if (snap.trails?.radio === id) return () => store.endTrails();
+  if (snap.hydrogen?.radio === id) return () => store.endHydrogen();
   if (snap.ais?.radio === id) return () => store.endAis();
   return null;
 }

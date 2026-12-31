@@ -16,6 +16,7 @@ import { joinSstv } from "./sstv.ts";
 import { joinDsc } from "./dsc.ts";
 import { joinSarsat } from "./sarsat.ts";
 import { joinTrails } from "./trails.ts";
+import { joinHydrogen } from "./hydrogen.ts";
 import { joinNavtex } from "./navtex.ts";
 import { joinSafetynet } from "./safetynet.ts";
 import { joinTeletype } from "./teletype.ts";
@@ -63,7 +64,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.looks, listOf(isLooks)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.hydrogen, listOf(isHydrogen)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.looks, listOf(isLooks)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -128,6 +129,9 @@ const isBeacon = (x: unknown) =>
 const isTrails = (x: unknown) =>
   isRow(x) && isNumber(x.hz) && listOf((h) => isRow(h) && isTime(h.at) && [h.heard_s, h.echoes, h.long].every(isNumber))(x.hours) &&
   listOf((e) => isRow(e) && isTime(e.at) && [e.for_s, e.hz, e.db].every(isNumber))(x.latest);
+const isHydrogen = (x: unknown) =>
+  isRow(x) && isTime(x.at) && isRow(x.profile) && [x.profile.seconds, x.profile.from_kms, x.profile.step_kms].every(isNumber) && listOf(isNumber)(x.profile.share) &&
+  (x.profile.peak === null || (isRow(x.profile.peak) && [x.profile.peak.kms, x.profile.peak.share, x.profile.peak.sigma].every(isNumber)));
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
 
 const isDrawing = (image: unknown) => isText(image) && image.startsWith("data:image/jpeg;base64,");
@@ -233,6 +237,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const dsc = here.dsc && copy.dsc ? joinDsc(here.dsc, copy.dsc) : (here.dsc ?? copy.dsc);
   const sarsat = here.sarsat && copy.sarsat ? joinSarsat(here.sarsat, copy.sarsat) : (here.sarsat ?? copy.sarsat);
   const trails = here.trails && copy.trails ? joinTrails(here.trails, copy.trails) : (here.trails ?? copy.trails);
+  const hydrogen = here.hydrogen && copy.hydrogen ? joinHydrogen(here.hydrogen, copy.hydrogen) : (here.hydrogen ?? copy.hydrogen);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
   const looks = here.looks && copy.looks ? joinLooks(here.looks, copy.looks) : (here.looks ?? copy.looks);
@@ -253,6 +258,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(dsc && { dsc }),
     ...(sarsat && { sarsat }),
     ...(trails && { trails }),
+    ...(hydrogen && { hydrogen }),
     ...(ais && { ais }),
     ...(air && { air }),
     ...(looks && { looks }),

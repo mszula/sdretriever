@@ -3571,6 +3571,41 @@ impl NarrowCapture {
     }
 }
 
+/// The hydrogen line (hydrogen.rs), from stretches of samples in turns at two places around it.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct HydrogenListener(crate::hydrogen::Hydrogen);
+
+#[wasm_bindgen]
+impl HydrogenListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, cs8: &[u8], fs: f64, center_hz: f64) {
+        self.0.push(&cs8_to_complex(cs8), fs, center_hz);
+    }
+
+    /// Undefined until the radio was at both places.
+    pub fn profile(&self) -> Result<JsValue, JsValue> {
+        match self.0.profile() {
+            Some(p) => p.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string())),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+}
+
+/// The noise of a radio at `center_hz` with the hydrogen of two arms of the Milky Way in it, as cs8, for the demo.
+#[wasm_bindgen]
+pub fn synth_hydrogen(fs: f64, center_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
+    let clouds = [(-12.0, 14.0, 0.09), (38.0, 8.0, 0.035), (-52.0, 10.0, 0.025)];
+    crate::hydrogen::synth(fs, center_hz, seconds, &clouds, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
 /// One of the other navigation beacons ("gs", "outer", "middle", "inner" or "ndb", see vor.rs), as cs8 at `fs`, for the demo.
 #[wasm_bindgen]
 pub fn synth_navaid(fs: f64, offset_hz: f64, seconds: f64, kind: &str, ddm: f64, ident: &str, seed: u32) -> Vec<u8> {
