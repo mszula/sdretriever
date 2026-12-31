@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -24,9 +24,9 @@ import { LiveSpectrum } from "./live.ts";
 import { Recent } from "./recent.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { faxCharts, geosatPictures, meteorPass, sstvPictures } from "./sessions.ts";
+import { faxCharts, geosatPictures, meteorPass, sondesHeard, sstvPictures } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
-import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, HydrogenProfile, NavtexSummary, SafetynetSummary, SarsatSummary, Sonde, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
+import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, HydrogenProfile, NavtexSummary, SafetynetSummary, SarsatSummary, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
 
 type Emitter = {
   mhz: number;
@@ -75,11 +75,14 @@ const SCENE: Emitter[] = [
   { mhz: 145.8, widthKhz: 12, db: 22, duty: 0.7 }, // the space station, sending pictures
   { mhz: 456.3, widthKhz: 12, db: 24, duty: 0.6 }, // DMR repeater
   { mhz: 164.2, widthKhz: 10, db: 23, duty: 1 }, // the control channel of a bus company's trunked network
+  { mhz: 152.3, widthKhz: 12, db: 23, duty: 0.3 }, // buses and trams asking the traffic lights for green
   { mhz: 442.6, widthKhz: 10, db: 24, duty: 1 }, // the control channel of a TETRAPOL cell
   { mhz: 458.1, widthKhz: 8, db: 23, duty: 0.4 }, // a company's NXDN repeater
   { mhz: 466.2, widthKhz: 6, db: 21, duty: 0.4 }, // dPMR handhelds
   { mhz: 438.55, widthKhz: 8, db: 22, duty: 0.4 }, // a radio amateurs' D-STAR repeater
   { mhz: 439.7, widthKhz: 9, db: 21, duty: 0.4 }, // and their M17 one
+  { mhz: 437.6, widthKhz: 1, db: 20, duty: 1 }, // a balloon of theirs, Horus Binary
+  { mhz: 444.2, widthKhz: 190, db: 22, duty: 1 }, // and one with a camera, Wenet
   { mhz: 403.0, widthKhz: 12, db: 20, duty: 1 }, // RS41 radiosonde
   { mhz: 405.3, widthKhz: 12, db: 18, duty: 1 }, // DFM-09 radiosonde
   { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
@@ -304,6 +307,8 @@ const hasHd = ({ i }: { i: number }) => i === 1;
 const REMOTE_HZ = 433.92e6;
 const NBIOT_HZ = 949.4e6;
 const UMTS_HZ = 942.6e6;
+const HORUS_HZ = 437.6e6;
+const WENET_HZ = 444.2e6;
 /** The scene's digital voice channels and what they send. */
 const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: number, seed: number) => Uint8Array }[] = [
   { hz: 456.3e6, synth: synth_dmr },
@@ -311,6 +316,9 @@ const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: numbe
     hz,
     synth: (fs: number, offsetHz: number, seconds: number, seed: number) => synth_voice(mode, fs, offsetHz, seconds, seed),
   })),
+  // no voice, but in the same captures: a radio amateurs' balloon, ten minutes into its flight, as a packet begins
+  { hz: HORUS_HZ, synth: (fs, offsetHz, seconds, seed) => synth_horus(fs, offsetHz, 604.8, seconds, sky.lat, sky.lon, seed) },
+  { hz: WENET_HZ, synth: (fs, offsetHz, seconds, seed) => synth_wenet(fs, offsetHz, 604.8, seconds, sky.lat, sky.lon, seed) },
 ];
 const DFM_HZ = 405.3e6;
 const DRM_HZ = 13.81e6;
@@ -430,12 +438,13 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // pagers in Europe's old paging band, and a gas meter in mode N beside them
   const pagers = ([[169.8e6, "POCSAG"], [153.35e6, "FLEX"]] as const).filter(([hz]) => Math.abs(hz - centerHz) < fs / 2 - 50e3);
   const gasMeter = Math.abs(169.43125e6 - centerHz) < fs / 2 - 20e3;
-  // ships' calls on channel 70, the control channels of two trunked networks and the packets of a telemetry beacon
+  // ships' calls on channel 70, the control channels of two trunked networks, the packets of a telemetry beacon, buses
   const dsc = Math.abs(156.525e6 - centerHz) < fs / 2 - 20e3;
   const trunk = Math.abs(164.2e6 - centerHz) < fs / 2 - 20e3;
   const tetrapol = Math.abs(442.6e6 - centerHz) < fs / 2 - 20e3;
   const packet = Math.abs(430.5e6 - centerHz) < fs / 2 - 20e3;
-  if (sats.length || pagers.length || gasMeter || dsc || trunk || tetrapol || packet) {
+  const buses = Math.abs(BUS_HZ - centerHz) < fs / 2 - 20e3;
+  if (sats.length || pagers.length || gasMeter || dsc || trunk || tetrapol || packet || buses) {
     const t = performance.now() / 1000;
     const parts = [
       ...sats.map(([hz, which], i) => synth_satellite(which, fs, hz - centerHz, 3000 * Math.sin(t / 200 + i), seconds, id + i)),
@@ -444,6 +453,7 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
       ...(trunk ? [synth_mpt1327(fs, 164.2e6 - centerHz, seconds, id + 22)] : []),
       ...(tetrapol ? [synth_tetrapol(fs, 442.6e6 - centerHz, TETRAPOL_T0, seconds, id + 23)] : []),
       ...(packet ? [synth_packet(fs, 430.5e6 - centerHz, PACKET_T0, seconds, id + 21)] : []),
+      ...(buses ? [synth_r09(fs, BUS_HZ - centerHz, seconds, id + 24)] : []),
     ];
     const cs8 = together(parts.length ? parts : [synth_fm(fs, seconds, new Float64Array(), new Uint32Array(), id)]);
     if (gasMeter) add_meter_n(cs8, fs, centerHz, METER_N_T0);
@@ -772,6 +782,7 @@ const RADIOGRAM = [
 const INLAND_HZ = 156.5e6;
 /** Where a taxi company calls its cars. */
 const TAXI_HZ = 159.35e6;
+const BUS_HZ = 152.3e6;
 
 /** What the demo's short waves have at a frequency, and where: WWV, a weather service's teletype, beacons, amateurs who
  *  type, stations that link themselves, and a programme of texts. */
@@ -863,6 +874,8 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
         ? synth_signed(fs, 300e3 + INLAND_HZ - freqHz, "9261189999")
         : settings.mode === "nfm" && Math.abs(freqHz - TAXI_HZ) < 5e3
           ? synth_called(fs, 300e3 + TAXI_HZ - freqHz, 6, 7)
+        : settings.mode === "nfm" && Math.abs(freqHz - BUS_HZ) < 5e3
+          ? synth_r09(fs, 300e3 + BUS_HZ - freqHz, 9, 7)
         : synth_am(fs, 300e3, 9, 7);
   if (hd) add_hd_radio(buf, fs, 300e3);
   const c = new ListenChain(fs, freqHz - 300e3, freqHz, settings, deemphasisUs, rds, post);
@@ -1138,7 +1151,7 @@ function startDmr(freqHz: number) {
 let sondeTimer: ReturnType<typeof setInterval> | null = null;
 let sondeListener: SondeListener | null = null;
 
-/** The demo sondes: a second of synthetic RS41 (or DFM) at 250 kS/s each second, starting 10 minutes into the flight. */
+/** The demo sondes: a second of synthetic RS41 (or DFM, or a balloon) each second, starting 10 minutes into the flight. */
 function startSonde(freqHz: number, around: { lat: number; lon: number } | null) {
   stopListen(false);
   stopTrack(false);
@@ -1167,15 +1180,19 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
-  const fs = 250e3;
+  const near = (hz: number) => Math.abs(freqHz - hz) < 10e3;
+  const camera = Math.abs(freqHz - WENET_HZ) < 100e3;
+  const fs = camera ? 600e3 : 250e3;
+  const synth = camera ? synth_wenet : near(DFM_HZ) ? synth_dfm : near(HORUS_HZ) ? synth_horus : synth_rs41;
   const s = new SondeListener(fs, 50e3);
   sondeListener = s;
+  const heard = sondesHeard(freqHz);
   let t = 600.7;
   post({ type: "sondeListening", freqHz });
   sondeTimer = setInterval(() => {
-    s.push(aired((Math.abs(freqHz - DFM_HZ) < 10e3 ? synth_dfm : synth_rs41)(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)), fs, freqHz - 50e3));
+    s.push(aired(synth(fs, 50e3, t, 1, at.lat, at.lon, Math.round(t)), fs, freqHz - 50e3));
     t += 1;
-    post({ type: "sondes", sondes: s.sondes() as Sonde[], unnamed: s.unnamed() ?? null, frames: s.frames(), seconds: s.seconds() });
+    post(heard(s));
   }, 1000);
 }
 

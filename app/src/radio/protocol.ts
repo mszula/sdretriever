@@ -230,6 +230,8 @@ export type FromRadio =
   | { type: "signed"; ids: string[] }
   /** A selective call on the channel listened to. */
   | { type: "called"; freqHz: number; call: Selcall }
+  /** What buses and trams said to the traffic lights on the channel listened to. */
+  | { type: "telegrams"; freqHz: number; telegrams: Telegram[] }
   /** A few times a second while listening: the channel's power, whether the squelch is open, RDS and HD Radio (FM),
    *  and whether its channels differ (`stereo`). `hdSound`: whether the HD Radio `program` that was chosen plays, and why
    *  the browser can't decode it. */
@@ -294,8 +296,9 @@ export type FromRadio =
   /** Once a second while decoding VDL2. */
   | { type: "vdl2"; summary: Vdl2Summary; seconds: number }
   /** Once a second while following radiosondes. */
-  /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. */
-  | { type: "sondes"; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number }
+  /** `unnamed`: the kind of a sonde heard that has not said its serial number yet. `drawn`: a balloon's pictures that have
+   *  grown, every few seconds, and each once more when it is over. */
+  | { type: "sondes"; freqHz: number; sondes: Sonde[]; unnamed: string | null; frames: number; seconds: number; pictures: BalloonPicture[]; drawn: { id: number; picture: Drawn }[] }
   /** Once a second while following a Meteor pass; `picture` when it has grown, every few seconds. */
   | { type: "meteorPass"; summary: MeteorSummary; picture: Drawn | null }
   /** Once a second while receiving a geostationary satellite; `images`: the pictures that have grown, every few seconds, and
@@ -1637,6 +1640,10 @@ export type CdrReport = {
   seconds: number;
 };
 
+/** dsp/src/r09.rs: Telegram, what a bus or a tram tells the traffic lights ahead. `delay_min` is below zero for one that is
+ *  early. The short kinds have the reporting point only. */
+export type Telegram = { at_s: number; kind: string; point: number; line: number | null; run: number | null; destination: number | null; delay_min: number; priority: number | null };
+
 /** dsp/src/mpt1327.rs: Report, the control channel of an analogue trunked network. */
 export type MptReport = {
   system: number;
@@ -1980,6 +1987,7 @@ export type Identified = {
   v2x: V2xReport | null;
   dsc: DscReport | null;
   mpt1327: MptReport | null;
+  r09: { telegrams: Telegram[]; seconds: number; width_hz: number } | null;
   tetrapol: TetrapolReport | null;
   homing: HomingBeacon | null;
   packet: PacketReport | null;
@@ -2274,6 +2282,9 @@ export type GeosatSummary = {
 /** A picture as it is so far, RGBA. */
 export type Drawn = { width: number; height: number; rgba: Uint8ClampedArray };
 
+/** dsp/src/ssdv.rs: About. A balloon's picture, `whole` when no packet of it is missing. Times in seconds of stream. */
+export type BalloonPicture = { id: number; callsign: string; width: number; height: number; packets: number; whole: boolean; open: boolean; at_s: number; last_s: number };
+
 /** dsp/src/sonde.rs: Frame. */
 export type SondeFrame = {
   serial: string;
@@ -2288,6 +2299,8 @@ export type SondeFrame = {
   /** Of the air around it; absent from sondes saved before they were read. */
   temperature_c?: number | null;
   humidity?: number | null;
+  pressure_hpa?: number | null;
+  battery_v?: number | null;
   gps_time_ms: number | null;
   blocks_ok: number;
   blocks: number;
@@ -2296,7 +2309,7 @@ export type SondeFrame = {
 
 /** dsp/src/sonde.rs: Sonde. Times in seconds of stream; trail as [lat, lon, alt]. */
 export type Sonde = {
-  /** "RS41", "DFM", "M10" or "M20". */
+  /** "RS41", "DFM", "M10", "M20", "Horus" or "Wenet". */
   kind: string;
   /** The finer model ("DFM-17"), when its frames tell. */
   model: string | null;
@@ -2308,6 +2321,8 @@ export type Sonde = {
   trail: [number, number, number][];
   max_alt_m: number;
   landing: [number, number] | null;
+  /** What the crew has written, the latest last (Wenet). */
+  texts?: string[];
 };
 
 /** dsp/src/dmr.rs: Call. Times in seconds of stream. */

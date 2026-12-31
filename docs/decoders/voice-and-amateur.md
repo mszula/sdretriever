@@ -14,6 +14,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, the CTCSS tone or DCS code under it, and whether somebody was called by a row of tones (CCIR, EEA, ZVEI, EIA), not whom | `nfm.rs`, `selcall.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
+| Buses and trams that ask traffic lights for green (R09.10-R09.18): reporting point, line, run, destination, delay, priority | `r09.rs` | `r09 -- FILE.cs8 152 2.28e6 152.3` |
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz) and on medium and short waves from 2177 kHz to 26.1 MHz: who calls whom, how urgent, where to talk, where a ship in distress is and what happened | `dsc.rs`, `dsc_live.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
 | Distress beacons on 406.0–406.1 MHz (COSPAS-SARSAT, first generation): of a ship, an aircraft or a person, whose, from which country, a test or an alarm, what happened, where | `sarsat.rs` | `sarsat -- FILE.cs8 406.05 125e3` |
@@ -99,6 +100,20 @@ the system's number and the channels that calls went to, and drops the numbers o
 to whom in a closed group. Ofcom's page with the specification could not be read, so the frame comes from
 [sdrtrunk](https://github.com/DSheirer/sdrtrunk). France's networks use other synchronisation words and are not found.
 It has been checked on synthetic signals only: from about 5 dB over the noise in the channel most slots hold.
+
+Buses and trams in Germany and around it tell the traffic lights ahead that they are coming, in short telegrams over the
+voice channels of public transport (VDV 420, R09): 2400 bit/s in one continuous phase over FM, half a wave of 1200 Hz for
+a 1 and a whole one of 2400 Hz for a 0. `r09.rs` finds the synchronisation word and takes what follows only if its
+16-bit check holds. It reads the reporting point, the line, the run, the destination, how late the vehicle is and what
+priority it asks for; the short kinds have the point only. They are read in a capture and while the channel is listened
+to in FM, and the last thirty stay on its card. The numbers are each town's own, and how a reporting point is made up
+(crossing, direction, on the way or at the stop) differs too, so the app shows the bare number. Drivers and passengers
+are nowhere in them. The standard is not free to read. The tones and the rate are in two independent descriptions, the
+[Signal Identification Wiki](https://www.sigidwiki.com/wiki/Traffic_Light_Control_R09) and the
+[TLMS project](https://github.com/tlm-solutions/r09-receiver); the synchronisation, the check and the order of the fields
+only in the latter, and two received telegrams that it published hold with them. Telegrams of other kinds, and what may
+stand behind the fields in the longest ones, are not read. Checked on synthetic telegrams only: 19 of 20 come through at
+8 dB over the noise of a 12.5 kHz channel. No recording of a real one was at hand.
 
 TETRAPOL carries the calls of police, rescue services and utilities in France, Spain, Switzerland, Czechia and other
 countries: 8000 bit/s of GMSK (BT 0.25) in channels of 10 or 12.5 kHz, a frame every 20 ms. `tetrapol.rs` reads the bits coherently. The

@@ -57,7 +57,7 @@ export const hdSettings = (program: number | undefined, prev?: ListenSettings): 
 
 const FM_CLASSES = new Set(["fm_broadcast", "fm_broadcast_mono", "fm_wide"]);
 /** Analogue two-way radio, as decoders heard it. */
-const NFM_CLASSES = new Set(["fm_voice", "sstv"]);
+const NFM_CLASSES = new Set(["fm_voice", "sstv", "r09"]);
 const AM_CLASSES = new Set(["am", "am_voice", "am_broadcast", "homing", "carrier"]);
 
 /** A first guess at how to listen to a signal: what recognition says, else its width. */

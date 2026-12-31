@@ -1028,7 +1028,7 @@
 154680.649 usb: 0 commands, 4 reads, 34f30e697d
 154942.793 post type=live start=3283 values=[Float32Array 68]
 154942.793 usb: 0 commands, 1 reads, bc8778db6a
-155008.329 post type=sondes sondes=… unnamed=null frames=0 seconds=1.049
+155008.329 post type=sondes freqHz=403000000 sondes=… unnamed=null frames=0 seconds=1.049 pictures=… drawn=…
 155008.329 usb: 0 commands, 3 reads, f56eae6cd0
 155204.937 post type=live start=3283 values=[Float32Array 68]
 155204.937 usb: 0 commands, 4 reads, 34f30e697d
@@ -1723,7 +1723,7 @@
 202165.080 post type=live start=3283 values=[Float32Array 68]
 202165.080 usb: 10 commands, 10 reads, c6600b145d
 205550.936 post type=live start=3283 values=[Float32Array 68]
-205550.936 post type=sondes sondes=… unnamed=null frames=0 seconds=0.5243
+205550.936 post type=sondes freqHz=403000000 sondes=… unnamed=null frames=0 seconds=0.5243 pictures=… drawn=…
 205550.936 usb: 0 commands, 4 reads, 34f30e697d
 205813.080 post type=live start=3283 values=[Float32Array 68]
 205813.080 usb: 0 commands, 4 reads, 34f30e697d
@@ -1732,7 +1732,7 @@
 206337.368 post type=live start=3283 values=[Float32Array 68]
 206337.368 usb: 0 commands, 4 reads, 34f30e697d
 206599.512 post type=live start=3283 values=[Float32Array 68]
-206599.512 post type=sondes sondes=… unnamed=null frames=0 seconds=1.573
+206599.512 post type=sondes freqHz=403000000 sondes=… unnamed=null frames=0 seconds=1.573 pictures=… drawn=…
 206599.512 usb: 0 commands, 4 reads, 34f30e697d
 206833.400 send {"type":"sonde","freqHz":404000000,"around":null}
 206833.400 usb: 10 commands, 6 reads, 7708667aae

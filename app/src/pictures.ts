@@ -1,11 +1,11 @@
 // Pictures that came over the air, kept apart from the visit they belong to: they are big, and a visit is saved again
 // whenever something is heard in it.
-import type { FaxImage, FaxSummary, GeosatProduct } from "./radio/protocol.ts";
+import type { BalloonPicture, FaxImage, FaxSummary, GeosatProduct } from "./radio/protocol.ts";
 
 /** Times in ms since the epoch. */
 export type HeardPicture = {
-  /** A weather chart, a pass of a Meteor satellite, or a picture of a geostationary one. */
-  kind: "fax" | "lrpt" | "geosat";
+  /** A weather chart, a pass of a Meteor satellite, a picture of a geostationary one, or of a radio amateurs' balloon. */
+  kind: "fax" | "lrpt" | "geosat" | "ssdv";
   /** Whose picture it is, where that is known. */
   from?: string;
   /** What a geostationary satellite's shows, and when it was taken. */
@@ -39,6 +39,18 @@ export const chartOf = (p: FaxSummary["pictures"][number], startedAt: number): O
   at: Math.round(startedAt + p.at_s * 1000),
   last: Math.round(startedAt + p.last_s * 1000),
   width: p.width,
+  whole: p.whole,
+});
+
+/** A balloon's picture the same way. */
+export const pictureOfBalloon = (p: BalloonPicture, hz: number, startedAt: number): Omit<HeardPicture, "image"> => ({
+  kind: "ssdv",
+  from: p.callsign,
+  hz,
+  at: Math.round(startedAt + p.at_s * 1000),
+  last: Math.round(startedAt + p.last_s * 1000),
+  width: p.width,
+  height: p.height,
   whole: p.whole,
 });
 

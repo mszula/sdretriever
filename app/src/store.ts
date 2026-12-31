@@ -49,7 +49,7 @@ import { doppler } from "./orbits.ts";
 import { Awake } from "./awake.ts";
 import { FRESH_MS, HEARD_DEG, loadElements, lookNow, madeUpSky, nextPasses, readPlace, readPlan, REST_MS, satellite, STALE_MS, type PassPlan, type Satellite, type SatellitePass } from "./passes.ts";
 import { GEOSAT_WIDTH_HZ, isGeosat, pictureOfGeosat } from "./geosat.ts";
-import { chartOf, encoded, pictureKey, rgbaOf, type HeardPicture } from "./pictures.ts";
+import { chartOf, encoded, pictureKey, pictureOfBalloon, rgbaOf, type HeardPicture } from "./pictures.ts";
 import { addWeather } from "./synop.ts";
 import { addTeletype, lastWords } from "./teletype.ts";
 import { addDsc, DSC_HZ, type DscSaved } from "./dsc.ts";
@@ -77,6 +77,7 @@ import { isDemo } from "./router.ts";
 import { carriersAt, constellationAt, nrCentres, nrNames } from "./carriers.ts";
 import { clockOwner, clockPpm, clockReading, ownedClocks, withReading, type ClockReading } from "./clock.ts";
 import { sondeName } from "./sonde.ts";
+import { mergeTelegrams, telegramName } from "./r09.ts";
 import { dmrCallText, dmrPart, voiceCallText } from "./voice.ts";
 import { isWpan } from "./zigbee.ts";
 import { isElrs } from "./elrs.ts";
@@ -87,6 +88,7 @@ import type {
   AisSummary,
   AprsHeard,
   AprsStation,
+  BalloonPicture,
   DmrBurst,
   DmrSummary,
   VoiceReport,
@@ -422,6 +424,8 @@ export type Listening = {
   signed?: { ship: string; country: string | null; at: number };
   /** By which system the last selective call was made, and when (ms). */
   called?: { system: string; at: number };
+  /** The bus or tram that asked for green last, and when (ms). */
+  bus?: { name: string; at: number };
   /** The clock of WWV or WWVH, as it was read last. */
   clock?: TimecodeHeard;
   /** The end of the text that is coming in. */
@@ -756,6 +760,9 @@ export type SondeSession = {
   unnamed: string | null;
   frames: number;
   seconds: number;
+  /** A balloon's pictures, and what those look like that aren't saved for good yet. */
+  pictures: BalloonPicture[];
+  drawn: Map<number, Drawn>;
   live: boolean;
   startedAt: number;
 };
@@ -2262,6 +2269,7 @@ class Store {
         if (this.snap.sonde?.radio !== id) break;
         if (m.freqHz === null) {
           void this.keepSonde(this.snap.sonde);
+          this.keepBalloonPictures(this.snap.sonde);
           this.set({ sonde: null });
           this.freed(id);
         } else {
@@ -2270,14 +2278,21 @@ class Store {
         break;
       case "sondes": {
         const so = this.snap.sonde;
-        if (so?.radio !== id) break;
+        // the last word of a channel left a moment ago is not this one's
+        if (so?.radio !== id || so.freqHz !== m.freqHz) break;
         for (const x of m.sondes) {
           if (so.sondes.some((y) => y.kind === x.kind && y.serial === x.serial)) continue;
           const alt = x.last.alt_m !== null ? `, ${num(Math.round(x.last.alt_m))} m` : "";
           void this.log({ at: Date.now(), kind: "sonde", emitterId: so.emitterId, freq: so.freqHz, name: `${sondeName(x)}${alt}`, family: "aviation" });
         }
-        const next = { ...so, sondes: m.sondes, unnamed: m.unnamed, frames: m.frames, seconds: m.seconds };
+        const drawn = new Map(so.drawn);
+        for (const d of m.drawn) drawn.set(d.id, d.picture);
+        const next = { ...so, sondes: m.sondes, unnamed: m.unnamed, frames: m.frames, seconds: m.seconds, pictures: m.pictures, drawn };
         this.set({ sonde: next });
+        // each picture as it ends, and the one that is still coming now and then
+        const over = m.drawn.filter((d) => !m.pictures.find((p) => p.id === d.id)?.open).map((d) => d.id);
+        if (over.length) this.keepBalloonPictures(next, over);
+        else if (drawn.size && Date.now() - this.balloonSavedAt > 60_000) this.keepBalloonPictures(next);
         // the latest state replaces the one saved before: a reload in the middle keeps it
         if (Date.now() - this.sondeSavedAt > 15_000) {
           this.sondeSavedAt = Date.now();
@@ -2441,6 +2456,29 @@ class Store {
         if (e?.identity?.fmVoice) void this.inventory.update({ ...e, identity: { ...e.identity, fmVoice: { ...e.identity.fmVoice, selcall: m.call } } });
         break;
       }
+      case "telegrams": {
+        const l = this.snap.listening;
+        if (l?.radio !== id || l.freqHz !== m.freqHz) break;
+        const now = Date.now();
+        this.set({ listening: { ...l, bus: { name: telegramName(mergeTelegrams(undefined, m.telegrams, now).telegrams[0]), at: now } } });
+        // one after another, so that a channel tuned to by hand gets one card
+        this.telegramSaves = this.telegramSaves
+          .then(async () => {
+            const card = this.cardFor(l.emitterId, l.freqHz) ?? (await this.inventory.found(id, unseen(l.freqHz, l.settings.bandwidthHz), this.here)).id;
+            if (card === undefined) return;
+            await this.inventory.setTelegrams(card, m.telegrams);
+            // the sweep may never have met a vehicle there, and it waits now: the list has the channel at once
+            const held = this.snap.radios[id]?.held;
+            if (held && !held.some((h) => h.emitterId === card)) {
+              const s = unseen(l.freqHz, l.settings.bandwidthHz);
+              this.keepListed(id, card, s);
+              this.setRadio(id, { held: [...held, { s, emitterId: card, at: Date.now() }] });
+            }
+            this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+          })
+          .catch((e) => console.error("telegrams were not saved", e));
+        break;
+      }
       case "written": {
         const l = this.snap.listening;
         if (l?.radio === id && l.freqHz === m.freqHz) {
@@ -2586,6 +2624,12 @@ class Store {
       held.push({ s: h.s, emitterId, at: h.at });
     }
     return held;
+  }
+
+  /** Lists a transmitter that something else than the sweep heard, for as long as one that the sweep found. */
+  private keepListed(id: RadioId, emitterId: number, s: DetectedSignal) {
+    if (!this.heard.has(id)) this.heard.set(id, new Map());
+    this.heard.get(id)!.set(emitterId, { s, at: Date.now(), missed: 0 });
   }
 
   // ---------- recognition ----------
@@ -3130,6 +3174,7 @@ class Store {
           v2x: r.v2x,
           dsc: r.dsc,
           mpt1327: r.mpt1327,
+          r09: r.r09,
           tetrapol: r.tetrapol,
           packet: r.packet,
           drm: r.drm,
@@ -3149,10 +3194,7 @@ class Store {
         // keeps what it found
         const heard = r.gnss?.satellites.length ? GNSS_BANDS.find((b) => b.class === r.classification.class) : undefined;
         const listed = heard ? gnssSignal(heard) : inWhole;
-        if (listed) {
-          if (!this.heard.has(radio)) this.heard.set(radio, new Map());
-          this.heard.get(radio)!.set(id, { s: listed, at: Date.now(), missed: 0 });
-        }
+        if (listed) this.keepListed(radio, id, listed);
         // one line per transmitter, not per piece of a merged target
         const known = this.inventory.emitters.get(id);
         if (key === r.key.split("+")[0]) this.tell(alertsIn({ ...r, rds: r.rds && mergeRds(known?.rds, r.rds) }, Date.now(), listenerAt(this.snap)), known);
@@ -3362,7 +3404,7 @@ class Store {
     const settings = hdProgram === undefined || moved ? others : { ...others, hdProgram };
     if (freqHz !== l.freqHz || settings.mode !== l.settings.mode || settings.drmId !== l.settings.drmId) this.elementSound.stop();
     this.set({
-      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, hd: moved ? undefined : l.hd, hdSound: undefined, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
+      listening: { ...l, freqHz, settings, emitterId: moved ? undefined : l.emitterId, station: moved ? null : l.station, hd: moved ? undefined : l.hd, hdSound: undefined, warning: freqHz === l.freqHz ? l.warning : undefined, signed: freqHz === l.freqHz ? l.signed : undefined, called: freqHz === l.freqHz ? l.called : undefined, bus: freqHz === l.freqHz ? l.bus : undefined, clock: freqHz === l.freqHz ? l.clock : undefined, typed: undefined },
     });
     // a turn of the wheel brings many steps: the radio gets the last one
     if (this.tuneTimer) clearTimeout(this.tuneTimer);
@@ -4148,6 +4190,7 @@ class Store {
   private faxSavedAt = 0;
   /** Charts are saved one after another: the last state of one has to be the last one written. */
   private pictureSaves: Promise<void> = Promise.resolve();
+  private telegramSaves: Promise<void> = Promise.resolve();
 
   /** Receives weather charts, one part of the short waves after another; the sweep pauses meanwhile. */
   listenFax() {
@@ -4887,10 +4930,11 @@ class Store {
     if (!id) return;
     if (cur) {
       void this.keepSonde(cur);
+      this.keepBalloonPictures(cur);
       if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopSonde" });
     }
     this.sondeSavedAt = Date.now();
-    this.set({ sonde: { radio: id, freqHz, emitterId, sondes: [], unnamed: null, frames: 0, seconds: 0, live: false, startedAt: Date.now() } });
+    this.set({ sonde: { radio: id, freqHz, emitterId, sondes: [], unnamed: null, frames: 0, seconds: 0, pictures: [], drawn: new Map(), live: false, startedAt: Date.now() } });
     const p = this.here;
     this.toRadio(id, { type: "sonde", freqHz, around: p ? { lat: p.lat, lon: p.lon } : null });
   }
@@ -4900,8 +4944,44 @@ class Store {
     if (!so) return;
     this.toRadio(so.radio, { type: "stopSonde" });
     void this.keepSonde(so);
+    this.keepBalloonPictures(so);
     this.set({ sonde: null });
     this.freed(so.radio);
+  }
+
+  private balloonSavedAt = 0;
+
+  /** Saves pictures of a session, all of them unless told which; the session forgets those that are over. */
+  private keepBalloonPictures(s: SondeSession, ids: number[] = [...s.drawn.keys()]) {
+    this.balloonSavedAt = Date.now();
+    if (!ids.length) return;
+    this.pictureSaves = this.pictureSaves
+      .then(async () => {
+        for (const id of ids) {
+          const about = s.pictures.find((p) => p.id === id);
+          const drawn = s.drawn.get(id);
+          const image = about && drawn && (await encoded(drawn, "image/webp", 0.8));
+          if (image) await this.inventory.savePicture({ ...pictureOfBalloon(about, s.freqHz, s.startedAt), image });
+          const now = this.snap.sonde;
+          if (!image || about.open || now?.startedAt !== s.startedAt) continue;
+          const rest = new Map(now.drawn);
+          rest.delete(id);
+          this.set({ sonde: { ...now, drawn: rest } });
+        }
+        this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+      })
+      .catch((e) => console.error("a balloon's picture was not saved", e));
+  }
+
+  /** Balloons' pictures of the visit: `coming`, those of this session that aren't saved for good yet; `saved`, the others. */
+  balloonPictures(): { coming: { about: ReturnType<typeof pictureOfBalloon>; picture: Drawn }[]; saved: HeardPicture[] } {
+    const s = this.snap.sonde;
+    const coming = (s?.pictures ?? []).flatMap((p) => {
+      const picture = s!.drawn.get(p.id);
+      return picture ? [{ about: pictureOfBalloon(p, s!.freqHz, s!.startedAt), picture }] : [];
+    });
+    const here = new Set(coming.map((c) => pictureKey(c.about)));
+    return { coming: coming.reverse(), saved: this.inventory.pictures.filter((p) => p.kind === "ssdv" && !here.has(pictureKey(p))) };
   }
 
   private sondeSavedAt = 0;

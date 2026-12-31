@@ -26,7 +26,7 @@ import type { Aircraft, IsmDevice } from "../radio/protocol.ts";
 import { go, href, linkTo } from "../router.ts";
 import { dabBlockCentre, NAV_SCREENS, screenOf, wifiChannel, type ScreenId } from "../screens.ts";
 import { knownEntries, shownFreq, type Entry } from "../signals.ts";
-import { sondeName } from "../sonde.ts";
+import { sondeTitle } from "../sonde.ts";
 import { skyOf, store, useStore } from "../store.ts";
 import { recent } from "../aircraft.ts";
 import { geosatName } from "../geosat.ts";
@@ -521,7 +521,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       }
       for (const e of entries.filter((x) => x.identity?.dme)) one(e, dmeName(e.identity!.dme!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.radar)) one(e, classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
-      for (const e of entries.filter((x) => x.identity?.sonde)) one(e, tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), freqText(shownFreq(e)));
+      for (const e of entries.filter((x) => x.identity?.sonde)) one(e, sondeTitle(e.identity!.sonde!), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.meteor || x.identity?.lrpt || x.identity?.geosat || x.identity?.orbcomm || x.identity?.iridium || x.identity?.gnss)) one(e, e.identity!.gnss ? gnssSystems(e.identity!.gnss.satellites) : e.identity!.geosat ? geosatName(e.identity!.geosat) : classLabel(e.identity!, e.rds), freqText(shownFreq(e)));
       for (const e of entries.filter((x) => x.identity?.class === "am_voice").sort(byStrength)) one(e, freqText(shownFreq(e)), tr("voice"));
       return {

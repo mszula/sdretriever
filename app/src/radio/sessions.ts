@@ -22,6 +22,7 @@ import type {
   Aircraft,
   AprsHeard,
   AprsStation,
+  BalloonPicture,
   DmrBurst,
   DmrSummary,
   FaxImage,
@@ -436,12 +437,14 @@ export function sessionFor(m: Asked, kit: Kit): Session {
           type: "dmr", summary: b.summary() as DmrSummary, recent: b.recent() as DmrBurst[], voice: voice.summary() as VoiceReport, seconds: b.seconds(),
         }),
       });
-    case "sonde":
+    case "sonde": {
+      const heard = sondesHeard(m.freqHz);
       return decoding(kit, "sonde", m.freqHz, {
         tuning: () => pulses(place(m.freqHz, rates.decoder)),
         make: ({ fs, centerHz }) => new SondeListener(fs, m.freqHz - centerHz),
-        heard: (s) => ({ type: "sondes", sondes: s.sondes() as Sonde[], unnamed: s.unnamed() ?? null, frames: s.frames(), seconds: s.seconds() }),
+        heard: (s) => heard(s),
       });
+    }
     // all of the region's channels in one stream
     case "vdl2":
       return decoding(kit, "vdl2", m.channels[0], {
@@ -618,6 +621,27 @@ export function geosatPictures(): (l: Pick<GeosatListener, "summary" | "picture"
   return (l) => {
     const summary = l.summary() as GeosatSummary;
     return { type: "geosat", summary, images: news(summary.pictures, (id) => l.picture(id)) };
+  };
+}
+
+/** What a session of sondes says each second: who is there, and what a balloon's pictures look like when they have grown and
+ *  a while has passed, or have ended. */
+export function sondesHeard(freqHz: number): (l: Pick<SondeListener, "sondes" | "unnamed" | "frames" | "seconds" | "pictures" | "picture">) => FromRadio {
+  const sent = new Map<number, { packets: number; open: boolean; at: number }>();
+  return (l) => {
+    const seconds = l.seconds();
+    const pictures = l.pictures() as BalloonPicture[];
+    const drawn = pictures
+      .filter((p) => {
+        const s = sent.get(p.id);
+        return p.open ? p.packets > (s?.packets ?? 0) && seconds - (s?.at ?? -Infinity) >= PICTURE_EVERY_S : !s || s.open;
+      })
+      .map((p) => {
+        sent.set(p.id, { packets: p.packets, open: p.open, at: seconds });
+        const rgba = l.picture(p.id);
+        return { id: p.id, picture: { width: p.width, height: p.height, rgba: new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length) } };
+      });
+    return { type: "sondes", freqHz, sondes: l.sondes() as Sonde[], unnamed: l.unnamed() ?? null, frames: l.frames(), seconds, pictures, drawn };
   };
 }
 

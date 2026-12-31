@@ -83,7 +83,7 @@ const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
   aprs: (r) => isText(r.call) && isTime(r.first) && isTime(r.last),
   devices: (r) => isText(r.key) && isText(r.model) && isNumber(r.count) && isNumber(r.freqHz) && isTime(r.first) && isTime(r.last) && isRow(r.message),
   // the picture goes on the page as an address: nothing but what the app draws itself
-  pictures: (r) => ["fax", "lrpt", "geosat"].includes(r.kind as string) && maybe(r.from, isText) && maybe(r.taken, isTime) && maybe(r.product, isProduct) && (r.kind !== "geosat" || isRow(r.product)) && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
+  pictures: (r) => ["fax", "lrpt", "geosat", "ssdv"].includes(r.kind as string) && maybe(r.from, isText) && maybe(r.taken, isTime) && maybe(r.product, isProduct) && (r.kind !== "geosat" || isRow(r.product)) && [r.hz, r.width, r.height].every(isNumber) && [r.at, r.last].every(isTime) && isPictureUrl(r.image),
 };
 const isProduct = (x: unknown) =>
   isRow(x) && [x.kind, x.code].every(isText) && [x.satellite, x.region].every((v) => v === null || isText(v)) && [x.sector, x.channel, x.um].every((v) => v === null || isNumber(v));

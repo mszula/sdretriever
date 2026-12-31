@@ -99,6 +99,8 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | Over-the-horizon radars | 3-30 | the width of the sweep and how many a second | `chirp.rs` | R H, Airspy HF+ | synthetic |
 | Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | `trails.rs` | R H, Airspy HF+ | synthetic |
 | Hydrogen of the Milky Way | 1420.4 | how much the noise of the sky rises at each speed of the gas, up to 150 km/s either way | `hydrogen.rs` | R H | synthetic |
+| Amateurs' balloons | 144-148, 420-450, 902-928 | Horus Binary 1-3: number or callsign, position, altitude, speed, temperature, satellites, battery | `horus.rs`, `sonde.rs` | R H | synthetic, published packets |
+| Amateurs' balloons with a camera | 144-148, 420-450, 902-928 | Wenet: SSDV pictures, position, altitude, speed, satellites, battery, the crew's texts | `wenet.rs`, `ssdv.rs`, `sonde.rs` | R H | synthetic |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | `sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`, modelled on rs1729 | R H | synthetic |
 | Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth; when the next pass comes | `meteor.rs`, `psk.rs`, `ccsds.rs`, `rs.rs`, `msumr.rs`; passes by `orbits.ts` from CelesTrak's elements | R H | synthetic |
 | GOES-R HRIT, Elektro-L LRIT and HRIT, GK-2A LRIT (with a dish) | 1694.1, 1691, 1692.14 | the satellite and the names of its files; pictures of the Earth and texts of the weather service from GOES, pictures from Elektro-L's LRIT | `geosat.rs`, `xrit.rs`, `ccsds.rs`, after CGMS's, NOAA's, Roshydromet's and KMA's descriptions | H R | synthetic |
@@ -119,6 +121,7 @@ How each works: [decoders/voice-and-amateur.md](decoders/voice-and-amateur.md).
 | DMR | 136-174, 400-480 | who transmits, colour code, groups, radio IDs (no audio) | `dmr.rs`, modelled on dsd and MMDVM | H | recording |
 | P25 | 136-174, 380-512, 746-941 | network code, talkgroups, radio IDs, encryption (no audio) | `p25.rs` | R H | synthetic |
 | dPMR, NXDN | 146-174, 410-470 | colour code or RAN, groups, radio IDs, encryption for NXDN (no audio) | `dpmr.rs`, `nxdn.rs`, after ETSI's and the NXDN Forum's specifications | R H | synthetic |
+| R09 telegrams | 66-88, 136-225, 300-512 | buses and trams asking traffic lights for green: reporting point, line, run, destination, delay, priority | `r09.rs`, after the TLMS project | R H | synthetic |
 | MPT 1327 | 66-88, 136-225, 300-512, 806-960 | the system's number, the channels it sends calls to (no radio numbers, no audio) | `mpt1327.rs`, the coding after sdrtrunk | R H | synthetic |
 | D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom, texts and positions (no audio) | `dstar.rs`, `ysf.rs`, `m17.rs` | R H | synthetic |
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | `dect.rs` | H | synthetic |
