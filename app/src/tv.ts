@@ -19,6 +19,13 @@ export function watchable(s: TsService): boolean {
   return !s.scrambled && !isRadio(s) && videoCodec(s) !== null;
 }
 
+const SOUND = ["AC-3", "E-AC-3", "MPEG audio", "AAC"];
+
+/** A radio station that can be played: with a sound we or the browser decode, not scrambled. */
+export function audible(s: TsService): boolean {
+  return !s.scrambled && isRadio(s) && s.streams.some((v) => SOUND.includes(v));
+}
+
 /** The programmes to list: those with a name. Some multiplexes send no names, and the first look at any may miss them;
  *  what can be watched is listed then too. */
 export function programmesOf(ts: TsSummary | undefined): TsService[] {

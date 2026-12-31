@@ -26,7 +26,7 @@ import { entryInk, entryName, entrySignature, freqText } from "../names.ts";
 import { arfcnHz, gsmName, lteWidthMhz, operatorName, sibInfoLte } from "../plmn.ts";
 import { nrBand, nrNames, strongestCell, umtsBand, umtsCellName } from "../carriers.ts";
 import { PULSES } from "../pulses.ts";
-import { channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
+import { audible, channelNumber, isRadio, multiplexOf, programmeName, programmesOf, videoCodec, watchable, type Multiplex } from "../tv.ts";
 import type { Atsc3Report, AtscReport, DtmbReport, VideoReport, BleReport, DabReport, DectReport, Dvbt2Plp, Dvbt2Report, DvbtReport, IsdbtReport, IsmDevice, IsmEvent, ListenMode, NbiotCell, NrCell, RdsStation, TetraCell, TsSummary, UmtsCell, VorReport } from "../radio/protocol.ts";
 import { reaches } from "../radio/spec.ts";
 import { useRoute } from "../router.ts";
@@ -946,7 +946,8 @@ function TvServices({ ts, tv }: { ts: TsSummary | undefined; tv: TvWatch }) {
   // the TV page shows the picture itself, over its channels
   const elsewhere = useRoute().page !== "tv";
   const list = programmesOf(ts);
-  const player = tv?.here && elsewhere && <TvPlayer w={tv.here} />;
+  const on = ts?.services.find((s) => s.id === tv?.here?.service);
+  const player = tv?.here && elsewhere && <TvPlayer w={tv.here} radio={on && isRadio(on)} />;
   if (!list.length) {
     return (
       <>
@@ -969,8 +970,8 @@ function TvServices({ ts, tv }: { ts: TsSummary | undefined; tv: TvWatch }) {
           side: videoCodec(s) ?? undefined,
           now: playing === s.id || undefined,
           lead:
-            tv && watchable(s) ? (
-              <PlayKey watch playing={playing === s.id} name={programmeName(s)} disabled={!!tv.whyNot && !tv.here} onPlay={() => tv.play(s.id)} onStop={() => store.endWatching()} />
+            tv && (watchable(s) || audible(s)) ? (
+              <PlayKey watch={!radio} playing={playing === s.id} name={programmeName(s)} disabled={!!tv.whyNot && !tv.here} onPlay={() => tv.play(s.id)} onStop={() => store.endWatching()} />
             ) : undefined,
         };
       })}

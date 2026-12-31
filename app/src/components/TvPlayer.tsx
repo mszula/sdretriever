@@ -1,5 +1,5 @@
 // The picture of the programme being watched, on its multiplex's card, its sound, and a line on how the reception
-// keeps up.
+// keeps up. Of a radio station there is only the sound.
 import { useEffect, useRef, useState } from "react";
 import { num, tr } from "../i18n.ts";
 import { DEFAULT_RADIO, kindOfId, RADIOS } from "../radio/radios.ts";
@@ -8,14 +8,16 @@ import { TvAudio } from "../tv-audio.ts";
 import { TvClock, TvVideo, type TvPicture } from "../tv-video.ts";
 import { Key } from "./ui.tsx";
 
-export function TvPlayer({ w }: { w: Watching }) {
+export function TvPlayer({ w, radio }: { w: Watching; /** A radio station of the multiplex. */ radio?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [picture, setPicture] = useState<TvPicture>("waiting");
   const [sound, setSound] = useState(true);
   const [silent, setSilent] = useState(false);
   const audio = useRef<TvAudio | null>(null);
-  const soundRef = useRef(sound);
-  soundRef.current = sound;
+  // a radio station has no key to bring its sound back
+  const muted = !sound && !radio;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
@@ -23,7 +25,7 @@ export function TvPlayer({ w }: { w: Watching }) {
     setSilent(false);
     const clock = new TvClock();
     const video = new TvVideo(canvas, clock, setPicture);
-    const a = new TvAudio(clock, !soundRef.current, () => setSilent(true));
+    const a = new TvAudio(clock, mutedRef.current, () => setSilent(true));
     audio.current = a;
     const off = store.onTv((c) => {
       // what was on its way from the programme before has a clock of its own
@@ -39,7 +41,7 @@ export function TvPlayer({ w }: { w: Watching }) {
       audio.current = null;
     };
   }, [w.radio, w.system, w.freqHz, w.service]);
-  useEffect(() => audio.current?.setMuted(!sound), [sound]);
+  useEffect(() => audio.current?.setMuted(muted), [muted]);
   const st = w.status;
   const heard = !!st?.audio && !silent;
   const name = st?.services.find((s) => s.id === w.service)?.name ?? null;
@@ -56,23 +58,25 @@ export function TvPlayer({ w }: { w: Watching }) {
           : st?.scrambled
             ? tr("This programme is scrambled.")
             : tr("Waiting for the picture…");
+  const waiting = radio && !heard && (silent && st?.audio ? tr("The browser can't decode this audio: {error}", { error: st.audio }) : st?.scrambled ? tr("This programme is scrambled.") : tr("Tuning in…"));
   const facts = [
+    waiting,
     st?.mer_db != null && `MER ${num(st.mer_db, 0)} dB`,
     lost >= 0.01 && tr("{pct}% of frames lost", { pct: Math.round(lost * 100) }),
     behind && tr("The computer doesn't keep up."),
     // the radio demodulates by itself and gives no samples (radio/rtl2832-dvbt.ts)
     w.live && !RADIOS[kindOfId(w.radio) ?? DEFAULT_RADIO].features.has("tv") && tr("The spectrum waits until you finish."),
     // a sound that neither the radio nor the browser decodes, or none
-    st && st.streams.length > 0 && !st.scrambled && !heard && tr("Picture only, without sound."),
+    !radio && st && st.streams.length > 0 && !st.scrambled && !heard && tr("Picture only, without sound."),
   ].filter(Boolean);
   return (
     <figure className="tv">
-      <div className="tv-screen">
+      <div className="tv-screen" hidden={radio}>
         <canvas ref={ref} aria-label={name ? tr("Picture of {name}", { name }) : tr("Picture")} />
         {note && <p className="tv-note">{note}</p>}
       </div>
       <figcaption className="tv-foot">
-        {heard && (
+        {heard && !radio && (
           <Key light on={sound} icon="lamp" aria-pressed={sound} onClick={() => setSound(!sound)}>
             {tr("Sound")}
           </Key>

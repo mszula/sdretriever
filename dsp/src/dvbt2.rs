@@ -1827,12 +1827,13 @@ impl LiveDemo {
             // high efficiency mode: a packet takes 187 bytes of a base-band frame's data field
             let packets_per_s = p.blocks as f64 * (kbch - 80) as f64 / (8.0 * 187.0) / frame_s;
             let mut mux = crate::mpeg_ts::synth::Mux::example(p.id);
-            let pids: Vec<(u16, Option<u16>)> =
-                mux.services.iter().filter(|s| s.kind == 0x1F).map(|s| (s.streams[0].1, s.streams.get(1).map(|v| v.1))).collect();
+            // a radio station has its sound alone
+            let pids: Vec<(Option<u16>, Option<u16>)> =
+                mux.services.iter().map(|s| (s.streams.first().filter(|_| s.kind == 0x1F).map(|v| v.1), s.streams.last().map(|v| v.1))).collect();
             // the first PLP's programmes play the clips and their sounds in turn, the second one's the second clip
             for (i, (video, audio)) in pids.into_iter().enumerate() {
                 let k = i + p.id as usize;
-                if let Some(clip) = clips.get(k % clips.len().max(1)) {
+                if let (Some(video), Some(clip)) = (video, clips.get(k % clips.len().max(1))) {
                     mux.feed(video, clip.clone(), fps, packets_per_s);
                 }
                 let (Some(pid), Some(frames)) = (audio, sounds.get(k % sounds.len().max(1))) else { continue };

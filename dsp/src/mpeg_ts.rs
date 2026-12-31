@@ -888,7 +888,7 @@ pub mod synth {
                 name: name.into(),
                 provider: "Demo".into(),
                 kind: 0x02,
-                streams: vec![(0x0F, pid)],
+                streams: vec![(0x06, pid)],
                 now: String::new(),
             };
             let (ts_id, services) = match plp {
@@ -1121,7 +1121,7 @@ mod tests {
         assert_eq!(s.services.len(), 4);
         assert_eq!(s.services[0].name.as_deref(), Some("Demo 1 HD"));
         assert_eq!(s.services[0].streams, ["HEVC", "E-AC-3"]);
-        assert_eq!(s.services[3].streams, ["AAC"]);
+        assert_eq!(s.services[3].streams, ["E-AC-3"]);
         assert_eq!(s.services[0].now.as_deref(), Some("Evening news"));
         assert_eq!(s.services[0].next.as_deref(), Some("Up next"));
         assert_eq!((s.services[0].lcn, s.services[3].lcn), (Some(1), Some(4)));

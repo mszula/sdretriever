@@ -283,7 +283,8 @@ function TvSummary({ entries, selected }: Props) {
     <>
       {watching && <OnTv w={watching} channels={channels} />}
       {showing && <OnScreen p={showing} name={nameOnScreen(showing, analogue)} />}
-      {channels.length > 0 && <Channels channels={channels} watching={watching} />}
+      <Channels title={tr("Channels")} note={(n) => trn(n, "{n} channel", "{n} channels")} channels={channels.filter((c) => !c.radio)} watching={watching} />
+      <Channels title={tr("Radio stations")} note={(n) => trn(n, "{n} station", "{n} stations")} channels={channels.filter((c) => c.radio)} watching={watching} />
       {analogue.length > 0 && (
         <Part title={tr("Analogue TV")} note={trn(analogue.length, "{n} channel", "{n} channels")}>
           <AnalogueRows entries={analogue} selected={selected} name={tvName} />
@@ -363,7 +364,8 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
     const c = stepChannel(channels, w.freqHz, w.service, n);
     if (c) watch(c);
   };
-  const more = channels.filter((c) => c.live).length > 1;
+  const radio = ch?.radio;
+  const more = channels.filter((c) => c.live && c.radio === !!radio).length > 1;
   const keys = (e: KeyboardEvent) => {
     const n = e.key === "ArrowUp" || e.key === "PageUp" ? -1 : e.key === "ArrowDown" || e.key === "PageDown" ? 1 : 0;
     if (!n || !more) return;
@@ -375,12 +377,12 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
   return (
     <Part title={name} note={[live?.now ?? ch?.service.now, ch ? tvName(ch.entry) : freqText(w.freqHz)].filter(Boolean).join(", ")}>
       <div className="tv-watch" tabIndex={0} role="group" aria-label={name} onKeyDown={keys}>
-        <TvPlayer w={w} />
+        <TvPlayer w={w} radio={radio} />
         <div className="tv-keys">
           {more && <IconButton icon="up" label={tr("Previous channel")} onClick={() => step(-1)} />}
           {more && <IconButton icon="down" label={tr("Next channel")} onClick={() => step(1)} />}
           <Key light on icon="stop" onClick={() => store.endWatching()}>
-            {tr("Stop watching")}
+            {radio ? tr("Stop listening") : tr("Stop watching")}
           </Key>
         </div>
       </div>
@@ -388,15 +390,16 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
   );
 }
 
-/** Every programme heard, each with a key to watch it; another one switches, retuning if it is on another
- *  multiplex. One that can't be watched (scrambled) is listed without a key. */
-function Channels({ channels, watching }: { channels: Channel[]; watching: Watching | null }) {
+/** The programmes heard, or the radio stations, each with a key to play it; another one switches, retuning if it is on
+ *  another multiplex. One that can't be played (scrambled) is listed without a key. */
+function Channels({ title, note, channels, watching }: { title: string; note: (n: number) => string; channels: Channel[]; watching: Watching | null }) {
+  if (!channels.length) return null;
   const live = channels.filter((c) => c.live);
   const blocked = new Map(live.map((c) => [c.key, watching ? null : store.whyNotWatch(c.system, c.hz, c.widthHz)]));
   // said once over the list when it holds for all of them, else at those it holds for
   const why = live.length && live.every((c) => blocked.get(c.key)) ? blocked.get(live[0].key) : null;
   return (
-    <Part title={tr("Channels")} note={trn(channels.length, "{n} channel", "{n} channels")}>
+    <Part title={title} note={note(channels.length)}>
       {why && <p className="t-small muted">{why}</p>}
       <Rows
         items={channels.map((c) => {
@@ -404,14 +407,14 @@ function Channels({ channels, watching }: { channels: Channel[]; watching: Watch
           const name = programmeName(c.service);
           return {
             key: c.key,
-            kind: "tv",
-            ink: "tv",
+            kind: c.radio ? "fm" : "tv",
+            ink: c.radio ? "radio" : "tv",
             name,
             sub: [channelNumber(c.service), c.service.now, c.service.scrambled && tr("scrambled"), !why && blocked.get(c.key)].filter(Boolean).join(", ") || undefined,
             side: tvName(c.entry),
             now: playing || undefined,
             dim: !c.live || undefined,
-            lead: c.live ? <PlayKey watch playing={playing} name={name} disabled={!!blocked.get(c.key)} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,
+            lead: c.live ? <PlayKey watch={!c.radio} playing={playing} name={name} disabled={!!blocked.get(c.key)} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,
           };
         })}
       />

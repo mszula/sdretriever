@@ -45,7 +45,7 @@ const demo = () => [
 ];
 
 test("the channels of every multiplex, a programme heard twice once, from the stronger transmitter", () => {
-  const list = channelsOf(demo());
+  const list = channelsOf(demo()).filter((c) => !c.radio);
   assert.deepEqual(
     list.map((c) => [c.service.name, c.entry.key, c.live]),
     [
@@ -57,6 +57,24 @@ test("the channels of every multiplex, a programme heard twice once, from the st
     ],
   );
   assert.deepEqual(list.map((c) => [c.system, c.widthHz / 1e6]), [...Array(4).fill(["dvbt2", 8]), ["dvbt", 7]]);
+});
+
+test("radio stations have their own place among them, and the keys step through them alone", () => {
+  const radio = (id: number, name: string, streams: string[], more: Partial<TsService> = {}) => service(id, name, streams, { kind: 0x02, ...more });
+  const list = channelsOf([
+    mux("a", 554e6, 30, { dvbt2: t2(ts(1, [service(1, "Demo 1 HD", ["HEVC"]), radio(2, "Demo Radio", ["AAC"]), radio(3, "Demo Coded", ["AAC"], { scrambled: true }), radio(4, "Demo Unread", [])])) }),
+    mux("b", 626e6, 22, { dvbt2: t2(ts(2, [radio(5, "Demo Jazz", ["MPEG audio"])])) }),
+  ]);
+  assert.deepEqual(list.map((c) => [c.service.name, c.radio, c.live]), [
+    ["Demo 1 HD", false, true],
+    ["Demo Radio", true, true],
+    ["Demo Coded", true, false],
+    ["Demo Unread", true, false],
+    ["Demo Jazz", true, true],
+  ]);
+  assert.equal(stepChannel(list, 554e6, 2, 1)?.service.name, "Demo Jazz");
+  assert.equal(stepChannel(list, 626e6, 5, 1)?.service.name, "Demo Radio");
+  assert.equal(stepChannel(list, 554e6, 1, 1)?.service.name, "Demo 1 HD");
 });
 
 test("the numbers from the air put the channels in order, across multiplexes", () => {

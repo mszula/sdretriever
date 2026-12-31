@@ -499,4 +499,5 @@ export const core: Dict = {
   "The recording doesn't say what frequency it was made on.": "La registrazione non dice su quale frequenza è stata fatta.",
   "This WAV has one channel, and an IQ recording has two.": "Questo WAV ha un canale, una registrazione IQ ne ha due.",
   "The recording is empty or too short.": "La registrazione è vuota o troppo corta.",
+  "Radio stations": "Stazioni radio",
 };

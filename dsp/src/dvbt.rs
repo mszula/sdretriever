@@ -436,8 +436,9 @@ pub mod synth {
             for (streams, units) in pids.iter().filter(|s| s.len() > 1).zip(videos) {
                 mux.feed(streams[0].1, units, 25.0, packets_per_s);
             }
-            for (streams, frames) in pids.iter().zip(sounds) {
-                mux.feed_sound(streams[streams.len() - 1].1, frames, 48_000.0 / 1152.0, packets_per_s);
+            // the radio station plays the first one's again
+            for (streams, frames) in pids.iter().zip(sounds.iter().cycle()) {
+                mux.feed_sound(streams[streams.len() - 1].1, frames.clone(), 48_000.0 / 1152.0, packets_per_s);
             }
             Live::new(&p, mux, 2_900.0, 0.05, seed)
         }
