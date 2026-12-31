@@ -62,6 +62,7 @@ import { addSafetynet, SAFETYNET_HZ, SAFETYNET_QUIET_S, safetynetStops, type Saf
 import { addSarsat, beaconFacts, beaconName, beaconState, isAlert, isSarsat, joinSarsat, SARSAT, SARSAT_HZ, type BeaconSaved } from "./sarsat.ts";
 import { addTrails, longer, type TrailsHeard } from "./trails.ts";
 import { HYDROGEN_HZ, type HydrogenSaved } from "./hydrogen.ts";
+import { GALILEO_HZ, type GalileoSaved } from "./galileo.ts";
 import { AIS_HZ, flagName, mergeAis, shipKind, type AisHeard } from "./ais.ts";
 import { joinAis, readCopy } from "./copy.ts";
 import { stationWhat } from "./aprs.ts";
@@ -104,6 +105,7 @@ import type {
   NavtexSummary,
   SafetynetSummary,
   HamsSummary,
+  GalileoReport,
   HydrogenProfile,
   SstvSummary,
   DscSummary,
@@ -246,6 +248,7 @@ function alive(m: FromRadio): boolean {
     case "sarsat":
     case "trails":
     case "hydrogen":
+    case "galileo":
     case "ais":
     case "tvStatus":
     case "tvGuide":
@@ -280,6 +283,7 @@ function alive(m: FromRadio): boolean {
     case "sarsatListening":
     case "trailsListening":
     case "hydrogenListening":
+    case "galileoListening":
     case "aisListening":
       return m.freqHz !== null;
     case "vdl2Listening":
@@ -706,6 +710,19 @@ export type SarsatSession = {
   startedAt: number;
 };
 
+/** Checking Galileo's signatures; what came of it goes to the visit (inventory.visit.galileo) every minute, and at once when
+ *  there is something new to say. */
+export type GalileoSession = {
+  radio: RadioId;
+  freqHz: number;
+  live: boolean;
+  /** The visit it belongs to, when it began, what it says so far, and the seconds of listening it was last saved with. */
+  visit: number;
+  at: number;
+  report: GalileoReport | null;
+  savedS: number;
+};
+
 /** Listening for hydrogen; what came goes to the visit (inventory.visit.hydrogen) every minute. */
 export type HydrogenSession = {
   radio: RadioId;
@@ -926,6 +943,7 @@ export type Snapshot = {
   sarsat: SarsatSession | null;
   trails: TrailsSession | null;
   hydrogen: HydrogenSession | null;
+  galileo: GalileoSession | null;
   ais: AisSession | null;
   meteor: MeteorSession | null;
   geosat: GeosatSession | null;
@@ -1097,6 +1115,7 @@ class Store {
     sarsat: null,
     trails: null,
     hydrogen: null,
+    galileo: null,
     ais: null,
     meteor: null,
     geosat: null,
@@ -1432,6 +1451,10 @@ class Store {
       void this.keepHydrogen(s.hydrogen);
       this.set({ hydrogen: null });
     }
+    if (s.galileo?.radio === id) {
+      void this.keepGalileo(s.galileo);
+      this.set({ galileo: null });
+    }
     if (s.ais?.radio === id) {
       void this.keepAis(s.ais);
       this.set({ ais: null });
@@ -1592,6 +1615,7 @@ class Store {
     if (s.sarsat?.radio === id) return "sarsat";
     if (s.trails?.radio === id) return "trails";
     if (s.hydrogen?.radio === id) return "hydrogen";
+    if (s.galileo?.radio === id) return "galileo";
     if (s.ais?.radio === id) return "ais";
     return null;
   }
@@ -1664,6 +1688,7 @@ class Store {
     if (this.snap.sarsat?.radio === id && f !== "sarsat") this.endSarsat();
     if (this.snap.trails?.radio === id && f !== "trails") this.endTrails();
     if (this.snap.hydrogen?.radio === id && f !== "hydrogen") this.endHydrogen();
+    if (this.snap.galileo?.radio === id && f !== "galileo") this.endGalileo();
     if (this.snap.ais?.radio === id && f !== "ais") this.endAis();
     return id;
   }
@@ -2188,6 +2213,23 @@ class Store {
         if (save) next.savedS = m.profile.seconds;
         this.set({ hydrogen: next });
         if (save) void this.keepHydrogen(next);
+        break;
+      }
+      case "galileoListening":
+        if (this.snap.galileo?.radio !== id) break;
+        if (m.freqHz === null) {
+          void this.keepGalileo(this.snap.galileo);
+          this.set({ galileo: null });
+          this.freed(id);
+        } else this.set({ galileo: { ...this.snap.galileo, live: true } });
+        break;
+      case "galileo": {
+        const g = this.snap.galileo;
+        if (g?.radio !== id) break;
+        const save = m.report.seconds - g.savedS >= 60 || m.report.verdict !== (g.report?.verdict ?? "unknown");
+        const next = { ...g, report: m.report, savedS: save ? m.report.seconds : g.savedS };
+        this.set({ galileo: next });
+        if (save) void this.keepGalileo(next);
         break;
       }
       case "aisListening":
@@ -3447,7 +3489,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.geosat, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.hydrogen, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.geosat, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.hydrogen, s.galileo, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -4524,6 +4566,43 @@ class Store {
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
   }
 
+  // ---------- Galileo ----------
+
+  /** Checks whether Galileo's satellites are the real ones; the sweep pauses meanwhile. */
+  checkGalileo() {
+    const cur = this.snap.galileo;
+    const id = this.takeRadio("galileo", GALILEO_HZ, cur?.radio);
+    const visit = this.inventory.visit;
+    if (!id || !visit) return;
+    if (cur) {
+      void this.keepGalileo(cur);
+      if (cur.radio !== id) this.toRadio(cur.radio, { type: "stopGalileo" });
+    }
+    this.set({ galileo: { radio: id, freqHz: GALILEO_HZ, live: false, visit: visit.id, at: Date.now(), report: null, savedS: 0 } });
+    // a recording has the time it was made
+    this.toRadio(id, { type: "galileo", clock: !this.snap.playback });
+  }
+
+  endGalileo() {
+    const g = this.snap.galileo;
+    if (!g) return;
+    this.toRadio(g.radio, { type: "stopGalileo" });
+    void this.keepGalileo(g);
+    this.set({ galileo: null });
+    this.freed(g.radio);
+  }
+
+  /** The checks of the visit, the latest first, the one that is on left out. */
+  galileoHeard(): GalileoSaved[] {
+    return (this.inventory.visit?.galileo ?? []).filter((s) => s.at !== this.snap.galileo?.at);
+  }
+
+  private async keepGalileo({ visit, at, report }: GalileoSession) {
+    if (!report) return;
+    await this.inventory.saveGalileo(visit, at, report);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+  }
+
   // ---------- AIS ----------
 
   /** Ships as the visit had them before this session, to merge into and to tell new ones apart. */
@@ -5055,7 +5134,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.geosat || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.hydrogen || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.geosat || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.hydrogen || this.snap.galileo || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -5383,6 +5462,7 @@ class Store {
     if (this.snap.sarsat) this.endSarsat();
     if (this.snap.trails) this.endTrails();
     if (this.snap.hydrogen) this.endHydrogen();
+    if (this.snap.galileo) this.endGalileo();
     if (this.snap.ais) this.endAis();
     if (this.snap.sonde) this.endSonde();
     if (this.snap.meteor) this.endMeteor();

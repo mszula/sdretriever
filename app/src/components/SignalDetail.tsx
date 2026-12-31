@@ -61,6 +61,7 @@ import { isSigfox } from "../sigfox.ts";
 import { isZwave, saysThings } from "../zwave.ts";
 import { AcarsBlock } from "./Acars.tsx";
 import { AisBlock } from "./Ais.tsx";
+import { GalileoCheck } from "./Galileo.tsx";
 import { HfdlBlock } from "./Hfdl.tsx";
 import { AircraftMap, label } from "./AircraftMap.tsx";
 import { AprsCardBlock } from "./Aprs.tsx";
@@ -267,7 +268,7 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
       )}
       {(identity?.geosat || canGeosat || geosatOn(snap.geosat, freq)) && <GeosatBlock freq={freq} emitterId={emitter?.id} heard={identity?.geosat} canFollow={canGeosat} />}
       {(identity?.orbcomm || identity?.iridium) && <SatelliteBlock orbcomm={identity.orbcomm} iridium={identity.iridium} />}
-      {identity?.gnss && <GnssBlock gnss={identity.gnss} />}
+      {identity?.gnss && <GnssBlock gnss={identity.gnss} onGalileo={identity.class === "gps"} />}
       {identity?.dect && <DectBlock report={identity.dect} />}
       {(sensingHere || canSense || identity?.ism) && (
         <IsmBlock home={home} sensing={sensingHere} saved={identity?.ism ?? null} canSense={canSense} emitterId={emitter?.id} freq={freq} />
@@ -932,11 +933,13 @@ function SatelliteBlock({ orbcomm, iridium }: { orbcomm?: OrbcommHeard; iridium?
   );
 }
 
-function GnssBlock({ gnss }: { gnss: GnssHeard }) {
+/** `onGalileo`: the band that Galileo's signed messages are on. */
+function GnssBlock({ gnss, onGalileo }: { gnss: GnssHeard; onGalileo: boolean }) {
   return (
     <Reads title={gnssSystems(gnss.satellites)}>
       <Facts rows={[...gnss.satellites.map((s): [string, string] => [gnssName(s), `${num(s.cn0_db)} dB-Hz`]), [tr("Last heard"), clock(gnss.at)]]} />
       <p className="t-small muted">{tr("Navigation satellites, heard under the noise. SDRetriever does not work out where you are.")}</p>
+      {onGalileo && <GalileoCheck />}
     </Reads>
   );
 }

@@ -123,6 +123,10 @@ export type ToRadio =
   /** The hydrogen line: the radio takes turns at two places around it (hydrogen.rs). */
   | { type: "hydrogen" }
   | { type: "stopHydrogen" }
+  /** Whether Galileo's satellites are the real ones (galileo.rs). `clock`: what comes is on air now, so that the computer's
+   *  clock tells whether their time is right. */
+  | { type: "galileo"; clock: boolean }
+  | { type: "stopGalileo" }
   /** Pause the sweep and decode AIS on both its channels, `freqHz` halfway between them. `around`: where the demo's
    *  ships sail. */
   | { type: "ais"; freqHz: number; around: { lat: number; lon: number } | null }
@@ -286,6 +290,8 @@ export type FromRadio =
   | { type: "hydrogenListening"; freqHz: number | null }
   /** What came so far; null until the radio was at both places. */
   | { type: "hydrogen"; profile: HydrogenProfile | null }
+  | { type: "galileoListening"; freqHz: number | null }
+  | { type: "galileo"; report: GalileoReport }
   | { type: "aisListening"; freqHz: number | null }
   /** Once a second while decoding AIS: every station of this session. */
   | { type: "ais"; summary: AisSummary; seconds: number }
@@ -2182,6 +2188,24 @@ export type SarsatBeacon = {
 
 /** dsp/src/sarsat.rs: Summary. Beacons, the latest at the end; times in seconds of the stream. */
 export type SarsatSummary = { beacons: (SarsatBeacon & { hz: number; db: number; bursts: number; first_s: number; last_s: number })[]; bursts: number };
+
+/** dsp/src/galileo.rs: Heard. `confirmed`: its orbit and clock passed; `refuted`: they are wrong again and again. */
+export type GalileoSatellite = { prn: number; cn0_db: number; pages: number; confirmed: boolean; refuted: boolean };
+
+/** dsp/src/galileo.rs: Report. `verdict`: what the signatures say, as osnma.rs has it; `reception`: how it goes until they do;
+ *  `blocks` of `blocks_all` parts of the signed root key came (0 before the first says how many); `ahead_s`: the satellites'
+ *  time less the computer's. */
+export type GalileoReport = {
+  verdict: "unknown" | "authentic" | "forged" | "late" | "unsigned" | "off" | "silent" | "unread";
+  reception: "searching" | "nothing" | "weak" | "reading";
+  satellites: GalileoSatellite[];
+  tags: number;
+  blocks: number;
+  blocks_all: number;
+  signed: boolean;
+  ahead_s: number | null;
+  seconds: number;
+};
 
 /** dsp/src/hydrogen.rs: Profile. How much the noise rises at each speed of hydrogen, as a share of all of it, the first at
  *  `from_kms` and `step_kms` apart. Positive goes away from here. */

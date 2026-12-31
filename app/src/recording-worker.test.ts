@@ -16,6 +16,7 @@ import { safetynetStops } from "./safetynet.ts";
 import { aeroStops } from "./aero.ts";
 import { SARSAT_HZ } from "./sarsat.ts";
 import { TRAILS_ROWS } from "./trails.ts";
+import { GALILEO_HZ } from "./galileo.ts";
 import { timecodeTuning } from "./timecode.ts";
 import { noWasm, WorkerHost } from "./testing/worker-host.ts";
 
@@ -439,6 +440,19 @@ test("a geostationary weather satellite in a recording as wide as its signal", {
   assert.deepEqual([image.width, image.height, image.grey.length, whole.open], [whole.width, whole.height, whole.width * whole.height, false]);
   assert.ok(seen.size > 1 && summary.products.length > 1 && summary.texts.length > 0, JSON.stringify(summary.products));
   host.send({ type: "stopGeosat" });
+});
+
+test("Galileo's satellites in a recording at a rate of its own", { skip }, async () => {
+  const sky = new dsp.GalileoDemo(2_400_000, Date.UTC(2026, 0, 5) / 1000);
+  const opened = await play({ centerHz: GALILEO_HZ, sampleRate: 2_400_000, format: "ci8", samples: sky.next(20 * 2_400_000) });
+  sky.free();
+  assert.ok(GALILEO_HZ >= opened.minHz && GALILEO_HZ <= opened.maxHz);
+  host.send({ type: "galileo", clock: false });
+  const { report } = await host.post("galileo", 90_000, (m) => m.report.satellites.some((s) => s.pages > 1));
+  // read, but the made-up operator's keys are nobody's here
+  assert.deepEqual([report.verdict, report.signed, report.ahead_s], ["unknown", false, null], JSON.stringify(report));
+  assert.ok(report.satellites.every((s) => [7, 11, 19, 30].includes(s.prn) && !s.confirmed && !s.refuted), JSON.stringify(report));
+  host.send({ type: "stopGalileo" });
 });
 
 test("radio amateurs in a narrow recording", { skip }, async () => {

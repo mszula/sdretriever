@@ -38,7 +38,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AeroSummary, GeosatSummary, HfdlSummary, TimecodeSummary, TvGuideNews, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, AeroSummary, GalileoReport, GeosatSummary, HfdlSummary, TimecodeSummary, TvGuideNews, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import { addGuide } from "./epg.ts";
 import type { NavtexMessage } from "./navtex.ts";
@@ -50,6 +50,7 @@ import type { SstvPicture } from "./sstv.ts";
 import type { BeaconSaved } from "./sarsat.ts";
 import type { TrailsHeard } from "./trails.ts";
 import { addHydrogen, type HydrogenSaved } from "./hydrogen.ts";
+import { addGalileo } from "./galileo.ts";
 import type { Visit } from "./visits.ts";
 
 export type Sighting = { lat: number; lon: number; accuracy: number; time: number; peakDb: number };
@@ -471,7 +472,7 @@ export class Inventory {
   heardIn(visit: number): boolean {
     const s = this.shelves.get(visit);
     const v = this.visits.get(visit);
-    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.aero || !!v?.timecode || !!v?.navtex || !!v?.safetynet || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.trails?.latest.length || !!v?.hydrogen?.length || !!v?.ais || !!v?.air || !!v?.guide;
+    return (!!s && s.emitters.size + s.aprs.size + s.devices.size + s.pictures.size > 0) || !!v?.acars || !!v?.hfdl || !!v?.aero || !!v?.timecode || !!v?.navtex || !!v?.safetynet || !!v?.teletype || !!v?.hams || !!v?.sstv || !!v?.dsc || !!v?.sarsat || !!v?.trails?.latest.length || !!v?.hydrogen || !!v?.galileo?.length || !!v?.ais || !!v?.air || !!v?.guide;
   }
 
   /** The visits other than the current one in which something was heard, the latest first. */
@@ -1067,6 +1068,12 @@ export class Inventory {
   async saveHydrogen(id: number, heard: HydrogenSaved) {
     const v = this.visits.get(id);
     if (v) await this.updateVisit(v, { last: Date.now(), hydrogen: addHydrogen(v.hydrogen, heard) });
+  }
+
+  /** What a check of Galileo's signatures, begun at `at`, came to so far. */
+  async saveGalileo(id: number, at: number, report: GalileoReport) {
+    const v = this.visits.get(id);
+    if (v) await this.updateVisit(v, { last: Date.now(), galileo: addGalileo(v.galileo, at, report) });
   }
 
   /** Ships heard over AIS in the visit, as they stand. */

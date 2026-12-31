@@ -23,6 +23,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
 | Navigation satellites: GPS, Galileo, BeiDou, QZSS and SBAS on 1575.42 MHz, BeiDou also on 1561.098, GLONASS on 1598-1605.4: which are in view, each with its C/N0 and Doppler, never a position | `gnss.rs` | `gnss -- FILE.cs8 1575.92 4.56e6` |
+| Whether Galileo's satellites are the real ones (OSNMA) on 1575.42 MHz: the signatures of their orbits, clocks and time, never a position | `galileo.rs`, `osnma.rs` | `galileo -- FILE.cs8 1575.42 2.048e6` |
 | GNSS jammers: a carrier sweeping across a satellite navigation band, its span and rhythm | `chirp.rs` | `features` |
 | Pulse radars on 1030 MHz and in L, S and C band: pulses a second, stagger, width, the antenna's turn, the kind judged from these | `radar.rs` | `radar -- FILE.cs8 2.4e6 2800` |
 | Radars that see beyond the horizon, on short waves: how wide they sweep and how often | `chirp.rs` | `features` |
@@ -267,6 +268,41 @@ left out. GLONASS gives every satellite the same 511 chips and a channel of its 
 captures wide takes all fourteen at once, a stick three at a time. A satellite is known by its channel there; its number
 would need two seconds of data. The tables of codes come from the interface specifications by way of PocketSDR; the
 tests check that they are Gold codes and that the lags give GPS's own codes. Synthetic signals only, up to now.
+
+Anyone can send signals that pass for a navigation satellite's, and in some places somebody does. Since 2025 Galileo signs
+what its satellites say (OSNMA), so theirs can be told from a fake. "Check the signatures" on the Aviation screen holds a
+radio on 1575.42 MHz at 2.048 MS/s for that. `galileo.rs` looks for all 36 satellites in turn, a slice of the search every
+tenth of a second, and follows up to ten that it finds: a loop for the carrier (third order, 8 Hz) and one for the code,
+both on the pilot, while the data is read beside it. The pages of the message (I/NAV) have a convolutional code and a
+CRC-24. `osnma.rs` takes the 40 bits of OSNMA from each:
+
+- Tags are short codes over a satellite's orbit and clock (ADKD 0 and 12) or its time (ADKD 4), made with a secret key. A
+  satellite sends six in half a minute, for itself and for others. The key follows half a minute later, for ADKD 12 five
+  and a half minutes later.
+- Each key is the hash of the next one, down to a root key. The root key is sent in 7 to 14 pieces with an ECDSA P-256
+  signature, which is checked with Galileo's public key. That one is in the app, and so is the root of the Merkle tree
+  which vouches for the next one when the satellites send it. A new one counts until the check ends: put it in
+  `Trust::galileo` then, with its number and dates. `osnma.rs` says where both were taken from.
+
+The satellites are called real when the orbit and clock of at least three passed, the root key's signature is right and
+their time is within 15 s of the computer's. That takes two to three minutes under an open sky: a subframe with the data,
+one with the tags, one with the key, and the pieces of the root key meanwhile. When only the time is wrong, it says so:
+the computer's clock may be off, or somebody plays a recording. They are called not real only on evidence that came through
+clearly, on pages with a right CRC: at least three wrong tags or keys in at least two subframes with not one right among
+them, or a root key wrongly signed twice. Pages that got lost say nothing, and neither does anything while the message says
+that OSNMA is being tested, renewed or not to be used. In between the answer is "not known", with how far it is.
+
+What it doesn't tell: GPS, GLONASS and BeiDou sign nothing here, so a fake that leaves Galileo out stays unseen, and
+somebody who receives the real satellites and sends them on at once passes. Hashes other than SHA-256, MACs other than
+HMAC and keys of P-521 are in the specification but were never used, and are not read. No position is worked out: the
+arrival of the codes stays inside each satellite's own loop, and the orbits are only hashed.
+
+The message side reproduces the test vectors of the OSNMA Receiver Guidelines (their pages, tags, keys, signature and
+Merkle tree) and the coding example of the signal's specification. The rest was checked on synthetic satellites with a
+made-up operator, whose keys only the tests and the demo believe. Four satellites with a C/N0 of 38 dB-Hz or more lose
+hardly a page, at 34 dB-Hz about a third of them, and both are told to be real within 170 s. At 32 dB-Hz none is found. They are
+followed with a radio 3 ppm off that drifts by 26 Hz a second, and through a stream that breaks. No real satellite has been
+heard with it yet.
 
 A GNSS jammer sweeps a carrier over the satellites' band many thousand times a second, a sawtooth: tens of MHz in a
 few microseconds, then back. `chirp.rs` follows the carrier's frequency from one sample to the next where it stands

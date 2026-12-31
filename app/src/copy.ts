@@ -17,6 +17,7 @@ import { joinDsc } from "./dsc.ts";
 import { joinSarsat } from "./sarsat.ts";
 import { joinTrails } from "./trails.ts";
 import { joinHydrogen } from "./hydrogen.ts";
+import { joinGalileo } from "./galileo.ts";
 import { joinGuides } from "./epg.ts";
 import { joinNavtex } from "./navtex.ts";
 import { joinSafetynet } from "./safetynet.ts";
@@ -65,7 +66,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.hydrogen, listOf(isHydrogen)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.guide, isGuide) && maybe(r.looks, listOf(isLooks)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.hydrogen, listOf(isHydrogen)) && maybe(r.galileo, listOf(isGalileo)) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.guide, isGuide) && maybe(r.looks, listOf(isLooks)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -135,6 +136,9 @@ const isTrails = (x: unknown) =>
 const isHydrogen = (x: unknown) =>
   isRow(x) && isTime(x.at) && isRow(x.profile) && [x.profile.seconds, x.profile.from_kms, x.profile.step_kms].every(isNumber) && listOf(isNumber)(x.profile.share) &&
   (x.profile.peak === null || (isRow(x.profile.peak) && [x.profile.peak.kms, x.profile.peak.share, x.profile.peak.sigma].every(isNumber)));
+const isGalileo = (x: unknown) =>
+  isRow(x) && isTime(x.at) && [x.verdict, x.reception].every(isText) && isNumber(x.seconds) && (x.ahead_s === null || isNumber(x.ahead_s)) &&
+  listOf((s) => isRow(s) && [s.prn, s.cn0_db].every(isNumber))(x.satellites);
 const isAis = (x: unknown) => isRow(x) && isNumber(x.messages) && listOf((s) => isRow(s) && isNumber(s.mmsi) && isTime(s.last))(x.ships);
 
 const isDrawing = (image: unknown) => isText(image) && image.startsWith("data:image/jpeg;base64,");
@@ -241,6 +245,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
   const sarsat = here.sarsat && copy.sarsat ? joinSarsat(here.sarsat, copy.sarsat) : (here.sarsat ?? copy.sarsat);
   const trails = here.trails && copy.trails ? joinTrails(here.trails, copy.trails) : (here.trails ?? copy.trails);
   const hydrogen = here.hydrogen && copy.hydrogen ? joinHydrogen(here.hydrogen, copy.hydrogen) : (here.hydrogen ?? copy.hydrogen);
+  const galileo = here.galileo && copy.galileo ? joinGalileo(here.galileo, copy.galileo) : (here.galileo ?? copy.galileo);
   const ais = joinAis(here.ais, copy.ais);
   const air = here.air && copy.air ? joinAir(here.air, copy.air) : (here.air ?? copy.air);
   const guide = here.guide && copy.guide ? joinGuides(here.guide, copy.guide) : (here.guide ?? copy.guide);
@@ -263,6 +268,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     ...(sarsat && { sarsat }),
     ...(trails && { trails }),
     ...(hydrogen && { hydrogen }),
+    ...(galileo && { galileo }),
     ...(ais && { ais }),
     ...(air && { air }),
     ...(guide && { guide }),

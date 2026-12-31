@@ -17,6 +17,7 @@ import type { DscSaved } from "./dsc.ts";
 import type { BeaconSaved } from "./sarsat.ts";
 import type { TrailsHeard } from "./trails.ts";
 import type { HydrogenSaved } from "./hydrogen.ts";
+import type { GalileoSaved } from "./galileo.ts";
 import { distanceM, type Position } from "./geo.ts";
 import type { Looks } from "./hours.ts";
 import { locale } from "./i18n.ts";
@@ -61,6 +62,8 @@ export type Visit = {
   trails?: TrailsHeard;
   /** Profiles of the hydrogen line, the latest first. */
   hydrogen?: HydrogenSaved[];
+  /** Checks of Galileo's signatures, the latest first. */
+  galileo?: GalileoSaved[];
   /** Ships heard in it (AIS). */
   ais?: AisHeard;
   /** Channels of the airband somebody spoke on, by frequency. */
