@@ -1840,12 +1840,23 @@ impl LiveDemo {
                 let Some(info) = frames.first().and_then(|f| crate::eac3::info(f)) else { continue };
                 mux.feed_sound(pid, frames.clone(), info.rate as f64 / (info.blocks * crate::eac3::BLOCK) as f64, packets_per_s);
             }
+            if p.id == 0 {
+                crate::tv_text::synth::teletext(&mut mux, 0x0101, 0x113, packets_per_s);
+            }
             src.set_mux(p.id, mux);
         }
         let mut rng = crate::ofdm::synth::Rng(seed ^ 0x7e57);
         let noise = (0..1 << 16).map(|_| Complex32::new(rng.gauss(), rng.gauss()) * 0.0127).collect();
         let step = rustfft::num_complex::Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * 3_500.0 / FS_8MHZ);
         LiveDemo { pre, post, src, frame: 0, buf: Vec::new(), turn: 1.0.into(), step, noise, rng, seed }
+    }
+
+    /// Subtitles as pictures for the first programme.
+    pub fn subtitles(&mut self, shown: Vec<crate::dvb_subtitles::synth::Region>) {
+        if let Some(mux) = self.src.mux(0) {
+            let rate = mux.rate();
+            crate::tv_text::synth::pictures(mux, 0x0101, 0x114, rate, shown);
+        }
     }
 
     /// The next `samples` of the stream.

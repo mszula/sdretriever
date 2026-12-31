@@ -136,6 +136,16 @@ test("a visit gone on with in two browsers has the ships and aircraft of both", 
   assert.deepEqual(v.acars?.aircraft.map((a) => a.reg), ["N-2", "N-1"]);
 });
 
+test("a programme guide in both, the later word on a time holds", () => {
+  const show = (at: number, title: string) => ({ at, for_s: 1800, title });
+  const visit = (now: number, events: object[]) => ({ id: T, start: T, last: T, guide: { now, channels: [{ network: 1, ts: 2, service: 3, events }] } }) as unknown as Visit;
+  const here = visit(T, [show(T, "News"), show(T + 30 * MIN, "Weather")]);
+  const copy = visit(T + 5 * MIN, [show(T + 30 * MIN, "Match")]);
+  assert.deepEqual(joinVisits(here, copy).guide!.channels[0].events.map((e) => e.title), ["News", "Match"]);
+  const { rows, unread } = readCopy(file({ visits: [here, visit(T, [{ at: T, title: "No end" }])] }));
+  assert.deepEqual([rows.visits, unread], [[here], 1]);
+});
+
 test("aircraft on short waves in both, known by different names there", () => {
   const plane = (p: object, last: number) => ({ icao: null, flight: null, reg: null, lat: null, lon: null, there: null, station: 7, first: T, last, ...p });
   const station = (id: number, last: number) => ({ id, name: null, channels: [8.942e6], last });

@@ -28,6 +28,8 @@ export type Row = {
   lead?: ReactNode;
   /** The signal whose card it opens. */
   entry?: Entry;
+  /** What the row shows under itself instead, and whether it does now. */
+  below?: { open: boolean; toggle: () => void; content: ReactNode };
   /** Known by something weaker than recognition: the name in a lighter hand. */
   dim?: boolean;
   /** Being recognised right now. */
@@ -58,7 +60,11 @@ export function Rows({ items, selected }: { items: Row[]; selected?: Entry }) {
         );
         const cls = `row${levels ? "" : " plain"}`;
         const e = i.entry;
-        const row = e ? (
+        const row = i.below ? (
+          <button type="button" className={cls} data-dim={i.dim || undefined} aria-expanded={i.below.open} onClick={i.below.toggle}>
+            {body}
+          </button>
+        ) : e ? (
           <button type="button" className={cls} data-dim={i.dim || undefined} aria-current={e === selected || undefined} onClick={() => openCard(e)}>
             {body}
           </button>
@@ -71,6 +77,7 @@ export function Rows({ items, selected }: { items: Row[]; selected?: Entry }) {
           <li key={i.key} className={i.lead ? "with-lead" : undefined}>
             {i.lead}
             {row}
+            {i.below?.open && i.below.content}
           </li>
         );
       })}

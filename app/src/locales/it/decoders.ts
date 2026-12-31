@@ -1048,4 +1048,12 @@ export const decoders: Dict = {
   "Hydrogen of the Milky Way": "Idrogeno della Via Lattea",
   "Listen for hydrogen": "Ascolta l’idrogeno",
   "Earlier": "Prima",
+  "Teletext": "Televideo",
+  "Page {n}": "Pagina {n}",
+  "Page number": "Numero di pagina",
+  "Previous page": "Pagina precedente",
+  "Next page": "Pagina successiva",
+  "Reveal": "Rivela",
+  "Waiting for page {n}…": "In attesa della pagina {n}…",
+  "Subtitles": "Sottotitoli",
 };

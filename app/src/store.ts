@@ -245,11 +245,14 @@ function alive(m: FromRadio): boolean {
     case "hydrogen":
     case "ais":
     case "tvStatus":
+    case "tvGuide":
     case "tvVideo":
     case "tvAudio":
     case "pictureFrame":
     case "pictureStatus":
     case "tvCoded":
+    case "tvPages":
+    case "tvCues":
       return true;
     case "listening":
     case "watching":
@@ -466,11 +469,14 @@ export type Picturing = {
 /** Its pictures and sound as the radio sends them on. */
 export type PictureChunk = Extract<FromRadio, { type: "pictureFrame" | "pictureSound" }>;
 
-/** The programme's video and sound as the radio sends them on (`tvVideo`; `tvAudio` or `tvCoded`). */
+/** The programme's video and sound as the radio sends them on (`tvVideo`; `tvAudio` or `tvCoded`), and what is written:
+ *  teletext, and subtitles that are pictures. */
 export type TvVideoChunk = Extract<FromRadio, { type: "tvVideo" }>;
 export type TvAudioChunk = Extract<FromRadio, { type: "tvAudio" }>;
 export type TvCodedChunk = Extract<FromRadio, { type: "tvCoded" }>;
-export type TvChunk = TvVideoChunk | TvAudioChunk | TvCodedChunk;
+export type TvPagesChunk = Extract<FromRadio, { type: "tvPages" }>;
+export type TvCuesChunk = Extract<FromRadio, { type: "tvCues" }>;
+export type TvChunk = TvVideoChunk | TvAudioChunk | TvCodedChunk | TvPagesChunk | TvCuesChunk;
 
 export type Tracking = {
   radio: RadioId;
@@ -1825,9 +1831,15 @@ class Store {
         this.set({ watching: { ...w, status: m.status, decodeMs: m.decodeMs, frameMs: m.frameMs, workers: m.workers } });
         break;
       }
+      case "tvGuide":
+        if (this.snap.watching?.radio !== id || !this.inventory.visit) break;
+        void this.inventory.addGuide(m.news).then(() => this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 }));
+        break;
       case "tvVideo":
       case "tvAudio":
       case "tvCoded":
+      case "tvPages":
+      case "tvCues":
         if (this.snap.watching?.radio === id) for (const f of this.tvSinks) f(m);
         break;
       case "picturing":

@@ -968,11 +968,20 @@ impl Streams {
         self.plps.iter().find_map(|p| p.demux.streams_of(service))
     }
 
+    pub fn texts_of(&self, service: u16) -> Vec<crate::tv_text::Text> {
+        self.plps.iter().map(|p| p.demux.texts_of(service)).find(|t| !t.is_empty()).unwrap_or_default()
+    }
+
     /// Hands the packets of `pids` on whole from now on (see `take_passed`).
     pub fn pass(&mut self, pids: &[u16]) {
         for p in &mut self.plps {
             p.demux.pass(pids);
         }
+    }
+
+    /// Each PLP is a transport stream of its own.
+    pub fn demuxes(&mut self) -> impl Iterator<Item = &mut Demux> {
+        self.plps.iter_mut().map(|p| &mut p.demux)
     }
 
     /// The packets of the PIDs passed, since the last call.
@@ -1164,6 +1173,10 @@ impl Source {
     pub fn set_mux(&mut self, plp: u8, mux: mpeg_ts::synth::Mux) {
         self.streams.retain(|s| s.0 != plp);
         self.streams.push((plp, Stream { mux, rest: Vec::new(), crc: 0 }));
+    }
+
+    pub fn mux(&mut self, plp: u8) -> Option<&mut mpeg_ts::synth::Mux> {
+        self.streams.iter_mut().find(|s| s.0 == plp).map(|s| &mut s.1.mux)
     }
 
     fn stream(&mut self, plp: u8) -> &mut Stream {

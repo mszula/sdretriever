@@ -4,13 +4,16 @@
 //! [`Demux`] takes 188-byte packets and keeps what the tables say: the services of the multiplex with their names
 //! and providers (SDT), the kind of each elementary stream (PMT), the network's name (NIT), the title of what each
 //! service is showing (EIT present/following) and the broadcaster's clock (TDT). In North America, Korea and wherever
-//! else ATSC is used, the names and the channels' numbers are in a table of their own (the TVCT of ATSC A/65). Every
-//! section with a CRC is checked.
+//! else ATSC is used, the names and the channels' numbers are in a table of their own (the TVCT of ATSC A/65). The guide
+//! for the coming days goes to [`Guide`](crate::epg::Guide). Every section with a CRC is checked.
 //! Names are decoded from the character tables of EN 300 468 annex A: ISO/IEC 6937, the parts of ISO/IEC 8859 in use
 //! for broadcast, UCS-2 and UTF-8. China's stations send theirs in GB 2312 without saying so.
 
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+use crate::epg::Guide;
+use crate::tv_text::Text;
 
 pub const PACKET: usize = 188;
 /// Where ATSC sends its tables (A/65).
@@ -25,7 +28,7 @@ pub struct Summary {
     pub network_name: Option<String>,
     /// Ordered by service ID.
     pub services: Vec<Service>,
-    /// From the TDT, in seconds since 1970.
+    /// From the TDT, or ATSC's STT, in seconds since 1970.
     pub utc: Option<u64>,
     /// The region's offset from UTC in minutes, from the TOT; None when no TOT came.
     pub local_offset_min: Option<i32>,
@@ -115,6 +118,8 @@ struct Program {
     pmt_pid: u16,
     /// The elementary streams of a kind we know, with their PIDs.
     streams: Vec<(&'static str, u16)>,
+    /// Its teletext and subtitles.
+    texts: Vec<Text>,
     ca: bool,
 }
 
@@ -145,6 +150,7 @@ pub struct Demux {
     passed: Vec<u8>,
     /// Text that names no table may be Chinese.
     chinese: bool,
+    pub guide: Guide,
 }
 
 impl Demux {
@@ -158,6 +164,9 @@ impl Demux {
     }
 
     fn text(&self, b: &[u8]) -> Option<String> {
+        if b.first() == Some(&0x1F) {
+            return None; // packed in a way agreed on elsewhere (Britain's Huffman codes)
+        }
         let s = if self.chinese && in_gb2312(b) { gb2312(b) } else { dvb_text(b) };
         Some(s).filter(|s| !s.is_empty())
     }
@@ -230,6 +239,7 @@ impl Demux {
     fn wanted(&self, pid: u16) -> bool {
         matches!(pid, 0x00 | 0x10 | 0x11 | 0x12 | 0x14 | PSIP)
             || Some(pid) == self.nit_pid
+            || self.guide.wants(pid)
             || self.programs.values().any(|p| p.pmt_pid == pid)
     }
 
@@ -279,6 +289,7 @@ impl Demux {
                 let Some(pd) = body.get(4..4 + info) else { return };
                 prog.ca = descriptors(pd).any(|(t, _)| t == 0x09);
                 prog.streams.clear();
+                prog.texts.clear();
                 let mut at = 4 + info;
                 while at + 5 <= body.len() {
                     let (st, len) = (body[at], (body[at + 3] as usize & 15) << 8 | body[at + 4] as usize);
@@ -286,8 +297,12 @@ impl Demux {
                     if descriptors(d).any(|(t, _)| t == 0x09) {
                         prog.ca = true;
                     }
+                    let pid = (body[at + 1] as u16 & 0x1F) << 8 | body[at + 2] as u16;
                     if let Some(k) = stream_kind(st, d) {
-                        prog.streams.push((k, (body[at + 1] as u16 & 0x1F) << 8 | body[at + 2] as u16));
+                        prog.streams.push((k, pid));
+                    }
+                    if st == 0x06 {
+                        prog.texts.extend(crate::tv_text::described(pid, d));
                     }
                     at += 5 + len;
                 }
@@ -313,8 +328,12 @@ impl Demux {
                     let kind = match c[27] & 0x3F { 2 => Some(0x01), 3 => Some(0x02), _ => None };
                     let free_ca = c[26] & 0x20 != 0;
                     self.named.insert(program, Named { name, provider: None, kind, free_ca });
+                    self.guide.atsc_source(u16::from_be_bytes([c[28], c[29]]), program);
                 }
             }
+            (PSIP, 0xC7) => self.guide.atsc_tables(body),
+            (PSIP, 0xCD) => self.s.utc = self.guide.atsc_time(body).or(self.s.utc),
+            (p, 0xCB) if self.guide.wants(p) => self.guide.atsc(p, self.s.ts_id, s),
             (p, 0x40) if p == 0x10 || Some(p) == self.nit_pid => {
                 self.s.network_id = Some(ext);
                 let len = (body.first().copied().unwrap_or(0) as usize & 15) << 8 | *body.get(1).unwrap_or(&0) as usize;
@@ -369,7 +388,13 @@ impl Demux {
                     at += 5 + len;
                 }
             }
-            (0x12, 0x4E) if s[6] <= 1 => {
+            (0x12, 0x4E..=0x6F) => {
+                let mut guide = std::mem::take(&mut self.guide);
+                guide.dvb(s, |b| self.text(b));
+                self.guide = guide;
+                if tid != 0x4E || s[6] > 1 {
+                    return;
+                }
                 // the present/following table: section 0 is the event on now, section 1 the one on next
                 let Some(ev) = body.get(6..) else { return };
                 if ev.len() < 12 {
@@ -404,6 +429,11 @@ impl Demux {
         Some((p.streams.clone(), self.scrambled(service)))
     }
 
+    /// The programme's teletext and subtitles.
+    pub fn texts_of(&self, service: u16) -> Vec<Text> {
+        self.programs.get(&service).map(|p| p.texts.clone()).unwrap_or_default()
+    }
+
     fn scrambled(&self, service: u16) -> bool {
         let (n, p) = (self.named.get(&service), self.programs.get(&service));
         let of = |kinds: &[&str]| p?.streams.iter().find(|s| kinds.contains(&s.0)).and_then(|s| self.locked.get(&s.1)).copied();
@@ -421,6 +451,11 @@ impl Demux {
         std::mem::take(&mut self.passed)
     }
 
+    /// The multiplex's clock, in seconds since 1970.
+    pub fn utc(&self) -> Option<u64> {
+        self.s.utc
+    }
+
     /// What the tables have said so far.
     pub fn summary(&self) -> Summary {
         let mut s = self.s.clone();
@@ -429,14 +464,17 @@ impl Demux {
             .into_iter()
             .map(|id| {
                 let (n, p) = (self.named.get(&id), self.programs.get(&id));
+                // ATSC has no table of what is on now
+                let atsc = self.s.ts_id.zip(self.s.utc).filter(|_| self.minor.contains_key(&id));
+                let (now, next) = atsc.map(|(ts, utc)| self.guide.atsc_now(ts, id, utc)).unwrap_or_default();
                 Service {
                     id,
                     name: n.and_then(|n| n.name.clone()),
                     provider: n.and_then(|n| n.provider.clone()),
                     kind: n.and_then(|n| n.kind),
                     streams: p.map(|p| p.streams.iter().map(|s| s.0).collect()).unwrap_or_default(),
-                    now: self.now.get(&id).cloned(),
-                    next: self.next.get(&id).cloned(),
+                    now: self.now.get(&id).cloned().or(now),
+                    next: self.next.get(&id).cloned().or(next),
                     lcn: self.lcn.get(&id).copied(),
                     minor: self.minor.get(&id).copied(),
                     scrambled: self.scrambled(id),
@@ -466,7 +504,7 @@ fn take_sections(buf: &mut Vec<u8>, out: &mut Vec<Vec<u8>>) {
 }
 
 /// The descriptors of a loop as (tag, contents).
-fn descriptors(d: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+pub(crate) fn descriptors(d: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let (t, n) = (*d.get(at)?, *d.get(at + 1)? as usize);
@@ -513,7 +551,7 @@ fn stream_kind(st: u8, d: &[u8]) -> Option<&'static str> {
 }
 
 /// A 40-bit MJD and BCD time (EN 300 468 annex C) as seconds since 1970.
-fn mjd_utc(b: &[u8]) -> Option<u64> {
+pub(crate) fn mjd_utc(b: &[u8]) -> Option<u64> {
     let mjd = u16::from_be_bytes([b[0], b[1]]) as u64;
     let bcd = |x: u8| -> Option<u64> { (x >> 4 < 10 && x & 15 < 10).then(|| (x >> 4) as u64 * 10 + (x & 15) as u64) };
     let (h, m, s) = (bcd(b[2])?, bcd(b[3])?, bcd(b[4])?);
@@ -532,20 +570,22 @@ pub fn crc32_mpeg(data: &[u8]) -> u32 {
     crc
 }
 
-/// Whether text that names no table reads as GB 2312: ASCII and pairs of high bytes. An accent of ISO/IEC 6937, a high byte
-/// before a letter, breaks a pair.
+/// Whether text that names no table reads as GB 2312: ASCII and pairs of high bytes. A rare character is one of GBK's, whose
+/// second byte may be a letter, as in an accent of ISO/IEC 6937; so most pairs have to be GB 2312's own.
 fn in_gb2312(b: &[u8]) -> bool {
     let mut b = b.iter();
-    let (mut pairs, mut ok) = (0, true);
+    let (mut pairs, mut rare, mut ok) = (0, 0, true);
     while let Some(&c) = b.next() {
         if c >= 0x80 {
             pairs += 1;
-            ok &= (0xA1..=0xF7).contains(&c) && b.next().is_some_and(|&d| (0xA1..=0xFE).contains(&d));
+            let second = b.next().copied().unwrap_or(0);
+            rare += (second < 0xA1) as u32;
+            ok &= (0xA1..=0xF7).contains(&c) && (0x40..=0xFE).contains(&second) && second != 0x7F;
         } else {
             ok &= c >= 0x20;
         }
     }
-    ok && pairs > 0
+    ok && pairs > 2 * rare
 }
 
 fn gb2312(b: &[u8]) -> String {
@@ -716,6 +756,7 @@ const ISO8859_15: [u16; 96] = [
 /// Transport streams for the tests and the demo: sections, packets and a made-up multiplex.
 pub mod synth {
     use super::{crc32_mpeg, PACKET};
+    use crate::epg::synth::{self as epg, Plan};
     use std::collections::{BTreeMap, VecDeque};
 
     /// A long section with its CRC-32: table `tid`, table extension `ext`, version 0, its one section numbered 0.
@@ -790,18 +831,50 @@ pub mod synth {
         pub provider: String,
         pub kind: u8,
         pub streams: Vec<(u8, u16)>,
-        pub now: String,
+        /// What it shows, for the guide.
+        pub plan: Plan,
     }
 
-    /// A stream of real access units in a made-up multiplex, looped: the demo's pictures, or its sound.
+    /// What a feed sends as its n-th unit; nothing where it is empty.
+    pub type Maker = Box<dyn FnMut(u64) -> Vec<u8> + Send>;
+
+    /// A stream of real access units in a made-up multiplex, looped: the demo's pictures, or its sound. Or of text.
     struct Feed {
         pid: u16,
         sound: bool,
         units: Vec<Vec<u8>>,
+        text: Option<Maker>,
         fps: f64,
+        /// How long before it is shown a unit goes out, but for a second, s.
+        lead: f64,
         /// Units sent so far.
         sent: u64,
         queue: VecDeque<Vec<u8>>,
+    }
+
+    /// The time in seconds since 1970, and by how many minutes the clocks here are ahead of it.
+    #[cfg(target_arch = "wasm32")]
+    fn clock() -> (u64, i32) {
+        let now = Date::new();
+        ((now.time() / 1000.0) as u64, -now.behind_min() as i32)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    extern "C" {
+        type Date;
+        #[wasm_bindgen(constructor)]
+        fn new() -> Date;
+        #[wasm_bindgen(method, js_name = getTime)]
+        fn time(this: &Date) -> f64;
+        #[wasm_bindgen(method, js_name = getTimezoneOffset)]
+        fn behind_min(this: &Date) -> f64;
+    }
+
+    /// Outside of a browser it is always the same time.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clock() -> (u64, i32) {
+        (1_797_942_896, 120)
     }
 
     /// How long before it is shown an access unit goes out, s.
@@ -816,8 +889,11 @@ pub mod synth {
         pub network_name: String,
         pub services: Vec<Service>,
         pub every: usize,
-        /// Seconds since 1970 in the TDT.
+        /// Seconds since 1970 in the TDT when the stream began, and by how many minutes the clocks there are ahead of UTC.
         pub utc: u64,
+        pub offset_min: i32,
+        /// Sections of the guide for the days to come that are still to be sent, before it begins again.
+        guide: VecDeque<Vec<u8>>,
         cc: BTreeMap<u16, u8>,
         count: usize,
         queue: VecDeque<Vec<u8>>,
@@ -827,6 +903,8 @@ pub mod synth {
         /// A stream to send instead of a made-up one, over and over, and the packet of it that is next.
         replay: Vec<u8>,
         replayed: usize,
+        /// Streams of text: whose, on which PID, and the descriptor that says what they are.
+        texts: Vec<(u16, u16, Vec<u8>)>,
     }
 
     impl Mux {
@@ -839,6 +917,8 @@ pub mod synth {
                 services,
                 every: every.max(20),
                 utc,
+                offset_min: 120,
+                guide: VecDeque::new(),
                 cc: BTreeMap::new(),
                 count: 0,
                 queue: VecDeque::new(),
@@ -846,7 +926,13 @@ pub mod synth {
                 packets_per_s: 0.0,
                 replay: Vec::new(),
                 replayed: 0,
+                texts: Vec::new(),
             }
+        }
+
+        /// Packets a second, once it has feeds.
+        pub fn rate(&self) -> f64 {
+            self.packets_per_s
         }
 
         /// A transport stream made elsewhere, sent over and over.
@@ -859,7 +945,7 @@ pub mod synth {
         pub fn feed(&mut self, pid: u16, units: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
             if !units.is_empty() {
-                self.feeds.push(Feed { pid, sound: false, units, fps, sent: 0, queue: VecDeque::new() });
+                self.feeds.push(Feed { pid, sound: false, units, text: None, fps, lead: LEAD_S, sent: 0, queue: VecDeque::new() });
             }
         }
 
@@ -868,20 +954,28 @@ pub mod synth {
         pub fn feed_sound(&mut self, pid: u16, frames: Vec<Vec<u8>>, fps: f64, packets_per_s: f64) {
             self.packets_per_s = packets_per_s;
             if !frames.is_empty() {
-                self.feeds.push(Feed { pid, sound: true, units: frames, fps, sent: 0, queue: VecDeque::new() });
+                self.feeds.push(Feed { pid, sound: true, units: frames, text: None, fps, lead: LEAD_S, sent: 0, queue: VecDeque::new() });
             }
+        }
+
+        /// Teletext or subtitles of a service, `fps` units a second. They come after the feeds before them and go out
+        /// early: a picture of text is long, and must not hold up the programme's.
+        pub fn feed_text(&mut self, service: u16, pid: u16, descriptor: Vec<u8>, fps: f64, packets_per_s: f64, text: Maker) {
+            self.packets_per_s = packets_per_s;
+            self.texts.push((service, pid, descriptor));
+            self.feeds.push(Feed { pid, sound: true, units: Vec::new(), text: Some(text), fps, lead: 4.0 * LEAD_S, sent: 0, queue: VecDeque::new() });
         }
 
         /// The demo's multiplex for PLP `plp`: in PLP 0 three television services and a radio station, in any other
         /// one a television service and a radio station; every name made up.
         pub fn example(plp: u8) -> Mux {
-            let tv = |id: u16, name: &str, now: &str, base: u16| Service {
+            let tv = |id: u16, name: &str, plan: Plan, base: u16| Service {
                 id,
                 name: name.into(),
                 provider: "Demo".into(),
                 kind: 0x1F,
                 streams: vec![(0x24, base + 1), (0x06, base + 2)],
-                now: now.into(),
+                plan,
             };
             let radio = |id: u16, name: &str, pid: u16| Service {
                 id,
@@ -889,36 +983,42 @@ pub mod synth {
                 provider: "Demo".into(),
                 kind: 0x02,
                 streams: vec![(0x06, pid)],
-                now: String::new(),
+                plan: &[],
             };
             let (ts_id, services) = match plp {
                 0 => (0x0F01, vec![
-                    tv(0x0101, "Demo 1 HD", "Evening news", 0x110),
-                    tv(0x0102, "Demo 2 HD", "Nature", 0x210),
-                    tv(0x0103, "Demo Sport", "Football", 0x310),
+                    tv(0x0101, "Demo 1 HD", epg::GENERAL, 0x110),
+                    tv(0x0102, "Demo 2 HD", epg::NATURE, 0x210),
+                    tv(0x0103, "Demo Sport", epg::SPORT, 0x310),
                     radio(0x0104, "Demo Radio", 0x411),
                 ]),
-                _ => (0x0F02, vec![tv(0x0201, "Demo Mobile", "Weather", 0x510), radio(0x0202, "Demo Jazz", 0x611)]),
+                _ => (0x0F02, vec![tv(0x0201, "Demo Mobile", epg::GENERAL, 0x510), radio(0x0202, "Demo Jazz", 0x611)]),
             };
-            Mux::new(ts_id, 0x3E80, "Demo T2", services, 300, 1_797_942_896)
+            Mux::now(ts_id, "Demo T2", services)
         }
 
         /// The demo's DVB-T multiplex: two television services in H.264 and a radio station, every name made up.
         pub fn example_dvbt() -> Mux {
-            let service = |id: u16, name: &str, now: &str, kind: u8, streams: Vec<(u8, u16)>| Service {
+            let service = |id: u16, name: &str, plan: Plan, kind: u8, streams: Vec<(u8, u16)>| Service {
                 id,
                 name: name.into(),
                 provider: "Demo".into(),
                 kind,
                 streams,
-                now: now.into(),
+                plan,
             };
             let services = vec![
-                service(0x0301, "Demo One", "Morning show", 0x19, vec![(0x1B, 0x111), (0x03, 0x112)]),
-                service(0x0302, "Demo Kids", "Cartoons", 0x01, vec![(0x02, 0x211), (0x03, 0x212)]),
-                service(0x0303, "Demo FM", "", 0x02, vec![(0x03, 0x311)]),
+                service(0x0301, "Demo One", epg::GENERAL, 0x19, vec![(0x1B, 0x111), (0x03, 0x112)]),
+                service(0x0302, "Demo Kids", epg::CHILDREN, 0x01, vec![(0x02, 0x211), (0x03, 0x212)]),
+                service(0x0303, "Demo FM", &[], 0x02, vec![(0x03, 0x311)]),
             ];
-            Mux::new(0x0E01, 0x3E80, "Demo T", services, 300, 1_797_942_896)
+            Mux::now(0x0E01, "Demo T", services)
+        }
+
+        /// A demo's multiplex, with the clock there is.
+        fn now(ts_id: u16, network_name: &str, services: Vec<Service>) -> Mux {
+            let (utc, offset_min) = clock();
+            Mux { offset_min, ..Mux::new(ts_id, 0x3E80, network_name, services, 300, utc) }
         }
 
         fn pmt_pid(i: usize) -> u16 {
@@ -934,8 +1034,9 @@ pub mod synth {
             let mut tables = vec![(0x00, section(0x00, self.ts_id, &pat))];
             for (i, s) in self.services.iter().enumerate() {
                 // private data is told apart by its descriptor: here E-AC-3
-                let streams: Vec<Vec<u8>> =
+                let mut streams: Vec<Vec<u8>> =
                     s.streams.iter().map(|&(st, pid)| es(st, pid, &if st == 0x06 { desc(0x7A, &[0]) } else { Vec::new() })).collect();
+                streams.extend(self.texts.iter().filter(|t| t.0 == s.id).map(|(_, pid, d)| es(0x06, *pid, d)));
                 let mut body = pmt(&[], &streams);
                 let pcr = s.streams.first().map_or(0x1FFF, |v| v.1);
                 (body[0], body[1]) = (0xE0 | (pcr >> 8) as u8, pcr as u8);
@@ -964,23 +1065,26 @@ pub mod synth {
             other[8..].chunks_exact_mut(4).for_each(|e| e[3] += 100);
             let ts_loop = [&[0xF0 | (2 * ts_entry.len() >> 8) as u8, 2 * ts_entry.len() as u8][..], &ts_entry, &other].concat();
             tables.push((0x10, section(0x40, self.network_id, &[&[0xF0, nd.len() as u8][..], &nd, &ts_loop].concat())));
-            let mjd = (self.utc / 86400 + 40587) as u16;
-            let bcd = |v: u64| ((v / 10) << 4 | v % 10) as u8;
-            let t = self.utc % 86400;
-            let time = [(mjd >> 8) as u8, mjd as u8, bcd(t / 3600), bcd(t / 60 % 60), bcd(t % 60)];
-            for s in self.services.iter().filter(|s| !s.now.is_empty()) {
-                let head = [(self.ts_id >> 8) as u8, self.ts_id as u8, (self.original_network_id >> 8) as u8, self.original_network_id as u8, 0x01, 0x4E];
+            // the time goes on with the packets, where they have a rate
+            let utc = self.utc + if self.packets_per_s > 0.0 { (self.count as f64 / self.packets_per_s) as u64 } else { 0 };
+            let time = epg::time(utc);
+            let ids = |s: &Service| (self.original_network_id, self.ts_id, s.id);
+            for s in &self.services {
                 // the present/following table: section 0 is what is on now, section 1 what is on next
-                for (secnum, name) in [(0u8, s.now.as_str()), (1, "Up next")] {
-                    let title = text(name);
-                    let se = desc(0x4D, &[&b"eng"[..], &[title.len() as u8], &title, &[0]].concat());
-                    let ev = [&[0x00, 0x01][..], &time[..], &[0x00, 0x30, 0x00, 0x80 | (se.len() >> 8) as u8, se.len() as u8], &se].concat();
-                    tables.push((0x12, section_n(0x4E, s.id, secnum, &[&head[..], &ev].concat())));
+                for (number, e) in epg::events(s.plan, self.offset_min, utc, utc + 86_400).into_iter().take(2).enumerate() {
+                    tables.push((0x12, epg::section(0x4E, ids(s), number as u8, &[e])));
                 }
             }
+            if self.guide.is_empty() {
+                self.guide = self.services.iter().flat_map(|s| epg::schedule(s.plan, self.offset_min, ids(s), utc)).collect();
+            }
+            // the days to come take a few seconds
+            tables.extend(self.guide.drain(..self.guide.len().min(2)).map(|s| (0x12, s)));
             tables.push((0x14, [&[0x70, 0x70, 0x05][..], &time].concat()));
-            // a TOT alongside the TDT: the same time plus a +2:00 local offset (descriptor 0x58)
-            let off = desc(0x58, &[b'P', b'L', 0x00, 0x00, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0]);
+            // a TOT alongside the TDT: the same time and how far the clocks there are from it (descriptor 0x58)
+            let (h, m) = (self.offset_min.unsigned_abs() / 60, self.offset_min.unsigned_abs() % 60);
+            let bcd = |v: u32| ((v / 10) << 4 | v % 10) as u8;
+            let off = desc(0x58, &[b'P', b'L', 0x00, (self.offset_min < 0) as u8, bcd(h), bcd(m), 0, 0, 0, 0, 0, 0, 0]);
             let mut tot = vec![0x73u8, 0, 0];
             tot.extend_from_slice(&time);
             tot.extend_from_slice(&[0xF0 | (off.len() >> 8) as u8, off.len() as u8]);
@@ -1012,15 +1116,19 @@ pub mod synth {
             }
             let now = self.count as f64 / self.packets_per_s.max(1.0);
             for f in &mut self.feeds {
-                if f.queue.is_empty() && f.sent as f64 / f.fps < now + LEAD_S {
+                if f.queue.is_empty() && f.sent as f64 / f.fps < now + f.lead {
                     // shown a second after the stream began, on the 33-bit clock of 90 kHz
                     let pts = ((f.sent as f64 * 90_000.0 / f.fps).round() as u64 + 90_000) & ((1 << 33) - 1);
-                    let unit = &f.units[(f.sent % f.units.len() as u64) as usize];
+                    let made = f.text.as_mut().map(|t| t(f.sent));
+                    let unit = made.as_ref().unwrap_or_else(|| &f.units[(f.sent % f.units.len() as u64) as usize]);
+                    f.sent += 1;
+                    if unit.is_empty() {
+                        continue;
+                    }
                     let cc = self.cc.entry(f.pid).or_insert(0);
                     let pes = (if f.sound { crate::tv::synth::audio_pes } else { crate::tv::synth::pes })(pts, unit);
                     let ts = crate::tv::synth::packetize(f.pid, &pes, cc);
                     f.queue.extend(ts.chunks(PACKET).map(<[u8]>::to_vec));
-                    f.sent += 1;
                 }
             }
             if let Some(p) = self.feeds.iter_mut().find_map(|f| f.queue.pop_front()) {
@@ -1122,8 +1230,10 @@ mod tests {
         assert_eq!(s.services[0].name.as_deref(), Some("Demo 1 HD"));
         assert_eq!(s.services[0].streams, ["HEVC", "E-AC-3"]);
         assert_eq!(s.services[3].streams, ["E-AC-3"]);
-        assert_eq!(s.services[0].now.as_deref(), Some("Evening news"));
-        assert_eq!(s.services[0].next.as_deref(), Some("Up next"));
+        // 12:34 in UTC is 14:34 there
+        assert_eq!(s.services[0].now.as_deref(), Some("The Old Harbour"));
+        assert_eq!(s.services[0].next.as_deref(), Some("Quiz of the Day"));
+        assert_eq!(s.services[3].now, None);
         assert_eq!((s.services[0].lcn, s.services[3].lcn), (Some(1), Some(4)));
         assert_eq!(s.utc, Some(mux.utc));
         assert_eq!(s.local_offset_min, Some(120));
@@ -1253,6 +1363,7 @@ mod tests {
     fn chinese_text_is_told_from_an_accent() {
         let (dtmb, other) = (Demux::of_dtmb(), Demux::new());
         assert_eq!(dtmb.text(b"\xD0\xC2\xCE\xC5 1").as_deref(), Some("<D0C2><CEC5> 1"));
+        assert_eq!(dtmb.text(b"\xD0\xC2\xB2\x74\xCE\xC5").as_deref(), Some("<D0C2><B274><CEC5>"));
         assert_eq!(dtmb.text(b"Se\xC2nal").as_deref(), Some("Sen\u{301}al"));
         assert_eq!(dtmb.text(b"\x15\xE6\x96\xB0").as_deref(), Some("新"));
         assert_eq!(dtmb.text(b"News").as_deref(), Some("News"));

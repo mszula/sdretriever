@@ -189,6 +189,8 @@ export type FromRadio =
   /** Twice a second while watching: the multiplex and the programme (`decodeMs`: a frame's decoding on average,
    *  `frameMs` the time each frame stands for, so the radio keeps up while it is shorter times `workers`). */
   | { type: "tvStatus"; status: TvStatus; decodeMs: number | null; frameMs: number | null; workers: number }
+  /** What the multiplex said of the coming days since the last time, for the channels where it said something new. */
+  | { type: "tvGuide"; news: TvGuideNews }
   /** The programme's video since the last: access units end to end, `meta` three numbers each (length, 1 where
    *  decoding may begin, presentation time in µs or NaN), `codec` its WebCodecs string once known, or "mpeg2" or "avs",
    *  which `TvPictures` decodes. `interlaced`: its pictures are to be deinterlaced after decoding. `service`: whose it is,
@@ -200,6 +202,14 @@ export type FromRadio =
   /** The same of a sound that the browser decodes (MPEG audio, AAC): frames end to end, `meta` two numbers a frame
    *  (length, presentation time in µs or NaN). */
   | { type: "tvCoded"; service: number | null; data: ArrayBuffer; meta: Float64Array; codec: TvSoundCodec }
+  /** The pages of its teletext that came or changed since the last, 1000 characters each (`teletext.ts`), `meta` ten
+   *  numbers a page (its number, which of those that take turns, the time it is for in µs or NaN, 1 if it goes over the
+   *  picture, its six links or 0). */
+  | { type: "tvPages"; service: number | null; cells: Uint32Array; meta: Float64Array }
+  /** Its subtitles that came as pictures since the last, RGBA end to end. `meta` for each: which of the status's `texts`
+   *  it is of, the time it is for and how long it stands at most (µs), the width and height of the screen it is made for,
+   *  and how many areas it has, with x, y, width and height for each. One without any takes the last one off. */
+  | { type: "tvCues"; service: number | null; data: ArrayBuffer; meta: Float64Array }
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
   /** Texts on the channel listened to, as they stand: each began `at` (ms since the epoch), and its tone, or the middle
@@ -937,6 +947,13 @@ export type TvSystem = "dvbt2" | "dvbt" | "atsc" | "dtmb";
 /** A programme's sound for the browser's decoder (`tv::SoundCodec`). */
 export type TvSoundCodec = { codec: string; sample_rate: number; channels: number; description: number[] };
 
+/** Of the programme guide (dsp/src/epg.rs), in seconds since the epoch: the multiplex's clock, and all that is known of
+ *  each channel by now. */
+export type TvGuideNews = {
+  utc: number;
+  channels: { original_network_id: number | null; ts_id: number; service: number; events: { at: number; for_s: number; title: string }[] }[];
+};
+
 /** Watching a multiplex (`TvWatch.status`): what its tables said, the frames joined, the programme. */
 export type TvStatus = {
   services: TsService[];
@@ -959,7 +976,12 @@ export type TvStatus = {
   audio: string | null;
   sound_frames: number;
   sound_dropped: number;
+  texts: TvText[];
 };
+
+/** Teletext, a page of it that is subtitles (or captions of ATSC turned into one, with numbers below 5), or subtitles as
+ *  pictures. `language`: ISO 639-2, "" if unknown; `hearing`: with notes for the deaf; `page`: the one to begin with. */
+export type TvText = { kind: "teletext" | "page" | "pictures"; language: string; hearing: boolean; page: number };
 
 /** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */
 export type Dvbt2L1 = {
