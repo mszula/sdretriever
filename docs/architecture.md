@@ -38,7 +38,9 @@ A Rust crate, compiled to WASM for the app and natively for tests and examples.
 - `src/sweep.rs`, `src/rtl_sweep.rs`: the spectrum, from a HackRF's own sweep and from radios that retune step by step
 - `src/detector.rs` finds signals, `src/features.rs` measures them, `src/classify.rs` names them
 - one file for each decoder, listed in [decoders.md](decoders.md); `src/beacon.rs` is what those of the beacons that call
-  satellites share
+  satellites share, `src/ccsds.rs` the frames and packets of the weather satellites, over the code in `src/viterbi.rs`,
+  which DVB-T has too, and `src/jpeg.rs` their pictures' coding. `src/xrit.rs` reads the files that `src/geosat.rs`
+  receives
 - `src/wasm.rs`: the only file the app sees
 - `examples/`: each decoder as a command that reads a `.cs8` recording
 

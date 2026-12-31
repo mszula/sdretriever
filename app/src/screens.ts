@@ -77,6 +77,8 @@ export const SCREENS: Screen[] = [
       [960, 1215],
       // Iridium
       [1616, 1627],
+      // weather satellites that stay over one place
+      [1670, 1710],
       // radars: L band, S band (airports, ships, weather), C band's weather radars
       [1215, 1400],
       [2690, 3100],

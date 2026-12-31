@@ -17,7 +17,8 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | AM voice: finds active carriers and tells speech from ATIS, empty carriers, single packets and FM | `am.rs` | `am -- --scan FILE.cs8 122 4.56e6` searches every busy channel |
 | The whole airband at once (118–137 MHz in one stream of 20 MS/s): plays the channel somebody speaks on, and lists the channels heard | `airband.rs` | `airband -- FILE.cs8 127.5 20e6 [out.wav]` |
 | UAT on 978 MHz (North America): aircraft, and the weather reports in the ground stations' uplinks | `uat.rs` with `rs.rs` | `uat -- FILE.cs8 978 4.56e6` |
-| Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels; the scanner's pictures while following a pass | `meteor.rs` with `psk.rs`, `rs.rs`, `msumr.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
+| Meteor-M LRPT on 137.1 and 137.9 MHz: frames and instrument channels; the scanner's pictures while following a pass | `meteor.rs` with `psk.rs`, `ccsds.rs`, `rs.rs`, `msumr.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.9` |
+| Weather satellites that stay over one place, on 1691-1694.1 MHz: the pictures and texts of GOES-R (HRIT) and the pictures of Elektro-L (LRIT); the names of what Elektro-L's HRIT and GK-2A send | `geosat.rs` with `ccsds.rs`, `rs.rs`, `xrit.rs`, `jpeg.rs`, `rice.rs`, `gif.rs`, `inflate.rs` | `geosat -- FILE.cs8 1694.1 2e6 1694.1 [DIR]` writes the pictures |
 | Orbcomm on 137-138 MHz: the satellite's number and its packets | `orbcomm.rs` with `psk.rs` | `satellites -- FILE.cs8 137.5 2.28e6 137.25` |
 | DME and TACAN on 962-1213 MHz: channel, X or Y, the VOR or ILS it is paired with, beacon replies or aircraft asking | `dme.rs` | `dme -- FILE.cs8 1044.75 4.56e6 1045` |
 | Iridium's ring alerts on 1626.27 MHz: satellite, beams, height, how many pages | `iridium.rs` | `iridium -- FILE.cs8 1626 2.28e6 1626.27` |
@@ -128,13 +129,14 @@ speed. Of an uplink it reads the text reports (FIS-B product 413: METAR, TAF, wi
 latest of each kind for each place, in the code that pilots read. Radar pictures and the traffic list are not read.
 What frames say has been checked on the real ones that dump978 publishes, 704 uplinks with 224 reports and 439 frames
 from aircraft; the way from the radio to a frame on synthetic signals only.
-`rs.rs` is the Reed-Solomon code that UAT, ADS-L and Meteor share.
+`rs.rs` is the Reed-Solomon code that UAT, ADS-L, Meteor and the geostationary weather satellites share.
 
 The satellites of 137-138 MHz are heard only while they pass, for ten minutes or so, a few kHz off their channel. Meteor-M
 sends LRPT: QPSK at 72,000 symbols/s, a convolutional code of rate 1/2, the CCSDS scrambler and four interleaved
 Reed-Solomon (255,223) words in each frame. `meteor.rs` finds the carrier from the fourth power, tries the four ways
 the bits can pair up, and counts frames whose four words held, and the instruments' channels (APIDs) in them. Its 80k
-mode is not read.
+mode is not read. The code, the frames and the packets are the ones CCSDS gives all satellites, so they are in `ccsds.rs`
+and `viterbi.rs`, for others too.
 
 Followed through a pass (the card's "Receive pictures"), Meteor gives the pictures of its scanner, MSU-MR. The
 listener brings the stream down to 288 kS/s as it comes and demodulates 1.5 s at a time, each block taking the last
@@ -149,6 +151,31 @@ level, which a test checks against libjpeg's own output. The card shows channels
 (land green, sea dark, clouds white), or one channel in grey, at a quarter of its size; the latest pass's picture stays
 on the signal's card as a JPEG, and those of all passes are on the Aviation page. Checked on synthetic passes only, like
 the rest of `meteor.rs`.
+
+Other weather satellites stay over one place and send all day, but from 36,000 km: they take a dish of about a metre and
+an amplifier with a filter for 1.69 GHz. At the end of 2026 these are GOES-19 and GOES-18 over the Americas and the
+Pacific (HRIT on 1694.1 MHz), three Elektro-L from the Atlantic to the Pacific (LRIT and HRIT on 1691 MHz, a few minutes
+at a time) and GK-2A over East Asia and Australia (LRIT on 1692.14 MHz). `geosat.rs` tells the four ways of sending
+by their rate, a line in the power of the signal, and then by frames whose Reed-Solomon words held. Which satellite it is
+comes from its frames and from the names of its files, never from the frequency. GOES passes on pictures of others, so the
+one with the most files counts as the sender.
+
+`xrit.rs` puts the files together from packets with a good CRC and reads their headers:
+
+- GOES: the whole Earth, the United States and close-ups in the channels it sends, with Rice's compression (`rice.rs`),
+  also the pictures it passes on from the other GOES and Himawari; the weather service's charts (GIF) and its texts
+  (EMWIN). Reports of data collection platforms are only counted.
+- Elektro-L: LRIT's pictures, JPEG in segments. HRIT's are coded with wavelets, which the decoder doesn't read, so only
+  their names show.
+- GK-2A: its files are encrypted, and KMA gives the keys to those who apply, not to everybody. The names of the files are
+  in the clear, and nothing else is read.
+
+A picture is drawn in grey as it was sent, line by line, and reduced to at most 2000 pixels a side as it comes: GOES's
+whole Earth of 5424 is kept at 1808. The listener keeps the last twelve, and the app saves each one in the visit when it
+ends, up to 30. The card has the files' names and the last 20 texts. In Chrome on an Apple laptop with other work on it, GOES
+at 2 MS/s was read eight times faster than it came. All of this has been checked on synthetic signals only, with noise,
+frequency offset, clock drift and a carrier that wanders. Nobody has tried it on a satellite, and the pictures' formats
+follow the published descriptions, so a real file may still bring a surprise.
 
 When the passes come is worked out in the app, not in Rust. `orbits.ts` is SGP4 for orbits shorter than 225 minutes,
 from Spacetrack Report No. 3 with the later corrections, and finds when a satellite rises and sets over a place. Against

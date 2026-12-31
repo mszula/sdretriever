@@ -107,6 +107,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.messages > 0, "ais");
     case "meteorPass":
       return one(m.summary.frames > 0, "meteor_lrpt");
+    case "geosat":
+      return one(m.summary.frames > 0, "geosat");
     case "listenRds":
       return one(!!m.station?.ps.trim(), "fm_broadcast");
     case "dabStatus":

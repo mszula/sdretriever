@@ -34,9 +34,10 @@ export function Picture({ label, foot, children }: { label: string; foot: ReactN
   );
 }
 
-/** Those received before: `label` says what one is, `part` that it isn't whole, `earlier` how many more there are. */
-export function Gallery({ saved, label, foot = (p) => khz(p.hz), part, file, earlier }: {
-  saved: HeardPicture[]; label: (p: HeardPicture) => string; /** What stands under one, before the time. */ foot?: (p: HeardPicture) => string; part?: string; file: string; earlier: (n: number) => string;
+/** Those received before: `label` says what one is, `at` which time of it counts, `part` that it isn't whole, `earlier` how
+ *  many more there are. */
+export function Gallery({ saved, label, foot = (p) => khz(p.hz), at = (p) => p.at, part, file, earlier }: {
+  saved: HeardPicture[]; label: (p: HeardPicture) => string; /** What stands under one, before the time. */ foot?: (p: HeardPicture) => string; at?: (p: HeardPicture) => number; part?: string; file: string; earlier: (n: number) => string;
 }) {
   const more = saved.slice(LISTED);
   const grid = (all: HeardPicture[]) => (
@@ -47,8 +48,8 @@ export function Gallery({ saved, label, foot = (p) => khz(p.hz), part, file, ear
           label={label(p)}
           foot={
             <>
-              {foot(p)} · {[clock(p.at), !p.whole && part].filter(Boolean).join(", ")} ·{" "}
-              <a href={p.image} download={`${file}-${p.hz / 1e3}kHz-${new Date(p.at).toISOString().slice(0, 16).replace(":", "")}.${/^data:image\/(\w+)/.exec(p.image)![1]}`}>
+              {foot(p)} · {[clock(at(p)), !p.whole && part].filter(Boolean).join(", ")} ·{" "}
+              <a href={p.image} download={`${file}-${p.hz / 1e3}kHz-${new Date(at(p)).toISOString().slice(0, 16).replace(":", "")}.${/^data:image\/(\w+)/.exec(p.image)![1]}`}>
                 {tr("Save picture")}
               </a>
             </>

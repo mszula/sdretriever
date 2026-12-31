@@ -14,39 +14,30 @@
 //! later with every other bit turned over; half a turn, as the stream turned over, which the code and the differential
 //! coding do not mind. So the four ways the code bits may pair are tried, and the one the code fits best is kept.
 //!
-//! From SatDump's description of the mode and CCSDS 131.0 and 132.0; the code is our own. The older mode, interleaved
-//! 80k, is not read. Checked on synthetic signals only: we have no recording of a pass.
+//! The code, the frames and the packets are CCSDS's (ccsds.rs). From SatDump's description of the mode and CCSDS 131.0
+//! and 132.0; the code is our own. The older mode, interleaved 80k, is not read. Checked on synthetic signals only: we
+//! have no recording of a pass.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
+use crate::ccsds::{self, CADU_BITS, Coding, Demux, Framer, POLYS, channel_of, counter_of, spacecraft_of};
 use crate::constellation::{self, Constellation};
 use crate::filter::{lowpass, ComplexDecimator};
 use crate::fm::Mixer;
 use crate::msumr::{self, Scanner};
 use crate::psk;
 use crate::resample::Resampler;
-use crate::rs::ReedSolomon;
-use crate::voice::{conv_encode, viterbi};
+use crate::voice::conv_encode;
 
 pub const MODE: &str = "Meteor LRPT";
 const SYMBOL_RATE: f64 = 72_000.0;
 const SPS: usize = 4;
 const RATE: u64 = 288_000;
-const POLYS: [u32; 2] = [0x4F, 0x6D];
-const MEMORY: u32 = 6;
-const ASM: u32 = 0x1ACF_FC1D;
-const CADU_BITS: usize = 8192;
-const CODED: usize = 1020;
-const VCDU: usize = 892;
 /// Where the packets start in a VCDU: after its header (6), the insert zone (2) and the M_PDU header (2).
 const DATA_ZONE: usize = 10;
-/// Soft bits the pairings are tried on.
-const TRIAL: usize = 6000;
-/// The share of code bits that may disagree with the decoded stream coded again, on the best pairing.
-const MOST_WRONG: f32 = 0.12;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Report {
@@ -61,20 +52,6 @@ pub struct Report {
     pub seconds: f64,
     #[serde(skip)]
     pub constellation: Option<Constellation>,
-}
-
-/// CCSDS's scrambling sequence for `n` octets: 1 + x³ + x⁵ + x⁷ + x⁸, from all ones.
-fn scrambler(n: usize) -> Vec<u8> {
-    let mut b: Vec<u8> = vec![1; 8];
-    while b.len() < 8 * n {
-        let k = b.len() - 8;
-        b.push(b[k + 7] ^ b[k + 5] ^ b[k + 3] ^ b[k]);
-    }
-    b.chunks(8).map(|c| c.iter().fold(0, |v, &x| v << 1 | x)).collect()
-}
-
-fn code() -> ReedSolomon {
-    ReedSolomon::new(0x187, 11, 112, 32)
 }
 
 /// The symbols of the channel `offset_hz` from the centre, at their instants and on QPSK's four phases.
@@ -105,48 +82,22 @@ fn soft_bits(s: &[Complex32]) -> Vec<f32> {
     s.iter().flat_map(|v| [v.re / scale.max(1e-12), v.im / scale.max(1e-12)]).map(|v| v.clamp(-2.0, 2.0)).collect()
 }
 
-/// The soft bits paired from `offset` on, every other one turned over when `turned`.
-fn paired(soft: &[f32], offset: usize, turned: bool) -> Vec<f32> {
-    soft[offset..].iter().enumerate().map(|(k, &v)| if turned && k % 2 == 1 { -v } else { v }).collect()
-}
-
-/// How much of `soft` disagrees with what its decoding gives coded again.
-fn wrong(soft: &[f32]) -> f32 {
-    let bits = viterbi(soft, POLYS, MEMORY);
-    let again = conv_encode(&bits, POLYS);
-    // the end is the decoder's guess at a tail that was never sent
-    let n = again.len().saturating_sub(200);
-    again[..n].iter().zip(soft).filter(|(b, v)| (**b == 1) != (**v > 0.0)).count() as f32 / n.max(1) as f32
-}
-
 /// The decoded stream after the differential coding: the frames' own bits.
 fn stream(soft: &[f32]) -> Option<Vec<u8>> {
     if soft.len() < 2 * CADU_BITS {
         return None;
     }
-    let tries = [(0, false), (1, true), (0, true), (1, false)];
-    let (best, err) = tries
-        .iter()
-        .map(|&(o, t)| ((o, t), wrong(&paired(&soft[..TRIAL + o], o, t))))
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    if err > MOST_WRONG {
-        return None;
-    }
-    let bits = viterbi(&paired(soft, best.0, best.1), POLYS, MEMORY);
+    let bits = ccsds::decode(soft, ccsds::pairing(soft)?);
     Some((1..bits.len()).map(|k| bits[k] ^ bits[k - 1]).collect())
 }
 
-fn word_at(bits: &[u8], at: usize) -> u32 {
-    (0..32).fold(0, |v, i| v << 1 | bits[at + i] as u32)
-}
-
-fn octets(bits: &[u8]) -> Vec<u8> {
-    bits.chunks(8).map(|c| c.iter().fold(0, |v, &b| v << 1 | b)).collect()
+fn frames(bits: &[u8]) -> Vec<(Vec<u8>, usize)> {
+    ccsds::frames(bits, &Coding::new(false))
 }
 
 /// The packets of a VCDU that begin in it: their applications.
 fn apids(vcdu: &[u8]) -> Vec<u16> {
-    let first = ((vcdu[8] as usize & 7) << 8) | vcdu[9] as usize;
+    let first = ccsds::first_packet(vcdu, DATA_ZONE);
     let mut out = Vec::new();
     if first == 0x7FF {
         return out;
@@ -164,45 +115,6 @@ fn apids(vcdu: &[u8]) -> Vec<u16> {
     out
 }
 
-/// The VCDUs of the frames in `bits` whose four code words held, and the octets each needed put right.
-fn frames(bits: &[u8]) -> Vec<(Vec<u8>, usize)> {
-    let code = code();
-    let pn = scrambler(CODED);
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at + CADU_BITS <= bits.len() {
-        if (word_at(bits, at) ^ ASM).count_ones() > 3 {
-            at += 1;
-            continue;
-        }
-        let mut block: Vec<u8> = octets(&bits[at + 32..at + CADU_BITS]).iter().zip(&pn).map(|(b, p)| b ^ p).collect();
-        let mut fixed = Some(0);
-        for j in 0..4 {
-            let mut w: Vec<u8> = (0..255).map(|i| block[4 * i + j]).collect();
-            fixed = fixed.zip(code.correct(&mut w)).map(|(a, b)| a + b);
-            for (i, &v) in w.iter().enumerate() {
-                block[4 * i + j] = v;
-            }
-        }
-        if let Some(n) = fixed {
-            block.truncate(VCDU);
-            out.push((block, n));
-            at += CADU_BITS;
-        } else {
-            at += 1;
-        }
-    }
-    out
-}
-
-fn spacecraft_of(v: &[u8]) -> u8 {
-    v[0] << 2 | v[1] >> 6
-}
-
-fn counter_of(v: &[u8]) -> u32 {
-    u32::from_be_bytes([0, v[2], v[3], v[4]])
-}
-
 /// One capture. None without a frame whose code held.
 pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
     let s = symbols(iq, fs, offset_hz);
@@ -215,7 +127,7 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
         r.frames += 1;
         r.corrected += n as u32;
         *spacecraft.entry(spacecraft_of(&v)).or_default() += 1;
-        *channels.entry(v[1] & 0x3F).or_default() += 1;
+        *channels.entry(channel_of(&v)).or_default() += 1;
         for a in apids(&v) {
             *apps.entry(a).or_default() += 1;
         }
@@ -228,64 +140,6 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Report> {
 }
 
 // ---------- a pass as it comes ----------
-
-/// The packets of one virtual channel, put together from its frames in the order of their counter. A packet runs on
-/// from one frame into the next; after a frame that was lost, the packets start again where a frame says the first
-/// one in it begins.
-#[derive(Default)]
-struct Demux {
-    last: Option<u32>,
-    /// Octets of packets not yet whole, from the start of one; empty while out of step.
-    pending: Vec<u8>,
-    synced: bool,
-}
-
-impl Demux {
-    /// Whether a frame with `counter` comes after the last one taken (and was not taken in the block before).
-    fn newer(&self, counter: u32) -> bool {
-        self.last.is_none_or(|l| (1..1 << 23).contains(&(counter.wrapping_sub(l) & 0xFF_FFFF)))
-    }
-
-    fn take(&mut self, v: &[u8], out: &mut impl FnMut(&[u8])) {
-        let counter = counter_of(v);
-        if self.last.is_none_or(|l| counter.wrapping_sub(l) & 0xFF_FFFF != 1) {
-            (self.pending, self.synced) = (Vec::new(), false);
-        }
-        self.last = Some(counter);
-        let zone = &v[DATA_ZONE..VCDU];
-        let first = ((v[8] as usize & 7) << 8) | v[9] as usize;
-        let begins = first < zone.len();
-        if self.synced && begins && self.pending.len() >= 6 {
-            // where the packet under way ends has to be where the frame says the next begins
-            let len = 7 + ((self.pending[4] as usize) << 8 | self.pending[5] as usize);
-            if len.checked_sub(self.pending.len()) != Some(first) {
-                self.synced = false;
-            }
-        }
-        if self.synced {
-            self.pending.extend_from_slice(zone);
-        } else if begins {
-            (self.pending, self.synced) = (zone[first..].to_vec(), true);
-        } else {
-            return;
-        }
-        let mut at = 0;
-        while at + 6 <= self.pending.len() {
-            // version 0, or this is no packet
-            if self.pending[at] >> 5 != 0 {
-                (self.pending, self.synced) = (Vec::new(), false);
-                return;
-            }
-            let len = 7 + ((self.pending[at + 4] as usize) << 8 | self.pending[at + 5] as usize);
-            if at + len > self.pending.len() {
-                break;
-            }
-            out(&self.pending[at..at + len]);
-            at += len;
-        }
-        self.pending.drain(..at);
-    }
-}
 
 /// Seconds of the stream demodulated at a time, and how much of each the next takes again: more than a frame (0.11 s)
 /// and what the filters and loops need to settle.
@@ -377,7 +231,7 @@ impl Listener {
         }
         let Self { demux, scanner, .. } = self;
         for (v, n) in found {
-            let d = demux.entry(v[1] & 0x3F).or_default();
+            let d = demux.entry(channel_of(&v)).or_insert_with(|| Demux::new(DATA_ZONE));
             if !d.newer(counter_of(&v)) {
                 continue;
             }
@@ -409,62 +263,13 @@ impl Listener {
 
 // ---------- synthesis (tests and the demo) ----------
 
-/// Packets into frames, as the satellite puts them: one after another through the frames' packet zones, each frame
-/// saying where the first packet that begins in it starts.
-struct Framer {
-    spacecraft: u8,
-    channel: u8,
-    counter: u32,
-    queue: VecDeque<u8>,
-    /// Where packets begin in `queue`.
-    starts: VecDeque<usize>,
-    code: ReedSolomon,
-    pn: Vec<u8>,
-}
-
-impl Framer {
-    fn new(spacecraft: u8, channel: u8) -> Self {
-        Self { spacecraft, channel, counter: 0, queue: VecDeque::new(), starts: VecDeque::new(), code: code(), pn: scrambler(CODED) }
-    }
-
-    fn push(&mut self, packet: &[u8]) {
-        self.starts.push_back(self.queue.len());
-        self.queue.extend(packet);
-    }
-
-    /// The next frame as sent, the sync word and the scrambled code words, once enough is queued for one.
-    fn frame(&mut self) -> Option<Vec<u8>> {
-        let room = VCDU - DATA_ZONE;
-        if self.queue.len() < room {
-            return None;
-        }
-        let first = self.starts.front().filter(|&&s| s < room).map_or(0x7FF, |&s| s);
-        let (sc, c) = (self.spacecraft, self.counter);
-        let mut v = vec![0x40 | sc >> 2, (sc & 3) << 6 | self.channel, (c >> 16) as u8, (c >> 8) as u8, c as u8, 0, 0, 0, (first >> 8) as u8, first as u8];
-        v.extend(self.queue.drain(..room));
-        self.starts = self.starts.iter().filter_map(|&s| s.checked_sub(room)).collect();
-        self.counter = (c + 1) & 0xFF_FFFF;
-        let mut block = vec![0u8; CODED];
-        for j in 0..4 {
-            let data: Vec<u8> = (0..223).map(|i| v[4 * i + j]).collect();
-            let parity = self.code.parity(&data);
-            for (i, &o) in data.iter().chain(&parity).enumerate() {
-                block[4 * i + j] = o;
-            }
-        }
-        let mut out = ASM.to_be_bytes().to_vec();
-        out.extend(block.iter().zip(&self.pn).map(|(b, p)| b ^ p));
-        Some(out)
-    }
-}
-
 /// Frames of a made-up spacecraft, with packets of `apids` running through them.
 fn cadus(spacecraft: u8, channel: u8, apids: &[u16], frames: usize, seed: u64) -> Vec<u8> {
     let mut g = crate::voice::Lcg(seed);
     let mut byte = || ((g.next() + 0.5) * 255.99) as u8;
-    let mut f = Framer::new(spacecraft, channel);
+    let mut f = Framer::new(spacecraft, channel, DATA_ZONE, false);
     let mut k = 0u16;
-    while f.queue.len() < frames * (VCDU - DATA_ZONE) {
+    while f.queued() < frames * f.room() {
         let len = 60 + byte() as usize;
         let apid = apids[k as usize % apids.len()];
         let mut p = vec![(apid >> 8) as u8 & 7 | 0x08, apid as u8, 0xC0 | (k >> 8) as u8 & 0x3F, k as u8, ((len - 1) >> 8) as u8, (len - 1) as u8];
@@ -516,7 +321,7 @@ impl Transmitter {
             doppler_hz_s: 0.0,
             drift_ppm: 0.0,
             quality: 80,
-            framer: Framer::new(57, 5),
+            framer: Framer::new(57, 5, DATA_ZONE, false),
             strip: 0,
             count: (seed * 4099 % 16_384) as u16,
             reg: 0,
@@ -622,11 +427,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_scrambling_sequence() {
-        assert_eq!(scrambler(8), [0xFF, 0x48, 0x0E, 0xC0, 0x9A, 0x0D, 0x70, 0xBC]);
-    }
-
-    #[test]
     fn a_pass_with_noise_doppler_and_drift() {
         // the power of the shaped symbols at 0.3, in a channel of 108 kHz
         let noise = |fs: f64| crate::voice::noise_for(9.0, 0.09 / 8.0, 108e3, fs);
@@ -660,17 +460,15 @@ mod tests {
     fn through_frames(n: usize, lost: &[usize]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let mut count = 16_000;
         let sent: Vec<Vec<u8>> = (0..n).flat_map(|s| msumr::strip_packets(s, &[64, 65, 66], &mut count, 80)).collect();
-        let mut f = Framer::new(57, 5);
+        let mut f = Framer::new(57, 5, DATA_ZONE, false);
         sent.iter().for_each(|p| f.push(p));
-        let mut d = Demux::default();
+        let mut d = Demux::new(DATA_ZONE);
         let mut got = Vec::new();
-        let pn = scrambler(CODED);
+        let coding = Coding::new(false);
         let mut k = 0;
         while let Some(cadu) = f.frame() {
-            // the frame as `frames` gives it: descrambled, its code words as they were
-            let block: Vec<u8> = cadu[4..].iter().zip(&pn).map(|(b, p)| b ^ p).collect();
             if !lost.contains(&k) {
-                d.take(&block[..VCDU], &mut |p| got.push(p.to_vec()));
+                d.take(&coding.open(&cadu[4..]).unwrap().0, &mut |p| got.push(p.to_vec()));
             }
             k += 1;
         }
@@ -683,7 +481,7 @@ mod tests {
         // in order, all but those still in the queue when the frames ran out: less than a frame's packet zone of them
         assert_eq!(got, sent[..got.len()]);
         let left: usize = sent[got.len()..].iter().map(Vec::len).sum();
-        assert!(left < 2 * (VCDU - DATA_ZONE), "{left} octets of {} packets left", sent.len() - got.len());
+        assert!(left < 2 * (ccsds::VCDU - DATA_ZONE), "{left} octets of {} packets left", sent.len() - got.len());
         // a frame lost: the packets in it and those running across its edges are gone, the rest come whole
         let (sent, got) = through_frames(4, &[3]);
         assert!(got.iter().all(|p| sent.contains(p)));

@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -22,7 +22,7 @@ import { LiveSpectrum } from "./live.ts";
 import { Recent } from "./recent.ts";
 import { RdsClient } from "./rds-client.ts";
 import { scope } from "./scope.ts";
-import { faxCharts, meteorPass, sstvPictures } from "./sessions.ts";
+import { faxCharts, geosatPictures, meteorPass, sstvPictures } from "./sessions.ts";
 import { WPAN_STRETCH_S, wpanRange, wpanStretches } from "../zigbee.ts";
 import type { AcarsSummary, AeroSummary, Aircraft, AisSummary, AprsHeard, AprsStation, DmrBurst, DmrSummary, DscSummary, FromRadio, HamsSummary, HfdlSummary, NavtexSummary, SafetynetSummary, SarsatSummary, Sonde, TimecodeSummary, TrailsNews, Vdl2Summary, VoiceReport, ListenSettings, ScanSettings, ToRadio, WrittenKind } from "./protocol.ts";
 
@@ -82,6 +82,7 @@ const SCENE: Emitter[] = [
   { mhz: 136.975, widthKhz: 20, db: 20, duty: 0.1 }, // VDL2 common signalling channel
   { mhz: 137.25, widthKhz: 8, db: 16, duty: 1 }, // an Orbcomm satellite passing over
   { mhz: 137.9, widthKhz: 120, db: 18, duty: 1 }, // and a Meteor-M weather satellite
+  { mhz: 1694.1, widthKhz: 1000, db: 14, duty: 1 }, // a GOES weather satellite in a dish: not one that a Polish suburb sees
   { mhz: 169.8, widthKhz: 12, db: 24, duty: 0.6 }, // pagers, POCSAG at 1200 bit/s (far enough from the gas meter for the sweep to tell them apart)
   { mhz: 169.43125, widthKhz: 8, db: 24, duty: 0.15 }, // gas meter, Wireless M-Bus mode N at 2.4 kbit/s
   { mhz: 153.35, widthKhz: 16, db: 22, duty: 0.6 }, // and FLEX at 1600 symbols/s
@@ -408,6 +409,13 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   const voices = VOICES.filter((v) => Math.abs(v.hz - centerHz) < fs / 2 - 50e3);
   if (voices.length) {
     captured(id, together(voices.map((v, i) => v.synth(fs, v.hz - centerHz, seconds, id + i))), fs, centerHz, 20);
+    return;
+  }
+  // the weather satellite of 1.69 GHz
+  if (Math.abs(1694.1e6 - centerHz) < fs / 2 - 600e3) {
+    const tx = new GeosatTransmitter(fs, 1694.1e6 - centerHz, id);
+    captured(id, tx.next(seconds), fs, centerHz, 20);
+    tx.free();
     return;
   }
   // the satellites of 137 MHz, the Doppler shift of a pass taking them a few kHz from their channels
@@ -778,6 +786,7 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   if (settings.mode === "air") {
     tuneTo(AIRBAND_STREAM.centerHz, AIRBAND_STREAM.fs);
@@ -854,6 +863,7 @@ function sense(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz - SENSE_OFFSET, SENSE_FS);
   ismClient ??= new IsmClient((m) => post({ type: "ismEvents", events: m.events, seconds: m.seconds }));
@@ -947,6 +957,7 @@ function track(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   sky = around ?? DEMO_SKY;
@@ -1001,6 +1012,7 @@ function startAprs(freqHz: number, around: { lat: number; lon: number } | null) 
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
@@ -1046,6 +1058,7 @@ function startDmr(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const fs = 250e3;
@@ -1095,6 +1108,7 @@ function startSonde(freqHz: number, around: { lat: number; lon: number } | null)
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const at = around ?? DEMO_SKY;
@@ -1137,6 +1151,7 @@ function startMeteor(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false, false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   const fs = 600e3;
@@ -1161,11 +1176,11 @@ function stopMeteor(resume = true, announce = true) {
   untune(resume);
 }
 
-let pictureTimer: ReturnType<typeof setInterval> | null = null;
-let picture: { chain: PictureChain; tx: PictureTransmitter } | null = null;
+let geosatTimer: ReturnType<typeof setInterval> | null = null;
+let geosat: { listener: GeosatListener; tx: GeosatTransmitter } | null = null;
 
-/** The demo's analogue TV channel or its drone's camera on air, into the chain that a radio's worker has. */
-function startPicture(freqHz: number, fm: boolean) {
+/** The demo's GOES: each second, a second of a made-up satellite's HRIT at 1.5 MS/s through the real decoder. */
+function startGeosat(freqHz: number) {
   stopListen(false);
   stopTrack(false);
   stopSense(false);
@@ -1188,6 +1203,58 @@ function startPicture(freqHz: number, fm: boolean) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false, false);
+  stopPicture(false);
+  tuneTo(freqHz, 2e6);
+  const fs = 1.5e6;
+  const m = { listener: new GeosatListener(fs, 0), tx: new GeosatTransmitter(fs, 0, 11) };
+  geosat = m;
+  const heard = geosatPictures();
+  post({ type: "geosatListening", freqHz });
+  geosatTimer = setInterval(() => {
+    m.listener.push(aired(m.tx.next(1), fs, freqHz));
+    post(heard(m.listener));
+  }, 1000);
+}
+
+function stopGeosat(resume = true, announce = true) {
+  if (!geosatTimer) return;
+  clearInterval(geosatTimer);
+  geosatTimer = null;
+  geosat?.listener.free();
+  geosat?.tx.free();
+  geosat = null;
+  if (announce) post({ type: "geosatListening", freqHz: null });
+  untune(resume);
+}
+
+let pictureTimer: ReturnType<typeof setInterval> | null = null;
+let picture: { chain: PictureChain; tx: PictureTransmitter } | null = null;
+
+/** The demo's analogue TV channel or its drone's camera on air, into the chain that a radio's worker has. */
+function startPicture(freqHz: number, fm: boolean) {
+  stopListen(false);
+  stopTrack(false);
+  stopSense(false);
+  stopAprs(false);
+  stopDmr(false);
+  stopSonde(false);
+  stopVdl2(false);
+  stopAcars(false);
+  stopHfdl(false);
+  stopTimecode(false);
+  stopNavtex(false);
+  stopSafetynet(false);
+  stopFax(false);
+  stopHams(false);
+  stopSstv(false);
+  stopDsc(false);
+  stopSarsat(false);
+  stopTrails(false);
+  stopAis(false);
+  stopWatch(false);
+  stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false, false);
   const at = picturePlace(freqHz, fm, 20e6);
   tuneTo(at.centerHz, at.fs);
@@ -1248,6 +1315,7 @@ function startVdl2(channels: number[]) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(Math.min(...channels) - 200e3, 2e6);
   const fs = 250e3;
@@ -1289,6 +1357,7 @@ function startAcars(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 1e6;
@@ -1341,6 +1410,7 @@ function startHfdl(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 250e3;
@@ -1449,6 +1519,7 @@ function startTimecode(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 300e3;
@@ -1500,6 +1571,7 @@ function startNavtex(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 96e3;
@@ -1551,6 +1623,7 @@ function startSafetynet(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 96e3;
@@ -1603,6 +1676,7 @@ function startFax(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 48e3;
@@ -1657,6 +1731,7 @@ function startHams(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 48e3;
@@ -1748,6 +1823,7 @@ function startSstv(freqHz: number, moreHz?: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 48e3;
@@ -1802,6 +1878,7 @@ function startDsc(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 240e3;
@@ -1854,6 +1931,7 @@ function startSarsat(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 240e3;
@@ -1905,6 +1983,7 @@ function startTrails(freqHz: number) {
   stopAis(false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz, 2e6);
   const fs = 240e3;
@@ -1956,6 +2035,7 @@ function startAis(freqHz: number, around: { lat: number; lon: number } | null) {
   stopAis(false, false);
   stopWatch(false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   tuneTo(freqHz - 300e3, 2e6);
   sky = around ?? DEMO_SKY;
@@ -2079,6 +2159,7 @@ async function startWatch({ system, freqHz, widthHz, service }: Extract<ToRadio,
   stopAis(false);
   stopWatch(false, false);
   stopMeteor(false);
+  stopGeosat(false);
   stopPicture(false);
   const fs = (widthHz * 8) / 7;
   tuneTo(freqHz, fs);
@@ -2218,6 +2299,8 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
   else if (m.type === "stopAis") stopAis(true, false);
   else if (m.type === "meteor") startMeteor(m.freqHz);
   else if (m.type === "stopMeteor") stopMeteor(true, false);
+  else if (m.type === "geosat") startGeosat(m.freqHz);
+  else if (m.type === "stopGeosat") stopGeosat(true, false);
   else if (m.type === "picture") startPicture(m.freqHz, m.fm);
   else if (m.type === "stopPicture") stopPicture(true, false);
   else if (m.type === "keepLast") {
@@ -2254,6 +2337,7 @@ onmessage = async (e: MessageEvent<ToRadio>) => {
     stopAis(false);
     stopWatch(false);
     stopMeteor(false);
+    stopGeosat(false);
     stopPicture(false);
     lastScan = null;
     deferred = false;

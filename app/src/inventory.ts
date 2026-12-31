@@ -24,6 +24,7 @@ import { mergePackets, type PacketHeard } from "./packet.ts";
 import { mergeEot, mergePager, type EotHeard, type PagerHeard } from "./paging.ts";
 import { mergeAtsc, mergeAtsc3, mergeDtmb, mergeDvbt, mergeDvbt2 } from "./tv.ts";
 import { mergeGnss, mergeIridium, mergeMeteor, mergeOrbcomm, type GnssHeard, type IridiumHeard, type LrptHeard, type MeteorHeard, type OrbcommHeard } from "./satellites.ts";
+import { geosatOf, mergeGeosat, type GeosatHeard } from "./geosat.ts";
 import { mergeRadar, mergeV2x, type RadarHeard, type V2xHeard } from "./radars.ts";
 import { mergeFmVoice, type DmeHeard, type FmVoiceHeard } from "./analogue.ts";
 import type { AirChannel } from "./airband.ts";
@@ -37,7 +38,7 @@ import { mergeMessage } from "./lora.ts";
 import { rowsUnderOldName } from "./old-name.ts";
 import { addHeard, addLook, type HeardHours } from "./hours.ts";
 import { goneAfter, waitsForMore } from "./recognition.ts";
-import type { AcarsMessage, AeroSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
+import type { AcarsMessage, AeroSummary, GeosatSummary, HfdlSummary, TimecodeSummary, AdsbReport, Atsc3Report, AprsStation, BleReport, Classification, DmrCall, DmrSummary, Sonde, VoiceCall, VoiceReport, DabReport, DectReport, Dvbt2Report, DvbtReport, IsdbtReport, AtscReport, DtmbReport, VideoReport, IsmDevice, IsmEvent, DetectedSignal, LteCarrier, NbiotCell, NrCell, RadioId, RdsStation, ScanSettings, SignalKind, TetraCell, VorReport, GsmReport, WifiNetwork, WifiReport, Identified } from "./radio/protocol.ts";
 import type { Constellation, Eye, UmtsCell } from "./radio/protocol.ts";
 import type { NavtexMessage } from "./navtex.ts";
 import type { SafetyMessage } from "./safetynet.ts";
@@ -119,6 +120,8 @@ export type Identity = Classification & {
   /** Aircraft on 978 MHz over all captures, and the ground stations' uplinks of the latest that heard any. */
   uat?: AdsbHeard & { uplinks: number; stations: number; weather?: HeardBulletin[] };
   meteor?: MeteorHeard;
+  /** A geostationary weather satellite: the files it sent, over captures and sessions. */
+  geosat?: GeosatHeard;
   /** The picture of the latest pass followed. */
   lrpt?: LrptHeard;
   orbcomm?: OrbcommHeard;
@@ -156,7 +159,7 @@ export type Identity = Classification & {
 };
 
 /** What the decoders of paging, trains, UAT, satellites, analogue radio and DME read in a capture. */
-export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
+export type MoreReadings = Partial<Pick<Identified, "pager" | "eot" | "argos" | "uat" | "meteor" | "geosat" | "orbcomm" | "nfm" | "dme" | "iridium" | "gnss" | "radar" | "v2x" | "dvbt" | "isdbt" | "atsc" | "atsc3" | "dtmb" | "constellation" | "eye" | "dsc" | "mpt1327" | "tetrapol" | "packet" | "drm" | "cdr" | "hd" | "video" | "broadcasts">> & { umts?: UmtsCell | null };
 
 /** A Wi-Fi network with when it was first and last heard (ms). */
 export type SeenNetwork = WifiNetwork & { first: number; last: number };
@@ -809,6 +812,7 @@ export class Inventory {
       e.identity.uat = { ...air, uplinks: ground.uplinks, stations: ground.stations, weather: mergeWeather(o?.weather, more.uat.weather, now) };
     }
     if (more.meteor) e.identity.meteor = mergeMeteor(old?.meteor, more.meteor, now);
+    if (more.geosat) e.identity.geosat = mergeGeosat(old?.geosat, more.geosat, now);
     if (more.orbcomm) e.identity.orbcomm = mergeOrbcomm(old?.orbcomm, more.orbcomm, now);
     if (more.nfm) e.identity.fmVoice = mergeFmVoice(old?.fmVoice, more.nfm, now);
     if (more.dme) e.identity.dme = { ...more.dme, at: now };
@@ -854,6 +858,16 @@ export class Inventory {
     if (!e) return;
     const now = Date.now();
     e.identity = { ...decodedAs(e.identity, "meteor_lrpt", "aviation", now), lrpt: { ...l, at: now } };
+    await this.db.put("emitters", e);
+  }
+
+  /** What a geostationary satellite sent since `startedAt`, on the signal it was received from. */
+  async setGeosat(id: number, s: GeosatSummary, startedAt: number) {
+    const e = this.emitters.get(id);
+    const now = Date.now();
+    const geosat = e && geosatOf(s, startedAt, e.identity?.geosat, now);
+    if (!geosat) return;
+    e.identity = { ...decodedAs(e.identity, "geosat", "aviation", now), geosat };
     await this.db.put("emitters", e);
   }
 

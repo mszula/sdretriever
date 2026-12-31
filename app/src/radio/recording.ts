@@ -10,7 +10,7 @@ export const RECORDING: RadioSpec = {
   name: msg("recording"),
   usb: [],
   file: true,
-  features: new Set(["listen", "capture", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "dsc", "sarsat", "trails", "tv", "meteor", "sstv", "safetynet", "aero", "hfdl", "navtex", "fax", "hams", "timecode", "picture", "camera", "airband"]),
+  features: new Set(["listen", "capture", "track", "sense", "aprs", "dmr", "sonde", "vdl2", "acars", "ais", "dsc", "sarsat", "trails", "tv", "meteor", "geosat", "sstv", "safetynet", "aero", "hfdl", "navtex", "fax", "hams", "timecode", "picture", "camera", "airband"]),
   sweep: {
     // every row is the whole recording's band
     software: false,

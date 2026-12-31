@@ -1,13 +1,16 @@
 // Pictures that came over the air, kept apart from the visit they belong to: they are big, and a visit is saved again
 // whenever something is heard in it.
-import type { FaxImage, FaxSummary } from "./radio/protocol.ts";
+import type { FaxImage, FaxSummary, GeosatProduct } from "./radio/protocol.ts";
 
 /** Times in ms since the epoch. */
 export type HeardPicture = {
-  /** A weather chart, or a pass of a Meteor satellite. */
-  kind: "fax" | "lrpt";
+  /** A weather chart, a pass of a Meteor satellite, or a picture of a geostationary one. */
+  kind: "fax" | "lrpt" | "geosat";
   /** Whose picture it is, where that is known. */
   from?: string;
+  /** What a geostationary satellite's shows, and when it was taken. */
+  product?: GeosatProduct;
+  taken?: number;
   hz: number;
   /** When it began, and when the last of it came. */
   at: number;
