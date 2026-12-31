@@ -84,6 +84,9 @@ export type ToRadio =
   /** Pause the sweep and decode HFDL on every channel in the stream around `freqHz` (hfdlStops). */
   | { type: "hfdl"; freqHz: number }
   | { type: "stopHfdl" }
+  /** Pause the sweep and read what a satellite sends to aircraft on every channel in the stream around `freqHz` (aeroStops). */
+  | { type: "aero"; freqHz: number }
+  | { type: "stopAero" }
   /** Pause the sweep and read the time signals of long waves in the stream around `freqHz` (timecodeTuning). */
   | { type: "timecode"; freqHz: number }
   | { type: "stopTimecode" }
@@ -220,6 +223,9 @@ export type FromRadio =
   | { type: "hfdlListening"; freqHz: number | null }
   /** Once a second while decoding HFDL around `freqHz`. */
   | { type: "hfdl"; freqHz: number; summary: HfdlSummary; seconds: number }
+  | { type: "aeroListening"; freqHz: number | null }
+  /** Once a second while reading a satellite's channels to aircraft around `freqHz`. */
+  | { type: "aero"; freqHz: number; summary: AeroSummary; seconds: number }
   | { type: "timecodeListening"; freqHz: number | null }
   /** Once a second while reading time signals. */
   | { type: "timecode"; summary: TimecodeSummary; seconds: number }
@@ -1911,6 +1917,18 @@ export type HfdlSummary = {
   stations: { id: number; name: string | null; squitters: number; channels_hz: number[]; last_s: number }[];
   aircraft: { icao: string | null; flight: string | null; reg: string | null; lat: number | null; lon: number | null; at_s: number | null; station: number; messages: number; last_s: number }[];
   messages: AcarsMessage[];
+};
+
+/** dsp/src/aero.rs: Summary. `news` grows with whatever is worth keeping, `satellite_deg` is east of Greenwich and null
+ *  until it is certain which satellite it is, `messages` the last hundred, `others` those that aren't ACARS. */
+export type AeroSummary = {
+  on_air: { hz: number; bits_s: number; frames: number; lost: number; db: number }[];
+  news: number;
+  satellite_deg: number | null;
+  stations: { id: number; name: string | null; channels_hz: number[]; last_s: number }[];
+  aircraft: { icao: string; reg: string | null; station: number; messages: number; last_s: number }[];
+  messages: AcarsMessage[];
+  others: number;
 };
 
 /** dsp/src/timecode.rs: Reading. The time a station gave last. */

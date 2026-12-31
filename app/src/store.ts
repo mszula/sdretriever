@@ -33,6 +33,7 @@ import { dabBlockCentre, SCREENS, tvChannelCentre, type ScreenId } from "./scree
 import { audioServices } from "./dab.ts";
 import { ABSENT_MS, Inventory, RECOGNITION_VERSION, type AprsSaved, type DmrHeard, type Emitter, type Flag, type JournalEvent, type Recorded, type SavedDevice, type VoiceHeard } from "./inventory.ts";
 import { ACARS_HZ } from "./acars.ts";
+import { AERO_HZ, AERO_QUIET_S, aeroName, aeroStops } from "./aero.ts";
 import { addAir, AIRBAND, airSettings, skipAir, type AirChannel } from "./airband.ts";
 import { modeInfo, settingsFor } from "./listen.ts";
 import { HFDL_HZ, HFDL_QUIET_S, hfdlStops, planeName } from "./hfdl.ts";
@@ -86,6 +87,7 @@ import type {
   PictureStatus,
   Vdl2Summary,
   AcarsMessage,
+  AeroSummary,
   HfdlSummary,
   TimecodeSummary,
   FaxImage,
@@ -217,6 +219,7 @@ function alive(m: FromRadio): boolean {
     case "vdl2":
     case "acars":
     case "hfdl":
+    case "aero":
     case "timecode":
     case "navtex":
     case "safetynet":
@@ -245,6 +248,7 @@ function alive(m: FromRadio): boolean {
     case "picturing":
     case "acarsListening":
     case "hfdlListening":
+    case "aeroListening":
     case "timecodeListening":
     case "navtexListening":
     case "safetynetListening":
@@ -503,6 +507,22 @@ export type HfdlSession = {
   /** Seconds at this stop, and at those before it. */
   seconds: number;
   before: number;
+  live: boolean;
+  /** When the stream of this stop started, ms since the epoch. */
+  startedAt: number;
+};
+
+/** Reading what satellites send to aircraft, one stop after another; it goes on the visit's list (inventory.visit.aero). */
+export type AeroSession = {
+  radio: RadioId;
+  /** Where it tunes in turn, and where it is now. */
+  stops: number[];
+  freqHz: number;
+  summary: AeroSummary;
+  /** Seconds at this stop, when a channel was last on there, and seconds since any was. */
+  seconds: number;
+  heardS: number;
+  totalS: number;
   live: boolean;
   /** When the stream of this stop started, ms since the epoch. */
   startedAt: number;
@@ -828,6 +848,7 @@ export type Snapshot = {
   vdl2Heard: Vdl2Session | null;
   acars: AcarsSession | null;
   hfdl: HfdlSession | null;
+  aero: AeroSession | null;
   timecode: TimecodeSession | null;
   navtex: NavtexSession | null;
   safetynet: SafetynetSession | null;
@@ -994,6 +1015,7 @@ class Store {
     vdl2Heard: null,
     acars: null,
     hfdl: null,
+    aero: null,
     timecode: null,
     navtex: null,
     safetynet: null,
@@ -1291,6 +1313,7 @@ class Store {
     if (s.vdl2?.radio === id) this.set({ vdl2Heard: s.vdl2, vdl2: null });
     if (s.acars?.radio === id) this.set({ acars: null });
     if (s.hfdl?.radio === id) this.set({ hfdl: null });
+    if (s.aero?.radio === id) this.set({ aero: null });
     if (s.timecode?.radio === id) this.set({ timecode: null });
     if (s.navtex?.radio === id) {
       void this.keepNavtex(s.navtex);
@@ -1472,6 +1495,7 @@ class Store {
     if (s.vdl2?.radio === id) return "vdl2";
     if (s.acars?.radio === id) return "acars";
     if (s.hfdl?.radio === id) return "hfdl";
+    if (s.aero?.radio === id) return "aero";
     if (s.timecode?.radio === id) return "timecode";
     if (s.navtex?.radio === id) return "navtex";
     if (s.safetynet?.radio === id) return "safetynet";
@@ -1541,6 +1565,7 @@ class Store {
     if (this.snap.vdl2?.radio === id && f !== "vdl2") this.endVdl2();
     if (this.snap.acars?.radio === id && f !== "acars") this.endAcars();
     if (this.snap.hfdl?.radio === id && f !== "hfdl") this.endHfdl();
+    if (this.snap.aero?.radio === id && f !== "aero") this.endAero();
     if (this.snap.timecode?.radio === id && f !== "timecode") this.endTimecode();
     if (this.snap.navtex?.radio === id && f !== "navtex") this.endNavtex();
     if (this.snap.safetynet?.radio === id && f !== "safetynet") this.endSafetynet();
@@ -1825,6 +1850,26 @@ class Store {
         if (news > 0) void this.keepHfdl(m.summary, h.startedAt, news);
         if (h.stops.length > 1 && next.seconds - next.heardS > HFDL_QUIET_S) this.nextHfdlStop(next);
         else this.set({ hfdl: next });
+        break;
+      }
+      case "aeroListening":
+        if (this.snap.aero?.radio !== id) break;
+        if (m.freqHz === null) {
+          this.set({ aero: null });
+          this.freed(id);
+        } else if (m.freqHz === this.snap.aero.freqHz) {
+          this.set({ aero: { ...this.snap.aero, live: true, startedAt: Date.now() } });
+        }
+        break;
+      case "aero": {
+        const a = this.snap.aero;
+        // a last word from the stop before may still come
+        if (a?.radio !== id || !a.live || m.freqHz !== a.freqHz) break;
+        const on = m.summary.on_air.length > 0;
+        const next = { ...a, summary: m.summary, seconds: m.seconds, heardS: on ? m.seconds : a.heardS, totalS: on ? 0 : a.totalS + Math.max(0, m.seconds - a.seconds) };
+        if (m.summary.news !== a.summary.news || m.summary.satellite_deg !== a.summary.satellite_deg) void this.keepAero(m.summary, a.startedAt);
+        if (a.stops.length > 1 && next.seconds - next.heardS > AERO_QUIET_S) this.nextAeroStop(next);
+        else this.set({ aero: next });
         break;
       }
       case "timecodeListening":
@@ -3235,7 +3280,7 @@ class Store {
   /** What a radio's session is tuned to; null when none is on, or nothing came yet. */
   private sessionHz(id: RadioId): number | null {
     const s = this.snap;
-    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
+    const on = [s.listening, s.watching, s.picturing, s.tracking, s.sensing, s.aprs, s.dmr, s.sonde, s.meteor, s.acars, s.hfdl, s.aero, s.timecode, s.navtex, s.safetynet, s.hams, s.sstv, s.dsc, s.sarsat, s.trails, s.ais].find((x) => x?.radio === id);
     if (s.vdl2?.radio === id) return s.vdl2.live ? region().vdl2[0] : null;
     return on?.live ? on.freqHz : null;
   }
@@ -3715,6 +3760,51 @@ class Store {
     const fresh = await this.inventory.addHfdl(summary, startedAt, bursts);
     this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
     for (const a of fresh) void this.log({ at: Date.now(), kind: "aircraft", count: 1, detail: `HFDL: ${planeName(a)}`, family: "aviation" });
+  }
+
+  // ---------- Inmarsat Aero ----------
+
+  /** A frequency of the satellites' channels to aircraft to ask about (canDo, whyNot): in a recording, one that it holds. */
+  get aeroHz(): number {
+    const recorded = this.snap.playback && Object.values(this.snap.radios).find((r) => RADIOS[r.kind].file);
+    return (recorded && aeroStops(recorded)[0]) || AERO_HZ;
+  }
+
+  /** Reads what the satellite in reach sends to aircraft; the sweep pauses meanwhile. */
+  listenAero() {
+    const cur = this.snap.aero;
+    const id = this.takeRadio("aero", this.aeroHz, cur?.radio);
+    if (!id) return;
+    if (cur && cur.radio !== id) this.toRadio(cur.radio, { type: "stopAero" });
+    const r = this.snap.radios[id];
+    const stops = aeroStops(r, RADIOS[r.kind].maxWidthHz);
+    this.tuneAero({ radio: id, stops, freqHz: stops[0], totalS: 0 });
+  }
+
+  private tuneAero(at: Pick<AeroSession, "radio" | "stops" | "freqHz" | "totalS">) {
+    const summary: AeroSummary = { on_air: [], news: 0, satellite_deg: null, stations: [], aircraft: [], messages: [], others: 0 };
+    this.set({ aero: { ...at, summary, seconds: 0, heardS: 0, live: false, startedAt: Date.now() } });
+    this.toRadio(at.radio, { type: "aero", freqHz: at.freqHz });
+  }
+
+  /** No channel here: on to the next part. */
+  private nextAeroStop(a: AeroSession) {
+    this.tuneAero({ radio: a.radio, stops: a.stops, freqHz: a.stops[(a.stops.indexOf(a.freqHz) + 1) % a.stops.length], totalS: a.totalS });
+  }
+
+  endAero() {
+    const a = this.snap.aero;
+    if (!a) return;
+    this.toRadio(a.radio, { type: "stopAero" });
+    this.set({ aero: null });
+    this.freed(a.radio);
+  }
+
+  /** What a stream gave so far for the visit's list; aircraft go in the journal as with ACARS. */
+  private async keepAero(summary: AeroSummary, startedAt: number) {
+    const fresh = await this.inventory.addAero(summary, startedAt);
+    this.bump({ inventoryVersion: this.snap.inventoryVersion + 1 });
+    for (const a of fresh) void this.log({ at: Date.now(), kind: "aircraft", count: 1, detail: `Aero: ${aeroName(a)}`, family: "aviation" });
   }
 
   // ---------- time signals ----------
@@ -4682,7 +4772,7 @@ class Store {
     // a watched signal counts as gone only if the scan covers it and has run long enough to have heard it
     const s = this.snap.settings;
     // the sweep pauses while listening, tracking or decoding: silence then says nothing
-    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
+    if (!this.snap.scanning || this.snap.playback || this.snap.tracking || this.snap.listening || this.snap.watching || this.snap.picturing || this.snap.sensing || this.snap.aprs || this.snap.dmr || this.snap.sonde || this.snap.meteor || this.snap.vdl2 || this.snap.acars || this.snap.hfdl || this.snap.aero || this.snap.timecode || this.snap.navtex || this.snap.safetynet || this.snap.fax || this.snap.hams || this.snap.sstv || this.snap.dsc || this.snap.sarsat || this.snap.trails || this.snap.ais || now - this.snap.sessionStart < ABSENT_MS) return;
     // nor does the silence of a long round of captures, until the sweep has had time to hear it again
     if (now - this.roundEnd < 30_000) return;
     const gone = await this.inventory.markAbsent(now, (f) => f >= s.loMhz * 1e6 && f <= s.hiMhz * 1e6);
@@ -4986,6 +5076,7 @@ class Store {
     if (this.snap.vdl2) this.endVdl2();
     if (this.snap.acars) this.endAcars();
     if (this.snap.hfdl) this.endHfdl();
+    if (this.snap.aero) this.endAero();
     if (this.snap.timecode) this.endTimecode();
     if (this.snap.navtex) this.endNavtex();
     if (this.snap.safetynet) this.endSafetynet();

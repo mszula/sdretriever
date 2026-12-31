@@ -2,6 +2,7 @@
 // store). What is heard in one place belongs together: another city has other stations on the same frequencies, so
 // each visit has signals, devices and stations of its own and recognition never carries a name over.
 import type { AcarsHeard } from "./acars.ts";
+import type { AeroHeard } from "./aero.ts";
 import type { AirChannel } from "./airband.ts";
 import type { AisHeard } from "./ais.ts";
 import type { HfdlHeard } from "./hfdl.ts";
@@ -36,6 +37,8 @@ export type Visit = {
   acars?: AcarsHeard;
   /** Aircraft over oceans and their ground stations heard in it (HFDL). */
   hfdl?: HfdlHeard;
+  /** The same by satellite (Inmarsat Aero). */
+  aero?: AeroHeard;
   /** The time signals heard in it. */
   timecode?: TimecodeHeard[];
   /** What coast stations broadcast to ships (NAVTEX), the latest first. */

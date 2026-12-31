@@ -962,4 +962,10 @@ export const decoders: Dict = {
   "Monitor SafetyNET": "Monitorar SafetyNET",
   "pictures sent as sound": "imagens enviadas como som",
   "{n} picture:": { one: "{n} imagem:", other: "{n} imagens:" },
+  "Aircraft over oceans by satellite (Inmarsat Aero)": "Aviões sobre os oceanos por satélite (Inmarsat Aero)",
+  "What airlines and air traffic control send to aircraft over oceans. It takes an amplified antenna for 1.5 GHz.": "O que as companhias aéreas e o controle de tráfego enviam aos aviões sobre os oceanos. É preciso uma antena com amplificador para 1,5 GHz.",
+  "Monitor Aero": "Monitorar Aero",
+  "Satellite at {place}.": "Satélite em {place}.",
+  "Aircraft on Inmarsat Aero: {name}": "Avião no Inmarsat Aero: {name}",
+  "reading a satellite's messages to aircraft around {freq}": "lê as mensagens de um satélite para aviões perto de {freq}",
 };

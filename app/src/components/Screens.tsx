@@ -46,6 +46,7 @@ import { dmrLast, modesHeard, sourcesText, voiceCallText } from "../voice.ts";
 import { isWpan, WPAN_HZ } from "../zigbee.ts";
 import { isZwave } from "../zwave.ts";
 import { AcarsSection } from "./Acars.tsx";
+import { AeroSection } from "./Aero.tsx";
 import { AirbandSection } from "./Airband.tsx";
 import { HamsSection } from "./Hams.tsx";
 import { DscSection } from "./Dsc.tsx";
@@ -787,6 +788,7 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
       <Vdl2Section />
       <AcarsSection />
       <HfdlSection />
+      <AeroSection />
       {navaids.length > 0 && (
         <Part title={tr("Navigation beacons")}>
           <Rows

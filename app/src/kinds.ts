@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   aprs: "APRS",
   navtex: "NAVTEX",
   safetynet: "SafetyNET",
+  aero: "Inmarsat Aero",
   get fax() { return tr("Weather charts"); },
   ft8: "FT8",
   ft4: "FT4",
@@ -79,6 +80,8 @@ export function kindsHeard(m: FromRadio): string[] {
       return one(m.summary.count > 0, "acars");
     case "hfdl":
       return one(m.summary.bursts > 0, "hfdl");
+    case "aero":
+      return one(m.summary.on_air.some((c) => c.frames > 0), "aero");
     case "timeHeard":
       return ["timecode"];
     case "timecode":
