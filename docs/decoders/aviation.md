@@ -9,6 +9,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | ACARS on VHF, around 131.5 MHz | `acars.rs` | `acars -- FILE.cs8 131.5 2e6` |
 | Air traffic services inside ACARS, whichever link carried it: position reports (ADS-C) and what controllers and pilots write (CPDLC) | `arinc622.rs` | `arinc622 -- "TEXT"` |
 | HFDL on short waves, 2.8-22 MHz: ground stations, aircraft over oceans with their positions, ACARS messages | `hfdl.rs` | `hfdl -- FILE.cs8 13.31 384e3` |
+| Inmarsat's Classic Aero around 1545 and 1546 MHz, from the satellite to aircraft: the satellite, ground stations, aircraft, ACARS messages | `aero.rs` | `aero -- FILE.cs8 1545.6 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
@@ -55,6 +56,25 @@ itself every 32 s on each of its frequencies, so it moves on after 40 s without 
 A burst lasts over two seconds, longer than most captures of recognition, so the monitor is what finds HFDL. It was
 checked on synthetic signals and on public recordings: three of them, two made for DRM, held bursts from Auckland, Muan
 and Hat Yai. Nobody has tried it live yet. Short waves need a long wire or a loop, the whip of a VHF radio hears little.
+
+Over oceans most messages go by satellite. Inmarsat's Classic Aero has channels at 600, 1200 and 10 500 bit/s that each
+ground station keeps on the air for all aircraft (P channels), and `aero.rs` reads what they carry: ACARS messages, the
+aircraft they are for and the stations' own announcements. Only this direction can be heard on the ground, because what
+aircraft send comes down from the satellite in C band. Channels are where the operator put them, so the monitor takes
+whatever in its stream is about as wide as one, and lets the two lines in its square, the unique word and the CRC of every
+signal unit decide. The satellite is named by where it stands: the stations announce their channels, and the table of
+satellites has one that begins on them. The longitude comes in steps of 1.5°. The names of five ground stations are known,
+the others go by their number. Voice calls have channels of their own that nobody demodulates here, and the signal units
+that set them up are passed over uncounted. Of other data than ACARS only the number of messages is kept.
+
+A-BPSK and A-QPSK, the unique word, the interleaver, the scrambler, the convolutional code and the CRC were put together
+from what is left of ICAO's Annex 10 (volume III, chapter 4, no longer in print) in open writing, and from JAERO's
+constants. On synthetic signals with the tuning 2 kHz off, a drift of 5 Hz/s and a clock 60 ppm off every rate is read at
+4 dB of energy per bit of the code over the noise density. On a calm carrier 93% of the signal units come through at 1 dB
+and all at 3 dB (600 bit/s), 94% and all at 2 dB (1200 bit/s), 99% at 0 dB (10 500 bit/s). Twenty channels in 2 MS/s take
+about a tenth of one core. On a recording of Inmarsat-C from the same satellites it stays silent, as it should, but no
+recording of Aero itself was at hand and nobody has tried it on a radio yet. It takes an antenna for 1.5 GHz with an
+amplifier, pointed at the satellite, as SafetyNET does.
 
 A sonde's channel goes to all three decoders at once, because only the frames say who made it. What comes out is the same
 for each: number, position, height, climb, drift and a rough landing spot, and the temperature and humidity of the air

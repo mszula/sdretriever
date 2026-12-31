@@ -43,6 +43,7 @@ export function activityOf(snap: Snapshot, r: RadioState): Activity {
   if (snap.vdl2?.radio === r.id) return { phase: "decode", text: tr("decoding VDL2 messages from aircraft") };
   if (snap.acars?.radio === r.id) return { phase: "decode", text: tr("decoding ACARS messages from aircraft") };
   if (snap.hfdl?.radio === r.id) return { phase: "decode", text: tr("decoding HFDL around {freq}", { freq: f(snap.hfdl.freqHz) }) };
+  if (snap.aero?.radio === r.id) return { phase: "decode", text: tr("reading a satellite's messages to aircraft around {freq}", { freq: f(snap.aero.freqHz) }) };
   if (snap.timecode?.radio === r.id) return { phase: "decode", text: tr("listening to time signals") };
   if (snap.navtex?.radio === r.id) return { phase: "decode", text: tr("reading NAVTEX around {freq}", { freq: f(snap.navtex.freqHz) }) };
   if (snap.safetynet?.radio === r.id) return { phase: "decode", text: tr("reading SafetyNET around {freq}", { freq: f(snap.safetynet.freqHz) }) };

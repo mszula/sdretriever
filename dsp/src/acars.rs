@@ -76,15 +76,17 @@ fn odd(c: u8) -> u8 {
 
 /// The octets of a message from an aircraft, as `parse` takes them (for the synthetic transmitters).
 pub fn downlink(reg: &str, label: &str, flight: &str, text: &str) -> Vec<u8> {
-    let mut m = vec![b'2'];
-    m.extend(format!("{reg:.>7}").bytes());
-    m.push(0x15);
-    m.extend(label.bytes());
-    m.extend(b"5\x02M01A");
-    m.extend(format!("{flight:<6}").bytes());
-    m.extend(text.bytes());
-    m.push(0x03);
-    let mut m: Vec<u8> = m.into_iter().map(odd).collect();
+    octets(reg, label, '5', &format!("M01A{flight:<6}{text}"))
+}
+
+/// And of one to it: its block is a letter, and no flight or number goes before the text.
+pub fn uplink(reg: &str, label: &str, block: char, text: &str) -> Vec<u8> {
+    octets(reg, label, block, text)
+}
+
+fn octets(reg: &str, label: &str, block: char, text: &str) -> Vec<u8> {
+    let m = format!("2{reg:.>7}\x15{label}{block}\x02{text}\x03");
+    let mut m: Vec<u8> = m.bytes().map(odd).collect();
     let c = crc_x25(&m, 0);
     m.extend(c.to_le_bytes());
     m.push(0x7F);

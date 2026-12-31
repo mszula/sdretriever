@@ -3922,6 +3922,51 @@ pub fn synth_hfdl(fs: f64, turn: u32) -> Vec<u8> {
     to_cs8(&crate::hfdl::demo(turn, fs))
 }
 
+/// Inmarsat Classic Aero on every channel of a stream around 1545 MHz: the satellite, its stations and the aircraft that
+/// they send messages to.
+#[wasm_bindgen]
+pub struct AeroListener {
+    inner: crate::aero::Listener,
+}
+
+#[wasm_bindgen]
+impl AeroListener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64, center_hz: f64) -> Self {
+        Self { inner: crate::aero::Listener::new(fs, center_hz) }
+    }
+
+    pub fn push(&mut self, cs8: &[u8]) -> u32 {
+        self.inner.push(&cs8_to_complex(cs8)) as u32
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.inner.seconds()
+    }
+
+    pub fn summary(&self) -> Result<JsValue, JsValue> {
+        self.inner.summary.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// The demo's satellite as cs8 at `fs` around 1545.11 MHz.
+#[wasm_bindgen]
+pub struct AeroTransmitter {
+    inner: crate::aero::Transmitter,
+}
+
+#[wasm_bindgen]
+impl AeroTransmitter {
+    #[wasm_bindgen(constructor)]
+    pub fn new(fs: f64) -> AeroTransmitter {
+        AeroTransmitter { inner: crate::aero::Transmitter::demo(fs) }
+    }
+
+    pub fn next(&mut self, samples: usize) -> Vec<u8> {
+        to_cs8(&self.inner.next(samples))
+    }
+}
+
 /// The time signals of long waves in a stream: DCF77, MSF, JJY, WWVB, ALS162 and e-CzasPL.
 #[wasm_bindgen]
 pub struct TimecodeListener {

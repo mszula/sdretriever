@@ -3,6 +3,7 @@
 // is here, so it only ever adds: of two states of one thing the one heard later stays, with what only the other knows.
 import type { AcarsHeard } from "./acars.ts";
 import { joinAir } from "./airband.ts";
+import { joinAero } from "./aero.ts";
 import { samePlane, type HfdlHeard } from "./hfdl.ts";
 import type { AisHeard } from "./ais.ts";
 import { carried } from "./confirmed.ts";
@@ -62,7 +63,7 @@ const isIdentity = (x: unknown) =>
 // What every page reads of a row, so that one that lacks it could keep the app from opening ever again. What a decoder
 // wrote is taken as it is.
 const IS: { [K in keyof Rows]: (r: Row) => boolean } = {
-  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.looks, listOf(isLooks)),
+  visits: (r) => isTime(r.id) && isTime(r.start) && isTime(r.last) && maybe(r.name, isText) && maybe(r.recording, isText) && maybe(r.place, isPlace) && maybe(r.acars, isAcars) && maybe(r.hfdl, isHfdl) && maybe(r.aero, isAero) && maybe(r.timecode, listOf(isTimecode)) && maybe(r.navtex, listOf(isNavtex)) && maybe(r.safetynet, listOf(isSafetynet)) && maybe(r.teletype, listOf(isTeletype)) && maybe(r.hams, listOf(isHam)) && maybe(r.sstv, listOf(isSstv)) && maybe(r.dsc, listOf(isDsc)) && maybe(r.sarsat, listOf(isBeacon)) && maybe(r.trails, isTrails) && maybe(r.ais, isAis) && maybe(r.air, listOf(isAir)) && maybe(r.looks, listOf(isLooks)),
   emitters: (r) =>
     [r.id, r.freq, r.freqLo, r.freqHi, r.peakDb, r.seen].every(isNumber) &&
     [r.firstSeen, r.lastSeen].every(isTime) &&
@@ -92,6 +93,12 @@ const isHfdl = (x: unknown) =>
   isNumber(x.bursts) &&
   listOf((s) => isRow(s) && isNumber(s.id) && listOf(isNumber)(s.channels) && isTime(s.last))(x.stations) &&
   listOf((a) => isRow(a) && isTime(a.last) && ["icao", "flight", "reg"].every((k) => a[k] === null || isText(a[k])) && ["lat", "lon"].every((k) => a[k] === null || isNumber(a[k])))(x.aircraft) &&
+  listOf(isSaid)(x.messages);
+const isAero = (x: unknown) =>
+  isRow(x) &&
+  (x.satellite === null || isNumber(x.satellite)) &&
+  listOf((s) => isRow(s) && isNumber(s.id) && listOf(isNumber)(s.channels) && isTime(s.last))(x.stations) &&
+  listOf((a) => isRow(a) && isText(a.icao) && (a.reg === null || isText(a.reg)) && isNumber(a.station) && [a.first, a.last].every(isTime))(x.aircraft) &&
   listOf(isSaid)(x.messages);
 const isTimecode = (x: unknown) => isRow(x) && isText(x.id) && [x.hz, x.unix_s, x.offset_min].every(isNumber) && isTime(x.last);
 const isNavtex = (x: unknown) => isRow(x) && (x.id === null || isText(x.id)) && isText(x.text) && [x.hz, x.chars, x.lost].every(isNumber) && [x.at, x.last].every(isTime);
@@ -214,6 +221,7 @@ function joinHfdl(here: HfdlHeard | undefined, copy: HfdlHeard | undefined): Hfd
 export function joinVisits(here: Visit, copy: Visit): Visit {
   const acars = joinAcars(here.acars, copy.acars);
   const hfdl = joinHfdl(here.hfdl, copy.hfdl);
+  const aero = here.aero && copy.aero ? joinAero(here.aero, copy.aero) : (here.aero ?? copy.aero);
   const timecode = here.timecode && copy.timecode ? both(here.timecode, copy.timecode, stationKey) : (here.timecode ?? copy.timecode);
   const navtex = here.navtex && copy.navtex ? joinNavtex(here.navtex, copy.navtex) : (here.navtex ?? copy.navtex);
   const safetynet = here.safetynet && copy.safetynet ? joinSafetynet(here.safetynet, copy.safetynet) : (here.safetynet ?? copy.safetynet);
@@ -233,6 +241,7 @@ export function joinVisits(here: Visit, copy: Visit): Visit {
     start: Math.min(here.start, copy.start),
     ...(acars && { acars }),
     ...(hfdl && { hfdl }),
+    ...(aero && { aero }),
     ...(timecode && { timecode }),
     ...(navtex && { navtex }),
     ...(safetynet && { safetynet }),

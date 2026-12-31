@@ -12,6 +12,7 @@ import { DSC_HZ } from "./dsc.ts";
 import { navtexStops } from "./navtex.ts";
 import { regionById } from "./region.ts";
 import { safetynetStops } from "./safetynet.ts";
+import { aeroStops } from "./aero.ts";
 import { SARSAT_HZ } from "./sarsat.ts";
 import { TRAILS_ROWS } from "./trails.ts";
 import { timecodeTuning } from "./timecode.ts";
@@ -288,6 +289,19 @@ test("SafetyNET in a recording of the satellite's channel", { skip }, async () =
   assert.match(m.text, /^GALE WARNING\n/);
   const [on] = summary.on_air;
   assert.ok(on.hz === 1541.45e6 && Math.abs(on.off_hz - 1150) < 10 && on.db > 10, JSON.stringify(on));
+});
+
+test("a satellite's channels to aircraft in a recording", { skip }, async () => {
+  const satellite = new dsp.AeroTransmitter(250_000);
+  const opened = await play({ centerHz: 1545.11e6, sampleRate: 250_000, format: "ci8", samples: satellite.next(40 * 250_000) });
+  satellite.free();
+  const [freqHz, ...more] = aeroStops(opened);
+  assert.ok(freqHz >= opened.minHz && freqHz <= opened.maxHz && !more.length, String(freqHz));
+  host.send({ type: "aero", freqHz });
+  const { summary } = await host.post("aero", 60_000, (m) => m.summary.aircraft.filter((a) => a.reg).length === 4 && m.summary.satellite_deg !== null);
+  assert.deepEqual([summary.satellite_deg, summary.stations.map((s) => s.name).sort()], [-54, ["Burum", "Laurentides"]]);
+  assert.deepEqual(summary.on_air.map((c) => [Math.round(c.hz / 1e3), c.bits_s]).sort(), [[1545045, 600], [1545060, 1200], [1545180, 10500]]);
+  assert.ok(summary.messages.length > 0 && summary.messages.every((m) => m.acars.crc_ok && !m.down));
 });
 
 test("who spoke on an inland waterway, by the signature after it", { skip }, async () => {

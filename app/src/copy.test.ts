@@ -148,6 +148,19 @@ test("aircraft on short waves in both, known by different names there", () => {
   assert.deepEqual([rows.visits.length, unread], [1, 1]);
 });
 
+test("aircraft by satellite in both, the registration from one of them", () => {
+  const plane = (icao: string, reg: string | null, last: number) => ({ icao, reg, station: 68, first: T, last });
+  const visit = (aero: object) => ({ id: T, start: T, last: T, aero }) as unknown as Visit;
+  const here = visit({ satellite: null, stations: [{ id: 68, name: "Burum", channels: [1545.045e6], last: T }], aircraft: [plane("abc011", "OO-ZZZ", T)], messages: [] });
+  const copy = visit({ satellite: -54, stations: [{ id: 68, name: "Burum", channels: [1545.18e6], last: T + MIN }], aircraft: [plane("abc011", null, T + MIN), plane("abc012", null, T)], messages: [] });
+  const v = joinVisits(here, copy).aero!;
+  assert.deepEqual([v.satellite, v.stations.map((s) => s.channels)], [-54, [[1545.045e6, 1545.18e6]]]);
+  assert.deepEqual(v.aircraft.map((a) => [a.icao, a.reg, a.last]), [["abc011", "OO-ZZZ", T + MIN], ["abc012", null, T]]);
+  assert.deepEqual(joinVisits(visit({ ...here.aero }), { id: T, start: T, last: T } as Visit).aero, here.aero);
+  const { rows, unread } = readCopy(file({ visits: [here, visit({ satellite: null, stations: [], aircraft: [{ icao: 7, last: T }], messages: [] })] }));
+  assert.deepEqual([rows.visits.length, unread], [1, 1]);
+});
+
 test("time signals in both: the later word of each station", () => {
   const station = (id: string, unix_s: number, last: number) => ({ id, hz: 60e3, unix_s, offset_min: 0, summer: false, change: false, leap: false, dut1_ms: null, last });
   const visit = (...timecode: object[]) => ({ id: T, start: T, last: T, timecode }) as unknown as Visit;

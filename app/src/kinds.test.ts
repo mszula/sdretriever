@@ -22,11 +22,13 @@ test("a session has read a kind once it says something", () => {
   assert.deepEqual(kindsHeard(events("Nexus-TH", "LaCrosse-TX", "FANET", PULSES)), ["ism_device", "fanet"]);
   const acars = (count: number): FromRadio => ({ type: "acars", summary: { count, channels_hz: [], aircraft: [], messages: [] }, seconds: 1 });
   assert.deepEqual([kindsHeard(acars(0)), kindsHeard(acars(1))], [[], ["acars"]]);
+  const aero = (frames: number): FromRadio => ({ type: "aero", freqHz: 1545.6e6, summary: { on_air: [{ hz: 1545.1e6, bits_s: 600, frames, lost: 0, db: 9 }], news: 0, satellite_deg: null, stations: [], aircraft: [], messages: [], others: 0 }, seconds: 1 });
+  assert.deepEqual([kindsHeard(aero(0)), kindsHeard(aero(1))], [[], ["aero"]]);
   assert.deepEqual(kindsHeard({ type: "listening", freqHz: 1 }), []);
 });
 
 test("every kind that a session reads has a name", () => {
-  for (const k of ["adsb", "aprs", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "radiosonde", "vdl2", "acars", "hfdl", "timecode", "navtex", "ft8", "ft4", "js8", "wspr", "ais", "sarsat", "meteor_lrpt", "fm_broadcast", "dab", "fanet", "lora", "wmbus", "wpan", "zwave", "btc", "adsl", "ism_device"])
+  for (const k of ["adsb", "aprs", "dmr", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "radiosonde", "vdl2", "acars", "hfdl", "aero", "timecode", "navtex", "ft8", "ft4", "js8", "wspr", "ais", "sarsat", "meteor_lrpt", "fm_broadcast", "dab", "fanet", "lora", "wmbus", "wpan", "zwave", "btc", "adsl", "ism_device"])
     assert.notEqual(kindLabel(k), k);
 });
 

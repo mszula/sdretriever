@@ -42,7 +42,7 @@ import { Button, Field, LinkButton, More, PageHead, Part } from "./ui.tsx";
 type Item = { key: string; label: string; sub?: string; entry?: Entry };
 type Digest = { headline: string; items: Item[] };
 /** What a visit heard besides signals. */
-type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; timecode: string[]; navtex: number; safetynet: number; teletype: string[]; charts: number; passes: number; hams: number; sstv: number; dsc: number; sarsat: number; meteors: number; ships: number; monitored: IsmDevice[] };
+type Beside = { sky: (saved: Identity["adsb"]) => Aircraft[]; aprs: number; acars: number; hfdl: number; aero: number; timecode: string[]; navtex: number; safetynet: number; teletype: string[]; charts: number; passes: number; hams: number; sstv: number; dsc: number; sarsat: number; meteors: number; ships: number; monitored: IsmDevice[] };
 /** The same, with what the signals' cards have of it, by the page it belongs to. */
 type Heard = Beside & { drones: HeardDrone[]; gliders: HeardDevice[]; links: number; devices: HeardDevice[] };
 
@@ -65,6 +65,7 @@ export function Home({ entries }: { entries: Entry[] }) {
     aprs: store.inventory.aprs.size,
     acars: store.inventory.visit?.acars?.aircraft.length ?? 0,
     hfdl: store.inventory.visit?.hfdl?.aircraft.length ?? 0,
+    aero: store.inventory.visit?.aero?.aircraft.length ?? 0,
     timecode: (store.inventory.visit?.timecode ?? []).map((s) => s.id),
     navtex: store.navtexHeard().length,
     safetynet: store.safetynetHeard().length,
@@ -260,7 +261,7 @@ function VisitResults({ visit, known, name }: { visit: Visit; known: Entry[]; na
   const [renaming, setRenaming] = useState(false);
   const [comparing, setComparing] = useState(false);
   const shelf = store.inventory.shelfOf(visit.id);
-  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, safetynet: visit.safetynet?.length ?? 0, teletype: (visit.teletype ?? []).map(kindOf), charts: [...shelf.pictures.values()].filter((p) => p.kind === "fax").length, passes: [...shelf.pictures.values()].filter((p) => p.kind === "lrpt").length, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, dsc: visit.dsc?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, meteors: echoesIn(visit.trails), ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
+  const digests = digestsOf(known, { sky: (saved) => (saved ? recent(saved) : []), aprs: shelf.aprs.size, acars: visit.acars?.aircraft.length ?? 0, hfdl: visit.hfdl?.aircraft.length ?? 0, aero: visit.aero?.aircraft.length ?? 0, timecode: (visit.timecode ?? []).map((s) => s.id), navtex: visit.navtex?.length ?? 0, safetynet: visit.safetynet?.length ?? 0, teletype: (visit.teletype ?? []).map(kindOf), charts: [...shelf.pictures.values()].filter((p) => p.kind === "fax").length, passes: [...shelf.pictures.values()].filter((p) => p.kind === "lrpt").length, hams: visit.hams?.length ?? 0, sstv: visit.sstv?.length ?? 0, dsc: visit.dsc?.length ?? 0, sarsat: visit.sarsat?.length ?? 0, meteors: echoesIn(visit.trails), ships: visit.ais?.ships.length ?? 0, monitored: [...shelf.devices.values()] });
   return (
     <>
       {digests.length ? digests.map(({ sc, d }) => <Group key={sc.id} id={sc.id} digest={d} still past />) : <p className="muted">{tr("Nothing was recognised in this session.")}</p>}
@@ -508,6 +509,7 @@ function digest(id: ScreenId, entries: Entry[], beside: Heard): Digest {
       if (beside.passes) items.push({ key: "passes", label: "Meteor-M", sub: trn(beside.passes, "{n} picture", "{n} pictures") });
       if (beside.meteors) items.push({ key: "meteors", label: tr("Meteors"), sub: trn(beside.meteors, "{n} echo", "{n} echoes") });
       if (beside.hfdl) items.push({ key: "hfdl", label: "HFDL", sub: trn(beside.hfdl, "{n} aircraft", "{n} aircraft") });
+      if (beside.aero) items.push({ key: "aero", label: "Inmarsat Aero", sub: trn(beside.aero, "{n} aircraft", "{n} aircraft") });
       for (const e of entries.filter((x) => x.identity?.vor)) {
         const v = e.identity!.vor!;
         one(e, `${v.kind === "ils" ? "ILS" : "VOR"} ${v.ident ?? ""}`.trim(), freqText(shownFreq(e)));
