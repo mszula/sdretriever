@@ -1175,6 +1175,10 @@ impl Source {
         self.streams.push((plp, Stream { mux, rest: Vec::new(), crc: 0 }));
     }
 
+    pub fn mux(&mut self, plp: u8) -> Option<&mut mpeg_ts::synth::Mux> {
+        self.streams.iter_mut().find(|s| s.0 == plp).map(|s| &mut s.1.mux)
+    }
+
     fn stream(&mut self, plp: u8) -> &mut Stream {
         let i = match self.streams.iter().position(|s| s.0 == plp) {
             Some(i) => i,

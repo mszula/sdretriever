@@ -1,11 +1,12 @@
 //! What a transport stream carries besides picture and sound:
 //!   cargo run --release --example tv_text -- multiplex.ts [dtmb]
 //! `tv_live` makes a transport stream of a recording. Prints the programme guide, and of each programme its last pages of
-//! teletext.
+//! teletext, when its subtitles come, and its closed captions.
 
 use sdretriever_dsp::epg::Event;
 use sdretriever_dsp::mpeg_ts::{Demux, PACKET};
 use sdretriever_dsp::teletext::{Shown, COLS};
+use sdretriever_dsp::tv::Video;
 use sdretriever_dsp::tv_text::Texts;
 
 /// Day, hour and minute in UTC.
@@ -46,6 +47,18 @@ fn main() {
         }
     }
     for v in &s.services {
+        let Some((streams, _)) = demux.streams_of(v.id) else { continue };
+        if let Some(&(kind, pid)) = streams.iter().find(|s| s.0 == "MPEG-2") {
+            let mut one = new();
+            one.pass(&[pid]);
+            ts.chunks_exact(PACKET).for_each(|p| one.push(p));
+            let mut texts = Texts::default();
+            texts.captions.push(&Video::new(pid, kind).push(&one.take_passed()));
+            println!("\n{} {:?}: captions {:?}", v.id, v.name, texts.all());
+            texts.take_pages().iter().for_each(show);
+        }
+    }
+    for v in &s.services {
         let mut texts = Texts::default();
         texts.set(demux.texts_of(v.id));
         if texts.list.is_empty() {
@@ -59,5 +72,9 @@ fn main() {
         }
         texts.push(&one.take_passed(), None);
         texts.take_pages().iter().for_each(show);
+        for (text, c) in &texts.cues {
+            let places: Vec<_> = c.areas.iter().map(|a| (a.x, a.y, a.width, a.height)).collect();
+            println!("  {}: {:?} us on {:?}: {places:?}", texts.list[*text].language, c.at, c.screen);
+        }
     }
 }

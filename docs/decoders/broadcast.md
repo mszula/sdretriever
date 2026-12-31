@@ -15,6 +15,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | A TV programme's picture and sound, or a radio station's sound, live from the multiplex: MPEG-2, AVS, AVS+, H.264 and HEVC; AC-3, E-AC-3, MPEG audio and AAC | `tv.rs`, `tv_live.rs`, `mpeg2.rs`, `avs.rs`, `yuv.rs`, `eac3.rs` | `ts_video -- FILE.ts [PID] > out.yuv`, `eac3 -- FILE.ec3 out.wav` |
 | The programme guide of DVB (EIT schedule) and ATSC (EIT-0 and on): what each channel shows in the coming days, collected while one of them is watched | `epg.rs`, `mpeg_ts.rs` | `tv_text -- FILE.ts [dtmb]` |
 | Teletext of the programme being watched | `teletext.rs`, `tv_text.rs` | `tv_text -- FILE.ts [dtmb]` |
+| Its subtitles: of teletext, as pictures (DVB), and the closed captions of ATSC (CTA-608) | `teletext.rs`, `dvb_subtitles.rs`, `captions.rs`, `tv_text.rs` | `tv_text -- FILE.ts [dtmb]` |
 | Analogue video: broadcast TV in AM with a vestigial sideband, and video in FM from FPV drones, wireless cameras and amateur TV; the lines, the line sync, the colour system, the sound subcarrier and broadcast TV's system, or that a game console draws it | `video.rs` | `video -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ` |
 | Its picture, in colour for PAL and NTSC, and its sound | `picture.rs` | `picture -- FILE.cs8 FS OFFSET_HZ WIDTH_HZ OUT` writes the last picture and the sound |
 | AM broadcasting on the long, medium and short waves: a carrier that never drops, with speech or music on it | `am.rs` | `am -- --scan FILE.cs8 9.5 2.28e6` |
@@ -235,8 +236,18 @@ page over the picture (`teletext.ts`), mosaics included, and keeps those that ha
 watched: they are nobody's results. One goes to a page by its number, by the pages before and after, or by a click on a
 number or a coloured word in the text. Of pages that take turns under one number the latest shows.
 
-No recording with teletext was at hand, so it is checked only against a transmitter written from the same standards, with
-wrong bits and noise. The first programmes of the demo's DVB-T2 and DVB-T multiplexes have some.
+Subtitles go over the picture when their time comes, by the clock that picture and sound share (`subtitles.ts`), in the
+reader's language if the programme has it. They come as a teletext page, whose cells outside its boxes let the picture
+through, or as pictures (`dvb_subtitles.rs`, EN 300 743: regions of 2, 4 or 8 bits a pixel with their tables of colours,
+in run-length code; objects made of characters, and the compressed ones of the 2018 edition, are left out), or, in the
+MPEG-2 video of ATSC, as closed captions (`captions.rs`, CTA-608: those that appear at once, roll up or are painted, in
+four channels), which are turned into a page of teletext. The newer captions (CTA-708), which the same stations send
+beside them, are not read.
+
+No recording with teletext or DVB subtitles was at hand, so both are checked only against transmitters written from the
+same standards, with wrong bits and noise. The captions have been read from the recorded ATSC station: a sentence and the
+beginnings of others in the few seconds there are, on both of its channels. The demo's first DVB-T2 programme has teletext
+and subtitles as pictures, its first DVB-T one teletext and subtitles on page 888.
 
 The TV page lists the programmes of every multiplex heard as channels (`channels.ts`), a programme carried by two
 transmitters once, from the stronger one. It shows the picture above them, and its keys, or the arrow and page keys on

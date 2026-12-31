@@ -1,19 +1,23 @@
-//! The text of a television programme: its teletext, and the pages of it that are subtitles. A programme's map table lists
-//! them with their languages.
+//! The text of a television programme: its teletext, and its subtitles as teletext pages, as pictures, or as captions within
+//! the video. A programme's map table lists them with their languages, but not the captions.
 
 use serde::Serialize;
 
+use crate::captions::Captions;
+use crate::dvb_subtitles::{Cue, Subtitles};
 use crate::mpeg_ts::descriptors;
 use crate::teletext::{Shown, Teletext};
 
-/// What a page is for.
+/// How subtitles come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// The programme's teletext, from its page 100 or another that `page` names.
     Teletext,
-    /// Subtitles on the teletext page `page`.
+    /// Subtitles on the teletext page `page`, or the captions of channel 1 to 4 turned into one.
     Page,
+    /// Subtitles as pictures (DVB), `page` and `shared` being their numbers in the stream.
+    Pictures,
 }
 
 /// A text stream, or a part of one, as the map table describes it.
@@ -26,10 +30,12 @@ pub struct Text {
     pub hearing: bool,
     pub page: u16,
     #[serde(skip)]
+    shared: u16,
+    #[serde(skip)]
     pub pid: u16,
 }
 
-/// The texts of an elementary stream by its descriptors (EN 300 468, clause 6.2.44).
+/// The texts of an elementary stream by its descriptors (EN 300 468, clauses 6.2.42 and 6.2.44).
 pub fn described(pid: u16, loop_: &[u8]) -> Vec<Text> {
     let language = |b: &[u8]| String::from_utf8_lossy(&b[..3]).to_lowercase();
     let mut out = Vec::new();
@@ -43,7 +49,10 @@ pub fn described(pid: u16, loop_: &[u8]) -> Vec<Text> {
                 };
                 let magazine = if e[3] & 7 == 0 { 8 } else { e[3] & 7 } as u16;
                 let page = magazine * 100 + (e[4] >> 4) as u16 * 10 + (e[4] & 15) as u16;
-                Some(Text { kind, language: language(e), hearing: e[3] >> 3 == 5, page, pid })
+                Some(Text { kind, language: language(e), hearing: e[3] >> 3 == 5, page, shared: 0, pid })
+            })),
+            0x59 => out.extend(c.chunks_exact(8).filter(|e| matches!(e[3], 0x10..=0x15 | 0x20..=0x25)).map(|e| Text {
+                kind: Kind::Pictures, language: language(e), hearing: e[3] >= 0x20, page: u16::from_be_bytes([e[4], e[5]]), shared: u16::from_be_bytes([e[6], e[7]]), pid,
             })),
             _ => {}
         }
@@ -56,21 +65,36 @@ pub fn described(pid: u16, loop_: &[u8]) -> Vec<Text> {
 pub struct Texts {
     pub list: Vec<Text>,
     teletext: Option<Teletext>,
+    subtitles: Vec<(usize, Subtitles)>,
+    /// Pictures to show, with their place in the list.
+    pub cues: Vec<(usize, Cue)>,
+    /// The programme's MPEG-2 video goes in here too.
+    pub captions: Captions,
 }
 
 impl Texts {
+    /// The list, and the captions that have come after it.
+    pub fn all(&self) -> Vec<Text> {
+        let captions = self.captions.heard().map(|page| Text { kind: Kind::Page, language: String::new(), hearing: true, page, shared: 0, pid: 0 });
+        self.list.iter().cloned().chain(captions).collect()
+    }
+
     /// The programme's texts by its latest map table; whether they are others than before.
     pub fn set(&mut self, list: Vec<Text>) -> bool {
         if list == self.list {
             return false;
         }
-        self.teletext = list.first().map(|t| Teletext::new(t.pid, &t.language));
+        let teletext = list.iter().find(|t| t.kind != Kind::Pictures);
+        self.teletext = teletext.map(|t| Teletext::new(t.pid, &t.language));
+        let pictures = list.iter().enumerate().filter(|(_, t)| t.kind == Kind::Pictures);
+        self.subtitles = pictures.map(|(i, t)| (i, Subtitles::new(t.pid, t.page, t.shared))).collect();
+        self.cues.clear();
         self.list = list;
         true
     }
 
     pub fn pids(&self) -> impl Iterator<Item = u16> + '_ {
-        self.teletext.iter().map(|t| t.pid)
+        self.teletext.iter().map(|t| t.pid).chain(self.subtitles.iter().map(|(_, s)| s.pid))
     }
 
     /// TS packets of the multiplex; `now`: about where the programme is, in µs of its clock.
@@ -78,16 +102,24 @@ impl Texts {
         if let Some(t) = &mut self.teletext {
             t.push(packets, now);
         }
+        for (i, s) in &mut self.subtitles {
+            let mut cues = Vec::new();
+            s.push(packets, now, &mut cues);
+            self.cues.extend(cues.into_iter().map(|c| (*i, c)));
+        }
     }
 
     /// The teletext pages that came or changed since the last call.
     pub fn take_pages(&mut self) -> Vec<Shown> {
-        self.teletext.as_mut().map(|t| t.take()).unwrap_or_default()
+        let mut pages = self.teletext.as_mut().map(|t| t.take()).unwrap_or_default();
+        pages.extend(self.captions.take_pages());
+        pages
     }
 }
 
-/// The demo's teletext, everything in it made up.
+/// The demo's teletext and subtitles, everything in them made up.
 pub mod synth {
+    use crate::dvb_subtitles::synth::{display_set, Region};
     use crate::mpeg_ts::synth::{desc, Mux};
     use crate::teletext::synth::{data, lines, Page};
 
@@ -180,6 +212,28 @@ pub mod synth {
         }));
     }
 
+    /// The pictures of subtitles of `service` on `pid`, on a screen of 1920 by 1080: codes from 0, nothing, by 1, the ground
+    /// of the text, to 15, the text.
+    pub fn pictures(mux: &mut Mux, service: u16, pid: u16, packets_per_s: f64, shown: Vec<Region>) {
+        let descriptor = desc(0x59, &[b'e', b'n', b'g', 0x14, 0, 1, 0, 1]);
+        let colours: Vec<[u8; 4]> = (0..16u8).map(|c| match c {
+            0 => [0; 4],
+            _ => [[(c - 1) * 18; 3].as_slice(), &[150 + c * 7]].concat().try_into().unwrap(),
+        }).collect();
+        mux.feed_text(service, pid, descriptor, 1.0, packets_per_s, Box::new(move |s| {
+            let set = |r: &[Region]| display_set(1, s as u8 & 15, (1920, 1080), r, &colours);
+            match (s % EVERY_S, shown.get((s / EVERY_S) as usize % shown.len().max(1))) {
+                (0, Some(r)) => set(std::slice::from_ref(r)),
+                (4, Some(_)) => set(&[]),
+                _ => Vec::new(),
+            }
+        }));
+    }
+
+    /// What the demo's subtitles say, to be drawn by whoever has letters.
+    pub fn said() -> Vec<&'static str> {
+        SAID.to_vec()
+    }
 }
 
 #[cfg(test)]
@@ -189,12 +243,16 @@ mod tests {
     #[test]
     fn descriptors_tell_languages_and_pages() {
         let teletext = [0x56, 15, b'p', b'o', b'l', 0x09, 0x00, b'p', b'o', b'l', 0x10, 0x88, b'e', b'n', b'g', 0x2F, 0x77];
-        let all = described(0x104, &teletext);
+        let pictures = [0x59, 16, b'E', b'N', b'G', 0x14, 0, 3, 0, 9, b'd', b'e', b'u', 0x20, 0, 4, 0, 4];
+        let all = described(0x104, &[&teletext[..], &pictures].concat());
         let told: Vec<_> = all.iter().map(|t| (t.kind, t.language.as_str(), t.page, t.hearing)).collect();
-        assert_eq!(told, [(Kind::Teletext, "pol", 100, false), (Kind::Page, "pol", 888, false), (Kind::Page, "eng", 777, true)]);
+        assert_eq!(told, [
+            (Kind::Teletext, "pol", 100, false), (Kind::Page, "pol", 888, false), (Kind::Page, "eng", 777, true),
+            (Kind::Pictures, "eng", 3, false), (Kind::Pictures, "deu", 4, true),
+        ]);
         let mut t = Texts::default();
         assert!(t.set(all.clone()) && !t.set(all));
-        assert_eq!(t.pids().collect::<Vec<_>>(), [0x104]);
+        assert_eq!(t.pids().collect::<Vec<_>>(), [0x104; 3]);
     }
 
     /// The texts of a made-up multiplex's first programme after `packets` of it.
@@ -219,10 +277,17 @@ mod tests {
         let mut mux = crate::mpeg_ts::synth::Mux::example_dvbt();
         let rate = 6000.0;
         synth::teletext(&mut mux, 0x0301, 0x115, rate);
+        let caption = crate::dvb_subtitles::synth::Region { x: 600, y: 900, width: 720, depth: 4, codes: (0..720 * 90).map(|i| (i / 7 % 16) as u8).collect() };
+        synth::pictures(&mut mux, 0x0301, 0x116, rate, vec![caption]);
         let (t, pages) = read(&mut mux, 10 * rate as usize);
-        assert_eq!(t.list.iter().map(|t| (t.kind, t.page)).collect::<Vec<_>>(), [(Kind::Teletext, 100), (Kind::Page, 888)]);
+        assert_eq!(t.list.iter().map(|t| (t.kind, t.page)).collect::<Vec<_>>(), [(Kind::Teletext, 100), (Kind::Page, 888), (Kind::Pictures, 1)]);
         let numbers: std::collections::BTreeSet<u16> = pages.iter().map(|p| p.number).collect();
         assert_eq!(numbers.into_iter().collect::<Vec<_>>(), [100, 110, 111, 112, 150, 200, 300, 400, 450, 888]);
+        // whichever stream they come in, what is said and its end are due at the same times
+        let said: Vec<i64> = pages.iter().filter(|p| p.number == 888).filter_map(|p| p.at).collect();
+        let shown: Vec<i64> = t.cues.iter().filter_map(|c| c.1.at).collect();
+        assert!(said.len() >= 4 && said.iter().all(|at| shown.contains(at)), "{said:?} {shown:?}");
+        assert_eq!(t.cues.iter().map(|c| c.1.areas.len()).take(2).collect::<Vec<_>>(), [1, 0]);
         let last = |n: u16| pages.iter().rfind(|p| p.number == n).unwrap();
         let text = |n: u16, row: usize| last(n).cells[row * 40..][..40].iter().filter_map(|c| char::from_u32(c & 0x1F_FFFF)).collect::<String>().trim().to_string();
         assert_eq!((text(400, 4), text(400, 16)), ("Polish     zażółć gęślą jaźń".into(), "Hungarian  tükörfúrógép, őr".into()));

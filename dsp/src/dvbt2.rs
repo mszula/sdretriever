@@ -1851,6 +1851,14 @@ impl LiveDemo {
         LiveDemo { pre, post, src, frame: 0, buf: Vec::new(), turn: 1.0.into(), step, noise, rng, seed }
     }
 
+    /// Subtitles as pictures for the first programme.
+    pub fn subtitles(&mut self, shown: Vec<crate::dvb_subtitles::synth::Region>) {
+        if let Some(mux) = self.src.mux(0) {
+            let rate = mux.rate();
+            crate::tv_text::synth::pictures(mux, 0x0101, 0x114, rate, shown);
+        }
+    }
+
     /// The next `samples` of the stream.
     pub fn next(&mut self, samples: usize) -> Vec<u8> {
         while self.buf.len() < samples {

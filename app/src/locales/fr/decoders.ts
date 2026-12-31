@@ -987,4 +987,5 @@ export const decoders: Dict = {
   "Next page": "Page suivante",
   "Reveal": "Révéler",
   "Waiting for page {n}…": "En attente de la page {n}…",
+  "Subtitles": "Sous-titres",
 };

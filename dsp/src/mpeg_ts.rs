@@ -118,7 +118,7 @@ struct Program {
     pmt_pid: u16,
     /// The elementary streams of a kind we know, with their PIDs.
     streams: Vec<(&'static str, u16)>,
-    /// Its teletext.
+    /// Its teletext and subtitles.
     texts: Vec<Text>,
     ca: bool,
 }
@@ -429,7 +429,7 @@ impl Demux {
         Some((p.streams.clone(), self.scrambled(service)))
     }
 
-    /// The programme's teletext, and which of its pages are subtitles.
+    /// The programme's teletext and subtitles.
     pub fn texts_of(&self, service: u16) -> Vec<Text> {
         self.programs.get(&service).map(|p| p.texts.clone()).unwrap_or_default()
     }
@@ -928,6 +928,11 @@ pub mod synth {
                 replayed: 0,
                 texts: Vec::new(),
             }
+        }
+
+        /// Packets a second, once it has feeds.
+        pub fn rate(&self) -> f64 {
+            self.packets_per_s
         }
 
         /// A transport stream made elsewhere, sent over and over.

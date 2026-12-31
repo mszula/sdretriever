@@ -198,6 +198,10 @@ export type FromRadio =
    *  numbers a page (its number, which of those that take turns, the time it is for in µs or NaN, 1 if it goes over the
    *  picture, its six links or 0). */
   | { type: "tvPages"; service: number | null; cells: Uint32Array; meta: Float64Array }
+  /** Its subtitles that came as pictures since the last, RGBA end to end. `meta` for each: which of the status's `texts`
+   *  it is of, the time it is for and how long it stands at most (µs), the width and height of the screen it is made for,
+   *  and how many areas it has, with x, y, width and height for each. One without any takes the last one off. */
+  | { type: "tvCues"; service: number | null; data: ArrayBuffer; meta: Float64Array }
   /** The data before a warning, in the sound of what is being listened to. */
   | { type: "same"; alerts: SameAlert[] }
   /** Texts on the channel listened to, as they stand: each began `at` (ms since the epoch), and its tone, or the middle
@@ -939,9 +943,9 @@ export type TvStatus = {
   texts: TvText[];
 };
 
-/** Teletext, or a page of it that is subtitles. `language`: ISO 639-2; `hearing`: with notes for the deaf; `page`: the one to
- *  begin with. */
-export type TvText = { kind: "teletext" | "page"; language: string; hearing: boolean; page: number };
+/** Teletext, a page of it that is subtitles (or captions of ATSC turned into one, with numbers below 5), or subtitles as
+ *  pictures. `language`: ISO 639-2, "" if unknown; `hearing`: with notes for the deaf; `page`: the one to begin with. */
+export type TvText = { kind: "teletext" | "page" | "pictures"; language: string; hearing: boolean; page: number };
 
 /** What DVB-T2's L1 signalling says about the multiplex (`dvbt2::L1`). */
 export type Dvbt2L1 = {

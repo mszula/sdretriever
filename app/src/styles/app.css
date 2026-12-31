@@ -141,6 +141,7 @@
 .tv-keys { display: flex; gap: 8px; align-items: center; }
 .tv-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 12px; text-align: center; color: var(--on-chassis-2); }
 .tv-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.tv-screen .tv-over { position: absolute; inset: 0; }
 /* a page of teletext, over the whole picture */
 .ttx { position: absolute; inset: 0; display: grid; place-items: center; background: #000; }
 .ttx-page { position: relative; height: 96%; aspect-ratio: 4 / 3; }

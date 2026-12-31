@@ -74,6 +74,9 @@ class Programme {
       const meta = this.watch.page_meta();
       this.post({ type: "tvPages", service: this.service, cells, meta }, [cells.buffer, meta.buffer]);
     }
+    const cues = this.watch.take_cues();
+    const cue = this.watch.cue_meta();
+    if (cue.length) this.post({ type: "tvCues", service: this.service, data: cues.buffer as ArrayBuffer, meta: cue }, [cues.buffer, cue.buffer]);
     const data = this.watch.take_units();
     if (!data.length) return;
     const meta = this.watch.unit_meta();
