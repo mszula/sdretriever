@@ -1,6 +1,7 @@
 //! Plays a recording of a TV channel the way the app does it live, and writes the multiplex's transport stream:
 //!   cargo run --release --example tv_live -- dvbt|atsc|dtmb capture.cs8 [6|7|8] > out.ts
-//! The capture is at 8/7 of the channel's width, centred on it. How fast each stretch went is on the error output.
+//!   cargo run --release --example tv_live -- dvbs:SYMBOL_RATE capture.cs8 MS/s > out.ts
+//! The capture is at 8/7 of the channel's width (of DVB-S and DVB-S2, at the rate given), centred on it. How fast each stretch went is on the error output.
 
 use std::io::{Read, Write};
 
@@ -8,9 +9,9 @@ use sdretriever_dsp::tv_live::{Joined, Slicer, StretchDecoder, System};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let system = System::parse(&a[0]).expect("dvbt, atsc or dtmb");
+    let system = System::parse(&a[0]).expect("dvbt, atsc, dtmb or dvbs:RATE");
     let mhz: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(if system == System::Atsc { 6.0 } else { 8.0 });
-    let fs = mhz * 8e6 / 7.0;
+    let fs = if a[0].starts_with("dvbs") { mhz * 1e6 } else { mhz * 8e6 / 7.0 };
     let mut file = std::io::BufReader::new(std::fs::File::open(&a[1]).expect("a capture"));
     let mut slicer = Slicer::new(system, fs);
     let mut decoder = StretchDecoder::new(system, fs);

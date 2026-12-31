@@ -9,11 +9,11 @@ pub struct Code {
     pub k: usize,
     pub kbch: usize,
     /// Qldpc (tables 8(a) and 8(b)).
-    q: usize,
+    pub(crate) q: usize,
     /// Errors the BCH code corrects.
-    t: usize,
+    pub(crate) t: usize,
     /// Addresses of the parity bit accumulators, one row per 360 information bits.
-    rows: &'static [&'static [u16]],
+    pub(crate) rows: &'static [&'static [u16]],
 }
 
 /// Rate 1/4 (effectively 1/5), used only for the L1-pre signalling (table B.1).
@@ -751,12 +751,13 @@ pub fn bch_parity_short(msg: &[u8]) -> Vec<u8> {
 impl Code {
     /// The BCH parity bits of `msg` (Kbch bits, first bit first) for this code.
     pub fn bch_parity(&self, msg: &[u8]) -> Vec<u8> {
-        // the three generators in use, each built once
-        static GENERATORS: [std::sync::OnceLock<Vec<u8>>; 3] = [const { std::sync::OnceLock::new() }; 3];
+        // the four generators in use, each built once
+        static GENERATORS: [std::sync::OnceLock<Vec<u8>>; 4] = [const { std::sync::OnceLock::new() }; 4];
         let (polys, slot): (&[&[u8]], usize) = match (self.n, self.t) {
             (64_800, 10) => (&BCH_NORMAL, 0),
-            (64_800, _) => (&BCH_NORMAL, 1),
-            _ => (&BCH_SHORT, 2),
+            (64_800, 8) => (&BCH_NORMAL, 1),
+            (64_800, _) => (&BCH_NORMAL, 2),
+            _ => (&BCH_SHORT, 3),
         };
         bch_parity_with(GENERATORS[slot].get_or_init(|| bch_generator(polys, self.t)), msg)
     }

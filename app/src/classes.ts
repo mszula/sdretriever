@@ -1,7 +1,7 @@
 // User-facing names for what the classifier (dsp/src/classify.rs) returns. Keys stay stable; the words live
 // here, translated through i18n.ts, so another language is a dictionary, not a change in the DSP.
 import { getLang, num, tr, trn } from "./i18n.ts";
-import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, UmtsCell, VideoReport, WifiNetwork } from "./radio/protocol.ts";
+import type { AdsbReport, AtscReport, BleReport, Classification, DabReport, DvbsReport, Dvbt2Report, DvbtReport, Evidence, IsdbtReport, IsmDevice, LteCarrier, NbiotCell, NrCell, RdsStation, TetraCell, UmtsCell, VideoReport, WifiNetwork } from "./radio/protocol.ts";
 import { stationName } from "./bulletins.ts";
 import { nrBand, umtsBand } from "./carriers.ts";
 import { ismIdentity, ismModel } from "./ism.ts";
@@ -121,6 +121,8 @@ const CLASS_LABELS: Record<string, string> = {
   atsc: "ATSC 1.0",
   atsc3: "ATSC 3.0",
   dtmb: "DTMB",
+  dvbs: "DVB-S",
+  dvbs2: "DVB-S2",
   get ofdm_dvbt() { return tr("OFDM like DVB-T"); },
   get ofdm() { return tr("Unknown OFDM"); },
   get fsk_packets() { return tr("FSK bursts"); },
@@ -151,7 +153,7 @@ const GNSS_BANDS: Record<number, string> = {
 };
 
 export function classLabel(
-  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; umts?: UmtsCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport; video?: VideoReport },
+  c: Classification & { lte?: LteCarrier; nr?: NrCell; nbiot?: NbiotCell; umts?: UmtsCell; ble?: BleReport; adsb?: AdsbReport; tetra?: TetraCell; ism?: { devices: IsmDevice[] }; wifi?: { networks: WifiNetwork[] }; dab?: DabReport; dvbt2?: Dvbt2Report; dvbt?: DvbtReport; isdbt?: IsdbtReport; atsc?: AtscReport; dvbs?: DvbsReport; video?: VideoReport },
   rds?: RdsStation | null,
 ): string {
   if (c.class === "ism_device" && c.ism?.devices.length) {
@@ -223,6 +225,7 @@ export function classLabel(
   }
   if (c.class === "dvbt" && c.dvbt) return `DVB-T, ${c.dvbt.mode}, ${c.dvbt.constellation}`;
   if (c.class === "isdbt" && c.isdbt) return `${c.isdbt.sound ? "ISDB-TSB" : "ISDB-T"}, ${c.isdbt.layers.map((l) => l.modulation).join(" + ")}`;
+  if ((c.class === "dvbs" || c.class === "dvbs2") && c.dvbs) return `${c.dvbs.system}, ${c.dvbs.modulation}`;
   if (c.class === "atsc") return "ATSC 1.0, 8VSB";
   // the standard as it is written: "PAL B/G", "NTSC M"
   if ((c.class === "analog_tv" || c.class === "fm_video") && c.video) {
@@ -330,7 +333,10 @@ export function evidenceText(e: Evidence): string | null {
       return tr("pilot {db} dB above the signal", { db: num(e.value) });
     case "dvbt2_l1":
       return tr("L1 signalling decoded, {detail}", { detail: e.detail ?? "" });
+    case "dvbs2_frames":
+      return tr("{ok} of {total} frames error-free", { ok: num(e.value), total: e.detail ?? "" });
     case "dvbt_packets":
+    case "dvbs_packets":
       return tr("{ok} of {total} transport stream packets error-free", { ok: num(e.value), total: e.detail ?? "" });
     case "dvbt2_fec":
       return tr("{ok} of {total} PLP blocks error-free", { ok: num(e.value), total: e.detail ?? "" });

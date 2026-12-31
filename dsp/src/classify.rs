@@ -347,7 +347,7 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
 
 /// Classes a decoder confirmed: their content is real even where the frequency is not, which on a HackRF means a
 /// mirror image of a strong signal elsewhere.
-const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
+const DECODED: &[&str] = &["lte", "adsb", "ble", "tetra", "dect", "wifi", "wifi_beacons", "dab", "dvbt2", "dvbt", "isdbt", "atsc", "atsc3", "dtmb", "fm_broadcast", "vor", "ils_loc", "gsm", "dmr", "radiosonde", "vdl2", "lora", "wmbus", "nr", "umts", "acars", "hfdl", "wpan", "ais", "zwave", "sigfox", "elrs", "dstar", "ysf", "p25", "nxdn", "dpmr", "m17", "nbiot", "btc", "adsl", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "dvbs", "dvbs2", "orbcomm", "fm_voice", "sstv", "dme", "tacan", "iridium", "v2x", "mpt1327", "tetrapol", "dsc", "sarsat", "argos", "homing", "packet", "gps", "beidou", "glonass", "drm", "cdr", "hd_radio", "analog_tv", "fm_video"];
 
 /// Whether the service of a class is on `freq_hz` anywhere in the world.
 pub fn exists(class: &str, freq_hz: f64) -> bool {
@@ -690,6 +690,16 @@ pub fn confirm_geosat(c: &mut Classification, r: &crate::geosat::Report) {
     c.family = "aviation";
     c.confidence = 0.99;
     c.evidence.push(ev_d("geosat_frames", r.frames as f32, r.satellite.clone().unwrap_or_else(|| r.name.into())));
+}
+
+/// DVB-S or DVB-S2: packets whose Reed–Solomon code held, or frames whose BCH code did.
+pub fn confirm_dvbs(c: &mut Classification, r: &crate::dvbs::Report) {
+    c.evidence.retain(|e| e.key != "modulation");
+    let two = r.system == "DVB-S2";
+    c.class = if two { "dvbs2" } else { "dvbs" };
+    c.family = "tv";
+    c.confidence = 0.99;
+    c.evidence.push(ev_d(if two { "dvbs2_frames" } else { "dvbs_packets" }, r.good as f32, (r.good + r.bad).to_string()));
 }
 
 /// An Orbcomm satellite: packets whose check held, behind a synchronisation packet with the satellite's number.

@@ -1020,4 +1020,8 @@ export const decoders: Dict = {
   "Receiving {name}: {n} picture so far.": { one: "Réception de {name} : {n} image pour l’instant.", other: "Réception de {name} : {n} images pour l’instant." },
   "{n} bulletin": { one: "{n} bulletin", other: "{n} bulletins" },
   "They send in this band. Receiving shows whether this is one of them.": "Ils émettent dans cette bande. La réception montrera si c’en est un.",
+  "{ok} of {total} frames error-free": "{ok} trames sur {total} sans erreur",
+  "It carries other data than television.": "Transporte d’autres données que de la télévision.",
+  "Symbol rate": "Débit de symboles",
+  "Roll-off": "Roll-off",
 };

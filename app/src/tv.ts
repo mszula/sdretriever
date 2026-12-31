@@ -1,6 +1,6 @@
 // The services of digital TV multiplexes, as their transport streams name them.
 import { tr } from "./i18n.ts";
-import type { Atsc3Report, AtscReport, DtmbReport, Dvbt2Report, DvbtReport, TsService, TsSummary, TvSystem } from "./radio/protocol.ts";
+import type { Atsc3Report, AtscReport, DtmbReport, DvbsReport, Dvbt2Report, DvbtReport, TsService, TsSummary, TvSystem } from "./radio/protocol.ts";
 
 const VIDEO = ["HEVC", "H.264", "MPEG-2", "AVS", "VVC"];
 
@@ -40,8 +40,12 @@ export const programmeName = (s: Pick<TsService, "id" | "name">): string => s.na
 /** A multiplex whose programmes can be watched: its system, its channel's width and what its transport stream said. */
 export type Multiplex = { system: TvSystem; widthHz: number; ts: TsSummary | undefined };
 
+/** The band a DVB-S or DVB-S2 carrier takes: its filter's edges come on top of the symbol rate. */
+export const dvbsWidth = (d: DvbsReport): number => d.symbol_rate * (1 + (d.roll_off ?? 0.35));
+
 /** The multiplex that the decoders found in a signal. */
-export function multiplexOf(id: { dvbt2?: Dvbt2Report; dvbt?: DvbtReport; atsc?: AtscReport; dtmb?: DtmbReport } | null | undefined): Multiplex | null {
+export function multiplexOf(id: { dvbt2?: Dvbt2Report; dvbt?: DvbtReport; atsc?: AtscReport; dtmb?: DtmbReport; dvbs?: DvbsReport } | null | undefined): Multiplex | null {
+  if (id?.dvbs) return { system: `dvbs:${Math.round(id.dvbs.symbol_rate)}`, widthHz: dvbsWidth(id.dvbs), ts: id.dvbs.ts };
   if (id?.dvbt2) return { system: "dvbt2", widthHz: id.dvbt2.bandwidth_mhz * 1e6, ts: id.dvbt2.data?.ts };
   if (id?.dvbt) return { system: "dvbt", widthHz: id.dvbt.bandwidth_mhz * 1e6, ts: id.dvbt.data?.ts };
   if (id?.atsc) return { system: "atsc", widthHz: 6e6, ts: id.atsc.data?.ts };
@@ -118,6 +122,13 @@ export function mergeDtmb(old: DtmbReport | undefined, now: DtmbReport): DtmbRep
   if (!old) return now;
   if (!now.data) return { ...now, data: old.data ?? null };
   return { ...now, data: { ...now.data, ts: mergeTs(old.data?.ts, now.data.ts) } };
+}
+
+/** The same for DVB-S and DVB-S2. */
+export function mergeDvbs(old: DvbsReport | undefined, now: DvbsReport): DvbsReport {
+  // another transmitter took the frequency, as amateurs do in turn
+  if (!old || old.system !== now.system || Math.abs(old.symbol_rate / now.symbol_rate - 1) > 0.01) return now;
+  return { ...now, roll_off: now.roll_off ?? old.roll_off, ts: now.ts ? mergeTs(old.ts, now.ts) : old.ts };
 }
 
 /** The number viewers know a channel by, the one the broadcaster gives it: 7, or 10.2 in ATSC. DVB's 0 is none. */

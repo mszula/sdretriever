@@ -1017,4 +1017,8 @@ export const decoders: Dict = {
   "Receiving {name}: {n} picture so far.": { one: "Recebendo {name}: {n} imagem até agora.", other: "Recebendo {name}: {n} imagens até agora." },
   "{n} bulletin": { one: "{n} boletim", other: "{n} boletins" },
   "They send in this band. Receiving shows whether this is one of them.": "Eles transmitem nesta faixa. A recepção mostrará se este é um deles.",
+  "{ok} of {total} frames error-free": "{ok} de {total} quadros sem erros",
+  "It carries other data than television.": "Transporta outros dados, não televisão.",
+  "Symbol rate": "Taxa de símbolos",
+  "Roll-off": "Roll-off",
 };

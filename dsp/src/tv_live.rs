@@ -1,5 +1,5 @@
 //! Digital television live, for the systems whose stream has no frames that stand on their own (DVB-T2 has, see
-//! `dvbt2_data`): DVB-T, ATSC and DTMB. A channel's samples are cut into stretches that overlap by as much as the time
+//! `dvbt2_data`): DVB-T, ATSC and DTMB, and of the satellites DVB-S and DVB-S2. A channel's samples are cut into stretches that overlap by as much as the time
 //! interleaver spreads a packet over and what a decoder needs to find its feet. Each stretch is decoded on its own, in
 //! whichever worker is free, to packets that know where in the stream they began. `Joined` puts them back in a row,
 //! without those that came twice.
@@ -11,17 +11,23 @@ use rustfft::num_complex::Complex32;
 use crate::dvbt::Sent;
 use crate::dvbt2_data::cs8_iq;
 use crate::mpeg_ts::{Demux, PACKET};
-use crate::{atsc, atsc_data, dtmb_data, dvbt, dvbt_data, ofdm};
+use crate::{atsc, atsc_data, dtmb_data, dvbs, dvbt, dvbt_data, ofdm};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum System {
     Dvbt,
     Atsc,
     Dtmb,
+    /// DVB-S or DVB-S2, which the receiver tells apart itself, at a symbol rate.
+    Dvbs(f64),
 }
 
 impl System {
+    /// "dvbt", "atsc", "dtmb", or "dvbs:" and the symbol rate.
     pub fn parse(s: &str) -> Option<System> {
+        if let Some(rate) = s.strip_prefix("dvbs:") {
+            return rate.parse().ok().filter(|r| *r > 0.0).map(System::Dvbs);
+        }
         Some(match s {
             "dvbt" => System::Dvbt,
             "atsc" => System::Atsc,
@@ -39,6 +45,9 @@ impl System {
             System::Atsc => (0.4, 0.04),
             // the deeper interleaver: 510 frames of the longest kind
             System::Dtmb => (0.6, 0.335),
+            // two of the longest frames of DVB-S2, as a stretch is decoded from the first whole one on; the interleaver
+            // of DVB-S is shorter
+            System::Dvbs(rate) => ((140e3 / rate).max(0.1), 70e3 / rate),
         }
     }
 }
@@ -118,22 +127,28 @@ pub struct StretchDecoder {
     fs: f64,
     sent: Option<Sent>,
     dtmb: dtmb_data::Receiver,
+    dvbs: dvbs::Receiver,
 }
 
 impl StretchDecoder {
     pub fn new(system: System, fs: f64) -> StretchDecoder {
-        StretchDecoder { system, fs, sent: None, dtmb: Default::default() }
+        StretchDecoder { system, fs, sent: None, dtmb: Default::default(), dvbs: Default::default() }
     }
 
     pub fn decode(&mut self, cs8: &[u8]) -> Option<Stretch> {
         let x = cs8_iq(cs8);
         // packets that begin past the next stretch's start are its own; a few more help to join them
-        let (step, _) = self.system.seconds();
+        let (step, over) = self.system.seconds();
         let limit = (step + 0.004) * self.fs + if self.system == System::Atsc { 0.0245 * self.fs } else { 0.0 };
         match self.system {
             System::Dvbt => self.dvbt(&x, limit),
             System::Atsc => self.atsc(&x),
             System::Dtmb => self.dtmb.stretch(&x, limit),
+            System::Dvbs(rate) => {
+                let iq = dvbs::Iq { len: x.len(), fs: self.fs, read: &|at, out| out.copy_from_slice(&x[at..at + out.len()]) };
+                let (mer_db, packets) = self.dvbs.stretch(&iq, 1.2 * rate, (step + 0.3 * over) * self.fs)?;
+                Some(Stretch { mer_db, packets })
+            }
         }
     }
 
@@ -316,6 +331,20 @@ mod tests {
         assert!(j.good > 20_000 && j.bad == 0, "{} {}", j.good, j.bad);
         assert_eq!(j.demux.summary().errors, 0);
         assert_eq!(j.demux.summary().services.len(), 3);
+    }
+
+    #[test]
+    fn dvbs_and_dvbs2_go_on_from_stretch_to_stretch() {
+        use dvbs::synth::{Air, Live, Source};
+        let air = Air { fs: 2.4e6, symbol_rate: 1e6, roll_off: 0.25, offset_hz: 31_000.0, drift_hz_s: 2_000.0, ppm: 14.0, snr_db: 11.0, wander: 10.0, inverted: false };
+        for source in [Source::dvbs2(Mux::example_dvbt(), &[(8, false, true)], 1), Source::dvbs2(Mux::example_dvbt(), &[(14, true, false)], 1), Source::dvbs(Mux::example_dvbt(), 2)] {
+            let roll_off = if matches!(source, Source::S { .. }) { 0.35 } else { 0.25 };
+            let x = Live::new(source, Air { roll_off, ..air }, 5).next(2_400_000);
+            let j = watch(System::parse("dvbs:1000000").unwrap(), air.fs, &x);
+            assert!(j.good > 700 && j.bad == 0, "{} {}", j.good, j.bad);
+            assert_eq!(j.demux.summary().errors, 0);
+            assert_eq!(j.demux.summary().services.len(), 3);
+        }
     }
 
     #[test]

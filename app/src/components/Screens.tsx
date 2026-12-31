@@ -6,7 +6,7 @@ import { categoryLabel } from "../ble.ts";
 import { cellMessageKind, cellMessages, radioText, stationName } from "../bulletins.ts";
 import { nrBand, umtsBand, umtsCellName } from "../carriers.ts";
 import { channelNumber, programmeName } from "../tv.ts";
-import { channelAt, channelsOf, stepChannel, type Channel } from "../channels.ts";
+import { channelAt, channelsOf, isAt, stepChannel, type Channel } from "../channels.ts";
 import { classLabel } from "../classes.ts";
 import { dabKind } from "../dab.ts";
 import { cdrStations, cdrTitle, programmeName as cdrProgrammeName } from "../cdr.ts";
@@ -25,7 +25,7 @@ import { dabSettings, guessMode, settingsFor } from "../listen.ts";
 import { isLora, isPlaced } from "../lora.ts";
 import { isMeter } from "../meters.ts";
 import { toMorse } from "../morse.ts";
-import { entryFacts, entryInk, entryName, entrySignature, freqText, tvName } from "../names.ts";
+import { entryFacts, entryInk, entryName, entrySignature, freqText, tvName, tvPlace } from "../names.ts";
 import { oddCells, oddityText } from "../odd-cells.ts";
 import { gsmName, lteWidthMhz, operatorName } from "../plmn.ts";
 import type { Aircraft } from "../radio/protocol.ts";
@@ -297,7 +297,7 @@ function TvSummary({ entries, selected }: Props) {
       )}
       {multiplexes.length > 0 && (
         <Part title={tr("Multiplexes")} note={trn(multiplexes.length, "{n} multiplex", "{n} multiplexes")}>
-          <Rows selected={selected} items={multiplexes.map((e) => ({ ...rowOf(e), name: tvName(e), sub: classLabel(e.identity!, e.rds), side: freqText((e.s.freq_lo + e.s.freq_hi) / 2) }))} />
+          <Rows selected={selected} items={multiplexes.map((e) => ({ ...rowOf(e), name: tvName(e), sub: classLabel(e.identity!, e.rds), side: e.identity!.dvbs ? tvPlace(e) : freqText((e.s.freq_lo + e.s.freq_hi) / 2) }))} />
         </Part>
       )}
     </>
@@ -356,7 +356,7 @@ function AnalogueRows({ entries, selected, name }: { entries: Entry[]; selected:
   );
 }
 
-const watches = (w: Watching | null, c: Channel) => !!w && w.service === c.service.id && Math.abs(w.freqHz - c.hz) < 1e6;
+const watches = (w: Watching | null, c: Channel) => !!w && w.service === c.service.id && isAt(c, w.freqHz);
 const watch = (c: Channel) => store.watch(c.system, c.hz, c.widthHz, c.service.id, c.entry.emitter?.id);
 
 /** The programme being watched, and keys to the channel before and after it, as on a set: over the whole list,
@@ -380,7 +380,7 @@ function OnTv({ w, channels }: { w: Watching; channels: Channel[] }) {
   const service = live?.name ? live : (ch?.service ?? live);
   const name = service ? programmeName(service) : tr("TV");
   return (
-    <Part title={name} note={[live?.now ?? ch?.service.now, ch ? tvName(ch.entry) : freqText(w.freqHz)].filter(Boolean).join(", ")}>
+    <Part title={name} note={[live?.now ?? ch?.service.now, ch ? tvPlace(ch.entry) : freqText(w.freqHz)].filter(Boolean).join(", ")}>
       <div className="tv-watch" tabIndex={0} role="group" aria-label={name} onKeyDown={keys}>
         <TvPlayer w={w} radio={radio} />
         <div className="tv-keys">
@@ -416,7 +416,7 @@ function Channels({ title, note, channels, watching }: { title: string; note: (n
             ink: c.radio ? "radio" : "tv",
             name,
             sub: [channelNumber(c.service), c.service.now, c.service.scrambled && tr("scrambled"), !why && blocked.get(c.key)].filter(Boolean).join(", ") || undefined,
-            side: tvName(c.entry),
+            side: tvPlace(c.entry),
             now: playing || undefined,
             dim: !c.live || undefined,
             lead: c.live ? <PlayKey watch={!c.radio} playing={playing} name={name} disabled={!!blocked.get(c.key)} onPlay={() => watch(c)} onStop={() => store.endWatching()} /> : undefined,

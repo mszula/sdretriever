@@ -922,8 +922,9 @@ export type TsService = {
   scrambled: boolean;
 };
 
-/** The systems of digital television that can be watched. */
-export type TvSystem = "dvbt2" | "dvbt" | "atsc" | "dtmb";
+/** The systems of digital television that can be watched. DVB-S and DVB-S2 have no channels of a fixed width, so theirs
+ *  carries the symbol rate; which of the two it is, the decoder finds. */
+export type TvSystem = "dvbt2" | "dvbt" | "atsc" | "dtmb" | `dvbs:${number}`;
 
 /** A programme's sound for the browser's decoder (`tv::SoundCodec`). */
 export type TvSoundCodec = { codec: string; sample_rate: number; channels: number; description: number[] };
@@ -1123,6 +1124,31 @@ export type DtmbData = {
   packets: number;
   bad_packets: number;
   ts: TsSummary;
+};
+
+/** dsp/src/dvbs.rs: Report, a DVB-S or DVB-S2 carrier. */
+export type DvbsReport = {
+  system: "DVB-S" | "DVB-S2";
+  /** Symbols a second. */
+  symbol_rate: number;
+  /** "QPSK", "8PSK", "16APSK" or "32APSK". */
+  modulation: string;
+  code_rate: string;
+  roll_off?: number;
+  /** DVB-S2 only: short frames, pilots, and a modulation or code rate that changes from frame to frame. */
+  short_frames?: boolean;
+  pilots?: boolean;
+  varies?: boolean;
+  /** The spectrum came upside down, as from a converter whose oscillator lies above the band. */
+  inverted?: boolean;
+  mer_db: number;
+  bitrate_mbps?: number;
+  /** Frames (DVB-S2) or packets (DVB-S) that the codes bore out, and those they did not. */
+  good: number;
+  bad: number;
+  /** Other data than television, which is not read. */
+  generic?: boolean;
+  ts?: TsSummary;
 };
 
 /** dsp/src/picture.rs: Status, how the reception of an analogue picture goes. */
@@ -1820,7 +1846,7 @@ export type V2xReport = {
  *  `dims` numbers a point (I and Q, or for frequency shift keying the level alone), 40 to the unit of an ideal
  *  constellation with a mean power of one. MER as ETSI TR 101 290 measures it, over `symbols` symbols. */
 export type Constellation = {
-  modulation: "bpsk" | "qpsk" | "oqpsk" | "pi4_dqpsk" | "dqpsk" | "d8psk" | "sdpsk" | "psk8" | "qam16" | "qam64" | "qam256" | "fsk2" | "fsk4" | "c4fm" | "vsb8";
+  modulation: "bpsk" | "qpsk" | "oqpsk" | "pi4_dqpsk" | "dqpsk" | "d8psk" | "sdpsk" | "psk8" | "apsk16" | "apsk32" | "qam16" | "qam64" | "qam256" | "fsk2" | "fsk4" | "c4fm" | "vsb8";
   dims: 1 | 2;
   points: number[];
   ideal: number[];
@@ -1876,6 +1902,7 @@ export type Identified = {
   atsc: AtscReport | null;
   atsc3: Atsc3Report | null;
   dtmb: DtmbReport | null;
+  dvbs: DvbsReport | null;
   vor: VorReport | null;
   gsm: GsmReport | null;
   dmr: DmrSummary | null;
