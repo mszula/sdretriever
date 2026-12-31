@@ -4,10 +4,10 @@
 //! Every sideband has ten partitions of 18 QPSK carriers with a reference carrier between them. The reference carriers
 //! give the time, the frequency, the number of the block and the service mode. Read are the station information (PIDS,
 //! 80 bits under a CRC-12 in each block of 93 ms) with the station's name, slogan, message and list of programmes, and,
-//! in a stream of a second and a half at least, the main channel (P1), where every programme carries the title and the
-//! artist of what it plays. The sound is HDC, whose decoder nobody published, so there is none. Nor is there any of the
-//! extended partitions (P3, P4: the programmes after the second or third on some stations), of the all-digital modes'
-//! main channel and of HD Radio on AM.
+//! in a stream of a second and a half at least, the main channel (P1), where every programme carries its sound and the
+//! title and the artist of what it plays. The sound is HDC, which hdc.rs turns into the AAC that browsers decode. Not
+//! read are the extended partitions (P3, P4: the programmes after the second or third on some stations), the all-digital
+//! modes' main channel and HD Radio on AM.
 //!
 //! The station also sends the place of its transmitter. It would tell where the listener is, so it is not read. Nor is
 //! the number of its licence.
@@ -15,8 +15,10 @@
 //! The interleavers, the polynomials and the layout of the messages come from two free programs that were written
 //! apart: the receiver nrsc5 (Theori) and the transmitter gr-nrsc5 (Clayton Smith).
 
+use crate::dab_audio::Codec;
 use crate::filter::{convolve_same, lowpass};
 use crate::fm::Mixer;
+use crate::hdc;
 use crate::resample::Resampler;
 use crate::rs::ReedSolomon;
 use rustfft::num_complex::Complex32;
@@ -67,6 +69,8 @@ pub struct Program {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// Whether the main channel carries its sound. None before a frame of it was read.
+    pub sound: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -224,6 +228,11 @@ fn fcs(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0xffff, |c, &b| (0..8).fold(c ^ b as u16, |c, _| c >> 1 ^ if c & 1 == 1 { 0x8408 } else { 0 }))
 }
 
+/// The checksum of a packet of sound (x^8 + x^5 + x^4 + 1, from ones): over the packet with it at the end, 0.
+fn crc8(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0xff, |c, &b| (0..8).fold(c ^ b, |c, _| c << 1 ^ if c & 0x80 != 0 { 0x31 } else { 0 }))
+}
+
 /// What is left of `fcs` over a packet with its checksum behind it.
 const FCS_GOOD: u16 = 0xf0b8;
 
@@ -331,6 +340,9 @@ struct Info {
     message_text: Option<String>,
     alert_text: Option<String>,
     programs: Vec<Program>,
+    /// Bit `number - 1` of each programme whose sound the main channel had, and whether a frame of it was read.
+    sounding: u8,
+    main: bool,
     blocks: u32,
 }
 
@@ -474,13 +486,14 @@ impl Info {
     }
 
     fn station(&self) -> Station {
+        let sounds = |p: &Program| self.main.then(|| self.sounding >> (p.number - 1) & 1 == 1);
         Station {
             mode: 0,
             name: self.name.now.clone(),
             slogan: self.long_name_text.clone().or(self.slogan_text.clone()),
             message: self.message_text.clone(),
             alert: self.alert_text.clone(),
-            programs: self.programs.clone(),
+            programs: self.programs.iter().map(|p| Program { sound: sounds(p), ..p.clone() }).collect(),
             blocks: self.blocks,
             mer_db: 0.0,
             freq_offset_hz: 0.0,
@@ -494,16 +507,73 @@ const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ ?-*$ ";
 /// or without data for other uses behind them. The other kinds have no programmes.
 const WITH_PROGRAMS: [u32; 4] = [0x38d8d3, 0xce3634, 0xe3634c, 0x8d8d33];
 
-/// The packets with the titles, a stream of octets for each programme.
+/// The sound of the programme that is listened to.
+struct Sound {
+    /// From 1.
+    number: u8,
+    /// The beginning of a packet that ends in the next frame.
+    open: Option<Vec<u8>>,
+    stereo: Option<bool>,
+    /// Frames of AAC not taken yet.
+    frames: Vec<Vec<u8>>,
+    ok: u32,
+    lost: u32,
+}
+
+impl Sound {
+    fn new(number: u8) -> Self {
+        Self { number, open: None, stereo: None, frames: Vec::new(), ok: 0, lost: 0 }
+    }
+
+    /// The packets of a frame, each with its checksum. The first may be the end of one that began in the frame before
+    /// (`goes_on`), and the last the beginning of one that the next frame ends (`stays_open`).
+    fn packets(&mut self, packets: &[&[u8]], goes_on: bool, stays_open: bool) {
+        let n = packets.len();
+        for (i, p) in packets.iter().enumerate() {
+            let whole = (crc8(p) == 0).then(|| p[..p.len() - 1].to_vec());
+            let begun = self.open.take();
+            if stays_open && i + 1 == n {
+                self.open = whole;
+                continue;
+            }
+            let whole = if goes_on && i == 0 { begun.zip(whole).map(|(a, b)| [a, b].concat()) } else { whole };
+            self.frame(whole.and_then(|p| hdc::to_aac(&p)));
+        }
+    }
+
+    fn frame(&mut self, frame: Option<(Vec<u8>, bool)>) {
+        match frame {
+            Some((aac, stereo)) => {
+                // a decoder is made for one channel or for two
+                if self.stereo.is_some_and(|s| s != stereo) {
+                    self.frames.fill(hdc::silence(stereo));
+                }
+                self.stereo = Some(stereo);
+                self.ok += 1;
+                self.frames.push(aac);
+            }
+            None => {
+                self.lost += 1;
+                self.frames.extend(self.stereo.map(hdc::silence));
+            }
+        }
+    }
+}
+
+/// The packets with the titles, a stream of octets for each programme, and the sound of one of them.
 #[derive(Default)]
 struct Titles {
     packets: [Option<Vec<u8>>; 8],
+    sound: Option<Sound>,
 }
 
 impl Titles {
     /// A packet was lost with its frame.
     fn break_off(&mut self) {
         self.packets = Default::default();
+        if let Some(s) = &mut self.sound {
+            s.open = None;
+        }
     }
 
     /// A frame of the main channel: for every programme a header under a Reed-Solomon code, a piece of its titles and
@@ -523,6 +593,7 @@ impl Titles {
             at += end;
             any = true;
         }
+        info.main |= any;
         any
     }
 
@@ -576,6 +647,14 @@ impl Titles {
             p.kind = kind.or(p.kind);
             for &x in b.get(at..titles_end)? {
                 self.octet(number as usize, x, info);
+            }
+            if sounds > 0 {
+                info.sounding |= 1 << number;
+            }
+            if let Some(s) = self.sound.as_mut().filter(|s| s.number == number + 1) {
+                let starts = std::iter::once(titles_end).chain(ends.iter().map(|e| e + 1));
+                let packets: Vec<&[u8]> = ends.iter().zip(starts).map(|(&e, at)| &b[at..=e]).collect();
+                s.packets(&packets, b[11] >> 1 & 1 == 1, b[11] >> 2 & 1 == 1);
             }
         }
         Some(ends.last().map_or(titles_end, |e| e + 1))
@@ -987,6 +1066,12 @@ impl Receiver {
             }
         }
         l.block = (l.block + 1) % BLOCKS;
+        if l.misses > 0 {
+            // following the noise of a fade would lose the next frame as well: the station comes back where it was
+            l.start += (BLOCK * SYMBOL) as f64 * (1.0 + l.stretch);
+            self.lock = Some(l);
+            return;
+        }
         l.start += (BLOCK * SYMBOL) as f64 * (1.0 + l.stretch) - turn as f64 * N as f64 / std::f64::consts::TAU;
         l.stretch = (l.stretch - slope * N as f64 / std::f64::consts::TAU / SYMBOL as f64 * 0.7).clamp(-2e-4, 2e-4);
         l.cfo += common / std::f64::consts::TAU * N as f64 / SYMBOL as f64;
@@ -1076,6 +1161,27 @@ impl Listener {
         self.inner.station()
     }
 
+    /// The programme to give the sound of, from 1, or none.
+    pub fn select(&mut self, program: Option<u8>) {
+        self.inner.titles.sound = program.map(Sound::new);
+    }
+
+    /// The frames of the programme's sound since the last call, with silence for packets that were lost. They come a second
+    /// and a half at a time, or not at all while the main channel can't be read.
+    pub fn take_frames(&mut self) -> Vec<Vec<u8>> {
+        self.inner.titles.sound.as_mut().map(|s| std::mem::take(&mut s.frames)).unwrap_or_default()
+    }
+
+    /// What a decoder of those frames has to know, once there was one.
+    pub fn codec(&self) -> Option<Codec> {
+        Some(hdc::codec(self.inner.titles.sound.as_ref()?.stereo?))
+    }
+
+    /// Packets of the programme's sound that were good, and that were not.
+    pub fn sound_stats(&self) -> (u32, u32) {
+        self.inner.titles.sound.as_ref().map_or((0, 0), |s| (s.ok, s.lost))
+    }
+
     /// Whether it follows a station now.
     pub fn locked(&self) -> bool {
         self.inner.lock.is_some()
@@ -1142,6 +1248,10 @@ pub fn report(iq: &[Complex32], fs: f64, offset_hz: f64) -> Option<Station> {
 /// A station to test with, and for the app's demo.
 pub mod synth {
     use super::*;
+    use crate::hdc::synth::{Encoder, RATE, SAMPLES};
+
+    /// Packets of sound that a programme has in a frame of the main channel.
+    pub(super) const PACKETS: usize = 32;
 
     #[derive(Clone, Debug)]
     pub struct SynthStation {
@@ -1154,6 +1264,8 @@ pub mod synth {
         pub alert: Option<String>,
         /// Kind, title, artist, album.
         pub programs: Vec<(u8, String, String, String)>,
+        /// What each programme plays: notes of equal length, Hz, on the left and on the right.
+        pub tunes: Vec<Vec<[f32; 2]>>,
     }
 
     impl SynthStation {
@@ -1167,6 +1279,7 @@ pub mod synth {
                 message: "Made-up news every hour".into(),
                 alert: None,
                 programs: vec![program(5, "Sideband Blues", "The Subcarriers", "Twenty Decibels Down"), program(14, "Cyclic Prefix", "OFDM Trio", "")],
+                tunes: vec![vec![[1000.0, 3000.0]], vec![[700.0, 700.0]]],
             }
         }
     }
@@ -1180,17 +1293,56 @@ pub mod synth {
             slogan: "Pop FM, now in digital".into(),
             message: "The station that is not there".into(),
             programs: vec![program(9, "Demo", "The Test Signals"), program(14, "Cyclic Prefix", "The Subcarriers")],
+            tunes: vec![
+                [262.0, 330.0, 392.0, 523.0, 392.0, 330.0, 220.0, 262.0, 330.0, 440.0, 330.0, 262.0].map(|f| [f, 1.5 * f]).to_vec(),
+                [294.0, 349.0, 440.0, 587.0, 523.0, 440.0, 349.0, 440.0].map(|f| [f; 2]).to_vec(),
+            ],
             ..SynthStation::example()
         }
     }
 
-    /// Frames of the demo's signal before it starts over.
+    /// Frames of the demo's signal before it starts over, and how long that takes.
     const LOOP: usize = 3;
+    pub const LOOP_S: f64 = (LOOP * BLOCKS * BLOCK * SYMBOL) as f64 / FS;
+
+    /// Every programme's packets of sound, each with its checksum. The tune is played once in all of them, and what comes
+    /// before its first note is the end of the last one, so that it can start over.
+    pub(super) fn sounds(st: &SynthStation, frames: usize) -> Vec<Vec<Vec<u8>>> {
+        const MOST: usize = 230;
+        let packets = frames * PACKETS;
+        let tune = |notes: &[[f32; 2]]| {
+            let note = packets * SAMPLES / notes.len();
+            let mut e = Encoder::new(2);
+            let mut block = |i: usize| {
+                let side = |s: usize| {
+                    (i * SAMPLES..(i + 1) * SAMPLES)
+                        .map(|n| {
+                            let (at, hz) = (n % note, notes[(n / note).min(notes.len() - 1)][s]);
+                            // a pluck, or a note that never ends when it is the only one
+                            let plucked = (at as f32 / 200.0).min(1.0) * (1.0 - at as f32 / note as f32);
+                            let fade = if notes.len() == 1 { 1.0 } else { plucked };
+                            0.4 * fade * (TAU * (hz as f64 * n as f64 / RATE).fract() as f32).sin()
+                        })
+                        .collect::<Vec<f32>>()
+                };
+                e.packet(&[side(0), side(1)], MOST)
+            };
+            block(packets - 1);
+            (0..packets)
+                .map(|i| {
+                    let mut p = block(i);
+                    p.push(crc8(&p));
+                    p
+                })
+                .collect()
+        };
+        st.tunes.iter().map(|t| tune(t)).collect()
+    }
 
     /// Adds the demo's station onto a capture, 18 dB under its FM signal.
     pub fn add_demo(x: &mut [Complex32], fs: f64, offset_hz: f64) {
         let flat: Vec<f32> = {
-            let whole = signal(&demo(), LOOP, 1);
+            let whole = signal(&demo(), LOOP);
             let need = (x.len() as f64 * FS / fs) as usize + 1000;
             whole.iter().cycle().take(need).flat_map(|v| [v.re, v.im]).collect()
         };
@@ -1319,24 +1471,37 @@ pub mod synth {
         out
     }
 
-    /// The main channel of frame `n`: titles, and noise for the sound.
-    fn main_channel(st: &SynthStation, n: usize, noise: &mut impl FnMut() -> u8) -> Vec<u8> {
+    /// The main channel of frame `n` with the titles and the sound of every programme. A packet of sound in the middle of
+    /// two frames is split between them.
+    fn main_channel(st: &SynthStation, n: usize, sounds: &[Vec<Vec<u8>>]) -> Vec<u8> {
         const TITLES: usize = 128;
-        const SOUNDS: usize = 8;
-        const SOUND: usize = 200;
         let code = ReedSolomon::new(0x11d, 1, 1, 8);
         let mut out = Vec::new();
         for (i, p) in st.programs.iter().enumerate() {
-            let table = 2 * SOUNDS;
+            let all = &sounds[i];
+            let halves = |k: usize| {
+                let (whole, middle) = (&all[k % all.len()], all[k % all.len()].len() / 2);
+                [&whole[..middle], &whole[middle..whole.len() - 1]].map(|h| [h, &[crc8(h)]].concat())
+            };
+            let first = n * PACKETS;
+            let mut here = vec![halves(first)[1].clone()];
+            here.extend((first + 1..first + PACKETS).map(|k| all[k % all.len()].clone()));
+            here.push(halves(first + PACKETS)[0].clone());
+            let table = 2 * here.len();
             let last = 14 + table + 3 + TITLES - 1;
             let mut b = vec![0u8; 8];
-            b.extend([(n as u8 & 1) << 6, 0, 0, 0, 0x80 | (SOUNDS as u8) << 1, last as u8]);
-            (1..=SOUNDS).for_each(|s| b.extend(((last + s * SOUND) as u16).to_le_bytes()));
+            // both of its ends are open
+            b.extend([(n as u8 & 1) << 6, 0, 0, 6, 0x80 | (here.len() as u8) << 1, last as u8]);
+            let mut end = last;
+            for h in &here {
+                end += h.len();
+                b.extend((end as u16).to_le_bytes());
+            }
             b.extend([0x90 | (i as u8) << 1, 0x20 | p.0 >> 7, p.0 & 127]);
             b[8 + 6 + table + 1] |= 0x80;
             let t = titles(p);
             b.extend((0..TITLES).map(|k| t[(n * TITLES + k) % t.len()]));
-            b.extend((0..SOUNDS * SOUND).map(|_| noise()));
+            b.extend(here.concat());
             let word: Vec<u8> = b[8..96].iter().rev().copied().collect();
             code.parity(&word).iter().enumerate().for_each(|(k, &v)| b[7 - k] = v);
             out.extend(b);
@@ -1365,22 +1530,16 @@ pub mod synth {
     }
 
     /// `frames` frames of the station's sidebands at `FS`, a second and a half each, of power 1.
-    pub fn signal(st: &SynthStation, frames: usize, seed: u64) -> Vec<Complex32> {
+    pub fn signal(st: &SynthStation, frames: usize) -> Vec<Complex32> {
         let ifft = FftPlanner::new().plan_fft_inverse(N);
-        let mut state = seed | 1;
-        let mut noise = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 24) as u8
-        };
+        let sounds = sounds(st, frames);
         let refs: [(i32, u8); REFS] = std::array::from_fn(reference);
         let unit = Complex32::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2);
         let power = 1.0 / ((REFS + 2 * PARTITIONS * 18) as f32).sqrt();
         let mut out = Vec::with_capacity(frames * BLOCKS * BLOCK * SYMBOL);
         for frame in 0..frames {
             let mut bits = vec![0u8; BLOCKS * BLOCK * ROW];
-            for (i, b) in scrambled(&main_channel(st, frame, &mut noise)).into_iter().enumerate() {
+            for (i, b) in scrambled(&main_channel(st, frame, &sounds)).into_iter().enumerate() {
                 bits[p1_place(i)] = b;
             }
             for block in 0..BLOCKS {
@@ -1420,8 +1579,9 @@ pub mod synth {
 
 #[cfg(test)]
 mod tests {
-    use super::synth::{SynthStation, signal};
+    use super::synth::{PACKETS, SynthStation, signal};
     use super::*;
+    use crate::hdc::synth::Encoder;
     use crate::ofdm::synth::{Rng, drift};
 
     /// How a capture has a station: `offset_hz` from the middle, the clock off by `ppm`, the noise `snr_db` under the
@@ -1470,7 +1630,7 @@ mod tests {
     #[test]
     fn a_station_is_read_beside_its_fm_signal() {
         let st = SynthStation::example();
-        let x = signal(&st, 4, 1);
+        let x = signal(&st, 4);
         let paths = [
             PLAIN,
             // a cheap crystal, and a weaker station
@@ -1484,7 +1644,7 @@ mod tests {
             assert_eq!((s.mode, s.name.as_deref(), s.slogan.as_deref()), (1, Some("DEMO-FM"), Some(&*st.slogan)), "path {i}");
             assert_eq!((s.message.as_deref(), &s.alert), (Some(&*st.message), &None), "path {i}");
             let text = |t: &str| (!t.is_empty()).then(|| t.to_string());
-            let programs: Vec<Program> = (1..).zip(&st.programs).map(|(number, (kind, t, a, l))| Program { number, kind: Some(*kind), title: text(t), artist: text(a), album: text(l) }).collect();
+            let programs: Vec<Program> = (1..).zip(&st.programs).map(|(number, (kind, t, a, l))| Program { number, kind: Some(*kind), title: text(t), artist: text(a), album: text(l), sound: Some(true) }).collect();
             assert_eq!(s.programs, programs, "path {i}");
             assert!((s.freq_offset_hz + 300e3 - p.offset_hz).abs() < 15.0, "path {i}: {}", s.freq_offset_hz);
             // the FM signal reaches into the sidebands
@@ -1493,12 +1653,108 @@ mod tests {
         }
     }
 
+    /// What a listener gives of a programme's sound out of `x`, and the station at its end.
+    fn play(x: &[Complex32], p: Path, program: u8) -> (Vec<Vec<u8>>, Listener) {
+        let mut l = Listener::new(p.fs, 300e3);
+        l.select(Some(program));
+        let frames = x.chunks(131_072).flat_map(|c| {
+            l.push(c);
+            l.take_frames()
+        });
+        (frames.collect(), l)
+    }
+
+    /// The sound that a programme of `frames` frames was sent with, as AAC.
+    fn sent(st: &SynthStation, frames: usize, program: u8) -> Vec<Vec<u8>> {
+        synth::sounds(st, frames)[program as usize - 1].iter().map(|p| hdc::to_aac(&p[..p.len() - 1]).unwrap().0).collect()
+    }
+
+    #[test]
+    fn the_sound_of_each_programme_comes_out() {
+        let st = SynthStation::example();
+        // the first frame has begun before the station is found, and the last one needs a symbol after it
+        let x = signal(&st, 4);
+        for (i, p) in [PLAIN, Path { offset_hz: 300e3 + 3_900.0, ppm: 45.0, snr_db: 9.0, ..PLAIN }].into_iter().enumerate() {
+            let program = 1 + i as u8;
+            let (frames, l) = play(&received(&x, p), p, program);
+            // the first packet began in the frame that was missed
+            let sent = sent(&st, 4, program);
+            assert!(frames == sent[PACKETS + 1..3 * PACKETS], "path {i}");
+            assert_eq!(l.sound_stats(), (2 * PACKETS as u32 - 1, 1));
+            let codec = l.codec().unwrap();
+            assert_eq!((codec.sample_rate, codec.channels, codec.frame_samples), (44_100, 2, 2048));
+        }
+        // a programme that the station doesn't have
+        let (frames, l) = play(&received(&x, PLAIN), PLAIN, 3);
+        assert!(frames.is_empty() && l.codec().is_none());
+    }
+
+    #[test]
+    fn a_fade_costs_no_more_than_the_frame_it_was_in() {
+        let st = SynthStation::example();
+        let (whole, frame) = (signal(&st, 5), BLOCKS * BLOCK * SYMBOL);
+        let sent = sent(&st, 5, 1);
+        let faded = |from: usize, to: usize| {
+            let mut x = whole.clone();
+            x[2 * frame + from * frame / 16..2 * frame + to * frame / 16].iter_mut().for_each(|v| *v *= 0.01);
+            play(&received(&x, PLAIN), PLAIN, 1).0
+        };
+        // the frame is spread wide enough to lose six blocks of sixteen
+        assert!(faded(4, 10) == sent[PACKETS + 1..4 * PACKETS]);
+        // but not eleven, and the packet that ends in the next frame goes with it
+        let (frames, silent) = (faded(1, 12), hdc::silence(true));
+        assert!(frames[..PACKETS - 1] == sent[PACKETS + 1..2 * PACKETS]);
+        assert!(frames[PACKETS - 1] == silent && frames[PACKETS..] == sent[3 * PACKETS + 1..4 * PACKETS]);
+    }
+
+    #[test]
+    fn the_demo_starts_over_without_a_break() {
+        let fs = PLAIN.fs;
+        let mut x = vec![Complex32::default(); (synth::LOOP_S * fs) as usize];
+        synth::add_demo(&mut x, fs, PLAIN.offset_hz);
+        let (frames, l) = play(&[x.clone(), x.clone(), x].concat(), PLAIN, 2);
+        // nine frames of the main channel without the first and the last, and half a packet
+        assert_eq!((frames.len(), l.sound_stats()), (7 * PACKETS - 1, (7 * PACKETS as u32 - 1, 1)));
+    }
+
+    #[test]
+    fn packets_are_told_apart_by_their_checksums() {
+        let mut one = Encoder::new(1);
+        let mut two = Encoder::new(2);
+        let tone: Vec<f32> = (0..1024).map(|i| (i as f32 * 0.3).sin() * 0.3).collect();
+        let sum = |mut p: Vec<u8>| {
+            p.push(crc8(&p));
+            p
+        };
+        let mono: Vec<Vec<u8>> = (0..4).map(|_| sum(one.packet(&[tone.clone()], 200))).collect();
+        let stereo = sum(two.packet(&[tone.clone(), tone], 200));
+        let mut broken = mono[1].clone();
+        broken[9] ^= 4;
+        let mut s = Sound::new(1);
+        s.packets(&[&broken, &mono[0], &broken, &mono[2]], false, false);
+        let aac = |p: &[u8]| hdc::to_aac(&p[..p.len() - 1]).unwrap().0;
+        // before the first that was good nobody knows how many channels there are
+        assert_eq!(std::mem::take(&mut s.frames), [aac(&mono[0]), hdc::silence(false), aac(&mono[2])]);
+        assert_eq!((s.ok, s.lost), (2, 2));
+        // cut in the middle by the end of a frame
+        let (a, b) = mono[3][..mono[3].len() - 1].split_at(20);
+        let (a, b) = (sum(a.to_vec()), sum(b.to_vec()));
+        s.packets(&[&mono[0], &a], false, true);
+        s.packets(&[&b, &mono[2]], true, false);
+        assert_eq!(std::mem::take(&mut s.frames), [aac(&mono[0]), aac(&mono[3]), aac(&mono[2])]);
+        // a programme that goes over to stereo
+        s.packets(&[&mono[0], &stereo], false, false);
+        assert_eq!((s.stereo, std::mem::take(&mut s.frames)), (Some(true), vec![hdc::silence(true), aac(&stereo)]));
+    }
+
     #[test]
     fn a_capture_of_a_second_tells_the_name() {
-        let x = signal(&SynthStation::example(), 1, 2);
+        let x = signal(&SynthStation::example(), 1);
         let p = Path { fs: 8e6, offset_hz: -1.7e6 + 900.0, ..PLAIN };
         let r = report(&received(&x[100_000..850_000], p), p.fs, -1.7e6).expect("a station");
         assert_eq!((r.name.as_deref(), r.programs.len()), (Some("DEMO-FM"), 2));
+        // a frame of the main channel is longer
+        assert!(r.programs.iter().all(|p| p.sound.is_none()));
         assert!((r.freq_offset_hz - 900.0).abs() < 15.0);
         // the capture has to hold both sidebands
         assert!(!fits(2.28e6, 900e3) && fits(2.28e6, 300e3));
@@ -1514,7 +1770,7 @@ mod tests {
             ..SynthStation::example()
         };
         let p = Path { snr_db: 12.0, ..PLAIN };
-        let s = listen(&received(&signal(&st, 5, 3), p), p).unwrap();
+        let s = listen(&received(&signal(&st, 5), p), p).unwrap();
         assert_eq!((s.mode, s.name, s.alert), (3, Some("Zoë 101.5".into()), st.alert));
     }
 
