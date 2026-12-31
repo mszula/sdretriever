@@ -89,6 +89,7 @@ const CLASS_LABELS: Record<string, string> = {
   get radar() { return tr("Pulse radar"); },
   get v2x() { return tr("Vehicles (V2X)"); },
   get fm_voice() { return tr("FM voice"); },
+  get ssb_voice() { return tr("SSB voice"); },
   sstv: "SSTV",
   dme: "DME",
   tacan: "TACAN",
@@ -422,6 +423,8 @@ export function evidenceText(e: Evidence): string | null {
       return trn(e.value, "{n} TETRAPOL frame of {all}", "{n} TETRAPOL frames of {all}", { all: e.detail ?? "" });
     case "dsc_calls":
       return `${trn(e.value, "{n} DSC call", "{n} DSC calls")}, ${trn(Number(e.detail), "{n} station", "{n} stations")}`;
+    case "ssb_pitch":
+      return tr("speech, {side}, pitch {hz} Hz", { side: (e.detail ?? "").toUpperCase(), hz: num(e.value) });
     case "homing_slides": {
       const [from, to] = (e.detail ?? "").split(" ");
       return tr("tone sliding from {from} to {to} Hz, {rate} times a second", { from: num(Number(from)), to: num(Number(to)), rate: num(e.value, 1) });

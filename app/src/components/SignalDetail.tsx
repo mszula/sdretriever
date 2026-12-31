@@ -115,14 +115,14 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     store.canDo("sense", freq) &&
     (["ism_device", "lora", "wmbus", "wpan", "zwave", "sigfox", "elrs", "btc", "adsl"].includes(identity?.class ?? "") ||
       // in 2.4 GHz the monitor knows Zigbee and Bluetooth only: no use on what is already known to be something else
-      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "r09", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
+      (!(identity && wpanRange(freq)) && width < 1e6 && s.kind !== "continuous" && !trackingHere && !["sarsat", "argos", "homing", "adsb", "acars", "hfdl", "ais", "vdl2", "nbiot", "pocsag", "flex", "eot", "uat", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "fm_voice", "ssb_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "r09", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "")));
   // narrow channels of professional and amateur radio: digital voice is worth listening for (decoded services have their own blocks)
   const canDmr =
     store.canDo("dmr", freq) &&
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "r09", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
+    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "geosat", "orbcomm", "iridium", "dme", "tacan", "ssb_voice", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "r09", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
     !isAprs(freq);
   // a radio amateurs' balloon says who it is over seconds, longer than a capture may last: worth waiting for on what stays
   // on, is narrow, and has no name yet

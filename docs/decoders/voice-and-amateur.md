@@ -14,6 +14,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Pagers, POCSAG (512, 1200, 2400 bit/s) and FLEX (1600 and 3200 symbols/s, two or four levels): how busy, never whom or what | `pager.rs` with `pocsag.rs`, `flex.rs` | `pager -- --scan FILE.cs8 169 10e6` searches every busy channel |
 | End-of-train devices on 457.9375 MHz (North America): unit number, brake pressure, moving or not, marker light, battery | `eot.rs` | `eot -- FILE.cs8 458 2.28e6` |
 | Analogue FM voice: speech, the CTCSS tone or DCS code under it, and whether somebody was called by a row of tones (CCIR, EEA, ZVEI, EIA), not whom | `nfm.rs`, `selcall.rs` | `nfm -- --scan FILE.cs8 446 10e6` searches every busy channel |
+| Voice in single sideband on short waves and in radio amateurs' bands: that somebody talks, which sideband, and where the dial belongs | `ssb.rs` | `ssb -- FILE.cs8 14.02 2e6` searches all of it |
 | Buses and trams that ask traffic lights for green (R09.10-R09.18): reporting point, line, run, destination, delay, priority | `r09.rs` | `r09 -- FILE.cs8 152 2.28e6 152.3` |
 | Control channels of analogue trunked networks (MPT 1327): the system's number, the channels calls are sent to | `mpt1327.rs` | `mpt1327 -- FILE.cs8 164 2.28e6 164.2` |
 | Digital selective calling on VHF channel 70 (156.525 MHz) and on medium and short waves from 2177 kHz to 26.1 MHz: who calls whom, how urgent, where to talk, where a ship in distress is and what happened | `dsc.rs`, `dsc_live.rs` | `dsc -- FILE.cs8 156.5 2.28e6` |
@@ -80,6 +81,16 @@ envelope, which once passed for AM speech, so `am.rs` now also needs more than h
 line, as AM always has and FM with speech or a tone has not. When a noise goes on behind the voice, the pauses are not
 quiet but only much quieter than the speech, and that counts too. Analogue FM has been checked on synthetic signals, and
 on a recording of one real channel, where 6 of the 16 looks at it, 1.5 s each, had enough speech in them to tell.
+
+On short waves people talk in single sideband (SSB): the voice alone, moved up or down by the frequency on the dial, with no
+carrier to tune to. `ssb.rs` knows it by the vocal cords. They make a comb of harmonics, so 40 ms of a voice look the same
+again one period of the pitch later, and the period changes from syllable to syllable, which data and power supplies do not
+do. The comb also says where the dial belongs, because only one carrier fits all the pitches: the signal turns over each
+period by the carrier's distance times that period. In a real recording of 50 s from 13 to 15 MHz it found a voice on
+13.479 MHz in each of the ten pieces of 5 s, always within 20 Hz, and nothing where nobody talks. Of the pieces of 1.5 s,
+which is what a capture lasts, a third had enough of the voice, and one was a pitch off (some 200 Hz), which makes the voice
+sound too low or too high. Both sides of an AM station have the comb as well, so a
+steady carrier beside it, or the same voice on its other side, rules SSB out.
 
 Some of these radios call each other by a row of tones before the voice: five or more, one after another without a pause,
 each for a digit. `selcall.rs` looks for them in 16 ms spectra of the sound, in captures and in what is listened to in narrow

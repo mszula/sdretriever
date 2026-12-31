@@ -337,6 +337,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "geosat" => &[(1670.0, 1710.0)],
         // analogue two-way radio: CB and low VHF, VHF with marine, 1.25 m, UHF with PMR and FRS, 800/900 MHz, 23 cm
         "fm_voice" | "sstv" => &[(25.0, 88.0), (136.0, 174.0), (216.0, 225.0), (380.0, 512.0), (806.0, 960.0), (1240.0, 1300.0)],
+        // the short waves, and radio amateurs' bands above them, the one of their satellites included
+        "ssb_voice" => &[(1.6, 30.0), (50.0, 54.0), (144.0, 148.0), (219.0, 225.0), (420.0, 450.0), (1240.0, 1300.0), (2300.0, 2450.0)],
         // ICAO's DME band
         "dme" | "tacan" => &[(960.0, 1215.0)],
         "iridium" => &[(1616.0, 1626.5)],
@@ -906,6 +908,14 @@ pub fn confirm_am(c: &mut Classification, r: &crate::am::Report, hz: f64) {
     } else {
         c.evidence.push(ev("am_no_speech", r.rhythm));
     }
+}
+
+/// A voice in single sideband: its pitch gives away the carrier that is not sent.
+pub fn confirm_ssb(c: &mut Classification, r: &crate::ssb::Report) {
+    c.class = "ssb_voice";
+    c.family = "voice";
+    c.confidence = 0.95;
+    c.evidence.push(ev_d("ssb_pitch", r.pitch_hz, r.sideband.to_string()));
 }
 
 /// Bluetooth LE advertising packets with a good CRC: the access address, the whitening and the CRC all have to

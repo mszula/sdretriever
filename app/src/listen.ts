@@ -66,6 +66,7 @@ export function guessMode(e: Entry): ListenMode {
   if (c && FM_CLASSES.has(c)) return "wfm";
   if (c && AM_CLASSES.has(c)) return "am";
   if (c && NFM_CLASSES.has(c)) return "nfm";
+  if (c === "ssb_voice") return e.identity!.evidence.some((v) => v.key === "ssb_pitch" && v.detail === "lsb") ? "lsb" : "usb";
   const mhz = shownFreq(e) / 1e6;
   // the FM broadcast band (76–95 MHz in Japan): a crowded stretch of it can show up as one wide signal, still FM
   const [fmLo, fmHi] = region().id === "japan" ? [76, 95] : [87.5, 108];

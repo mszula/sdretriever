@@ -1114,6 +1114,18 @@ impl Identifier {
                 classify::confirm_hfdl(&mut classification, s);
             }
             let am = am.filter(|_| drm.is_none() && hfdl.is_none());
+            // a voice without a carrier, where nothing else was read
+            let unread = classify::by_features(classification.class) || classification.class == "carrier";
+            let voices = unread && classify::exists("ssb_voice", center_hz + off) && narrow(*w);
+            let ssb = if voices {
+                let nearest = |at: f64| offsets.iter().all(|o| (at - off).abs() <= (at - o).abs());
+                crate::ssb::report(&iq, fs, *off, *w).filter(|r| nearest(r.dial_hz))
+            } else {
+                None
+            };
+            if let Some(r) = &ssb {
+                classify::confirm_ssb(&mut classification, r);
+            }
             let wifi = if adsb.is_none() && ble.is_none() { wifi_report(&iq, fs, center_hz, center_hz + off) } else { None };
             if let Some(r) = &wifi {
                 classify::confirm_wifi(&mut classification, r);
@@ -1588,6 +1600,8 @@ impl Identifier {
                     let f0 = am_at.map(|a| center_hz + a);
                     (f0, f0.and_then(|v| snap(v, 0.0, 25e3 / 3.0, 1500.0)))
                 }
+                // nobody keeps to channels there: where the dial belongs
+                "ssb_voice" => (ssb.as_ref().map(|r| center_hz + r.dial_hz), None),
                 // a beacon may be some kilohertz off its channel
                 "homing" => {
                     let f0 = am_at.map(|a| center_hz + a);
@@ -2310,6 +2324,12 @@ impl AirbandDemo {
 #[wasm_bindgen]
 pub fn synth_am(fs: f64, offset_hz: f64, seconds: f64, seed: u32) -> Vec<u8> {
     crate::am::synth_capture(fs, offset_hz, seconds, 2.5, 2.0, 3.0, seed as u64)
+}
+
+/// A radio amateur talking in single sideband at `fs`, the dial `offset_hz` from the centre.
+#[wasm_bindgen]
+pub fn synth_ssb(fs: f64, offset_hz: f64, lower: bool, seconds: f64, seed: u32) -> Vec<u8> {
+    crate::ssb::synth(fs, offset_hz, lower, seconds, 3.0, seed as u64)
 }
 
 /// The demo's FPV camera: colour video in FM (PAL, 625 lines) with its sound at 6.5 MHz, `offset_hz` from the centre.
@@ -5504,6 +5524,26 @@ mod demo_tests {
 
     /// AM broadcasters on the short waves, music or speech, are named so from a capture beside the sweep's target; the
     /// same station above 26.1 MHz, where no broadcaster is, and a keyed transmission on the short waves stay voice.
+    #[test]
+    fn a_voice_in_single_sideband_says_where_to_tune() {
+        let (fs, centre, dial) = (2.28e6, 7.4e6, 7.153_2e6);
+        for lower in [true, false] {
+            // the sweep puts it some kilohertz off, and another target lies nearby
+            let cs8 = synth_ssb(fs, dial - centre, lower, 1.5, 3);
+            let at = [dial + 5e3 - centre, 7.2e6 - centre];
+            let out = Identifier::new().identified(&cs8, fs, centre, &at, &[20e3; 2], vec!["voice".into(), "nothing".into()]);
+            let c = &out[0].classification;
+            assert!(c.class == "ssb_voice" && c.family == "voice", "{c:?}");
+            assert_eq!(c.evidence.iter().find(|e| e.key == "ssb_pitch").and_then(|e| e.detail.as_deref()), Some(if lower { "lsb" } else { "usb" }));
+            assert!((out[0].freq_hz.unwrap() - dial).abs() < 20.0, "{:?}", out[0].freq_hz);
+            assert_ne!(out[1].classification.class, "ssb_voice");
+        }
+        // where nobody talks that way it is not looked for
+        let cs8 = synth_ssb(fs, 100e3, false, 1.5, 3);
+        let out = Identifier::new().identified(&cs8, fs, 460e6, &[100e3], &[20e3], vec!["voice".into()]);
+        assert_ne!(out[0].classification.class, "ssb_voice");
+    }
+
     #[test]
     fn an_am_broadcaster_is_told_from_am_voice() {
         let (fs, centre) = (2.28e6, 9.5e6);

@@ -2,7 +2,7 @@
 // Only kinds that come and go are on offer. A mast or a broadcaster is there every day, and hearing it is no news.
 
 export const COMING = [
-  "adsb", "uat", "adsl", "fanet", "radiosonde", "meteor_lrpt", "ais", "dsc", "sarsat", "argos", "navtex", "safetynet", "eot", "v2x", "r09", "aprs", "dstar", "ysf", "m17", "sstv", "fm_voice", "lora", "fm_video",
+  "adsb", "uat", "adsl", "fanet", "radiosonde", "meteor_lrpt", "ais", "dsc", "sarsat", "argos", "navtex", "safetynet", "eot", "v2x", "r09", "aprs", "dstar", "ysf", "m17", "sstv", "fm_voice", "ssb_voice", "lora", "fm_video",
 ];
 
 /** A kind not read for this long is news again. */

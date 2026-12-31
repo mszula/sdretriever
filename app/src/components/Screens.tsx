@@ -957,7 +957,8 @@ function VoiceSummary({ entries, selected }: Props) {
   const pagers = entries.filter((e) => e.identity?.pager);
   const trains = entries.filter((e) => e.identity?.eot);
   const argos = entries.filter((e) => e.identity?.argos);
-  const analogue = entries.filter((e) => e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice && !e.identity.r09).sort(byFreq);
+  const inSsb = (e: Entry) => e.identity?.class === "ssb_voice";
+  const analogue = entries.filter((e) => inSsb(e) || (e.identity?.fmVoice && !e.identity.dmr && !e.identity.voice && !e.identity.r09)).sort(byFreq);
   const vehicles = entries.filter((e) => e.identity?.v2x).sort(byFreq);
   const transport = entries.filter((e) => e.identity?.r09).sort(byFreq);
   // what the monitors below heard is something, too
@@ -1021,8 +1022,8 @@ function VoiceSummary({ entries, selected }: Props) {
           <Rows
             selected={selected}
             items={analogue.map((e) => ({
-              ...channel(e, "nfm", e.emitter?.label || freqText(shownFreq(e))),
-              sub: fmVoiceFacts(e.identity!.fmVoice!).join(", ") || tr("FM voice"),
+              ...channel(e, inSsb(e) ? guessMode(e) : "nfm", e.emitter?.label || freqText(shownFreq(e))),
+              sub: inSsb(e) ? tr("SSB voice") : fmVoiceFacts(e.identity!.fmVoice!).join(", ") || tr("FM voice"),
               side: e.emitter?.label ? freqText(shownFreq(e)) : undefined,
             }))}
           />

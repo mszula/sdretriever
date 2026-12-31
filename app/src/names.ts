@@ -94,6 +94,8 @@ export function flagName(e: Entry): string | null {
   const plain: Record<string, string> = { ble: "Bluetooth", adsb: "ADS-B", dect: "DECT", tetra: "TETRA", mpt1327: "MPT 1327", r09: "R09", tetrapol: "TETRAPOL", dmr: "DMR", dstar: "D-STAR", ysf: "YSF", p25: "P25", nxdn: "NXDN", dpmr: "dPMR", m17: "M17", sstv: "SSTV", sarsat: "406 MHz", argos: "Argos", nbiot: "NB-IoT", adsl: "ADS-L", uat: "UAT", pocsag: "POCSAG", flex: "FLEX", eot: "EOT", meteor_lrpt: "Meteor", orbcomm: "Orbcomm", iridium: "Iridium", dme: "DME", tacan: "TACAN", vdl2: "VDL2", acars: "ACARS", hfdl: "HFDL", ais: "AIS", dsc: "DSC", packet: "Packet 9600", lora: "LoRa", wmbus: "Wireless M-Bus", wpan: "Zigbee", zwave: "Z-Wave", wifi_beacons: tr("Wi-Fi") };
   if (plain[i.class]) return plain[i.class];
   if (i.class === "ofdm_dab" || i.class === "dab") return ["DAB", dabBlock(shownFreq(e))].filter(Boolean).join(" ");
+  // tuned to a fraction of a kilohertz
+  if (i.class === "ssb_voice") return formatFreq(shownFreq(e), 4).replace(/ .*$/, "");
   if (i.class === "am_voice" || i.class === "am_broadcast" || i.class === "fm_voice" || i.class.startsWith("fm_broadcast")) return formatFreq(shownFreq(e), 1).replace(/ .*$/, "");
   return classLabel(i, e.rds);
 }

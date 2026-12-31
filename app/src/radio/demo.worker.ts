@@ -1,6 +1,6 @@
 // Development stand-in for the HackRF (open the app with ?demo). It synthesises raw RX_SWEEP blocks, so the
 // whole pipeline after USB runs for real: the WASM sweep assembler, the detector, the inventory and the UI.
-import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
+import init, { AcarsListener, AdsbTracker, AeroListener, AeroTransmitter, AirbandDemo, AisListener, AleTransmitter, AprsListener, DabDemo, DmrListener, DrmDemo, DscListener, FaxListener, FaxTransmitter, GeosatListener, GeosatTransmitter, HackrfSweep, HamsListener, HfdlListener, HydrogenListener, MeteorListener, MeteorTransmitter, MorseTransmitter, NavtexListener, PictureTransmitter, PskTransmitter, RttyTransmitter, SafetynetListener, SarsatListener, SondeListener, SstvDemo, SstvListener, TimecodeListener, TrailsListener, TvDemo, Vdl2Listener, VoiceListener, WwvTransmitter, fft_size, sweep_range_mhz, synth_adsb, synth_ais, synth_am, synth_dect, synth_fm, synth_ism, synth_remote, synth_tetra, synth_wifi, synth_wifi5, synth_dab, synth_atsc3, synth_dvbt, synth_dvbt2, synth_aprs, synth_vor, synth_navaid, synth_hydrogen, synth_gsm, synth_dmr, synth_dfm, synth_rs41, synth_vdl2, synth_lte, synth_lora, synth_nr, synth_nbiot, synth_umts, synth_pager, synth_satellite, synth_voice, synth_fm_voice, synth_called, synth_dme, synth_iridium, synth_gnss, synth_radar, synth_ssb, synth_v2x, synth_cv2x, synth_acars, synth_hfdl, synth_timecode, synth_navtex, synth_safetynet, synth_argos, synth_sarsat, synth_trails, synth_hams, add_ble, add_btc, add_gliders, add_hd_radio, hd_radio_loop_s, add_lora, add_meter, add_meter_n, add_wpan, add_elrs, add_sigfox, add_zwave, synth_dsc, synth_dsc_calls, synth_packet, synth_drm, synth_am_station, synth_fm_video, synth_signed, synth_mpt1327, synth_tetrapol, tv_demo_said, RadiogramTransmitter, synth_horus, synth_wenet, synth_r09 } from "../dsp/pkg/sdretriever_dsp.js";
 import { GNSS_BANDS } from "../satellites.ts";
 import { trueHz } from "../clock.ts";
 import { FAX_HZ } from "../fax.ts";
@@ -47,6 +47,7 @@ const SCENE: Emitter[] = [
     db: 34 - (i % 4) * 5,
     duty: 1,
   })),
+  { mhz: 7.1515, widthKhz: 3, db: 22, duty: 0.7 }, // a radio amateur who talks in single sideband
   { mhz: 9.42, widthKhz: 9, db: 25, duty: 1 }, // an AM broadcaster on short wave, music
   { mhz: 13.81, widthKhz: 10, db: 22, duty: 1 }, // a DRM station on short wave, from far away
   { mhz: 109.3, widthKhz: 25, db: 22, duty: 1 }, // ILS localizer "IDM"
@@ -327,6 +328,8 @@ const VOICES: { hz: number; synth: (fs: number, offsetHz: number, seconds: numbe
 const DFM_HZ = 405.3e6;
 const DRM_HZ = 13.81e6;
 const AM_STATION_HZ = 9.42e6;
+/** The dial of the radio amateur who talks below it. */
+const SSB_HZ = 7.153e6;
 /** The FPV camera's channel (F1 of the usual 5.8 GHz raster). */
 const FPV_HZ = 5740e6;
 /** The vision carrier of the analogue TV channel, on the lower part of channel 34. */
@@ -380,6 +383,11 @@ function capture(id: number, centerHz: number, fs: number, seconds: number, puls
   // the FPV camera, in a wide capture (the sweep may put its middle a few MHz off)
   if (fs >= 8e6 && Math.abs(FPV_HZ - centerHz) < 6e6) {
     captured(id, synth_fm_video(fs, FPV_HZ - centerHz, seconds, id), fs, centerHz, 20);
+    return;
+  }
+  // a radio amateur in the lower sideband
+  if (Math.abs(SSB_HZ - centerHz) < fs / 2 - 20e3) {
+    captured(id, synth_ssb(fs, SSB_HZ - centerHz, true, seconds, id), fs, centerHz, 20);
     return;
   }
   // an AM broadcaster on short wave
@@ -880,6 +888,8 @@ function listen(freqHz: number, settings: ListenSettings, deemphasisUs: number) 
           ? synth_called(fs, 300e3 + TAXI_HZ - freqHz, 6, 7)
         : settings.mode === "nfm" && Math.abs(freqHz - BUS_HZ) < 5e3
           ? synth_r09(fs, 300e3 + BUS_HZ - freqHz, 9, 7)
+        : settings.mode === "lsb" && Math.abs(freqHz - SSB_HZ) < 5e3
+          ? synth_ssb(fs, 300e3 + SSB_HZ - freqHz, true, 9, 7)
         : synth_am(fs, 300e3, 9, 7);
   if (hd) add_hd_radio(buf, fs, 300e3);
   const c = new ListenChain(fs, freqHz - 300e3, freqHz, settings, deemphasisUs, rds, post);

@@ -1155,4 +1155,6 @@ export const decoders: Dict = {
   "priority {n}": "priorytet {n}",
   "They tell the traffic lights ahead that they are coming. The numbers are the town's own.": "Uprzedzają sygnalizację świetlną, że nadjeżdżają. Numery nadaje każde miasto po swojemu.",
   "{n} earlier": { one: "{n} wcześniejszy", few: "{n} wcześniejsze", many: "{n} wcześniejszych", other: "{n} wcześniejszego" },
+  "SSB voice": "Głos w SSB",
+  "speech, {side}, pitch {hz} Hz": "mowa, {side}, ton głosu {hz} Hz",
 };

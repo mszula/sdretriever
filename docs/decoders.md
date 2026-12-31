@@ -126,6 +126,7 @@ How each works: [decoders/voice-and-amateur.md](decoders/voice-and-amateur.md).
 | D-STAR, YSF, M17 | 144-146, 430-440, 1240-1300 | call signs, repeaters, who talks to whom, texts and positions (no audio) | `dstar.rs`, `ysf.rs`, `m17.rs` | R H | synthetic |
 | DECT | 1880-1900 | base stations, RFPI, manufacturer | `dect.rs` | H | synthetic |
 | Analogue FM: amateur radio, PMR446, business radio, CB | 25-88, 136-174, 216-225, 380-512, 806-960, 1240-1300 | speech, the CTCSS tone or DCS code, selective calls by tones (which system, not for whom); audio by hand | `nfm.rs`, `selcall.rs` | R H | recording; selective calls synthetic |
+| Voice in single sideband: radio amateurs, ships, aircraft | 1.6-30, amateur bands above | that somebody talks, which sideband, where to tune; audio by hand | `ssb.rs` | R H | recording |
 | POCSAG/FLEX pagers | 25-54, 66-88, 136-175, 400-512, 929-932 | protocol, speed, how many pages to how many receivers (no addresses or messages) | `pocsag.rs`, `flex.rs`, `pager.rs` | R H | synthetic |
 | End-of-train devices | 457.9375 (North America) | unit number, brake pressure, motion, marker light, battery | `eot.rs` | R H | synthetic |
 | AIS | 161.975, 162.025 | ships → map (if there is water in range): name, kind, flag, course, destination; rescue beacons | `ais.rs` | R H | synthetic |

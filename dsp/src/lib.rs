@@ -146,6 +146,7 @@ pub mod selcall;
 pub mod sigfox;
 pub mod sonde;
 pub mod ssdv;
+pub mod ssb;
 pub mod sstv;
 pub mod sweep;
 pub mod teletext;
