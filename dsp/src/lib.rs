@@ -80,6 +80,7 @@ mod inflate;
 pub mod inmarsat;
 pub mod ism;
 pub mod homing;
+pub mod hydrogen;
 pub mod iridium;
 pub mod isdbt;
 mod jpeg;
