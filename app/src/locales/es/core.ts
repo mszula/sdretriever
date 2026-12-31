@@ -222,7 +222,6 @@ export const core: Dict = {
   "Radio amateurs, ships, emergency services, businesses, pagers, trains, cars and cordless phones.": "Radioaficionados, barcos, servicios de emergencia, empresas, buscapersonas, trenes, coches y teléfonos inalámbricos.",
   "Radio comms": "Comunicaciones",
   "Radio fingerprint": "Huella de la radio",
-  "Radiosonde {serial}": "Radiosonda {serial}",
   "ready": "lista",
   "Recognise signals automatically": "Reconocer señales automáticamente",
   "Recognised from the mobile network.": "Reconocida por la red móvil.",

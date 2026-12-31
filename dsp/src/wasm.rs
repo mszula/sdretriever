@@ -1146,8 +1146,10 @@ impl Identifier {
             if let Some(r) = meters.as_ref().filter(|_| classification.class != "wmbus") {
                 classify::confirm_meters(&mut classification, r);
             }
-            // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one)
-            let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (400e6..=406.1e6).contains(&hz) && sarsat.is_none() && argos.is_none() {
+            // radiosondes: 400–406 MHz, frames a second apart (a 1.5 s capture mostly holds one). Radio amateurs' balloons in
+            // their bands, where a packet takes longer than that, but its beginning says what it is
+            let weather = (400e6..=406.1e6).contains(&hz) && sarsat.is_none() && argos.is_none();
+            let (sonde, unnamed_sonde) = if f.width_hz < 40e3 && (weather || packet_at.is_some() && packet.is_none() && meters.is_none()) {
                 let l = crate::sonde::heard(&iq, fs, crate::am::carrier_offset(&iq, fs, *off));
                 let kind = l.unnamed();
                 (l.sondes.into_iter().next(), kind)
@@ -3633,7 +3635,8 @@ pub fn synth_voice(mode: &str, fs: f64, offset_hz: f64, seconds: f64, seed: u32)
         .collect()
 }
 
-/// Radiosondes (RS41, DFM, M10, M20) on one channel: IQ in, sondes (position, height, climb, trail, landing guess) out.
+/// Radiosondes (RS41, DFM, M10, M20) and amateurs' balloons (Horus) on one channel: IQ in, sondes (position, height, climb,
+/// trail, landing guess) out.
 #[wasm_bindgen]
 pub struct SondeListener {
     inner: crate::sonde::Listener,
@@ -3812,6 +3815,15 @@ pub fn synth_rs41(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon:
 #[wasm_bindgen]
 pub fn synth_dfm(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
     crate::dfm::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64)
+        .iter()
+        .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
+        .collect()
+}
+
+/// The same for the demo's radio amateurs' balloon.
+#[wasm_bindgen]
+pub fn synth_horus(fs: f64, offset_hz: f64, t0: f64, seconds: f64, lat: f64, lon: f64, seed: u32) -> Vec<u8> {
+    crate::horus::synth_capture(lat, lon, t0, seconds, fs, offset_hz, 0.03, seed as u64)
         .iter()
         .flat_map(|v| [(v.re * 128.0).round().clamp(-127.0, 127.0) as i8 as u8, (v.im * 128.0).round().clamp(-127.0, 127.0) as i8 as u8])
         .collect()
@@ -4623,6 +4635,16 @@ mod demo_tests {
         let r = crate::adsb::report(&iq, 4.56e6, 1090e6, 0.0).expect("ADS-B");
         let codes: Vec<&str> = r.mode_ac.iter().map(|m| m.code.as_str()).collect();
         assert!(codes.contains(&"2615") && codes.contains(&"4231"), "{codes:?}");
+    }
+
+    /// A packet of a balloon takes longer than a capture, but its beginning is enough to say that one is there.
+    #[test]
+    fn a_balloon_is_told_by_the_beginning_of_its_packet() {
+        let fs = 2.28e6;
+        let cs8 = synth_horus(fs, 250e3, 604.8, 1.5, 50.1, 18.5, 5);
+        let o = Identifier::new().identified(&cs8, fs, 437.35e6, &[250.3e3], &[2e3], vec!["balloon".into()]).remove(0);
+        assert_eq!((o.classification.class, o.sonde.is_none()), ("radiosonde", true), "{:?}", o.classification);
+        assert!(o.classification.evidence.iter().any(|e| e.detail.as_deref() == Some("Horus")), "{:?}", o.classification);
     }
 
     /// A second and a half of a picture is told from speech, and keeps the frequency of its channel.

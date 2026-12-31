@@ -1,10 +1,11 @@
-//! Radiosondes (RS41, DFM, M10, M20) in a cs8 recording:
+//! Radiosondes (RS41, DFM, M10, M20) and radio amateurs' balloons (Horus) in a cs8 recording:
 //!   cargo run --release --example sonde -- capture.cs8 FC_MHz FS CHANNEL_MHz
-//! or the demo's sondes, to try the chain end to end (an RS41 100 kHz below the centre and a DFM-09 100 kHz above):
+//! or the demo's sondes, to try the chain end to end (an RS41 100 kHz below the centre, a DFM-09 100 kHz above, and a
+//! balloon in the middle):
 //!   cargo run --release --example sonde -- --synth out.cs8 FS SECONDS
 use sdretriever_dsp::filter::cs8_to_complex;
 use sdretriever_dsp::sonde::Listener;
-use sdretriever_dsp::{dfm, rs41};
+use sdretriever_dsp::{dfm, horus, rs41};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -12,8 +13,9 @@ fn main() {
         let (fs, secs): (f64, f64) = (a[2].parse().unwrap(), a[3].parse().unwrap());
         let x = rs41::synth_capture(50.1, 18.5, 600.3, secs, fs, -100e3, 0.03, 1);
         let y = dfm::synth_capture(50.1, 18.5, 600.3, secs, fs, 100e3, 0.03, 2);
+        let z = horus::synth_capture(50.1, 18.5, 599.8, secs, fs, 0.0, 0.03, 3);
         let byte = |v: f32| (v * 128.0).round() as i8 as u8;
-        let cs8: Vec<u8> = x.iter().zip(&y).map(|(p, q)| p + q).flat_map(|v| [byte(v.re), byte(v.im)]).collect();
+        let cs8: Vec<u8> = x.iter().zip(&y).zip(&z).map(|((p, q), r)| p + q + r).flat_map(|v| [byte(v.re), byte(v.im)]).collect();
         std::fs::write(&a[1], cs8).unwrap();
         return;
     }

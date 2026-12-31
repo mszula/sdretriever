@@ -254,6 +254,8 @@ and where no specification is public, or it leaves a question open, they come fr
   receiving it. The layout of a message comes from them.
 - End-of-train devices: [PyEOT](https://github.com/ereuter/PyEOT) by Eric Reuter, GPL-3.0. The layout of the packets
   and their code come from it.
+- Horus Binary: [horusdemodlib](https://github.com/projecthorus/horusdemodlib) by Project Horus, David Rowe and others,
+  LGPL-2.1. The layout of the packets, the order of the bits and the tables come from it and its wiki.
 - LoRa: [gr-lora_sdr](https://github.com/tapparelj/gr-lora_sdr)
 - Meshtastic and MeshCore: the projects' own [firmware](https://github.com/meshtastic/firmware) and
   [documentation](https://github.com/meshcore-dev/MeshCore/tree/main/docs)

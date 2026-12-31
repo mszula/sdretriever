@@ -1,17 +1,18 @@
 //! Radiosondes (400–406 MHz) of every kind the app knows: Vaisala RS41 (rs41.rs), Graw DFM (dfm.rs), Meteomodem M10
-//! and M20 (m10.rs). The listener runs all their decoders on one channel, because nothing but the frames themselves
-//! says which sonde flies there.
+//! and M20 (m10.rs), and radio amateurs' balloons with Horus Binary (horus.rs), mostly around 434 MHz. The listener
+//! runs all their decoders on one channel, because nothing but the frames themselves says which sonde flies there.
 //!
 //! The channel is FM-demodulated twice: 15 kHz wide for the RS41 and the DFM, 20 kHz for the M10 and M20, whose
-//! 9600 baud at ±5 kHz would lose its edges in the narrow one and in its audio at 24 kS/s. Also here: the search for
-//! Manchester-coded frames the DFM and the M10 share, and the sondes' state over time.
+//! 9600 baud at ±5 kHz would lose its edges in the narrow one and in its audio at 24 kS/s. Horus is slow and weak, and
+//! is read from the samples themselves. Also here: the search for Manchester-coded frames the DFM and the M10 share,
+//! and the sondes' state over time.
 
 use rustfft::num_complex::Complex32;
 use serde::Serialize;
 
 use crate::filter::{ComplexDecimator, lowpass};
 use crate::receiver::{Mode, Receiver, Squelch};
-use crate::{dfm, m10, rs41};
+use crate::{dfm, horus, m10, rs41};
 
 /// Channel width for the M10 and M20, Hz. rs1729's decoders take 24 kHz; in noise 18 to 20 gives the most frames.
 const WIDE_HZ: f64 = 20_000.0;
@@ -20,13 +21,13 @@ const TAIL_S: f64 = 0.4;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Frame {
-    /// Who sent it, for `Sonde`: "RS41", "DFM", "M10" or "M20", and the finer model.
+    /// Who sent it, for `Sonde`: "RS41", "DFM", "M10", "M20" or "Horus", and the finer model.
     #[serde(skip)]
     pub kind: &'static str,
     #[serde(skip)]
     pub model: Option<&'static str>,
     pub serial: String,
-    /// The sonde's own counter (8 bits on all but the RS41).
+    /// The sonde's own counter (8 bits on the DFM, M10 and M20).
     pub frame: u16,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
@@ -36,9 +37,11 @@ pub struct Frame {
     pub heading: Option<f64>,
     pub climb_ms: Option<f64>,
     pub satellites: Option<u8>,
-    /// The air around it: °C, and relative humidity in %.
+    /// The air around it: °C, and relative humidity in %. A Horus of version 1 or 2 doesn't say where it is measured.
     pub temperature_c: Option<f64>,
     pub humidity: Option<f64>,
+    pub pressure_hpa: Option<f64>,
+    pub battery_v: Option<f64>,
     /// UTC, ms since the epoch.
     pub gps_time_ms: Option<f64>,
     /// Blocks whose CRC held, out of all. A DFM's are the nine sub-frames of one second; an M10's or M20's frame is
@@ -61,6 +64,22 @@ impl Frame {
         self.speed_kmh = Some(north.hypot(east) * 3.6);
         self.heading = Some(east.atan2(north).to_degrees().rem_euclid(360.0));
         self.climb_ms = Some(up);
+    }
+
+    /// The climb and the direction of one that doesn't send them, from where it was `seconds` before.
+    fn fill_velocity(&mut self, before: &Frame, seconds: f64) {
+        let (Some(lat), Some(lon), Some(alt)) = (self.lat, self.lon, self.alt_m) else { return };
+        let (Some(lat0), Some(lon0), Some(alt0)) = (before.lat, before.lon, before.alt_m) else { return };
+        // heights come in whole metres
+        if !(1.0..=120.0).contains(&seconds) {
+            return;
+        }
+        self.climb_ms = self.climb_ms.or(Some((alt - alt0) / seconds));
+        let (north, east) = ((lat - lat0) * 111_132.0, (lon - lon0) * 111_320.0 * lat.to_radians().cos());
+        if self.heading.is_none() && north.hypot(east) > 20.0 {
+            self.heading = Some(east.atan2(north).to_degrees().rem_euclid(360.0));
+            self.speed_kmh = self.speed_kmh.or(Some(north.hypot(east) / seconds * 3.6));
+        }
     }
 }
 
@@ -94,7 +113,7 @@ pub(crate) fn position_ok(lat: f64, lon: f64, alt: f64) -> bool {
 /// A sonde over time: its latest frame and where it has been.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Sonde {
-    /// "RS41", "DFM", "M10" or "M20".
+    /// "RS41", "DFM", "M10", "M20" or "Horus".
     pub kind: &'static str,
     /// The finer model ("DFM-17"), when the frames tell it for certain.
     pub model: Option<String>,
@@ -135,6 +154,7 @@ pub struct Listener {
     rs41: rs41::Decoder,
     dfm: dfm::Decoder,
     m10: m10::Decoder,
+    horus: horus::Decoder,
     fs: f64,
     samples: u64,
     pub sondes: Vec<Sonde>,
@@ -149,6 +169,7 @@ impl Listener {
             rs41: rs41::Decoder::new(rx.audio_rate),
             dfm: dfm::Decoder::new(rx.audio_rate),
             m10: m10::Decoder::new(rx.if_rate),
+            horus: horus::Decoder::new(rx.if_rate),
             rx,
             wide,
             prev: Complex32::new(1.0, 0.0),
@@ -172,6 +193,7 @@ impl Listener {
         let mut got = self.rs41.push(&audio);
         got.extend(self.dfm.push(&audio));
         got.extend(self.m10.push(&fm));
+        got.extend(self.horus.push(self.rx.if_samples()));
         let n = got.len();
         for (t, f) in got {
             self.add(t, f);
@@ -179,7 +201,7 @@ impl Listener {
         n
     }
 
-    fn add(&mut self, t: f64, f: Frame) {
+    fn add(&mut self, t: f64, mut f: Frame) {
         self.frames += 1;
         let i = match self.sondes.iter().position(|s| s.kind == f.kind && s.serial == f.serial) {
             Some(i) => i,
@@ -189,6 +211,9 @@ impl Listener {
             }
         };
         let s = &mut self.sondes[i];
+        if s.frames > 0 {
+            f.fill_velocity(&s.last, t - s.last_s);
+        }
         s.frames += 1;
         s.last_s = t;
         if let Some(m) = f.model {
@@ -211,9 +236,10 @@ impl Listener {
     }
 
     /// The kind of a sonde that is heard but has not said its serial number yet, so it is not in `sondes`: a DFM
-    /// spells it out over half a minute, but shows itself within a second.
+    /// spells it out over half a minute, but shows itself within a second. A Horus shows itself at the beginning of a
+    /// packet, which then takes seconds.
     pub fn unnamed(&self) -> Option<&'static str> {
-        self.dfm.unnamed().then_some("DFM")
+        if self.dfm.unnamed() { Some("DFM") } else { self.horus.unnamed().then_some("Horus") }
     }
 
     pub fn seconds(&self) -> f64 {
@@ -500,13 +526,16 @@ mod tests {
             ("DFM", "19012345", 32.0, 28, dfm::synth_capture(lat, lon, t0, 32.0, FS, off, 0.35, 2)),
             ("M10", "803-2-11234", 6.0, 6, m10::synth(&m10, lat, lon, t0, 6.0, FS, off, 0.35, 3)),
             ("M20", "002-3-10064", 6.0, 6, m10::synth(&m20, lat, lon, t0, 6.0, FS, off, 0.35, 4)),
+            ("Horus", "DEMO-1", 16.0, 2, horus::synth_capture(lat, lon, t0, 16.0, FS, off, 0.35, 5)),
         ];
         for (kind, serial, secs, least, x) in flights {
             let l = listen(&x, off);
             assert_eq!(l.sondes.iter().map(|s| (s.kind, s.serial.as_str())).collect::<Vec<_>>(), [(kind, serial)]);
             let s = &l.sondes[0];
             assert!(s.frames >= least && s.frames == l.frames && l.unnamed().is_none(), "{kind}: {} frames", s.frames);
-            assert!((s.max_alt_m - (150.0 + 5.0 * (t0 + secs))).abs() < 10.0 && s.landing.is_none(), "{s:?}");
+            let late = if kind == "Horus" { 25.0 } else { 0.0 };
+            assert!((s.max_alt_m - (150.0 + 5.0 * (t0 + secs))).abs() < 10.0 + late && s.landing.is_none(), "{s:?}");
+            assert!((s.last.climb_ms.unwrap() - 5.0).abs() < 0.3 && (s.last.heading.unwrap() - 68.3).abs() < 1.0, "{s:?}");
             assert!((l.seconds() - secs).abs() < 0.01 && s.last_s < secs);
         }
     }

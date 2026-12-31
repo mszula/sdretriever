@@ -36,7 +36,7 @@ import { argosFacts } from "../argos.ts";
 import { tetrapolFacts } from "../tetrapol.ts";
 import { country } from "../tetra.ts";
 import { securityLabel, ssidLabel } from "../wifi.ts";
-import { sondeName } from "../sonde.ts";
+import { sondeName, sondeTitle } from "../sonde.ts";
 import { eotFacts, pagerFacts, pagerName } from "../paging.ts";
 import { dmeFacts, dmeName, fmVoiceFacts, pairedMhz, videoFacts } from "../analogue.ts";
 import { radarFacts, v2xFacts, v2xName } from "../radars.ts";
@@ -854,11 +854,11 @@ function AviationSummary({ entries, selected, drones, gliders }: Props & { drone
                 kind: "sonde" as const,
                 ink: "air" as const,
                 now: true,
-                name: tr("Radiosonde {serial}", { serial: sondeName(s) }),
+                name: sondeTitle(s),
                 sub: tr("tracking, {facts}", { facts: sondeFacts(s, home).join(", ") }),
                 side: snap.sonde ? freqText(snap.sonde.freqHz) : undefined,
               })),
-              ...saved.map((e) => ({ ...rowOf(e), name: tr("Radiosonde {serial}", { serial: sondeName(e.identity!.sonde!) }), sub: sondeFacts(e.identity!.sonde!, home).join(", ") })),
+              ...saved.map((e) => ({ ...rowOf(e), name: sondeTitle(e.identity!.sonde!), sub: sondeFacts(e.identity!.sonde!, home).join(", ") })),
             ]}
           />
         </Part>

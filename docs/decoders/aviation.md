@@ -12,6 +12,7 @@ Part of [Decoders](../decoders.md), which says how to run the examples and what 
 | Inmarsat's Classic Aero around 1545 and 1546 MHz, from the satellite to aircraft: the satellite, ground stations, aircraft, ACARS messages | `aero.rs` | `aero -- FILE.cs8 1545.6 2e6` |
 | VOR and ILS localizers: Morse identifier, radial, side of the course | `vor.rs` | `vor` |
 | Radiosondes on 400-406 MHz: Vaisala RS41, Graw DFM, Meteomodem M10 and M20 | `sonde.rs` with `rs41.rs`, `dfm.rs`, `m10.rs` | `sonde -- FILE.cs8 403 2e6 402.7` |
+| Radio amateurs' balloons with Horus Binary, mostly around 434 MHz | `sonde.rs` with `horus.rs` | `sonde -- FILE.cs8 434 2e6 434.2` |
 | ADS-L on 868.2, 868.4 and 869.525 MHz: gliders, light aircraft, drones | `adsl.rs` | `adsl -- FILE.cs8 868.9 2.4e6` |
 | FANET on 868.2 MHz (920.8, 923.2 or 866.2 elsewhere): paragliders, hang gliders and weather stations | `lora.rs`, `lora_mac.rs` | `lora -- FILE.cs8 868.9 2.4e6` |
 | AM voice: finds active carriers and tells speech from ATIS, empty carriers, single packets and FM | `am.rs` | `am -- --scan FILE.cs8 122 4.56e6` searches every busy channel |
@@ -76,11 +77,21 @@ about a tenth of one core. On a recording of Inmarsat-C from the same satellites
 recording of Aero itself was at hand and nobody has tried it on a radio yet. It takes an antenna for 1.5 GHz with an
 amplifier, pointed at the satellite, as SafetyNET does.
 
-A sonde's channel goes to all three decoders at once, because only the frames say who made it. What comes out is the same
+A sonde's channel goes to all the decoders at once, because only the frames say who made it. What comes out is the same
 for each: number, position, height, climb, drift and a rough landing spot, and the temperature and humidity of the air
 around it (a DFM's humidity is not read). An RS41 sends its sensors' calibration in 51 pieces, so its first frames give
 neither. A DFM spells its serial number over half a
 minute, so until then the app says only that a DFM is there. All four have been checked on synthetic frames only.
+
+Radio amateurs fly balloons of their own, and many of them send Horus Binary: four tones 270 Hz apart, 100 a second, so
+a packet takes two to five seconds and gets through when nothing else would. `horus.rs` reads its three versions, which
+all have a CRC-16 inside a Golay code. Versions 1 and 2 know a balloon by a number, and the list of who has which is on
+the internet, where the app doesn't look; version 3 has the callsign itself. The balloon's place, height, speed,
+temperature, satellites and battery go to the same map and list as the sondes', and what a packet leaves out, the climb
+and the direction, comes from the one before it. A capture is too short for a whole packet, but not for its beginning,
+40 known tones, so recognition says that a balloon is there and the monitor then reads who it is. The decoder gives the
+published example packets of all three versions exactly, and reads 17 of 20 synthetic ones at 7 dB of energy a symbol
+over the noise density, which is 13 dB below the noise of a 10 kHz channel. No recording of a real one was at hand.
 
 ADS-L is how light aircraft in Europe tell everybody around where they are (EASA's ADS-L 4 SRD-860, Issue 2).
 `adsl.rs` reads its three ways of sending, all of them FSK, and counts only packets whose check held. An aircraft in

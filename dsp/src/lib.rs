@@ -74,6 +74,7 @@ pub mod hfdl;
 pub mod inmarsat;
 pub mod ism;
 pub mod homing;
+pub mod horus;
 pub mod iridium;
 pub mod isdbt;
 pub mod js8;

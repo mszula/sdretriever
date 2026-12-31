@@ -95,6 +95,7 @@ How each works: [decoders/aviation.md](decoders/aviation.md).
 | DME, TACAN | 962-1213 | channel, X or Y, the VOR or ILS it is paired with, beacon or aircraft, TACAN's bearing signal | `dme.rs`, after ICAO Annex 10 | H R | synthetic |
 | Pulse radars | 1030, 1215-1400, 2690-3100, 5600-5650 | pulses a second, stagger or jitter, width, the antenna's turn; kind judged from these (approach, marine, weather, secondary radar's modes) | `radar.rs` | H R (R to 1400) | synthetic |
 | Meteors | 143.050 (the radar GRAVES, Europe) | echoes: when, how long, how strong; how many each hour | `trails.rs` | R H, Airspy HF+ | synthetic |
+| Amateurs' balloons | 144-148, 420-450, 902-928 | Horus Binary 1-3: number or callsign, position, altitude, speed, temperature, satellites, battery | `horus.rs`, `sonde.rs` | R H | synthetic, published packets |
 | Radiosondes | 400-406 | RS41, DFM, M10, M20: number, position, altitude, climb rate, drift, flight track, approximate landing, temperature and humidity | `sonde.rs`, `rs41.rs`, `dfm.rs`, `m10.rs`, modelled on rs1729 | R H | synthetic |
 | Meteor-M LRPT | 137.1, 137.9 | frames, instrument channels, pictures of the Earth; when the next pass comes | `meteor.rs`, `psk.rs`, `rs.rs`, `msumr.rs`; passes by `orbits.ts` from CelesTrak's elements | R H | synthetic |
 | Space station, SO-50, AO-91 | 145.825, 436.795, 145.96 | when they pass; the station's APRS, and what radio amateurs say through the other two, with the Doppler shift taken out | `passes.ts`, `aprs.rs` | R H | synthetic |

@@ -6,6 +6,7 @@ import { clock, longDate, tr, trn } from "../i18n.ts";
 import { inkOf, signatureOf, type SignatureKind } from "../inks.ts";
 import type { Flag, JournalEvent } from "../inventory.ts";
 import type { Entry } from "../signals.ts";
+import { titleOf } from "../sonde.ts";
 import { store, useStore } from "../store.ts";
 import { HoursSection } from "./Hours.tsx";
 import { openCard } from "./parts.tsx";
@@ -51,7 +52,7 @@ function journalText(ev: JournalEvent): string {
     case "device":
       return tr("New device: {name}", { name });
     case "sonde":
-      return tr("Radiosonde {name}", { name });
+      return titleOf(name);
     case "call":
       return tr("Radio call: {name}", { name });
     case "station":

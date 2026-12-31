@@ -49,7 +49,7 @@ import { trunkFacts, type TrunkHeard } from "../mpt1327.ts";
 import { country, serviceLabel } from "../tetra.ts";
 import { tetrapolCell, type TetrapolHeard } from "../tetrapol.ts";
 import { securityLabel, ssidLabel, standardsLabel } from "../wifi.ts";
-import { sondeRange } from "../sonde.ts";
+import { balloonRange, sondeRange } from "../sonde.ts";
 import { digitalVoiceRange } from "../voice.ts";
 import { isWpan, wpanRange } from "../zigbee.ts";
 import { isElrs } from "../elrs.ts";
@@ -116,9 +116,12 @@ export function SignalDetail({ entry, onShow, onClose }: Props) {
     width < 300e3 &&
     digitalVoiceRange(freq) &&
     !sondeRange(freq) &&
-    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv"].includes(identity?.class ?? "") &&
+    !["sarsat", "argos", "homing", "tetra", "ism_device", "wmbus", "zwave", "sigfox", "elrs", "gsm", "nbiot", "adsl", "ais", "pocsag", "flex", "eot", "uat", "vdl2", "meteor_lrpt", "orbcomm", "iridium", "dme", "tacan", "radar_surveillance", "radar_marine", "radar_weather", "ssr", "radar", "v2x", "mpt1327", "tetrapol", "dsc", "packet", "sstv", "radiosonde"].includes(identity?.class ?? "") &&
     !isAprs(freq);
-  const canSonde = store.canDo("sonde", freq) && width < 300e3 && sondeRange(freq) && identity?.class !== "sarsat";
+  // a radio amateurs' balloon says who it is over seconds, longer than a capture may last: worth waiting for on what stays
+  // on, is narrow, and has no name yet
+  const maybeBalloon = balloonRange(freq) && s.kind === "continuous" && width < 10e3 && ["fsk_continuous", "fsk_packets", "narrow_constant", "carrier", "unknown"].includes(identity?.class ?? "");
+  const canSonde = store.canDo("sonde", freq) && width < 300e3 && (sondeRange(freq) || maybeBalloon || identity?.class === "radiosonde") && identity?.class !== "sarsat";
   // a weather satellite's pictures: one that a capture read, or a signal as wide as its LRPT in the band it sends in
   const canMeteor = store.canDo("meteor", freq) && (identity?.class === "meteor_lrpt" || (lrptRange(freq) && width > 60e3 && width < 250e3));
   const evidence = identity?.evidence.map(evidenceText).filter((t): t is string => !!t) ?? [];

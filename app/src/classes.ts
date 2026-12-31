@@ -520,7 +520,7 @@ export function evidenceText(e: Evidence): string | null {
     case "sonde_frames":
       return trn(e.value, "{n} frame, sonde {serial}", "{n} frames, sonde {serial}", { serial: e.detail ?? "" });
     case "sonde_unnamed":
-      return tr("frames of a {kind} sonde", { kind: e.detail ?? "" });
+      return e.detail === "Horus" ? tr("beginning of a Horus Binary packet") : tr("frames of a {kind} sonde", { kind: e.detail ?? "" });
     case "sonde_alt":
       return tr("altitude {alt} m", { alt: num(e.value) });
     case "dmr_sync": {

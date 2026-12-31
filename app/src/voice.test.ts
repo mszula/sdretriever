@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { DmrCall, DmrSummary, VoiceCall, VoiceReport } from "./radio/protocol.ts";
-import { sondeName } from "./sonde.ts";
+import { balloonRange, sondeName, titleOf } from "./sonde.ts";
 import { callLines, digitalVoiceRange, dmrCallText, dmrLast, dmrPart, heardText, modesHeard, voiceCallText } from "./voice.ts";
 
 const call = (o: Partial<VoiceCall> = {}): VoiceCall => ({
@@ -81,6 +81,12 @@ test("a sonde is called by its model, else its make; the ones saved before had n
   assert.equal(sondeName({ kind: "DFM", model: "DFM-17", serial: "12345678" }), "DFM-17 12345678");
   assert.equal(sondeName({ kind: "M20", model: null, serial: "012-2-34567" }), "M20 012-2-34567");
   assert.equal(sondeName({ serial: "S1234567" }), "RS41 S1234567");
+  assert.equal(titleOf(sondeName({ serial: "S1234567" })), "Radiosonde RS41 S1234567");
+});
+
+test("a radio amateurs' balloon is no radiosonde", () => {
+  assert.equal(titleOf(sondeName({ kind: "Horus", model: null, serial: "4242" })), "Balloon Horus 4242");
+  assert.ok(balloonRange(434.2e6) && balloonRange(144.3e6) && !balloonRange(403e6) && !balloonRange(446e6 + 5e6));
 });
 
 test("a channel is named by the mode heard there last", () => {

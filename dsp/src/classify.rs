@@ -262,8 +262,8 @@ fn service_ranges(class: &str) -> Option<&'static [(f64, f64)]> {
         "dstar" | "ysf" | "m17" => &[(50.0, 54.0), (144.0, 148.0), (420.0, 450.0), (902.0, 928.0), (1240.0, 1300.0)],
         "p25" => &[(136.0, 174.0), (380.0, 512.0), (746.0, 941.0)],
         "nxdn" | "dpmr" => &[(66.0, 88.0), (136.0, 174.0), (380.0, 520.0), (806.0, 941.0)],
-        // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes)
-        "radiosonde" => &[(400.0, 406.1), (1668.0, 1700.0)],
+        // meteorological aids: 400.15–406 MHz (and 1675–1683 for older sondes); radio amateurs' balloons in their bands
+        "radiosonde" => &[(144.0, 148.0), (400.0, 406.1), (420.0, 450.0), (902.0, 928.0), (1668.0, 1700.0)],
         // aeronautical VHF data links: 136.0–137 MHz in Europe, the airband elsewhere
         "vdl2" | "acars" => &[(118.0, 137.0)],
         // the aeronautical mobile bands on short waves

@@ -2134,6 +2134,8 @@ export type SondeFrame = {
   /** Of the air around it; absent from sondes saved before they were read. */
   temperature_c?: number | null;
   humidity?: number | null;
+  pressure_hpa?: number | null;
+  battery_v?: number | null;
   gps_time_ms: number | null;
   blocks_ok: number;
   blocks: number;
@@ -2142,7 +2144,7 @@ export type SondeFrame = {
 
 /** dsp/src/sonde.rs: Sonde. Times in seconds of stream; trail as [lat, lon, alt]. */
 export type Sonde = {
-  /** "RS41", "DFM", "M10" or "M20". */
+  /** "RS41", "DFM", "M10", "M20" or "Horus". */
   kind: string;
   /** The finer model ("DFM-17"), when its frames tell. */
   model: string | null;
